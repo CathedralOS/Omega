@@ -1659,3 +1659,147 @@ public machine test_wired_all_optimization_unit_entrypoints(
     require_ok(|ou_ep|::ou_validate_unit_machine_order(@sorted_ids[..]).status == |sc|::SEED_OK);
     require_ok(|ou_ep|::ou_validate_unit_machine_order(@bad_ids[..]).status == |sc|::SEED_ERR_UNORDERED_MACHINE);
 }
+
+public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
+    bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+{
+    require_ok(bufs.sets.block_count <= 1000000u64);
+    // 1. Single-word fast path (4-block diamond: 0 -> {1, 2} -> 3, with empty next_row slice!).
+    let d_blocks: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let d_inc_off: [u32; 5] = [0u32, 0u32, 1u32, 2u32, 4u32];
+    let d_inc_src: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    mutable d_out_off: [u32; 5];
+    mutable d_out_cur: [u32; 4];
+    mutable d_out_tgt: [u32; 4];
+    mutable d_order: [u32; 4];
+    mutable d_seen: [bool; 4];
+    mutable d_sn: [u32; 4];
+    mutable d_se: [u32; 4];
+    mutable d_dirty: [bool; 4];
+    mutable d_empty_next: [u64; 0];
+    mutable d_rows: [u64; 4];
+    require_ok(|ou_ep|::ou_dom_solve_slices(
+        @d_blocks[..],
+        true,
+        10u64,
+        @d_inc_off[..],
+        @d_inc_src[..],
+        @mutable d_out_off[..],
+        @mutable d_out_cur[..],
+        @mutable d_out_tgt[..],
+        @mutable d_order[..],
+        @mutable d_seen[..],
+        @mutable d_sn[..],
+        @mutable d_se[..],
+        @mutable d_dirty[..],
+        @mutable d_empty_next[..],
+        @mutable d_rows[..]
+    ));
+    require_ok(|ou_ep|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 10u64));
+    require_ok(|ou_ep|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 40u64));
+    require_ok(!|ou_ep|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 20u64));
+    require_ok(!|ou_ep|::ou_dom_contains_slices(@d_blocks[..], 1u64, @d_rows[..], 40u64, 30u64));
+
+    // 2. Three-word 192-block diamond + loop (> legacy MAX_DOM_BLOCKS = 128, MAX_DOM_WORDS = 2):
+    //    entry=0 -> {1, 2} -> merge=3 -> chain 4..191 -> backedge 191 -> 3 (193 edges total).
+    mutable blocks: [u64; 192];
+    mutable inc_off: [u32; 193];
+    mutable inc_src: [u32; 193];
+    init_192_diamond_loop(@mutable blocks[..], @mutable inc_off[..], @mutable inc_src[..], 0u64);
+    inc_off[192u64] = 193u32;
+
+    mutable out_off: [u32; 193];
+    mutable out_cur: [u32; 192];
+    mutable out_tgt: [u32; 193];
+    mutable order: [u32; 192];
+    mutable seen: [bool; 192];
+    mutable sn: [u32; 192];
+    mutable se: [u32; 192];
+    mutable dirty: [bool; 192];
+    mutable next_row: [u64; 3];
+    mutable rows: [u64; 576]; // 192 * 3 words
+
+    require_ok(|ou_ep|::ou_dom_solve_slices(
+        @blocks[..],
+        true,
+        101u64,
+        @inc_off[..],
+        @inc_src[..],
+        @mutable out_off[..],
+        @mutable out_cur[..],
+        @mutable out_tgt[..],
+        @mutable order[..],
+        @mutable seen[..],
+        @mutable sn[..],
+        @mutable se[..],
+        @mutable dirty[..],
+        @mutable next_row[..],
+        @mutable rows[..]
+    ));
+    // block(i) = 101 + i*3: block(0)=101, block(1)=104, block(2)=107, block(3)=110, block(100)=401, block(191)=674.
+    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 101u64));
+    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 110u64));
+    require_ok(!|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 104u64));
+    require_ok(!|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 110u64, 107u64));
+    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 101u64));
+    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 110u64));
+    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 401u64));
+    require_ok(|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 674u64));
+    require_ok(!|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 104u64));
+    require_ok(!|ou_ep|::ou_dom_contains_slices(@blocks[..], 3u64, @rows[..], 674u64, 107u64));
+
+    machine init_192_diamond_loop(
+        blocks: @mutable [u64],
+        inc_off: @mutable [u32],
+        inc_src: @mutable [u32],
+        i: u64
+    )
+        requires
+        blocks.length == 192u64 && inc_off.length == 193u64 && inc_src.length == 193u64 && i <= 192u64
+        terminates by 192u64 - i
+    {
+        transition i < 192u64 {
+            true -> {
+                blocks[i] = 101u64 + i * 3u64;
+                match i == 0u64 {
+                    true -> {
+                        inc_off[0u64] = 0u32;
+                    },
+                    _ ->
+                        match i == 1u64 {
+                            true -> {
+                                inc_off[1u64] = 0u32;
+                                inc_src[0u64] = 0u32;
+                            },
+                            _ ->
+                                match i == 2u64 {
+                                    true -> {
+                                        inc_off[2u64] = 1u32;
+                                        inc_src[1u64] = 0u32;
+                                    },
+                                    _ ->
+                                        match i == 3u64 {
+                                            true -> {
+                                                inc_off[3u64] = 2u32;
+                                                inc_src[2u64] = 1u32;
+                                                inc_src[3u64] = 2u32;
+                                                inc_src[4u64] = 191u32;
+                                            },
+                                            _ -> {
+                                                let edge_pos: u64 = i + 1u64;
+                                                inc_off[i] = edge_pos as u32;
+                                                inc_src[edge_pos] = (i - 1u64) as u32;
+                                            }
+                                        }
+                                }
+                        }
+                };
+                init_192_diamond_loop(blocks, inc_off, inc_src, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

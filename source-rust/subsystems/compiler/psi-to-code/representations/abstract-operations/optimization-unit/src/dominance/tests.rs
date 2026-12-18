@@ -184,3 +184,33 @@ fn reversed_chains_keep_exact_membership_across_word_boundaries() {
         }
     }
 }
+
+#[test]
+fn three_word_192_block_diamond_loop_matches_dominance_invariants() {
+    // 192 blocks (3 words): entry=0 -> diamond (1, 2) -> merge 3 -> chain 4..191 -> backedge 191 -> 3.
+    let count = 192usize;
+    let blocks: Vec<_> = (0..count).map(block).collect();
+    let packed = dominators(blocks[0], blocks.iter().copied(), |target| {
+        let pos = blocks.binary_search(&target).ok()?;
+        let preds = match pos {
+            0 => Vec::new(),
+            1 | 2 => vec![blocks[0]],
+            3 => vec![blocks[1], blocks[2], blocks[191]],
+            p => vec![blocks[p - 1]],
+        };
+        Some(preds)
+    });
+    assert_eq!(packed.word_count, 3);
+    let merge = packed.get(&blocks[3]).unwrap();
+    assert!(merge.contains(&blocks[0]));
+    assert!(merge.contains(&blocks[3]));
+    assert!(!merge.contains(&blocks[1]));
+    assert!(!merge.contains(&blocks[2]));
+    let tail = packed.get(&blocks[191]).unwrap();
+    assert!(tail.contains(&blocks[0]));
+    assert!(tail.contains(&blocks[3]));
+    assert!(tail.contains(&blocks[100]));
+    assert!(tail.contains(&blocks[191]));
+    assert!(!tail.contains(&blocks[1]));
+    assert!(!tail.contains(&blocks[2]));
+}

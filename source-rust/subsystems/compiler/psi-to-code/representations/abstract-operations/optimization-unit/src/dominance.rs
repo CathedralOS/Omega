@@ -59,32 +59,36 @@ impl std::fmt::Debug for DominatorSet<'_> {
 }
 
 struct AdjacencyCsr {
-    offsets: Vec<usize>,
-    targets: Vec<usize>,
+    offsets: Vec<u32>,
+    targets: Vec<u32>,
 }
 
 impl AdjacencyCsr {
-    fn neighbors(&self, node: usize) -> &[usize] {
-        &self.targets[self.offsets[node]..self.offsets[node + 1]]
+    fn neighbors(&self, node: usize) -> &[u32] {
+        &self.targets[self.offsets[node] as usize..self.offsets[node + 1] as usize]
     }
 
-    fn from_incoming(block_count: usize, inc_offsets: &[usize], inc_sources: &[usize]) -> Self {
-        let mut offsets = vec![0usize; block_count + 1];
+    fn from_incoming(block_count: usize, inc_offsets: &[u32], inc_sources: &[u32]) -> Self {
+        let mut offsets = vec![0u32; block_count + 1];
         for &predecessor in inc_sources {
-            offsets[predecessor + 1] += 1;
+            offsets[predecessor as usize + 1] += 1;
         }
-        let mut total = 0usize;
+        let mut total = 0u32;
         for slot in offsets.iter_mut().skip(1) {
             total += *slot;
             *slot = total;
         }
         let mut cursor = offsets[..block_count].to_vec();
-        let mut targets = vec![0usize; total];
+        let mut targets = vec![0u32; total as usize];
         for target in 0..block_count {
-            for &predecessor in &inc_sources[inc_offsets[target]..inc_offsets[target + 1]] {
-                let pos = cursor[predecessor];
-                targets[pos] = target;
-                cursor[predecessor] = pos + 1;
+            let start = inc_offsets[target] as usize;
+            let end = inc_offsets[target + 1] as usize;
+            let target_u32 = target as u32;
+            for &predecessor in &inc_sources[start..end] {
+                let pred = predecessor as usize;
+                let pos = cursor[pred] as usize;
+                targets[pos] = target_u32;
+                cursor[pred] = (pos + 1) as u32;
             }
         }
         Self { offsets, targets }
@@ -96,8 +100,8 @@ impl AdjacencyCsr {
 pub(super) fn solve(
     blocks: Vec<BlockId>,
     entry_position: Option<usize>,
-    inc_offsets: &[usize],
-    inc_sources: &[usize],
+    inc_offsets: &[u32],
+    inc_sources: &[u32],
 ) -> DominatorSets {
     let block_count = blocks.len();
     let word_count = block_count.div_ceil(64);
@@ -125,38 +129,78 @@ pub(super) fn solve(
         dirty[position] = false;
     }
     let mut pending = block_count - usize::from(entry_position.is_some());
-    let mut next = vec![0u64; word_count];
-    while pending != 0 {
-        for &position in &order {
-            if !dirty[position] {
-                continue;
-            }
-            dirty[position] = false;
-            pending -= 1;
-            let predecessors = &inc_sources[inc_offsets[position]..inc_offsets[position + 1]];
-            if let Some(&first) = predecessors.first() {
-                let fstart = first * word_count;
-                next.copy_from_slice(&rows[fstart..fstart + word_count]);
-            } else {
-                next.fill(0);
-            }
-            for &predecessor in predecessors.iter().skip(1) {
-                let pstart = predecessor * word_count;
-                for (word, &predecessor_word) in
-                    next.iter_mut().zip(&rows[pstart..pstart + word_count])
-                {
-                    *word &= predecessor_word;
+    if word_count == 1 {
+        while pending != 0 {
+            for &position_u32 in &order {
+                let position = position_u32 as usize;
+                if !dirty[position] {
+                    continue;
+                }
+                dirty[position] = false;
+                pending -= 1;
+                let p_start = inc_offsets[position] as usize;
+                let p_end = inc_offsets[position + 1] as usize;
+                let predecessors = &inc_sources[p_start..p_end];
+                let mut acc = if let Some(&first) = predecessors.first() {
+                    let mut bits = rows[first as usize];
+                    for &predecessor in &predecessors[1..] {
+                        bits &= rows[predecessor as usize];
+                    }
+                    bits
+                } else {
+                    0u64
+                };
+                acc |= 1u64 << position;
+                if rows[position] != acc {
+                    rows[position] = acc;
+                    for &successor in outgoing.neighbors(position) {
+                        let succ = successor as usize;
+                        if !dirty[succ] {
+                            dirty[succ] = true;
+                            pending += 1;
+                        }
+                    }
                 }
             }
-            next[position / 64] |= 1 << (position % 64);
-            let start = position * word_count;
-            let row = &mut rows[start..start + word_count];
-            if row != next.as_slice() {
-                row.copy_from_slice(&next);
-                for &successor in outgoing.neighbors(position) {
-                    if !dirty[successor] {
-                        dirty[successor] = true;
-                        pending += 1;
+        }
+    } else {
+        let mut next = vec![0u64; word_count];
+        while pending != 0 {
+            for &position_u32 in &order {
+                let position = position_u32 as usize;
+                if !dirty[position] {
+                    continue;
+                }
+                dirty[position] = false;
+                pending -= 1;
+                let p_start = inc_offsets[position] as usize;
+                let p_end = inc_offsets[position + 1] as usize;
+                let predecessors = &inc_sources[p_start..p_end];
+                if let Some(&first) = predecessors.first() {
+                    let fstart = first as usize * word_count;
+                    next.copy_from_slice(&rows[fstart..fstart + word_count]);
+                } else {
+                    next.fill(0);
+                }
+                for &predecessor in predecessors.iter().skip(1) {
+                    let pstart = predecessor as usize * word_count;
+                    for (word, &predecessor_word) in
+                        next.iter_mut().zip(&rows[pstart..pstart + word_count])
+                    {
+                        *word &= predecessor_word;
+                    }
+                }
+                next[position / 64] |= 1 << (position % 64);
+                let start = position * word_count;
+                let row = &mut rows[start..start + word_count];
+                if row != next.as_slice() {
+                    row.copy_from_slice(&next);
+                    for &successor in outgoing.neighbors(position) {
+                        let succ = successor as usize;
+                        if !dirty[succ] {
+                            dirty[succ] = true;
+                            pending += 1;
+                        }
                     }
                 }
             }
@@ -173,21 +217,24 @@ fn reverse_postorder(
     outgoing: &AdjacencyCsr,
     block_count: usize,
     entry: Option<usize>,
-) -> Vec<usize> {
+) -> Vec<u32> {
     let mut seen = vec![false; block_count];
     let mut finished = Vec::with_capacity(block_count);
-    let mut pending = Vec::new();
+    let mut pending: Vec<(u32, u32)> = Vec::new();
     for root in entry.into_iter().chain(0..block_count) {
         if seen[root] {
             continue;
         }
         seen[root] = true;
-        pending.push((root, 0usize));
+        pending.push((root as u32, 0u32));
         while let Some((position, next)) = pending.last_mut() {
-            if let Some(&successor) = outgoing.neighbors(*position).get(*next) {
+            let neighbors = outgoing.neighbors(*position as usize);
+            let edge_index = *next as usize;
+            if let Some(&successor) = neighbors.get(edge_index) {
                 *next += 1;
-                if !seen[successor] {
-                    seen[successor] = true;
+                let succ = successor as usize;
+                if !seen[succ] {
+                    seen[succ] = true;
                     pending.push((successor, 0));
                 }
             } else {

@@ -291,17 +291,18 @@ pub fn dominators(
     let entry_position = find_block_position(entry);
     // The entry's incoming row and extra map rows were never consulted. Missing
     // nonentry rows or foreign predecessors retain the original invariant errors.
-    let mut inc_offsets = Vec::with_capacity(blocks.len() + 1);
-    let mut inc_sources = Vec::with_capacity(blocks.len());
+    let mut inc_offsets: Vec<u32> = Vec::with_capacity(blocks.len() + 1);
+    let mut inc_sources: Vec<u32> = Vec::with_capacity(blocks.len());
     inc_offsets.push(0);
     for &block in &blocks {
         if block != entry {
             for predecessor in predecessors(block).expect("all blocks indexed") {
-                inc_sources
-                    .push(find_block_position(predecessor).expect("predecessor block is declared"));
+                let pred_pos =
+                    find_block_position(predecessor).expect("predecessor block is declared");
+                inc_sources.push(u32::try_from(pred_pos).expect("block count fits u32"));
             }
         }
-        inc_offsets.push(inc_sources.len());
+        inc_offsets.push(u32::try_from(inc_sources.len()).expect("edge count fits u32"));
     }
     super::dominance::solve(blocks, entry_position, &inc_offsets, &inc_sources)
 }
