@@ -786,8 +786,7 @@ machine expand_declared_domains_sorted_loop(
                                         false -> {
                                             let cs: u64 = def.child_start;
                                             let cc: u64 = def.child_count;
-                                            match next_stack_len <= work_stack.length && cs <= edges.length && cc <= edges.length - cs
-                                                    && cc <= work_stack.length - next_stack_len {
+                                            match next_stack_len <= work_stack.length && cs <= edges.length && cc <= edges.length - cs && cc <= work_stack.length - next_stack_len {
                                                 false -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                                                 true -> {
                                                     let pushed_len: u64 = copy_slice_to_stack(edges, cs, work_stack, next_stack_len, cc, 0u64);

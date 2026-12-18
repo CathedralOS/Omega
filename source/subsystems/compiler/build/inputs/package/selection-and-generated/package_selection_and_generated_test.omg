@@ -464,11 +464,7 @@ public machine test_finalize_captured_entries_with_scratch_last_wins()
     satisfies PackageSelectionAndGeneratedTests::run
     crashes? Trap
 {
-    let z: |sel|::CapturedEntryKeyed = |sel|::CapturedEntryKeyed {
-        key: 0u64,
-        node_kind: 0u8,
-        payload_id: 0u64
-    };
+    let z: |sel|::CapturedEntryKeyed = |sel|::CapturedEntryKeyed { key: 0u64, node_kind: 0u8, payload_id: 0u64 };
     mutable entries: [|sel|::CapturedEntryKeyed; 8] = [
         |sel|::CapturedEntryKeyed { key: 30u64, node_kind: 1u8, payload_id: 101u64 },
         |sel|::CapturedEntryKeyed { key: 10u64, node_kind: 1u8, payload_id: 102u64 },
