@@ -5,6 +5,7 @@ use emit_pipeline.omg as emitter;
 use x86_flags.omg as flags;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_isa_alpha}/encoding.omg as alpha;
 
 public machine emit_batch(
     text_store: @mutable [u8],
@@ -12,11 +13,32 @@ public machine emit_batch(
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable |emitter|::EmitScratch,
+    function_ids: @mutable [u64],
+    function_offsets: @mutable [u64],
+    call_patch_offsets: @mutable [u64],
+    call_target_machines: @mutable [u64],
+    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     image_output: @mutable [u8],
     first: u64,
     total: u64
 ) -> |emitter|::EmittedNativeImage {
-    |emitter|::emit_batch(text_store, bound, selected_profile, selections, workspace, image_output, first, total)
+    |emitter|::emit_batch(
+        text_store,
+        bound,
+        selected_profile,
+        selections,
+        workspace,
+        function_ids,
+        function_offsets,
+        call_patch_offsets,
+        call_target_machines,
+        alpha_symbols,
+        alpha_patches,
+        image_output,
+        first,
+        total
+    )
 }
 
 public machine x86_flag_events(

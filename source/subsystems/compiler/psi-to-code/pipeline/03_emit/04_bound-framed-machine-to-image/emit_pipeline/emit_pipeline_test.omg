@@ -9,6 +9,7 @@ use {target_vocabulary}/arithmetic.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
+use {backend_isa_alpha}/encoding.omg as alpha;
 use emit_pipeline.omg as emitter;
 use emit_pipeline_entrypoints.omg as epep;
 
@@ -17,6 +18,12 @@ use emit_pipeline_entrypoints.omg as epep;
 public data TestEmitWorkspace {
     state: |emitter|::EmitScratch;
     text_bytes: [u8; 8192];
+    function_ids: [u64; 32];
+    function_offsets: [u64; 32];
+    call_patch_offsets: [u64; 32];
+    call_target_machines: [u64; 32];
+    alpha_symbols: [|alpha|::AlphaPackageSymbol; 32];
+    alpha_patches: [|alpha|::AlphaCallPatch; 32];
 }
 
 public data EmitTestBuffers {
@@ -74,7 +81,22 @@ machine emit_image_with_selections(
     workspace: @mutable TestEmitWorkspace,
     image_output: @mutable [u8]
 ) -> |emitter|::EmittedNativeImage {
-    |emitter|::emit_batch(@mutable workspace.text_bytes[..], bound, profile, selected, @mutable workspace.state, image_output, 0, bound.function_count)
+    |emitter|::emit_batch(
+        @mutable workspace.text_bytes[..],
+        bound,
+        profile,
+        selected,
+        @mutable workspace.state,
+        @mutable workspace.function_ids[..],
+        @mutable workspace.function_offsets[..],
+        @mutable workspace.call_patch_offsets[..],
+        @mutable workspace.call_target_machines[..],
+        @mutable workspace.alpha_symbols[..],
+        @mutable workspace.alpha_patches[..],
+        image_output,
+        0,
+        bound.function_count
+    )
 }
 
 machine emit_image(
@@ -167,6 +189,12 @@ public machine test_pending_batches_keep_the_admitted_entry(
         profile,
         all_sel,
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         0,
         2
@@ -181,6 +209,12 @@ public machine test_pending_batches_keep_the_admitted_entry(
         profile,
         all_sel,
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         1,
         2
@@ -194,6 +228,12 @@ public machine test_pending_batches_keep_the_admitted_entry(
         profile,
         all_sel,
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         0,
         2
@@ -207,6 +247,12 @@ public machine test_pending_batches_keep_the_admitted_entry(
         profile,
         all_sel,
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         1,
         2
@@ -219,6 +265,12 @@ public machine test_pending_batches_keep_the_admitted_entry(
         profile,
         all_sel,
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         0,
         2
@@ -231,6 +283,12 @@ public machine test_pending_batches_keep_the_admitted_entry(
         profile,
         all_sel,
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         1,
         2
@@ -244,6 +302,12 @@ public machine test_pending_batches_keep_the_admitted_entry(
         profile,
         all_sel,
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         0,
         2
@@ -255,6 +319,12 @@ public machine test_pending_batches_keep_the_admitted_entry(
         profile,
         all_sel,
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         1,
         2
@@ -1066,7 +1136,7 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
     );
     require_ok(x64_img.admitted && x64_img.status == |emitter|::EMIT_OK);
     require_ok(bufs.workspace.state.call_patch_count == 1u64);
-    require_ok(bufs.workspace.state.function_offsets[1] > bufs.workspace.state.function_offsets[0]);
+    require_ok(bufs.workspace.function_offsets[1] > bufs.workspace.function_offsets[0]);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. macOS ARM64 signed Mach-O: entry saves LR, calls helper via BL imm26, restores LR and returns.
@@ -1079,7 +1149,7 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
     );
     require_ok(arm_img.admitted && arm_img.status == |emitter|::EMIT_OK);
     require_ok(bufs.workspace.state.call_patch_count == 1u64);
-    require_ok(bufs.workspace.state.function_offsets[1] > bufs.workspace.state.function_offsets[0]);
+    require_ok(bufs.workspace.function_offsets[1] > bufs.workspace.function_offsets[0]);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
     // 3. Negative twin: direct call to nonexistent machine_id = 99 fails closed.
@@ -1401,7 +1471,7 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
         @mutable bufs.image_output[..]
     );
     require_ok(x64_img.admitted && x64_img.status == |emitter|::EMIT_OK);
-    require_ok(bufs.workspace.state.function_offsets[1] > 0u64);
+    require_ok(bufs.workspace.function_offsets[1] > 0u64);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. macOS ARM64 signed Mach-O: entry_address advances past helper function offset,
@@ -1421,7 +1491,7 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     // Followed at offset 8 by `LSL x0, x0, #1` = `UBFM x0, x0, #63, #62` = 0xD37F_F800 (`00 f8 7f d3`).
     require_ok(bufs.workspace.text_bytes[8] == 0u8 && bufs.workspace.text_bytes[9] == 248u8 && bufs.workspace.text_bytes[10] == 127u8 && bufs.workspace.text_bytes[11] == 211u8);
     // Entry function (offset 16, frame_bytes = 32): word 1 at offset 20 is `STR X30, [SP, #24]` = 0xF900_0FFE (`fe 0f 00 f9`).
-    let entry_off: u64 = bufs.workspace.state.function_offsets[1];
+    let entry_off: u64 = bufs.workspace.function_offsets[1];
     require_ok(entry_off == 16u64);
     require_ok(bufs.workspace.text_bytes[20] == 254u8 && bufs.workspace.text_bytes[21] == 15u8 && bufs.workspace.text_bytes[22] == 0u8 && bufs.workspace.text_bytes[23] == 249u8);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
@@ -5388,6 +5458,12 @@ public machine test_jump_patch_crosses_text_page(
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         0,
         bufs.bound.function_count
@@ -5773,7 +5849,7 @@ public machine test_direct_result_pair_swaps_and_spills(
         @mutable bufs.image_output[..]
     );
     require_ok(x64.admitted);
-    let x: u64 = bufs.workspace.state.call_patch_offsets[0] +| 4;
+    let x: u64 = bufs.workspace.call_patch_offsets[0] +| 4;
     // mov r11,rax / mov rax,rdx / mov rdx,r11
     let x_swap: [u8; 9] = [0x49, 0x89, 0xc3, 0x48, 0x89, 0xd0, 0x4c, 0x89, 0xda];
     require_ok(matches(@bufs.workspace.text_bytes[..], x, @x_swap[..], 0));
@@ -5789,7 +5865,7 @@ public machine test_direct_result_pair_swaps_and_spills(
         @mutable bufs.image_output[..]
     );
     require_ok(arm.admitted);
-    let a: u64 = bufs.workspace.state.call_patch_offsets[0] +| 4;
+    let a: u64 = bufs.workspace.call_patch_offsets[0] +| 4;
     // mov x15,x0 / mov x0,x1 / mov x1,x15
     let a_swap: [u8; 12] = [
         0xef,
@@ -5878,7 +5954,7 @@ public machine test_indirect_result_addresses_follow_the_target_abi(
         @mutable bufs.image_output[..]
     );
     require_ok(arm.admitted);
-    let at: u64 = bufs.workspace.state.call_patch_offsets[0];
+    let at: u64 = bufs.workspace.call_patch_offsets[0];
     let before: u64 = at -| 4;
     let after: u64 = at +| 4;
     // add x8, sp, #0 and add x0, sp, #0 on either side of BL
@@ -5957,6 +6033,12 @@ public machine test_emit_pipeline_entrypoints(
         |target_profile_mod|::PROFILE_NONE,
         |selections|::opt_selections_empty(),
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         0u64,
         0u64
@@ -6115,6 +6197,7 @@ public machine test_emit_pipeline_cases(
     run_emit_subtest::<test_emit_instruction_forms>();
     run_emit_subtest::<test_emit_pipeline_entrypoints>();
     run_emit_subtest::<test_emit_alpha_batched_relocatable_link>();
+    run_emit_subtest::<test_emit_alpha_batched_over_128_functions>();
 }
 
 public machine test_entry_after_trap_block(
@@ -6209,6 +6292,12 @@ public machine test_emit_alpha_batched_relocatable_link(
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         no_opts,
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         0u64,
         2u64
@@ -6247,6 +6336,12 @@ public machine test_emit_alpha_batched_relocatable_link(
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         no_opts,
         @mutable bufs.workspace.state,
+        @mutable bufs.workspace.function_ids[..],
+        @mutable bufs.workspace.function_offsets[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.call_target_machines[..],
+        @mutable bufs.workspace.alpha_symbols[..],
+        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         1u64,
         2u64
@@ -6256,4 +6351,214 @@ public machine test_emit_alpha_batched_relocatable_link(
     require_ok(final_res.image_byte_length > 31u64 && final_res.encoded_instruction_count == 1u64);
     // Entry stub begins with IMM R1, FRAME_STACK_ORIGIN (opcode 1, reg 1) and ends with HALT 0 (opcode 0, reg 0).
     require_ok(bufs.image_output[0u64] == 1u8 && bufs.image_output[1u64] == 1u8 && bufs.image_output[29u64] == 0u8 && bufs.image_output[30u64] == 0u8);
+}
+
+machine seed_alpha_chain_batch(
+    bound: @mutable |bound_ir|::BoundFramedMachineProgram,
+    first_index: u64,
+    batch_count: u64,
+    total_functions: u64
+)
+    requires batch_count > 0u64
+        && batch_count <= 16u64
+        && total_functions <= 1024u64
+        && first_index <= total_functions
+        && batch_count <= total_functions - first_index
+{
+    bound.admitted = true;
+    bound.target_arch = |bound_ir|::BOUND_ARCH_ALPHA;
+    bound.abi = |bound_ir|::BOUND_ABI_ALPHA;
+    bound.frame_protocol_codec = |bound_ir|::BOUND_CODEC_ALPHA;
+    bound.entry_machine_id = 1u64;
+    bound.function_count = batch_count;
+    bound.block_count = batch_count;
+    fill_chain(bound, first_index, 0u64, batch_count, total_functions, 0u64);
+
+    machine fill_chain(
+        prog: @mutable |bound_ir|::BoundFramedMachineProgram,
+        base: u64,
+        local_idx: u64,
+        count: u64,
+        total: u64,
+        inst_cursor: u64
+    )
+        requires local_idx <= count && count <= 16u64 && total <= 1024u64 && base <= total && count <= total - base && inst_cursor <= local_idx
+        terminates by count - local_idx
+    {
+        transition local_idx < count {
+            false -> {
+                prog.instruction_count = inst_cursor;
+            },
+            true -> {
+                let global_idx: u64 = base + local_idx;
+                let machine_id: u64 = global_idx + 1u64;
+                let calls_next: bool = global_idx + 1u64 < total;
+                let inst_len: u64 = match calls_next {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                prog.functions[local_idx] = |bound_ir|::BoundFunctionEntry {
+                    machine_id: machine_id,
+                    entry_block_id: local_idx + 1u64,
+                    parameter_count: 0u64,
+                    blocks_start: local_idx,
+                    blocks_len: 1u64,
+                    has_calls: calls_next,
+                    ..
+                };
+                prog.blocks[local_idx] = |bound_ir|::BoundBlockEntry {
+                    block_id: local_idx + 1u64,
+                    instructions_start: inst_cursor,
+                    instructions_len: inst_len
+                };
+                match calls_next {
+                    true -> {
+                        prog.instructions[inst_cursor] = |bound_ir|::BoundInstructionEntry {
+                            opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+                            destination_preg: |bound_ir|::PHYS_REG_NONE,
+                            call_target_id: total,
+                            call_arg_start: 0u64,
+                            call_arg_count: 0u64,
+                            ..
+                        };
+                    },
+                    false -> {}
+                };
+                prog.terminators[local_idx].terminator_kind = |selected_ir|::SEL_TERM_RETURN_UNIT;
+                fill_chain(prog, base, local_idx + 1u64, count, total, inst_cursor + inst_len)
+            }
+        }
+    }
+}
+
+machine run_alpha_chain_batches(
+    bound: @mutable |bound_ir|::BoundFramedMachineProgram,
+    text_store: @mutable [u8],
+    workspace: @mutable |emitter|::EmitScratch,
+    function_ids: @mutable [u64],
+    function_offsets: @mutable [u64],
+    call_patch_offsets: @mutable [u64],
+    call_target_machines: @mutable [u64],
+    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    alpha_patches: @mutable [|alpha|::AlphaCallPatch],
+    image_output: @mutable [u8],
+    first_index: u64,
+    total_functions: u64
+) -> |emitter|::EmittedNativeImage
+    requires first_index < total_functions && total_functions <= 1024u64
+    terminates by total_functions - first_index
+{
+    let remaining: u64 = total_functions - first_index;
+    let batch_count: u64 = match remaining <= 16u64 {
+        true -> remaining,
+        false -> 16u64
+    };
+    seed_alpha_chain_batch(bound, first_index, batch_count, total_functions);
+    let no_opts: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
+    let res: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+        text_store,
+        bound,
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        no_opts,
+        workspace,
+        function_ids,
+        function_offsets,
+        call_patch_offsets,
+        call_target_machines,
+        alpha_symbols,
+        alpha_patches,
+        image_output,
+        first_index,
+        total_functions
+    );
+    transition batch_count < remaining && !res.admitted && res.status == |emitter|::EMIT_BATCH_PENDING {
+        true ->
+            run_alpha_chain_batches(
+                bound,
+                text_store,
+                workspace,
+                function_ids,
+                function_offsets,
+                call_patch_offsets,
+                call_target_machines,
+                alpha_symbols,
+                alpha_patches,
+                image_output,
+                first_index + batch_count,
+                total_functions
+            ),
+        false -> res
+    }
+}
+
+// Verify caller-supplied slice tables lift the old 128-function and 128-patch
+// caps for batched Alpha emission (160 functions across 10 batches with 159
+// forward calls) and fail closed when either caller slice is undersized.
+public machine test_emit_alpha_batched_over_128_functions(
+    bufs: @mutable EmitTestBuffers
+)
+    crashes? Trap
+{
+    mutable large_text: [u8; 32768];
+    mutable large_symbols: [|alpha|::AlphaPackageSymbol; 160];
+    mutable large_patches: [|alpha|::AlphaCallPatch; 160];
+    mutable empty_ids: [u64; 0];
+    mutable empty_offsets: [u64; 0];
+    mutable empty_patch_offsets: [u64; 0];
+    mutable empty_targets: [u64; 0];
+
+    // Positive twin: 160 functions across 10 batches of 16, 159 forward calls.
+    let ok_res: |emitter|::EmittedNativeImage = run_alpha_chain_batches(
+        @mutable bufs.bound,
+        @mutable large_text[..],
+        @mutable bufs.workspace.state,
+        @mutable empty_ids[..],
+        @mutable empty_offsets[..],
+        @mutable empty_patch_offsets[..],
+        @mutable empty_targets[..],
+        @mutable large_symbols[..],
+        @mutable large_patches[..],
+        @mutable bufs.image_output[..],
+        0u64,
+        160u64
+    );
+    require_ok(ok_res.admitted && ok_res.status == |emitter|::EMIT_OK);
+    require_ok(ok_res.object_format == |target_profile_mod|::FMT_ALPHA_TAPE && ok_res.architecture == |target_profile_mod|::ARCH_ALPHA);
+    require_ok(ok_res.encoded_instruction_count == 159u64 && bufs.workspace.state.call_patch_count == 144u64);
+    require_ok(ok_res.image_byte_length > 31u64 && bufs.image_output[0u64] == 1u8 && bufs.image_output[1u64] == 1u8 && bufs.image_output[29u64] == 0u8
+        && bufs.image_output[30u64] == 0u8);
+
+    // Negative twin 1: symbol table capped at 128 refuses a 160-function program.
+    let small_syms_res: |emitter|::EmittedNativeImage = run_alpha_chain_batches(
+        @mutable bufs.bound,
+        @mutable large_text[..],
+        @mutable bufs.workspace.state,
+        @mutable empty_ids[..],
+        @mutable empty_offsets[..],
+        @mutable empty_patch_offsets[..],
+        @mutable empty_targets[..],
+        @mutable large_symbols[..128],
+        @mutable large_patches[..],
+        @mutable bufs.image_output[..],
+        0u64,
+        160u64
+    );
+    require_ok(!small_syms_res.admitted && small_syms_res.status == |emitter|::EMIT_REFUSAL_EMPTY_PROGRAM);
+
+    // Negative twin 2: patch table capped at 128 refuses a 159-call program.
+    let small_patches_res: |emitter|::EmittedNativeImage = run_alpha_chain_batches(
+        @mutable bufs.bound,
+        @mutable large_text[..],
+        @mutable bufs.workspace.state,
+        @mutable empty_ids[..],
+        @mutable empty_offsets[..],
+        @mutable empty_patch_offsets[..],
+        @mutable empty_targets[..],
+        @mutable large_symbols[..],
+        @mutable large_patches[..128],
+        @mutable bufs.image_output[..],
+        0u64,
+        160u64
+    );
+    require_ok(!small_patches_res.admitted && small_patches_res.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
 }

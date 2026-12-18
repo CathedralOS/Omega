@@ -793,9 +793,11 @@ public machine emit_foreign_export_directory(
                     true -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES,
                     false -> {
                         let cur: SharedExportSpec = exps[exp_idx];
-                        match cur.name_len == 0u64 || cur.name_offset > pool.length || cur.name_len > pool.length - cur.name_offset {
-                            true -> EXPORT_DIR_ERR_INVALID_NAME,
-                            false -> {
+                        let cur_off: u64 = cur.name_offset;
+                        let cur_len: u64 = cur.name_len;
+                        transition cur_len > 0u64 && cur_off <= pool.length && cur_len <= pool.length - cur_off {
+                            false -> EXPORT_DIR_ERR_INVALID_NAME,
+                            true -> {
                                 match idx == 0u64 {
                                     true -> validate_named_order(pool, exps, order, idx + 1u64),
                                     false -> {
@@ -804,17 +806,12 @@ public machine emit_foreign_export_directory(
                                             true -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES,
                                             false -> {
                                                 let prev: SharedExportSpec = exps[prev_idx];
-                                                match prev.name_offset > pool.length || prev.name_len > pool.length - prev.name_offset {
-                                                    true -> EXPORT_DIR_ERR_INVALID_NAME,
-                                                    false -> {
-                                                        match slice_bytes_strictly_lt(
-                                                                pool,
-                                                                prev.name_offset,
-                                                                prev.name_len,
-                                                                cur.name_offset,
-                                                                cur.name_len,
-                                                                0u64
-                                                            ) {
+                                                let prev_off: u64 = prev.name_offset;
+                                                let prev_len: u64 = prev.name_len;
+                                                transition prev_off <= pool.length && prev_len <= pool.length - prev_off {
+                                                    false -> EXPORT_DIR_ERR_INVALID_NAME,
+                                                    true -> {
+                                                        match slice_bytes_strictly_lt(pool, prev_off, prev_len, cur_off, cur_len, 0u64) {
                                                             false -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES,
                                                             true -> validate_named_order(pool, exps, order, idx + 1u64)
                                                         }
@@ -852,17 +849,19 @@ public machine emit_foreign_export_directory(
                     true -> WriteStringsResult { ok: false, next_pos: pos },
                     false -> {
                         let spec: SharedExportSpec = exps[exp_idx];
-                        match spec.name_offset > pool.length || spec.name_len > 4294967295u64 || pos > 4294967295u64 {
-                            true -> WriteStringsResult { ok: false, next_pos: pos },
-                            false -> {
-                                match spec.name_len > pool.length - spec.name_offset {
-                                    true -> WriteStringsResult { ok: false, next_pos: pos },
-                                    false -> {
+                        let spec_off: u64 = spec.name_offset;
+                        let spec_len: u64 = spec.name_len;
+                        transition spec_off <= pool.length && spec_len <= 4294967295u64 && pos <= 4294967295u64 {
+                            false -> WriteStringsResult { ok: false, next_pos: pos },
+                            true -> {
+                                transition spec_len <= pool.length - spec_off {
+                                    false -> WriteStringsResult { ok: false, next_pos: pos },
+                                    true -> {
                                         out_offsets[idx] = pos;
-                                        let copied: bool = copy_nul_terminated(pool, spec.name_offset, spec.name_len, buf, pos, 0u64);
+                                        let copied: bool = copy_nul_terminated(pool, spec_off, spec_len, buf, pos, 0u64);
                                         match copied {
                                             false -> WriteStringsResult { ok: false, next_pos: pos },
-                                            true -> write_named_strings(pool, exps, order, out_offsets, buf, pos + spec.name_len + 1u64, idx + 1u64)
+                                            true -> write_named_strings(pool, exps, order, out_offsets, buf, pos + spec_len + 1u64, idx + 1u64)
                                         }
                                     }
                                 }

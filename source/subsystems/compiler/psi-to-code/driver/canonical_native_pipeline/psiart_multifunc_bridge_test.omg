@@ -1221,8 +1221,8 @@ public machine test_native_direct_calls_across_eighteen_machines(
         requires caller <= 16 && callee <= 17
         crashes? Trap
     {
-        let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_offsets[caller];
-        let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.function_offsets[callee];
+        let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.call_patch_offsets[caller];
+        let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.function_offsets[callee];
         require_ok(patch <= 65532 && image.text_file_offset <= 65532 - patch);
         let at: u64 = image.text_file_offset + patch;
         require_ok(at <= 65532);
