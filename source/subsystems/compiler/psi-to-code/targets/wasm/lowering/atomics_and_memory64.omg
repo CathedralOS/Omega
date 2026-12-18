@@ -242,6 +242,9 @@ public const OP_F64_CONVERT_I64_U: u8 = 125u8;
 public const OP_F64_PROMOTE_F32: u8 = 126u8;
 public const OP_I32_REINTERPRET_F32: u8 = 127u8;
 public const OP_I64_REINTERPRET_F64: u8 = 128u8;
+public const OP_I32_DIV_U: u8 = 129u8;
+public const OP_I32_LOAD: u8 = 130u8;
+public const OP_I32_LOAD8_U: u8 = 131u8;
 
 public data AtomicsCapabilities [copy] {
     shared_memory: bool;

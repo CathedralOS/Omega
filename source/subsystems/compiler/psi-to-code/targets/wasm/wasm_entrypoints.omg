@@ -24,6 +24,7 @@ use lowering/lower_storage_and_scalar.omg as lss;
 use lowering/memory_layout.omg as mlay;
 use lowering/ops_atomic_and_bswap.omg as oab;
 use lowering/ops_float_and_workers.omg as ofw;
+use lowering/ops_views_and_refs.omg as ovr;
 use lowering/peephole.omg as peep;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
@@ -683,4 +684,89 @@ public machine wasm_emit_bswap64(
     ensures result.count <= out_ops.length
 {
     |oab|::emit_bswap64(tmp_local, out_ops, start_cursor)
+}
+
+public machine wasm_emit_stride_mul(
+    stride: u64,
+    is_memory64: bool,
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ovr|::emit_stride_mul(stride, is_memory64, out_ops, start_cursor)
+}
+
+public machine wasm_emit_stride_div_u(
+    stride: u64,
+    is_memory64: bool,
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ovr|::emit_stride_div_u(stride, is_memory64, out_ops, start_cursor)
+}
+
+public machine wasm_emit_integer_comparison_op(
+    req: |ovr|::IntCompareRequest,
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ovr|::emit_integer_comparison_op(req, out_ops, start_cursor)
+}
+
+public machine wasm_emit_subslice_bounds_and_descriptor(
+    req: |ovr|::SubsliceRequest,
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ovr|::emit_subslice_bounds_and_descriptor(req, out_ops, start_cursor)
+}
+
+public machine wasm_emit_view_element_addr(
+    req: |ovr|::ViewIndexRequest,
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ovr|::emit_view_element_addr(req, out_ops, start_cursor)
+}
+
+public machine wasm_emit_establish_byte_sequence_literal(
+    ptr_addr: u64,
+    byte_len: u64,
+    pointer_size: u64,
+    is_memory64: bool,
+    tmp_addr_a: u32,
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ovr|::emit_establish_byte_sequence_literal(ptr_addr, byte_len, pointer_size, is_memory64, tmp_addr_a, out_ops, start_cursor)
+}
+
+public machine wasm_emit_establish_reference_direct(
+    src_offset: u64,
+    ref_addr_offset: u64,
+    is_memory64: bool,
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ovr|::emit_establish_reference_direct(src_offset, ref_addr_offset, is_memory64, out_ops, start_cursor)
 }

@@ -125,8 +125,7 @@ pub(super) fn lower_operation(
             let ptr = ctx.arena.intern_static(bytes, 1);
             let len = bytes.len() as u64;
             ctx.record_place_ptr(place.id, out);
-            out.push(Instruction::LocalSet(ctx.tmp_addr_a));
-            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
+            out.push(Instruction::LocalTee(ctx.tmp_addr_a));
             emit_addr_const(ptr, ctx.is_memory64, out);
             emit_addr_store(0, ctx.is_memory64, out);
             out.push(Instruction::LocalGet(ctx.tmp_addr_a));
@@ -939,12 +938,7 @@ pub(super) fn lower_operation(
                 }
                 (ElementViewRegion::WholeRepresentation { source_length, .. }, _) => {
                     ctx.push_value_as_addr(*source_length, out);
-                    emit_addr_const(elem_stride.max(1), ctx.is_memory64, out);
-                    out.push(if ctx.is_memory64 {
-                        Instruction::I64DivU
-                    } else {
-                        Instruction::I32DivU
-                    });
+                    emit_stride_div_u(elem_stride.max(1), ctx.is_memory64, out);
                     out.push(Instruction::LocalSet(len_tmp));
                 }
                 (ElementViewRegion::RepresentationBytes { start, end, .. }, _) => {
@@ -961,12 +955,7 @@ pub(super) fn lower_operation(
                         ctx.tmp_i64_b,
                         out,
                     );
-                    emit_addr_const(elem_stride.max(1), ctx.is_memory64, out);
-                    out.push(if ctx.is_memory64 {
-                        Instruction::I64DivU
-                    } else {
-                        Instruction::I32DivU
-                    });
+                    emit_stride_div_u(elem_stride.max(1), ctx.is_memory64, out);
                     out.push(Instruction::LocalSet(len_tmp));
                 }
             }
@@ -1015,14 +1004,7 @@ pub(super) fn lower_operation(
                     |(stride, ety, esc, _, _)| (stride.max(1), ety, esc),
                 );
             ctx.push_value_as_addr(*index, out);
-            if elem_stride != 1 {
-                emit_addr_const(elem_stride, ctx.is_memory64, out);
-                out.push(if ctx.is_memory64 {
-                    Instruction::I64Mul
-                } else {
-                    Instruction::I32Mul
-                });
-            }
+            emit_stride_mul(elem_stride, ctx.is_memory64, out);
             emit_addr_add(ctx.is_memory64, out);
             let (field_off, _, _) = ctx.resolve_path_from(elem_ty, elem_scalar, path, out);
             emit_scalar_load(result.scalar_type, field_off, ctx.is_memory64, out);
@@ -1060,14 +1042,7 @@ pub(super) fn lower_operation(
                     |(stride, ety, esc, _, _)| (stride.max(1), ety, esc),
                 );
             ctx.push_value_as_addr(*index, out);
-            if elem_stride != 1 {
-                emit_addr_const(elem_stride, ctx.is_memory64, out);
-                out.push(if ctx.is_memory64 {
-                    Instruction::I64Mul
-                } else {
-                    Instruction::I32Mul
-                });
-            }
+            emit_stride_mul(elem_stride, ctx.is_memory64, out);
             emit_addr_add(ctx.is_memory64, out);
             let (field_off, _, _) = ctx.resolve_path_from(elem_ty, elem_scalar, path, out);
             out.push(Instruction::LocalGet(vloc));
@@ -1109,10 +1084,10 @@ pub(super) fn lower_operation(
             ctx.push_value_as_i64(*end, out);
             ctx.push_value_as_i64(*length, out);
             out.push(Instruction::I64GtU);
-            emit_trap_if_true(out);
             ctx.push_value_as_i64(*start, out);
             ctx.push_value_as_i64(*end, out);
             out.push(Instruction::I64GtU);
+            out.push(Instruction::I32Or);
             emit_trap_if_true(out);
 
             let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
@@ -1150,23 +1125,16 @@ pub(super) fn lower_operation(
             ctx.push_value_as_i64(*end, out);
             ctx.push_value_as_i64(*length, out);
             out.push(Instruction::I64GtU);
-            emit_trap_if_true(out);
             ctx.push_value_as_i64(*start, out);
             ctx.push_value_as_i64(*end, out);
             out.push(Instruction::I64GtU);
+            out.push(Instruction::I32Or);
             emit_trap_if_true(out);
 
             let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
             emit_addr_load(off, ctx.is_memory64, out);
             ctx.push_value_as_addr(*start, out);
-            if stride != 1 {
-                emit_addr_const(stride, ctx.is_memory64, out);
-                out.push(if ctx.is_memory64 {
-                    Instruction::I64Mul
-                } else {
-                    Instruction::I32Mul
-                });
-            }
+            emit_stride_mul(stride, ctx.is_memory64, out);
             emit_addr_add(ctx.is_memory64, out);
             out.push(Instruction::LocalSet(ctx.tmp_addr_a));
 
@@ -1295,15 +1263,11 @@ pub(super) fn lower_operation(
         AbstractOperation::EstablishReference { result, source, .. } => {
             ctx.place_types.insert(result.place, result.structural_type);
             ctx.record_place_ptr(result.place, out);
-            out.push(Instruction::LocalSet(ctx.tmp_addr_a));
             let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
             if off > 0 {
                 emit_addr_const(off, ctx.is_memory64, out);
                 emit_addr_add(ctx.is_memory64, out);
             }
-            out.push(Instruction::LocalSet(ctx.tmp_addr_b));
-            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-            out.push(Instruction::LocalGet(ctx.tmp_addr_b));
             emit_addr_store(
                 u64::from(ctx.layouts.reference_layout.address_byte_offset),
                 ctx.is_memory64,
@@ -2119,6 +2083,54 @@ pub(super) fn lower_operation(
     Ok(())
 }
 
+/// Scale an address-typed element index on the stack by `stride` bytes,
+/// eliding unit strides and using shifts for power-of-two strides.
+fn emit_stride_mul(stride: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+    if stride <= 1 {
+        return;
+    }
+    if stride.is_power_of_two() {
+        let shift = u64::from(stride.trailing_zeros());
+        emit_addr_const(shift, is_memory64, out);
+        out.push(if is_memory64 {
+            Instruction::I64Shl
+        } else {
+            Instruction::I32Shl
+        });
+    } else {
+        emit_addr_const(stride, is_memory64, out);
+        out.push(if is_memory64 {
+            Instruction::I64Mul
+        } else {
+            Instruction::I32Mul
+        });
+    }
+}
+
+/// Divide an unsigned address-typed byte length on the stack by `stride`,
+/// eliding unit strides and using unsigned right shifts for power-of-two strides.
+fn emit_stride_div_u(stride: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+    if stride <= 1 {
+        return;
+    }
+    if stride.is_power_of_two() {
+        let shift = u64::from(stride.trailing_zeros());
+        emit_addr_const(shift, is_memory64, out);
+        out.push(if is_memory64 {
+            Instruction::I64ShrU
+        } else {
+            Instruction::I32ShrU
+        });
+    } else {
+        emit_addr_const(stride, is_memory64, out);
+        out.push(if is_memory64 {
+            Instruction::I64DivU
+        } else {
+            Instruction::I32DivU
+        });
+    }
+}
+
 /// Emit `((x & 0x00FF_00FF) rotr 8) | ((x & 0xFF00_FF00) rotl 8)` (11 Wasm ops vs 19).
 fn emit_bswap32(tmp: u32, out: &mut Vec<Instruction>) {
     out.extend([
@@ -2168,7 +2180,7 @@ fn emit_bswap64(tmp: u32, out: &mut Vec<Instruction>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{emit_bswap32, emit_bswap64};
+    use super::{emit_bswap32, emit_bswap64, emit_stride_div_u, emit_stride_mul};
     use crate::wasm::codec::{
         DefinedFunction, Export, ExportKind, FuncType, Instruction, ValType, WasmModule,
     };
@@ -2345,5 +2357,28 @@ mod tests {
             },
         )
         .expect("compact bswap32/bswap64 Wasm module validates cleanly");
+    }
+
+    #[test]
+    fn stride_mul_and_div_elide_unit_and_shift_powers_of_two() {
+        let mut ops = Vec::new();
+        emit_stride_mul(1, false, &mut ops);
+        emit_stride_div_u(1, true, &mut ops);
+        assert!(ops.is_empty());
+
+        emit_stride_mul(8, false, &mut ops);
+        assert_eq!(ops, vec![Instruction::I32Const(3), Instruction::I32Shl]);
+
+        ops.clear();
+        emit_stride_div_u(16, true, &mut ops);
+        assert_eq!(ops, vec![Instruction::I64Const(4), Instruction::I64ShrU]);
+
+        ops.clear();
+        emit_stride_mul(12, false, &mut ops);
+        assert_eq!(ops, vec![Instruction::I32Const(12), Instruction::I32Mul]);
+
+        ops.clear();
+        emit_stride_div_u(12, true, &mut ops);
+        assert_eq!(ops, vec![Instruction::I64Const(12), Instruction::I64DivU]);
     }
 }
