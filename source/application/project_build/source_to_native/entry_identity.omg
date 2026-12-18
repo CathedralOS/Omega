@@ -14,7 +14,6 @@ use {compiler_source_to_psi}/driver/source_batch/entry/entry_realization.omg as 
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_candidates.omg as frontend;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_calling.omg as calling;
-use {syntax_trees_text}/names/identifiers.omg as ids;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {psi_application_identity}/encoding.omg;
@@ -130,13 +129,8 @@ public machine retain(
                         workspace,
                         @mutable surface.types
                     );
-                    transition names.realization.generation == generation && names.plan.helper != 0 && bind_realization(
-                            path,
-                            @input[start..start + size],
-                            @owner.digest,
-                            @workspace.page.roots.tables.type_references.generated_names,
-                            names
-                        ) && names.plan.vocabulary_id == calling_file.source_id && |symbols|::retain_contract_module(
+                    transition names.realization.generation == generation && names.plan.helper != 0 && bind_realization(input, file, @owner.digest, names)
+                            && names.plan.vocabulary_id == calling_file.source_id && |symbols|::retain_contract_module(
                             @mutable workspace.symbols,
                             names.plan.scope
                         ) {
@@ -285,28 +279,29 @@ machine exact_name(
     exact.ok
 }
 
-// The realization's source-owned machine name is Alias::plan. Its
-// entry state keeps the authored final component, giving Alias::plan::plan.
+// The checked conformance supplies the contract alias. Rust's nominal_source
+// identifies the implementation by the installed file and the authored
+// method instead. Its entry state carries that method name once more.
 machine bind_realization(
-    path: @[u8],
-    source: @[u8],
+    input: @[u8],
+    file: |driver|::EntryContractSourceFile,
     owner: @[u8; 32],
-    arena: @|ids|::IdentifierTextArena,
     names: @mutable Names
 ) -> bool {
-    let name: |ids|::Identifier = names.realization.name;
-    let start: u64 = name.owned_start;
-    let len: u64 = name.owned_len;
-    let prefix: u64 = |policy|::module_end(path, path.length);
-    let entry: @[u8] = |calling|::text(source, names.realization.entry);
+    let route: u64 = file.relative_source.offset;
+    let length: u64 = file.relative_source.length;
+    let start: u64 = file.source.offset;
+    let size: u64 = file.source.length;
     transition {
-        prefix == 0 || prefix >= path.length || entry.length == 0 || name.kind != |ids|::IDENT_KIND_OWNED -> false,
-        arena.owned_len > arena.owned_bytes.length || start > arena.owned_len || len > arena.owned_len - start || len == 0 -> false,
+        length == 0 || route > input.length || length > input.length - route -> false,
+        start > input.length || size > input.length - start -> false,
         _ -> {
+            let entry: @[u8] = |calling|::text(@input[start..start + size], names.realization.entry);
             mutable qualified: |policy|::Text;
-            |policy|::start(@mutable qualified, @path[..prefix]);
-            |policy|::append(@mutable qualified, @arena.owned_bytes[start..start + len]);
-            let valid: bool = qualified.writer.ok && exact_name(|policy|::text(@qualified), owner, @mutable names.policy_machine);
+            |policy|::start(@mutable qualified, @input[route..route + length]);
+            |policy|::append(@mutable qualified, "::");
+            |policy|::append(@mutable qualified, entry);
+            let valid: bool = entry.length != 0 && qualified.writer.ok && exact_name(|policy|::text(@qualified), owner, @mutable names.policy_machine);
             |policy|::append(@mutable qualified, "::");
             |policy|::append(@mutable qualified, entry);
             valid && qualified.writer.ok && exact_name(|policy|::text(@qualified), owner, @mutable names.policy_entry)
