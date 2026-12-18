@@ -495,7 +495,9 @@ machine op_in_codec_guarantee_fragment(
     positive_lower: bool
 ) -> bool {
     transition {
-        op.kind == |scalar|::SCALAR_CALL -> |codec|::callee_has_wire_ensures(input, op.callee),
+        // The codec checks forward calls against the complete machine
+        // table and rejects circular evidence before applying any bound.
+        op.kind == |scalar|::SCALAR_CALL -> op.callee > input.machine_count +| 1 || |codec|::callee_has_wire_ensures(input, op.callee),
         op.kind == |codec|::OP_STRUCTURAL_DISPATCH -> {
             transition op.constant < input.struct_op_count && op.constant < input.struct_ops.length {
                 false -> false,
@@ -510,6 +512,7 @@ machine op_in_codec_guarantee_fragment(
         _ ->
             match |scalar|::leaf_operands(op.kind) {
                 |scalar|::ScalarLeafOperands::IntegerLiteral -> true,
+                |scalar|::ScalarLeafOperands::IntegerComparison -> true,
                 |scalar|::ScalarLeafOperands::UnaryInteger -> true,
                 |scalar|::ScalarLeafOperands::BinaryInteger -> true,
                 |scalar|::ScalarLeafOperands::WideningInteger -> true,
@@ -539,26 +542,33 @@ machine block_ops_in_codec_guarantee_fragment(
     }
 }
 
-// The unsigned literal verifier also follows scalar dispatch and
-// one-value joins. Classify the sources here, without testing the actual
-// bounds. An out-of-range literal must reach the verifier and fail there.
-machine literal_dispatch(
+// Classify the available proof forms once. The wire verifier checks
+// the actual bound, including the guard on each return edge.
+data ReturnSources [copy] {
+    literals: bool;
+    intervals: bool;
+    returned: bool;
+}
+
+machine return_sources(
     program: @|ir|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
     start: u64,
     input: @|codec|::CanonicalPublishInput,
     first: u64,
     remaining: u64,
-    found_return: bool
-) -> bool
+    positive_lower: bool,
+    sources: ReturnSources
+) -> ReturnSources
     terminates by remaining
 {
     transition {
-        remaining == 0 -> found_return,
-        first >= input.blocks.rows.length || remaining > input.blocks.rows.length - first -> false,
+        remaining == 0 -> sources,
+        first >= input.blocks.rows.length || remaining > input.blocks.rows.length - first -> ReturnSources { .. },
+        !branch_is_open(program, verdict, start +| (remaining - 1)) -> ReturnSources { .. },
         _ -> {
             let row: |scalar|::ScalarBlock = input.blocks.rows[first + remaining - 1];
-            let supported: bool = match row.exit {
+            let literal: bool = match row.exit {
                 |scalar|::ScalarExit::Return { value,.. } -> local_source(input, row, value),
                 |scalar|::ScalarExit::Jump { successor } ->
                     successor.argument_count == 0 || (successor.argument_count == 1 && successor.argument_start < input.arg_count && successor.argument_start < input.args.length
@@ -566,12 +576,28 @@ machine literal_dispatch(
                 |scalar|::ScalarExit::Conditional { .. } -> true,
                 _ -> false
             };
-            // Boolean scheduling can reorder blocks. Check every source
-            // condition and every emitted row independently.
-            transition supported && branch_is_open(program, verdict, start +| (remaining - 1)) {
-                false -> false,
-                true -> literal_dispatch(program, verdict, start, input, first, remaining - 1, found_return || row.exit in |scalar|::ScalarExit::Return)
-            }
+            let returns: bool = row.exit in |scalar|::ScalarExit::Return;
+            let intervals: bool = sources.intervals && row.param_count == 0 && (returns || row.exit in |scalar|::ScalarExit::Conditional) && block_ops_in_codec_guarantee_fragment(
+                input,
+                row.first_op,
+                row.op_count,
+                0,
+                positive_lower
+            );
+            return_sources(
+                program,
+                verdict,
+                start,
+                input,
+                first,
+                remaining - 1,
+                positive_lower,
+                ReturnSources {
+                    literals: sources.literals && literal,
+                    intervals: intervals,
+                    returned: sources.returned || returns
+                }
+            )
         }
     }
 
@@ -623,32 +649,6 @@ machine literal_dispatch(
             remaining == 0 || index >= input.op_count || index >= input.ops.length -> false,
             input.ops[index].result.id != value -> literal(input, first, remaining - 1, value),
             _ -> input.ops[index].kind == |scalar|::INTEGER_CONSTANT || input.ops[index].kind == |scalar|::BOOLEAN_CONSTANT
-        }
-    }
-}
-
-machine body_within_codec_guarantee_fragment(
-    input: @|codec|::CanonicalPublishInput,
-    first_block: u64,
-    block_count: u64,
-    block_ext_count: u64,
-    interval: |ir|::EntryRange
-) -> bool {
-    transition block_ext_count != 0u64 || block_count != 1u64 || first_block >= input.blocks.rows.length {
-        true -> false,
-        false -> {
-            let row: |scalar|::ScalarBlock = input.blocks.rows[first_block];
-            let returns_scalar: bool = match row.exit {
-                |scalar|::ScalarExit::Return { .. } -> true,
-                _ -> false
-            };
-            row.param_count == 0u64 && returns_scalar && block_ops_in_codec_guarantee_fragment(
-                input,
-                row.first_op,
-                row.op_count,
-                0u64,
-                interval_has_positive_lower_bound(interval)
-            )
         }
     }
 }
@@ -799,13 +799,30 @@ public machine emit(
                     let stage06_proved: bool = verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64
                         && !program.residual_ensures[machine_slot];
                     let integer_result: bool = declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
-                    let codec_verifiable: bool = declared_mask == 0u8 && integer_result && body_within_codec_guarantee_fragment(
-                        input,
-                        first_block,
-                        block_count,
-                        block_ext_count,
-                        interval
-                    );
+                    // The scalar wire has no ranking hypothesis or disjunctive
+                    // entry guards to use when checking an individual edge.
+                    let edge_facts: bool = machine_slot < program.progress.length && program.progress[machine_slot].rank_local == 0 && (program.guard_count == 0
+                        || (|ir|::guard_index_ready(program) && |ir|::first_guard_for_machine(program, (machine_slot + 1) as u32) == 0));
+                    let sources: ReturnSources = match declared_mask == 0 && integer_result && block_ext_count == 0 && machine_slot < program.machines.length
+                            && block_count == program.machines[machine_slot].block_count as u64 {
+                        true ->
+                            return_sources(
+                                program,
+                                verdict,
+                                program.machines[machine_slot].block_start as u64,
+                                input,
+                                first_block,
+                                block_count,
+                                interval_has_positive_lower_bound(interval),
+                                ReturnSources {
+                                    literals: block_count > 1,
+                                    intervals: block_count == 1 || edge_facts,
+                                    ..
+                                }
+                            ),
+                        false -> ReturnSources { .. }
+                    };
+                    let codec_verifiable: bool = sources.returned && sources.intervals;
                     transition clause {
                         // A literal false postcondition is represented by
                         // impossible_return. The wire's must-crash check
@@ -819,8 +836,7 @@ public machine emit(
                         |ir|::ScalarGuarantee::Relation { .. } -> {
                             transition {
                                 !stage06_proved || !integer_result || !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
-                                declared_mask == 0u8 && !return_scalar_type.signed && block_count > 1 && block_ext_count == 0 && machine_slot < program.machines.length && block_count == (program.machines[machine_slot].block_count as u64) && literal_dispatch(program, verdict, program.machines[machine_slot].block_start as u64, input, first_block, block_count, false) ->
-                                    make_emitted(first_req, req_count, first_ens, 0u64, true),
+                                !return_scalar_type.signed && sources.returned && sources.literals -> make_emitted(first_req, req_count, first_ens, 0u64, true),
                                 !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64, false),
                                 !return_scalar_type.signed -> make_emitted(first_req, req_count, first_ens, 0u64, true),
                                 _ -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
