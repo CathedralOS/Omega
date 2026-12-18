@@ -390,7 +390,6 @@ pub fn validate_accounted_descendants(
     accounted: &[Vec<StructuralPathSegment>],
     selected: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Result<(), &'static str> {
-    #[allow(clippy::too_many_arguments)]
     fn visit(
         types: &[(StructuralTypeId, &StructuralTypeDeclaration)],
         boundaries: &[StructuralTypeId],

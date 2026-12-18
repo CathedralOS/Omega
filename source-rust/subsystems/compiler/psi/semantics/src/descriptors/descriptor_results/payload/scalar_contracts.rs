@@ -193,7 +193,6 @@ pub(crate) fn has_terminal_postcondition_candidate(
     !callee.contract.ensures.is_empty()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn terminal_postconditions(
     module: &terminal_psi::TerminalModule,
     types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,

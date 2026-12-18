@@ -948,7 +948,6 @@ pub fn applied_reach(
 
 /// Commit portable parameter/member identities rather than allocation-local
 /// machine IDs. Reordering calls cannot change this normalized interface.
-#[allow(clippy::too_many_arguments)]
 pub fn template_commitment<'identity>(
     base: [u8; 32],
     fixed: &[ServiceId],

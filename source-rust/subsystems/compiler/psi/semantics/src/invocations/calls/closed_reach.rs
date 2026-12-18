@@ -76,7 +76,6 @@ pub(crate) fn validate_machine_application_arguments(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_operational_contract<'identity>(
     base: [u8; 32],
     commitment: [u8; 32],

@@ -816,7 +816,6 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         (false, false)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn apply_cleanups(
         &mut self,
         actions: &[TerminalAffineCleanupAction],

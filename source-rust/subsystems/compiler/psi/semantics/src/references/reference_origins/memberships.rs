@@ -137,7 +137,6 @@ impl<'module, 'r> ReferenceResultMemberships<'module, 'r> {
 }
 
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
 fn preserve_call_memberships<'input>(
     types: &'input [StructuralTypeDeclaration],
     domains: &[terminal_psi::StructuralDomainDeclaration],
@@ -163,7 +162,6 @@ fn preserve_call_memberships<'input>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn preserve_call_memberships_indexed<'input>(
     type_index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'input>,
     domains: &[terminal_psi::StructuralDomainDeclaration],

@@ -135,7 +135,6 @@ fn provider_shape_matches(
         && (declaration.result_reference_regions.is_empty() || result.is_some())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_invocation_with_write_effect(
     operation: semantic_vocabulary::OperationId,
     types: &[StructuralTypeDeclaration],
@@ -162,7 +161,6 @@ pub(crate) fn provider_invocation_with_write_effect(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_invocation_with_write_effect_indexed(
     operation: semantic_vocabulary::OperationId,
     types: &StructuralTypeIndex<'_>,
@@ -263,7 +261,6 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
 ///
 /// The `Rejected` case forwards its `arguments` and `retained` inputs intact;
 /// the `Ready` case carries the borrowing-opaque owner backed by `retained`.
-#[allow(clippy::too_many_arguments)]
 pub fn owned_activation_prepare_invocation(
     machine: MachineId,
     operation: semantic_vocabulary::OperationId,

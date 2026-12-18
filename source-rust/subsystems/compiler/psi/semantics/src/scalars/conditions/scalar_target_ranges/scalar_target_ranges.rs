@@ -643,7 +643,6 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn apply_inequalities(
         &mut self,
         predicate: &Proposition,
@@ -850,7 +849,6 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
 
     /// A boundary contributes its public normal-result contract. A private
     /// provider body is never authority for the caller's bounds.
-    #[allow(clippy::too_many_arguments)]
     fn call_result<'c>(
         &mut self,
         result: terminal_psi::ValueDeclaration,

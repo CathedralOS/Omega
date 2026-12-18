@@ -2382,7 +2382,6 @@ pub enum ElementPayloadMemberships {
     Present(PayloadMembershipContract),
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn element_payload_memberships(
     types: &[StructuralTypeDeclaration],
     domains: &[terminal_psi::StructuralDomainDeclaration],
@@ -2404,7 +2403,6 @@ pub fn element_payload_memberships(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn element_payload_memberships_in(
     types: &[StructuralTypeDeclaration],
     domains: &[terminal_psi::StructuralDomainDeclaration],

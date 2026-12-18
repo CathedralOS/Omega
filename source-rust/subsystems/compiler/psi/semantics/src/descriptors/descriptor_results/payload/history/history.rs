@@ -488,7 +488,6 @@ pub(crate) fn current_selected_payload_contract(
 /// The memberships the payload at `root.path` holds just before `position`,
 /// following the calls and stores of `identity` that precede it. `analysis`
 /// reads the descriptor rows that contain `descriptor`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn selected_payload_contract_in(
     types: &[StructuralTypeDeclaration],
     domains: &[terminal_psi::StructuralDomainDeclaration],

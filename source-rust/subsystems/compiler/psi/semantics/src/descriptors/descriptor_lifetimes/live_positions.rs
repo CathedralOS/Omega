@@ -468,7 +468,6 @@ impl DeadTailCutoff {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn location_live_positions(
     steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     predecessors: Option<&FlowPredecessors<'_>>,
@@ -522,7 +521,6 @@ pub(super) fn location_live_positions(
 /// `pos_idx` values in `index.positions` instead of a `BTreeSet<DescriptorPosition>`.
 /// When `birth` is live without escape and `steps[birth].view_reborrow.is_some()`,
 /// returns the observed locations at `birth` for `final_view_reborrow`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn location_live_positions_compact_indexed(
     index: &FlowPredecessors<'_>,
     birth: DescriptorPosition,
@@ -584,7 +582,6 @@ pub(super) fn location_live_positions_compact_indexed(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn location_live_positions_with_scratch(
     scratch: &mut LivePositionsScratch,
     index: &FlowPredecessors<'_>,
@@ -664,7 +661,6 @@ fn demanded_names(
     names
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_live_positions_with_scratch(
     scratch: &mut LivePositionsScratch,
     index: &FlowPredecessors<'_>,

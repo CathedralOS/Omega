@@ -155,7 +155,6 @@ fn local_opened_callback(
     Some(writes)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn local_package_arguments(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,

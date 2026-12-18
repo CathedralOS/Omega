@@ -497,7 +497,6 @@ fn position(
     Ok(current.position)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn observe_arguments(
     type_index: &StructuralTypeIndex<'_>,
     caller: &RuntimeEvidenceBody,
@@ -593,7 +592,6 @@ fn scalar_argument(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn source_arguments<'a>(
     module: &RuntimeEvidenceInputs<'a>,
     tables: &EvidenceTables<'a>,

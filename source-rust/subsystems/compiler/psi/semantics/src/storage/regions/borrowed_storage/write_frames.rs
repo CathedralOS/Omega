@@ -348,7 +348,6 @@ fn derive_write_frames(
         >,
     > = (0..scc_count).map(|_| std::sync::OnceLock::new()).collect();
 
-    #[allow(clippy::too_many_arguments)]
     fn run_scc_chain<'scope>(
         scope: &worker_budget::Scope<'scope>,
         start_scc: usize,

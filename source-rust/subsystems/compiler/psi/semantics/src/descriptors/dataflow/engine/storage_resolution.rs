@@ -691,7 +691,6 @@ impl<'a> DescriptorDataflow<'a> {
 
     /// Formation and forwarding interpret the same captured values.
     /// Each alternative inherits the same expansion bounds and entry account.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn captured_value_storage<'origin>(
         &self,
         machine: &DescriptorMachine,
