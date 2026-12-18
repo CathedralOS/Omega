@@ -120,6 +120,7 @@ machine site_key_le(
 data CollectEmittedResult [copy] {
     count: u64;
     already_sorted: bool;
+    overflow: bool;
 }
 
 machine collect_emitted_callbacks_loop(
@@ -137,14 +138,22 @@ machine collect_emitted_callbacks_loop(
     terminates by emitted.length - idx
 {
     match idx < emitted.length {
-        false -> CollectEmittedResult { count: out_len, already_sorted: already_sorted },
+        false -> CollectEmittedResult {
+                count: out_len,
+                already_sorted: already_sorted,
+                overflow: false
+            },
         true -> {
             let e: EmittedCallRow = emitted[idx];
             match !e.is_private_callback {
                 true -> collect_emitted_callbacks_loop(emitted, idx + 1u64, out, out_len, already_sorted, has_prev, prev_caller, prev_site),
                 false ->
                     match out_len < out.length {
-                        false -> CollectEmittedResult { count: out_len, already_sorted: already_sorted },
+                        false -> CollectEmittedResult {
+                                count: out_len,
+                                already_sorted: already_sorted,
+                                overflow: true
+                            },
                         true -> {
                             out[out_len] = e;
                             let next_sorted: bool = already_sorted && (!has_prev || site_key_le(prev_caller, prev_site, e.caller, e.site));
@@ -492,31 +501,31 @@ machine match_source_calls_loop(
     }
 }
 
-// Mirrors `executed_sites`.
-public machine match_executed_sites(
+// Mirrors `executed_sites` over a caller-owned scratch slice for filtered private callbacks.
+public machine match_executed_sites_with_scratch(
     emitted: @[EmittedCallRow],
     source_calls: @[SourceCallRow],
+    filtered_scratch: @mutable [EmittedCallRow],
     out_sites: @mutable [MatchedSiteRow]
 ) -> MatchSitesOutcome
     ensures result.site_count <= out_sites.length
 {
-    match emitted.length > 64u64 {
+    let ce: CollectEmittedResult = collect_emitted_callbacks_loop(emitted, 0u64, filtered_scratch, 0u64, true, false, 0u64, 0u64);
+    match ce.overflow {
         true -> MatchSitesOutcome { error: CALLBACK_ERR_CAPACITY, site_count: 0u64 },
-        false -> {
-            mutable filtered: [EmittedCallRow; 64];
-            let ce: CollectEmittedResult = collect_emitted_callbacks_loop(emitted, 0u64, @mutable filtered[..], 0u64, true, false, 0u64, 0u64);
+        false ->
             match ce.count == 0u64 && source_calls.length == 0u64 {
                 true -> MatchSitesOutcome { error: CALLBACK_OK, site_count: 0u64 },
                 false -> {
                     match !ce.already_sorted {
                         true -> {
-                            sort_emitted_heapsort(@mutable filtered[..], ce.count);
+                            sort_emitted_heapsort(filtered_scratch, ce.count);
                         },
                         false -> {}
                     };
                     let ms: MatchSourceLoopResult = match_source_calls_loop(
                         source_calls,
-                        @filtered[..],
+                        @filtered_scratch[..],
                         ce.count,
                         0u64,
                         out_sites,
@@ -547,6 +556,22 @@ public machine match_executed_sites(
                     }
                 }
             }
+    }
+}
+
+// Mirrors `executed_sites` using a 64-entry stack wrapper over `match_executed_sites_with_scratch`.
+public machine match_executed_sites(
+    emitted: @[EmittedCallRow],
+    source_calls: @[SourceCallRow],
+    out_sites: @mutable [MatchedSiteRow]
+) -> MatchSitesOutcome
+    ensures result.site_count <= out_sites.length
+{
+    match emitted.length > 64u64 {
+        true -> MatchSitesOutcome { error: CALLBACK_ERR_CAPACITY, site_count: 0u64 },
+        false -> {
+            mutable filtered: [EmittedCallRow; 64];
+            match_executed_sites_with_scratch(emitted, source_calls, @mutable filtered[..], out_sites)
         }
     }
 }
@@ -993,7 +1018,36 @@ machine collect_one_slot_chunk_loop(
     }
 }
 
-// Mirrors `close`.
+// Mirrors `close` over a caller-owned scratch slice for receipt sorting.
+public machine group_and_close_receipts_with_scratch(
+    receipts: @[ReceiptRow],
+    expected_layout: u64,
+    expected_semantic: u64,
+    sorted_scratch: @mutable [ReceiptRow],
+    out_groups: @mutable [ClosedSlotGroup],
+    out_plans: @mutable [FieldLayoutPlan]
+) -> CloseReceiptsOutcome
+    ensures result.group_count <= out_groups.length && result.plan_count <= out_plans.length
+{
+    match receipts.length == 0u64 {
+        true -> CloseReceiptsOutcome { error: CALLBACK_OK, group_count: 0u64, plan_count: 0u64 },
+        false ->
+            match receipts.length > sorted_scratch.length {
+                true -> CloseReceiptsOutcome {
+                        error: CALLBACK_ERR_CAPACITY,
+                        group_count: 0u64,
+                        plan_count: 0u64
+                    },
+                false -> {
+                    copy_receipts_loop(receipts, sorted_scratch, 0u64);
+                    sort_receipts_heapsort(sorted_scratch, receipts.length);
+                    close_chunk_loop(@sorted_scratch[..], receipts.length, 0u64, expected_layout, expected_semantic, out_groups, 0u64, out_plans, 0u64)
+                }
+            }
+    }
+}
+
+// Mirrors `close` using a 64-entry stack wrapper over `group_and_close_receipts_with_scratch`.
 public machine group_and_close_receipts(
     receipts: @[ReceiptRow],
     expected_layout: u64,
@@ -1003,22 +1057,16 @@ public machine group_and_close_receipts(
 ) -> CloseReceiptsOutcome
     ensures result.group_count <= out_groups.length && result.plan_count <= out_plans.length
 {
-    match receipts.length == 0u64 {
-        true -> CloseReceiptsOutcome { error: CALLBACK_OK, group_count: 0u64, plan_count: 0u64 },
-        false ->
-            match receipts.length > 64u64 {
-                true -> CloseReceiptsOutcome {
-                        error: CALLBACK_ERR_CAPACITY,
-                        group_count: 0u64,
-                        plan_count: 0u64
-                    },
-                false -> {
-                    mutable sorted: [ReceiptRow; 64];
-                    copy_receipts_loop(receipts, @mutable sorted[..], 0u64);
-                    sort_receipts_heapsort(@mutable sorted[..], receipts.length);
-                    close_chunk_loop(@sorted[..], receipts.length, 0u64, expected_layout, expected_semantic, out_groups, 0u64, out_plans, 0u64)
-                }
-            }
+    match receipts.length > 64u64 {
+        true -> CloseReceiptsOutcome {
+                error: CALLBACK_ERR_CAPACITY,
+                group_count: 0u64,
+                plan_count: 0u64
+            },
+        false -> {
+            mutable sorted: [ReceiptRow; 64];
+            group_and_close_receipts_with_scratch(receipts, expected_layout, expected_semantic, @mutable sorted[..], out_groups, out_plans)
+        }
     }
 }
 
