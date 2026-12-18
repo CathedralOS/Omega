@@ -756,16 +756,116 @@ pub(super) fn fold_select_flag_reuse(
                 && !origin_index.has_any(block.instructions[i].id)
                 && let Some(cur_cmp) = extract_live_compare(&block.instructions[i])
                 && let Some((prev_idx, prev_cmp)) = live_cmp
-                && prev_cmp == cur_cmp
             {
-                let dup_prov = std::mem::take(&mut block.instructions[i].provenance);
-                merge_provenance_data(&mut block.instructions[prev_idx].provenance, dup_prov);
-                delete[i] = true;
-                for op in &block.instructions[i].operands {
-                    dec_vreg_use(&mut use_counts, op.virtual_register);
+                if prev_cmp == cur_cmp {
+                    let dup_prov = std::mem::take(&mut block.instructions[i].provenance);
+                    merge_provenance_data(&mut block.instructions[prev_idx].provenance, dup_prov);
+                    delete[i] = true;
+                    for op in &block.instructions[i].operands {
+                        dec_vreg_use(&mut use_counts, op.virtual_register);
+                    }
+                    block_changed = true;
+                    continue;
                 }
-                block_changed = true;
-                continue;
+
+                // 2b. Elide off-by-one immediate compare (`cmp v, #1` or `cmp v, #-1`)
+                // when `cmp v, #0` is already live in NZCV and every downstream reader
+                // of `cur_cmp`'s flags is a `SelectI64` whose condition has an exact
+                // zero-compare equivalent (e.g. signed `>= 1` <-> `> 0`, `< 1` <-> `<= 0`).
+                let prev_zero_vreg = match prev_cmp {
+                    LiveCompare::Zero(vreg)
+                    | LiveCompare::Immediate(
+                        vreg,
+                        IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
+                    ) => Some(vreg),
+                    LiveCompare::Pair(..) | LiveCompare::Immediate(..) => None,
+                };
+                let cur_imm_delta = match cur_cmp {
+                    LiveCompare::Immediate(
+                        vreg,
+                        IntegerValue::Signed(1) | IntegerValue::Unsigned(1),
+                    ) => Some((vreg, 1i8)),
+                    LiveCompare::Immediate(vreg, IntegerValue::Signed(-1)) => Some((vreg, -1i8)),
+                    LiveCompare::Pair(..) | LiveCompare::Immediate(..) | LiveCompare::Zero(..) => {
+                        None
+                    }
+                };
+                if let (Some(zero_vreg), Some((cur_vreg, delta))) = (prev_zero_vreg, cur_imm_delta)
+                    && zero_vreg == cur_vreg
+                {
+                    let map_condition =
+                        |condition: SelectI64Condition| -> Option<SelectI64Condition> {
+                            match (delta, condition) {
+                                (1, SelectI64Condition::I64GreaterOrEqual) => {
+                                    Some(SelectI64Condition::I64GreaterThan)
+                                }
+                                (1, SelectI64Condition::I64LessThan) => {
+                                    Some(SelectI64Condition::I64LessOrEqual)
+                                }
+                                (1, SelectI64Condition::U64GreaterOrEqual) => {
+                                    Some(SelectI64Condition::NotEqual)
+                                }
+                                (1, SelectI64Condition::U64LessThan) => {
+                                    Some(SelectI64Condition::Equal)
+                                }
+                                (-1, SelectI64Condition::I64LessOrEqual) => {
+                                    Some(SelectI64Condition::I64LessThan)
+                                }
+                                (-1, SelectI64Condition::I64GreaterThan) => {
+                                    Some(SelectI64Condition::I64GreaterOrEqual)
+                                }
+                                _ => None,
+                            }
+                        };
+                    let mut consumers: Vec<(usize, SelectI64Condition)> = Vec::new();
+                    let mut flags_redefined = false;
+                    let mut all_consumers_mappable = true;
+                    for scan_idx in (i + 1)..len {
+                        if delete[scan_idx] {
+                            continue;
+                        }
+                        let scan_inst = &block.instructions[scan_idx];
+                        if inst_reads_nzcv(scan_inst, nzcv_units) {
+                            if let SelectedInstructionKind::SelectI64 { condition } = scan_inst.kind
+                                && scan_inst.operands.iter().all(|operand| {
+                                    operand.fixed_view.is_none() && operand.tied_to.is_none()
+                                })
+                                && let Some(mapped) = map_condition(condition)
+                            {
+                                consumers.push((scan_idx, mapped));
+                            } else {
+                                all_consumers_mappable = false;
+                                break;
+                            }
+                        }
+                        if inst_writes_nzcv(scan_inst, nzcv_units) {
+                            flags_redefined = true;
+                            break;
+                        }
+                    }
+                    if all_consumers_mappable
+                        && !consumers.is_empty()
+                        && (flags_redefined || (!term_reads_nzcv && !succ_reads_nzcv))
+                    {
+                        for (consumer_idx, mapped_condition) in consumers {
+                            block.instructions[consumer_idx].kind =
+                                SelectedInstructionKind::SelectI64 {
+                                    condition: mapped_condition,
+                                };
+                        }
+                        let dup_prov = std::mem::take(&mut block.instructions[i].provenance);
+                        merge_provenance_data(
+                            &mut block.instructions[prev_idx].provenance,
+                            dup_prov,
+                        );
+                        delete[i] = true;
+                        for op in &block.instructions[i].operands {
+                            dec_vreg_use(&mut use_counts, op.virtual_register);
+                        }
+                        block_changed = true;
+                        continue;
+                    }
+                }
             }
 
             // 3. Advance flag / boolean / constant state across `block.instructions[i]`.

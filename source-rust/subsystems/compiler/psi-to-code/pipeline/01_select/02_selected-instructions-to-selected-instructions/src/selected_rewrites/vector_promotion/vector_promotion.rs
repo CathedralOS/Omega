@@ -2878,6 +2878,26 @@ fn promote_function(
         }
     }
 
+    // Fully unroll tiny constant-bound counted loops (`N = 2..8`) before
+    // if-conversion and addressing-mode folding so constant induction indices
+    // expose immediate-offset loads/stores and load/store pairing.
+    if loop_unroll::unroll_tiny_constant_loops(function, environment, keys, gpr64_class) {
+        let post_unroll_multi_def = collect_multi_def_vregs(function);
+        let post_unroll_slots =
+            analyze_non_escaping_slots(function, &slot_sizes, &post_unroll_multi_def);
+        dce_and_copy_prop(
+            function,
+            &slot_sizes,
+            &post_unroll_slots.non_escaping_slots,
+            &post_unroll_slots.structural_edge_read_slots,
+            |v| post_unroll_multi_def.contains(&v),
+            |id| folded_ext_load_ids.contains(&id),
+        );
+        reconcile_memory_accesses_with(function, |_| None, |_| false);
+        prune_dead_metadata(function);
+        renumber_function(function);
+    }
+
     // If-convert simple side-effect-free scalar diamonds/triangles to `SelectI64`
     // (AArch64 `csel`), collapsing chains up to 6 levels deep, then fold
     // `cset`/`SelectI64` + `cmp #0/#1` + `csel` flag reuse and `ccmp` chains
@@ -3227,6 +3247,13 @@ pub(crate) fn normalize_baseline_addressing(
                 reconcile_memory_accesses_with(function, |_| None, |_| false);
                 prune_dead_metadata(function);
                 cleanup::fuse_compare_zero_branches(function, environment, &keys);
+                renumber_function(function);
+                any_changed = true;
+            }
+            if loop_unroll::unroll_tiny_constant_loops(function, environment, &keys, gpr64_class) {
+                run_baseline_dce(function);
+                reconcile_memory_accesses_with(function, |_| None, |_| false);
+                prune_dead_metadata(function);
                 renumber_function(function);
                 any_changed = true;
             }
@@ -3978,6 +4005,8 @@ mod flag_reuse;
 mod if_convert;
 #[path = "cleanup/licm.rs"]
 mod licm;
+#[path = "control_flow/loop_unroll.rs"]
+mod loop_unroll;
 #[path = "vectors/packed_inst_promotion.rs"]
 mod packed_inst_promotion;
 #[path = "addressing/pair_memory.rs"]
