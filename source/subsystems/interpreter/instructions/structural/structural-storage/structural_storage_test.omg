@@ -866,10 +866,50 @@ public machine test_retained_regions_unbounded_slices_and_csr_24()
         77u64,
         @place22[0u64..10u64]
     ));
-    assert_true(|rr|::region_retains_reference_slice(|rr|::REGION_PROJECTION, 77u64, @root12[..], 0u64, 0u64, @proj10[..], 77u64, @place22[..]));
+    assert_true(|ss_ep|::ss_region_retains_reference_slice(|rr|::REGION_PROJECTION, 77u64, @root12[..], 0u64, 0u64, @proj10[..], 77u64, @place22[..]));
     // Prefix of length 21 stops right before final PROJ_ELEMENT -> view retained, reference not retained
-    assert_true(!|rr|::region_retains_reference_slice(|rr|::REGION_PROJECTION, 77u64, @root12[..], 0u64, 0u64, @proj10[..], 77u64, @place22[0u64..21u64]));
-    assert_true(|rr|::region_retains_view_slice(|rr|::REGION_PROJECTION, 77u64, @root12[..], 0u64, 0u64, @proj10[..], 77u64, @place22[0u64..21u64]));
+    assert_true(!|ss_ep|::ss_region_retains_reference_slice(|rr|::REGION_PROJECTION, 77u64, @root12[..], 0u64, 0u64, @proj10[..], 77u64, @place22[0u64..21u64]));
+    assert_true(|ss_ep|::ss_region_retains_view_slice(|rr|::REGION_PROJECTION, 77u64, @root12[..], 0u64, 0u64, @proj10[..], 77u64, @place22[0u64..21u64]));
+    let sfx_hit: |rr|::SuffixMatch = |ss_ep|::ss_region_selected_suffix_slice(
+        |rr|::REGION_PROJECTION,
+        77u64,
+        @root12[..],
+        0u64,
+        0u64,
+        @proj10[..],
+        77u64,
+        @place22[0u64..21u64]
+    );
+    assert_true(sfx_hit.matched && sfx_hit.remaining_len == 1u64);
+    assert_true(!|ss_ep|::ss_region_selected_suffix_slice(|rr|::REGION_PROJECTION, 77u64, @root12[..], 0u64, 0u64, @proj10[..], 78u64, @place22[0u64..21u64]).matched);
+    assert_true(|ss_ep|::ss_retained_region_eq_slice(
+        |rr|::REGION_PROJECTION,
+        77u64,
+        @root12[..],
+        0u64,
+        0u64,
+        @proj10[..],
+        |rr|::REGION_PROJECTION,
+        77u64,
+        @root12[..],
+        0u64,
+        0u64,
+        @proj10[..]
+    ));
+    assert_true(!|ss_ep|::ss_retained_region_eq_slice(
+        |rr|::REGION_PROJECTION,
+        77u64,
+        @root12[..],
+        0u64,
+        0u64,
+        @proj10[..],
+        |rr|::REGION_PROJECTION,
+        78u64,
+        @root12[..],
+        0u64,
+        0u64,
+        @proj10[..]
+    ));
 
     // 2. 20-identity CSR flat-table index with 12-seg roots and 10-step projections
     mutable csr_regions: [|rr|::RetainedRegionHeader; 24];
@@ -883,7 +923,7 @@ public machine test_retained_regions_unbounded_slices_and_csr_24()
         @mutable csr_projs[..],
         @mutable csr_next[..],
         @mutable csr_buckets[..],
-        |rr|::retained_index_csr_empty(),
+        |ss_ep|::ss_retained_index_csr_empty(),
         @root12[..],
         @proj10[..],
         0u64
