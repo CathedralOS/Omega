@@ -2737,3 +2737,421 @@ public machine test_value_ids_unbounded_slices(
         }
     }
 }
+
+public machine test_proof_terms_ops_unbounded_slices(
+    bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable bufs.scalars_a);
+    let ty_u64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
+    let st_u64: |scalars|::ScalarTypeDesc = |props_mod|::scalar_type_from_int(ty_u64);
+    let s0: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 42u64, st_u64);
+    require_true(s0.status == |scalar_terms|::SCALAR_OK);
+
+    // 1. Intern > 256 bytes (300 bytes) into caller byte buffer:
+    mutable bytes_a: [u8; 320] = zero_value::<[u8; 320]>();
+    mutable blen_a: u64 = 0u64;
+    mutable chunk_100: [u8; 100] = zero_value::<[u8; 100]>();
+    fill_bytes_100(@mutable chunk_100[..], 65u8, 0u64);
+    let sp0: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes_into(@mutable bytes_a[..], @mutable blen_a, @chunk_100[..]);
+    let sp1: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes_into(@mutable bytes_a[..], @mutable blen_a, @chunk_100[..]);
+    let sp2: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes_into(@mutable bytes_a[..], @mutable blen_a, @chunk_100[..]);
+    require_true(sp0.len == 100u16 && sp1.start == 100u16 && sp2.start == 200u16 && blen_a == 300u64);
+    // Overflow fails closed (returns zero_span):
+    let sp_ovf: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes_into(@mutable bytes_a[..], @mutable blen_a, @chunk_100[..]);
+    require_true(sp_ovf.len == 0u16 && blen_a == 300u64);
+
+    // 2. Push 70 Formal entries + 70-element Array + 40-field Construction + 40-arg MathApp + 40-field Projection (> 32 caps!):
+    mutable entries_a: [|proof_terms_ops|::ProofTermEntry; 74] = zero_value::<[|proof_terms_ops|::ProofTermEntry; 74]>();
+    mutable elen_a: u64 = 0u64;
+    mutable elems_a: [u16; 70] = zero_value::<[u16; 70]>();
+    mutable clen_a: u64 = 0u64;
+    mutable fields_a: [|proof_terms_ops|::ProofTermFieldEntry; 40] = zero_value::<[|proof_terms_ops|::ProofTermFieldEntry; 40]>();
+    mutable flen_a: u64 = 0u64;
+    mutable args_a: [|proof_terms_ops|::MathArgumentEntry; 40] = zero_value::<[|proof_terms_ops|::MathArgumentEntry; 40]>();
+    mutable alen_a: u64 = 0u64;
+    mutable proj_a: [|proof_terms_ops|::ByteSliceSpan; 40] = zero_value::<[|proof_terms_ops|::ByteSliceSpan; 40]>();
+    mutable plen_a: u64 = 0u64;
+
+    mutable in_elems: [u16; 70] = zero_value::<[u16; 70]>();
+    mutable in_fields: [|proof_terms_ops|::ProofTermFieldEntry; 40] = zero_value::<[|proof_terms_ops|::ProofTermFieldEntry; 40]>();
+    mutable in_args: [|proof_terms_ops|::MathArgumentEntry; 40] = zero_value::<[|proof_terms_ops|::MathArgumentEntry; 40]>();
+    mutable in_proj: [|proof_terms_ops|::ByteSliceSpan; 40] = zero_value::<[|proof_terms_ops|::ByteSliceSpan; 40]>();
+    init_70_formal_entries(@mutable entries_a[..], @mutable elen_a, @mutable in_elems[..], 0u64);
+    init_40_composite_inputs(@mutable in_fields[..], @mutable in_args[..], @mutable in_proj[..], sp0, 0u64);
+    require_true(elen_a == 70u64);
+
+    let arr_res: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_array_into(
+        @mutable entries_a[..],
+        @mutable elen_a,
+        @mutable elems_a[..],
+        @mutable clen_a,
+        sp0,
+        @in_elems[..]
+    );
+    require_true(arr_res.some && arr_res.term_index == 70u16 && elen_a == 71u64 && clen_a == 70u64);
+
+    let con_res: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_construction_into(
+        @mutable entries_a[..],
+        @mutable elen_a,
+        @mutable fields_a[..],
+        @mutable flen_a,
+        sp0,
+        true,
+        sp1,
+        @in_fields[..]
+    );
+    require_true(con_res.some && con_res.term_index == 71u16 && elen_a == 72u64 && flen_a == 40u64);
+
+    let app_res: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_math_app_into(
+        @mutable entries_a[..],
+        @mutable elen_a,
+        @mutable args_a[..],
+        @mutable alen_a,
+        sp0,
+        sp1,
+        |proof_terms|::FORMAL_SCOPE_INVOCATION,
+        @in_args[..]
+    );
+    require_true(app_res.some && app_res.term_index == 72u16 && elen_a == 73u64 && alen_a == 40u64);
+
+    let prj_res: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_projection_into(
+        @mutable entries_a[..],
+        @mutable elen_a,
+        @mutable proj_a[..],
+        @mutable plen_a,
+        sp0,
+        0u32,
+        @in_proj[..]
+    );
+    require_true(prj_res.some && prj_res.term_index == 73u16 && elen_a == 74u64 && plen_a == 40u64);
+
+    // 3. Validate all 74 entries over caller slices:
+    let val_status: u8 = |proof_terms_ops|::proof_term_validate_slice(
+        @entries_a[0u64..74u64],
+        @elems_a[0u64..70u64],
+        @fields_a[0u64..40u64],
+        @args_a[0u64..40u64],
+        @proj_a[0u64..40u64],
+        @bufs.scalars_a,
+        elen_a
+    );
+    require_true(val_status == |proof_terms|::PROOF_OK);
+
+    // 4. Deep clone into destination slices + fail-closed on undersized destination:
+    mutable entries_b: [|proof_terms_ops|::ProofTermEntry; 74] = zero_value::<[|proof_terms_ops|::ProofTermEntry; 74]>();
+    mutable elen_b: u64 = 0u64;
+    mutable elems_b: [u16; 70] = zero_value::<[u16; 70]>();
+    mutable clen_b: u64 = 0u64;
+    mutable fields_b: [|proof_terms_ops|::ProofTermFieldEntry; 40] = zero_value::<[|proof_terms_ops|::ProofTermFieldEntry; 40]>();
+    mutable flen_b: u64 = 0u64;
+    mutable args_b: [|proof_terms_ops|::MathArgumentEntry; 40] = zero_value::<[|proof_terms_ops|::MathArgumentEntry; 40]>();
+    mutable alen_b: u64 = 0u64;
+    mutable proj_b: [|proof_terms_ops|::ByteSliceSpan; 40] = zero_value::<[|proof_terms_ops|::ByteSliceSpan; 40]>();
+    mutable plen_b: u64 = 0u64;
+    mutable bytes_b: [u8; 320] = zero_value::<[u8; 320]>();
+    mutable blen_b: u64 = 0u64;
+
+    let clone_ok: u8 = |proof_terms_ops|::proof_term_clone_into(
+        @entries_a[0u64..74u64],
+        @elems_a[0u64..70u64],
+        @fields_a[0u64..40u64],
+        @args_a[0u64..40u64],
+        @proj_a[0u64..40u64],
+        @bytes_a[0u64..300u64],
+        @mutable entries_b[..],
+        @mutable elen_b,
+        @mutable elems_b[..],
+        @mutable clen_b,
+        @mutable fields_b[..],
+        @mutable flen_b,
+        @mutable args_b[..],
+        @mutable alen_b,
+        @mutable proj_b[..],
+        @mutable plen_b,
+        @mutable bytes_b[..],
+        @mutable blen_b
+    );
+    require_true(clone_ok == |proof_terms|::PROOF_OK && elen_b == 74u64 && clen_b == 70u64 && blen_b == 300u64);
+
+    mutable tiny_entries: [|proof_terms_ops|::ProofTermEntry; 16] = zero_value::<[|proof_terms_ops|::ProofTermEntry; 16]>();
+    mutable tiny_elen: u64 = 0u64;
+    let clone_ovf: u8 = |proof_terms_ops|::proof_term_clone_into(
+        @entries_a[0u64..74u64],
+        @elems_a[0u64..70u64],
+        @fields_a[0u64..40u64],
+        @args_a[0u64..40u64],
+        @proj_a[0u64..40u64],
+        @bytes_a[0u64..300u64],
+        @mutable tiny_entries[..],
+        @mutable tiny_elen,
+        @mutable elems_b[..],
+        @mutable clen_b,
+        @mutable fields_b[..],
+        @mutable flen_b,
+        @mutable args_b[..],
+        @mutable alen_b,
+        @mutable proj_b[..],
+        @mutable plen_b,
+        @mutable bytes_b[..],
+        @mutable blen_b
+    );
+    require_true(clone_ovf != |proof_terms|::PROOF_OK);
+
+    // 5. Iterative Eq, Cmp, and Hash over 70-element Array (> 64 stack cap!) + undersized steps fail-closed:
+    mutable cmp_steps: [|proof_terms_ops|::ProofWorkStep; 80] = zero_value::<[|proof_terms_ops|::ProofWorkStep; 80]>();
+    mutable hash_stack: [u16; 80] = zero_value::<[u16; 80]>();
+    mutable ovf: bool = false;
+
+    require_true(|proof_terms_ops|::proof_term_eq_into(
+        @entries_a[0u64..74u64],
+        @elems_a[0u64..70u64],
+        @fields_a[0u64..40u64],
+        @args_a[0u64..40u64],
+        @proj_a[0u64..40u64],
+        @bytes_a[0u64..300u64],
+        @bufs.scalars_a,
+        70u16,
+        @entries_b[0u64..74u64],
+        @elems_b[0u64..70u64],
+        @fields_b[0u64..40u64],
+        @args_b[0u64..40u64],
+        @proj_b[0u64..40u64],
+        @bytes_b[0u64..300u64],
+        @bufs.scalars_a,
+        70u16,
+        512u64,
+        @mutable cmp_steps[..],
+        @mutable bufs.expr_scratch,
+        @mutable ovf
+    ));
+    require_true(!ovf);
+
+    let hash_a: u64 = |proof_terms_ops|::proof_term_hash_into(
+        @entries_a[0u64..74u64],
+        @elems_a[0u64..70u64],
+        @fields_a[0u64..40u64],
+        @args_a[0u64..40u64],
+        @proj_a[0u64..40u64],
+        @bytes_a[0u64..300u64],
+        @bufs.scalars_a,
+        70u16,
+        512u64,
+        @mutable hash_stack[..],
+        @mutable bufs.expr_scratch,
+        @mutable ovf
+    );
+    require_true(!ovf);
+    let hash_b: u64 = |proof_terms_ops|::proof_term_hash_into(
+        @entries_b[0u64..74u64],
+        @elems_b[0u64..70u64],
+        @fields_b[0u64..40u64],
+        @args_b[0u64..40u64],
+        @proj_b[0u64..40u64],
+        @bytes_b[0u64..300u64],
+        @bufs.scalars_a,
+        70u16,
+        512u64,
+        @mutable hash_stack[..],
+        @mutable bufs.expr_scratch,
+        @mutable ovf
+    );
+    require_true(!ovf && hash_a == hash_b);
+
+    // Mutate element 69 in entries_b -> entries_a < entries_b:
+    entries_b[69u64].position = 999u32;
+    let cmp_lt: u8 = |proof_terms_ops|::proof_term_cmp_into(
+        @entries_a[0u64..74u64],
+        @elems_a[0u64..70u64],
+        @fields_a[0u64..40u64],
+        @args_a[0u64..40u64],
+        @proj_a[0u64..40u64],
+        @bytes_a[0u64..300u64],
+        @bufs.scalars_a,
+        70u16,
+        @entries_b[0u64..74u64],
+        @elems_b[0u64..70u64],
+        @fields_b[0u64..40u64],
+        @args_b[0u64..40u64],
+        @proj_b[0u64..40u64],
+        @bytes_b[0u64..300u64],
+        @bufs.scalars_a,
+        70u16,
+        512u64,
+        @mutable cmp_steps[..],
+        @mutable bufs.expr_scratch,
+        @mutable ovf
+    );
+    require_true(cmp_lt == |expression_ops|::EXPR_CMP_LT && !ovf);
+
+    // Undersized steps slice (16 < 71) fails closed with EXPR_CMP_ERROR & ovf = true:
+    mutable tiny_steps: [|proof_terms_ops|::ProofWorkStep; 16] = zero_value::<[|proof_terms_ops|::ProofWorkStep; 16]>();
+    let cmp_ovf: u8 = |proof_terms_ops|::proof_term_cmp_into(
+        @entries_a[0u64..74u64],
+        @elems_a[0u64..70u64],
+        @fields_a[0u64..40u64],
+        @args_a[0u64..40u64],
+        @proj_a[0u64..40u64],
+        @bytes_a[0u64..300u64],
+        @bufs.scalars_a,
+        70u16,
+        @entries_b[0u64..74u64],
+        @elems_b[0u64..70u64],
+        @fields_b[0u64..40u64],
+        @args_b[0u64..40u64],
+        @proj_b[0u64..40u64],
+        @bytes_b[0u64..300u64],
+        @bufs.scalars_a,
+        70u16,
+        512u64,
+        @mutable tiny_steps[..],
+        @mutable bufs.expr_scratch,
+        @mutable ovf
+    );
+    require_true(cmp_ovf == |expression_ops|::EXPR_CMP_ERROR && ovf);
+
+    // 6. Visit ValueIds across 70-element Array of 70 Scalar entries (> 32 visited values, > 64 stack!):
+    mutable snodes_70: [|scalar_terms|::FullScalarNode; 70] = zero_value::<[|scalar_terms|::FullScalarNode; 70]>();
+    mutable sproj_1: [|scalar_terms|::ScalarReadProjectionEntry; 1] = zero_value::<[|scalar_terms|::ScalarReadProjectionEntry; 1]>();
+    mutable sargs_1: [u16; 1] = zero_value::<[u16; 1]>();
+    convert_70_to_scalars(@mutable entries_b[..], @mutable snodes_70[..], 0u64);
+
+    mutable visited_vals: [u64; 80] = zero_value::<[u64; 80]>();
+    mutable visited_len: u64 = 0u64;
+    mutable w_pending: [|value_ids|::WalkPendingItem; 16] = zero_value::<[|value_ids|::WalkPendingItem; 16]>();
+    mutable w_vals: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable w_sc: [u16; 16] = zero_value::<[u16; 16]>();
+    mutable w_m: [u16; 16] = zero_value::<[u16; 16]>();
+    let vcount: u64 = |proof_terms_ops|::proof_term_visit_value_ids_into(
+        @entries_b[0u64..74u64],
+        @elems_b[0u64..70u64],
+        @fields_b[0u64..40u64],
+        @args_b[0u64..40u64],
+        @snodes_70[..],
+        @sproj_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable hash_stack[..],
+        @mutable visited_vals[..],
+        @mutable visited_len,
+        @mutable w_pending[..],
+        @mutable w_vals[..],
+        @mutable w_sc[..],
+        @mutable w_m[..],
+        @mutable ovf
+    );
+    require_true(!ovf && vcount == 70u64 && visited_len == 70u64 && visited_vals[0u64] == 2000u64 && visited_vals[69u64] == 2069u64);
+
+    // Undersized visited_vals (16 < 70) fails closed with ovf = true:
+    mutable tiny_vvals: [u64; 16] = zero_value::<[u64; 16]>();
+    _ = |proof_terms_ops|::proof_term_visit_value_ids_into(
+        @entries_b[0u64..74u64],
+        @elems_b[0u64..70u64],
+        @fields_b[0u64..40u64],
+        @args_b[0u64..40u64],
+        @snodes_70[..],
+        @sproj_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable hash_stack[..],
+        @mutable tiny_vvals[..],
+        @mutable visited_len,
+        @mutable w_pending[..],
+        @mutable w_vals[..],
+        @mutable w_sc[..],
+        @mutable w_m[..],
+        @mutable ovf
+    );
+    require_true(ovf);
+
+    machine fill_bytes_100(
+        out: @mutable [u8],
+        val: u8,
+        i: u64
+    )
+        requires out.length >= 100u64 && i <= 100u64
+        terminates by 100u64 - i
+    {
+        transition i < 100u64 {
+            true -> {
+                out[i] = val;
+                fill_bytes_100(out, val, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_70_formal_entries(
+        entries: @mutable [|proof_terms_ops|::ProofTermEntry],
+        elen: @mutable u64,
+        elems: @mutable [u16],
+        i: u64
+    )
+        requires entries.length >= 70u64 && elems.length >= 70u64 && i <= 70u64
+        crashes? Trap
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                mutable e: |proof_terms_ops|::ProofTermEntry = |proof_terms_ops|::zero_proof_term_entry();
+                e.kind = |proof_terms|::PROOF_TERM_FORMAL;
+                e.position = i as u32;
+                let r: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_entry_into(entries, elen, e);
+                require_true(r.some);
+                elems[i] = r.term_index;
+                init_70_formal_entries(entries, elen, elems, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_40_composite_inputs(
+        fields: @mutable [|proof_terms_ops|::ProofTermFieldEntry],
+        args: @mutable [|proof_terms_ops|::MathArgumentEntry],
+        proj: @mutable [|proof_terms_ops|::ByteSliceSpan],
+        sp: |proof_terms_ops|::ByteSliceSpan,
+        i: u64
+    )
+        requires fields.length >= 40u64 && args.length >= 40u64 && proj.length >= 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                fields[i] = |proof_terms_ops|::ProofTermFieldEntry { field_id: sp, term_index: i as u16 };
+                args[i] = |proof_terms_ops|::MathArgumentEntry {
+                    kind: |proof_terms_ops|::MATH_ARG_FORMAL,
+                    formal_position: i as u32,
+                    type_id: sp,
+                    scalar_node: 0u16
+                };
+                proj[i] = sp;
+                init_40_composite_inputs(fields, args, proj, sp, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine convert_70_to_scalars(
+        entries: @mutable [|proof_terms_ops|::ProofTermEntry],
+        snodes: @mutable [|scalar_terms|::FullScalarNode],
+        i: u64
+    )
+        requires entries.length >= 70u64 && snodes.length >= 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                snodes[i].kind = |scalar_terms|::SCALAR_KIND_VALUE;
+                snodes[i].identifier = 2000u64 + i;
+                entries[i].kind = |proof_terms|::PROOF_TERM_SCALAR;
+                entries[i].scalar_node = i as u16;
+                convert_70_to_scalars(entries, snodes, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
