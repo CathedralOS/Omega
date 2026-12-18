@@ -757,36 +757,39 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some(borrow_access) = borrow_arm_access
             && let Some(referent_ty) = inferred_result.or(result_type)
         {
-            let is_view_or_ref = matches!(
-                referent_ty,
-                ValueType::Record(rec_id, _, _)
-                    if matches!(
-                        self.context.records.get(rec_id).map(|rec| &rec.shape),
-                        Some(
-                            StorageShape::ByteSequence(_)
-                                | StorageShape::ElementView { .. }
-                                | StorageShape::Reference { .. }
-                        )
-                    )
+            let existing_shape = match referent_ty {
+                ValueType::Record(rec_id, _, _) => {
+                    self.context.records.get(rec_id).map(|rec| &rec.shape)
+                }
+                _ => None,
+            };
+            let is_view = matches!(
+                existing_shape,
+                Some(StorageShape::ByteSequence(_) | StorageShape::ElementView { .. })
             );
-            if !is_view_or_ref {
-                let structural_access = match borrow_access {
-                    language_core::ReferenceAccess::Shared => {
-                        terminal_psi::StructuralAccess::SharedBorrow
-                    }
-                    language_core::ReferenceAccess::Mutable => {
-                        terminal_psi::StructuralAccess::MutableBorrow
-                    }
-                    language_core::ReferenceAccess::WriteOnly => {
-                        terminal_psi::StructuralAccess::WriteOnlyBorrow
-                    }
+            let is_reference = matches!(existing_shape, Some(StorageShape::Reference { .. }));
+            if !is_view {
+                let ref_ty = if is_reference {
+                    referent_ty
+                } else {
+                    let structural_access = match borrow_access {
+                        language_core::ReferenceAccess::Shared => {
+                            terminal_psi::StructuralAccess::SharedBorrow
+                        }
+                        language_core::ReferenceAccess::Mutable => {
+                            terminal_psi::StructuralAccess::MutableBorrow
+                        }
+                        language_core::ReferenceAccess::WriteOnly => {
+                            terminal_psi::StructuralAccess::WriteOnlyBorrow
+                        }
+                    };
+                    let ref_rec_id = self.context.intern_reference_record(
+                        self.machine_id,
+                        referent_ty,
+                        structural_access,
+                    )?;
+                    ValueType::record(ref_rec_id)
                 };
-                let ref_rec_id = self.context.intern_reference_record(
-                    self.machine_id,
-                    referent_ty,
-                    structural_access,
-                )?;
-                let ref_ty = ValueType::record(ref_rec_id);
                 for (_, arm_val) in &mut arms {
                     if let ExpressionKind::Block {
                         value: Some(inner), ..

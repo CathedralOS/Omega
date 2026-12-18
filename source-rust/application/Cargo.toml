@@ -331,6 +331,10 @@ name = "ownership"
 path = "tests/language/ownership/main.rs"
 
 [[test]]
+name = "composition_stress_fuzzer"
+path = "tests/language/ownership/composition_stress_fuzzer.rs"
+
+[[test]]
 name = "owned_record_sequence"
 path = "tests/language/ownership/owned_record_sequence.rs"
 

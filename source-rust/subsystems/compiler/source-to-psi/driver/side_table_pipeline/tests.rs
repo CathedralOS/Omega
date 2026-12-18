@@ -12,6 +12,7 @@ use crate::test_support::frontend_fixture::Lexer;
 use optimization::PsiOptimizationSelections;
 use terminal_codec::CanonicalTerminalArtifact;
 
+mod composition_stress_fuzzer;
 mod constants;
 
 fn parse_fixture_raw(
