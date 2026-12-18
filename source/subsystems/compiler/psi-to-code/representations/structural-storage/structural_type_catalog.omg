@@ -69,6 +69,7 @@ public data LayoutFacts {
     package_witnesses: [u64; 64];
     execution_owner_count: u64;
     execution_owners: [ExecutionOwnerHome; 32];
+    disable_x86_64_internal_vector128: bool;
 }
 
 public data StructuralTypeCatalog {
@@ -119,12 +120,26 @@ public machine catalog_init(
     c.layout_facts.owned_sequence_count = 0u64;
     c.layout_facts.package_witness_count = 0u64;
     c.layout_facts.execution_owner_count = 0u64;
+    c.layout_facts.disable_x86_64_internal_vector128 = false;
 }
 
 public machine layout_facts_is_empty(
     lf: @LayoutFacts
 ) -> bool {
-    lf.owned_sequence_count == 0u64 && lf.package_witness_count == 0u64 && lf.execution_owner_count == 0u64
+    lf.owned_sequence_count == 0u64 && lf.package_witness_count == 0u64 && lf.execution_owner_count == 0u64 && !lf.disable_x86_64_internal_vector128
+}
+
+public machine catalog_set_disable_x86_64_internal_vector128(
+    catalog: @mutable StructuralTypeCatalog,
+    disable: bool
+) {
+    catalog.layout_facts.disable_x86_64_internal_vector128 = disable;
+}
+
+public machine catalog_disable_x86_64_internal_vector128(
+    catalog: @StructuralTypeCatalog
+) -> bool {
+    catalog.layout_facts.disable_x86_64_internal_vector128
 }
 
 public machine catalog_push_decl(

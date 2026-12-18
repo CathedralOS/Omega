@@ -3,6 +3,7 @@
 // (`published_object`) into `object_file`.
 
 use {wire}/codec_bytes.omg as cb;
+use {backend_calling_conventions}/layout/frame_unwind.omg as fu;
 use {published_object}/publication.omg as pub_obj;
 use {published_object}/sections.omg as pub_sec;
 use names.omg as nm;
@@ -104,6 +105,22 @@ public machine emit_object_import_relocations(
     out_records: @mutable [|op|::RelocationRecord]
 ) -> |op|::ImportRelocationsResult {
     |op|::emit_import_relocations(calls, callbacks, symbols, function_symbols, imports, out_records)
+}
+
+public machine check_function_unwind_plan_ranges(
+    plan: |op|::FunctionUnwindPlan,
+    prologue_step_count: u64,
+    epilogue_step_count: u64,
+    epilogue_offset_count: u64
+) -> bool {
+    |op|::function_unwind_plan_ranges_valid(plan, prologue_step_count, epilogue_step_count, epilogue_offset_count)
+}
+
+public machine check_function_unwind_plan_frameless(
+    plan: |op|::FunctionUnwindPlan,
+    prologue_steps: @[|fu|::FrameProtocolStep]
+) -> bool {
+    |op|::function_unwind_plan_is_frameless(plan, prologue_steps)
 }
 
 // Wires `relocation_free_object`.
