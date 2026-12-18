@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // Verifies that a published structural boundary type or borrow retains its declared visibility, supply mode, and multiplicity.
 #[cfg(test)]
 use semantic_vocabulary::{PackageKeyIdentity, StructuralTypeId};
@@ -94,7 +96,7 @@ fn reference_result_multiplicity_matches(
             terminal_psi::StructuralAccess::SharedBorrow => {
                 result_multiplicity == StructuralMultiplicity::Unrestricted
             }
-            _ => false,
+            terminal_psi::StructuralAccess::Owned => false,
         }
 }
 

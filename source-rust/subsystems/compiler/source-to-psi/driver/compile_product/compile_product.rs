@@ -1604,12 +1604,10 @@ fn compile_product_for_extent_target(
             {
                 return None;
             }
-            match typed.ast.root_item(handle) {
-                syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
-                    Some(trait_def)
-                }
-                _ => None,
-            }
+            let syntax_trees::item::Item::Trait(trait_def) = typed.ast.root_item(handle) else {
+                return None;
+            };
+            trait_def.is_boundary.then_some(trait_def)
         }) else {
             continue;
         };
@@ -1619,10 +1617,11 @@ fn compile_product_for_extent_target(
             {
                 return None;
             }
-            match typed.ast.root_item(handle) {
-                syntax_trees::item::Item::Conformance(conformance) => Some(conformance),
-                _ => None,
-            }
+            let syntax_trees::item::Item::Conformance(conformance) = typed.ast.root_item(handle)
+            else {
+                return None;
+            };
+            Some(conformance)
         }) else {
             continue;
         };
@@ -2518,12 +2517,11 @@ pub(super) fn collect_user_providers(
                 if typed.resolved.item_symbol(&typed.dense_index, item_handle) != Some(trait_sym) {
                     return None;
                 }
-                match typed.ast.root_item(item_handle) {
-                    syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
-                        Some(trait_def)
-                    }
-                    _ => None,
-                }
+                let syntax_trees::item::Item::Trait(trait_def) = typed.ast.root_item(item_handle)
+                else {
+                    return None;
+                };
+                trait_def.is_boundary.then_some(trait_def)
             })
         else {
             continue;
@@ -3186,6 +3184,7 @@ pub fn interpreted_provider_selections_from_parts(
     }
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
 fn validate_side_table_declaration_scope(
     resolved: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
     files: &crate::source_inputs::SourceMap,
@@ -3193,7 +3192,7 @@ fn validate_side_table_declaration_scope(
     build_scope: Option<&declaration_scope::PackageDeclarationScope>,
 ) -> Result<(), Vec<Diagnostic>> {
     use syntax_trees::item::Item;
-    use syntax_trees::types::TypeReferenceNode;
+    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
 
     let mut declarations: Vec<(u32, source_text::SourceId, bool, &str)> = Vec::new();
     for &handle in resolved.ast.root_item_handles() {
@@ -3234,7 +3233,37 @@ fn validate_side_table_declaration_scope(
                 conformance.is_public,
                 conformance.trait_name.as_str(&resolved.ast),
             ),
-            _ => continue,
+            Item::TypeAlias(alias) => (
+                alias.name.source_span().source_id,
+                alias.is_public,
+                alias.name.as_str(&resolved.ast),
+            ),
+            Item::Proposition(proposition) => (
+                proposition.name.source_span().source_id,
+                proposition.is_public,
+                proposition.name.as_str(&resolved.ast),
+            ),
+            Item::Capability(capability) => (
+                capability.name.source_span().source_id,
+                true,
+                capability.name.as_str(&resolved.ast),
+            ),
+            Item::Measure(measure) => {
+                let Some(leaf) = resolved
+                    .ast
+                    .items
+                    .identifier_path_members(measure.name)
+                    .last()
+                else {
+                    continue;
+                };
+                (
+                    leaf.source_span().source_id,
+                    true,
+                    leaf.as_str(&resolved.ast),
+                )
+            }
+            Item::Package(_) | Item::Use(_) => continue,
         };
         declarations.push((symbol.raw(), decl_source, is_public, name));
     }
@@ -3311,6 +3340,24 @@ fn validate_side_table_declaration_scope(
                     check_reference(span.source_id, target_raw, span)?;
                 }
             }
+            TypeReferenceNode::StaticSelection(argument)
+            | TypeReferenceNode::ConstructorCarrier(argument) => {
+                if let Some(target_raw) = resolved.side_table.type_syms.get_raw_slot(slot)
+                    && let Some(ident) = argument.path.last()
+                {
+                    let span = ident.source_span();
+                    check_reference(span.source_id, target_raw, span)?;
+                }
+            }
+            TypeReferenceNode::FixedArray { length, .. } => match length {
+                FixedArrayLength::ConstParameter(ident) | FixedArrayLength::ConstCall(ident) => {
+                    if let Some(target_raw) = resolved.side_table.type_syms.get_raw_slot(slot) {
+                        let span = ident.source_span();
+                        check_reference(span.source_id, target_raw, span)?;
+                    }
+                }
+                FixedArrayLength::Literal(_) | FixedArrayLength::Expression(_) => {}
+            },
             TypeReferenceNode::Constrained { constraints, .. } => {
                 let constraint_list = resolved.ast.type_references.constraints(*constraints);
                 for (ordinal, constraint) in constraint_list.iter().enumerate() {
@@ -3329,7 +3376,12 @@ fn validate_side_table_declaration_scope(
                     }
                 }
             }
-            _ => {}
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => {}
         }
     }
 

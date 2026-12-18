@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::wildcard_enum_match_arm))]
+
 // Checked unsafe-authority audit records for fresh package review.
 //
 // We retain the actual checked native operations and boundary contracts behind

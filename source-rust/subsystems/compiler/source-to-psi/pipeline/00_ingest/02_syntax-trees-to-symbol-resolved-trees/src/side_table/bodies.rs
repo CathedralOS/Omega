@@ -122,7 +122,15 @@ pub(crate) fn resolve_all_bodies(
                     }
                 }
             }
-            _ => {}
+            Item::Capability(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Machine(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_) => {}
         }
     }
 
@@ -873,7 +881,8 @@ pub(super) fn resolve_item_body(
                         QualifiedNameLookup::Resolved { symbol, .. } => {
                             Some(symbols.follow_alias_target(symbol))
                         }
-                        _ => None,
+                        QualifiedNameLookup::NotFound
+                        | QualifiedNameLookup::UnknownMember { .. } => None,
                     },
                 )
             } else {
@@ -1375,7 +1384,18 @@ pub(super) fn resolve_type_parameter_types(
                     resolve_type_reference(ast, sink, symbols, scope, source_id, prop_sig.result);
                 }
             }
-            _ => {}
+            TypeParameterKind::Type
+            | TypeParameterKind::Implementation
+            | TypeParameterKind::Machine {
+                contract:
+                    None
+                    | Some(
+                        MachineParameterContract::Inferred
+                        | MachineParameterContract::RequirementIdentity,
+                    ),
+            }
+            | TypeParameterKind::Proposition { contract: None }
+            | TypeParameterKind::SomeType => {}
         }
     }
 }
@@ -1769,7 +1789,7 @@ fn resolve_reference(
             }
             let namespaces = match position {
                 TypePosition::Argument => NS_TYPE | NS_VALUE | NS_MATHEMATICAL | NS_CONFORMANCE,
-                _ => NS_TYPE,
+                TypePosition::Type | TypePosition::Reach => NS_TYPE,
             };
             let result =
                 match symbols.resolve_path_str(sink.side_table, scope, source_id, text, namespaces)
@@ -1788,11 +1808,10 @@ fn resolve_reference(
                     }
                     QualifiedNameLookup::NotFound => Err(None),
                 };
-            let arguments = match node {
-                TypeReferenceNode::Generic { arguments, .. } => {
-                    ast.type_references.type_reference_handles(*arguments)
-                }
-                _ => &[],
+            let arguments = if let TypeReferenceNode::Generic { arguments, .. } = node {
+                ast.type_references.type_reference_handles(*arguments)
+            } else {
+                &[]
             };
             match result {
                 Ok(symbol) => {
@@ -1921,13 +1940,16 @@ fn resolve_reference(
                         QualifiedNameLookup::Resolved { symbol, .. } => {
                             sink.bind_type_symbol(handle, symbol);
                         }
-                        _ => SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredIdentifier,
-                            ident.source_span(),
-                            None,
-                            None,
-                        ),
+                        QualifiedNameLookup::NotFound
+                        | QualifiedNameLookup::UnknownMember { .. } => {
+                            SideTableSymbolIndex::record_refusal(
+                                sink.side_table,
+                                ResolveRefusalKind::UndeclaredIdentifier,
+                                ident.source_span(),
+                                None,
+                                None,
+                            )
+                        }
                     }
                 }
                 FixedArrayLength::Expression(length_ref) => {
@@ -2179,7 +2201,30 @@ fn resolve_static_machine_argument(
                             symbol,
                             implemented_trait: declaration.alias_target_symbol,
                         },
-                        _ => StaticDescriptor::Declaration(symbol),
+                        SideTableSymbolKind::Root
+                        | SideTableSymbolKind::Module
+                        | SideTableSymbolKind::State
+                        | SideTableSymbolKind::Trait
+                        | SideTableSymbolKind::Domain
+                        | SideTableSymbolKind::BuiltinType
+                        | SideTableSymbolKind::TypeAlias
+                        | SideTableSymbolKind::Constant
+                        | SideTableSymbolKind::Capability
+                        | SideTableSymbolKind::GenericParam
+                        | SideTableSymbolKind::Parameter
+                        | SideTableSymbolKind::Local
+                        | SideTableSymbolKind::Variant
+                        | SideTableSymbolKind::Field
+                        | SideTableSymbolKind::LifetimeParam
+                        | SideTableSymbolKind::BlockScope
+                        | SideTableSymbolKind::PatternBinding
+                        | SideTableSymbolKind::MathematicalDefinition
+                        | SideTableSymbolKind::Proposition
+                        | SideTableSymbolKind::BuiltinFunction
+                        | SideTableSymbolKind::Measure
+                        | SideTableSymbolKind::GenericConstParam
+                        | SideTableSymbolKind::FixedCore
+                        | SideTableSymbolKind::Namespace => StaticDescriptor::Declaration(symbol),
                     };
                     if sink
                         .side_table
@@ -2872,17 +2917,38 @@ fn resolve_expression(
                 .identifier_path_members(cast.semantic_domain);
             if !domain_idents.is_empty() {
                 with_identifier_path_segments(ast, domain_idents, |segments| {
-                    if let QualifiedNameLookup::Resolved { symbol, .. } = symbols
-                        .resolve_qualified_path(
-                            sink.side_table,
-                            scope,
-                            source_id,
-                            segments,
-                            NS_DOMAIN,
-                        )
-                        && (segments.len() > 1 || symbols.unique_domain_declaration(symbol))
-                    {
-                        sink.bind_expression_symbol(handle, symbol);
+                    match symbols.resolve_qualified_path(
+                        sink.side_table,
+                        scope,
+                        source_id,
+                        segments,
+                        NS_DOMAIN,
+                    ) {
+                        QualifiedNameLookup::Resolved { symbol, .. } => {
+                            if segments.len() > 1 || symbols.unique_domain_declaration(symbol) {
+                                sink.bind_expression_symbol(handle, symbol);
+                            }
+                        }
+                        QualifiedNameLookup::UnknownMember { .. } => {
+                            SideTableSymbolIndex::record_refusal(
+                                sink.side_table,
+                                ResolveRefusalKind::UndeclaredType,
+                                domain_idents[0].source_span(),
+                                None,
+                                None,
+                            );
+                        }
+                        QualifiedNameLookup::NotFound => {
+                            if segments.len() > 1 {
+                                SideTableSymbolIndex::record_refusal(
+                                    sink.side_table,
+                                    ResolveRefusalKind::UndeclaredType,
+                                    domain_idents[0].source_span(),
+                                    None,
+                                    None,
+                                );
+                            }
+                        }
                     }
                 });
             }
@@ -3113,7 +3179,20 @@ fn product_description_operation(
         ReflectionDeclaration::Parameter => BuildOperation::ParameterDescription,
         ReflectionDeclaration::Field => BuildOperation::FieldDescription,
         ReflectionDeclaration::CaseOf => BuildOperation::CaseDescription,
-        _ => return None,
+        ReflectionDeclaration::Schema
+        | ReflectionDeclaration::Fields
+        | ReflectionDeclaration::FieldCollection
+        | ReflectionDeclaration::Callable
+        | ReflectionDeclaration::CallableInfo
+        | ReflectionDeclaration::TypeSchema
+        | ReflectionDeclaration::CaseInfo
+        | ReflectionDeclaration::FieldInfo
+        | ReflectionDeclaration::ParameterInfo
+        | ReflectionDeclaration::VisitRuntimeFields
+        | ReflectionDeclaration::VisitRuntimeFieldsMut
+        | ReflectionDeclaration::InspectRecordFields
+        | ReflectionDeclaration::VisitActiveFields
+        | ReflectionDeclaration::VisitActiveFieldsMut => return None,
     };
     let ExpressionNode::Name {
         members,
@@ -3601,17 +3680,20 @@ fn check_ambiguous_case_domain_membership(
     let domain_matches_owner = symbols
         .record(domain_sym)
         .and_then(|record| record.item_handle)
-        .is_some_and(|item_handle| match ast.root_item(item_handle) {
-            Item::Domain(domain) => semantic_vocabulary::RequirementName::parse(
-                domain.name.as_str(ast),
+        .is_some_and(|item_handle| {
+            let Item::Domain(domain) = ast.root_item(item_handle) else {
+                return false;
+            };
+            semantic_vocabulary::RequirementName::parse(domain.name.as_str(ast)).is_some_and(
+                |member| {
+                    member.method == segments[1]
+                        && symbols
+                            .lexical_candidate(scope, member.owner, NS_TYPE)
+                            .is_some_and(|carrier| {
+                                symbols.follow_alias_target(carrier) == owner_target
+                            })
+                },
             )
-            .is_some_and(|member| {
-                member.method == segments[1]
-                    && symbols
-                        .lexical_candidate(scope, member.owner, NS_TYPE)
-                        .is_some_and(|carrier| symbols.follow_alias_target(carrier) == owner_target)
-            }),
-            _ => false,
         });
     if !domain_matches_owner {
         return false;

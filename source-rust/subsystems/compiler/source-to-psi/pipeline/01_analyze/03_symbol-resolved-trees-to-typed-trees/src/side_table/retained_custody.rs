@@ -444,6 +444,7 @@ impl SideTableTyper<'_> {
     }
 
     /// Collect all lifetime names written anywhere in a declared type reference.
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub(super) fn written_lifetimes_in_type_ref(
         &self,
         reference: TypeReferenceHandle,
@@ -475,6 +476,20 @@ impl SideTableTyper<'_> {
                     self.written_lifetimes_in_type_ref(argument, lifetimes);
                 }
             }
+            TypeReferenceNode::StaticSelection(argument)
+            | TypeReferenceNode::ConstructorCarrier(argument) => {
+                self.written_lifetimes_in_static_argument(argument, lifetimes);
+            }
+            TypeReferenceNode::Callable { signature } => {
+                if signature.is_valid() {
+                    let sig = self.ast.items.state_signature(*signature);
+                    for &param_handle in self.ast.items.state_parameters(sig.parameters) {
+                        let param = self.ast.items.state_parameter(param_handle);
+                        self.written_lifetimes_in_type_ref(param.type_reference, lifetimes);
+                    }
+                    self.written_lifetimes_in_type_ref(sig.return_type, lifetimes);
+                }
+            }
             TypeReferenceNode::Constrained { base_type, .. } => {
                 self.written_lifetimes_in_type_ref(*base_type, lifetimes);
             }
@@ -482,7 +497,31 @@ impl SideTableTyper<'_> {
             | TypeReferenceNode::Slice { element_type } => {
                 self.written_lifetimes_in_type_ref(*element_type, lifetimes);
             }
-            _ => {}
+            TypeReferenceNode::Named(_)
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => {}
+        }
+    }
+
+    fn written_lifetimes_in_static_argument(
+        &self,
+        argument: &syntax_trees::expression::StaticMachineArgument,
+        lifetimes: &mut Vec<String>,
+    ) {
+        if argument.type_reference.is_valid() {
+            self.written_lifetimes_in_type_ref(argument.type_reference, lifetimes);
+        }
+        if let Some(application) = &argument.application {
+            lifetimes.extend(
+                application
+                    .lifetime_arguments
+                    .iter()
+                    .map(|name| name.as_str(self.ast).to_owned()),
+            );
+            for nested in &application.arguments {
+                self.written_lifetimes_in_static_argument(nested, lifetimes);
+            }
         }
     }
 

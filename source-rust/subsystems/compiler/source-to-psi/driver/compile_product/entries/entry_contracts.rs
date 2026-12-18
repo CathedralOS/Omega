@@ -27,6 +27,7 @@ pub(crate) struct EntryParents {
 impl SideTableEntryContractSchema {
     /// Resolve the physical entry and calling policy from the exact parent
     /// references of the selected schema. Only the published label is textual.
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub(crate) fn parents(
         &self,
         syntax: &SyntaxTrees,
@@ -110,7 +111,18 @@ impl SideTableEntryContractSchema {
                     parents.parameters = method.parameter_types;
                     parents.result = method.result_type;
                 }
-                _ => {}
+                TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => {}
             }
         }
         Ok(parents)

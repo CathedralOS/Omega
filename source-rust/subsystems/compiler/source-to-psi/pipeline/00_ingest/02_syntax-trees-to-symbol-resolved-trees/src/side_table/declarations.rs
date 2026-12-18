@@ -92,6 +92,8 @@ pub(crate) fn index_file_aliases(
             if let Some(relative) = stripped_relative
                 && let Some(bundled) = BundledFile::from_core_relative_path(relative)
             {
+                // Intentionally matches only the core files that register special-purpose source tags.
+                #[allow(clippy::wildcard_enum_match_arm)]
                 match bundled {
                     hardware @ (BundledFile::CoreX86_64 | BundledFile::CoreAarch64)
                         if source_map.source_is_selected(file.source_id)
@@ -640,7 +642,17 @@ pub(crate) fn index_all_declarations(
                 deferred_qualified_consts.push((module_scope, item_handle));
                 continue;
             }
-            _ => {}
+            Item::Machine(_)
+            | Item::Const(_)
+            | Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_)
+            | Item::Use(_) => {}
         }
         index_item(ast, sink, symbols, module_scope, item_handle, false);
         if let Item::Machine(machine) = item
@@ -775,6 +787,8 @@ fn core_observation(
     else {
         return None;
     };
+    // Catalog filter: non-observation compiler primitives fail closed to `None`.
+    #[allow(clippy::wildcard_enum_match_arm)]
     Some(match primitive {
         CompilerPrimitive::ByteObservation(predicate) => CoreObservation::Bytes(predicate),
         CompilerPrimitive::CpuHint(CpuHintPrimitive::StoreStreamU8x16) => {
@@ -813,6 +827,8 @@ fn sealed_boundary_intrinsic(
     use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic;
 
     let classified = SealedIntrinsicCatalog::classify_bundled(file, name)?;
+    // Catalog filter: non-boundary intrinsics fail closed to `None`.
+    #[allow(clippy::wildcard_enum_match_arm)]
     Some(match classified {
         SealedIntrinsic::EmptyRunRelease => SealedBoundaryIntrinsic::EmptyRunRelease,
         SealedIntrinsic::OwnedActivation(
@@ -1539,7 +1555,10 @@ fn index_qualified_const_item(
             NS_TYPE | NS_VALUE,
         ) {
             super::symbols::QualifiedNameLookup::Resolved { symbol, .. } => symbol,
-            _ if symbols.is_toolchain_source(source_id) && owner_segments.len() == 1 => {
+            super::symbols::QualifiedNameLookup::NotFound
+            | super::symbols::QualifiedNameLookup::UnknownMember { .. }
+                if symbols.is_toolchain_source(source_id) && owner_segments.len() == 1 =>
+            {
                 let ns_name = symbols.names.intern(owner_segments[0]);
                 symbols
                     .find_direct_child_by_name_and_kind(
@@ -1558,7 +1577,8 @@ fn index_qualified_const_item(
                         )
                     })
             }
-            _ => module_scope,
+            super::symbols::QualifiedNameLookup::NotFound
+            | super::symbols::QualifiedNameLookup::UnknownMember { .. } => module_scope,
         }
     });
     if owner_scope == module_scope {
@@ -1667,7 +1687,11 @@ fn index_attached_machine_item(
             {
                 Some(symbol)
             }
-            _ if owner_segments.len() == 1 => {
+            super::symbols::QualifiedNameLookup::Resolved { .. }
+            | super::symbols::QualifiedNameLookup::NotFound
+            | super::symbols::QualifiedNameLookup::UnknownMember { .. }
+                if owner_segments.len() == 1 =>
+            {
                 // Static machine namespaces (e.g. `Flags::identity`, `Float::...`) group
                 // static machines without a nominal `data` declaration.
                 let ns_name = symbols.names.intern(owner_segments[0]);
@@ -1690,7 +1714,9 @@ fn index_attached_machine_item(
                         }),
                 )
             }
-            _ => {
+            super::symbols::QualifiedNameLookup::Resolved { .. }
+            | super::symbols::QualifiedNameLookup::NotFound
+            | super::symbols::QualifiedNameLookup::UnknownMember { .. } => {
                 SideTableSymbolIndex::record_refusal(
                     sink.side_table,
                     ResolveRefusalKind::DataOwnedMachine,
