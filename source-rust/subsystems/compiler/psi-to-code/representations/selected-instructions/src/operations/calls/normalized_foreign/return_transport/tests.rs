@@ -729,3 +729,54 @@ fn hosted_float_reload_requires_matching_target_rows_scratch_and_last_writer() {
         assert_eq!(save_position(&function, &block, &record, 4, rows), None);
     }
 }
+
+#[test]
+fn return_result_registers_inline_and_heap_modes_and_save_position_duplicates() {
+    let empty = ReturnResultRegisters::new();
+    assert!(empty.is_empty());
+    assert_eq!(empty.len(), 0);
+    assert_eq!(empty.as_slice(), &[]);
+
+    let single = ReturnResultRegisters::from_single(VirtualRegisterId(7));
+    assert_eq!(single.len(), 1);
+    assert_eq!(single.as_slice(), &[VirtualRegisterId(7)]);
+    assert_eq!(single, vec![VirtualRegisterId(7)]);
+
+    let mut promoted = ReturnResultRegisters::with_capacity(2);
+    for id in 0..6u32 {
+        promoted.push(VirtualRegisterId(id));
+    }
+    let expected: Vec<VirtualRegisterId> = (0..6).map(VirtualRegisterId).collect();
+    assert_eq!(promoted.len(), 6);
+    assert_eq!(promoted, expected);
+    assert_eq!(
+        promoted.clone(),
+        ReturnResultRegisters::from(expected.clone())
+    );
+    let mut iter = promoted.into_iter();
+    assert_eq!(iter.len(), 6);
+    assert_eq!(iter.by_ref().collect::<Vec<_>>(), expected);
+
+    let (function, mut block, record, row) = hosted_spill_reload();
+    let rows = SpillRows {
+        word: Some(&row),
+        float_load: None,
+        float_store: None,
+    };
+    assert_eq!(save_position(&function, &block, &record, 2, rows), Some(0));
+    assert_eq!(save_position(&function, &block, &record, 0, rows), None);
+    assert_eq!(
+        save_position(
+            &function,
+            &block,
+            &record,
+            block.instructions.len() + 1,
+            rows
+        ),
+        None
+    );
+
+    let dup_save = block.instructions[0].clone();
+    block.instructions.push(dup_save);
+    assert_eq!(save_position(&function, &block, &record, 2, rows), None);
+}

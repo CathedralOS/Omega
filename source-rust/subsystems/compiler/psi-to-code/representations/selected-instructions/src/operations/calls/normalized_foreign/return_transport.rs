@@ -9,11 +9,259 @@ use calling_conventions::ValueLocation::Indirect;
 use register_model::RegisterOperandAccess;
 use target_vocabulary::TargetBoundaryResult::Unit;
 
+const INLINE_RESULT_REGISTER_CAPACITY: usize = 4;
+
+#[derive(Clone, Debug)]
+enum ReturnResultRegistersStorage {
+    Inline {
+        slots: [VirtualRegisterId; INLINE_RESULT_REGISTER_CAPACITY],
+        len: u8,
+    },
+    Heap(Vec<VirtualRegisterId>),
+}
+
+/// Small-buffer sequence of foreign-call return transport registers.
+///
+/// Stores up to four return registers inline with zero heap allocation
+/// (covering unit, scalar, indirect, and standard multi-register structural
+/// returns) and promotes seamlessly to a heap `Vec` for wider returns.
+#[derive(Clone, Debug)]
+pub struct ReturnResultRegisters {
+    storage: ReturnResultRegistersStorage,
+}
+
+impl ReturnResultRegisters {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            storage: ReturnResultRegistersStorage::Inline {
+                slots: [VirtualRegisterId(0); INLINE_RESULT_REGISTER_CAPACITY],
+                len: 0,
+            },
+        }
+    }
+
+    #[inline]
+    pub fn with_capacity(capacity: usize) -> Self {
+        if capacity <= INLINE_RESULT_REGISTER_CAPACITY {
+            Self::new()
+        } else {
+            Self {
+                storage: ReturnResultRegistersStorage::Heap(Vec::with_capacity(capacity)),
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn from_single(register: VirtualRegisterId) -> Self {
+        let mut slots = [VirtualRegisterId(0); INLINE_RESULT_REGISTER_CAPACITY];
+        slots[0] = register;
+        Self {
+            storage: ReturnResultRegistersStorage::Inline { slots, len: 1 },
+        }
+    }
+
+    #[inline]
+    pub fn push(&mut self, register: VirtualRegisterId) {
+        match &mut self.storage {
+            ReturnResultRegistersStorage::Inline { slots, len } => {
+                let count = *len as usize;
+                if count < INLINE_RESULT_REGISTER_CAPACITY {
+                    slots[count] = register;
+                    *len += 1;
+                } else {
+                    let mut vec = Vec::with_capacity(INLINE_RESULT_REGISTER_CAPACITY * 2);
+                    vec.extend_from_slice(slots);
+                    vec.push(register);
+                    self.storage = ReturnResultRegistersStorage::Heap(vec);
+                }
+            }
+            ReturnResultRegistersStorage::Heap(vec) => vec.push(register),
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[VirtualRegisterId] {
+        match &self.storage {
+            ReturnResultRegistersStorage::Inline { slots, len } => &slots[..*len as usize],
+            ReturnResultRegistersStorage::Heap(vec) => vec.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn as_mut_slice(&mut self) -> &mut [VirtualRegisterId] {
+        match &mut self.storage {
+            ReturnResultRegistersStorage::Inline { slots, len } => &mut slots[..*len as usize],
+            ReturnResultRegistersStorage::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    pub fn iter(&self) -> std::slice::Iter<'_, VirtualRegisterId> {
+        self.as_slice().iter()
+    }
+}
+
+impl Default for ReturnResultRegisters {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::ops::Deref for ReturnResultRegisters {
+    type Target = [VirtualRegisterId];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl std::ops::DerefMut for ReturnResultRegisters {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.as_mut_slice()
+    }
+}
+
+impl PartialEq for ReturnResultRegisters {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for ReturnResultRegisters {}
+
+impl PartialEq<[VirtualRegisterId]> for ReturnResultRegisters {
+    #[inline]
+    fn eq(&self, other: &[VirtualRegisterId]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl PartialEq<&[VirtualRegisterId]> for ReturnResultRegisters {
+    #[inline]
+    fn eq(&self, other: &&[VirtualRegisterId]) -> bool {
+        self.as_slice() == *other
+    }
+}
+
+impl PartialEq<Vec<VirtualRegisterId>> for ReturnResultRegisters {
+    #[inline]
+    fn eq(&self, other: &Vec<VirtualRegisterId>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl From<Vec<VirtualRegisterId>> for ReturnResultRegisters {
+    fn from(values: Vec<VirtualRegisterId>) -> Self {
+        if values.len() <= INLINE_RESULT_REGISTER_CAPACITY {
+            let mut out = Self::new();
+            for value in values {
+                out.push(value);
+            }
+            out
+        } else {
+            Self {
+                storage: ReturnResultRegistersStorage::Heap(values),
+            }
+        }
+    }
+}
+
+pub enum ReturnResultRegistersIntoIter {
+    Inline {
+        slots: [VirtualRegisterId; INLINE_RESULT_REGISTER_CAPACITY],
+        index: u8,
+        len: u8,
+    },
+    Heap(std::vec::IntoIter<VirtualRegisterId>),
+}
+
+impl Iterator for ReturnResultRegistersIntoIter {
+    type Item = VirtualRegisterId;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Inline { slots, index, len } => {
+                if *index < *len {
+                    let value = slots[*index as usize];
+                    *index += 1;
+                    Some(value)
+                } else {
+                    None
+                }
+            }
+            Self::Heap(iter) => iter.next(),
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.len();
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for ReturnResultRegistersIntoIter {
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Inline { index, len, .. } => (*len - *index) as usize,
+            Self::Heap(iter) => iter.len(),
+        }
+    }
+}
+
+impl IntoIterator for ReturnResultRegisters {
+    type Item = VirtualRegisterId;
+    type IntoIter = ReturnResultRegistersIntoIter;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        match self.storage {
+            ReturnResultRegistersStorage::Inline { slots, len } => {
+                ReturnResultRegistersIntoIter::Inline {
+                    slots,
+                    index: 0,
+                    len,
+                }
+            }
+            ReturnResultRegistersStorage::Heap(vec) => {
+                ReturnResultRegistersIntoIter::Heap(vec.into_iter())
+            }
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a ReturnResultRegisters {
+    type Item = &'a VirtualRegisterId;
+    type IntoIter = std::slice::Iter<'a, VirtualRegisterId>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 pub struct ReturnTransport {
     pub call_position: usize,
     pub restore_position: Option<usize>,
     pub normalization_position: usize,
-    pub result_registers: Vec<VirtualRegisterId>,
+    pub result_registers: ReturnResultRegisters,
 }
 
 pub fn resolve(
@@ -52,7 +300,7 @@ pub fn resolve(
             call_position,
             restore_position: None,
             normalization_position: call_position.checked_add(1)?,
-            result_registers: Vec::new(),
+            result_registers: ReturnResultRegisters::new(),
         });
     }
     let operation = record.invocation_site.operation()?;
@@ -62,7 +310,7 @@ pub fn resolve(
             .is_some_and(|placement| matches!(placement.locations.as_slice(), [Indirect { .. }]));
     let mut result_registers = if indirect_scalar {
         validate_indirect_destination(function, block, record, call_position)?;
-        Vec::new()
+        ReturnResultRegisters::new()
     } else if let Some(home) = record.call.result.scalar_home() {
         let output = call.operands.last()?;
         let value = function
@@ -78,17 +326,17 @@ pub fn resolve(
         {
             return None;
         }
-        vec![output.virtual_register]
+        ReturnResultRegisters::from_single(output.virtual_register)
     } else if let Some(home) = record.call.result.structural_home() {
         use calling_conventions::ValueLocation;
         let placement = record.result_placement()?;
         match placement.locations.as_slice() {
-            [ValueLocation::Indirect { .. }] => Vec::new(),
+            [ValueLocation::Indirect { .. }] => ReturnResultRegisters::new(),
             locations if !locations.is_empty() => {
                 let outputs = call
                     .operands
                     .get(call.operands.len().checked_sub(locations.len())?..)?;
-                let mut registers = Vec::with_capacity(locations.len());
+                let mut registers = ReturnResultRegisters::with_capacity(locations.len());
                 for (location, output) in locations.iter().zip(outputs) {
                     let ValueLocation::Register {
                         value_byte_offset, ..
@@ -117,7 +365,7 @@ pub fn resolve(
             _ => return None,
         }
     } else {
-        Vec::new()
+        ReturnResultRegisters::new()
     };
     let mut cursor = call_position.checked_add(1)?;
     follow_copies(
@@ -295,6 +543,9 @@ fn follow_copies(
     cursor: &mut usize,
     result_registers: &mut [VirtualRegisterId],
 ) -> Option<()> {
+    if result_registers.is_empty() {
+        return Some(());
+    }
     while let Some(instruction) = instructions.get(*cursor) {
         let Some(input) = instruction.operands.first() else {
             break;
@@ -400,6 +651,7 @@ pub fn save_position(
     let slot = LocalStorageSlotId::Boundary { operation };
     let mut saves = block
         .instructions
+        .get(..call_position)?
         .iter()
         .enumerate()
         .filter(|(_, instruction)| {
@@ -407,7 +659,11 @@ pub fn save_position(
         });
     let (position, save) = saves.next()?;
     if saves.next().is_some()
-        || position >= call_position
+        || block.instructions[call_position..]
+            .iter()
+            .any(|instruction| {
+                instruction.kind == SelectedInstructionKind::SaveFloatingControl { slot }
+            })
         || save.provenance.operations.as_slice() != [operation]
         || !save.provenance.edges.is_empty()
         || !save.provenance.values.is_empty()
