@@ -306,3 +306,178 @@ public machine lookup_scalar_field_contents(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed establishment, host reference tree validation,
+// and scalar field lookups (removes MAX_PLACES = 8 and MAX_REF_NODES = 8)
+// =========================================================================
+
+public data PlaceOccupancySlot [copy] {
+    has_structural_value: bool;
+    has_linear_home: bool;
+    has_scalar_array: bool;
+    has_live_claim: bool;
+    in_affine_frontier: bool;
+    is_literal: bool;
+    literal_digest: u64;
+    literal_type: u64;
+}
+
+public data EstablishSliceOutcome [copy] {
+    status: u64;
+    routed_to_linear_home: bool;
+}
+
+public machine result_place_in_use_slice(
+    places: @[PlaceOccupancySlot],
+    place_index: u64
+) -> bool {
+    transition (place_index >= places.length) {
+        true -> true,
+        false -> {
+            let slot: PlaceOccupancySlot = places[place_index];
+            slot.has_structural_value || slot.has_linear_home || slot.has_scalar_array || slot.has_live_claim || slot.in_affine_frontier
+        }
+    }
+}
+
+public machine establish_structural_local_slice(
+    places: @mutable [PlaceOccupancySlot],
+    place_index: u64,
+    multiplicity: u64
+) -> EstablishSliceOutcome {
+    let invalid_multiplicity: bool = multiplicity != MULT_UNRESTRICTED && multiplicity != MULT_AFFINE && multiplicity != MULT_LINEAR;
+    transition (place_index >= places.length || invalid_multiplicity) {
+        true -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false },
+        false -> {
+            let slot: PlaceOccupancySlot = places[place_index];
+            let in_use: bool = slot.has_structural_value || slot.has_linear_home || slot.has_scalar_array || slot.has_live_claim || slot.in_affine_frontier;
+            transition (in_use) {
+                true -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false },
+                false -> {
+                    let is_linear: bool = multiplicity == MULT_LINEAR;
+                    let is_affine: bool = multiplicity == MULT_AFFINE;
+                    places[place_index] = PlaceOccupancySlot {
+                        has_structural_value: !is_linear,
+                        has_linear_home: is_linear,
+                        has_scalar_array: slot.has_scalar_array,
+                        has_live_claim: slot.has_live_claim,
+                        in_affine_frontier: is_affine,
+                        is_literal: slot.is_literal,
+                        literal_digest: slot.literal_digest,
+                        literal_type: slot.literal_type
+                    };
+                    EstablishSliceOutcome { status: EST_OK, routed_to_linear_home: is_linear }
+                }
+            }
+        }
+    }
+}
+
+public machine establish_byte_sequence_literal_slice(
+    places: @mutable [PlaceOccupancySlot],
+    place_index: u64,
+    structural_type: u64,
+    digest: u64,
+    qualifications_hold: bool
+) -> EstablishSliceOutcome {
+    transition (place_index >= places.length || !qualifications_hold) {
+        true -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false },
+        false -> {
+            let slot: PlaceOccupancySlot = places[place_index];
+            let other_occupancy: bool = slot.has_linear_home || slot.has_scalar_array || slot.has_live_claim || slot.in_affine_frontier;
+            transition (other_occupancy) {
+                true -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false },
+                false -> {
+                    transition (slot.has_structural_value) {
+                        true -> {
+                            let same_literal: bool = slot.is_literal && slot.literal_type == structural_type && slot.literal_digest == digest;
+                            transition (same_literal) {
+                                true -> EstablishSliceOutcome { status: EST_OK, routed_to_linear_home: false },
+                                false -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false }
+                            }
+                        },
+                        false -> {
+                            places[place_index] = PlaceOccupancySlot {
+                                has_structural_value: true,
+                                has_linear_home: slot.has_linear_home,
+                                has_scalar_array: slot.has_scalar_array,
+                                has_live_claim: slot.has_live_claim,
+                                in_affine_frontier: slot.in_affine_frontier,
+                                is_literal: true,
+                                literal_digest: digest,
+                                literal_type: structural_type
+                            };
+                            EstablishSliceOutcome { status: EST_OK, routed_to_linear_home: false }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_nested_non_resident_slice(
+    nodes: @[HostReferenceNode],
+    node_index: u64,
+    node_count: u64
+) -> u64
+    requires node_count <= nodes.length
+    requires node_index <= node_count
+    terminates by node_count - node_index
+{
+    transition (node_index >= node_count) {
+        true -> EST_OK,
+        false -> {
+            let payload_kind: u64 = nodes[node_index].payload_kind;
+            let nested_valid: bool = payload_kind == PAYLOAD_AGGREGATE || payload_kind == PAYLOAD_ZEROED;
+            transition (!nested_valid) {
+                true -> EST_MALFORMED,
+                false -> check_nested_non_resident_slice(nodes, node_index + 1u64, node_count)
+            }
+        }
+    }
+}
+
+public machine validate_host_reference_tree_slice(
+    nodes: @[HostReferenceNode],
+    node_count: u64
+) -> u64 {
+    transition (node_count == 0u64 || node_count > nodes.length) {
+        true -> EST_MALFORMED,
+        false -> {
+            let root_kind: u64 = nodes[0u64].payload_kind;
+            let root_valid: bool = root_kind == PAYLOAD_AGGREGATE || root_kind == PAYLOAD_RESIDENT || root_kind == PAYLOAD_ZEROED;
+            transition (!root_valid) {
+                true -> EST_MALFORMED,
+                false -> check_nested_non_resident_slice(nodes, 1u64, node_count)
+            }
+        }
+    }
+}
+
+public machine lookup_scalar_field_contents_slices(
+    stored_present: @[bool],
+    stored_values: @[u64],
+    zero_fallback_present: @[bool],
+    slot_index: u64
+) -> ScalarCellLookup {
+    transition (slot_index >= stored_present.length || slot_index >= stored_values.length || slot_index >= zero_fallback_present.length) {
+        true -> ScalarCellLookup { found: false, value: 0u64, from_zero_fallback: false },
+        false -> {
+            transition (stored_present[slot_index]) {
+                true -> ScalarCellLookup {
+                        found: true,
+                        value: stored_values[slot_index],
+                        from_zero_fallback: false
+                    },
+                false -> {
+                    transition (zero_fallback_present[slot_index]) {
+                        true -> ScalarCellLookup { found: true, value: 0u64, from_zero_fallback: true },
+                        false -> ScalarCellLookup { found: false, value: 0u64, from_zero_fallback: false }
+                    }
+                }
+            }
+        }
+    }
+}
