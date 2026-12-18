@@ -5,8 +5,8 @@ use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use lowering/cfg_stackifier.omg as cfg;
 use lowering/cfg/graph.omg;
 
-const N: u64 = |graph|::LIMIT;
-const M: u64 = |graph|::EDGES;
+const MAX_CFG_BLOCKS: u64 = |graph|::MAX_CFG_BLOCKS;
+const MAX_CFG_EDGES: u64 = |graph|::MAX_CFG_EDGES;
 
 public data Block [copy] {
     offset: u64;
@@ -21,23 +21,23 @@ public data Block [copy] {
 public data Plan {
     dispatch: bool;
     count: u64;
-    position: [u64; N];
-    rows: [Block; N];
-    scopes: [|cfg|::ScopeOpenEntry; M];
+    position: [u64; MAX_CFG_BLOCKS];
+    rows: [Block; MAX_CFG_BLOCKS];
+    scopes: [|cfg|::ScopeOpenEntry; MAX_CFG_EDGES];
 }
 
 data Analysis {
-    offsets: [u64; N + 1];
-    preds: [u64; M];
-    stamps: [u64; N];
-    work: [u64; N];
+    offsets: [u64; MAX_CFG_BLOCKS + 1];
+    preds: [u64; MAX_CFG_EDGES];
+    stamps: [u64; MAX_CFG_BLOCKS];
+    work: [u64; MAX_CFG_BLOCKS];
     // One past the recorded position, or zero for no span.
-    through: [u64; N];
-    from: [u64; N];
+    through: [u64; MAX_CFG_BLOCKS];
+    from: [u64; MAX_CFG_BLOCKS];
     loop_count: u64;
     forward_count: u64;
-    loops: [|cfg|::ScopeSpan; N];
-    forwards: [|cfg|::ScopeSpan; N];
+    loops: [|cfg|::ScopeSpan; MAX_CFG_BLOCKS];
+    forwards: [|cfg|::ScopeSpan; MAX_CFG_BLOCKS];
 }
 
 public machine structure(
@@ -52,7 +52,7 @@ public machine structure(
         true -> {
             let n: u64 = order.count;
             let m: u64 = order.edge_count;
-            transition n == 0 || n > N || m > M {
+            transition n == 0 || n > MAX_CFG_BLOCKS || m > MAX_CFG_EDGES {
                 true -> false,
                 false -> {
                     plan.count = n;
@@ -72,14 +72,14 @@ machine install(
     plan: @mutable Plan,
     i: u64
 )
-    requires i <= offsets.length && offsets.length <= N
+    requires i <= offsets.length && offsets.length <= MAX_CFG_BLOCKS
     terminates by offsets.length - i
 {
     transition i < offsets.length {
         true -> {
             let block: u64 = offsets[i];
             plan.rows[i] = Block { offset: block, .. };
-            match block < N {
+            match block < MAX_CFG_BLOCKS {
                 true -> {
                     plan.position[block] = i;
                 },
@@ -106,7 +106,7 @@ machine scopes(
     m: u64,
     plan: @mutable Plan
 ) -> bool
-    requires n <= N && m <= M
+    requires n <= MAX_CFG_BLOCKS && m <= MAX_CFG_EDGES
 {
     mutable a: Analysis;
     let total: u64 = |cfg|::build_rpo_predecessors_csr(n, @order.edges[..], m, @mutable a.offsets[..], @mutable a.work[..], @mutable a.preds[..]);
@@ -117,7 +117,7 @@ machine scopes(
         _ -> {
             let l: u64 = a.loop_count;
             let f: u64 = a.forward_count;
-            transition l > N || f > N {
+            transition l > MAX_CFG_BLOCKS || f > MAX_CFG_BLOCKS {
                 true -> false,
                 false -> {
                     |cfg|::resolve_forward_span_crossings_dsu(n, @a.loops[..], l, @mutable a.forwards[..], f, @mutable a.work[..], @mutable a.stamps[..]);
@@ -126,7 +126,7 @@ machine scopes(
                     |cfg|::sort_scope_opens_flat(@mutable plan.scopes[..], l + f);
                     // A branch can only target an enclosing loop or forward
                     // block. Refuse to draw crossing scopes around nested loops.
-                    transition nest(plan, 0, l + f, @mutable a.preds[..], 0, M * 2) {
+                    transition nest(plan, 0, l + f, @mutable a.preds[..], 0, MAX_CFG_EDGES * 2) {
                         false -> fallback(plan),
                         true -> heights(plan, 0, n, 0, 0)
                     }
@@ -143,7 +143,7 @@ machine scan(
     a: @mutable Analysis,
     i: u64
 ) -> bool
-    requires n <= N && i <= m && m <= M
+    requires n <= MAX_CFG_BLOCKS && i <= m && m <= MAX_CFG_EDGES
     terminates by m - i
 {
     transition i < m {
@@ -179,7 +179,7 @@ machine scan(
                 },
                 _ -> {
                     let block: u64 = order.block[u];
-                    transition block >= N {
+                    transition block >= MAX_CFG_BLOCKS {
                         true -> false,
                         false -> {
                             let fallthrough: bool = v == u + 1 && !order.conditional[block];
@@ -203,7 +203,7 @@ machine collect(
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= N
+    requires i <= n && n <= MAX_CFG_BLOCKS
     terminates by n - i
 {
     transition i == n {
@@ -213,7 +213,7 @@ machine collect(
             let f: u64 = a.forward_count;
             let start: u64 = a.from[i];
             let end: u64 = a.through[i];
-            transition l >= N || f >= N {
+            transition l >= MAX_CFG_BLOCKS || f >= MAX_CFG_BLOCKS {
                 true -> false,
                 false -> {
                     match end != 0 {
@@ -272,7 +272,7 @@ machine nest(
     depth: u64,
     remaining: u64
 ) -> bool
-    requires i <= end && end <= M && depth <= stack.length
+    requires i <= end && end <= MAX_CFG_EDGES && depth <= stack.length
     terminates by remaining
 {
     transition i == end {
@@ -286,7 +286,7 @@ machine nest(
                 remaining == 0 -> false,
                 depth > 0 && stack[depth - 1] < start -> nest(plan, i, end, stack, depth - 1, remaining - 1),
                 depth > 0 && stack[depth - 1] < close -> false,
-                depth >= stack.length || start >= N || close >= N || label >= N -> false,
+                depth >= stack.length || start >= MAX_CFG_BLOCKS || close >= MAX_CFG_BLOCKS || label >= MAX_CFG_BLOCKS -> false,
                 _ -> {
                     stack[depth] = close;
                     plan.rows[start].opens = plan.rows[start].opens +| 1;
@@ -313,7 +313,7 @@ machine heights(
     first: u64,
     depth: u64
 ) -> bool
-    requires i <= n && n <= N
+    requires i <= n && n <= MAX_CFG_BLOCKS
     terminates by n - i
 {
     transition i == n {
@@ -344,11 +344,11 @@ public machine branch_depth(
     conditional: bool
 ) -> u64 {
     transition {
-        pos >= plan.count || pos >= N || dest >= N -> |cfg|::NO_ENTRY_NODE,
+        pos >= plan.count || pos >= MAX_CFG_BLOCKS || dest >= MAX_CFG_BLOCKS -> |cfg|::NO_ENTRY_NODE,
         _ -> {
             let to: u64 = plan.position[dest];
             transition {
-                to >= plan.count || to >= N || plan.rows[to].offset != dest -> |cfg|::NO_ENTRY_NODE,
+                to >= plan.count || to >= MAX_CFG_BLOCKS || plan.rows[to].offset != dest -> |cfg|::NO_ENTRY_NODE,
                 // Arm pos has already closed pos + 1 dispatch blocks.
                 plan.dispatch && conditional -> plan.count - pos,
                 plan.dispatch -> plan.count - pos - 1,
