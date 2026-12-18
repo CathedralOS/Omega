@@ -1581,14 +1581,14 @@ public machine compute_pgo_block_layout(
 }
 
 // Mirrors `profile.rs::build_predecessor_csr` + `propagate_cold_blocks_worklist`:
-// O(B + E) Kahn-style backward cold propagation from `is_cold` seeds using
-// remaining warm-successor counts, preserving entry block 0 as warm.
-public machine propagate_cold_blocks_kahn_worklist(
+// O(B + E) Kahn-style backward cold propagation using reverse in-place CSR
+// scatter (zero separate `pred_counts` scratch slice) and an early exit when no
+// non-entry block is directly cold, preserving entry block 0 as warm.
+public machine propagate_cold_blocks_kahn_in_place(
     blocks: @[BlockSummary],
     block_count: u64,
     is_cold: @mutable [bool],
     remaining_warm: @mutable [u64],
-    pred_counts: @mutable [u64],
     pred_offsets: @mutable [u64],
     pred_targets: @mutable [u64],
     worklist: @mutable [u64]
@@ -1598,44 +1598,46 @@ public machine propagate_cold_blocks_kahn_worklist(
     blocks.length
     requires block_count <= is_cold.length
     requires block_count <= remaining_warm.length
-    requires block_count <= pred_counts.length
     requires pred_offsets.length >= block_count + 1u64
     requires pred_targets.length >= block_count * 2u64
     requires worklist.length >= block_count
 {
-    init_state(blocks, block_count, is_cold, remaining_warm, pred_counts, 0u64);
-    pred_offsets[0u64] = 0u64;
-    count_preds(blocks, block_count, pred_counts, 0u64);
-    prefix_sum_preds(pred_counts, pred_offsets, block_count, 0u64);
-    copy_pred_cursors(pred_offsets, pred_counts, block_count, 0u64);
-    scatter_preds(blocks, block_count, pred_counts, pred_targets, 0u64);
-    let seed_len: u64 = seed_cold_worklist(block_count, @is_cold[..], worklist, 0u64, 0u64);
-    let budget: u64 = block_count + 1u64;
-    match seed_len <= worklist.length {
-        true -> {
+    let seed_len: u64 = init_state_and_seed(blocks, block_count, is_cold, remaining_warm, pred_offsets, worklist, 0u64, 0u64);
+    match seed_len == 0u64 {
+        true -> 0u64,
+        false -> {
+            count_preds(blocks, block_count, pred_offsets, 0u64);
+            inclusive_prefix_sum(pred_offsets, block_count, 0u64, 0u64);
+            scatter_preds_reverse(blocks, block_count, pred_offsets, pred_targets, block_count);
+            let budget: u64 = block_count + 1u64;
             _ = drain_cold_worklist(block_count, @pred_offsets[..], @pred_targets[..], is_cold, remaining_warm, worklist, seed_len, budget);
-        },
-        false -> {}
-    };
-    count_true_loop(is_cold, block_count, 0u64, 0u64)
+            count_true_loop(is_cold, block_count, 0u64, 0u64)
+        }
+    }
 
-    machine init_state(
+    machine init_state_and_seed(
         blocks: @[BlockSummary],
         n: u64,
         is_cold: @mutable [bool],
         rem_warm: @mutable [u64],
-        p_counts: @mutable [u64],
-        blk: u64
-    )
-        requires n <=
-        blocks.length && n <= is_cold.length && n <= rem_warm.length && n <= p_counts.length
-        requires blk <= n
+        p_offsets: @mutable [u64],
+        worklist: @mutable [u64],
+        blk: u64,
+        seed_len: u64
+    ) -> u64
+        requires n <= 1048576u64 && n <=
+        blocks.length && n <= is_cold.length && n <= rem_warm.length
+        requires p_offsets.length >= n + 1u64 && seed_len <= worklist.length && blk <= n
+        ensures result <= worklist.length
         terminates by n - blk
     {
         transition blk < n {
-            false -> {},
+            false -> {
+                p_offsets[n] = 0u64;
+                seed_len
+            },
             true -> {
-                p_counts[blk] = 0u64;
+                p_offsets[blk] = 0u64;
                 let summary: BlockSummary = blocks[blk];
                 let edge_count: u64 = match summary.term_kind == TERM_JUMP {
                     true ->
@@ -1658,29 +1660,36 @@ public machine propagate_cold_blocks_kahn_worklist(
                         }
                 };
                 rem_warm[blk] = edge_count;
-                is_cold[blk] = match blk == 0u64 {
+                let cold: bool = match blk == 0u64 {
                     true -> false,
                     false -> summary.directly_cold
                 };
-                init_state(blocks, n, is_cold, rem_warm, p_counts, blk + 1u64)
+                is_cold[blk] = cold;
+                match cold && seed_len < worklist.length {
+                    true -> {
+                        worklist[seed_len] = blk;
+                        init_state_and_seed(blocks, n, is_cold, rem_warm, p_offsets, worklist, blk + 1u64, seed_len + 1u64)
+                    },
+                    false -> init_state_and_seed(blocks, n, is_cold, rem_warm, p_offsets, worklist, blk + 1u64, seed_len)
+                }
             }
         }
     }
 
     machine bump_count(
-        p_counts: @mutable [u64],
+        p_offsets: @mutable [u64],
         n: u64,
         dst: u64
     )
-        requires n <= p_counts.length
+        requires n <= p_offsets.length
     {
         transition dst < n {
             false -> {},
             true -> {
-                let existing: u64 = p_counts[dst];
+                let existing: u64 = p_offsets[dst];
                 transition existing < 1073741824u64 {
                     true -> {
-                        p_counts[dst] = existing + 1u64;
+                        p_offsets[dst] = existing + 1u64;
                     },
                     false -> {}
                 }
@@ -1691,11 +1700,11 @@ public machine propagate_cold_blocks_kahn_worklist(
     machine count_preds(
         blocks: @[BlockSummary],
         n: u64,
-        p_counts: @mutable [u64],
+        p_offsets: @mutable [u64],
         blk: u64
     )
         requires n <=
-        blocks.length && n <= p_counts.length && blk <= n
+        blocks.length && n <= p_offsets.length && blk <= n
         terminates by n - blk
     {
         transition blk < n {
@@ -1704,157 +1713,119 @@ public machine propagate_cold_blocks_kahn_worklist(
                 let summary: BlockSummary = blocks[blk];
                 match summary.term_kind == TERM_JUMP {
                     true -> {
-                        bump_count(p_counts, n, summary.taken_or_jump);
+                        bump_count(p_offsets, n, summary.taken_or_jump);
                     },
                     false ->
                         match summary.term_kind == TERM_COND && summary.taken_or_jump < n && summary.fallthrough < n {
                             true -> {
-                                bump_count(p_counts, n, summary.taken_or_jump);
-                                bump_count(p_counts, n, summary.fallthrough);
+                                bump_count(p_offsets, n, summary.taken_or_jump);
+                                bump_count(p_offsets, n, summary.fallthrough);
                             },
                             false ->
                                 match summary.term_kind == TERM_FALLTHROUGH && summary.fallthrough < n {
                                     true -> {
-                                        bump_count(p_counts, n, summary.fallthrough);
+                                        bump_count(p_offsets, n, summary.fallthrough);
                                     },
                                     false -> {}
                                 }
                         }
                 };
-                count_preds(blocks, n, p_counts, blk + 1u64)
+                count_preds(blocks, n, p_offsets, blk + 1u64)
             }
         }
     }
 
-    machine prefix_sum_preds(
-        p_counts: @[u64],
+    machine inclusive_prefix_sum(
         p_offsets: @mutable [u64],
         n: u64,
-        blk: u64
+        blk: u64,
+        acc: u64
     )
-        requires n <= 1048576u64 && n <= p_counts.length && p_offsets.length >= n + 1u64 && blk <= n
+        requires n <= 1048576u64 && p_offsets.length >= n + 1u64 && blk <= n && acc <= 1073741824u64
         terminates by n - blk
     {
         transition blk < n {
+            false -> {
+                p_offsets[n] = acc;
+            },
+            true -> {
+                let cnt: u64 = p_offsets[blk];
+                let next_acc: u64 = match cnt <= 1073741824u64 - acc {
+                    true -> acc + cnt,
+                    false -> 1073741824u64
+                };
+                p_offsets[blk] = next_acc;
+                inclusive_prefix_sum(p_offsets, n, blk + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine write_pred_edge_reverse(
+        p_offsets: @mutable [u64],
+        p_targets: @mutable [u64],
+        n: u64,
+        src: u64,
+        dst: u64
+    )
+        requires n <= p_offsets.length
+    {
+        transition dst < n {
             false -> {},
             true -> {
-                let prev_off: u64 = p_offsets[blk];
-                let cnt: u64 = p_counts[blk];
-                transition prev_off <= 1073741824u64 && cnt <= 1073741824u64 {
+                let cur: u64 = p_offsets[dst];
+                transition cur > 0u64 {
+                    false -> {},
                     true -> {
-                        p_offsets[blk + 1u64] = prev_off + cnt;
-                        prefix_sum_preds(p_counts, p_offsets, n, blk + 1u64)
-                    },
-                    false -> {
-                        p_offsets[blk + 1u64] = 1073741824u64;
-                        prefix_sum_preds(p_counts, p_offsets, n, blk + 1u64)
+                        let slot: u64 = cur - 1u64;
+                        p_offsets[dst] = slot;
+                        transition slot < p_targets.length {
+                            true -> {
+                                p_targets[slot] = src;
+                            },
+                            false -> {}
+                        }
                     }
                 }
             }
         }
     }
 
-    machine copy_pred_cursors(
-        p_offsets: @[u64],
-        cursors: @mutable [u64],
-        n: u64,
-        blk: u64
-    )
-        requires n <= 1048576u64 && n <= cursors.length && p_offsets.length >= n + 1u64 && blk <= n
-        terminates by n - blk
-    {
-        transition blk < n {
-            false -> {},
-            true -> {
-                cursors[blk] = p_offsets[blk];
-                copy_pred_cursors(p_offsets, cursors, n, blk + 1u64)
-            }
-        }
-    }
-
-    machine write_pred_edge(
-        cursors: @mutable [u64],
-        p_targets: @mutable [u64],
-        n: u64,
-        src: u64,
-        dst: u64
-    )
-        requires n <= cursors.length
-    {
-        transition dst < n {
-            false -> {},
-            true -> {
-                let write_pos: u64 = cursors[dst];
-                transition write_pos < p_targets.length {
-                    true -> {
-                        p_targets[write_pos] = src;
-                        cursors[dst] = write_pos + 1u64;
-                    },
-                    false -> {}
-                }
-            }
-        }
-    }
-
-    machine scatter_preds(
+    machine scatter_preds_reverse(
         blocks: @[BlockSummary],
         n: u64,
-        cursors: @mutable [u64],
+        p_offsets: @mutable [u64],
         p_targets: @mutable [u64],
-        blk: u64
+        rem: u64
     )
         requires n <=
-        blocks.length && n <= cursors.length && blk <= n
-        terminates by n - blk
+        blocks.length && n <= p_offsets.length && rem <= n
+        terminates by rem
     {
-        transition blk < n {
+        transition rem > 0u64 {
             false -> {},
             true -> {
+                let blk: u64 = rem - 1u64;
                 let summary: BlockSummary = blocks[blk];
                 match summary.term_kind == TERM_JUMP {
                     true -> {
-                        write_pred_edge(cursors, p_targets, n, blk, summary.taken_or_jump);
+                        write_pred_edge_reverse(p_offsets, p_targets, n, blk, summary.taken_or_jump);
                     },
                     false ->
                         match summary.term_kind == TERM_COND && summary.taken_or_jump < n && summary.fallthrough < n {
                             true -> {
-                                write_pred_edge(cursors, p_targets, n, blk, summary.taken_or_jump);
-                                write_pred_edge(cursors, p_targets, n, blk, summary.fallthrough);
+                                write_pred_edge_reverse(p_offsets, p_targets, n, blk, summary.fallthrough);
+                                write_pred_edge_reverse(p_offsets, p_targets, n, blk, summary.taken_or_jump);
                             },
                             false ->
                                 match summary.term_kind == TERM_FALLTHROUGH && summary.fallthrough < n {
                                     true -> {
-                                        write_pred_edge(cursors, p_targets, n, blk, summary.fallthrough);
+                                        write_pred_edge_reverse(p_offsets, p_targets, n, blk, summary.fallthrough);
                                     },
                                     false -> {}
                                 }
                         }
                 };
-                scatter_preds(blocks, n, cursors, p_targets, blk + 1u64)
-            }
-        }
-    }
-
-    machine seed_cold_worklist(
-        n: u64,
-        is_cold: @[bool],
-        worklist: @mutable [u64],
-        blk: u64,
-        len: u64
-    ) -> u64
-        requires n <= is_cold.length && blk <= n && len <= worklist.length
-        terminates by n - blk
-    {
-        transition blk < n {
-            false -> len,
-            true -> {
-                transition is_cold[blk] && len < worklist.length {
-                    true -> {
-                        worklist[len] = blk;
-                        seed_cold_worklist(n, is_cold, worklist, blk + 1u64, len + 1u64)
-                    },
-                    false -> seed_cold_worklist(n, is_cold, worklist, blk + 1u64, len)
-                }
+                scatter_preds_reverse(blocks, n, p_offsets, p_targets, blk)
             }
         }
     }
@@ -1939,6 +1910,29 @@ public machine propagate_cold_blocks_kahn_worklist(
             }
         }
     }
+}
+
+public machine propagate_cold_blocks_kahn_worklist(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    is_cold: @mutable [bool],
+    remaining_warm: @mutable [u64],
+    _pred_counts: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64]
+) -> u64
+    requires block_count <= 1048576u64
+    requires block_count <=
+    blocks.length
+    requires block_count <= is_cold.length
+    requires block_count <= remaining_warm.length
+    requires block_count <= _pred_counts.length
+    requires pred_offsets.length >= block_count + 1u64
+    requires pred_targets.length >= block_count * 2u64
+    requires worklist.length >= block_count
+{
+    propagate_cold_blocks_kahn_in_place(blocks, block_count, is_cold, remaining_warm, pred_offsets, pred_targets, worklist)
 }
 
 public const FREQUENCY_CLAMP_MAX: u64 = 1000000u64;

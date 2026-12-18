@@ -274,23 +274,28 @@ fn parse_text_record(
     }
 
     // Format: `<machine> <src> <dst> <count>` (whitespace or comma separated)
-    let parts: Vec<&str> = line
+    let mut parts = line
         .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .collect();
-    if parts.len() != 4 {
+        .filter(|s| !s.is_empty());
+    let (Some(machine_str), Some(src_str), Some(dst_str), Some(count_str), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
         return Err(err("expected 4 fields: <machine> <src> <dst> <count>"));
-    }
-    let machine = parts[0]
+    };
+    let machine = machine_str
         .parse::<u64>()
         .map_err(|_| err("invalid machine id"))?;
-    let src = parts[1]
+    let src = src_str
         .parse::<u32>()
         .map_err(|_| err("invalid source block id"))?;
-    let dst = parts[2]
+    let dst = dst_str
         .parse::<u32>()
         .map_err(|_| err("invalid destination block id"))?;
-    let count = parts[3]
+    let count = count_str
         .parse::<u64>()
         .map_err(|_| err("invalid edge count"))?;
     Ok((machine, src, dst, count))
@@ -419,13 +424,24 @@ fn parse_json_profile(text: &str) -> Result<PgoBlockProfile, PgoProfileParseErro
     Ok(profile)
 }
 
+/// Storage for resolved CFG edge weights.
+///
+/// When no empirical profile is active (`Static`), edge weights are computed in
+/// O(1) directly from `is_cold` and `in_loop` without allocating, sorting, or
+/// binary-searching a per-edge vector.
+#[derive(Debug, Clone)]
+enum EdgeWeightTable {
+    Empty,
+    Static,
+    Empirical(Vec<((u32, u32), u64)>),
+}
+
 /// Resolved per-block coldness and per-edge execution weights for one function.
 #[derive(Debug, Clone)]
 pub(crate) struct FunctionBranchWeights {
     pub(crate) is_cold: Vec<bool>,
     pub(crate) in_loop: Vec<bool>,
-    /// Directed CFG edges `(src_idx, dst_idx) -> weight`, sorted by key.
-    edge_weights: Vec<((u32, u32), u64)>,
+    edge_weights: EdgeWeightTable,
 }
 
 const MAX_SAMPLED_WEIGHT: u32 = 1_000_000;
@@ -453,9 +469,11 @@ impl FunctionBranchWeights {
                 }
             })
             .collect();
-        if !profile.is_empty() {
+        if !profile.is_empty()
+            && let EdgeWeightTable::Empirical(edges) = &self.edge_weights
+        {
             let mut sampled = vec![UNPROFILED_SAMPLED_WEIGHT; weights.len()];
-            for &((src, dst), _) in &self.edge_weights {
+            for &((src, dst), _) in edges {
                 if let Some(n) = profile.edge_count(
                     fragment.machine,
                     fragment.blocks[src as usize].block,
@@ -479,14 +497,32 @@ impl FunctionBranchWeights {
         weights
     }
 
+    #[inline]
     pub(crate) fn edge_weight(&self, src: usize, dst: usize) -> u64 {
-        let (Ok(src), Ok(dst)) = (u32::try_from(src), u32::try_from(dst)) else {
-            return WEIGHT_WARM;
-        };
-        self.edge_weights
-            .binary_search_by_key(&(src, dst), |&(edge, _)| edge)
-            .ok()
-            .map_or(WEIGHT_WARM, |pos| self.edge_weights[pos].1)
+        match &self.edge_weights {
+            EdgeWeightTable::Empty => WEIGHT_WARM,
+            EdgeWeightTable::Static => {
+                if src >= self.in_loop.len() || dst >= self.is_cold.len() {
+                    return WEIGHT_WARM;
+                }
+                if self.is_cold[dst] {
+                    WEIGHT_COLD
+                } else if self.in_loop[src] && self.in_loop[dst] {
+                    WEIGHT_HOT
+                } else {
+                    WEIGHT_WARM
+                }
+            }
+            EdgeWeightTable::Empirical(edges) => {
+                let (Ok(src), Ok(dst)) = (u32::try_from(src), u32::try_from(dst)) else {
+                    return WEIGHT_WARM;
+                };
+                edges
+                    .binary_search_by_key(&(src, dst), |&(edge, _)| edge)
+                    .ok()
+                    .map_or(WEIGHT_WARM, |pos| edges[pos].1)
+            }
+        }
     }
 
     pub(crate) fn analyze(fragment: &FunctionFragment, profile: &PgoProfile) -> Self {
@@ -495,7 +531,7 @@ impl FunctionBranchWeights {
             return Self {
                 is_cold: vec![false; count],
                 in_loop: vec![false; count],
-                edge_weights: Vec::new(),
+                edge_weights: EdgeWeightTable::Empty,
             };
         }
         let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
@@ -576,7 +612,7 @@ impl FunctionBranchWeights {
                 return Self {
                     is_cold: directly_cold,
                     in_loop: vec![false; count],
-                    edge_weights: Vec::new(),
+                    edge_weights: EdgeWeightTable::Empty,
                 };
             };
             succ_offsets.push(offset);
@@ -586,7 +622,7 @@ impl FunctionBranchWeights {
             return Self {
                 is_cold: directly_cold,
                 in_loop: vec![false; count],
-                edge_weights: Vec::new(),
+                edge_weights: EdgeWeightTable::Empty,
             };
         }
 
@@ -667,25 +703,13 @@ impl FunctionBranchWeights {
         }
 
         // Assign edge weights (empirical profile overrides static priors).
-        let mut edge_weights = Vec::with_capacity(succ_targets.len());
-        if profile.is_empty() {
-            for src in 0..count {
-                let src_in_loop = in_loop[src];
-                let start = succ_offsets[src] as usize;
-                let end = succ_offsets[src + 1] as usize;
-                for &dst in &succ_targets[start..end] {
-                    let dst_idx = dst as usize;
-                    let weight = if is_cold[dst_idx] {
-                        WEIGHT_COLD
-                    } else if src_in_loop && in_loop[dst_idx] {
-                        WEIGHT_HOT
-                    } else {
-                        WEIGHT_WARM
-                    };
-                    edge_weights.push(((src as u32, dst), weight));
-                }
-            }
+        // When no empirical profile is active, `EdgeWeightTable::Static` resolves
+        // every edge in O(1) directly from `is_cold` and `in_loop` without
+        // allocating or sorting a per-edge vector.
+        let edge_weights = if profile.is_empty() {
+            EdgeWeightTable::Static
         } else {
+            let mut edge_weights = Vec::with_capacity(succ_targets.len());
             let mut empirical_in_state = vec![EMPIRICAL_UNPROFILED; count];
             for src in 0..count {
                 let src_id = fragment.blocks[src].block;
@@ -723,8 +747,9 @@ impl FunctionBranchWeights {
                     _ => {}
                 }
             }
-        }
-        finalize_sorted_last_wins(&mut edge_weights);
+            finalize_sorted_last_wins(&mut edge_weights);
+            EdgeWeightTable::Empirical(edge_weights)
+        };
 
         Self {
             is_cold,
@@ -741,20 +766,24 @@ fn build_predecessor_csr(
 ) -> (Vec<u32>, Vec<u32>) {
     let mut pred_offsets = vec![0u32; count + 1];
     for &dst_block in succ_targets {
-        pred_offsets[dst_block as usize + 1] += 1;
+        pred_offsets[dst_block as usize] += 1;
     }
-    for block_pos in 0..count {
-        pred_offsets[block_pos + 1] += pred_offsets[block_pos];
+    let mut total = 0u32;
+    for offset in &mut pred_offsets[..count] {
+        total += *offset;
+        *offset = total;
     }
+    pred_offsets[count] = total;
     let mut pred_targets = vec![0u32; succ_targets.len()];
-    let mut pred_write = pred_offsets[..count].to_vec();
-    for src_block in 0..count {
+    // Reverse in-place scatter restores `pred_offsets[0..=count]` to exact CSR
+    // row starts while preserving ascending source order with zero cursor allocation.
+    for src_block in (0..count).rev() {
         let start = succ_offsets[src_block] as usize;
         let end = succ_offsets[src_block + 1] as usize;
-        for &dst_block in &succ_targets[start..end] {
-            let slot = pred_write[dst_block as usize] as usize;
-            pred_targets[slot] = src_block as u32;
-            pred_write[dst_block as usize] = (slot + 1) as u32;
+        for &dst_block in succ_targets[start..end].iter().rev() {
+            let slot = pred_offsets[dst_block as usize] - 1;
+            pred_offsets[dst_block as usize] = slot;
+            pred_targets[slot as usize] = src_block as u32;
         }
     }
     (pred_offsets, pred_targets)
@@ -855,5 +884,42 @@ mod cold_worklist_tests {
         let mut entry_cold = [false, false, true];
         propagate_cold_blocks_worklist(3, &succ_offsets_entry, &p_off, &p_tgt, &mut entry_cold);
         assert_eq!(entry_cold, [false, true, true]);
+    }
+
+    #[test]
+    fn inplace_predecessor_csr_preserves_ascending_order_and_profile_parser_checks_arity() {
+        // B0 -> {B2, B3}, B1 -> {B2}, B2 -> {B3, B1}, B3 -> {}
+        let succ_offsets: [u32; 5] = [0, 2, 3, 5, 5];
+        let succ_targets: [u32; 5] = [2, 3, 2, 3, 1];
+        let (pred_offsets, pred_targets) = build_predecessor_csr(4, &succ_offsets, &succ_targets);
+        assert_eq!(pred_offsets, vec![0, 0, 1, 3, 5]);
+        assert_eq!(
+            &pred_targets[pred_offsets[0] as usize..pred_offsets[1] as usize],
+            &[]
+        );
+        assert_eq!(
+            &pred_targets[pred_offsets[1] as usize..pred_offsets[2] as usize],
+            &[2]
+        );
+        assert_eq!(
+            &pred_targets[pred_offsets[2] as usize..pred_offsets[3] as usize],
+            &[0, 1]
+        );
+        assert_eq!(
+            &pred_targets[pred_offsets[3] as usize..pred_offsets[4] as usize],
+            &[0, 2]
+        );
+
+        let parsed = super::PgoBlockProfile::parse("10 0, 2 500\n10 2 3 250\n").unwrap();
+        assert_eq!(
+            parsed.edge_count(
+                semantic_vocabulary::MachineId::new(10).unwrap(),
+                selected_instructions::SelectedBlockId(0),
+                selected_instructions::SelectedBlockId(2),
+            ),
+            Some(500)
+        );
+        assert!(super::PgoBlockProfile::parse("10 0 2\n").is_err());
+        assert!(super::PgoBlockProfile::parse("10 0 2 500 999\n").is_err());
     }
 }

@@ -154,6 +154,13 @@ pub(crate) fn compute_block_order(
         }
     }
 
+    // Straight-line / fallthrough-only warm CFG has strictly ascending edges
+    // (`src -> src + 1`), so layout is already canonical identity without
+    // allocating `visited`, `placed`, or chain-ordering tables.
+    if conditionals.is_empty() && jumps.is_empty() && !weights.is_cold[1..].iter().any(|&c| c) {
+        return identity();
+    }
+
     // Verify initial fallthrough chains are acyclic.
     let mut visited = vec![false; count];
     for (root, &pred) in preceding.iter().enumerate() {
@@ -279,7 +286,8 @@ pub(crate) fn compute_block_order(
     }
 
     let mut order = Vec::with_capacity(count);
-    let mut placed = vec![false; count];
+    visited.fill(false);
+    let placed = &mut visited;
     let emit_chain = |root: u32, order: &mut Vec<usize>, placed: &mut [bool]| {
         let mut cur = root;
         while cur != NONE_BLOCK {
@@ -291,53 +299,55 @@ pub(crate) fn compute_block_order(
     };
 
     // Entry chain is always first (entry_block strictly at index 0).
-    emit_chain(0, &mut order, &mut placed);
+    emit_chain(0, &mut order, placed);
 
     // Greedily pick the next hot/warm chain with highest incoming affinity from placed blocks.
     if warm_heads.len() == 1 {
-        emit_chain(warm_heads[0], &mut order, &mut placed);
+        emit_chain(warm_heads[0], &mut order, placed);
     } else if warm_heads.len() > 1 {
-        // Build flat CSR incoming-edge table lazily only when multiple warm chains compete.
+        // Build flat CSR incoming-edge table lazily with zero-scratch in-place scatter.
         let mut incoming_offsets = vec![0u32; count + 1];
         for &(_src, dst) in &jumps {
-            let Some(next) = incoming_offsets[dst as usize + 1].checked_add(1) else {
+            let Some(next) = incoming_offsets[dst as usize].checked_add(1) else {
                 return identity();
             };
-            incoming_offsets[dst as usize + 1] = next;
+            incoming_offsets[dst as usize] = next;
         }
         for &(_src, taken, fall) in &conditionals {
-            let Some(next_taken) = incoming_offsets[taken as usize + 1].checked_add(1) else {
+            let Some(next_taken) = incoming_offsets[taken as usize].checked_add(1) else {
                 return identity();
             };
-            incoming_offsets[taken as usize + 1] = next_taken;
-            let Some(next_fall) = incoming_offsets[fall as usize + 1].checked_add(1) else {
+            incoming_offsets[taken as usize] = next_taken;
+            let Some(next_fall) = incoming_offsets[fall as usize].checked_add(1) else {
                 return identity();
             };
-            incoming_offsets[fall as usize + 1] = next_fall;
+            incoming_offsets[fall as usize] = next_fall;
         }
-        for block_pos in 0..count {
-            let Some(next) =
-                incoming_offsets[block_pos + 1].checked_add(incoming_offsets[block_pos])
-            else {
+        let mut total_incoming_u32 = 0u32;
+        for offset in &mut incoming_offsets[..count] {
+            let Some(next) = total_incoming_u32.checked_add(*offset) else {
                 return identity();
             };
-            incoming_offsets[block_pos + 1] = next;
+            total_incoming_u32 = next;
+            *offset = next;
         }
-        let total_incoming = incoming_offsets[count] as usize;
+        incoming_offsets[count] = total_incoming_u32;
+        let total_incoming = total_incoming_u32 as usize;
         let mut incoming_edges = vec![(0u32, 0u64); total_incoming];
-        let mut incoming_write = incoming_offsets[..count].to_vec();
-        for &(src, dst) in &jumps {
-            let slot = incoming_write[dst as usize] as usize;
-            incoming_edges[slot] = (src, weights.edge_weight(src as usize, dst as usize));
-            incoming_write[dst as usize] = (slot + 1) as u32;
+        for &(src, taken, fall) in conditionals.iter().rev() {
+            let fall_slot = incoming_offsets[fall as usize] - 1;
+            incoming_offsets[fall as usize] = fall_slot;
+            incoming_edges[fall_slot as usize] =
+                (src, weights.edge_weight(src as usize, fall as usize));
+            let taken_slot = incoming_offsets[taken as usize] - 1;
+            incoming_offsets[taken as usize] = taken_slot;
+            incoming_edges[taken_slot as usize] =
+                (src, weights.edge_weight(src as usize, taken as usize));
         }
-        for &(src, taken, fall) in &conditionals {
-            let taken_slot = incoming_write[taken as usize] as usize;
-            incoming_edges[taken_slot] = (src, weights.edge_weight(src as usize, taken as usize));
-            incoming_write[taken as usize] = (taken_slot + 1) as u32;
-            let fall_slot = incoming_write[fall as usize] as usize;
-            incoming_edges[fall_slot] = (src, weights.edge_weight(src as usize, fall as usize));
-            incoming_write[fall as usize] = (fall_slot + 1) as u32;
+        for &(src, dst) in jumps.iter().rev() {
+            let slot = incoming_offsets[dst as usize] - 1;
+            incoming_offsets[dst as usize] = slot;
+            incoming_edges[slot as usize] = (src, weights.edge_weight(src as usize, dst as usize));
         }
 
         while warm_heads.len() > 1 {
@@ -374,16 +384,16 @@ pub(crate) fn compute_block_order(
             }
             // Selection breaks ties strictly by unique `head`, so O(1) `swap_remove` is deterministic.
             let chosen = warm_heads.swap_remove(best_pos);
-            emit_chain(chosen, &mut order, &mut placed);
+            emit_chain(chosen, &mut order, placed);
         }
         if let Some(last_head) = warm_heads.pop() {
-            emit_chain(last_head, &mut order, &mut placed);
+            emit_chain(last_head, &mut order, placed);
         }
     }
 
     // Sink all cold chains strictly to the tail of the function in deterministic order.
     for head in cold_heads {
-        emit_chain(head, &mut order, &mut placed);
+        emit_chain(head, &mut order, placed);
     }
 
     if order.len() != count || order.first() != Some(&0) {
