@@ -469,64 +469,108 @@ machine loc_sort_key(
     }
 }
 
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
 public machine canonicalize_locations_slice(
     locs: @mutable [|voc|::ValueLocation]
 ) {
-    transition locs.length > 1u64 {
-        true -> sort_outer(locs, 1u64),
-        _ -> done()
+    let n: u64 = locs.length;
+    transition n > 1u64 && !is_locs_sorted(@locs[..], 1u64) {
+        true -> {
+            heapify_locs(locs, n, n / 2u64);
+            drain_heap_locs(locs, n)
+        },
+        _ -> {}
     }
 
-    machine done() {
-    }
-
-    machine sort_outer(
-        locs: @mutable [|voc|::ValueLocation],
+    machine is_locs_sorted(
+        locs: @[|voc|::ValueLocation],
         location_index: u64
-    )
+    ) -> bool
         requires location_index >= 1u64 && location_index <= locs.length
         terminates by locs.length - location_index
     {
         transition location_index < locs.length {
-            true -> {
-                let key: |voc|::ValueLocation = locs[location_index];
-                let key_offset: u32 = loc_sort_key(key);
-                match loc_sort_key(locs[location_index - 1u64]) <= key_offset {
-                    true -> sort_outer(locs, location_index + 1u64),
-                    _ -> {
-                        sort_insert(locs, key, key_offset, location_index);
-                        sort_outer(locs, location_index + 1u64)
-                    }
-                }
-            },
-            _ -> done()
+            true ->
+                match loc_sort_key(locs[location_index - 1u64]) <= loc_sort_key(locs[location_index]) {
+                    true -> is_locs_sorted(locs, location_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
         }
     }
 
-    machine sort_insert(
+    machine sift_down_locs(
         locs: @mutable [|voc|::ValueLocation],
-        key: |voc|::ValueLocation,
-        key_off: u32,
-        shift_index: u64
+        root: u64,
+        heap_len: u64,
+        fuel: u64
     )
-        requires shift_index < locs.length
-        terminates by shift_index
+        requires heap_len <= locs.length && root < heap_len
+        terminates by fuel
     {
-        transition shift_index > 0u64 {
+        match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
             true -> {
-                let prev: |voc|::ValueLocation = locs[shift_index - 1u64];
-                transition loc_sort_key(prev) > key_off {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
                     true -> {
-                        locs[shift_index] = prev;
-                        sort_insert(locs, key, key_off, shift_index - 1u64)
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len && loc_sort_key(locs[right]) > loc_sort_key(locs[left]) {
+                            true -> right,
+                            _ -> left
+                        };
+                        match loc_sort_key(locs[largest]) > loc_sort_key(locs[root]) {
+                            true -> {
+                                let tmp: |voc|::ValueLocation = locs[root];
+                                locs[root] = locs[largest];
+                                locs[largest] = tmp;
+                                sift_down_locs(locs, largest, heap_len, fuel - 1u64)
+                            },
+                            _ -> {}
+                        }
                     },
-                    _ -> {
-                        locs[shift_index] = key;
-                    }
+                    _ -> {}
                 }
             },
+            _ -> {}
+        }
+    }
+
+    machine heapify_locs(
+        locs: @mutable [|voc|::ValueLocation],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= locs.length && remaining <= len
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
             _ -> {
-                locs[0u64] = key;
+                let root: u64 = remaining - 1u64;
+                sift_down_locs(locs, root, len, 64u64);
+                heapify_locs(locs, len, root)
+            }
+        }
+    }
+
+    machine drain_heap_locs(
+        locs: @mutable [|voc|::ValueLocation],
+        heap_len: u64
+    )
+        requires heap_len <= locs.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            _ -> {
+                let last: u64 = heap_len - 1u64;
+                let max_elem: |voc|::ValueLocation = locs[0u64];
+                locs[0u64] = locs[last];
+                locs[last] = max_elem;
+                sift_down_locs(locs, 0u64, last, 64u64);
+                drain_heap_locs(locs, last)
             }
         }
     }
@@ -535,59 +579,103 @@ public machine canonicalize_locations_slice(
 public machine canonicalize_callback_rows(
     rows: @mutable [|pi|::CallbackMatRef]
 ) {
-    transition rows.length > 1u64 {
-        true -> sort_outer(rows, 1u64),
-        _ -> done()
+    let n: u64 = rows.length;
+    transition n > 1u64 && !is_rows_sorted(@rows[..], 1u64) {
+        true -> {
+            heapify_rows(rows, n, n / 2u64);
+            drain_heap_rows(rows, n)
+        },
+        _ -> {}
     }
 
-    machine done() {
-    }
-
-    machine sort_outer(
-        rows: @mutable [|pi|::CallbackMatRef],
+    machine is_rows_sorted(
+        rows: @[|pi|::CallbackMatRef],
         row_index: u64
-    )
+    ) -> bool
         requires row_index >= 1u64 && row_index <= rows.length
         terminates by rows.length - row_index
     {
         transition row_index < rows.length {
-            true -> {
-                let key: |pi|::CallbackMatRef = rows[row_index];
-                match rows[row_index - 1u64].binder <= key.binder {
-                    true -> sort_outer(rows, row_index + 1u64),
-                    _ -> {
-                        sort_insert(rows, key, row_index);
-                        sort_outer(rows, row_index + 1u64)
-                    }
-                }
-            },
-            _ -> done()
+            true ->
+                match rows[row_index - 1u64].binder <= rows[row_index].binder {
+                    true -> is_rows_sorted(rows, row_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
         }
     }
 
-    machine sort_insert(
+    machine sift_down_rows(
         rows: @mutable [|pi|::CallbackMatRef],
-        key: |pi|::CallbackMatRef,
-        shift_index: u64
+        root: u64,
+        heap_len: u64,
+        fuel: u64
     )
-        requires shift_index < rows.length
-        terminates by shift_index
+        requires heap_len <= rows.length && root < heap_len
+        terminates by fuel
     {
-        transition shift_index > 0u64 {
+        match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
             true -> {
-                let prev: |pi|::CallbackMatRef = rows[shift_index - 1u64];
-                transition prev.binder > key.binder {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
                     true -> {
-                        rows[shift_index] = prev;
-                        sort_insert(rows, key, shift_index - 1u64)
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len && rows[right].binder > rows[left].binder {
+                            true -> right,
+                            _ -> left
+                        };
+                        match rows[largest].binder > rows[root].binder {
+                            true -> {
+                                let tmp: |pi|::CallbackMatRef = rows[root];
+                                rows[root] = rows[largest];
+                                rows[largest] = tmp;
+                                sift_down_rows(rows, largest, heap_len, fuel - 1u64)
+                            },
+                            _ -> {}
+                        }
                     },
-                    _ -> {
-                        rows[shift_index] = key;
-                    }
+                    _ -> {}
                 }
             },
+            _ -> {}
+        }
+    }
+
+    machine heapify_rows(
+        rows: @mutable [|pi|::CallbackMatRef],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= rows.length && remaining <= len
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
             _ -> {
-                rows[0u64] = key;
+                let root: u64 = remaining - 1u64;
+                sift_down_rows(rows, root, len, 64u64);
+                heapify_rows(rows, len, root)
+            }
+        }
+    }
+
+    machine drain_heap_rows(
+        rows: @mutable [|pi|::CallbackMatRef],
+        heap_len: u64
+    )
+        requires heap_len <= rows.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            _ -> {
+                let last: u64 = heap_len - 1u64;
+                let max_elem: |pi|::CallbackMatRef = rows[0u64];
+                rows[0u64] = rows[last];
+                rows[last] = max_elem;
+                sift_down_rows(rows, 0u64, last, 64u64);
+                drain_heap_rows(rows, last)
             }
         }
     }

@@ -213,6 +213,8 @@ public machine machine_state_for_register(
     }
 }
 
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
 // Canonicalizes `regs[0..len]` by `register_code` ascending and deduplicates in place.
 public machine canonicalize_register_set(
     regs: @mutable [|na|::MachineRegister],
@@ -227,13 +229,10 @@ public machine canonicalize_register_set(
             match is_strictly_sorted(@regs[..], len, 1u64) {
                 true -> len,
                 _ -> {
-                    sort_outer(regs, len, 1u64);
+                    heapsort_regs(regs, len);
                     dedup_walk(regs, len, 1u64, 1u64)
                 }
             }
-    }
-
-    machine done() {
     }
 
     machine is_strictly_sorted(
@@ -254,54 +253,92 @@ public machine canonicalize_register_set(
         }
     }
 
-    machine sort_outer(
+    machine sift_down_regs(
         regs: @mutable [|na|::MachineRegister],
-        len: u64,
-        register_index: u64
+        root: u64,
+        heap_len: u64,
+        fuel: u64
     )
-        requires len <= regs.length && register_index >= 1u64 && register_index <= len
-        terminates by len - register_index
+        requires heap_len <= regs.length && root < heap_len
+        terminates by fuel
     {
-        transition register_index < len {
+        match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
             true -> {
-                let key: |na|::MachineRegister = regs[register_index];
-                let key_code: u16 = register_code(key);
-                match register_code(regs[register_index - 1u64]) <= key_code {
-                    true -> sort_outer(regs, len, register_index + 1u64),
-                    _ -> {
-                        sort_insert(regs, key, key_code, register_index);
-                        sort_outer(regs, len, register_index + 1u64)
-                    }
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len && register_code(regs[right]) > register_code(regs[left]) {
+                            true -> right,
+                            _ -> left
+                        };
+                        match register_code(regs[largest]) > register_code(regs[root]) {
+                            true -> {
+                                let tmp: |na|::MachineRegister = regs[root];
+                                regs[root] = regs[largest];
+                                regs[largest] = tmp;
+                                sift_down_regs(regs, largest, heap_len, fuel - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
                 }
             },
-            _ -> done()
+            _ -> {}
         }
     }
 
-    machine sort_insert(
+    machine heapify_regs(
         regs: @mutable [|na|::MachineRegister],
-        key: |na|::MachineRegister,
-        key_code: u16,
-        shift_index: u64
+        len: u64,
+        remaining: u64
     )
-        requires shift_index < regs.length
-        terminates by shift_index
+        requires len <= regs.length && remaining <= len
+        terminates by remaining
     {
-        transition shift_index > 0u64 {
-            true -> {
-                let prev: |na|::MachineRegister = regs[shift_index - 1u64];
-                transition register_code(prev) > key_code {
-                    true -> {
-                        regs[shift_index] = prev;
-                        sort_insert(regs, key, key_code, shift_index - 1u64)
-                    },
-                    _ -> {
-                        regs[shift_index] = key;
-                    }
-                }
-            },
+        match remaining == 0u64 {
+            true -> {},
             _ -> {
-                regs[0u64] = key;
+                let root: u64 = remaining - 1u64;
+                sift_down_regs(regs, root, len, 64u64);
+                heapify_regs(regs, len, root)
+            }
+        }
+    }
+
+    machine drain_heap_regs(
+        regs: @mutable [|na|::MachineRegister],
+        heap_len: u64
+    )
+        requires heap_len <= regs.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            _ -> {
+                let last: u64 = heap_len - 1u64;
+                let max_elem: |na|::MachineRegister = regs[0u64];
+                regs[0u64] = regs[last];
+                regs[last] = max_elem;
+                sift_down_regs(regs, 0u64, last, 64u64);
+                drain_heap_regs(regs, last)
+            }
+        }
+    }
+
+    machine heapsort_regs(
+        regs: @mutable [|na|::MachineRegister],
+        len: u64
+    )
+        requires len <= regs.length
+    {
+        match len <= 1u64 {
+            true -> {},
+            _ -> {
+                heapify_regs(regs, len, len / 2u64);
+                drain_heap_regs(regs, len)
             }
         }
     }
