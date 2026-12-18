@@ -60,3 +60,29 @@ public machine shared_mutation_for_field(
 {
     |sm|::shared_mutation_for_field(types, types_len, fields, field)
 }
+
+public machine shared_mutation_for_type_with_scratch(
+    types: @[|sm|::SharedMutTypeRow],
+    types_len: u64,
+    fields: @[|sm|::SharedMutFieldRow],
+    root_type_id: u32,
+    frames: @mutable [|sm|::MutFrame],
+    state_marks: @mutable [u8]
+) -> u8
+    requires types_len <= types.length
+{
+    |sm|::shared_mutation_for_type_with_scratch(types, types_len, fields, root_type_id, frames, state_marks)
+}
+
+public machine shared_mutation_for_field_with_scratch(
+    types: @[|sm|::SharedMutTypeRow],
+    types_len: u64,
+    fields: @[|sm|::SharedMutFieldRow],
+    field: |sm|::SharedMutFieldRow,
+    frames: @mutable [|sm|::MutFrame],
+    state_marks: @mutable [u8]
+) -> u8
+    requires types_len <= types.length
+{
+    |sm|::shared_mutation_for_field_with_scratch(types, types_len, fields, field, frames, state_marks)
+}
