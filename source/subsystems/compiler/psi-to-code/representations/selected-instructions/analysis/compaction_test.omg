@@ -900,3 +900,143 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
         }
     }
 }
+
+public machine test_prune_no_prunable_slots_fast_path_and_fail_closed(
+    bufs: @mutable CompactionTestBufs
+)
+    satisfies CompactionTests::run
+    crashes? Trap
+{
+    mutable blocks: [|comp|::SelectedBlock; 1];
+    mutable insts: [|comp|::SelectedInst; 2];
+    mutable operand_vregs: [u32; 1];
+    mutable succs: [|comp|::SuccBinding; 1];
+    mutable slots: [|comp|::LocalSlot; 2];
+    mutable vregs: [|comp|::VirtualRegister; 2];
+    mutable mem_has_slot: [bool; 1];
+    mutable mem_slots: [u32; 1];
+    mutable live_blocks_words: [u64; 1];
+    mutable live_vregs_words: [u64; 1];
+    mutable live_slots_words: [u64; 1];
+    mutable extra_vregs: [u32; 1];
+    mutable vreg_renum: [u32; 4];
+
+    blocks[0u64] = |comp|::SelectedBlock {
+        id: 0u32,
+        inst_start: 0u32,
+        inst_len: 1u32,
+        term_inst_idx: 1u32,
+        succ_start: 0u32,
+        succ_len: 0u32
+    };
+    insts[0u64] = |comp|::SelectedInst {
+        id: 0u32,
+        op_start: 0u32,
+        op_len: 1u32,
+        has_local_slot: true,
+        local_slot: 9000u32
+    };
+    insts[1u64] = |comp|::SelectedInst {
+        id: 1u32,
+        op_start: 0u32,
+        op_len: 0u32,
+        has_local_slot: false,
+        local_slot: 0u32
+    };
+    operand_vregs[0u64] = 1u32;
+    // Fixed-only slots with high IDs (9000, 9001) far past 1-word `live_slots_words` (64 bits).
+    slots[0u64] = |comp|::LocalSlot { id: 9000u32, kind: |comp|::SLOT_FIXED };
+    slots[1u64] = |comp|::LocalSlot { id: 9001u32, kind: |comp|::SLOT_FIXED };
+    vregs[0u64] = |comp|::VirtualRegister {
+        id: 0u32,
+        origin_kind: |comp|::ORIGIN_INST_SCOPED,
+        origin_inst_or_block: 0u32,
+        spill_target_vreg: 0u32
+    };
+    vregs[1u64] = |comp|::VirtualRegister {
+        id: 1u32,
+        origin_kind: |comp|::ORIGIN_INST_SCOPED,
+        origin_inst_or_block: 0u32,
+        spill_target_vreg: 0u32
+    };
+    mem_has_slot[0u64] = true;
+    mem_slots[0u64] = 9000u32;
+
+    // Positive: no SLOT_PRUNABLE -> skips slot bitset entirely; v0 pruned, v1 renumbered to 0, both fixed slots kept.
+    let res_ok: |comp|::PruneMetadataResult = |comp|::prune_dead_metadata_into(
+        @blocks[..],
+        1u64,
+        @insts[..],
+        2u64,
+        @mutable operand_vregs[..],
+        1u64,
+        @mutable succs[..],
+        0u64,
+        @mutable slots[..],
+        2u64,
+        @mutable vregs[..],
+        2u64,
+        @mem_has_slot[..],
+        @mem_slots[..],
+        1u64,
+        @mutable live_blocks_words[..],
+        @mutable live_vregs_words[..],
+        @mutable live_slots_words[0u64..0u64],
+        @mutable extra_vregs[..],
+        @mutable vreg_renum[..]
+    );
+    require_true(res_ok.ok && res_ok.slot_count == 2u64 && res_ok.vreg_count == 1u64 && operand_vregs[0u64] == 0u32);
+
+    // Negative twin 1: invalid slot kind STILL fails closed even when no SLOT_PRUNABLE exists.
+    slots[1u64].kind = 99u8;
+    let res_bad_kind: |comp|::PruneMetadataResult = |comp|::prune_dead_metadata_into(
+        @blocks[..],
+        1u64,
+        @insts[..],
+        2u64,
+        @mutable operand_vregs[..],
+        1u64,
+        @mutable succs[..],
+        0u64,
+        @mutable slots[..],
+        2u64,
+        @mutable vregs[..],
+        1u64,
+        @mem_has_slot[..],
+        @mem_slots[..],
+        1u64,
+        @mutable live_blocks_words[..],
+        @mutable live_vregs_words[..],
+        @mutable live_slots_words[0u64..0u64],
+        @mutable extra_vregs[..],
+        @mutable vreg_renum[..]
+    );
+    require_true(!res_bad_kind.ok);
+
+    // Negative twin 2: SLOT_PRUNABLE with out-of-range id against 1-word bitset STILL fails closed.
+    slots[1u64].kind = |comp|::SLOT_PRUNABLE;
+    let res_oob_prunable: |comp|::PruneMetadataResult = |comp|::prune_dead_metadata_into(
+        @blocks[..],
+        1u64,
+        @insts[..],
+        2u64,
+        @mutable operand_vregs[..],
+        1u64,
+        @mutable succs[..],
+        0u64,
+        @mutable slots[..],
+        2u64,
+        @mutable vregs[..],
+        1u64,
+        @mem_has_slot[..],
+        @mem_slots[..],
+        1u64,
+        @mutable live_blocks_words[..],
+        @mutable live_vregs_words[..],
+        @mutable live_slots_words[..],
+        @mutable extra_vregs[..],
+        @mutable vreg_renum[..]
+    );
+    require_true(!res_oob_prunable.ok);
+    bufs.func.block_count = 0u64;
+}

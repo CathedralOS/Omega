@@ -395,7 +395,13 @@ public machine prune_dead_metadata_into(
 {
     idset_clear_slice(live_blocks_words);
     idset_clear_slice(live_vregs_words);
-    idset_clear_slice(live_slots_words);
+    let has_prunable_slots: bool = slots_have_prunable(@slots[..], slot_count, 0u64);
+    match has_prunable_slots {
+        true -> {
+            idset_clear_slice(live_slots_words);
+        },
+        _ -> {}
+    };
 
     let renum_len: u64 = vreg_renum.length;
     let marked_ok: bool = vreg_count <= 4294967295u64 && mark_blocks(
@@ -403,6 +409,7 @@ public machine prune_dead_metadata_into(
         insts,
         @operand_vregs[..],
         @succs[..],
+        has_prunable_slots,
         live_blocks_words,
         live_vregs_words,
         live_slots_words,
@@ -412,8 +419,9 @@ public machine prune_dead_metadata_into(
         operand_count,
         succ_count,
         0u64
-    ) && mark_mem_slots(mem_access_has_slot, mem_access_slots, live_slots_words, mem_access_count, 0u64) && validate_slots(
+    ) && (!has_prunable_slots || mark_mem_slots(mem_access_has_slot, mem_access_slots, live_slots_words, mem_access_count, 0u64)) && validate_slots(
         @slots[..],
+        has_prunable_slots,
         live_slots_words.length,
         slot_count,
         0u64
@@ -456,7 +464,10 @@ public machine prune_dead_metadata_into(
                     );
                     match refs_ok {
                         true -> {
-                            let new_slot_count: u64 = retain_slots(slots, @live_slots_words[..], slot_count, 0u64, 0u64);
+                            let new_slot_count: u64 = match has_prunable_slots {
+                                true -> retain_slots(slots, @live_slots_words[..], slot_count, 0u64, 0u64),
+                                _ -> slot_count
+                            };
                             let new_vreg_count: u64 = retain_and_renumber_vregs(
                                 vregs,
                                 @live_vregs_words[..],
@@ -490,9 +501,28 @@ public machine prune_dead_metadata_into(
         _ -> PruneMetadataResult { slot_count: slot_count, vreg_count: vreg_count, ok: false }
     }
 
+    machine slots_have_prunable(
+        slots: @[LocalSlot],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i <= n && n <= slots.length
+        terminates by n - i
+    {
+        transition i < n {
+            false -> false,
+            true ->
+                match slots[i].kind == SLOT_PRUNABLE {
+                    true -> true,
+                    false -> slots_have_prunable(slots, n, i + 1u64)
+                }
+        }
+    }
+
     machine mark_inst(
         insts: @[SelectedInst],
         operand_vregs: @[u32],
+        has_prunable_slots: bool,
         live_vregs_words: @mutable [u64],
         live_slots_words: @mutable [u64],
         renum_len: u64,
@@ -502,7 +532,7 @@ public machine prune_dead_metadata_into(
         requires inst_idx < insts.length && oc <= operand_vregs.length
     {
         let inst: SelectedInst = insts[inst_idx];
-        let slot_ok: bool = match inst.has_local_slot {
+        let slot_ok: bool = match has_prunable_slots && inst.has_local_slot {
             true -> idset_insert_slice(live_slots_words, inst.local_slot),
             _ -> true
         };
@@ -540,6 +570,7 @@ public machine prune_dead_metadata_into(
     machine mark_block_insts(
         insts: @[SelectedInst],
         operand_vregs: @[u32],
+        has_prunable_slots: bool,
         live_vregs_words: @mutable [u64],
         live_slots_words: @mutable [u64],
         renum_len: u64,
@@ -553,8 +584,8 @@ public machine prune_dead_metadata_into(
     {
         transition i < len {
             true ->
-                match mark_inst(insts, operand_vregs, live_vregs_words, live_slots_words, renum_len, oc, base + i) {
-                    true -> mark_block_insts(insts, operand_vregs, live_vregs_words, live_slots_words, renum_len, oc, base, len, i + 1u64),
+                match mark_inst(insts, operand_vregs, has_prunable_slots, live_vregs_words, live_slots_words, renum_len, oc, base + i) {
+                    true -> mark_block_insts(insts, operand_vregs, has_prunable_slots, live_vregs_words, live_slots_words, renum_len, oc, base, len, i + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -563,6 +594,7 @@ public machine prune_dead_metadata_into(
 
     machine mark_block_succs(
         succs: @[SuccBinding],
+        has_prunable_slots: bool,
         live_vregs_words: @mutable [u64],
         live_slots_words: @mutable [u64],
         renum_len: u64,
@@ -586,16 +618,16 @@ public machine prune_dead_metadata_into(
                     true -> (s.struct_vreg as u64) < renum_len && idset_insert_slice(live_vregs_words, s.struct_vreg),
                     _ -> true
                 };
-                let dst_ok: bool = match s.has_struct_dst_slot {
+                let dst_ok: bool = match has_prunable_slots && s.has_struct_dst_slot {
                     true -> idset_insert_slice(live_slots_words, s.struct_dst_slot),
                     _ -> true
                 };
-                let src_ok: bool = match s.has_struct_src_slot {
+                let src_ok: bool = match has_prunable_slots && s.has_struct_src_slot {
                     true -> idset_insert_slice(live_slots_words, s.struct_src_slot),
                     _ -> true
                 };
                 match arg_ok && sv_ok && dst_ok && src_ok {
-                    true -> mark_block_succs(succs, live_vregs_words, live_slots_words, renum_len, base, len, i + 1u64),
+                    true -> mark_block_succs(succs, has_prunable_slots, live_vregs_words, live_slots_words, renum_len, base, len, i + 1u64),
                     _ -> false
                 }
             },
@@ -608,6 +640,7 @@ public machine prune_dead_metadata_into(
         insts: @[SelectedInst],
         operand_vregs: @[u32],
         succs: @[SuccBinding],
+        has_prunable_slots: bool,
         live_blocks_words: @mutable [u64],
         live_vregs_words: @mutable [u64],
         live_slots_words: @mutable [u64],
@@ -632,15 +665,15 @@ public machine prune_dead_metadata_into(
                 let ss: u64 = blk.succ_start as u64;
                 let sl: u64 = blk.succ_len as u64;
                 let body_ok: bool = match blk_ok && is <= ic && il <= ic - is && is <= insts.length && il <= insts.length - is {
-                    true -> mark_block_insts(insts, operand_vregs, live_vregs_words, live_slots_words, renum_len, oc, is, il, 0u64),
+                    true -> mark_block_insts(insts, operand_vregs, has_prunable_slots, live_vregs_words, live_slots_words, renum_len, oc, is, il, 0u64),
                     _ -> false
                 };
                 let term_ok: bool = match body_ok && ti < ic {
-                    true -> mark_inst(insts, operand_vregs, live_vregs_words, live_slots_words, renum_len, oc, ti),
+                    true -> mark_inst(insts, operand_vregs, has_prunable_slots, live_vregs_words, live_slots_words, renum_len, oc, ti),
                     _ -> false
                 };
                 let succ_ok: bool = match term_ok && ss <= su_c && sl <= su_c - ss && ss <= succs.length && sl <= succs.length - ss {
-                    true -> mark_block_succs(succs, live_vregs_words, live_slots_words, renum_len, ss, sl, 0u64),
+                    true -> mark_block_succs(succs, has_prunable_slots, live_vregs_words, live_slots_words, renum_len, ss, sl, 0u64),
                     _ -> false
                 };
                 match succ_ok {
@@ -650,6 +683,7 @@ public machine prune_dead_metadata_into(
                             insts,
                             operand_vregs,
                             succs,
+                            has_prunable_slots,
                             live_blocks_words,
                             live_vregs_words,
                             live_slots_words,
@@ -694,6 +728,7 @@ public machine prune_dead_metadata_into(
 
     machine validate_slots(
         slots: @[LocalSlot],
+        has_prunable_slots: bool,
         live_slots_word_len: u64,
         n: u64,
         i: u64
@@ -704,8 +739,8 @@ public machine prune_dead_metadata_into(
         transition i < n {
             true -> {
                 let s: LocalSlot = slots[i];
-                match valid_slot_kind(s.kind) && ((s.id as u64) / 64u64) < live_slots_word_len {
-                    true -> validate_slots(slots, live_slots_word_len, n, i + 1u64),
+                match valid_slot_kind(s.kind) && (!has_prunable_slots || ((s.id as u64) / 64u64) < live_slots_word_len) {
+                    true -> validate_slots(slots, has_prunable_slots, live_slots_word_len, n, i + 1u64),
                     _ -> false
                 }
             },
