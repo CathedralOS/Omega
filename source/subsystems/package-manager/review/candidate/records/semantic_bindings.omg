@@ -2,7 +2,7 @@
 // candidate binding proposal derivation.
 // Mirrors `source-rust/subsystems/package-manager/review/candidate/semantic_bindings.rs` 1:1.
 
-use review_set.omg as rs;
+use records/review_set.omg as rs;
 
 public const BIND_OK: u8 = 0u8;
 public const BIND_ERR_CONSUMER_ABSENT: u8 = 1u8;
