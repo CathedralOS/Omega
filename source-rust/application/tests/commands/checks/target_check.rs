@@ -187,3 +187,125 @@ fn a_checked_application_needs_its_selected_providers() {
         }
     }
 }
+
+#[test]
+fn system_dependency_reach_ceiling_enforces_program_launch_across_check_and_build() {
+    let main_source = r#"use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console_process.omg as cp;
+
+public machine main()
+blocks?
+reaches |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch {
+    let args: [@[u8]; 0] = [];
+    let env: [@[u8]; 0] = [];
+    let s: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn("/bin/true", @args[..], "", @env[..], |cp|::stdio_inherit());
+    match s {
+        |cp|::SpawnOutcome::Ok { child } -> {
+            _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+            _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+            _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+            _ = blocks? |cp|::ConsoleProcessService::wait(child.process);
+        },
+        |cp|::SpawnOutcome::Error { .. } -> {}
+    };
+    |proc_exit|::ProcessExit::exit_process(0);
+}
+"#;
+
+    let negative_dir = project::stage(
+        "system-ceiling-program-launch-negative",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "cp_reach_neg" };
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|proc_exit|::ProcessExit>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+            ),
+            ("main.omg", main_source),
+        ],
+    );
+
+    let checked = project::omega(
+        negative_dir.path(),
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    );
+    let check_stderr = String::from_utf8_lossy(&checked.stderr);
+    assert!(
+        !checked.status.success(),
+        "check must refuse ProgramLaunch when absent from system reach ceiling"
+    );
+    assert!(
+        check_stderr.contains("dependency `system` exceeds its reach ceiling")
+            && check_stderr.contains("ProgramLaunch"),
+        "{check_stderr}"
+    );
+
+    let built = project::omega(
+        negative_dir.path(),
+        &[
+            "build",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    let build_stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        !built.status.success(),
+        "native build must refuse ProgramLaunch when absent from system reach ceiling"
+    );
+    assert!(
+        build_stderr.contains("dependency `system` exceeds its reach ceiling")
+            && build_stderr.contains("ProgramLaunch"),
+        "{build_stderr}"
+    );
+
+    let positive_dir = project::stage(
+        "system-ceiling-program-launch-positive",
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "cp_reach_pos" };
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|proc_exit|::ProcessExit>(builder),
+        Build::service::<|launch_auth|::ProgramLaunch>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+            ),
+            ("main.omg", main_source),
+        ],
+    );
+    let allowed = project::omega(
+        positive_dir.path(),
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    );
+    assert!(
+        allowed.status.success(),
+        "check should accept ProgramLaunch when admitted in system reach ceiling: {}",
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+}
