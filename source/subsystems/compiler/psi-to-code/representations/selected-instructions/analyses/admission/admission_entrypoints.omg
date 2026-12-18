@@ -17,6 +17,33 @@ public machine adm_unit_active_at_point(
     |leg|::unit_active_at_point(row, frags, actions, point)
 }
 
+public machine adm_try_build_early_clobbers_csr(
+    reg_count: u64,
+    early_regs: @[u32],
+    early_count: u64,
+    early_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    flat_early_indices: @mutable [u64]
+) -> |leg|::EarlyClobberCsrResult
+    requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length
+{
+    |leg|::try_build_early_clobbers_csr(reg_count, early_regs, early_count, early_offsets, write_cursors, flat_early_indices)
+}
+
+public machine adm_build_early_clobbers_csr(
+    reg_count: u64,
+    early_regs: @[u32],
+    early_count: u64,
+    early_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    flat_early_indices: @mutable [u64]
+) -> u64
+    requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length
+    requires early_count <= flat_early_indices.length
+{
+    |leg|::build_early_clobbers_csr(reg_count, early_regs, early_count, early_offsets, write_cursors, flat_early_indices)
+}
+
 // 2. allocator_availability.omg
 public machine adm_binary_search_u16(
     sorted: @[u16],
