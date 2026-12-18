@@ -219,6 +219,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
                 function,
                 inputs.structural.as_ref(),
                 LoopPass::PromotedConversions { isa: *isa },
+                environment.target(),
                 constraints,
                 environment.constraints(),
             )

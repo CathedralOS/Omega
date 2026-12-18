@@ -1,7 +1,7 @@
 /*
   Bottom-up Sethi-Ullman register-pressure-aware DP extractor over `AeGraph`.
 
-  AArch64 and x86-64 vector alternatives compete on the greater of critical path and
+  Native vector alternatives compete on the greater of critical path and
   issue demand, plus a spill estimate. Other alternatives keep size first.
   Shared subgraphs can change the result, so compare complete schedules too.
 
@@ -22,13 +22,8 @@
                   + max(0, gpr_regs_needed - target_reg_budget) * spill_penalty_per_reg
                   + max(0, vec_regs_needed - target_vec_reg_budget) * vec_spill_penalty_per_reg`
 
-  - Calibrated per-ISA latency + reciprocal-throughput tables:
-      - `AArch64` (Apple M4 / Arm Neoverse V2): 24 GPR / 24 Vec128 budget,
-        1-cycle ALU / shifted-ALU / `csel`, 3-cycle `mul`/`madd`/`msub`,
-        2-cycle vector integer ALU, 3-cycle vector `mla`/`mls` and `fmla`.
-      - `X86_64` (AMD Zen 4 / Intel Skylake): 12 GPR / 14 Vec128 budget,
-        1-cycle ALU / 3-op `lea`, 3-cycle `imul`, 2-cycle `cmov`,
-        2–3-cycle vector ALU, 4-cycle `vfmadd`.
+  - Scalar costs follow the ISA. Vector costs and both spill budgets come
+    from simd_cost::SimdProfile for the full deployment target.
 
   - Schedule reconstruction:
       Children of each selected e-node are scheduled in descending order of
@@ -38,8 +33,8 @@
 */
 
 pub(crate) use selected_instruction_analyses::simd_cost::OpCost;
-use selected_instruction_analyses::simd_cost::RegisterBudget;
-use target::Architecture;
+use selected_instruction_analyses::simd_cost::{RegisterBudget, SimdProfile};
+use target::{Architecture, NativeTarget};
 
 mod bounded;
 mod simd;
@@ -51,14 +46,7 @@ use super::egraph::{AeGraph, EClassId, ENode, ENodeId, RegFileClass};
 /// file budget table for bottom-up Sethi-Ullman DP extraction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct IsaCostTable {
-    /// Available general-purpose register budget before spills occur.
-    pub(crate) gpr_reg_budget: u16,
-    /// Available 128-bit vector register budget before spills occur.
-    pub(crate) vec_reg_budget: u16,
-    /// Penalty in cycles per GPR exceeding `gpr_reg_budget`.
-    pub(crate) gpr_spill_penalty_per_reg: u32,
-    /// Penalty in cycles per vector register exceeding `vec_reg_budget`.
-    pub(crate) vec_spill_penalty_per_reg: u32,
+    pub(crate) simd: SimdProfile,
     /// Simple scalar ALU (`add`, `sub`, `and`, `or`, `xor`, `not`, `zext`, `sext`).
     pub(crate) alu: OpCost,
     /// Scalar immediate shift / bitfield mask (`lsl`, `lsr`, `asr`, `shl`, `shr`, `and mask`).
@@ -75,110 +63,42 @@ pub(crate) struct IsaCostTable {
     pub(crate) msub: OpCost,
     /// Conditional select (`csel` = 1 cyc on AArch64; `cmovcc` = 2 cyc on x86-64).
     pub(crate) select: OpCost,
-    /// 128-bit all-zero vector materialization (`movi v, #0` / `pxor xmm, xmm`).
-    pub(crate) vec_zero: OpCost,
-    /// 128-bit integer vector ALU (`add`/`sub`/`xor`/`and`/`or`/`sshr`).
-    pub(crate) vec_int_alu: OpCost,
-    /// 128-bit integer vector multiply (`mul.8h`, `mul.4s`, `pmullw`, `pmulld`).
-    pub(crate) vec_int_mul: OpCost,
-    /// 128-bit integer vector multiply-accumulate / subtract (`mla.8h`, `mls.8h`, `mla.4s`).
-    pub(crate) vec_int_fma: OpCost,
-    /// 128-bit floating-point vector ALU (`fadd`, `fsub`, `addps`, `subps`).
-    pub(crate) vec_fp_alu: OpCost,
-    /// 128-bit floating-point vector multiply (`fmul`, `mulps`, `mulpd`).
-    pub(crate) vec_fp_mul: OpCost,
-    /// 128-bit floating-point vector FMA (`fmla`, `vfmadd231ps`/`pd`).
-    pub(crate) vec_fp_fma: OpCost,
-    /// 128-bit vector narrowing / fused shift-narrow (`sqxtun`, `sqshrun`).
-    pub(crate) vec_narrow: OpCost,
 }
 
 impl IsaCostTable {
-    /// Calibrated for **Apple M4 / Arm Neoverse V2/N2** (AArch64) using the
-    /// host calibrator (`src/aegraph/bytes/cost_calibrator.rs`) and the
-    /// integer NEON chains in `wiki/benchmarks/simd_unroll_m4.md`.
-    /// - Measured on Apple M4 (~3.94 GHz P-core, 1-cyc `add` = 0.254 ns):
-    ///   - `alu`: 1.00 cyc lat / 0.25 cyc rcp-tput (`1/1 q4`)
-    ///   - `shift_bitwise`: 1.00 cyc lat / 0.25 cyc rcp-tput (`1/1 q4`)
-    ///   - `mul`: 3.00 cyc lat / 0.40 cyc rcp-tput (`3/2 q4`, 2 int mul pipes)
-    ///   - `madd`/`msub`: 3 cyc fused lat (beats `mul`+`add` = 4) / 0.54 cyc rcp-tput (`3/2 q4`)
-    ///   - `select` (`csel`): 1.00 cyc lat / 0.53 cyc rcp-tput (`1/2 q4`)
-    ///   - Integer `add.4s` and `add.8h` use 2 cycles of latency and 1 quarter cycle of issue.
-    ///   - Integer `mul` and `mla` use 3 cycles of latency and 1 quarter cycle of issue.
-    ///     We use the same estimate for `mls`.
-    ///   - `simd_fp_alu` (`fadd.4s`): 2.26 cyc lat / 0.38 cyc rcp-tput (`2/2 q4`)
-    ///   - `simd_fp_fma` (`fmla.4s`): 3.28 cyc lat / 0.48 cyc rcp-tput (`3/2 q4`)
-    ///   - L1D stack spill+reload round-trip: 6.22 cyc (`gpr_spill = 6`, `vec_spill = 7`)
-    pub(crate) const AARCH64_M4_NEOVERSE: Self = Self {
-        gpr_reg_budget: RegisterBudget::M4.gpr,
-        vec_reg_budget: RegisterBudget::M4.vector,
-        gpr_spill_penalty_per_reg: RegisterBudget::M4.gpr_spill_cycles,
-        vec_spill_penalty_per_reg: RegisterBudget::M4.vector_spill_cycles,
-        alu: OpCost::new(1, 1),
-        shift_bitwise: OpCost::new(1, 1),
-        shifted_alu: OpCost::new(1, 2),
-        lea_3op: OpCost::new(1, 2),
-        mul: OpCost::new(3, 2),
-        madd: OpCost::new(3, 2),
-        msub: OpCost::new(3, 2),
-        select: OpCost::new(1, 2),
-        vec_zero: OpCost::new(1, 1),
-        vec_int_alu: OpCost::M4_VECTOR_ALU,
-        vec_int_mul: OpCost::M4_VECTOR_MUL,
-        vec_int_fma: OpCost::M4_VECTOR_MLA,
-        vec_fp_alu: OpCost::new(2, 2),
-        vec_fp_mul: OpCost::new(3, 2),
-        vec_fp_fma: OpCost::new(3, 2),
-        vec_narrow: OpCost::new(2, 2),
-    };
-
-    /// Calibrated for **AMD Zen 4 / Intel Skylake** (x86-64):
-    /// - 12 allocatable GPR64, 14 allocatable XMM128 registers (tighter file -> higher spill penalty).
-    /// - 1-cycle integer ALU and 3-op `lea` (`[base + idx*scale]`, `[base + disp]`).
-    /// - 3-cycle `imul`; 2-cycle `cmovcc`; no scalar `madd`/`msub`.
-    /// - 2-cycle int SIMD ALU, 3-cycle FP SIMD add/sub, 4-cycle FP SIMD mul/FMA.
-    pub(crate) const X86_64_ZEN4_SKYLAKE: Self = Self {
-        gpr_reg_budget: RegisterBudget::ZEN4_SKYLAKE.gpr,
-        vec_reg_budget: RegisterBudget::ZEN4_SKYLAKE.vector,
-        gpr_spill_penalty_per_reg: RegisterBudget::ZEN4_SKYLAKE.gpr_spill_cycles,
-        vec_spill_penalty_per_reg: RegisterBudget::ZEN4_SKYLAKE.vector_spill_cycles,
-        alu: OpCost::new(1, 1),
-        shift_bitwise: OpCost::new(1, 2),
-        shifted_alu: OpCost::new(2, 4),
-        lea_3op: OpCost::new(1, 2),
-        mul: OpCost::new(3, 4),
-        madd: OpCost::new(4, 4),
-        msub: OpCost::new(4, 4),
-        select: OpCost::new(2, 2),
-        vec_zero: OpCost::new(1, 1),
-        vec_int_alu: OpCost::X86_VECTOR_ALU,
-        vec_int_mul: OpCost::X86_VECTOR_MUL,
-        // Existing i16x8 multiply-accumulate rows expand to VPMULLW
-        // followed by VPADDW or VPSUBW. Charge both instructions.
-        vec_int_fma: OpCost::new(
-            OpCost::X86_VECTOR_MUL.latency + OpCost::X86_VECTOR_ALU.latency,
-            OpCost::X86_VECTOR_MUL.recip_throughput_q4 + OpCost::X86_VECTOR_ALU.recip_throughput_q4,
-        ),
-        vec_fp_alu: OpCost::new(3, 2),
-        vec_fp_mul: OpCost::new(4, 2),
-        vec_fp_fma: OpCost::new(4, 2),
-        vec_narrow: OpCost::new(3, 4),
-    };
-
-    /// Fallback conservative table for non-native targets.
-    pub(crate) const GENERIC: Self = Self {
-        gpr_reg_budget: 16,
-        vec_reg_budget: 16,
-        gpr_spill_penalty_per_reg: 5,
-        vec_spill_penalty_per_reg: 6,
-        ..Self::AARCH64_M4_NEOVERSE
-    };
-
-    pub(crate) const fn for_architecture(arch: Architecture) -> Self {
-        match arch {
-            Architecture::Aarch64 => Self::AARCH64_M4_NEOVERSE,
-            Architecture::X86_64 => Self::X86_64_ZEN4_SKYLAKE,
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => Self::GENERIC,
+    // Keep the existing scalar assumptions independent of SIMD tuning.
+    // The M4 host calibration used a 0.254 ns add as one cycle. Dependent
+    // add/shift/select took one cycle, mul/madd/msub three. Independent
+    // mul, madd and select took 0.40, 0.54 and 0.53 cycles respectively.
+    // See aegraph/bytes/cost_calibrator.rs for the chains.
+    pub(crate) const fn for_target(target: NativeTarget) -> Self {
+        let simd = *SimdProfile::for_target(target);
+        match target.architecture {
+            Architecture::X86_64 => Self {
+                simd,
+                alu: OpCost::new(1, 1),
+                shift_bitwise: OpCost::new(1, 2),
+                shifted_alu: OpCost::new(2, 4),
+                lea_3op: OpCost::new(1, 2),
+                mul: OpCost::new(3, 4),
+                madd: OpCost::new(4, 4),
+                msub: OpCost::new(4, 4),
+                select: OpCost::new(2, 2),
+            },
+            Architecture::Aarch64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => Self {
+                simd,
+                alu: OpCost::new(1, 1),
+                shift_bitwise: OpCost::new(1, 1),
+                shifted_alu: OpCost::new(1, 2),
+                lea_3op: OpCost::new(1, 2),
+                mul: OpCost::new(3, 2),
+                madd: OpCost::new(3, 2),
+                msub: OpCost::new(3, 2),
+                select: OpCost::new(1, 2),
+            },
         }
     }
 }
@@ -225,7 +145,7 @@ pub(crate) struct TargetCostModel {
     /// Penalty in cycles per GPR exceeding `target_reg_budget`.
     pub(crate) spill_penalty_per_reg: u32,
     /// Available 128-bit vector register budget before spills occur
-    /// (defaults: `24` on AArch64, `14` on x86-64).
+    /// (24 on M4, 28 on Neoverse and 14 on x86-64).
     pub(crate) target_vec_reg_budget: u16,
     /// Penalty in cycles per vector register exceeding `target_vec_reg_budget`.
     pub(crate) vec_spill_penalty_per_reg: u32,
@@ -234,10 +154,6 @@ pub(crate) struct TargetCostModel {
 }
 
 impl TargetCostModel {
-    pub(super) const fn prices_simd(&self) -> bool {
-        matches!(self.arch, Architecture::Aarch64 | Architecture::X86_64)
-    }
-
     fn register_budget(&self) -> RegisterBudget {
         RegisterBudget {
             gpr: self.target_reg_budget,
@@ -247,17 +163,34 @@ impl TargetCostModel {
         }
     }
 
-    pub(crate) const fn for_architecture(arch: Architecture) -> Self {
-        let table = IsaCostTable::for_architecture(arch);
+    // Architecture-only test fixtures use the historical Arm baseline.
+    #[cfg(test)]
+    pub(crate) fn for_architecture(arch: Architecture) -> Self {
+        Self::for_target(match arch {
+            Architecture::Aarch64 => NativeTarget::macos_arm64(),
+            Architecture::X86_64 => NativeTarget::linux_x64(),
+            Architecture::Alpha => NativeTarget::alpha_bootstrap(),
+            Architecture::Wasm32 => NativeTarget::wasm32_wasi(),
+            Architecture::Wasm64 => NativeTarget::wasm64_wasi(),
+        })
+    }
+
+    pub(crate) const fn for_target(target: NativeTarget) -> Self {
+        let table = IsaCostTable::for_target(target);
+        let registers = table.simd.registers;
         Self {
-            arch,
+            arch: target.architecture,
             search: SearchPolicy::BASELINE,
-            target_reg_budget: table.gpr_reg_budget,
-            spill_penalty_per_reg: table.gpr_spill_penalty_per_reg,
-            target_vec_reg_budget: table.vec_reg_budget,
-            vec_spill_penalty_per_reg: table.vec_spill_penalty_per_reg,
+            target_reg_budget: registers.gpr,
+            spill_penalty_per_reg: registers.gpr_spill_cycles,
+            target_vec_reg_budget: registers.vector,
+            vec_spill_penalty_per_reg: registers.vector_spill_cycles,
             table,
         }
+    }
+
+    pub(super) const fn prices_simd(&self) -> bool {
+        matches!(self.arch, Architecture::Aarch64 | Architecture::X86_64)
     }
 
     /// Calibrated `(latency, recip_throughput_q4)` of executing a single `ENode`
@@ -265,6 +198,7 @@ impl TargetCostModel {
     #[inline]
     pub(crate) const fn node_cost(&self, node: ENode) -> OpCost {
         let t = &self.table;
+        let simd = &t.simd;
         match node {
             ENode::External(_) | ENode::ExternalVec(_) => OpCost::new(0, 0),
             ENode::Const(c) => {
@@ -290,46 +224,44 @@ impl TargetCostModel {
             ENode::Mul(_, _) | ENode::MulImm(_, _) => t.mul,
             ENode::Madd { .. } => t.madd,
             ENode::Select { .. } => t.select,
-            ENode::VecZero => t.vec_zero,
+            ENode::VecZero => simd.zero,
             ENode::VecAddI16x8(..)
             | ENode::VecSubI16x8(..)
-            | ENode::VecSraI16x8(..)
-            | ENode::VecSatAddI16x8(..)
-            | ENode::VecSatSubI16x8(..)
             | ENode::VecAddU32x4(..)
             | ENode::VecSubI32x4(..)
-            | ENode::VecSraI32x4(..)
             | ENode::VecXorU64x2(..)
             | ENode::VecXorU32x4(..)
             | ENode::VecAndU32x4(..)
             | ENode::VecOrU32x4(..)
-            | ENode::VecAndI16x8(..) => t.vec_int_alu,
-            ENode::VecMulI16x8(..) | ENode::VecMulI32x4(..) => t.vec_int_mul,
-            ENode::VecMulAddI16x8 { .. }
-            | ENode::VecMulSubI16x8 { .. }
-            | ENode::VecMulAddI32x4 { .. } => t.vec_int_fma,
-            ENode::VecNarrowI16x8ToU8x8Sat(_)
-            | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
-            | ENode::VecWidenU8x8ToI16x8(_)
-            | ENode::VecWidenLowI16x8ToI32x4(_)
-            | ENode::VecWidenHighI16x8ToI32x4(_) => t.vec_narrow,
+            | ENode::VecAndI16x8(..) => simd.int_alu,
+            ENode::VecSraI16x8(..) | ENode::VecSraI32x4(..) => simd.shift,
+            ENode::VecSatAddI16x8(..) | ENode::VecSatSubI16x8(..) => simd.saturating_alu,
+            ENode::VecMulI16x8(..) => simd.mul_i16,
+            ENode::VecMulI32x4(..) => simd.mul_i32,
+            ENode::VecMulAddI16x8 { .. } | ENode::VecMulSubI16x8 { .. } => simd.mla_i16,
+            ENode::VecMulAddI32x4 { .. } => simd.mla_i32,
+            ENode::VecNarrowI16x8ToU8x8Sat(_) | ENode::VecSraNarrowI16x8ToU8x8Sat(..) => {
+                simd.narrow
+            }
+            ENode::VecWidenU8x8ToI16x8(_) | ENode::VecWidenLowI16x8ToI32x4(_) => simd.widen,
+            ENode::VecWidenHighI16x8ToI32x4(_) => simd.widen_high,
             ENode::VecPackI32x4PairToI16x8Sat(..) => match self.arch {
                 // AArch64 emits `sqxtn.4h` + `sqxtn2.8h` (2 narrowing ops).
                 Architecture::Aarch64 => OpCost::new(
-                    t.vec_narrow.latency.saturating_mul(2),
-                    t.vec_narrow.recip_throughput_q4.saturating_mul(2),
+                    simd.narrow.latency.saturating_mul(2),
+                    simd.narrow.recip_throughput_q4.saturating_mul(2),
                 ),
                 Architecture::X86_64
                 | Architecture::Alpha
                 | Architecture::Wasm32
-                | Architecture::Wasm64 => t.vec_narrow,
+                | Architecture::Wasm64 => simd.narrow,
             },
             ENode::VecAddF32x4(..)
             | ENode::VecSubF32x4(..)
             | ENode::VecAddF64x2(..)
-            | ENode::VecSubF64x2(..) => t.vec_fp_alu,
-            ENode::VecMulF32x4(..) | ENode::VecMulF64x2(..) => t.vec_fp_mul,
-            ENode::VecFmaF32x4 { .. } | ENode::VecFmaF64x2 { .. } => t.vec_fp_fma,
+            | ENode::VecSubF64x2(..) => simd.fp_alu,
+            ENode::VecMulF32x4(..) | ENode::VecMulF64x2(..) => simd.fp_mul,
+            ENode::VecFmaF32x4 { .. } | ENode::VecFmaF64x2 { .. } => simd.fp_fma,
         }
     }
 
@@ -361,7 +293,7 @@ impl TargetCostModel {
 }
 
 /// Lexicographic schedule order. A zero first component preserves the
-/// existing encoded-size objective outside SIMD regions.
+/// existing encoded-size objective outside native SIMD.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct ForestScore {
     bottleneck_q4: u32,

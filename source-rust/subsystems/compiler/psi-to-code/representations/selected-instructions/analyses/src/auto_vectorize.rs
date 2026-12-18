@@ -878,6 +878,7 @@ impl MemoryPlaceIndex {
 
 #[derive(Clone, Copy)]
 struct VectorMemory {
+    profile: &'static crate::simd_cost::SimdProfile,
     load: RegisterConstraintKey,
     store: RegisterConstraintKey,
     indexed: bool,
@@ -947,6 +948,10 @@ fn vectorize_scalar_loops_with_policy(
                 LoopIsa::Unavailable
             },
         },
+        match catalog.architecture() {
+            target::Architecture::X86_64 => target::NativeTarget::linux_x64(),
+            _ => target::NativeTarget::macos_arm64(),
+        },
         constraints,
         catalog,
     )
@@ -956,6 +961,7 @@ pub fn vectorize_scalar_loops(
     function: &mut SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     pass: LoopPass,
+    target: target::NativeTarget,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), VectorizationError> {
@@ -1001,11 +1007,13 @@ pub fn vectorize_scalar_loops(
         .is_some()
         .then_some(gpr_class);
     // The indexed 128-bit forms share the packed indexed memory rows.
+    let profile = crate::simd_cost::SimdProfile::for_target(target);
     let memory = match (
         constraints.keys.packed_load32_indexed,
         constraints.keys.packed_store32_indexed,
     ) {
         (Some(load), Some(store)) => VectorMemory {
+            profile,
             load,
             store,
             indexed: true,
@@ -1014,6 +1022,7 @@ pub fn vectorize_scalar_loops(
         },
         _ if x86 => return Ok(()),
         _ => VectorMemory {
+            profile,
             load: load128_key,
             store: store128_key,
             indexed: false,
@@ -5888,6 +5897,7 @@ mod tests {
                 function,
                 Some(&structural),
                 LoopPass::PromotedConversions { isa },
+                target,
                 available,
                 &catalog,
             )
@@ -6222,6 +6232,7 @@ mod tests {
                 &mut function,
                 Some(&structural),
                 LoopPass::PromotedConversions { isa },
+                target,
                 &available,
                 &catalog,
             )

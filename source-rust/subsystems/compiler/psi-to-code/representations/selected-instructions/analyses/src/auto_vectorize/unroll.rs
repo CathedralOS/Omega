@@ -10,7 +10,7 @@
 //! the selected rewrite stage.
 
 use super::*;
-use crate::simd_cost::{OpCost, RegisterBudget};
+use crate::simd_cost::{OpCost, SimdProfile};
 use selected_instructions::PackedDifferenceOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,8 @@ struct Layout {
 #[derive(Debug, Clone, Copy)]
 struct Demand {
     x86: bool,
+    wide: bool,
+    profile: &'static SimdProfile,
     loads: u32,
     arithmetic: u32,
     arithmetic_q4: u32,
@@ -36,6 +38,7 @@ impl Demand {
     fn for_loop(group: &GroupLoop<'_>) -> Option<Self> {
         let candidate = group.candidate;
         let x86 = group.memory.x86;
+        let profile = group.memory.profile;
         if !matches!(
             candidate.domain,
             ElementDomain::Int {
@@ -49,6 +52,8 @@ impl Demand {
         let last_use = group.last_use;
         let mut demand = Self {
             x86,
+            wide: group.memory.wide,
+            profile,
             loads: 0,
             arithmetic: 0,
             arithmetic_q4: 0,
@@ -76,18 +81,15 @@ impl Demand {
                 }
                 VecDagNode::SignExtend { .. } if x86 => {
                     demand.arithmetic += 2;
-                    demand.arithmetic_q4 +=
-                        2 * u32::from(OpCost::X86_VECTOR_ALU.recip_throughput_q4);
+                    demand.arithmetic_q4 += 2 * u32::from(profile.shift.recip_throughput_q4);
                 }
                 VecDagNode::Binary { op, .. } => {
                     let cost = match op {
-                        VectorBinaryOp::MulI16x8 | VectorBinaryOp::MulI32x4 => {
-                            if x86 {
-                                OpCost::X86_VECTOR_MUL
-                            } else {
-                                OpCost::M4_VECTOR_MUL
-                            }
+                        VectorBinaryOp::MulI16x8 => profile.mul_i16,
+                        VectorBinaryOp::MulI32x4 if x86 && !group.memory.wide => {
+                            profile.sse_mul_i32?
                         }
+                        VectorBinaryOp::MulI32x4 => profile.mul_i32,
                         VectorBinaryOp::Difference { operation, .. } => {
                             if matches!(
                                 operation,
@@ -96,9 +98,9 @@ impl Demand {
                             ) {
                                 demand.arithmetic += 1;
                                 demand.arithmetic_q4 +=
-                                    u32::from(OpCost::M4_VECTOR_ALU.recip_throughput_q4);
+                                    u32::from(profile.int_alu.recip_throughput_q4);
                             }
-                            OpCost::M4_VECTOR_ALU
+                            profile.int_alu
                         }
                         VectorBinaryOp::AddU8x16
                         | VectorBinaryOp::AddI16x8
@@ -111,13 +113,7 @@ impl Demand {
                         | VectorBinaryOp::BitXorU8x16
                         | VectorBinaryOp::BitAndU32x4
                         | VectorBinaryOp::BitOrU32x4
-                        | VectorBinaryOp::BitXorU32x4 => {
-                            if x86 {
-                                OpCost::X86_VECTOR_ALU
-                            } else {
-                                OpCost::M4_VECTOR_ALU
-                            }
-                        }
+                        | VectorBinaryOp::BitXorU32x4 => profile.int_alu,
                         _ => return None,
                     };
                     demand.arithmetic += 1;
@@ -127,10 +123,12 @@ impl Demand {
             }
         }
         if let LoopOutput::Reduce(sum) = candidate.output {
-            let operation = if sum.multiplier.is_some() {
-                OpCost::M4_VECTOR_MLA
+            let operation = if group.pair_accumulation().is_some() {
+                profile.recurrent_pairwise_add?
+            } else if sum.multiplier.is_some() {
+                profile.recurrent_mla_i32()
             } else {
-                OpCost::M4_VECTOR_ALU
+                profile.int_alu
             };
             demand.reduction = Some(operation);
             demand.arithmetic += 1;
@@ -184,40 +182,17 @@ impl Demand {
         };
         let memory_instructions = transfers / if layout.paired { 2 } else { 1 };
         let instructions = memory_instructions + self.arithmetic * width + addresses + 3;
-        if self.x86 {
-            // Each scaled transfer is one instruction. Price two loads and one
-            // store per cycle, up to four decoded instructions, and no address
-            // scratch. Count the same XMM/YMM bank for both vector widths.
-            let pressure = (loads * 2)
-                .max(width * 4)
-                .max(self.arithmetic_q4 * width)
-                .max(instructions);
-            let gprs = self
-                .live_gprs
-                .saturating_add(u16::from(width > 1 && self.register_cutoff));
-            let vectors = self
-                .peak_vectors
-                .saturating_mul(width as u16)
-                .saturating_add(self.broadcasts);
-            return Score {
-                cycles_q4: RegisterBudget::ZEN4_SKYLAKE.bottleneck_q4(4, pressure, gprs, vectors),
-                instructions,
-            };
-        }
-        // M4 P-core, quarter cycles. Up to three loads, two stores,
-        // four combined 16-byte transfers, ten decoded operations per cycle.
         // Each accumulator recurs once per group. Doubling the width
         // doubles the issue demand but leaves that dependency length fixed.
-        let pressure_q4 = (loads * 4)
-            .div_ceil(3)
-            .max(stores * width * 2)
-            .max(transfers)
-            .max(self.arithmetic_q4 * width)
-            .max((instructions * 4).div_ceil(10));
-        // Grouped accesses share one address scratch. A register cutoff
-        // also needs a second, group-sized limit across the backedge.
+        // Invariant splats occupy registers and execute outside the group.
+        let pressure_q4 = self
+            .profile
+            .loop_issue_q4(loads, stores * width, instructions)
+            .max(self.arithmetic_q4 * width);
+        // Only the Arm cover needs an address scratch. x86-64 encodes
+        // the scaled index directly. Both may need a group-sized cutoff.
         let gprs = self.live_gprs.saturating_add(if width > 1 {
-            1 + u16::from(self.register_cutoff)
+            u16::from(!self.x86) + u16::from(self.register_cutoff)
         } else {
             0
         });
@@ -228,7 +203,12 @@ impl Demand {
             .saturating_add(self.broadcasts);
         let recurrence_q4 = self.reduction.map_or(4, |operation| operation.latency * 4);
         Score {
-            cycles_q4: RegisterBudget::M4.bottleneck_q4(recurrence_q4, pressure_q4, gprs, vectors),
+            cycles_q4: self.profile.loop_registers(self.wide).bottleneck_q4(
+                recurrence_q4,
+                pressure_q4,
+                gprs,
+                vectors,
+            ),
             instructions,
         }
     }

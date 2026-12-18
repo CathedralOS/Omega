@@ -105,9 +105,8 @@ impl StructuralRewrite {
                         keys.materialize_i64,
                     ))?
                     .class;
-                let mut model = crate::aegraph::dp_extract::TargetCostModel::for_architecture(
-                    environment.target().architecture,
-                );
+                let mut model =
+                    crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
                 model.search = policy.resolved();
                 for function in functions {
                     // Each preceding stage invalidates register ranges for changed bodies.

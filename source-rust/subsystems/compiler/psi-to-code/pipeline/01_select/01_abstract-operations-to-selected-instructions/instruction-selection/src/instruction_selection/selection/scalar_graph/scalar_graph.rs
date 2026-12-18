@@ -1382,6 +1382,7 @@ pub(crate) fn select_function(
                     input.x86_deployment_features,
                 ),
             },
+            environment.target(),
             constraints,
             catalog,
         )

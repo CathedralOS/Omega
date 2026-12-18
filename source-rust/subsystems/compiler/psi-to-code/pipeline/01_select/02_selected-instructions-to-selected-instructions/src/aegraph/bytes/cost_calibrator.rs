@@ -12,7 +12,7 @@
   - Multiple repetition trials take the minimum `ns/op` to eliminate OS
     scheduling jitter.
   - Produces a `HostCalibrationReport` comparing empirical host measurements
-    against `IsaCostTable::for_architecture(host_arch)` and formatting a
+    against the deployment table for the host and formatting a
     ready-to-paste `IsaCostTable` Rust `const` for any new host CPU.
 */
 
@@ -101,7 +101,7 @@ impl HostCalibrationReport {
     }
 
     /// Formats a side-by-side comparison of empirical host measurements against
-    /// `IsaCostTable::for_architecture(self.host_arch)`.
+    /// the host deployment table.
     pub(crate) fn format_comparison(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(
@@ -120,11 +120,11 @@ impl HostCalibrationReport {
             (self.mul, self.baseline_table.mul),
             (self.madd, self.baseline_table.madd),
             (self.select, self.baseline_table.select),
-            (self.simd_int_alu, self.baseline_table.vec_int_alu),
-            (self.simd_int_mul, self.baseline_table.vec_int_mul),
-            (self.simd_int_mla, self.baseline_table.vec_int_fma),
-            (self.simd_fp_alu, self.baseline_table.vec_fp_alu),
-            (self.simd_fp_fma, self.baseline_table.vec_fp_fma),
+            (self.simd_int_alu, self.baseline_table.simd.int_alu),
+            (self.simd_int_mul, self.baseline_table.simd.mul_i16),
+            (self.simd_int_mla, self.baseline_table.simd.mla_i16),
+            (self.simd_fp_alu, self.baseline_table.simd.fp_alu),
+            (self.simd_fp_fma, self.baseline_table.simd.fp_fma),
         ];
         for (m, base) in pairs {
             let _ = writeln!(
@@ -154,100 +154,46 @@ impl HostCalibrationReport {
             "// Auto-calibrated on {:?} (~{:.2} GHz, spill round-trip {:.2} cyc):",
             self.host_arch, self.estimated_ghz, self.spill_roundtrip_cycles
         );
-        let _ = writeln!(out, "pub(crate) const {const_name}: Self = Self {{");
-        let _ = writeln!(out, "    gpr_reg_budget: {},", t.gpr_reg_budget);
-        let _ = writeln!(out, "    vec_reg_budget: {},", t.vec_reg_budget);
+        let target = target::NativeTarget::host();
+        let _ = writeln!(out, "pub(crate) const {const_name}: Self = {{");
+        let _ = writeln!(out, "    let mut table = Self::for_target(NativeTarget {{");
         let _ = writeln!(
             out,
-            "    gpr_spill_penalty_per_reg: {},",
-            t.gpr_spill_penalty_per_reg
+            "        architecture: Architecture::{:?},",
+            target.architecture
         );
         let _ = writeln!(
             out,
-            "    vec_spill_penalty_per_reg: {},",
-            t.vec_spill_penalty_per_reg
+            "        object_format: target::ObjectFormat::{:?},",
+            target.object_format
         );
         let _ = writeln!(
             out,
-            "    alu: OpCost::new({}, {}),",
-            t.alu.latency, t.alu.recip_throughput_q4
+            "        pointer_size: {}, pointer_alignment: {},",
+            target.pointer_size, target.pointer_alignment
         );
-        let _ = writeln!(
-            out,
-            "    shift_bitwise: OpCost::new({}, {}),",
-            t.shift_bitwise.latency, t.shift_bitwise.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    shifted_alu: OpCost::new({}, {}),",
-            t.shifted_alu.latency, t.shifted_alu.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    lea_3op: OpCost::new({}, {}),",
-            t.lea_3op.latency, t.lea_3op.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    mul: OpCost::new({}, {}),",
-            t.mul.latency, t.mul.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    madd: OpCost::new({}, {}),",
-            t.madd.latency, t.madd.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    msub: OpCost::new({}, {}),",
-            t.msub.latency, t.msub.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    select: OpCost::new({}, {}),",
-            t.select.latency, t.select.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    vec_zero: OpCost::new({}, {}),",
-            t.vec_zero.latency, t.vec_zero.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    vec_int_alu: OpCost::new({}, {}),",
-            t.vec_int_alu.latency, t.vec_int_alu.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    vec_int_mul: OpCost::new({}, {}),",
-            t.vec_int_mul.latency, t.vec_int_mul.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    vec_int_fma: OpCost::new({}, {}),",
-            t.vec_int_fma.latency, t.vec_int_fma.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    vec_fp_alu: OpCost::new({}, {}),",
-            t.vec_fp_alu.latency, t.vec_fp_alu.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    vec_fp_mul: OpCost::new({}, {}),",
-            t.vec_fp_mul.latency, t.vec_fp_mul.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    vec_fp_fma: OpCost::new({}, {}),",
-            t.vec_fp_fma.latency, t.vec_fp_fma.recip_throughput_q4
-        );
-        let _ = writeln!(
-            out,
-            "    vec_narrow: OpCost::new({}, {}),",
-            t.vec_narrow.latency, t.vec_narrow.recip_throughput_q4
-        );
-        let _ = writeln!(out, "}};");
+        let _ = writeln!(out, "    }});");
+        let _ = writeln!(out, "    table.simd.registers = {:?};", t.simd.registers);
+        for (field, cost) in [
+            ("alu", t.alu),
+            ("shift_bitwise", t.shift_bitwise),
+            ("mul", t.mul),
+            ("madd", t.madd),
+            ("msub", t.msub),
+            ("select", t.select),
+            ("simd.int_alu", t.simd.int_alu),
+            ("simd.mul_i16", t.simd.mul_i16),
+            ("simd.mla_i16", t.simd.mla_i16),
+            ("simd.fp_alu", t.simd.fp_alu),
+            ("simd.fp_fma", t.simd.fp_fma),
+        ] {
+            let _ = writeln!(
+                out,
+                "    table.{field} = OpCost::new({}, {});",
+                cost.latency, cost.recip_throughput_q4
+            );
+        }
+        let _ = writeln!(out, "    table\n}};");
         out
     }
 }
@@ -272,7 +218,7 @@ pub(crate) const fn host_architecture() -> Architecture {
 /// returns a full [`HostCalibrationReport`].
 pub(crate) fn calibrate_host_cost_table(config: CalibrationConfig) -> HostCalibrationReport {
     let host_arch = host_architecture();
-    let baseline = IsaCostTable::for_architecture(host_arch);
+    let baseline = IsaCostTable::for_target(target::NativeTarget::host());
 
     // 1. Measure 1-cycle dependent 64-bit integer `add` baseline.
     let (alu_min_ns, alu_avg_ns) = run_trials(config, 16, bench_alu_dep);
@@ -374,11 +320,18 @@ pub(crate) fn calibrate_host_cost_table(config: CalibrationConfig) -> HostCalibr
     let gpr_spill = spill_roundtrip_cycles.round().clamp(3.0, 16.0) as u32;
     let vec_spill = gpr_spill.saturating_add(1);
 
+    // The integer benchmark uses eight halfwords. It cannot calibrate
+    // four-word multiplies or saturating narrow instructions.
+    let mut simd = baseline.simd;
+    simd.registers.gpr_spill_cycles = gpr_spill;
+    simd.registers.vector_spill_cycles = vec_spill;
+    simd.int_alu = simd_int_alu.quantized;
+    simd.mul_i16 = simd_int_mul.quantized;
+    simd.mla_i16 = simd_int_mla.quantized;
+    simd.fp_alu = simd_fp_alu.quantized;
+    simd.fp_fma = simd_fp_fma.quantized;
     let calibrated_table = IsaCostTable {
-        gpr_reg_budget: baseline.gpr_reg_budget,
-        vec_reg_budget: baseline.vec_reg_budget,
-        gpr_spill_penalty_per_reg: gpr_spill,
-        vec_spill_penalty_per_reg: vec_spill,
+        simd,
         alu: alu.quantized,
         shift_bitwise: shift_bitwise.quantized,
         shifted_alu: baseline.shifted_alu,
@@ -387,14 +340,6 @@ pub(crate) fn calibrate_host_cost_table(config: CalibrationConfig) -> HostCalibr
         madd: madd.quantized,
         msub: madd.quantized,
         select: select.quantized,
-        vec_zero: baseline.vec_zero,
-        vec_int_alu: simd_int_alu.quantized,
-        vec_int_mul: simd_int_mul.quantized,
-        vec_int_fma: simd_int_mla.quantized,
-        vec_fp_alu: simd_fp_alu.quantized,
-        vec_fp_mul: baseline.vec_fp_mul,
-        vec_fp_fma: simd_fp_fma.quantized,
-        vec_narrow: simd_int_alu.quantized,
     };
 
     HostCalibrationReport {
@@ -952,8 +897,8 @@ mod tests {
             );
         }
         let rust_const = report.format_rust_const("CALIBRATED_HOST");
-        assert!(rust_const.contains("pub(crate) const CALIBRATED_HOST: Self = Self {"));
-        assert!(rust_const.contains("vec_int_fma: OpCost::new("));
+        assert!(rust_const.contains("pub(crate) const CALIBRATED_HOST: Self = {"));
+        assert!(rust_const.contains("simd.mla_i16 = OpCost::new("));
         let cmp = report.format_comparison();
         assert!(cmp.contains("simd_int_mla"));
     }
@@ -966,6 +911,6 @@ mod tests {
     fn calibrate_and_print_host_cost_table() {
         let report = calibrate_host_cost_table(CalibrationConfig::FULL_CALIBRATION);
         println!("\n{}", report.format_comparison());
-        println!("{}", report.format_rust_const("AARCH64_M4_NEOVERSE"));
+        println!("{}", report.format_rust_const("CALIBRATED_HOST"));
     }
 }

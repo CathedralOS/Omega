@@ -179,6 +179,7 @@ fn saturating_stores_require_exact_signed_bounds_and_disjoint_word_loads() {
                 function,
                 Some(&structural),
                 LoopPass::PromotedConversions { isa: LoopIsa::Neon },
+                NativeTarget::macos_arm64(),
                 available,
                 &catalog,
             )
@@ -302,6 +303,7 @@ fn only_an_invariant_choice_of_the_same_word_can_scale_before_saturation() {
             function,
             Some(&structural),
             LoopPass::PromotedConversions { isa: LoopIsa::Neon },
+            NativeTarget::macos_arm64(),
             &constraints,
             &catalog,
         )
