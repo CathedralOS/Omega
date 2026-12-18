@@ -801,3 +801,72 @@ public machine test_wired_all_parse_source_batch_direct_modules()
     |psbe|::psb_clear_in_process_parses(@mutable store);
     require_true(store.count == 0u64);
 }
+
+public machine test_slice_backed_retained_parse_store_above_512_units()
+    satisfies CompilerDriverParseSourceBatchTests::run
+    crashes? Trap
+{
+    // Caller-owned 600-slot slice stores > MAX_IN_PROCESS_UNITS (512) unique units.
+    mutable entries: [|toolchain_store|::RetainedParseSlot; 600];
+    let filled_count: u64 = fill_slice(@mutable entries[..], 0u64, 1u64, 600u64);
+    require_true(filled_count == 600u64);
+
+    let first_slot: |toolchain_store|::RetainedParseSlot = slot(1u64);
+    let mid_slot: |toolchain_store|::RetainedParseSlot = slot(513u64);
+    let last_slot: |toolchain_store|::RetainedParseSlot = slot(600u64);
+    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..filled_count], @first_slot.key, "-data Item {}-", "data Item {}") == 1u64);
+    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..filled_count], @mid_slot.key, "-data Item {}-", "data Item {}") == 513u64);
+    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..filled_count], @last_slot.key, "-data Item {}-", "data Item {}") == 600u64);
+
+    // Inserting a 601st unique unit evicts the old minimum (1) and preserves 513 and 600.
+    let incoming: |toolchain_store|::RetainedParseSlot = slot(601u64);
+    let after_evict: u64 = |psbe|::psb_insert_retained_parse_sorted_into(@mutable entries[..], filled_count, incoming);
+    require_true(after_evict == 600u64);
+    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..after_evict], @first_slot.key, "-data Item {}-", "data Item {}") == 0u64);
+    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..after_evict], @incoming.key, "-data Item {}-", "data Item {}") == 601u64);
+    require_true(|psbe|::psb_lookup_retained_parse_in_slice(@entries[0..after_evict], @mid_slot.key, "-data Item {}-", "data Item {}") == 513u64);
+
+    // Zero-capacity slice stays empty (fail closed, no OOB).
+    let zero_after: u64 = |psbe|::psb_insert_retained_parse_sorted_into(@mutable entries[0..0], 0u64, incoming);
+    require_true(zero_after == 0u64);
+
+    // Roundtrip `store_retained_parses_into` + `load_retained_parses_in_slice` on a caller slice.
+    let ids: |toolchain_store|::ParseIdentities = |toolchain_store|::ParseIdentities {
+        toolchain_available: true,
+        compiler: |files|::ByteSliceRange { offset: 0, len: 2 },
+        toolchain: |files|::ByteSliceRange { offset: 2, len: 3 }
+    };
+    mutable loaded: |files|::LoadedSources;
+    |files|::loaded_sources_init(@mutable loaded);
+    require_true(|files|::loaded_sources_push(@mutable loaded, 2, "core.omg", "data Item {}", |files|::SOURCE_ORIGIN_TOOLCHAIN, 0));
+    require_true(|files|::loaded_sources_push(@mutable loaded, 3, "lib.omg", "data Else {}", |files|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY, 1));
+    let original: [u64; 2] = [77, 88];
+    let bytes: @[u8] = @loaded.text_bytes[0..24];
+    let requests: @[|files|::LoadedSourceRecord] = @loaded.items[0..2];
+    mutable small_slice: [|toolchain_store|::RetainedParseSlot; 4];
+    let stored_count: u64 = |toolchain_store|::store_retained_parses_into(@mutable small_slice[..], 0u64, "cclib", ids, bytes, requests, @original[..]);
+    require_true(stored_count == 2u64);
+    mutable found: [u64; 2] = [0, 0];
+    |toolchain_store|::load_retained_parses_in_slice(@small_slice[0..stored_count], "cclib", ids, bytes, requests, @mutable found[..]);
+    require_true(found[0] == 77u64 && found[1] == 88u64);
+
+    machine fill_slice(
+        entries: @mutable [|toolchain_store|::RetainedParseSlot],
+        count: u64,
+        number: u64,
+        limit: u64
+    ) -> u64
+        requires count <= entries.length
+        requires number > 0u64, number <= limit + 1u64, limit <= 1024u64
+        ensures result <= entries.length
+        terminates by 1025u64 - number
+    {
+        match number > limit {
+            true -> count,
+            false -> {
+                let next_count: u64 = |psbe|::psb_insert_retained_parse_sorted_into(entries, count, slot(number));
+                fill_slice(entries, next_count, number + 1u64, limit)
+            }
+        }
+    }
+}

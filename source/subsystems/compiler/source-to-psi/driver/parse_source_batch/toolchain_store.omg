@@ -71,6 +71,28 @@ machine find_position(
 }
 
 // Zero denotes a miss, including a key hit with different source bytes.
+public machine lookup_retained_parse_in_slice(
+    entries: @[RetainedParseSlot],
+    key: @[u8; 32],
+    sources: @[u8],
+    source: @[u8]
+) -> u64
+    reaches none
+{
+    let position: StorePosition = find_position(entries, key, 0, entries.length);
+    match position.unit_id != 0 && position.index < entries.length {
+        false -> 0,
+        true -> {
+            let start: u64 = entries[position.index].source_start;
+            let end: u64 = entries[position.index].source_end;
+            match start <= end && end - start == source.length && |source_bytes|::matches_source(sources, start, source) {
+                true -> position.unit_id,
+                false -> 0
+            }
+        }
+    }
+}
+
 public machine lookup_retained_parse(
     store: @RetainedParseStore,
     key: @[u8; 32],
@@ -80,51 +102,48 @@ public machine lookup_retained_parse(
     reaches none
     requires store.count <= MAX_IN_PROCESS_UNITS
 {
-    let position: StorePosition = find_position(@store.entries[0..store.count], key, 0, store.count);
-    match position.unit_id != 0 && position.index < store.count {
-        false -> 0,
-        true -> {
-            let start: u64 = store.entries[position.index].source_start;
-            let end: u64 = store.entries[position.index].source_end;
-            match start <= end && end - start == source.length && |source_bytes|::matches_source(sources, start, source) {
-                true -> position.unit_id,
-                false -> 0
-            }
-        }
-    }
+    lookup_retained_parse_in_slice(@store.entries[0..store.count], key, sources, source)
 }
 
-public machine insert_retained_parse_sorted(
-    store: @mutable RetainedParseStore,
+// Inserts `slot` into the sorted live prefix `entries[0..count]`, evicting the
+// smallest key when `count == entries.length > 0`. Returns the updated live count.
+public machine insert_retained_parse_sorted_into(
+    entries: @mutable [RetainedParseSlot],
+    count: u64,
     slot: RetainedParseSlot
-)
+) -> u64
     reaches none
     requires slot.unit_id > 0
-    requires store.count <= MAX_IN_PROCESS_UNITS
-    ensures store.count <= MAX_IN_PROCESS_UNITS
+    requires count <= entries.length
+    ensures result <= entries.length
 {
-    let count: u64 = store.count;
-    let position: StorePosition = find_position(@store.entries[0..count], @slot.key, 0, count);
-    let index: u64 = position.index;
-    match position.unit_id != 0 {
-        true -> {},
-        false ->
-            match count < MAX_IN_PROCESS_UNITS {
-                true -> {
-                    shift_right(@mutable store.entries[..], index, count);
-                    store.entries[index] = slot;
-                    store.count = count + 1;
-                },
-                false -> {
-                    // Evict the old minimum even when the new key sorts first.
-                    let target: u64 = match index == 0 {
-                        true -> 0,
-                        false -> index - 1
-                    };
-                    shift_left(@mutable store.entries[..], 0, target);
-                    store.entries[target] = slot;
-                }
+    match entries.length == 0 {
+        true -> 0,
+        false -> {
+            let position: StorePosition = find_position(@entries[0..count], @slot.key, 0, count);
+            let index: u64 = position.index;
+            match position.unit_id != 0 {
+                true -> count,
+                false ->
+                    match count < entries.length {
+                        true -> {
+                            shift_right(entries, index, count);
+                            entries[index] = slot;
+                            count + 1
+                        },
+                        false -> {
+                            // Evict the old minimum even when the new key sorts first.
+                            let target: u64 = match index == 0 {
+                                true -> 0,
+                                false -> index - 1
+                            };
+                            shift_left(entries, 0, target);
+                            entries[target] = slot;
+                            count
+                        }
+                    }
             }
+        }
     }
 
     machine shift_right(
@@ -160,6 +179,19 @@ public machine insert_retained_parse_sorted(
             }
         }
     }
+}
+
+public machine insert_retained_parse_sorted(
+    store: @mutable RetainedParseStore,
+    slot: RetainedParseSlot
+)
+    reaches none
+    requires slot.unit_id > 0
+    requires store.count <= MAX_IN_PROCESS_UNITS
+    ensures store.count <= MAX_IN_PROCESS_UNITS
+{
+    let count: u64 = store.count;
+    store.count = insert_retained_parse_sorted_into(@mutable store.entries[..], count, slot);
 }
 
 // The registered backend in core_artifact_store.rs frames each segment
@@ -219,21 +251,21 @@ machine request_slot(
     }
 }
 
-public machine load_retained_parses(
-    store: @RetainedParseStore,
+public machine load_retained_parses_in_slice(
+    entries: @[RetainedParseSlot],
     identity_bytes: @[u8],
     identities: ParseIdentities,
     sources: @[u8],
     requests: @[|files|::LoadedSourceRecord],
     units: @mutable [u64]
 )
-    requires requests.length == units.length, store.count <= MAX_IN_PROCESS_UNITS
+    requires requests.length == units.length
 {
     mutable enc: |dde|::DomainDigestEncoder;
-    load(store, identity_bytes, identities, sources, requests, units, @mutable enc, 0)
+    load(entries, identity_bytes, identities, sources, requests, units, @mutable enc, 0)
 
     machine load(
-        store: @RetainedParseStore,
+        entries: @[RetainedParseSlot],
         identity_bytes: @[u8],
         identities: ParseIdentities,
         sources: @[u8],
@@ -242,7 +274,7 @@ public machine load_retained_parses(
         enc: @mutable |dde|::DomainDigestEncoder,
         index: u64
     )
-        requires requests.length == units.length, index <= requests.length, store.count <= MAX_IN_PROCESS_UNITS
+        requires requests.length == units.length, index <= requests.length
         terminates by requests.length - index
     {
         transition index < requests.length {
@@ -257,7 +289,7 @@ public machine load_retained_parses(
                                 let end: u64 = slot.source_end;
                                 match start <= end && end <= sources.length {
                                     true -> {
-                                        units[index] = lookup_retained_parse(store, @slot.key, sources, @sources[start..end]);
+                                        units[index] = lookup_retained_parse_in_slice(entries, @slot.key, sources, @sources[start..end]);
                                     },
                                     false -> {}
                                 }
@@ -266,9 +298,89 @@ public machine load_retained_parses(
                     },
                     false -> {}
                 };
-                load(store, identity_bytes, identities, sources, requests, units, enc, index + 1)
+                load(entries, identity_bytes, identities, sources, requests, units, enc, index + 1)
             }
         }
+    }
+}
+
+public machine load_retained_parses(
+    store: @RetainedParseStore,
+    identity_bytes: @[u8],
+    identities: ParseIdentities,
+    sources: @[u8],
+    requests: @[|files|::LoadedSourceRecord],
+    units: @mutable [u64]
+)
+    requires requests.length == units.length, store.count <= MAX_IN_PROCESS_UNITS
+{
+    load_retained_parses_in_slice(@store.entries[0..store.count], identity_bytes, identities, sources, requests, units)
+}
+
+public machine store_retained_parses_into(
+    entries: @mutable [RetainedParseSlot],
+    count: u64,
+    identity_bytes: @[u8],
+    identities: ParseIdentities,
+    sources: @[u8],
+    requests: @[|files|::LoadedSourceRecord],
+    units: @[u64]
+) -> u64
+    requires requests.length == units.length, count <= entries.length
+    ensures result <= entries.length
+{
+    mutable enc: |dde|::DomainDigestEncoder;
+    save(entries, count, identity_bytes, identities, sources, requests, units, @mutable enc, 0)
+
+    machine save(
+        entries: @mutable [RetainedParseSlot],
+        count: u64,
+        identity_bytes: @[u8],
+        identities: ParseIdentities,
+        sources: @[u8],
+        requests: @[|files|::LoadedSourceRecord],
+        units: @[u64],
+        enc: @mutable |dde|::DomainDigestEncoder,
+        index: u64
+    ) -> u64
+        requires requests.length == units.length, index <= requests.length, count <= entries.length
+        ensures result <= entries.length
+        terminates by requests.length - index
+    {
+        match index < requests.length {
+            false -> count,
+            true -> {
+                let next_count: u64 = save_one_into(entries, count, identity_bytes, identities, sources, requests[index], units[index], enc);
+                save(entries, next_count, identity_bytes, identities, sources, requests, units, enc, index + 1)
+            }
+        }
+    }
+}
+
+machine save_one_into(
+    entries: @mutable [RetainedParseSlot],
+    count: u64,
+    identity_bytes: @[u8],
+    identities: ParseIdentities,
+    sources: @[u8],
+    file: |files|::LoadedSourceRecord,
+    unit: u64,
+    enc: @mutable |dde|::DomainDigestEncoder
+) -> u64
+    requires count <= entries.length
+    ensures result <= entries.length
+{
+    match unit > 0 {
+        false -> count,
+        true ->
+            match request_slot(enc, identity_bytes, identities, sources, file) {
+                Request::Skip -> count,
+                Request::Ready { slot } -> {
+                    mutable entry: RetainedParseSlot = slot;
+                    entry.unit_id = unit;
+                    insert_retained_parse_sorted_into(entries, count, entry)
+                }
+            }
     }
 }
 
@@ -283,56 +395,6 @@ public machine store_retained_parses(
     requires requests.length == units.length, store.count <= MAX_IN_PROCESS_UNITS
     ensures store.count <= MAX_IN_PROCESS_UNITS
 {
-    mutable enc: |dde|::DomainDigestEncoder;
-    save(store, identity_bytes, identities, sources, requests, units, @mutable enc, 0)
-
-    machine save(
-        store: @mutable RetainedParseStore,
-        identity_bytes: @[u8],
-        identities: ParseIdentities,
-        sources: @[u8],
-        requests: @[|files|::LoadedSourceRecord],
-        units: @[u64],
-        enc: @mutable |dde|::DomainDigestEncoder,
-        index: u64
-    )
-        requires requests.length == units.length, index <= requests.length, store.count <= MAX_IN_PROCESS_UNITS
-        ensures store.count <= MAX_IN_PROCESS_UNITS
-        terminates by requests.length - index
-    {
-        transition index < requests.length {
-            false -> {},
-            true -> {
-                save_one(store, identity_bytes, identities, sources, requests[index], units[index], enc);
-                save(store, identity_bytes, identities, sources, requests, units, enc, index + 1)
-            }
-        }
-    }
-}
-
-machine save_one(
-    store: @mutable RetainedParseStore,
-    identity_bytes: @[u8],
-    identities: ParseIdentities,
-    sources: @[u8],
-    file: |files|::LoadedSourceRecord,
-    unit: u64,
-    enc: @mutable |dde|::DomainDigestEncoder
-)
-    requires store.count <= MAX_IN_PROCESS_UNITS
-    ensures store.count <= MAX_IN_PROCESS_UNITS
-{
-    transition unit > 0 {
-        false -> {},
-        true -> {
-            transition request_slot(enc, identity_bytes, identities, sources, file) {
-                Request::Skip -> {},
-                Request::Ready { slot } -> {
-                    mutable entry: RetainedParseSlot = slot;
-                    entry.unit_id = unit;
-                    insert_retained_parse_sorted(store, entry)
-                }
-            }
-        }
-    }
+    let count: u64 = store.count;
+    store.count = store_retained_parses_into(@mutable store.entries[..], count, identity_bytes, identities, sources, requests, units);
 }
