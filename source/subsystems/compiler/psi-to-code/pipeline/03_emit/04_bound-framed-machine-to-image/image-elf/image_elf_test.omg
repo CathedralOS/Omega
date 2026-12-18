@@ -61,6 +61,25 @@ public machine test_static_elf_sections_and_emission(
     satisfies ElfImageTests::run
     crashes? Trap
 {
+    let empty: [u8; 0] = [];
+    // AArch64 RET followed by the Linux entry stub. BL -4 calls offset zero.
+    require_ok(|cb|::write_u32(@mutable bufs.table_buf[..], 0, 0xd65f03c0u32).ok);
+    let framed: |se|::StaticEmitResult = |se|::emit_linux_framed_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_AARCH64,
+        @mutable bufs.table_buf[..20],
+        4,
+        @empty[..],
+        0,
+        1
+    );
+    require_ok(framed.status == |se|::ELF_OK && framed.entry_address == |se|::IMAGE_BASE + 4100u64);
+    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[4100], bufs.file_buf[4101], bufs.file_buf[4102], bufs.file_buf[4103]) == 0x97ffffffu32);
+    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[4104], bufs.file_buf[4105], bufs.file_buf[4106], bufs.file_buf[4107]) == 0xd2800bc8u32);
+    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[4108], bufs.file_buf[4109], bufs.file_buf[4110], bufs.file_buf[4111]) == 0xd4000001u32);
+    require_ok(|se|::emit_linux_framed_executable(@mutable bufs.file_buf[..], |tp|::ARCH_AARCH64, @mutable bufs.table_buf[..19], 4, @empty[..], 0, 1).status == |se|::ELF_ERR_BUFFER_TOO_SMALL);
+    require_ok(|se|::emit_linux_framed_executable(@mutable bufs.file_buf[..], |tp|::ARCH_AARCH64, @mutable bufs.table_buf[..20], 3, @empty[..], 0, 1).status == |se|::ELF_ERR_INVALID_ENTRY);
+
     // x86-64 static layout without initialized data terminates at text_end.
     let s_nodata: |se|::ElfSections = |se|::plan_elf_sections(|tp|::ARCH_X86_64, 32u64, 0u64, 64u64, 16u64);
     require_ok(s_nodata.ok);

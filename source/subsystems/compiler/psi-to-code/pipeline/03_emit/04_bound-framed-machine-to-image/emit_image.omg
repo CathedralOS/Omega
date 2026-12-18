@@ -986,12 +986,12 @@ public machine emit_bound_framed_image_with_pe_imports_into(
             false ->
                 match request.object_format == |target_profile|::FMT_ELF {
                     true -> {
-                        let elf_result: |image_elf|::StaticEmitResult = |image_elf|::emit_static_elf_executable(
+                        let elf_result: |image_elf|::StaticEmitResult = |image_elf|::emit_linux_framed_executable(
                             output_image,
                             request.target_architecture,
-                            @assembled_text[0u64..padded_text_bytes],
+                            assembled_text,
+                            padded_text_bytes,
                             data_section_bytes,
-                            0u64,
                             request.bss_size,
                             request.bss_alignment
                         );

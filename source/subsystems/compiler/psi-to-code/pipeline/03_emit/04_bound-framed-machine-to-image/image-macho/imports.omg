@@ -299,7 +299,8 @@ public machine encode_macho_bind_info(
                 match t.dylib_ordinal == 0u8 || t.dylib_ordinal > 0xfu8 {
                     true -> BindEncodeResult { status: IMPORT_ERR_BAD_ORDINAL, bytes_written: 0u64 },
                     false ->
-                        match t.bind_symbol.len == 0u64 || t.bind_symbol.len > 1024u64 || t.bind_symbol.len > pool.length || t.bind_symbol.start > pool.length - t.bind_symbol.len {
+                        match (t.data_offset & 7u64) != 0u64 || t.data_offset > 18446744073709551607u64 || (thunk_index > 0u64 && t.data_offset <= thunks[thunk_index - 1u64].data_offset)
+                                || t.bind_symbol.len == 0u64 || t.bind_symbol.len > 1024u64 || t.bind_symbol.len > pool.length || t.bind_symbol.start > pool.length - t.bind_symbol.len {
                             true -> BindEncodeResult { status: IMPORT_ERR_BAD_THUNK, bytes_written: 0u64 },
                             false ->
                                 match span_has_nul(pool, t.bind_symbol.start, t.bind_symbol.len) {
