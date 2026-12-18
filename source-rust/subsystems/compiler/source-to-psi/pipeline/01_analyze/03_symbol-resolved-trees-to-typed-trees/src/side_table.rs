@@ -1637,18 +1637,21 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    fn reference_lifetime(&self, type_ref: TypeReferenceHandle) -> Option<LifetimeBinding> {
+    fn reference_lifetime_name(&self, type_ref: TypeReferenceHandle) -> Option<&str> {
         if !type_ref.is_valid() {
             return None;
         }
-        if let TypeReferenceNode::Reference {
-            lifetime: Some(ident),
-            ..
-        } = self.ast.type_references.type_reference(type_ref)
-        {
-            return self.lifetime_binding(ident.as_str(self.ast));
+        match self.ast.type_references.type_reference(type_ref) {
+            TypeReferenceNode::Reference {
+                lifetime: Some(ident),
+                ..
+            } => Some(ident.as_str(self.ast)),
+            _ => None,
         }
-        None
+    }
+
+    fn reference_lifetime(&self, type_ref: TypeReferenceHandle) -> Option<LifetimeBinding> {
+        self.lifetime_binding(self.reference_lifetime_name(type_ref)?)
     }
 
     fn signatures_compatible(&self, expected_sig: TypeId, actual_sig: TypeId) -> bool {
@@ -6992,6 +6995,21 @@ impl<'input> SideTableTyper<'input> {
             return;
         }
         self.typed.metrics.borrow_checks = self.typed.metrics.borrow_checks.saturating_add(1);
+        if self.state_return_lifetime.is_some()
+            && matches!(
+                self.ast.expressions.expression(expression),
+                ExpressionNode::Call(_)
+            )
+        {
+            for source in self.returned_borrow_sources(expression) {
+                self.check_reference_source(source, return_type);
+            }
+        } else {
+            self.check_reference_source(expression, return_type);
+        }
+    }
+
+    fn check_reference_source(&mut self, expression: ExpressionHandle, return_type: TypeId) {
         match self.ast.expressions.expression(expression) {
             ExpressionNode::Name { members, .. } => {
                 let Some(ret_lt) = self.state_return_lifetime else {
