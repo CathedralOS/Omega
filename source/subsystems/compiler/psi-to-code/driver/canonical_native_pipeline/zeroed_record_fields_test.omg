@@ -1547,10 +1547,10 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
         requires i <= args.length
         terminates by args.length - i
     {
-        match i < args.length {
+        transition i < args.length {
             true -> {
                 args[i] = i + 1;
-                fill(args, i + 1);
+                fill(args, i + 1)
             },
             false -> {}
         }
