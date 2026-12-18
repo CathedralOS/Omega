@@ -141,6 +141,28 @@ public data SinglePredMergeCandidate [copy] {
     b2_has_fallthrough: bool;
 }
 
+public data FloatMinMaxDiamondHeader [copy] {
+    cmp_tail_kind: u64;
+    cmp_op: u64;
+    cmp_lhs_vreg: u64;
+    cmp_rhs_vreg: u64;
+    is_x86_64: bool;
+    has_float_and_jump_rows: bool;
+    c_is_source_cond_branch: bool;
+    branch_targets_distinct: bool;
+    branch_edges_clean: bool;
+    branch_work_units_equal: bool;
+    materialize_one_single_use_clean: bool;
+    cmp_bool_single_use_clean: bool;
+    true_edge_has_psi_edge: bool;
+    arms_same_join_and_work: bool;
+    // Guards matching Rust cfg_cleanup.rs (#19213):
+    cond_or_arm_has_settlement: bool;
+    join_reads_flags_on_entry: bool;
+    popped_has_pinned_or_tied_or_origin_dep: bool;
+    cmp_bool_or_materialize_used_by_spill_or_edge: bool;
+}
+
 public data FloatMinMaxDiamondInput [copy] {
     is_x86_64: bool;
     has_float_and_jump_rows: bool;
@@ -259,17 +281,36 @@ machine is_trivial_jump_block(
         && !block.jump_has_work_edges_or_obligations
 }
 
-machine follow_trivial_jump_loop(
+machine clear_bool_prefix_loop(
+    flags: @mutable [bool],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= flags.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            flags[idx] = false;
+            clear_bool_prefix_loop(flags, limit, idx + 1u64)
+        }
+    }
+}
+
+machine follow_trivial_jump_visited_loop(
     blocks: @[TrivialJumpBlockRow],
     entry_block_id: u64,
     start_index: u64,
     current_index: u64,
-    visited_mask: u64,
+    visited: @mutable [bool],
     hops: u64
 ) -> TrivialJumpChainResult
     requires start_index <
     blocks.length && current_index <
     blocks.length
+    requires
+    blocks.length <= visited.length
     requires hops <=
     blocks.length
     terminates by
@@ -285,18 +326,15 @@ machine follow_trivial_jump_loop(
                         target_block_index: current_index,
                         hops: hops
                     },
-                _ -> {
-                    let bit: u64 = match current_index < 64u64 {
-                        true -> 1u64 << current_index,
-                        false -> 0u64
-                    };
-                    match bit != 0u64 && (visited_mask & bit) != 0u64 {
+                _ ->
+                    match visited[current_index] {
                         true -> TrivialJumpChainResult {
                                 resolved: false,
                                 target_block_index: current_index,
                                 hops: hops
                             },
                         _ -> {
+                            visited[current_index] = true;
                             let next_index: u64 = find_block_by_id_loop(blocks, current_block.jump_target_block_id, 0u64);
                             match next_index >= blocks.length {
                                 true -> TrivialJumpChainResult {
@@ -304,11 +342,10 @@ machine follow_trivial_jump_loop(
                                         target_block_index: current_index,
                                         hops: hops
                                     },
-                                _ -> follow_trivial_jump_loop(blocks, entry_block_id, start_index, next_index, visited_mask | bit, hops + 1u64)
+                                _ -> follow_trivial_jump_visited_loop(blocks, entry_block_id, start_index, next_index, visited, hops + 1u64)
                             }
                         }
                     }
-                }
             }
         },
         _ -> TrivialJumpChainResult {
@@ -319,14 +356,35 @@ machine follow_trivial_jump_loop(
     }
 }
 
+public machine resolve_trivial_jump_chain_with_visited(
+    blocks: @[TrivialJumpBlockRow],
+    entry_block_id: u64,
+    start_index: u64,
+    visited: @mutable [bool]
+) -> TrivialJumpChainResult
+    requires
+    blocks.length <= visited.length
+{
+    match start_index < blocks.length {
+        false -> TrivialJumpChainResult { resolved: false, target_block_index: start_index, hops: 0u64 },
+        true -> {
+            clear_bool_prefix_loop(visited, blocks.length, 0u64);
+            follow_trivial_jump_visited_loop(blocks, entry_block_id, start_index, start_index, visited, 0u64)
+        }
+    }
+}
+
 public machine resolve_trivial_jump_chain(
     blocks: @[TrivialJumpBlockRow],
     entry_block_id: u64,
     start_index: u64
 ) -> TrivialJumpChainResult {
-    match start_index < blocks.length {
+    transition start_index < blocks.length && blocks.length <= 64u64 {
         false -> TrivialJumpChainResult { resolved: false, target_block_index: start_index, hops: 0u64 },
-        true -> follow_trivial_jump_loop(blocks, entry_block_id, start_index, start_index, 0u64, 0u64)
+        true -> {
+            mutable visited: [bool; 64];
+            resolve_trivial_jump_chain_with_visited(blocks, entry_block_id, start_index, @mutable visited[..])
+        }
     }
 }
 
@@ -462,20 +520,24 @@ machine find_single_diff_binding_loop(
     }
 }
 
-public machine classify_float_minmax_diamond(
-    input: @FloatMinMaxDiamondInput
-) -> FloatMinMaxMatchResult {
+public machine classify_float_minmax_diamond_slices(
+    header: @FloatMinMaxDiamondHeader,
+    true_arm_args: @[u64],
+    false_arm_args: @[u64]
+) -> FloatMinMaxMatchResult
+    requires true_arm_args.length == false_arm_args.length
+{
     mutable out: FloatMinMaxMatchResult;
-    match input.binding_count > MAX_BINDINGS || !input.is_x86_64 || !input.has_float_and_jump_rows || !input.c_is_source_cond_branch || !input.branch_targets_distinct
-            || !input.branch_edges_clean || !input.branch_work_units_equal || !input.cmp_bool_single_use_clean || !input.true_edge_has_psi_edge
-            || !input.arms_same_join_and_work || input.cond_or_arm_has_settlement || input.join_reads_flags_on_entry || input.popped_has_pinned_or_tied_or_origin_dep
-            || input.cmp_bool_or_materialize_used_by_spill_or_edge {
+    let binding_count: u64 = true_arm_args.length;
+    match !header.is_x86_64 || !header.has_float_and_jump_rows || !header.c_is_source_cond_branch || !header.branch_targets_distinct || !header.branch_edges_clean
+            || !header.branch_work_units_equal || !header.cmp_bool_single_use_clean || !header.true_edge_has_psi_edge || !header.arms_same_join_and_work
+            || header.cond_or_arm_has_settlement || header.join_reads_flags_on_entry || header.popped_has_pinned_or_tied_or_origin_dep || header.cmp_bool_or_materialize_used_by_spill_or_edge {
         true -> out,
         _ -> {
-            let tail_pop_count: u64 = match input.cmp_tail_kind == CMP_TAIL_COMPARE_ZERO || input.cmp_tail_kind == CMP_TAIL_COMPARE_IMM_ONE {
+            let tail_pop_count: u64 = match header.cmp_tail_kind == CMP_TAIL_COMPARE_ZERO || header.cmp_tail_kind == CMP_TAIL_COMPARE_IMM_ONE {
                 true -> 2u64,
                 _ ->
-                    match input.cmp_tail_kind == CMP_TAIL_MATERIALIZE_ONE_COMPARE && input.materialize_one_single_use_clean {
+                    match header.cmp_tail_kind == CMP_TAIL_MATERIALIZE_ONE_COMPARE && header.materialize_one_single_use_clean {
                         true -> 3u64,
                         _ -> 0u64
                     }
@@ -483,60 +545,54 @@ public machine classify_float_minmax_diamond(
             match tail_pop_count == 0u64 {
                 true -> out,
                 _ -> {
-                    let diff: SingleDiffResult = find_single_diff_binding_loop(
-                        @input.true_arm_args[0u64..input.binding_count],
-                        @input.false_arm_args[0u64..input.binding_count],
-                        0u64,
-                        0u64,
-                        input.binding_count
-                    );
-                    match !diff.found_unique || diff.diff_index >= input.binding_count {
+                    let diff: SingleDiffResult = find_single_diff_binding_loop(true_arm_args, false_arm_args, 0u64, 0u64, binding_count);
+                    transition !diff.found_unique || diff.diff_index >= binding_count {
                         true -> out,
                         _ -> {
-                            let t_arg: u64 = input.true_arm_args[diff.diff_index];
-                            let f_arg: u64 = input.false_arm_args[diff.diff_index];
-                            let direct_order: bool = t_arg == input.cmp_lhs_vreg && f_arg == input.cmp_rhs_vreg;
-                            let swapped_order: bool = t_arg == input.cmp_rhs_vreg && f_arg == input.cmp_lhs_vreg;
-                            match input.cmp_op == FLOAT_CMP_LESS && direct_order {
+                            let t_arg: u64 = true_arm_args[diff.diff_index];
+                            let f_arg: u64 = false_arm_args[diff.diff_index];
+                            let direct_order: bool = t_arg == header.cmp_lhs_vreg && f_arg == header.cmp_rhs_vreg;
+                            let swapped_order: bool = t_arg == header.cmp_rhs_vreg && f_arg == header.cmp_lhs_vreg;
+                            match header.cmp_op == FLOAT_CMP_LESS && direct_order {
                                 true ->
                                     FloatMinMaxMatchResult {
                                         matched: true,
                                         float_op: FLOAT_OP_MINIMUM,
-                                        op0_vreg: input.cmp_lhs_vreg,
-                                        op1_vreg: input.cmp_rhs_vreg,
+                                        op0_vreg: header.cmp_lhs_vreg,
+                                        op1_vreg: header.cmp_rhs_vreg,
                                         diff_binding_index: diff.diff_index,
                                         pop_count: tail_pop_count
                                     },
                                 _ ->
-                                    match input.cmp_op == FLOAT_CMP_LESS && swapped_order {
+                                    match header.cmp_op == FLOAT_CMP_LESS && swapped_order {
                                         true ->
                                             FloatMinMaxMatchResult {
                                                 matched: true,
                                                 float_op: FLOAT_OP_MAXIMUM,
-                                                op0_vreg: input.cmp_rhs_vreg,
-                                                op1_vreg: input.cmp_lhs_vreg,
+                                                op0_vreg: header.cmp_rhs_vreg,
+                                                op1_vreg: header.cmp_lhs_vreg,
                                                 diff_binding_index: diff.diff_index,
                                                 pop_count: tail_pop_count
                                             },
                                         _ ->
-                                            match input.cmp_op == FLOAT_CMP_GREATER && direct_order {
+                                            match header.cmp_op == FLOAT_CMP_GREATER && direct_order {
                                                 true ->
                                                     FloatMinMaxMatchResult {
                                                         matched: true,
                                                         float_op: FLOAT_OP_MAXIMUM,
-                                                        op0_vreg: input.cmp_lhs_vreg,
-                                                        op1_vreg: input.cmp_rhs_vreg,
+                                                        op0_vreg: header.cmp_lhs_vreg,
+                                                        op1_vreg: header.cmp_rhs_vreg,
                                                         diff_binding_index: diff.diff_index,
                                                         pop_count: tail_pop_count
                                                     },
                                                 _ ->
-                                                    match input.cmp_op == FLOAT_CMP_GREATER && swapped_order {
+                                                    match header.cmp_op == FLOAT_CMP_GREATER && swapped_order {
                                                         true ->
                                                             FloatMinMaxMatchResult {
                                                                 matched: true,
                                                                 float_op: FLOAT_OP_MINIMUM,
-                                                                op0_vreg: input.cmp_rhs_vreg,
-                                                                op1_vreg: input.cmp_lhs_vreg,
+                                                                op0_vreg: header.cmp_rhs_vreg,
+                                                                op1_vreg: header.cmp_lhs_vreg,
                                                                 diff_binding_index: diff.diff_index,
                                                                 pop_count: tail_pop_count
                                                             },
@@ -549,6 +605,38 @@ public machine classify_float_minmax_diamond(
                     }
                 }
             }
+        }
+    }
+}
+
+public machine classify_float_minmax_diamond(
+    input: @FloatMinMaxDiamondInput
+) -> FloatMinMaxMatchResult {
+    mutable out: FloatMinMaxMatchResult;
+    transition input.binding_count > MAX_BINDINGS {
+        true -> out,
+        _ -> {
+            let header: FloatMinMaxDiamondHeader = FloatMinMaxDiamondHeader {
+                cmp_tail_kind: input.cmp_tail_kind,
+                cmp_op: input.cmp_op,
+                cmp_lhs_vreg: input.cmp_lhs_vreg,
+                cmp_rhs_vreg: input.cmp_rhs_vreg,
+                is_x86_64: input.is_x86_64,
+                has_float_and_jump_rows: input.has_float_and_jump_rows,
+                c_is_source_cond_branch: input.c_is_source_cond_branch,
+                branch_targets_distinct: input.branch_targets_distinct,
+                branch_edges_clean: input.branch_edges_clean,
+                branch_work_units_equal: input.branch_work_units_equal,
+                materialize_one_single_use_clean: input.materialize_one_single_use_clean,
+                cmp_bool_single_use_clean: input.cmp_bool_single_use_clean,
+                true_edge_has_psi_edge: input.true_edge_has_psi_edge,
+                arms_same_join_and_work: input.arms_same_join_and_work,
+                cond_or_arm_has_settlement: input.cond_or_arm_has_settlement,
+                join_reads_flags_on_entry: input.join_reads_flags_on_entry,
+                popped_has_pinned_or_tied_or_origin_dep: input.popped_has_pinned_or_tied_or_origin_dep,
+                cmp_bool_or_materialize_used_by_spill_or_edge: input.cmp_bool_or_materialize_used_by_spill_or_edge
+            };
+            classify_float_minmax_diamond_slices(@header, @input.true_arm_args[0u64..input.binding_count], @input.false_arm_args[0u64..input.binding_count])
         }
     }
 }

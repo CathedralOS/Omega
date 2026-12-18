@@ -1655,3 +1655,332 @@ public machine test_return_copy_ranges_pool_and_fail_closed()
     let bad_take: |elig|::ReturnCopyTakeOutcome = |elig|::take_return_copy_block(@mutable ranges[..], 4u64, 9u64);
     require_true(!bad_take.found);
 }
+
+public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Caller-site outgoing aliasing with 20 slots (> legacy MAX_OUTGOING_SLOTS = 16)
+    let site_hdr: |elig|::CallerSiteEligibilityHeader = |elig|::CallerSiteEligibilityHeader {
+        caller_block_is_edge_or_case: false,
+        is_body_call: true,
+        caller_term_is_op_trap_or_no_normal: false,
+        has_boundary_settlement_at_site: false,
+        call_is_authored: true,
+        has_suspension_crossing: false,
+        owner_is_operation: true,
+        shared_call_op: false,
+        caller_has_site_outgoing: false,
+        foreign_call_uses_result_home: false
+    };
+    mutable out_slots: [|elig|::OutgoingArgumentSlotRow; 20];
+    fill_outgoing_slots(@mutable out_slots[..], 0u64);
+    require_true(|cie|::ci_check_caller_site_and_outgoing_aliasing_slices(@site_hdr, @out_slots[..]));
+    // Negative twin: 20th slot belongs to a second invocation site
+    out_slots[19].invocation_site_id = 77u64;
+    require_true(!|cie|::ci_check_caller_site_and_outgoing_aliasing_slices(@site_hdr, @out_slots[..]));
+
+    // 2. Multi-pred join strategy with 12 params (> legacy MAX_JOIN_PARAMS = 8)
+    let join_hdr: |elig|::MultiPredJoinHeader = |elig|::MultiPredJoinHeader {
+        pred_count: 3u64,
+        callee_inst_count: 64u64,
+        callee_block_count: 4u64,
+        copy_class_id: 2u64,
+        remaining_slot_budget: 128u64,
+        is_entry_block: false,
+        block_in_cycle: false,
+        has_case_payload: true,
+        has_frame_load_store_rows: true
+    };
+    mutable p_classes: [u64; 12] = [
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64
+    ];
+    let p_copy: [bool; 12] = [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+    ];
+    let join_ok: |elig|::MultiPredJoinDecision = |cie|::ci_check_multi_pred_join_strategy_slices(@join_hdr, @p_classes[..], @p_copy[..]);
+    require_true(join_ok.strategy == |elig|::JOIN_STRATEGY_FRAME_SLOT && join_ok.extra_slot_bytes == 96u64 && join_ok.remaining_slot_budget == 32u64);
+    // Negative twin: 12th param is in a mismatched register class
+    p_classes[11] = 5u64;
+    require_true(|cie|::ci_check_multi_pred_join_strategy_slices(@join_hdr, @p_classes[..], @p_copy[..]).strategy == |elig|::JOIN_STRATEGY_REFUSED);
+
+    // 3. Demoted tail-call matching with 24 constraint rows (> legacy MAX_CONSTRAINT_ROWS = 16)
+    let dm_hdr: |elig|::DemotedTailCallHeader = |elig|::DemotedTailCallHeader {
+        tail_target_machine_id: 90u64,
+        callee_machine_id: 42u64,
+        caller_call_kind: |elig|::CALL_KIND_SCALAR,
+        call_def_count: 1u64,
+        tail_target_is_machine: true,
+        all_tail_operands_use_fixed_view: true,
+        call_def_is_fixed_def: true
+    };
+    mutable dm_matches: [bool; 24];
+    mutable dm_keys: [u64; 24];
+    fill_demoted_rows(@mutable dm_matches[..], @mutable dm_keys[..], 0u64);
+    dm_matches[21] = true;
+    dm_keys[21] = 9021u64;
+    let dm_res: |elig|::DemotedTailCallResult = |cie|::ci_check_demoted_tail_call_match_slices(@dm_hdr, @dm_matches[..], @dm_keys[..]);
+    require_true(dm_res.admitted && dm_res.matched_constraint_key == 9021u64);
+    // Negative twin: second match beyond index 16 makes match ambiguous
+    dm_matches[23] = true;
+    require_true(!|cie|::ci_check_demoted_tail_call_match_slices(@dm_hdr, @dm_matches[..], @dm_keys[..]).admitted);
+
+    // 4. Unbounded CSR callee cycle detection on 72 blocks (> legacy 64-block bitmask limit):
+    // Linear chain 0->1->...->71 with a 3-block cycle 68->69->70->68 and self-loop on 66->66.
+    mutable csr_offsets: [u64; 73];
+    mutable csr_targets: [u64; 74];
+    build_72_block_csr(@mutable csr_offsets[..], @mutable csr_targets[..], 0u64, 0u64);
+    mutable preds72: [u64; 72];
+    mutable cyc72: [bool; 72];
+    mutable vis72: [bool; 72];
+    mutable q72: [u64; 72];
+    require_true(|cie|::ci_compute_callee_cycles_csr_into(
+        72u64,
+        @csr_offsets[..],
+        @csr_targets[..],
+        @mutable preds72[..],
+        @mutable cyc72[..],
+        @mutable vis72[..],
+        @mutable q72[..]
+    ));
+    require_true(!cyc72[0] && !cyc72[65] && cyc72[66] && !cyc72[67] && cyc72[68] && cyc72[69] && cyc72[70] && !cyc72[71]);
+    require_true(preds72[66] == 2u64 && preds72[68] == 2u64 && preds72[71] == 1u64);
+    // Negative twin: out-of-bounds target fails closed without mutating preds72
+    csr_targets[72] = 99u64;
+    require_true(!|cie|::ci_compute_callee_cycles_csr_into(
+        72u64,
+        @csr_offsets[..],
+        @csr_targets[..],
+        @mutable preds72[..],
+        @mutable cyc72[..],
+        @mutable vis72[..],
+        @mutable q72[..]
+    ));
+    require_true(cyc72[0] && cyc72[71] && preds72[66] == 2u64);
+
+    // 5. Unbounded trivial jump-chain resolution on 72 blocks (> 64-bit visited_mask):
+    // Chain 65 -> 66 -> 67 -> 68 (source block), plus cycle 69 -> 70 -> 69 detected in 2 hops.
+    mutable jblocks: [|cfg|::TrivialJumpBlockRow; 72];
+    build_72_jump_blocks(@mutable jblocks[..], 0u64);
+    let jc_ok: |cfg|::TrivialJumpChainResult = |cie|::ci_resolve_trivial_jump_chain_with_visited(@jblocks[..], 1000u64, 65u64, @mutable vis72[..]);
+    require_true(jc_ok.resolved && jc_ok.target_block_index == 68u64 && jc_ok.hops == 3u64);
+    // Negative twin: 2-block cycle above index 64 stops immediately at hops == 2
+    let jc_cyc: |cfg|::TrivialJumpChainResult = |cie|::ci_resolve_trivial_jump_chain_with_visited(@jblocks[..], 1000u64, 69u64, @mutable vis72[..]);
+    require_true(!jc_cyc.resolved && jc_cyc.hops == 2u64);
+
+    // 6. Float min/max diamond with 14 bindings (> legacy MAX_BINDINGS = 8)
+    let mm_hdr: |cfg|::FloatMinMaxDiamondHeader = |cfg|::FloatMinMaxDiamondHeader {
+        cmp_tail_kind: |cfg|::CMP_TAIL_COMPARE_ZERO,
+        cmp_op: |cfg|::FLOAT_CMP_LESS,
+        cmp_lhs_vreg: 500u64,
+        cmp_rhs_vreg: 600u64,
+        is_x86_64: true,
+        has_float_and_jump_rows: true,
+        c_is_source_cond_branch: true,
+        branch_targets_distinct: true,
+        branch_edges_clean: true,
+        branch_work_units_equal: true,
+        materialize_one_single_use_clean: false,
+        cmp_bool_single_use_clean: true,
+        true_edge_has_psi_edge: true,
+        arms_same_join_and_work: true,
+        cond_or_arm_has_settlement: false,
+        join_reads_flags_on_entry: false,
+        popped_has_pinned_or_tied_or_origin_dep: false,
+        cmp_bool_or_materialize_used_by_spill_or_edge: false
+    };
+    mutable t_args: [u64; 14] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        500u64,
+        13u64,
+        14u64
+    ];
+    mutable f_args: [u64; 14] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        600u64,
+        13u64,
+        14u64
+    ];
+    let mm_ok: |cfg|::FloatMinMaxMatchResult = |cie|::ci_classify_float_minmax_diamond_slices(@mm_hdr, @t_args[..], @f_args[..]);
+    require_true(mm_ok.matched && mm_ok.float_op == |cfg|::FLOAT_OP_MINIMUM && mm_ok.diff_binding_index == 11u64 && mm_ok.pop_count == 2u64);
+    // Negative twin: second differing binding at index 13 rejects diamond
+    f_args[13] = 999u64;
+    require_true(!|cie|::ci_classify_float_minmax_diamond_slices(@mm_hdr, @t_args[..], @f_args[..]).matched);
+
+    machine fill_outgoing_slots(
+        slots: @mutable [|elig|::OutgoingArgumentSlotRow],
+        idx: u64
+    )
+        requires slots.length == 20u64 && idx <= slots.length
+        terminates by slots.length - idx
+    {
+        transition idx < slots.length {
+            false -> {},
+            true -> {
+                slots[idx] = |elig|::OutgoingArgumentSlotRow {
+                    invocation_site_id: 11u64,
+                    argument_index: idx,
+                    role: |elig|::OUTGOING_ROLE_ARGUMENT,
+                    abi_stack_byte_offset: idx * 8u64,
+                    byte_size: 8u64
+                };
+                fill_outgoing_slots(slots, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_demoted_rows(
+        matches: @mutable [bool],
+        keys: @mutable [u64],
+        idx: u64
+    )
+        requires matches.length == keys.length && idx <= matches.length
+        terminates by matches.length - idx
+    {
+        transition idx < matches.length {
+            false -> {},
+            true -> {
+                matches[idx] = false;
+                keys[idx] = idx;
+                fill_demoted_rows(matches, keys, idx + 1u64)
+            }
+        }
+    }
+
+    machine build_72_block_csr(
+        offsets: @mutable [u64],
+        targets: @mutable [u64],
+        blk: u64,
+        cursor: u64
+    )
+        requires offsets.length == 73u64 && targets.length == 74u64 && blk <= 72u64 && cursor <= 74u64
+        terminates by 72u64 - blk
+    {
+        transition blk < 72u64 {
+            false -> {
+                offsets[72] = cursor;
+            },
+            true -> {
+                offsets[blk] = cursor;
+                match blk == 66u64 {
+                    true -> {
+                        transition cursor + 2u64 <= targets.length {
+                            true -> {
+                                targets[cursor] = 66u64;
+                                targets[cursor + 1u64] = 67u64;
+                                build_72_block_csr(offsets, targets, blk + 1u64, cursor + 2u64)
+                            },
+                            false -> {}
+                        }
+                    },
+                    false ->
+                        match blk == 70u64 {
+                            true -> {
+                                transition cursor + 2u64 <= targets.length {
+                                    true -> {
+                                        targets[cursor] = 68u64;
+                                        targets[cursor + 1u64] = 71u64;
+                                        build_72_block_csr(offsets, targets, blk + 1u64, cursor + 2u64)
+                                    },
+                                    false -> {}
+                                }
+                            },
+                            false ->
+                                match blk < 71u64 {
+                                    true -> {
+                                        transition cursor + 1u64 <= targets.length {
+                                            true -> {
+                                                targets[cursor] = blk + 1u64;
+                                                build_72_block_csr(offsets, targets, blk + 1u64, cursor + 1u64)
+                                            },
+                                            false -> {}
+                                        }
+                                    },
+                                    false -> build_72_block_csr(offsets, targets, blk + 1u64, cursor)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine build_72_jump_blocks(
+        blocks: @mutable [|cfg|::TrivialJumpBlockRow],
+        idx: u64
+    )
+        requires
+        blocks.length == 72u64 && idx <= 72u64
+        terminates by 72u64 - idx
+    {
+        transition idx < 72u64 {
+            false -> {},
+            true -> {
+                let target_id: u64 = match idx == 69u64 {
+                    true -> 1070u64,
+                    false ->
+                        match idx == 70u64 {
+                            true -> 1069u64,
+                            false -> 1000u64 + idx + 1u64
+                        }
+                };
+                let is_triv: bool = idx == 65u64 || idx == 66u64 || idx == 67u64 || idx == 69u64 || idx == 70u64;
+                blocks[idx] = |cfg|::TrivialJumpBlockRow {
+                    block_id: 1000u64 + idx,
+                    origin: |cfg|::ORIGIN_SOURCE,
+                    inst_count: match is_triv {
+                        true -> 0u64,
+                        false -> 1u64
+                    },
+                    has_block_params: false,
+                    is_jump: is_triv,
+                    jump_target_block_id: target_id,
+                    jump_has_live_bindings_or_payload: false,
+                    jump_has_work_edges_or_obligations: false
+                };
+                build_72_jump_blocks(blocks, idx + 1u64)
+            }
+        }
+    }
+}

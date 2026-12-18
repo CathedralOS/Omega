@@ -81,6 +81,19 @@ public data IncomingSlotMatchResult [copy] {
     resolved_offset: u64;
 }
 
+public data CallerSiteEligibilityHeader [copy] {
+    caller_block_is_edge_or_case: bool;
+    is_body_call: bool;
+    caller_term_is_op_trap_or_no_normal: bool;
+    has_boundary_settlement_at_site: bool;
+    call_is_authored: bool;
+    has_suspension_crossing: bool;
+    owner_is_operation: bool;
+    shared_call_op: bool;
+    caller_has_site_outgoing: bool;
+    foreign_call_uses_result_home: bool;
+}
+
 public data CallerSiteEligibilityInput [copy] {
     caller_block_is_edge_or_case: bool;
     is_body_call: bool;
@@ -94,6 +107,18 @@ public data CallerSiteEligibilityInput [copy] {
     callee_outgoing_count: u64;
     callee_outgoing_slots: [OutgoingArgumentSlotRow; 16];
     foreign_call_uses_result_home: bool;
+}
+
+public data MultiPredJoinHeader [copy] {
+    pred_count: u64;
+    callee_inst_count: u64;
+    callee_block_count: u64;
+    copy_class_id: u64;
+    remaining_slot_budget: u64;
+    is_entry_block: bool;
+    block_in_cycle: bool;
+    has_case_payload: bool;
+    has_frame_load_store_rows: bool;
 }
 
 public data MultiPredJoinInput [copy] {
@@ -115,6 +140,16 @@ public data MultiPredJoinDecision [copy] {
     strategy: u64;
     extra_slot_bytes: u64;
     remaining_slot_budget: u64;
+}
+
+public data DemotedTailCallHeader [copy] {
+    tail_target_machine_id: u64;
+    callee_machine_id: u64;
+    caller_call_kind: u64;
+    call_def_count: u64;
+    tail_target_is_machine: bool;
+    all_tail_operands_use_fixed_view: bool;
+    call_def_is_fixed_def: bool;
 }
 
 public data DemotedTailCallInput [copy] {
@@ -388,27 +423,42 @@ machine check_callee_outgoing_single_site_loop(
     }
 }
 
+public machine check_caller_site_and_outgoing_aliasing_slices(
+    header: @CallerSiteEligibilityHeader,
+    callee_outgoing_slots: @[OutgoingArgumentSlotRow]
+) -> bool {
+    let slot_count: u64 = callee_outgoing_slots.length;
+    match header.caller_block_is_edge_or_case || (header.is_body_call && header.caller_term_is_op_trap_or_no_normal) || header.has_boundary_settlement_at_site
+            || !header.call_is_authored || header.has_suspension_crossing || !header.owner_is_operation || header.foreign_call_uses_result_home
+            || (header.shared_call_op && (header.caller_has_site_outgoing || slot_count > 0u64)) {
+        true -> false,
+        _ -> {
+            transition slot_count == 0u64 {
+                true -> true,
+                _ -> check_callee_outgoing_single_site_loop(callee_outgoing_slots, slot_count, callee_outgoing_slots[0u64].invocation_site_id, 0u64)
+            }
+        }
+    }
+}
+
 public machine check_caller_site_and_outgoing_aliasing(
     input: @CallerSiteEligibilityInput
 ) -> bool
     requires input.callee_outgoing_count <= MAX_OUTGOING_SLOTS
 {
-    match input.caller_block_is_edge_or_case || (input.is_body_call && input.caller_term_is_op_trap_or_no_normal) || input.has_boundary_settlement_at_site
-            || !input.call_is_authored || input.has_suspension_crossing || !input.owner_is_operation || input.foreign_call_uses_result_home || (input.shared_call_op
-            && (input.caller_has_site_outgoing || input.callee_outgoing_count > 0)) {
-        true -> false,
-        _ ->
-            match input.callee_outgoing_count == 0 {
-                true -> true,
-                _ ->
-                    check_callee_outgoing_single_site_loop(
-                        @input.callee_outgoing_slots[..],
-                        input.callee_outgoing_count,
-                        input.callee_outgoing_slots[0].invocation_site_id,
-                        0
-                    )
-            }
-    }
+    let header: CallerSiteEligibilityHeader = CallerSiteEligibilityHeader {
+        caller_block_is_edge_or_case: input.caller_block_is_edge_or_case,
+        is_body_call: input.is_body_call,
+        caller_term_is_op_trap_or_no_normal: input.caller_term_is_op_trap_or_no_normal,
+        has_boundary_settlement_at_site: input.has_boundary_settlement_at_site,
+        call_is_authored: input.call_is_authored,
+        has_suspension_crossing: input.has_suspension_crossing,
+        owner_is_operation: input.owner_is_operation,
+        shared_call_op: input.shared_call_op,
+        caller_has_site_outgoing: input.caller_has_site_outgoing,
+        foreign_call_uses_result_home: input.foreign_call_uses_result_home
+    };
+    check_caller_site_and_outgoing_aliasing_slices(@header, @input.callee_outgoing_slots[0u64..input.callee_outgoing_count])
 }
 
 // =========================================================================
@@ -452,55 +502,82 @@ machine all_params_in_class_loop(
     }
 }
 
-public machine check_multi_pred_join_strategy(
-    input: @MultiPredJoinInput
+public machine check_multi_pred_join_strategy_slices(
+    header: @MultiPredJoinHeader,
+    param_classes: @[u64],
+    param_can_copy: @[bool]
 ) -> MultiPredJoinDecision
-    requires input.param_count <= MAX_JOIN_PARAMS
+    requires param_classes.length == param_can_copy.length
 {
+    let param_count: u64 = param_classes.length;
     let refused: MultiPredJoinDecision = MultiPredJoinDecision {
         strategy: JOIN_STRATEGY_REFUSED,
-        extra_slot_bytes: 0,
-        remaining_slot_budget: input.remaining_slot_budget
+        extra_slot_bytes: 0u64,
+        remaining_slot_budget: header.remaining_slot_budget
     };
-    match input.is_entry_block || input.pred_count == 0 || (input.block_in_cycle && (input.callee_inst_count > SMALL_LEAF_CALLEE_INSTRUCTIONS
-            || input.callee_block_count > SMALL_LEAF_CALLEE_BLOCKS)) {
+    match header.is_entry_block || header.pred_count == 0u64 || (header.block_in_cycle && (header.callee_inst_count > SMALL_LEAF_CALLEE_INSTRUCTIONS
+            || header.callee_block_count > SMALL_LEAF_CALLEE_BLOCKS)) {
         true -> refused,
         _ ->
-            match input.pred_count == 1 || !input.has_case_payload {
+            match header.pred_count == 1u64 || !header.has_case_payload {
                 true ->
-                    match all_params_copyable_loop(@input.param_can_copy[..], input.param_count, 0) {
+                    match all_params_copyable_loop(param_can_copy, param_count, 0u64) {
                         true ->
                             MultiPredJoinDecision {
                                 strategy: JOIN_STRATEGY_SHARED_REGISTER,
-                                extra_slot_bytes: 0,
-                                remaining_slot_budget: input.remaining_slot_budget
+                                extra_slot_bytes: 0u64,
+                                remaining_slot_budget: header.remaining_slot_budget
                             },
                         _ -> refused
                     },
                 _ ->
                     // Structural-case payload join: never spill loop-header BlockParameter.
-                    match input.block_in_cycle || !input.has_frame_load_store_rows || !all_params_in_class_loop(
-                            @input.param_classes[..],
-                            input.param_count,
-                            input.copy_class_id,
-                            0
+                    match header.block_in_cycle || !header.has_frame_load_store_rows || !all_params_in_class_loop(
+                            param_classes,
+                            param_count,
+                            header.copy_class_id,
+                            0u64
                         ) {
                         true -> refused,
                         _ -> {
-                            let needed_bytes: u64 = input.param_count * 8;
-                            match needed_bytes > input.remaining_slot_budget {
+                            transition param_count > 2305843009213693951u64 {
                                 true -> refused,
-                                _ ->
-                                    MultiPredJoinDecision {
-                                        strategy: JOIN_STRATEGY_FRAME_SLOT,
-                                        extra_slot_bytes: needed_bytes,
-                                        remaining_slot_budget: input.remaining_slot_budget - needed_bytes
+                                _ -> {
+                                    let needed_bytes: u64 = param_count * 8u64;
+                                    match needed_bytes > header.remaining_slot_budget {
+                                        true -> refused,
+                                        _ ->
+                                            MultiPredJoinDecision {
+                                                strategy: JOIN_STRATEGY_FRAME_SLOT,
+                                                extra_slot_bytes: needed_bytes,
+                                                remaining_slot_budget: header.remaining_slot_budget - needed_bytes
+                                            }
                                     }
+                                }
                             }
                         }
                     }
             }
     }
+}
+
+public machine check_multi_pred_join_strategy(
+    input: @MultiPredJoinInput
+) -> MultiPredJoinDecision
+    requires input.param_count <= MAX_JOIN_PARAMS
+{
+    let header: MultiPredJoinHeader = MultiPredJoinHeader {
+        pred_count: input.pred_count,
+        callee_inst_count: input.callee_inst_count,
+        callee_block_count: input.callee_block_count,
+        copy_class_id: input.copy_class_id,
+        remaining_slot_budget: input.remaining_slot_budget,
+        is_entry_block: input.is_entry_block,
+        block_in_cycle: input.block_in_cycle,
+        has_case_payload: input.has_case_payload,
+        has_frame_load_store_rows: input.has_frame_load_store_rows
+    };
+    check_multi_pred_join_strategy_slices(@header, @input.param_classes[0u64..input.param_count], @input.param_can_copy[0u64..input.param_count])
 }
 
 // =========================================================================
@@ -536,27 +613,42 @@ machine find_unique_constraint_match_loop(
     }
 }
 
+public machine check_demoted_tail_call_match_slices(
+    header: @DemotedTailCallHeader,
+    candidate_constraint_matches: @[bool],
+    candidate_constraint_keys: @[u64]
+) -> DemotedTailCallResult
+    requires candidate_constraint_matches.length == candidate_constraint_keys.length
+{
+    let rejected: DemotedTailCallResult = DemotedTailCallResult { admitted: false, matched_constraint_key: 0u64 };
+    let caller_arity_ok: bool = (header.caller_call_kind == CALL_KIND_UNIT && header.call_def_count == 0u64) || (header.caller_call_kind == CALL_KIND_SCALAR
+        && header.call_def_count == 1u64 && header.call_def_is_fixed_def);
+    match !header.tail_target_is_machine || header.tail_target_machine_id == header.callee_machine_id || !header.all_tail_operands_use_fixed_view
+            || !caller_arity_ok {
+        true -> rejected,
+        _ -> find_unique_constraint_match_loop(candidate_constraint_matches, candidate_constraint_keys, candidate_constraint_matches.length, 0u64, 0u64, 0u64)
+    }
+}
+
 public machine check_demoted_tail_call_match(
     input: @DemotedTailCallInput
 ) -> DemotedTailCallResult
     requires input.candidate_constraint_count <= MAX_CONSTRAINT_ROWS
 {
-    let rejected: DemotedTailCallResult = DemotedTailCallResult { admitted: false, matched_constraint_key: 0 };
-    let caller_arity_ok: bool = (input.caller_call_kind == CALL_KIND_UNIT && input.call_def_count == 0) || (input.caller_call_kind == CALL_KIND_SCALAR
-        && input.call_def_count == 1 && input.call_def_is_fixed_def);
-    match !input.tail_target_is_machine || input.tail_target_machine_id == input.callee_machine_id || !input.all_tail_operands_use_fixed_view
-            || !caller_arity_ok {
-        true -> rejected,
-        _ ->
-            find_unique_constraint_match_loop(
-                @input.candidate_constraint_matches[..],
-                @input.candidate_constraint_keys[..],
-                input.candidate_constraint_count,
-                0,
-                0,
-                0
-            )
-    }
+    let header: DemotedTailCallHeader = DemotedTailCallHeader {
+        tail_target_machine_id: input.tail_target_machine_id,
+        callee_machine_id: input.callee_machine_id,
+        caller_call_kind: input.caller_call_kind,
+        call_def_count: input.call_def_count,
+        tail_target_is_machine: input.tail_target_is_machine,
+        all_tail_operands_use_fixed_view: input.all_tail_operands_use_fixed_view,
+        call_def_is_fixed_def: input.call_def_is_fixed_def
+    };
+    check_demoted_tail_call_match_slices(
+        @header,
+        @input.candidate_constraint_matches[0u64..input.candidate_constraint_count],
+        @input.candidate_constraint_keys[0u64..input.candidate_constraint_count]
+    )
 }
 
 public machine check_instruction_inline_safety(
@@ -609,43 +701,60 @@ public machine can_copy_value(
 // 6. CSR callee cycle detection & sparse block-parameter range lookup
 // =========================================================================
 
-// 1:1 port of `compute_callee_cycles` fast-exit & cycle classification over a
-// flat CSR CFG (`succ_offsets`, `succ_targets`): returns a 64-bit bitmask of
-// blocks participating in a cycle (either self-loop or multi-block SCC) and
-// writes exact `pred_counts_out`. Corrupted CSR spans or out-of-bounds targets
-// fail closed by marking all blocks in-cycle without mutating `pred_counts_out`.
-public machine compute_callee_cycles_csr(
+// Unbounded 1:1 port of `compute_callee_cycles` over a flat CSR CFG
+// (`succ_offsets`, `succ_targets`): writes exact `pred_counts_out` and marks
+// every block participating in a cycle (self-loop or multi-block SCC) in
+// `in_cycle_out`. Returns `true` when the CSR is well-formed; corrupted CSR
+// spans or out-of-bounds targets fail closed by marking all blocks in-cycle
+// and returning `false` without mutating `pred_counts_out`.
+public machine compute_callee_cycles_csr_into(
     block_count: u64,
     succ_offsets: @[u64],
     succ_targets: @[u64],
-    pred_counts_out: @mutable [u64]
-) -> u64
-    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length
+    pred_counts_out: @mutable [u64],
+    in_cycle_out: @mutable [bool],
+    visited_scratch: @mutable [bool],
+    queue_scratch: @mutable [u64]
+) -> bool
+    requires block_count < succ_offsets.length
+        && block_count <= pred_counts_out.length
+        && block_count <= in_cycle_out.length
+        && block_count <= visited_scratch.length
+        && block_count <= queue_scratch.length
 {
     match !csr_is_valid(block_count, succ_offsets, succ_targets, 0u64) {
-        true -> all_blocks_mask(block_count),
+        true -> {
+            fill_bools(block_count, in_cycle_out, true, 0u64);
+            false
+        },
         false -> {
             zero_counts(block_count, pred_counts_out, 0u64);
-            let self_loop_mask: u64 = scan_preds_and_self_loops(block_count, succ_offsets, succ_targets, pred_counts_out, 0u64, 0u64);
+            fill_bools(block_count, in_cycle_out, false, 0u64);
+            scan_preds_and_self_loops(block_count, succ_offsets, succ_targets, pred_counts_out, in_cycle_out, 0u64);
             match block_count <= 1u64 {
-                true -> self_loop_mask,
-                false -> collect_cycle_blocks(block_count, succ_offsets, succ_targets, self_loop_mask, 0u64)
+                true -> true,
+                false -> {
+                    collect_cycle_blocks(block_count, succ_offsets, succ_targets, in_cycle_out, visited_scratch, queue_scratch, 0u64);
+                    true
+                }
             }
         }
     }
 
-    machine all_blocks_mask(
-        block_count: u64
-    ) -> u64
-        requires block_count <= 64u64
+    machine fill_bools(
+        block_count: u64,
+        flags: @mutable [bool],
+        value: bool,
+        block_index: u64
+    )
+        requires block_count <= flags.length && block_index <= block_count
+        terminates by block_count - block_index
     {
-        transition block_count == 0u64 {
-            true -> 0u64,
-            false -> {
-                transition block_count == 64u64 {
-                    true -> 18446744073709551615u64,
-                    false -> (1u64 << block_count) - 1u64
-                }
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                flags[block_index] = value;
+                fill_bools(block_count, flags, value, block_index + 1u64)
             }
         }
     }
@@ -675,7 +784,7 @@ public machine compute_callee_cycles_csr(
         succ_targets: @[u64],
         src_block: u64
     ) -> bool
-        requires block_count <= 64u64 && block_count < succ_offsets.length && src_block <= block_count
+        requires block_count < succ_offsets.length && src_block <= block_count
         terminates by block_count - src_block
     {
         transition src_block < block_count {
@@ -719,21 +828,21 @@ public machine compute_callee_cycles_csr(
         edge_index: u64,
         edge_end: u64,
         pred_counts_out: @mutable [u64],
-        self_loop_mask: u64
-    ) -> u64
+        in_cycle_out: @mutable [bool]
+    )
         requires src_block < block_count
-            && block_count <= 64u64
             && block_count <= pred_counts_out.length
+            && block_count <= in_cycle_out.length
             && edge_index <= edge_end
             && edge_end <= succ_targets.length
         terminates by edge_end - edge_index
     {
         transition edge_index < edge_end {
-            false -> self_loop_mask,
+            false -> {},
             true -> {
                 let dst_block: u64 = succ_targets[edge_index];
-                let next_mask: u64 = match dst_block < block_count && dst_block < pred_counts_out.length {
-                    false -> self_loop_mask,
+                match dst_block < block_count && dst_block < pred_counts_out.length {
+                    false -> {},
                     true -> {
                         let current_count: u64 = pred_counts_out[dst_block];
                         match current_count < 18446744073709551615u64 {
@@ -743,12 +852,14 @@ public machine compute_callee_cycles_csr(
                             false -> {}
                         };
                         match dst_block == src_block {
-                            true -> self_loop_mask | (1u64 << src_block),
-                            false -> self_loop_mask
-                        }
+                            true -> {
+                                in_cycle_out[src_block] = true;
+                            },
+                            false -> {}
+                        };
                     }
                 };
-                scan_block_edges_preds(src_block, block_count, succ_targets, edge_index + 1u64, edge_end, pred_counts_out, next_mask)
+                scan_block_edges_preds(src_block, block_count, succ_targets, edge_index + 1u64, edge_end, pred_counts_out, in_cycle_out)
             }
         }
     }
@@ -758,19 +869,19 @@ public machine compute_callee_cycles_csr(
         succ_offsets: @[u64],
         succ_targets: @[u64],
         pred_counts_out: @mutable [u64],
-        src_block: u64,
-        self_loop_mask: u64
-    ) -> u64
-        requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length && src_block <= block_count
+        in_cycle_out: @mutable [bool],
+        src_block: u64
+    )
+        requires block_count < succ_offsets.length && block_count <= pred_counts_out.length && block_count <= in_cycle_out.length && src_block <= block_count
         terminates by block_count - src_block
     {
         transition src_block < block_count {
-            false -> self_loop_mask,
+            false -> {},
             true -> {
                 let start_offset: u64 = succ_offsets[src_block];
                 let end_offset: u64 = succ_offsets[src_block + 1u64];
-                let next_mask: u64 = run_block_pred_scan(src_block, block_count, succ_targets, start_offset, end_offset, pred_counts_out, self_loop_mask);
-                scan_preds_and_self_loops(block_count, succ_offsets, succ_targets, pred_counts_out, src_block + 1u64, next_mask)
+                run_block_pred_scan(src_block, block_count, succ_targets, start_offset, end_offset, pred_counts_out, in_cycle_out);
+                scan_preds_and_self_loops(block_count, succ_offsets, succ_targets, pred_counts_out, in_cycle_out, src_block + 1u64)
             }
         }
     }
@@ -782,95 +893,102 @@ public machine compute_callee_cycles_csr(
         start_offset: u64,
         end_offset: u64,
         pred_counts_out: @mutable [u64],
-        self_loop_mask: u64
-    ) -> u64
-        requires src_block < block_count && block_count <= 64u64 && block_count <= pred_counts_out.length
+        in_cycle_out: @mutable [bool]
+    )
+        requires src_block < block_count && block_count <= pred_counts_out.length && block_count <= in_cycle_out.length
     {
         transition start_offset <= end_offset && end_offset <= succ_targets.length {
-            true -> scan_block_edges_preds(src_block, block_count, succ_targets, start_offset, end_offset, pred_counts_out, self_loop_mask),
-            false -> self_loop_mask
+            true -> scan_block_edges_preds(src_block, block_count, succ_targets, start_offset, end_offset, pred_counts_out, in_cycle_out),
+            false -> {}
         }
     }
 
-    machine block_succ_bits(
-        block_index: u64,
+    machine enqueue_block_succs(
+        src_block: u64,
         block_count: u64,
         succ_offsets: @[u64],
-        succ_targets: @[u64]
+        succ_targets: @[u64],
+        visited: @mutable [bool],
+        queue: @mutable [u64],
+        q_len: u64
     ) -> u64
-        requires block_index < block_count && block_count <= 64u64 && block_count < succ_offsets.length
+        requires src_block < block_count
+            && block_count < succ_offsets.length
+            && block_count <= visited.length
+            && block_count <= queue.length
+            && q_len <= block_count
+        ensures result >= q_len && result <= block_count
     {
-        let start_offset: u64 = succ_offsets[block_index];
-        let end_offset: u64 = succ_offsets[block_index + 1u64];
+        let start_offset: u64 = succ_offsets[src_block];
+        let end_offset: u64 = succ_offsets[src_block + 1u64];
         transition start_offset <= end_offset && end_offset <= succ_targets.length {
-            false -> 0u64,
-            true -> scan_succ_bits(block_count, succ_targets, start_offset, end_offset, 0u64)
+            false -> q_len,
+            true -> enqueue_edges(block_count, succ_targets, start_offset, end_offset, visited, queue, q_len)
         }
     }
 
-    machine scan_succ_bits(
+    machine enqueue_edges(
         block_count: u64,
         succ_targets: @[u64],
         edge_index: u64,
         edge_end: u64,
-        acc_mask: u64
+        visited: @mutable [bool],
+        queue: @mutable [u64],
+        q_len: u64
     ) -> u64
-        requires block_count <= 64u64 && edge_index <= edge_end && edge_end <= succ_targets.length
+        requires block_count <= visited.length
+            && block_count <= queue.length
+            && edge_index <= edge_end
+            && edge_end <= succ_targets.length
+            && q_len <= block_count
+        ensures result >= q_len && result <= block_count
         terminates by edge_end - edge_index
     {
         transition edge_index < edge_end {
-            false -> acc_mask,
+            false -> q_len,
             true -> {
                 let dst_block: u64 = succ_targets[edge_index];
-                let next_mask: u64 = match dst_block < block_count {
-                    true -> acc_mask | (1u64 << dst_block),
-                    false -> acc_mask
+                let next_q_len: u64 = match dst_block < block_count && !visited[dst_block] && q_len < block_count {
+                    true -> {
+                        visited[dst_block] = true;
+                        queue[q_len] = dst_block;
+                        q_len + 1u64
+                    },
+                    false -> q_len
                 };
-                scan_succ_bits(block_count, succ_targets, edge_index + 1u64, edge_end, next_mask)
+                enqueue_edges(block_count, succ_targets, edge_index + 1u64, edge_end, visited, queue, next_q_len)
             }
         }
     }
 
-    machine expand_frontier_step(
+    machine bfs_reaches_self(
         block_count: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        frontier_mask: u64,
-        scan_block: u64,
-        acc_mask: u64
-    ) -> u64
-        requires block_count <= 64u64 && block_count < succ_offsets.length && scan_block <= block_count
-        terminates by block_count - scan_block
+        target_self: u64,
+        visited: @mutable [bool],
+        queue: @mutable [u64],
+        q_head: u64,
+        q_len: u64,
+        rem: u64
+    ) -> bool
+        requires block_count < succ_offsets.length && block_count <= visited.length && block_count <= queue.length && q_head <= q_len && q_len <= block_count
+        terminates by rem
     {
-        transition scan_block < block_count {
-            false -> acc_mask,
+        transition q_head < q_len && rem > 0u64 {
+            false -> false,
             true -> {
-                let next_mask: u64 = match (frontier_mask & (1u64 << scan_block)) != 0u64 {
-                    true -> acc_mask | block_succ_bits(scan_block, block_count, succ_offsets, succ_targets),
-                    false -> acc_mask
-                };
-                expand_frontier_step(block_count, succ_offsets, succ_targets, frontier_mask, scan_block + 1u64, next_mask)
-            }
-        }
-    }
-
-    machine reach_from_succs(
-        block_count: u64,
-        succ_offsets: @[u64],
-        succ_targets: @[u64],
-        reached_mask: u64,
-        rounds_left: u64
-    ) -> u64
-        requires block_count <= 64u64 && block_count < succ_offsets.length
-        terminates by rounds_left
-    {
-        transition rounds_left == 0u64 {
-            true -> reached_mask,
-            false -> {
-                let expanded: u64 = expand_frontier_step(block_count, succ_offsets, succ_targets, reached_mask, 0u64, reached_mask);
-                match expanded == reached_mask {
-                    true -> reached_mask,
-                    false -> reach_from_succs(block_count, succ_offsets, succ_targets, expanded, rounds_left - 1u64)
+                let cur: u64 = queue[q_head];
+                match cur == target_self {
+                    true -> true,
+                    false ->
+                        match cur < block_count {
+                            false -> false,
+                            true -> {
+                                let next_q_len: u64 = enqueue_block_succs(cur, block_count, succ_offsets, succ_targets, visited, queue, q_len);
+                                bfs_reaches_self(block_count, succ_offsets, succ_targets, target_self, visited, queue, q_head + 1u64, next_q_len, rem - 1u64)
+                            }
+                        }
                 }
             }
         }
@@ -880,28 +998,90 @@ public machine compute_callee_cycles_csr(
         block_count: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        cycle_mask: u64,
+        in_cycle_out: @mutable [bool],
+        visited_scratch: @mutable [bool],
+        queue_scratch: @mutable [u64],
         block_index: u64
-    ) -> u64
-        requires block_count <= 64u64 && block_count < succ_offsets.length && block_index <= block_count
+    )
+        requires block_count < succ_offsets.length
+            && block_count <= in_cycle_out.length
+            && block_count <= visited_scratch.length
+            && block_count <= queue_scratch.length
+            && block_index <= block_count
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> cycle_mask,
+            false -> {},
             true -> {
-                let bit: u64 = 1u64 << block_index;
-                let next_mask: u64 = match (cycle_mask & bit) != 0u64 {
-                    true -> cycle_mask,
+                match in_cycle_out[block_index] {
+                    true -> {},
                     false -> {
-                        let seed_mask: u64 = block_succ_bits(block_index, block_count, succ_offsets, succ_targets);
-                        let reached: u64 = reach_from_succs(block_count, succ_offsets, succ_targets, seed_mask, block_count);
-                        match (reached & bit) != 0u64 {
-                            true -> cycle_mask | bit,
-                            false -> cycle_mask
-                        }
+                        fill_bools(block_count, visited_scratch, false, 0u64);
+                        let seed_len: u64 = enqueue_block_succs(block_index, block_count, succ_offsets, succ_targets, visited_scratch, queue_scratch, 0u64);
+                        match bfs_reaches_self(
+                                block_count,
+                                succ_offsets,
+                                succ_targets,
+                                block_index,
+                                visited_scratch,
+                                queue_scratch,
+                                0u64,
+                                seed_len,
+                                block_count
+                            ) {
+                            true -> {
+                                in_cycle_out[block_index] = true;
+                            },
+                            false -> {}
+                        };
                     }
                 };
-                collect_cycle_blocks(block_count, succ_offsets, succ_targets, next_mask, block_index + 1u64)
+                collect_cycle_blocks(block_count, succ_offsets, succ_targets, in_cycle_out, visited_scratch, queue_scratch, block_index + 1u64)
+            }
+        }
+    }
+}
+
+// Legacy 64-block bitmask facade over `compute_callee_cycles_csr_into`.
+public machine compute_callee_cycles_csr(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    pred_counts_out: @mutable [u64]
+) -> u64
+    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length
+{
+    mutable in_cycle: [bool; 64];
+    mutable visited: [bool; 64];
+    mutable queue: [u64; 64];
+    let _ok: bool = compute_callee_cycles_csr_into(
+        block_count,
+        succ_offsets,
+        succ_targets,
+        pred_counts_out,
+        @mutable in_cycle[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    );
+    pack_cycle_mask(@in_cycle[..], block_count, 0u64, 0u64)
+
+    machine pack_cycle_mask(
+        in_cycle: @[bool],
+        block_count: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires block_count <= 64u64 && block_count <= in_cycle.length && idx <= block_count
+        terminates by block_count - idx
+    {
+        transition idx < block_count {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match in_cycle[idx] {
+                    true -> acc | (1u64 << idx),
+                    false -> acc
+                };
+                pack_cycle_mask(in_cycle, block_count, idx + 1u64, next_acc)
             }
         }
     }

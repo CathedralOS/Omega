@@ -78,3 +78,70 @@ public machine ci_analyze_parallel_copy_hazards(
 {
     |ip|::analyze_parallel_copy_hazards(pairs, count)
 }
+
+public machine ci_check_caller_site_and_outgoing_aliasing_slices(
+    header: @|elig|::CallerSiteEligibilityHeader,
+    callee_outgoing_slots: @[|elig|::OutgoingArgumentSlotRow]
+) -> bool {
+    |elig|::check_caller_site_and_outgoing_aliasing_slices(header, callee_outgoing_slots)
+}
+
+public machine ci_check_multi_pred_join_strategy_slices(
+    header: @|elig|::MultiPredJoinHeader,
+    param_classes: @[u64],
+    param_can_copy: @[bool]
+) -> |elig|::MultiPredJoinDecision
+    requires param_classes.length == param_can_copy.length
+{
+    |elig|::check_multi_pred_join_strategy_slices(header, param_classes, param_can_copy)
+}
+
+public machine ci_check_demoted_tail_call_match_slices(
+    header: @|elig|::DemotedTailCallHeader,
+    candidate_constraint_matches: @[bool],
+    candidate_constraint_keys: @[u64]
+) -> |elig|::DemotedTailCallResult
+    requires candidate_constraint_matches.length == candidate_constraint_keys.length
+{
+    |elig|::check_demoted_tail_call_match_slices(header, candidate_constraint_matches, candidate_constraint_keys)
+}
+
+public machine ci_compute_callee_cycles_csr_into(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    pred_counts_out: @mutable [u64],
+    in_cycle_out: @mutable [bool],
+    visited_scratch: @mutable [bool],
+    queue_scratch: @mutable [u64]
+) -> bool
+    requires block_count < succ_offsets.length
+        && block_count <= pred_counts_out.length
+        && block_count <= in_cycle_out.length
+        && block_count <= visited_scratch.length
+        && block_count <= queue_scratch.length
+{
+    |elig|::compute_callee_cycles_csr_into(block_count, succ_offsets, succ_targets, pred_counts_out, in_cycle_out, visited_scratch, queue_scratch)
+}
+
+public machine ci_resolve_trivial_jump_chain_with_visited(
+    blocks: @[|cfg|::TrivialJumpBlockRow],
+    entry_block_id: u64,
+    start_index: u64,
+    visited: @mutable [bool]
+) -> |cfg|::TrivialJumpChainResult
+    requires
+    blocks.length <= visited.length
+{
+    |cfg|::resolve_trivial_jump_chain_with_visited(blocks, entry_block_id, start_index, visited)
+}
+
+public machine ci_classify_float_minmax_diamond_slices(
+    header: @|cfg|::FloatMinMaxDiamondHeader,
+    true_arm_args: @[u64],
+    false_arm_args: @[u64]
+) -> |cfg|::FloatMinMaxMatchResult
+    requires true_arm_args.length == false_arm_args.length
+{
+    |cfg|::classify_float_minmax_diamond_slices(header, true_arm_args, false_arm_args)
+}
