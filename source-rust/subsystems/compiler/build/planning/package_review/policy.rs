@@ -78,6 +78,9 @@ pub(super) fn project(
     let mut retained = Vec::new();
     let mut entries = Vec::new();
     let mut public_data = Vec::new();
+    let mut public_domains = Vec::new();
+    let mut public_traits = Vec::new();
+    let mut public_conformances = Vec::new();
     let mut cleanups = Vec::new();
     let mut opaque = Vec::new();
     let mut candidates_by_conformance = Vec::new();
@@ -194,14 +197,40 @@ pub(super) fn project(
                     check_internal_helper(module, instance)?;
                 }
             }
-            Item::Conformance(witness) => candidates_by_conformance.push(super::opaque::candidate(
-                declarations,
-                files,
-                identity,
-                witness,
-            )?),
-            Item::Domain(domain) if !domain.is_public => {}
+            Item::Conformance(witness) => {
+                if super::opaque::is_representation_conformance(declarations, files, witness) {
+                    candidates_by_conformance.push(super::opaque::candidate(
+                        declarations,
+                        files,
+                        identity,
+                        witness,
+                    )?);
+                } else {
+                    public_conformances.push(super::traits::public_conformance_shape(
+                        declarations,
+                        files,
+                        module,
+                        handle,
+                        identity,
+                        witness,
+                        check_internal_helper,
+                    )?);
+                }
+            }
+            Item::Domain(domain) => {
+                if domain.is_public {
+                    public_domains.push(domain_shape(declarations, files, identity, domain)?);
+                }
+            }
             Item::Trait(definition) if !definition.is_public && !definition.is_boundary => {}
+            Item::Trait(definition) if definition.is_public => {
+                public_traits.push(super::traits::trait_shape(
+                    declarations,
+                    files,
+                    identity,
+                    definition,
+                )?);
+            }
             Item::Data(data) => {
                 if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
                     opaque.push(identity.clone());
@@ -483,18 +512,23 @@ pub(super) fn project(
         )));
     }
     public_data.sort_by(|left, right| left.identity.cmp(&right.identity));
+    public_domains.sort_by(|left, right| left.identity.cmp(&right.identity));
+    public_traits.sort_by(|left, right| left.identity.cmp(&right.identity));
     opaque.sort();
     consts.sort_by(|left, right| left.identity.cmp(&right.identity));
     candidates_by_conformance
         .sort_by(|left, right| left.conformance.identity.cmp(&right.conformance.identity));
+    public_conformances.extend(
+        candidates_by_conformance
+            .iter()
+            .map(|candidate| candidate.conformance.clone()),
+    );
+    public_conformances.sort_by(|left, right| left.identity.cmp(&right.identity));
     type_aliases.sort_by(|left, right| left.identity.cmp(&right.identity));
     let public_api = PackagePolicyPublicApi {
-        traits: Vec::new(),
-        conformances: candidates_by_conformance
-            .iter()
-            .map(|candidate| candidate.conformance.clone())
-            .collect(),
-        domains: Vec::new(),
+        traits: public_traits,
+        conformances: public_conformances,
+        domains: public_domains,
         propositions: Vec::new(),
         mathematical_definitions: Vec::new(),
         consts,
@@ -645,6 +679,62 @@ pub(super) fn representation_target(
             .map_err(|_| unavailable("target pointer size"))?,
         pointer_alignment: u16::try_from(native.pointer_alignment)
             .map_err(|_| unavailable("target pointer alignment"))?,
+    })
+}
+
+fn domain_shape(
+    declarations: &PackageDeclarations,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    identity: PackageReviewNominalIdentity,
+    definition: &syntax_trees::item::DomainDefinition,
+) -> Result<PackagePolicyDomainShape, Vec<Diagnostic>> {
+    use syntax_trees::types::TypeReferenceNode;
+    let ast = &declarations.syntax.ast;
+    if !definition.is_public
+        || !definition.type_parameters.is_empty()
+        || !definition.index_arguments.is_empty()
+        || definition.alias.is_some()
+        || definition.cleanup_selection.is_some()
+        || definition.access_policy.is_some()
+        || !definition.target_type.is_valid()
+        || matches!(
+            ast.type_references.type_reference(definition.target_type),
+            TypeReferenceNode::Constrained { .. }
+        )
+    {
+        return Err(unavailable(format!(
+            "the public domain contract of {}",
+            identity.path
+        )));
+    }
+    let canonical = callables::declared_type(
+        declarations,
+        files,
+        definition.target_type,
+        Some(&identity.path),
+    )?;
+    let predicate_facts = super::contracts::domain_facts(declarations, files, definition)?;
+    if definition.predicate_presence == language_core::DomainPredicatePresence::Absent
+        && !predicate_facts.is_empty()
+    {
+        return Err(unavailable(format!(
+            "the public domain contract of {}",
+            identity.path
+        )));
+    }
+    Ok(PackagePolicyDomainShape {
+        identity,
+        type_parameters: Vec::new(),
+        target_type: PackageReviewTypeIdentity { canonical },
+        index_arguments: Vec::new(),
+        predicate_presence: definition.predicate_presence,
+        predicate_facts,
+        requirements: PackageReviewDomainRequirements::Inherited(Vec::new()),
+        classification: definition.classification,
+        semantic_roles: Vec::new(),
+        issuance: None,
+        access_plan: None,
+        uses: Vec::new(),
     })
 }
 

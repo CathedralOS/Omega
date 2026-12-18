@@ -14,7 +14,10 @@ use source_compiler::{
 };
 use syntax_trees::{
     expression::{BinaryOperator, ExpressionHandle, ExpressionNode, UnaryOperator},
-    item::{CapabilityContractKind, DataDefinition, DataMember, Machine, ProofFact, State},
+    item::{
+        CapabilityContractKind, DataDefinition, DataMember, DomainDefinition, Machine, ProofFact,
+        State,
+    },
     types::{TypeReferenceHandle, TypeReferenceNode},
 };
 
@@ -25,12 +28,32 @@ enum Scope<'a> {
         syntax_trees::item::ItemHandle,
         &'a SourceMap,
     ),
+    Domain(&'a DomainDefinition, &'a SourceMap),
     Callable(
         &'a State,
         PackageReviewContractKind,
         &'a SourceMap,
         Option<&'a str>,
     ),
+}
+
+pub(super) fn domain_facts(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    domain: &DomainDefinition,
+) -> Result<Vec<Fact>, Vec<Diagnostic>> {
+    let scope = Scope::Domain(domain, files);
+    let mut facts = declarations
+        .syntax
+        .ast
+        .items
+        .proof_facts(domain.facts)
+        .iter()
+        .map(|fact| scope.fact(declarations, fact))
+        .collect::<Result<Vec<_>, _>>()?;
+    facts.sort();
+    facts.dedup();
+    Ok(facts)
 }
 
 pub(super) fn invariants(
@@ -316,6 +339,7 @@ impl Scope<'_> {
             }
             return Err(unavailable(match self {
                 Scope::Data(..) => "a complete public contract-call signature",
+                Scope::Domain(..) => "a complete public domain predicate",
                 Scope::Callable(..) => "the checked named target of a contract call",
             }));
         };
@@ -825,6 +849,25 @@ impl Scope<'_> {
                     comparison_scalar(declarations, field.type_reference)?,
                 ))
             }
+            Scope::Domain(domain, files) => match member {
+                None if name(handle) == Some("self") => Ok((
+                    Expression::DomainSubject,
+                    comparison_scalar(declarations, domain.target_type)?,
+                )),
+                Some((Some("self"), field_name)) => {
+                    let (field_identity, field_type) =
+                        comparison_field(declarations, files, domain.target_type, field_name)?;
+                    Ok((
+                        Expression::Member {
+                            receiver: Box::new(Expression::DomainSubject),
+                            member: field_identity,
+                            case_variant: None,
+                        },
+                        comparison_scalar(declarations, field_type)?,
+                    ))
+                }
+                _ => Err(unavailable("the domain predicate receiver")),
+            },
             Scope::Callable(state, kind, files, _) => {
                 let mut root = dereferenced.unwrap_or(handle);
                 let mut fields = Vec::new();

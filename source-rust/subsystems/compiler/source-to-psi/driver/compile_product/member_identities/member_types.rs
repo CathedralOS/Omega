@@ -31,11 +31,13 @@ pub(super) fn member_type(
     files: &SourceMap,
     reference: TypeReferenceHandle,
     qualification: Qualification,
+    exact_toolchain: bool,
 ) -> Result<String, String> {
     Encoder {
         program,
         files,
         qualification,
+        exact_toolchain,
     }
     .reference(reference, 0)
 }
@@ -44,6 +46,7 @@ struct Encoder<'program> {
     program: &'program TypedSyntaxProgram,
     files: &'program SourceMap,
     qualification: Qualification,
+    exact_toolchain: bool,
 }
 
 impl Encoder<'_> {
@@ -323,7 +326,7 @@ impl Encoder<'_> {
             }
         }
         let arguments = match row.kind {
-            TypeKind::Data if !index => &[][..],
+            TypeKind::Data => &[][..],
             TypeKind::GenericInstance if row.data_third > 0 => {
                 pool.arguments_slice(row.data_second, row.data_third)
             }
@@ -341,7 +344,19 @@ impl Encoder<'_> {
             Item::Conformance(implementation)
                 if index
                     && implementation.lifetime_parameters.is_empty()
-                    && self.positional_implementation(implementation) =>
+                    && (self.positional_implementation(implementation)
+                        || (implementation.type_parameters.is_empty()
+                            && implementation.trait_lifetime_arguments.is_empty()
+                            && !implementation.members.is_empty()
+                            && self
+                                .program
+                                .ast
+                                .items
+                                .conformance_members(implementation.members)
+                                .iter()
+                                .all(|member| {
+                                    matches!(member, ConformanceMember::Machine(_))
+                                }))) =>
             {
                 (
                     implementation
@@ -358,7 +373,12 @@ impl Encoder<'_> {
         if arguments.len() != parameters.len() || arguments.len() != row.data_third as usize {
             return Err("member type lost its closed argument tuple".into());
         }
-        let nominal = super::nominal_name(self.files, name.source_span(), name.as_str(syntax))?;
+        let nominal = super::nominal_name(
+            self.files,
+            name.source_span(),
+            name.as_str(syntax),
+            self.exact_toolchain,
+        )?;
         // A selected implementation in a const slot (for example the policy
         // of LayoutStorage) keeps its static application in a description.
         let indexed = index && self.qualification == Qualification::PackageQualified;
@@ -381,7 +401,11 @@ impl Encoder<'_> {
             )?);
         }
         Ok(if indexed {
-            compound(IndexForm::StaticApplication, parts)
+            if arguments.is_empty() {
+                parts.into_iter().next().unwrap_or_default()
+            } else {
+                compound(IndexForm::StaticApplication, parts)
+            }
         } else if arguments.is_empty() {
             compound(TypeForm::Named, parts)
         } else {
@@ -393,7 +417,7 @@ impl Encoder<'_> {
         let declared_at = domain.name.source_span();
         let name = domain.name.as_str(&self.program.ast);
         if self.qualification == Qualification::PackageQualified {
-            let nominal = super::nominal_name(self.files, declared_at, name)?;
+            let nominal = super::nominal_name(self.files, declared_at, name, self.exact_toolchain)?;
             return Ok(declared_domain(&nominal));
         }
         // Ordinary callable coordinates use the domain's source scope.
