@@ -69,14 +69,18 @@
 (def n_young_size () Int 8388608)
 (def n_young_end () Int (+ (e_pair_heap_base) (n_young_size)))
 
-; The old first value becomes a forwarding address, distinguished by -1 in
-; its first tag. Ordinary tags are 0 or 1. A shared child is copied only once.
-(def n_copy_pair_words ((s Int) (words Int) (source Int) (dest Int)) Int
-  (if words
-    (let ((loaded Int (i_load s 188 source)) (stored Int (i_store loaded dest 188)))
-      (n_copy_pair_words (e_add (e_add stored source 8) dest 8) (- words 1) source dest))
-    s))
+; Copy both tagged values before installing the forwarding address. r15 is
+; the memory base, rax the source offset and rbx the checked destination.
+; MOVUPS needs no alignment beyond the existing Gamma layout.
+(def n_copy_pair ((s Int) (source Int) (top Int)) Int
+  (let ((offsets Int (n_operands s source top))
+        (left Int (i_field offsets 5 30132932417)) ; 41 0f 10 04 07  movups xmm0,[r15+rax]
+        (right Int (i_field left 6 17623526936385)) ; 41 0f 10 4c 07 10  movups xmm1,[r15+rax+16]
+        (first_store Int (i_field right 5 133212213057)) ; 41 0f 11 04 1f  movups [r15+rbx],xmm0
+        (second_store Int (i_field first_store 6 17726606217025))) ; 41 0f 11 4c 1f 10  movups [r15+rbx+16],xmm1
+    (e_add second_store top 32)))
 
+; The old first tag becomes -1 so shared children are copied only once.
 (def n_forward_cell ((s Int) (top Int) (cell Int) (source_end Int) (forward_tag Int)) Int
   (let ((object Int 183) (tag_address Int 184) (from Int 185) (dest Int 186) (tag Int 188)
         (entry Int (s_mark s 44))
@@ -88,7 +92,7 @@
         (object_tag Int (e_add (i_mov (s_mark unchanged 46) tag_address object) tag_address 8))
         (forwarded Int (i_jeq (i_load object_tag tag tag_address) tag forward_tag 47))
         (save_dest Int (i_mov (n_promotion_room forwarded top) dest top))
-        (copied Int (n_copy_pair_words (i_mov save_dest from object) 4 from top))
+        (copied Int (n_copy_pair save_dest object top))
         (record Int (i_store (i_store copied object dest) tag_address forward_tag))
         (address Int (i_load (s_mark record 47) dest object)))
     (i_ret (i_store address cell dest))))
