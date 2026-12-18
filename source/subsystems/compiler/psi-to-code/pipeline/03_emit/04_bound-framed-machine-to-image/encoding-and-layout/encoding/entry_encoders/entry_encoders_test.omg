@@ -5,6 +5,14 @@ public trait EntryEncodersTests {
         crashes? Trap;
 }
 
+public data EntryEncodersTestFn = machine() crashes? Trap;
+
+public machine run_entry_encoders_test<const Test: EntryEncodersTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -121,6 +129,14 @@ public machine test_hosted_x86_and_a64_templates()
     assert_true(buf[0u64] == 0xc6u8 && buf[3u64] == 64u8 && buf[4u64] == 79u8); // 'O' at [rsp+64]
     assert_true(buf[150u64] == 0xc6u8 && buf[153u64] == 94u8 && buf[154u64] == 0u8); // '\0' at [rsp+94]
     assert_true(buf[165u64] == 0x41u8 && buf[166u64] == 0xb8u8 && buf[167u64] == 128u8); // mov r8d, 128
+
+    // x86-64 LinuxExitZero & LinuxUnitExitZero (11 bytes: xor edi, edi; mov eax, 231; syscall; ud2).
+    let ez: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_LINUX_EXIT_ZERO, @mutable buf[..], 0u64);
+    assert_true(ez.ok && ez.next_pos == 11u64 && buf[0u64] == 0x31u8 && buf[1u64] == 0xffu8 && buf[2u64] == 0xb8u8 && buf[3u64] == 0xe7u8 && buf[9u64] == 0x0fu8
+        && buf[10u64] == 0x0bu8);
+    let uz: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_LINUX_UNIT_EXIT_ZERO, @mutable buf[..], 0u64);
+    assert_true(uz.ok && uz.next_pos == 11u64 && buf[0u64] == 0x31u8 && buf[1u64] == 0xffu8 && buf[2u64] == 0xb8u8 && buf[3u64] == 0xe7u8 && buf[9u64] == 0x0fu8
+        && buf[10u64] == 0x0bu8);
 
     // x86-64 ObserverFailure & invalid template.
     let fx: |ee|::EncodeResult = |ee|::encode_hosted_x86_template(|ee|::X86_TMPL_OBSERVER_FAILURE, @mutable buf[..], 0u64);

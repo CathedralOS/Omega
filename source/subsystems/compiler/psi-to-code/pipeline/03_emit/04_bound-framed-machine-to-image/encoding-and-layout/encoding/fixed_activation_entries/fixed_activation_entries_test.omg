@@ -5,6 +5,14 @@ public trait FixedActivationEntriesTests {
         crashes? Trap;
 }
 
+public data FixedActivationEntriesTestFn = machine() crashes? Trap;
+
+public machine run_fixed_activation_entries_test<const Test: FixedActivationEntriesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
