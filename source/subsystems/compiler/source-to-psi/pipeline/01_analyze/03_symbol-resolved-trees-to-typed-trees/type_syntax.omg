@@ -73,6 +73,10 @@ const WORK_TAIL_STMT: u8 = 11;
 const WORK_FINISH_CONSTANT: u8 = 12;
 const WORK_CHECK_ERASED_INPUT: u8 = 13;
 const WORK_ARRAY_ELEMENTS: u8 = 14;
+// Only the outer expression in a value pattern can name a case by
+// discriminant alone. Its children are ordinary value expressions.
+const WORK_PATTERN_EXPAND: u8 = 15;
+const WORK_PATTERN_FINISH: u8 = 16;
 
 // Indexed by the page-local declaration index. Check the symbol as well,
 // since a different file may have a constant at the same index.
@@ -1812,7 +1816,7 @@ machine push_patterns(
                     };
                     push_expr_work(stack, kind, original, 0, at as u32, typed);
                     match entry.pattern {
-                        |exprs|::MatchPattern::Value { value } -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
+                        |exprs|::MatchPattern::Value { value } -> push_expr_work(stack, WORK_PATTERN_EXPAND, value, 0, 0, typed),
                         |exprs|::MatchPattern::Destructure { pattern } -> {
                             push_condition(pattern.guard, stack, typed);
                             push_condition(pattern.condition, stack, typed);
@@ -5033,7 +5037,7 @@ machine finish_expression_type(
                                             |tside|::TYPE_NONE
                                         },
                                         false -> {
-                                            match |tside|::is_variant(typed, sym) {
+                                            match work.kind != WORK_PATTERN_FINISH && |tside|::is_variant(typed, sym) {
                                                 true -> check_case_arity(sym, 0, false, span_start, span_end, typed),
                                                 false -> {}
                                             };
@@ -5666,7 +5670,7 @@ machine drain_expr_worklist(
                                 _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                             }
                         },
-                        work.kind == WORK_EXPR_EXPAND -> {
+                        work.kind == WORK_EXPR_EXPAND || work.kind == WORK_PATTERN_EXPAND -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                                 true -> {
@@ -5690,7 +5694,10 @@ machine drain_expr_worklist(
                                             };
                                             push_expected_work(
                                                 stack,
-                                                WORK_EXPR_FINISH,
+                                                match work.kind == WORK_PATTERN_EXPAND {
+                                                    true -> WORK_PATTERN_FINISH,
+                                                    false -> WORK_EXPR_FINISH
+                                                },
                                                 work.handle,
                                                 expected,
                                                 argument_dispatch(resolved, typed, work, destination),
@@ -5835,7 +5842,8 @@ machine drain_expr_worklist(
                                 }
                             };
                         },
-                        work.kind == WORK_EXPR_FINISH -> finish_expression_type(source, tables, resolved, parameters, work, local_ctx, expr_index_ctx, typed),
+                        work.kind == WORK_EXPR_FINISH || work.kind == WORK_PATTERN_FINISH ->
+                            finish_expression_type(source, tables, resolved, parameters, work, local_ctx, expr_index_ctx, typed),
                         work.kind == WORK_FINISH_CONSTANT -> publish_inferred_type(tables, resolved, work.handle, work.index, typed),
                         work.kind == WORK_STMT || work.kind == WORK_TAIL_STMT -> {
                             match work.handle.arena_index > 0u32 {
