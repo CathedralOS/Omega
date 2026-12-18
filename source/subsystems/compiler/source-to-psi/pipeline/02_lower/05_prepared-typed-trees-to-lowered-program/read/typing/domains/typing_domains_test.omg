@@ -317,3 +317,93 @@ public machine test_wired_all_typing_domains_entrypoints()
     assert_true(|ep|::can_check_implementation_parameter(|tp|::KIND_TYPE, false, false, false));
     assert_true(!|ep|::can_check_implementation_parameter(|tp|::KIND_OTHER, false, false, false));
 }
+
+machine fill_domain_chain(
+    nodes: @mutable [|dom|::DomainTheoryNode],
+    node_index: u64
+)
+    requires node_index <= nodes.length
+    terminates by nodes.length - node_index
+{
+    transition node_index < nodes.length {
+        false -> {},
+        true -> {
+            let parent: u64 = match node_index == 0u64 {
+                true -> |dom|::NO_PARENT,
+                false -> node_index - 1u64
+            };
+            nodes[node_index] = |dom|::DomainTheoryNode {
+                domain_id: 100u64 +% node_index,
+                has_theory: true,
+                parent_index: parent,
+                is_core_policy: false
+            };
+            fill_domain_chain(nodes, node_index + 1u64)
+        }
+    }
+}
+
+machine verify_domains_present(
+    domains: @[u64],
+    domain_count: u64,
+    node_index: u64,
+    total_nodes: u64
+)
+    requires node_index <= total_nodes
+    terminates by total_nodes - node_index
+    crashes? Trap
+{
+    transition node_index < total_nodes {
+        false -> {},
+        true -> {
+            assert_true(|dom|::domain_set_contains_slice(domains, domain_count, 100u64 +% node_index));
+            verify_domains_present(domains, domain_count, node_index + 1u64, total_nodes)
+        }
+    }
+}
+
+public machine test_domains_unbounded_slices_exceed_legacy_cap()
+    satisfies Stage05TypingDomainsTests::run
+    crashes? Trap
+{
+    // 16-node refinement chain (> legacy DomainSet4 4-domain ceiling).
+    mutable nodes: [|dom|::DomainTheoryNode; 16];
+    fill_domain_chain(@mutable nodes[..], 0u64);
+    let empty_legacy: |dom|::DomainSet4 = |dom|::DomainSet4 { len: 0u64, d0: 0u64, d1: 0u64, d2: 0u64, d3: 0u64 };
+
+    // Negative twin: legacy DomainSet4 wrapper refuses 16-node chain.
+    assert_eq_u64(|dom|::add_refinement_chain(@nodes[..], 15u64, empty_legacy).status, |dom|::STATUS_UNSUPPORTED);
+
+    // Negative twin: undersized slice (15 slots for 16 domains) fails closed.
+    mutable domain_buf: [u64; 16];
+    let undersized: |dom|::DomainSliceResult = |dom|::add_refinement_chain_into(@nodes[..], 15u64, @mutable domain_buf[0u64..15u64], 0u64);
+    assert_eq_u64(undersized.status, |dom|::STATUS_UNSUPPORTED);
+
+    // Positive run: all 16 domains collected beyond legacy 4-domain cap.
+    let closed: |dom|::DomainSliceResult = |dom|::add_refinement_chain_into(@nodes[..], 15u64, @mutable domain_buf[..], 0u64);
+    assert_eq_u64(closed.status, |dom|::STATUS_OK);
+    assert_eq_u64(closed.count, 16u64);
+    verify_domains_present(@domain_buf[..], closed.count, 0u64, 16u64);
+    assert_true(!|dom|::domain_set_contains_slice(@domain_buf[..], closed.count, 999u64));
+    assert_true(!|dom|::domain_set_contains_slice(@domain_buf[..], 17u64, 100u64));
+
+    // Duplicate insertion into full 16-element slice succeeds idempotently; new insertion fails closed.
+    let dup_ins: |dom|::DomainSliceResult = |dom|::domain_set_insert_into(@mutable domain_buf[..], closed.count, 107u64);
+    assert_eq_u64(dup_ins.status, |dom|::STATUS_OK);
+    assert_eq_u64(dup_ins.count, 16u64);
+    let full_ins: |dom|::DomainSliceResult = |dom|::domain_set_insert_into(@mutable domain_buf[..], closed.count, 200u64);
+    assert_eq_u64(full_ins.status, |dom|::STATUS_UNSUPPORTED);
+
+    // Scalar domain cast over the 16-domain slice: existing domain + policy passes; undeclared domain or invalid count fails.
+    let after_ids: [u64; 3] = [100u64, 115u64, 999u64];
+    let after_pol_ok: [bool; 3] = [false, false, true];
+    let after_pol_bad: [bool; 3] = [false, false, false];
+    assert_eq_u64(|dom|::check_scalar_domain_cast_slice(1u64, 1u64, @domain_buf[..], closed.count, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_OK);
+    assert_eq_u64(|dom|::check_scalar_domain_cast_slice(1u64, 1u64, @domain_buf[..], closed.count, @after_ids[..], @after_pol_bad[..]), |dom|::STATUS_VIOLATION);
+    assert_eq_u64(|dom|::check_scalar_domain_cast_slice(1u64, 1u64, @domain_buf[..], 17u64, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_VIOLATION);
+
+    // Negative twin: missing theory deep in chain fails closed with STATUS_FOREIGN_IDENTITY.
+    nodes[2u64].has_theory = false;
+    let missing_theory: |dom|::DomainSliceResult = |dom|::add_refinement_chain_into(@nodes[..], 15u64, @mutable domain_buf[..], 0u64);
+    assert_eq_u64(missing_theory.status, |dom|::STATUS_FOREIGN_IDENTITY);
+}
