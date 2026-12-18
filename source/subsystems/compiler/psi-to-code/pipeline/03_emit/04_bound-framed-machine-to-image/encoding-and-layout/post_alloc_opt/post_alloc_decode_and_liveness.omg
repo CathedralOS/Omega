@@ -1247,6 +1247,8 @@ public machine row_matches_sorted_foreign_sites(
     }
 }
 
+public const MAX_LIVENESS_BLOCKS: u64 = 1048576u64;
+
 // Mirrors `post_alloc_opt.rs::solve_x86_64_liveness_worklist`: O(B + E) CSR
 // predecessor-indexed reverse-CFG worklist liveness solver.
 public machine solve_block_liveness_worklist(
@@ -1260,7 +1262,7 @@ public machine solve_block_liveness_worklist(
     worklist: @mutable [u64],
     in_worklist: @mutable [bool]
 ) -> u64
-    requires rows.length <= 1024u64
+    requires rows.length <= MAX_LIVENESS_BLOCKS
     requires live_in_out.length >= rows.length
     requires live_out_out.length >= rows.length
     requires pred_counts.length == rows.length
@@ -1277,7 +1279,7 @@ public machine solve_block_liveness_worklist(
     prefix_sum_pred_offsets(pred_counts, pred_offsets, 0u64);
     copy_pred_write_cursors(pred_offsets, pred_counts, 0u64);
     scatter_pred_edges(rows, succ_targets, pred_counts, pred_targets, 0u64);
-    let budget: u64 = n * 20u64 + 1u64;
+    let budget: u64 = n * 33u64 + 1u64;
     drain_worklist(rows, succ_targets, @pred_offsets[..], @pred_targets[..], live_in_out, live_out_out, worklist, in_worklist, n, 0u64, budget)
 
     machine init_liveness_state(
@@ -1368,7 +1370,7 @@ public machine solve_block_liveness_worklist(
         p_offsets: @mutable [u64],
         blk: u64
     )
-        requires p_counts.length <= 1024u64 && p_offsets.length == p_counts.length + 1u64 && blk <= p_counts.length
+        requires p_counts.length <= MAX_LIVENESS_BLOCKS && p_offsets.length == p_counts.length + 1u64 && blk <= p_counts.length
         reaches none
         terminates by p_counts.length - blk
     {
@@ -1396,7 +1398,7 @@ public machine solve_block_liveness_worklist(
         cursors: @mutable [u64],
         blk: u64
     )
-        requires cursors.length <= 1024u64 && p_offsets.length == cursors.length + 1u64 && blk <= cursors.length
+        requires cursors.length <= MAX_LIVENESS_BLOCKS && p_offsets.length == cursors.length + 1u64 && blk <= cursors.length
         reaches none
         terminates by cursors.length - blk
     {
@@ -1554,7 +1556,7 @@ public machine solve_block_liveness_worklist(
         pops_done: u64,
         budget: u64
     ) -> u64
-        requires rows.length <= 1024u64 && in_masks.length >= rows.length && out_masks.length >= rows.length
+        requires rows.length <= MAX_LIVENESS_BLOCKS && in_masks.length >= rows.length && out_masks.length >= rows.length
         requires p_offsets.length == rows.length + 1u64 && in_wl.length == rows.length && stack_len <= wl.length
         requires pops_done <= 1073741824u64
         reaches none

@@ -151,6 +151,30 @@ public machine el_gpr_bit_u16(
     |pdl|::gpr_bit_u16(reg_code)
 }
 
+public machine el_solve_block_liveness_worklist(
+    rows: @[|pdl|::BlockLivenessRow],
+    succ_targets: @[u64],
+    live_in_out: @mutable [u32],
+    live_out_out: @mutable [u32],
+    pred_counts: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
+) -> u64
+    requires rows.length <= |pdl|::MAX_LIVENESS_BLOCKS
+    requires live_in_out.length >= rows.length
+    requires live_out_out.length >= rows.length
+    requires pred_counts.length == rows.length
+    requires pred_offsets.length == rows.length + 1u64
+    requires pred_targets.length >= succ_targets.length
+    requires worklist.length >= rows.length
+    requires in_worklist.length == rows.length
+    reaches none
+{
+    |pdl|::solve_block_liveness_worklist(rows, succ_targets, live_in_out, live_out_out, pred_counts, pred_offsets, pred_targets, worklist, in_worklist)
+}
+
 public machine el_gpr_or_sp_mask(
     reg: u8
 ) -> u64 {
