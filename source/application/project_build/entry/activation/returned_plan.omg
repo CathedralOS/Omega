@@ -41,12 +41,10 @@ public machine apply(
     }
 }
 
-machine retain_product(
-    destination: |product|::Destination,
-    text: @[u8],
-    manifest: @mutable |planner|::ParsedBuildManifest
-) -> bool {
-    let kind: u8 = match destination {
+public machine product_kind(
+    destination: |product|::Destination
+) -> u8 {
+    match destination {
         |product|::Destination::Named { variant,.. } ->
             match variant {
                 |project|::PRODUCT_VARIANT_PACKAGE -> |planner|::PRODUCT_KIND_PACKAGE,
@@ -56,7 +54,15 @@ machine retain_product(
             },
         |product|::Destination::Successor { .. } -> |planner|::PRODUCT_KIND_INTERPRETED_BUILD,
         _ -> |planner|::PRODUCT_KIND_NONE
-    };
+    }
+}
+
+machine retain_product(
+    destination: |product|::Destination,
+    text: @[u8],
+    manifest: @mutable |planner|::ParsedBuildManifest
+) -> bool {
+    let kind: u8 = product_kind(destination);
     let size: u64 = match destination {
         |product|::Destination::Named { length,.. } -> length,
         |product|::Destination::Successor { length } -> length,

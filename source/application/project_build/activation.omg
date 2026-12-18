@@ -3,6 +3,8 @@ use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/host/installed_requests.omg as installed;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {build_entry}/activation/returned_product.omg as product;
+use {build_entry}/activation/returned_plan.omg;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -78,6 +80,22 @@ public machine start(
     }
 }
 
+public machine apply_named_product(
+    result: |receiver|::Invocation,
+    workspace: @InterpreterWorkspace,
+    manifest: @mutable |planner|::ParsedBuildManifest
+) -> bool {
+    transition result {
+        |receiver|::Invocation::Completed { destination,.. } ->
+            match destination {
+                |product|::Destination::Named { length,.. } ->
+                    length > 0 && length <= workspace.product_text.length && |returned_plan|::apply(result, @workspace.product_text[..], manifest),
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
 public machine diagnostic(
     result: |receiver|::Invocation
 ) -> @[u8] {
@@ -124,7 +142,19 @@ public machine diagnostic(
                         true -> "Build returned an empty successor path",
                         false -> "successor Build requires prepared dependencies"
                     },
-                |product|::Destination::Named { .. } -> "the hosted compiler cannot yet apply the returned project",
+                |product|::Destination::Named { length,.. } ->
+                    match length == 0 {
+                        true -> "Build returned an empty project name",
+                        false -> {
+                            let kind: u8 = |returned_plan|::product_kind(destination);
+                            match {
+                                kind == |planner|::PRODUCT_KIND_PACKAGE -> "a package Product has no executable entry",
+                                kind == |planner|::PRODUCT_KIND_APPLICATION -> "application Product has no unique checked entry contract",
+                                kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY -> "shared library Product has no unique checked export contract",
+                                _ -> "Build returned an invalid project role"
+                            }
+                        }
+                    },
                 _ -> "Build returned an invalid product"
             }
     }

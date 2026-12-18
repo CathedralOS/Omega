@@ -3767,7 +3767,7 @@ public machine plan_target(
                 BuildInputResult::Activation { result,.. } ->
                     project.child.library_count == 0 && |installed|::closed_local_check(@project.execution.dependencies) && project.execution.dependencies.host.site_count == 0
                         && project.execution.dependencies.host.roots.committed == 0 && !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
-                        && (project.product.absent || (plan_request.check_only && project.product.path_len != 0)) && select_closed_product(
+                        && (project.product.absent || project.product.path_len != 0) && select_closed_product(
                         result,
                         @project.execution.product_text[..],
                         @project.build_inputs,
