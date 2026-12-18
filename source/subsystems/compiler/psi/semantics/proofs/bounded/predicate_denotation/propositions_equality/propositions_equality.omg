@@ -62,6 +62,15 @@ public data Equation [copy] {
     evidence: u32;
 }
 
+public data EqArenaHeader [copy] {
+    count: u32;
+    two: u32;
+    two_zero: u32;
+    two_one: u32;
+    int_ty: u32;
+    empty_ty: u32;
+}
+
 public data EqArena {
     terms: [EqTerm; 128];
     count: u32;
@@ -78,6 +87,35 @@ public data CoercionResult [copy] {
     memo_fails: u32;
 }
 
+machine arena_to_header(
+    a: @EqArena
+) -> EqArenaHeader
+    reaches none
+{
+    EqArenaHeader {
+        count: a.count,
+        two: a.two,
+        two_zero: a.two_zero,
+        two_one: a.two_one,
+        int_ty: a.int_ty,
+        empty_ty: a.empty_ty
+    }
+}
+
+machine header_to_arena(
+    a: @mutable EqArena,
+    h: EqArenaHeader
+)
+    reaches none
+{
+    a.count = h.count;
+    a.two = h.two;
+    a.two_zero = h.two_zero;
+    a.two_one = h.two_one;
+    a.int_ty = h.int_ty;
+    a.empty_ty = h.empty_ty;
+}
+
 machine eq_term_equal(
     x: EqTerm,
     y: EqTerm
@@ -88,20 +126,21 @@ machine eq_term_equal(
 }
 
 machine arena_find_loop(
-    a: @EqArena,
+    terms: @[EqTerm],
+    count: u32,
     t: EqTerm,
-    idx: u32
+    idx: u64
 ) -> u32
-    requires idx <= 128u32
+    requires idx <= terms.length
     reaches none
-    terminates by 128u32 - idx
+    terminates by terms.length - idx
 {
-    match idx >= a.count || idx >= 128u32 {
+    match idx >= (count as u64) || idx >= terms.length || idx >= (INVALID_U32 as u64) {
         true -> INVALID_U32,
         _ ->
-            match eq_term_equal(a.terms[idx as u64], t) {
-                true -> idx,
-                _ -> arena_find_loop(a, t, idx + 1u32)
+            match eq_term_equal(terms[idx], t) {
+                true -> idx as u32,
+                _ -> arena_find_loop(terms, count, t, idx + 1u64)
             }
     }
 }
@@ -140,8 +179,9 @@ machine eq_term_children_valid(
     }
 }
 
-public machine eq_intern(
-    a: @mutable EqArena,
+public machine eq_intern_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     t: EqTerm
 ) -> u32
     reaches none
@@ -149,16 +189,16 @@ public machine eq_intern(
     match eq_term_children_valid(t) {
         false -> INVALID_U32,
         true -> {
-            let found: u32 = arena_find_loop(a, t, 0u32);
+            let found: u32 = arena_find_loop(terms, h.count, t, 0u64);
             match found != INVALID_U32 {
                 true -> found,
                 _ ->
-                    match a.count >= 128u32 {
+                    match (h.count as u64) >= terms.length || h.count >= 4294967294u32 {
                         true -> INVALID_U32,
                         _ -> {
-                            let id: u32 = a.count;
-                            a.terms[id as u64] = t;
-                            a.count = id + 1u32;
+                            let id: u32 = h.count;
+                            terms[id as u64] = t;
+                            h.count = id + 1u32;
                             id
                         }
                     }
@@ -167,17 +207,51 @@ public machine eq_intern(
     }
 }
 
+public machine eq_intern(
+    a: @mutable EqArena,
+    t: EqTerm
+) -> u32
+    reaches none
+{
+    mutable h: EqArenaHeader = arena_to_header(a);
+    let res: u32 = eq_intern_slice(@mutable h, @mutable a.terms[..], t);
+    header_to_arena(a, h);
+    res
+}
+
+public machine eq_arena_header_init(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm]
+) -> bool
+    reaches none
+{
+    h.count = 0u32;
+    h.two = eq_intern_slice(h, terms, EqTerm { kind: TK_TWO, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
+    h.two_zero = eq_intern_slice(h, terms, EqTerm { kind: TK_TWO_ZERO, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
+    h.two_one = eq_intern_slice(h, terms, EqTerm { kind: TK_TWO_ONE, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
+    h.int_ty = eq_intern_slice(h, terms, EqTerm { kind: TK_INT_TY, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
+    h.empty_ty = eq_intern_slice(h, terms, EqTerm { kind: TK_EMPTY, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
+    h.two != INVALID_U32 && h.two_zero != INVALID_U32 && h.two_one != INVALID_U32 && h.int_ty != INVALID_U32 && h.empty_ty != INVALID_U32
+}
+
 public machine eq_arena_init(
     a: @mutable EqArena
 )
     reaches none
 {
-    a.count = 0u32;
-    a.two = eq_intern(a, EqTerm { kind: TK_TWO, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
-    a.two_zero = eq_intern(a, EqTerm { kind: TK_TWO_ZERO, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
-    a.two_one = eq_intern(a, EqTerm { kind: TK_TWO_ONE, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
-    a.int_ty = eq_intern(a, EqTerm { kind: TK_INT_TY, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
-    a.empty_ty = eq_intern(a, EqTerm { kind: TK_EMPTY, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
+    mutable h: EqArenaHeader = arena_to_header(a);
+    let _ok: bool = eq_arena_header_init(@mutable h, @mutable a.terms[..]);
+    header_to_arena(a, h);
+}
+
+public machine mk_int_lit_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    v: i64
+) -> u32
+    reaches none
+{
+    eq_intern_slice(h, terms, EqTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: v })
 }
 
 public machine mk_int_lit(
@@ -189,6 +263,16 @@ public machine mk_int_lit(
     eq_intern(a, EqTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: v })
 }
 
+public machine mk_atom_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    atom_id: u32
+) -> u32
+    reaches none
+{
+    eq_intern_slice(h, terms, EqTerm { kind: TK_ATOM, a: atom_id, b: 0u32, c: 0u32, val: 0i64 })
+}
+
 public machine mk_atom(
     a: @mutable EqArena,
     atom_id: u32
@@ -196,6 +280,18 @@ public machine mk_atom(
     reaches none
 {
     eq_intern(a, EqTerm { kind: TK_ATOM, a: atom_id, b: 0u32, c: 0u32, val: 0i64 })
+}
+
+public machine mk_id_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    carrier: u32,
+    left: u32,
+    right: u32
+) -> u32
+    reaches none
+{
+    eq_intern_slice(h, terms, EqTerm { kind: TK_ID, a: carrier, b: left, c: right, val: 0i64 })
 }
 
 public machine mk_id(
@@ -209,6 +305,17 @@ public machine mk_id(
     eq_intern(a, EqTerm { kind: TK_ID, a: carrier, b: left, c: right, val: 0i64 })
 }
 
+public machine mk_lt_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    left: u32,
+    right: u32
+) -> u32
+    reaches none
+{
+    eq_intern_slice(h, terms, EqTerm { kind: TK_LT, a: left, b: right, c: 0u32, val: 0i64 })
+}
+
 public machine mk_lt(
     a: @mutable EqArena,
     left: u32,
@@ -217,6 +324,17 @@ public machine mk_lt(
     reaches none
 {
     eq_intern(a, EqTerm { kind: TK_LT, a: left, b: right, c: 0u32, val: 0i64 })
+}
+
+public machine mk_le_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    left: u32,
+    right: u32
+) -> u32
+    reaches none
+{
+    eq_intern_slice(h, terms, EqTerm { kind: TK_LE, a: left, b: right, c: 0u32, val: 0i64 })
 }
 
 public machine mk_le(
@@ -229,6 +347,17 @@ public machine mk_le(
     eq_intern(a, EqTerm { kind: TK_LE, a: left, b: right, c: 0u32, val: 0i64 })
 }
 
+public machine mk_sigma_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    dom: u32,
+    cod: u32
+) -> u32
+    reaches none
+{
+    eq_intern_slice(h, terms, EqTerm { kind: TK_SIGMA, a: dom, b: cod, c: 0u32, val: 0i64 })
+}
+
 public machine mk_sigma(
     a: @mutable EqArena,
     dom: u32,
@@ -237,6 +366,17 @@ public machine mk_sigma(
     reaches none
 {
     eq_intern(a, EqTerm { kind: TK_SIGMA, a: dom, b: cod, c: 0u32, val: 0i64 })
+}
+
+public machine mk_tagged_sum_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    zero_br: u32,
+    one_br: u32
+) -> u32
+    reaches none
+{
+    eq_intern_slice(h, terms, EqTerm { kind: TK_TAGGED_SUM, a: zero_br, b: one_br, c: 0u32, val: 0i64 })
 }
 
 public machine mk_tagged_sum(
@@ -249,6 +389,17 @@ public machine mk_tagged_sum(
     eq_intern(a, EqTerm { kind: TK_TAGGED_SUM, a: zero_br, b: one_br, c: 0u32, val: 0i64 })
 }
 
+public machine mk_pi_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    dom: u32,
+    cod: u32
+) -> u32
+    reaches none
+{
+    eq_intern_slice(h, terms, EqTerm { kind: TK_PI, a: dom, b: cod, c: 0u32, val: 0i64 })
+}
+
 public machine mk_pi(
     a: @mutable EqArena,
     dom: u32,
@@ -259,14 +410,15 @@ public machine mk_pi(
     eq_intern(a, EqTerm { kind: TK_PI, a: dom, b: cod, c: 0u32, val: 0i64 })
 }
 
-machine get_term(
-    a: @EqArena,
+machine get_term_slice(
+    h: @EqArenaHeader,
+    terms: @[EqTerm],
     id: u32
 ) -> EqTerm
     reaches none
 {
-    match id < a.count && id < 128u32 {
-        true -> a.terms[id as u64],
+    match id < h.count && (id as u64) < terms.length {
+        true -> terms[id as u64],
         _ -> EqTerm {
                 kind: 255u8,
                 a: INVALID_U32,
@@ -277,93 +429,124 @@ machine get_term(
     }
 }
 
-machine mk_refl(
-    a: @mutable EqArena,
+machine mk_refl_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     carrier: u32,
     x: u32
 ) -> u32
     reaches none
 {
-    eq_intern(a, EqTerm { kind: TK_REFL, a: carrier, b: x, c: 0u32, val: 0i64 })
+    eq_intern_slice(h, terms, EqTerm { kind: TK_REFL, a: carrier, b: x, c: 0u32, val: 0i64 })
 }
 
-machine mk_sym(
-    a: @mutable EqArena,
+machine mk_sym_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     from: u32,
     to: u32,
     ev: u32
 ) -> u32
     reaches none
 {
-    eq_intern(a, EqTerm { kind: TK_SYM, a: from, b: to, c: ev, val: 0i64 })
+    eq_intern_slice(h, terms, EqTerm { kind: TK_SYM, a: from, b: to, c: ev, val: 0i64 })
 }
 
-machine mk_trans(
-    a: @mutable EqArena,
+machine mk_trans_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     mid: u32,
     left_ev: u32,
     right_ev: u32
 ) -> u32
     reaches none
 {
-    eq_intern(a, EqTerm { kind: TK_TRANS, a: left_ev, b: right_ev, c: mid, val: 0i64 })
+    eq_intern_slice(h, terms, EqTerm { kind: TK_TRANS, a: left_ev, b: right_ev, c: mid, val: 0i64 })
 }
 
-machine mk_pair(
-    a: @mutable EqArena,
+machine mk_pair_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     f: u32,
     s: u32
 ) -> u32
     reaches none
 {
-    eq_intern(a, EqTerm { kind: TK_PAIR, a: f, b: s, c: 0u32, val: 0i64 })
+    eq_intern_slice(h, terms, EqTerm { kind: TK_PAIR, a: f, b: s, c: 0u32, val: 0i64 })
 }
 
-machine mk_fst(
-    a: @mutable EqArena,
+machine mk_fst_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     p: u32
 ) -> u32
     reaches none
 {
-    eq_intern(a, EqTerm { kind: TK_FST, a: p, b: 0u32, c: 0u32, val: 0i64 })
+    eq_intern_slice(h, terms, EqTerm { kind: TK_FST, a: p, b: 0u32, c: 0u32, val: 0i64 })
 }
 
-machine mk_snd(
-    a: @mutable EqArena,
+machine mk_snd_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     p: u32
 ) -> u32
     reaches none
 {
-    eq_intern(a, EqTerm { kind: TK_SND, a: p, b: 0u32, c: 0u32, val: 0i64 })
+    eq_intern_slice(h, terms, EqTerm { kind: TK_SND, a: p, b: 0u32, c: 0u32, val: 0i64 })
 }
 
-machine mk_lam(
-    a: @mutable EqArena,
+machine mk_lam_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     dom: u32,
     body: u32
 ) -> u32
     reaches none
 {
-    eq_intern(a, EqTerm { kind: TK_LAM, a: dom, b: body, c: 0u32, val: 0i64 })
+    eq_intern_slice(h, terms, EqTerm { kind: TK_LAM, a: dom, b: body, c: 0u32, val: 0i64 })
 }
 
-machine mk_app(
-    a: @mutable EqArena,
+machine mk_app_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     fun: u32,
     arg: u32
 ) -> u32
     reaches none
 {
-    eq_intern(a, EqTerm { kind: TK_APP, a: fun, b: arg, c: 0u32, val: 0i64 })
+    eq_intern_slice(h, terms, EqTerm { kind: TK_APP, a: fun, b: arg, c: 0u32, val: 0i64 })
 }
 
-machine mk_var(
-    a: @mutable EqArena,
+machine mk_var_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     idx: u32
 ) -> u32
     reaches none
 {
-    eq_intern(a, EqTerm { kind: TK_VAR, a: idx, b: 0u32, c: 0u32, val: 0i64 })
+    eq_intern_slice(h, terms, EqTerm { kind: TK_VAR, a: idx, b: 0u32, c: 0u32, val: 0i64 })
+}
+
+public machine symmetry_evidence_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    prem: u32,
+    goal: u32,
+    ev: u32
+) -> u32
+    reaches none
+{
+    match prem == goal {
+        true -> ev,
+        _ -> {
+            let pt: EqTerm = get_term_slice(h, terms, prem);
+            let gt: EqTerm = get_term_slice(h, terms, goal);
+            match pt.kind == 8u8 && gt.kind == 8u8 && pt.a == gt.a && gt.b == pt.c && gt.c == pt.b {
+                true -> mk_sym_slice(h, terms, pt.b, pt.c, ev),
+                _ -> INVALID_U32
+            }
+        }
+    }
 }
 
 public machine symmetry_evidence(
@@ -374,21 +557,15 @@ public machine symmetry_evidence(
 ) -> u32
     reaches none
 {
-    match prem == goal {
-        true -> ev,
-        _ -> {
-            let pt: EqTerm = get_term(a, prem);
-            let gt: EqTerm = get_term(a, goal);
-            match pt.kind == 8u8 && gt.kind == 8u8 && pt.a == gt.a && gt.b == pt.c && gt.c == pt.b {
-                true -> mk_sym(a, pt.b, pt.c, ev),
-                _ -> INVALID_U32
-            }
-        }
-    }
+    mutable h: EqArenaHeader = arena_to_header(a);
+    let res: u32 = symmetry_evidence_slice(@mutable h, @mutable a.terms[..], prem, goal, ev);
+    header_to_arena(a, h);
+    res
 }
 
-machine orient_equation(
-    a: @mutable EqArena,
+machine orient_equation_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     eq: Equation,
     start: u32
 ) -> Equation
@@ -402,7 +579,7 @@ machine orient_equation(
                         carrier: eq.carrier,
                         from: eq.to,
                         to: eq.from,
-                        evidence: mk_sym(a, eq.from, eq.to, eq.evidence)
+                        evidence: mk_sym_slice(h, terms, eq.from, eq.to, eq.evidence)
                     },
                 _ -> Equation {
                         carrier: INVALID_U32,
@@ -411,6 +588,56 @@ machine orient_equation(
                         evidence: INVALID_U32
                     }
             }
+    }
+}
+
+public machine transitivity_evidence_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    first_ty: u32,
+    first_ev: u32,
+    second_ty: u32,
+    second_ev: u32,
+    goal: u32
+) -> u32
+    reaches none
+{
+    let ft: EqTerm = get_term_slice(h, terms, first_ty);
+    let st: EqTerm = get_term_slice(h, terms, second_ty);
+    let gt: EqTerm = get_term_slice(h, terms, goal);
+    match ft.kind == 8u8 && st.kind == 8u8 && gt.kind == 8u8 && ft.a == gt.a && st.a == gt.a {
+        false -> INVALID_U32,
+        _ -> {
+            let e1: Equation = Equation { carrier: ft.a, from: ft.b, to: ft.c, evidence: first_ev };
+            let e2: Equation = Equation { carrier: st.a, from: st.b, to: st.c, evidence: second_ev };
+            let o1: Equation = orient_equation_slice(h, terms, e1, gt.b);
+            let try1: u32 = match o1.evidence != INVALID_U32 {
+                true -> {
+                    let o2: Equation = orient_equation_slice(h, terms, e2, o1.to);
+                    match o2.evidence != INVALID_U32 && o2.to == gt.c {
+                        true -> mk_trans_slice(h, terms, o1.to, o1.evidence, o2.evidence),
+                        _ -> INVALID_U32
+                    }
+                },
+                _ -> INVALID_U32
+            };
+            match try1 != INVALID_U32 {
+                true -> try1,
+                _ -> {
+                    let r1: Equation = orient_equation_slice(h, terms, e2, gt.b);
+                    match r1.evidence != INVALID_U32 {
+                        true -> {
+                            let r2: Equation = orient_equation_slice(h, terms, e1, r1.to);
+                            match r2.evidence != INVALID_U32 && r2.to == gt.c {
+                                true -> mk_trans_slice(h, terms, r1.to, r1.evidence, r2.evidence),
+                                _ -> INVALID_U32
+                            }
+                        },
+                        _ -> INVALID_U32
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -424,264 +651,71 @@ public machine transitivity_evidence(
 ) -> u32
     reaches none
 {
-    let ft: EqTerm = get_term(a, first_ty);
-    let st: EqTerm = get_term(a, second_ty);
-    let gt: EqTerm = get_term(a, goal);
-    match ft.kind == 8u8 && st.kind == 8u8 && gt.kind == 8u8 && ft.a == gt.a && st.a == gt.a {
-        false -> INVALID_U32,
-        _ -> {
-            let e1: Equation = Equation { carrier: ft.a, from: ft.b, to: ft.c, evidence: first_ev };
-            let e2: Equation = Equation { carrier: st.a, from: st.b, to: st.c, evidence: second_ev };
-            let o1: Equation = orient_equation(a, e1, gt.b);
-            let try1: u32 = match o1.evidence != INVALID_U32 {
-                true -> {
-                    let o2: Equation = orient_equation(a, e2, o1.to);
-                    match o2.evidence != INVALID_U32 && o2.to == gt.c {
-                        true -> mk_trans(a, o1.to, o1.evidence, o2.evidence),
-                        _ -> INVALID_U32
-                    }
-                },
-                _ -> INVALID_U32
-            };
-            match try1 != INVALID_U32 {
-                true -> try1,
-                _ -> {
-                    let r1: Equation = orient_equation(a, e2, gt.b);
-                    match r1.evidence != INVALID_U32 {
-                        true -> {
-                            let r2: Equation = orient_equation(a, e1, r1.to);
-                            match r2.evidence != INVALID_U32 && r2.to == gt.c {
-                                true -> mk_trans(a, r1.to, r1.evidence, r2.evidence),
-                                _ -> INVALID_U32
-                            }
-                        },
-                        _ -> INVALID_U32
-                    }
-                }
-            }
-        }
+    mutable h: EqArenaHeader = arena_to_header(a);
+    let res: u32 = transitivity_evidence_slice(@mutable h, @mutable a.terms[..], first_ty, first_ev, second_ty, second_ev, goal);
+    header_to_arena(a, h);
+    res
+}
+
+public data IdVertSlot [copy] {
+    term: u32;
+    adj_head: u32;
+    pred_next: u32;
+    pred_eq: Equation;
+}
+
+public data IdEdgeSlot [copy] {
+    to: u32;
+    eq: Equation;
+    next: u32;
+}
+
+data IdGraphHeader [copy] {
+    vert_count: u32;
+    term_map_len: u32;
+    edge_count: u32;
+    overflow: bool;
+}
+
+data BfsState [copy] {
+    q_len: u32;
+    overflow: bool;
+}
+
+machine empty_equation(
+) -> Equation
+    reaches none
+{
+    Equation {
+        carrier: INVALID_U32,
+        from: INVALID_U32,
+        to: INVALID_U32,
+        evidence: INVALID_U32
     }
 }
 
-// Flat identity graph (up to 32 vertices, 64 directed edges) mirroring `IdentityGraph`
-data IdentityGraph {
-    verts: [u32; 32];
-    vert_count: u32;
-    term_to_vert: [u32; 128];
-    term_map_len: u32;
-    adj_head: [u32; 32];
-    edge_to: [u32; 64];
-    edge_eq: [Equation; 64];
-    edge_next: [u32; 64];
-    edge_count: u32;
-}
-
-machine graph_init_term_map(
-    g: @mutable IdentityGraph,
-    limit: u32,
-    idx: u32
+machine init_u32_prefix_loop(
+    arr: @mutable [u32],
+    limit: u64,
+    val: u32,
+    idx: u64
 )
-    requires limit <= 128u32 && idx <= limit
+    requires limit <= arr.length && idx <= limit
     reaches none
     terminates by limit - idx
 {
     match idx >= limit {
         true -> {},
         _ -> {
-            g.term_to_vert[idx as u64] = INVALID_U32;
-            graph_init_term_map(g, limit, idx + 1u32)
+            arr[idx] = val;
+            init_u32_prefix_loop(arr, limit, val, idx + 1u64)
         }
     }
 }
 
-machine graph_find_vert_loop(
-    g: @IdentityGraph,
-    term: u32,
-    idx: u32
-) -> u32
-    requires idx <= 32u32
-    reaches none
-    terminates by 32u32 - idx
-{
-    match idx >= g.vert_count || idx >= 32u32 {
-        true -> INVALID_U32,
-        _ ->
-            match g.verts[idx as u64] == term {
-                true -> idx,
-                _ -> graph_find_vert_loop(g, term, idx + 1u32)
-            }
-    }
-}
-
-machine graph_find_vert(
-    g: @IdentityGraph,
-    term: u32
-) -> u32
-    reaches none
-{
-    match term < g.term_map_len && term < 128u32 {
-        true -> g.term_to_vert[term as u64],
-        _ -> graph_find_vert_loop(g, term, 0u32)
-    }
-}
-
-machine graph_intern_vert(
-    g: @mutable IdentityGraph,
-    term: u32
-) -> u32
-    reaches none
-{
-    let found: u32 = graph_find_vert(g, term);
-    match found != INVALID_U32 {
-        true -> found,
-        _ ->
-            match g.vert_count >= 32u32 {
-                true -> INVALID_U32,
-                _ -> {
-                    let id: u32 = g.vert_count;
-                    g.verts[id as u64] = term;
-                    g.adj_head[id as u64] = INVALID_U32;
-                    g.vert_count = id + 1u32;
-                    match term < g.term_map_len && term < 128u32 {
-                        true -> {
-                            g.term_to_vert[term as u64] = id;
-                        },
-                        _ -> {}
-                    };
-                    id
-                }
-            }
-    }
-}
-
-machine graph_add_directed(
-    g: @mutable IdentityGraph,
-    u: u32,
-    v: u32,
-    eq: Equation
-)
-    reaches none
-{
-    match u < 32u32 && g.edge_count < 64u32 {
-        true -> {
-            let eid: u32 = g.edge_count;
-            g.edge_to[eid as u64] = v;
-            g.edge_eq[eid as u64] = eq;
-            g.edge_next[eid as u64] = g.adj_head[u as u64];
-            g.adj_head[u as u64] = eid;
-            g.edge_count = eid + 1u32;
-        },
-        _ -> {}
-    }
-}
-
-machine graph_build_loop(
-    a: @EqArena,
-    g: @mutable IdentityGraph,
-    carrier: u32,
-    id_types: @[u32],
-    id_evs: @[u32],
-    idx: u64
-)
-    requires idx <= id_types.length
-    reaches none
-    terminates by id_types.length - idx
-{
-    match idx >= id_types.length || idx >= id_evs.length {
-        true -> {},
-        _ -> {
-            let t: EqTerm = get_term(a, id_types[idx]);
-            match t.kind == 8u8 && t.a == carrier && t.b != t.c {
-                true -> {
-                    let u: u32 = graph_intern_vert(g, t.b);
-                    let v: u32 = graph_intern_vert(g, t.c);
-                    match u != INVALID_U32 && v != INVALID_U32 {
-                        true -> {
-                            let eq: Equation = Equation { carrier: carrier, from: t.b, to: t.c, evidence: id_evs[idx] };
-                            graph_add_directed(g, u, v, eq);
-                            graph_add_directed(g, v, u, eq);
-                        },
-                        _ -> {}
-                    };
-                },
-                _ -> {}
-            };
-            graph_build_loop(a, g, carrier, id_types, id_evs, idx + 1u64)
-        }
-    }
-}
-
-machine bfs_relax_loop(
-    g: @IdentityGraph,
-    at: u32,
-    end_v: u32,
-    cur_edge: u32,
-    pred_next: @mutable [u32],
-    pred_eq: @mutable [Equation],
-    queue: @mutable [u32],
-    q_len: @mutable [u32]
-)
-    requires q_len.length >= 1u64
-    reaches none
-    terminates by cur_edge
-{
-    match cur_edge == INVALID_U32 || cur_edge >= 64u32 {
-        true -> {},
-        _ -> {
-            let next_v: u32 = g.edge_to[cur_edge as u64];
-            let next_e: u32 = g.edge_next[cur_edge as u64];
-            let ql: u32 = q_len[0u64];
-            match (next_v as u64) < pred_next.length && (next_v as u64) < pred_eq.length && next_v != end_v && pred_next[next_v as u64] == INVALID_U32
-                    && ql < 0xffffffffu32 && (ql as u64) < queue.length {
-                true -> {
-                    pred_next[next_v as u64] = at;
-                    pred_eq[next_v as u64] = g.edge_eq[cur_edge as u64];
-                    queue[ql as u64] = next_v;
-                    q_len[0u64] = ql + 1u32;
-                },
-                _ -> {}
-            };
-            match next_e < cur_edge {
-                true -> bfs_relax_loop(g, at, end_v, next_e, pred_next, pred_eq, queue, q_len),
-                _ -> {}
-            }
-        }
-    }
-}
-
-machine bfs_paths_loop(
-    g: @IdentityGraph,
-    end_v: u32,
-    stop_v: u32,
-    cursor: u64,
-    pred_next: @mutable [u32],
-    pred_eq: @mutable [Equation],
-    queue: @mutable [u32],
-    q_len: @mutable [u32]
-)
-    requires cursor <= queue.length && q_len.length >= 1u64
-    reaches none
-    terminates by queue.length - cursor
-{
-    match cursor >= (q_len[0u64] as u64) || cursor >= queue.length {
-        true -> {},
-        _ -> {
-            let at: u32 = queue[cursor];
-            match at == stop_v || at >= 32u32 {
-                true -> {},
-                _ -> {
-                    let head: u32 = g.adj_head[at as u64];
-                    bfs_relax_loop(g, at, end_v, head, pred_next, pred_eq, queue, q_len);
-                    bfs_paths_loop(g, end_v, stop_v, cursor + 1u64, pred_next, pred_eq, queue, q_len)
-                }
-            }
-        }
-    }
-}
-
-machine init_u32_loop(
-    arr: @mutable [u32],
-    val: u32,
+machine init_u8_loop(
+    arr: @mutable [u8],
+    val: u8,
     idx: u64
 )
     requires idx <= arr.length
@@ -692,18 +726,242 @@ machine init_u32_loop(
         true -> {},
         _ -> {
             arr[idx] = val;
-            init_u32_loop(arr, val, idx + 1u64)
+            init_u8_loop(arr, val, idx + 1u64)
+        }
+    }
+}
+
+machine init_bool_loop(
+    arr: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= arr.length
+    reaches none
+    terminates by arr.length - idx
+{
+    match idx >= arr.length {
+        true -> {},
+        _ -> {
+            arr[idx] = val;
+            init_bool_loop(arr, val, idx + 1u64)
+        }
+    }
+}
+
+machine graph_find_vert_loop(
+    verts: @[IdVertSlot],
+    vert_count: u32,
+    term: u32,
+    idx: u64
+) -> u32
+    requires idx <= verts.length
+    reaches none
+    terminates by verts.length - idx
+{
+    match idx >= (vert_count as u64) || idx >= verts.length || idx >= (INVALID_U32 as u64) {
+        true -> INVALID_U32,
+        _ ->
+            match verts[idx].term == term {
+                true -> idx as u32,
+                _ -> graph_find_vert_loop(verts, vert_count, term, idx + 1u64)
+            }
+    }
+}
+
+machine graph_find_vert_slice(
+    g: @IdGraphHeader,
+    verts: @[IdVertSlot],
+    term_to_vert: @[u32],
+    term: u32
+) -> u32
+    reaches none
+{
+    match term < g.term_map_len && (term as u64) < term_to_vert.length {
+        true -> term_to_vert[term as u64],
+        _ -> graph_find_vert_loop(verts, g.vert_count, term, 0u64)
+    }
+}
+
+machine graph_intern_vert_slice(
+    g: @mutable IdGraphHeader,
+    verts: @mutable [IdVertSlot],
+    term_to_vert: @mutable [u32],
+    term: u32
+) -> u32
+    reaches none
+{
+    let found: u32 = graph_find_vert_slice(g, verts, term_to_vert, term);
+    match found != INVALID_U32 {
+        true -> found,
+        _ ->
+            match (g.vert_count as u64) >= verts.length || g.vert_count >= 4294967294u32 {
+                true -> {
+                    g.overflow = true;
+                    INVALID_U32
+                },
+                _ -> {
+                    let id: u32 = g.vert_count;
+                    verts[id as u64] = IdVertSlot {
+                        term: term,
+                        adj_head: INVALID_U32,
+                        pred_next: INVALID_U32,
+                        pred_eq: empty_equation()
+                    };
+                    g.vert_count = id + 1u32;
+                    match term < g.term_map_len && (term as u64) < term_to_vert.length {
+                        true -> {
+                            term_to_vert[term as u64] = id;
+                        },
+                        _ -> {}
+                    };
+                    id
+                }
+            }
+    }
+}
+
+machine graph_add_directed_slice(
+    g: @mutable IdGraphHeader,
+    verts: @mutable [IdVertSlot],
+    edges: @mutable [IdEdgeSlot],
+    u: u32,
+    v: u32,
+    eq: Equation
+)
+    reaches none
+{
+    match (u as u64) < verts.length && (g.edge_count as u64) < edges.length && g.edge_count < 4294967294u32 {
+        true -> {
+            let eid: u32 = g.edge_count;
+            edges[eid as u64] = IdEdgeSlot { to: v, eq: eq, next: verts[u as u64].adj_head };
+            verts[u as u64].adj_head = eid;
+            g.edge_count = eid + 1u32;
+        },
+        _ -> {
+            g.overflow = true;
+        }
+    }
+}
+
+machine graph_build_loop(
+    h: @EqArenaHeader,
+    terms: @[EqTerm],
+    g: @mutable IdGraphHeader,
+    verts: @mutable [IdVertSlot],
+    term_to_vert: @mutable [u32],
+    edges: @mutable [IdEdgeSlot],
+    carrier: u32,
+    id_types: @[u32],
+    id_evs: @[u32],
+    idx: u64
+)
+    requires idx <= id_types.length
+    reaches none
+    terminates by id_types.length - idx
+{
+    match idx >= id_types.length || idx >= id_evs.length || g.overflow {
+        true -> {},
+        _ -> {
+            let t: EqTerm = get_term_slice(h, terms, id_types[idx]);
+            match t.kind == 8u8 && t.a == carrier && t.b != t.c {
+                true -> {
+                    let u: u32 = graph_intern_vert_slice(g, verts, term_to_vert, t.b);
+                    let v: u32 = graph_intern_vert_slice(g, verts, term_to_vert, t.c);
+                    match u != INVALID_U32 && v != INVALID_U32 {
+                        true -> {
+                            let eq: Equation = Equation { carrier: carrier, from: t.b, to: t.c, evidence: id_evs[idx] };
+                            graph_add_directed_slice(g, verts, edges, u, v, eq);
+                            graph_add_directed_slice(g, verts, edges, v, u, eq);
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            graph_build_loop(h, terms, g, verts, term_to_vert, edges, carrier, id_types, id_evs, idx + 1u64)
+        }
+    }
+}
+
+machine bfs_relax_loop(
+    edges: @[IdEdgeSlot],
+    at: u32,
+    end_v: u32,
+    cur_edge: u32,
+    verts: @mutable [IdVertSlot],
+    queue: @mutable [u32],
+    bfs: @mutable BfsState
+)
+    reaches none
+    terminates by cur_edge
+{
+    match cur_edge == INVALID_U32 || (cur_edge as u64) >= edges.length || bfs.overflow {
+        true -> {},
+        _ -> {
+            let edge: IdEdgeSlot = edges[cur_edge as u64];
+            let next_v: u32 = edge.to;
+            let next_e: u32 = edge.next;
+            match (next_v as u64) < verts.length && next_v != end_v && verts[next_v as u64].pred_next == INVALID_U32 {
+                true -> {
+                    let ql: u32 = bfs.q_len;
+                    match ql < 4294967295u32 && (ql as u64) < queue.length {
+                        true -> {
+                            verts[next_v as u64].pred_next = at;
+                            verts[next_v as u64].pred_eq = edge.eq;
+                            queue[ql as u64] = next_v;
+                            bfs.q_len = ql + 1u32;
+                        },
+                        _ -> {
+                            bfs.overflow = true;
+                        }
+                    };
+                },
+                _ -> {}
+            };
+            match next_e < cur_edge {
+                true -> bfs_relax_loop(edges, at, end_v, next_e, verts, queue, bfs),
+                _ -> {}
+            }
+        }
+    }
+}
+
+machine bfs_paths_loop(
+    edges: @[IdEdgeSlot],
+    end_v: u32,
+    stop_v: u32,
+    cursor: u64,
+    verts: @mutable [IdVertSlot],
+    queue: @mutable [u32],
+    bfs: @mutable BfsState
+)
+    requires cursor <= queue.length
+    reaches none
+    terminates by queue.length - cursor
+{
+    match cursor >= (bfs.q_len as u64) || cursor >= queue.length || bfs.overflow {
+        true -> {},
+        _ -> {
+            let at: u32 = queue[cursor];
+            match at == stop_v || (at as u64) >= verts.length {
+                true -> {},
+                _ -> {
+                    let head: u32 = verts[at as u64].adj_head;
+                    bfs_relax_loop(edges, at, end_v, head, verts, queue, bfs);
+                    bfs_paths_loop(edges, end_v, stop_v, cursor + 1u64, verts, queue, bfs)
+                }
+            }
         }
     }
 }
 
 machine extract_path_loop(
-    a: @mutable EqArena,
-    g: @IdentityGraph,
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    verts: @[IdVertSlot],
     at: u32,
     end_v: u32,
-    pred_next: @[u32],
-    pred_eq: @[Equation],
     path: @mutable [Equation],
     path_len: u64
 ) -> u64
@@ -715,19 +973,19 @@ machine extract_path_loop(
     match at == end_v {
         true -> path_len,
         _ ->
-            match at >= 32u32 || (at as u64) >= pred_next.length || (at as u64) >= pred_eq.length || path_len >= path.length {
+            match (at as u64) >= verts.length || path_len >= path.length {
                 true -> 0u64,
                 _ -> {
-                    let nxt: u32 = pred_next[at as u64];
-                    match nxt == INVALID_U32 {
+                    let slot: IdVertSlot = verts[at as u64];
+                    match slot.pred_next == INVALID_U32 {
                         true -> 0u64,
                         _ -> {
-                            let oriented: Equation = orient_equation(a, pred_eq[at as u64], g.verts[at as u64]);
+                            let oriented: Equation = orient_equation_slice(h, terms, slot.pred_eq, slot.term);
                             match oriented.evidence == INVALID_U32 {
                                 true -> 0u64,
                                 _ -> {
                                     path[path_len] = oriented;
-                                    extract_path_loop(a, g, nxt, end_v, pred_next, pred_eq, path, path_len + 1u64)
+                                    extract_path_loop(h, terms, verts, slot.pred_next, end_v, path, path_len + 1u64)
                                 }
                             }
                         }
@@ -739,7 +997,8 @@ machine extract_path_loop(
 
 // Iterative balanced pair-reduction (O(log n) kernel transitivity depth)
 machine join_pair_pass_loop(
-    a: @mutable EqArena,
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     buf: @mutable [Equation],
     len: u64,
     read_i: u64,
@@ -757,7 +1016,7 @@ machine join_pair_pass_loop(
                 true -> {
                     let l: Equation = buf[read_i];
                     let r: Equation = buf[next_i];
-                    let joined_ev: u32 = mk_trans(a, l.to, l.evidence, r.evidence);
+                    let joined_ev: u32 = mk_trans_slice(h, terms, l.to, l.evidence, r.evidence);
                     match joined_ev == INVALID_U32 {
                         true -> len,
                         _ -> {
@@ -768,7 +1027,7 @@ machine join_pair_pass_loop(
                                 evidence: joined_ev
                             };
                             buf[write_i] = joined;
-                            join_pair_pass_loop(a, buf, len, read_i + 2u64, write_i + 1u64)
+                            join_pair_pass_loop(h, terms, buf, len, read_i + 2u64, write_i + 1u64)
                         }
                     }
                 },
@@ -782,7 +1041,8 @@ machine join_pair_pass_loop(
 }
 
 machine join_balanced_loop(
-    a: @mutable EqArena,
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     buf: @mutable [Equation],
     len: u64
 ) -> u32
@@ -796,9 +1056,9 @@ machine join_balanced_loop(
             match len == 1u64 {
                 true -> buf[0u64].evidence,
                 _ -> {
-                    let next_len: u64 = join_pair_pass_loop(a, buf, len, 0u64, 0u64);
+                    let next_len: u64 = join_pair_pass_loop(h, terms, buf, len, 0u64, 0u64);
                     match next_len < len {
-                        true -> join_balanced_loop(a, buf, next_len),
+                        true -> join_balanced_loop(h, terms, buf, next_len),
                         _ -> INVALID_U32
                     }
                 }
@@ -807,7 +1067,8 @@ machine join_balanced_loop(
 }
 
 machine find_direct_identity_edge(
-    a: @mutable EqArena,
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     carrier: u32,
     start_term: u32,
     end_term: u32,
@@ -822,20 +1083,94 @@ machine find_direct_identity_edge(
     match edge_index >= id_types.length || edge_index >= id_evs.length {
         true -> INVALID_U32,
         _ -> {
-            let term: EqTerm = get_term(a, id_types[edge_index]);
+            let term: EqTerm = get_term_slice(h, terms, id_types[edge_index]);
             match term.kind == 8u8 && term.a == carrier && term.b != term.c {
                 true ->
                     match term.b == start_term && term.c == end_term {
                         true -> id_evs[edge_index],
                         _ ->
                             match term.b == end_term && term.c == start_term {
-                                true -> mk_sym(a, term.b, term.c, id_evs[edge_index]),
-                                _ -> find_direct_identity_edge(a, carrier, start_term, end_term, id_types, id_evs, edge_index + 1u64)
+                                true -> mk_sym_slice(h, terms, term.b, term.c, id_evs[edge_index]),
+                                _ -> find_direct_identity_edge(h, terms, carrier, start_term, end_term, id_types, id_evs, edge_index + 1u64)
                             }
                     },
-                _ -> find_direct_identity_edge(a, carrier, start_term, end_term, id_types, id_evs, edge_index + 1u64)
+                _ -> find_direct_identity_edge(h, terms, carrier, start_term, end_term, id_types, id_evs, edge_index + 1u64)
             }
         }
+    }
+}
+
+public machine identity_chain_evidence_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    goal: u32,
+    id_types: @[u32],
+    id_evs: @[u32],
+    verts: @mutable [IdVertSlot],
+    term_to_vert: @mutable [u32],
+    edges: @mutable [IdEdgeSlot],
+    queue: @mutable [u32],
+    path: @mutable [Equation]
+) -> u32
+    reaches none
+{
+    let gt: EqTerm = get_term_slice(h, terms, goal);
+    match gt.kind == 8u8 {
+        false -> INVALID_U32,
+        _ ->
+            match gt.b == gt.c {
+                true -> mk_refl_slice(h, terms, gt.a, gt.b),
+                _ -> {
+                    // Direct 1-edge fast path (forward or symmetric) avoids graph build & BFS.
+                    let direct: u32 = find_direct_identity_edge(h, terms, gt.a, gt.b, gt.c, id_types, id_evs, 0u64);
+                    match direct != INVALID_U32 {
+                        true -> direct,
+                        _ -> {
+                            let map_limit_u64: u64 = match (h.count as u64) <= term_to_vert.length {
+                                true -> h.count as u64,
+                                _ -> term_to_vert.length
+                            };
+                            let map_limit_clamped: u64 = match map_limit_u64 <= 4294967294u64 {
+                                true -> map_limit_u64,
+                                _ -> 4294967294u64
+                            };
+                            mutable g: IdGraphHeader = IdGraphHeader {
+                                vert_count: 0u32,
+                                term_map_len: map_limit_clamped as u32,
+                                edge_count: 0u32,
+                                overflow: false
+                            };
+                            init_u32_prefix_loop(term_to_vert, map_limit_clamped, INVALID_U32, 0u64);
+                            graph_build_loop(h, terms, @mutable g, verts, term_to_vert, edges, gt.a, id_types, id_evs, 0u64);
+                            match g.overflow {
+                                true -> INVALID_U32,
+                                _ -> {
+                                    let start_v: u32 = graph_find_vert_slice(@g, verts, term_to_vert, gt.b);
+                                    let end_v: u32 = graph_find_vert_slice(@g, verts, term_to_vert, gt.c);
+                                    match start_v == INVALID_U32 || end_v == INVALID_U32 || queue.length == 0u64 {
+                                        true -> INVALID_U32,
+                                        _ -> {
+                                            queue[0u64] = end_v;
+                                            mutable bfs: BfsState = BfsState { q_len: 1u32, overflow: false };
+                                            bfs_paths_loop(edges, end_v, start_v, 0u64, verts, queue, @mutable bfs);
+                                            match bfs.overflow {
+                                                true -> INVALID_U32,
+                                                _ -> {
+                                                    let plen: u64 = extract_path_loop(h, terms, verts, start_v, end_v, path, 0u64);
+                                                    match plen == 0u64 {
+                                                        true -> INVALID_U32,
+                                                        _ -> join_balanced_loop(h, terms, path, plen)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -847,61 +1182,67 @@ public machine identity_chain_evidence(
 ) -> u32
     reaches none
 {
-    let gt: EqTerm = get_term(a, goal);
-    match gt.kind == 8u8 {
+    mutable h: EqArenaHeader = arena_to_header(a);
+    mutable verts: [IdVertSlot; 32];
+    mutable term_to_vert: [u32; 128];
+    mutable edges: [IdEdgeSlot; 64];
+    mutable queue: [u32; 32];
+    mutable path: [Equation; 32];
+    let res: u32 = identity_chain_evidence_slice(
+        @mutable h,
+        @mutable a.terms[..],
+        goal,
+        id_types,
+        id_evs,
+        @mutable verts[..],
+        @mutable term_to_vert[..],
+        @mutable edges[..],
+        @mutable queue[..],
+        @mutable path[..]
+    );
+    header_to_arena(a, h);
+    res
+}
+
+public machine weakening_evidence_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    prem_ty: u32,
+    ev: u32,
+    goal_ty: u32
+) -> u32
+    reaches none
+{
+    let pt: EqTerm = get_term_slice(h, terms, prem_ty);
+    let gt: EqTerm = get_term_slice(h, terms, goal_ty);
+    match gt.kind == 10u8 {
         false -> INVALID_U32,
         _ ->
-            match gt.b == gt.c {
-                true -> mk_refl(a, gt.a, gt.b),
-                _ -> {
-                    // Direct 1-edge fast path (forward or symmetric) avoids graph build & BFS.
-                    let direct: u32 = find_direct_identity_edge(a, gt.a, gt.b, gt.c, id_types, id_evs, 0u64);
-                    match direct != INVALID_U32 {
-                        true -> direct,
-                        _ -> {
-                            mutable g: IdentityGraph;
-                            g.vert_count = 0u32;
-                            g.edge_count = 0u32;
-                            let map_limit: u32 = match a.count <= 128u32 {
-                                true -> a.count,
-                                _ -> 128u32
-                            };
-                            g.term_map_len = map_limit;
-                            graph_init_term_map(@mutable g, map_limit, 0u32);
-                            graph_build_loop(a, @mutable g, gt.a, id_types, id_evs, 0u64);
-                            let start_v: u32 = graph_find_vert(@g, gt.b);
-                            let end_v: u32 = graph_find_vert(@g, gt.c);
-                            match start_v == INVALID_U32 || end_v == INVALID_U32 {
-                                true -> INVALID_U32,
-                                _ -> {
-                                    mutable pred_next: [u32; 32];
-                                    mutable pred_eq: [Equation; 32];
-                                    mutable queue: [u32; 32];
-                                    mutable q_len: [u32; 1];
-                                    init_u32_loop(@mutable pred_next[..], INVALID_U32, 0u64);
-                                    queue[0u64] = end_v;
-                                    q_len[0u64] = 1u32;
-                                    bfs_paths_loop(
-                                        @g,
-                                        end_v,
-                                        start_v,
-                                        0u64,
-                                        @mutable pred_next[..],
-                                        @mutable pred_eq[..],
-                                        @mutable queue[..],
-                                        @mutable q_len[..]
-                                    );
-                                    mutable path: [Equation; 32];
-                                    let plen: u64 = extract_path_loop(a, @g, start_v, end_v, @pred_next[..], @pred_eq[..], @mutable path[..], 0u64);
-                                    match plen == 0u64 {
-                                        true -> INVALID_U32,
-                                        _ -> join_balanced_loop(a, @mutable path[..], plen)
+            match pt.kind {
+                9u8 ->
+                    match pt.a == gt.a && pt.b == gt.b {
+                        true -> eq_intern_slice(h, terms, EqTerm { kind: TK_LE_OF_LT, a: ev, b: 0u32, c: 0u32, val: 0i64 }),
+                        _ -> INVALID_U32
+                    },
+                8u8 -> {
+                    let int_t: u32 = h.int_ty;
+                    match pt.a == int_t {
+                        false -> INVALID_U32,
+                        _ ->
+                            match pt.b == gt.a && pt.c == gt.b {
+                                true -> eq_intern_slice(h, terms, EqTerm { kind: TK_LE_OF_EQ, a: ev, b: 0u32, c: 0u32, val: 0i64 }),
+                                _ ->
+                                    match pt.b == gt.b && pt.c == gt.a {
+                                        true -> {
+                                            let sym_ev: u32 = mk_sym_slice(h, terms, pt.b, pt.c, ev);
+                                            eq_intern_slice(h, terms, EqTerm { kind: TK_LE_OF_EQ, a: sym_ev, b: 0u32, c: 0u32, val: 0i64 })
+                                        },
+                                        _ -> INVALID_U32
                                     }
-                                }
                             }
-                        }
                     }
-                }
+                },
+                _ -> INVALID_U32
             }
     }
 }
@@ -914,42 +1255,15 @@ public machine weakening_evidence(
 ) -> u32
     reaches none
 {
-    let pt: EqTerm = get_term(a, prem_ty);
-    let gt: EqTerm = get_term(a, goal_ty);
-    match gt.kind == 10u8 {
-        false -> INVALID_U32,
-        _ ->
-            match pt.kind {
-                9u8 ->
-                    match pt.a == gt.a && pt.b == gt.b {
-                        true -> eq_intern(a, EqTerm { kind: TK_LE_OF_LT, a: ev, b: 0u32, c: 0u32, val: 0i64 }),
-                        _ -> INVALID_U32
-                    },
-                8u8 -> {
-                    let int_t: u32 = a.int_ty;
-                    match pt.a == int_t {
-                        false -> INVALID_U32,
-                        _ ->
-                            match pt.b == gt.a && pt.c == gt.b {
-                                true -> eq_intern(a, EqTerm { kind: TK_LE_OF_EQ, a: ev, b: 0u32, c: 0u32, val: 0i64 }),
-                                _ ->
-                                    match pt.b == gt.b && pt.c == gt.a {
-                                        true -> {
-                                            let sym_ev: u32 = mk_sym(a, pt.b, pt.c, ev);
-                                            eq_intern(a, EqTerm { kind: TK_LE_OF_EQ, a: sym_ev, b: 0u32, c: 0u32, val: 0i64 })
-                                        },
-                                        _ -> INVALID_U32
-                                    }
-                            }
-                    }
-                },
-                _ -> INVALID_U32
-            }
-    }
+    mutable h: EqArenaHeader = arena_to_header(a);
+    let res: u32 = weakening_evidence_slice(@mutable h, @mutable a.terms[..], prem_ty, ev, goal_ty);
+    header_to_arena(a, h);
+    res
 }
 
-public machine order_transitivity_evidence(
-    a: @mutable EqArena,
+public machine order_transitivity_evidence_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     ft: u32,
     f_ev: u32,
     st: u32,
@@ -958,9 +1272,9 @@ public machine order_transitivity_evidence(
 ) -> u32
     reaches none
 {
-    let t1: EqTerm = get_term(a, ft);
-    let t2: EqTerm = get_term(a, st);
-    let tg: EqTerm = get_term(a, gt);
+    let t1: EqTerm = get_term_slice(h, terms, ft);
+    let t2: EqTerm = get_term_slice(h, terms, st);
+    let tg: EqTerm = get_term_slice(h, terms, gt);
     let ok1: bool = t1.kind == 9u8 || t1.kind == 10u8;
     let ok2: bool = t2.kind == 9u8 || t2.kind == 10u8;
     let okg: bool = tg.kind == 9u8 || tg.kind == 10u8;
@@ -980,15 +1294,32 @@ public machine order_transitivity_evidence(
                         true -> 2u32,
                         _ -> 0u32
                     };
-                    eq_intern(a, EqTerm { kind: TK_ORD_TRANS, a: f_ev, b: s_ev, c: flags, val: 0i64 })
+                    eq_intern_slice(h, terms, EqTerm { kind: TK_ORD_TRANS, a: f_ev, b: s_ev, c: flags, val: 0i64 })
                 }
             }
         }
     }
 }
 
-public machine order_substitution_evidence(
+public machine order_transitivity_evidence(
     a: @mutable EqArena,
+    ft: u32,
+    f_ev: u32,
+    st: u32,
+    s_ev: u32,
+    gt: u32
+) -> u32
+    reaches none
+{
+    mutable h: EqArenaHeader = arena_to_header(a);
+    let res: u32 = order_transitivity_evidence_slice(@mutable h, @mutable a.terms[..], ft, f_ev, st, s_ev, gt);
+    header_to_arena(a, h);
+    res
+}
+
+public machine order_substitution_evidence_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     rt: u32,
     rev: u32,
     et: u32,
@@ -998,10 +1329,10 @@ public machine order_substitution_evidence(
 ) -> u32
     reaches none
 {
-    let r: EqTerm = get_term(a, rt);
-    let g: EqTerm = get_term(a, gt);
-    let e: EqTerm = get_term(a, et);
-    let int_t: u32 = a.int_ty;
+    let r: EqTerm = get_term_slice(h, terms, rt);
+    let g: EqTerm = get_term_slice(h, terms, gt);
+    let e: EqTerm = get_term_slice(h, terms, et);
+    let int_t: u32 = h.int_ty;
     match (r.kind == 9u8 || r.kind == 10u8) && g.kind == r.kind && e.kind == 8u8 && e.a == int_t {
         false -> INVALID_U32,
         _ -> {
@@ -1023,7 +1354,7 @@ public machine order_substitution_evidence(
                         true -> eev,
                         _ ->
                             match e.b == new_t && e.c == old_t {
-                                true -> mk_sym(a, e.b, e.c, eev),
+                                true -> mk_sym_slice(h, terms, e.b, e.c, eev),
                                 _ -> INVALID_U32
                             }
                     };
@@ -1037,12 +1368,74 @@ public machine order_substitution_evidence(
                                 true -> 2u32,
                                 _ -> 0u32
                             };
-                            eq_intern(a, EqTerm { kind: TK_ORD_SUBST, a: dir_eq, b: rev, c: tag, val: 0i64 })
+                            eq_intern_slice(h, terms, EqTerm { kind: TK_ORD_SUBST, a: dir_eq, b: rev, c: tag, val: 0i64 })
                         }
                     }
                 }
             }
         }
+    }
+}
+
+public machine order_substitution_evidence(
+    a: @mutable EqArena,
+    rt: u32,
+    rev: u32,
+    et: u32,
+    eev: u32,
+    ep: u8,
+    gt: u32
+) -> u32
+    reaches none
+{
+    mutable h: EqArenaHeader = arena_to_header(a);
+    let res: u32 = order_substitution_evidence_slice(@mutable h, @mutable a.terms[..], rt, rev, et, eev, ep, gt);
+    header_to_arena(a, h);
+    res
+}
+
+public machine closed_atomic_inhabitant_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    cur: u32
+) -> u32
+    reaches none
+{
+    let t: EqTerm = get_term_slice(h, terms, cur);
+    match t.kind {
+        8u8 ->
+            match t.b == t.c {
+                true -> mk_refl_slice(h, terms, t.a, t.b),
+                _ -> INVALID_U32
+            },
+        9u8 -> {
+            let lt: EqTerm = get_term_slice(h, terms, t.a);
+            let rt: EqTerm = get_term_slice(h, terms, t.b);
+            match lt.kind == 5u8 && rt.kind == 5u8 && lt.val < rt.val {
+                true -> eq_intern_slice(h, terms, EqTerm { kind: TK_LIT_ORDER, a: t.a, b: t.b, c: 0u32, val: 0i64 }),
+                _ -> INVALID_U32
+            }
+        },
+        10u8 -> {
+            let lt: EqTerm = get_term_slice(h, terms, t.a);
+            let rt: EqTerm = get_term_slice(h, terms, t.b);
+            match lt.kind == 5u8 && rt.kind == 5u8 {
+                true ->
+                    match lt.val == rt.val {
+                        true -> eq_intern_slice(h, terms, EqTerm { kind: TK_LE_REFL, a: t.a, b: 0u32, c: 0u32, val: 0i64 }),
+                        _ ->
+                            match lt.val < rt.val {
+                                true -> {
+                                    let s: u32 = eq_intern_slice(h, terms, EqTerm { kind: TK_LIT_ORDER, a: t.a, b: t.b, c: 0u32, val: 0i64 });
+                                    eq_intern_slice(h, terms, EqTerm { kind: TK_LE_OF_LT, a: s, b: 0u32, c: 0u32, val: 0i64 })
+                                },
+                                _ -> INVALID_U32
+                            }
+                    },
+                _ -> INVALID_U32
+            }
+        },
+        _ -> INVALID_U32
     }
 }
 
@@ -1052,41 +1445,35 @@ public machine closed_atomic_inhabitant(
 ) -> u32
     reaches none
 {
-    let t: EqTerm = get_term(a, cur);
-    match t.kind {
-        8u8 ->
-            match t.b == t.c {
-                true -> mk_refl(a, t.a, t.b),
-                _ -> INVALID_U32
-            },
-        9u8 -> {
-            let lt: EqTerm = get_term(a, t.a);
-            let rt: EqTerm = get_term(a, t.b);
-            match lt.kind == 5u8 && rt.kind == 5u8 && lt.val < rt.val {
-                true -> eq_intern(a, EqTerm { kind: TK_LIT_ORDER, a: t.a, b: t.b, c: 0u32, val: 0i64 }),
-                _ -> INVALID_U32
-            }
-        },
-        10u8 -> {
-            let lt: EqTerm = get_term(a, t.a);
-            let rt: EqTerm = get_term(a, t.b);
-            match lt.kind == 5u8 && rt.kind == 5u8 {
-                true ->
-                    match lt.val == rt.val {
-                        true -> eq_intern(a, EqTerm { kind: TK_LE_REFL, a: t.a, b: 0u32, c: 0u32, val: 0i64 }),
-                        _ ->
-                            match lt.val < rt.val {
-                                true -> {
-                                    let s: u32 = eq_intern(a, EqTerm { kind: TK_LIT_ORDER, a: t.a, b: t.b, c: 0u32, val: 0i64 });
-                                    eq_intern(a, EqTerm { kind: TK_LE_OF_LT, a: s, b: 0u32, c: 0u32, val: 0i64 })
-                                },
-                                _ -> INVALID_U32
-                            }
-                    },
-                _ -> INVALID_U32
-            }
-        },
-        _ -> INVALID_U32
+    mutable h: EqArenaHeader = arena_to_header(a);
+    let res: u32 = closed_atomic_inhabitant_slice(@mutable h, @mutable a.terms[..], cur);
+    header_to_arena(a, h);
+    res
+}
+
+public machine order_contradiction_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    strict: bool,
+    l: u32,
+    r: u32,
+    lv: i64,
+    rv: i64,
+    ev: u32
+) -> u32
+    reaches none
+{
+    match strict && lv == rv {
+        true -> eq_intern_slice(h, terms, EqTerm { kind: TK_IRREFL, a: l, b: ev, c: 0u32, val: 0i64 }),
+        _ -> {
+            let back: u32 = eq_intern_slice(h, terms, EqTerm { kind: TK_LIT_ORDER, a: r, b: l, c: 0u32, val: 0i64 });
+            let flags: u32 = match strict {
+                true -> 3u32,
+                _ -> 2u32
+            };
+            let looped: u32 = eq_intern_slice(h, terms, EqTerm { kind: TK_ORD_TRANS, a: ev, b: back, c: flags, val: 0i64 });
+            eq_intern_slice(h, terms, EqTerm { kind: TK_IRREFL, a: l, b: looped, c: 0u32, val: 0i64 })
+        }
     }
 }
 
@@ -1101,35 +1488,28 @@ public machine order_contradiction(
 ) -> u32
     reaches none
 {
-    match strict && lv == rv {
-        true -> eq_intern(a, EqTerm { kind: TK_IRREFL, a: l, b: ev, c: 0u32, val: 0i64 }),
-        _ -> {
-            let back: u32 = eq_intern(a, EqTerm { kind: TK_LIT_ORDER, a: r, b: l, c: 0u32, val: 0i64 });
-            let flags: u32 = match strict {
-                true -> 3u32,
-                _ -> 2u32
-            };
-            let looped: u32 = eq_intern(a, EqTerm { kind: TK_ORD_TRANS, a: ev, b: back, c: flags, val: 0i64 });
-            eq_intern(a, EqTerm { kind: TK_IRREFL, a: l, b: looped, c: 0u32, val: 0i64 })
-        }
-    }
+    mutable h: EqArenaHeader = arena_to_header(a);
+    let res: u32 = order_contradiction_slice(@mutable h, @mutable a.terms[..], strict, l, r, lv, rv, ev);
+    header_to_arena(a, h);
+    res
 }
 
 // Shallow atomic/non-recursive refutation (used by `closed_inhabitant` and `closed_relation_refutation`)
-machine closed_relation_refutation_core(
-    a: @mutable EqArena,
+machine closed_relation_refutation_core_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     prem: u32,
     ev: u32,
     goal: u32
 ) -> u32
     reaches none
 {
-    let pt: EqTerm = get_term(a, prem);
-    let two_t: u32 = a.two;
-    let t0: u32 = a.two_zero;
-    let t1: u32 = a.two_one;
+    let pt: EqTerm = get_term_slice(h, terms, prem);
+    let two_t: u32 = h.two;
+    let t0: u32 = h.two_zero;
+    let t1: u32 = h.two_one;
     match pt.kind {
-        4u8 -> eq_intern(a, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: ev, c: 0u32, val: 0i64 }),
+        4u8 -> eq_intern_slice(h, terms, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: ev, c: 0u32, val: 0i64 }),
         8u8 ->
             match pt.a == two_t {
                 true -> {
@@ -1137,8 +1517,9 @@ machine closed_relation_refutation_core(
                     let is_01: bool = pt.b == t0 && pt.c == t1;
                     match is_10 || is_01 {
                         true ->
-                            eq_intern(
-                                a,
+                            eq_intern_slice(
+                                h,
+                                terms,
                                 EqTerm {
                                     kind: TK_TWO_DISC,
                                     a: goal,
@@ -1154,8 +1535,8 @@ machine closed_relation_refutation_core(
                     }
                 },
                 _ -> {
-                    let lt: EqTerm = get_term(a, pt.b);
-                    let rt: EqTerm = get_term(a, pt.c);
+                    let lt: EqTerm = get_term_slice(h, terms, pt.b);
+                    let rt: EqTerm = get_term_slice(h, terms, pt.c);
                     match lt.kind == 5u8 && rt.kind == 5u8 && lt.val != rt.val {
                         false -> INVALID_U32,
                         _ -> {
@@ -1169,12 +1550,12 @@ machine closed_relation_refutation_core(
                             };
                             let eq_ev: u32 = match lt.val < rt.val {
                                 true -> ev,
-                                _ -> mk_sym(a, pt.b, pt.c, ev)
+                                _ -> mk_sym_slice(h, terms, pt.b, pt.c, ev)
                             };
-                            let strict_ev: u32 = eq_intern(a, EqTerm { kind: TK_LIT_ORDER, a: lo, b: hi, c: 0u32, val: 0i64 });
-                            let looped: u32 = eq_intern(a, EqTerm { kind: TK_ORD_SUBST, a: eq_ev, b: strict_ev, c: 3u32, val: 0i64 });
-                            let absurd: u32 = eq_intern(a, EqTerm { kind: TK_IRREFL, a: hi, b: looped, c: 0u32, val: 0i64 });
-                            eq_intern(a, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
+                            let strict_ev: u32 = eq_intern_slice(h, terms, EqTerm { kind: TK_LIT_ORDER, a: lo, b: hi, c: 0u32, val: 0i64 });
+                            let looped: u32 = eq_intern_slice(h, terms, EqTerm { kind: TK_ORD_SUBST, a: eq_ev, b: strict_ev, c: 3u32, val: 0i64 });
+                            let absurd: u32 = eq_intern_slice(h, terms, EqTerm { kind: TK_IRREFL, a: hi, b: looped, c: 0u32, val: 0i64 });
+                            eq_intern_slice(h, terms, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
                         }
                     }
                 }
@@ -1182,29 +1563,29 @@ machine closed_relation_refutation_core(
         9u8 ->
             match pt.a == pt.b {
                 true -> {
-                    let absurd: u32 = eq_intern(a, EqTerm { kind: TK_IRREFL, a: pt.a, b: ev, c: 0u32, val: 0i64 });
-                    eq_intern(a, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
+                    let absurd: u32 = eq_intern_slice(h, terms, EqTerm { kind: TK_IRREFL, a: pt.a, b: ev, c: 0u32, val: 0i64 });
+                    eq_intern_slice(h, terms, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
                 },
                 _ -> {
-                    let lt: EqTerm = get_term(a, pt.a);
-                    let rt: EqTerm = get_term(a, pt.b);
+                    let lt: EqTerm = get_term_slice(h, terms, pt.a);
+                    let rt: EqTerm = get_term_slice(h, terms, pt.b);
                     match lt.kind == 5u8 && rt.kind == 5u8 && lt.val >= rt.val {
                         false -> INVALID_U32,
                         _ -> {
-                            let absurd: u32 = order_contradiction(a, true, pt.a, pt.b, lt.val, rt.val, ev);
-                            eq_intern(a, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
+                            let absurd: u32 = order_contradiction_slice(h, terms, true, pt.a, pt.b, lt.val, rt.val, ev);
+                            eq_intern_slice(h, terms, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
                         }
                     }
                 }
             },
         10u8 -> {
-            let lt: EqTerm = get_term(a, pt.a);
-            let rt: EqTerm = get_term(a, pt.b);
+            let lt: EqTerm = get_term_slice(h, terms, pt.a);
+            let rt: EqTerm = get_term_slice(h, terms, pt.b);
             match lt.kind == 5u8 && rt.kind == 5u8 && lt.val > rt.val {
                 false -> INVALID_U32,
                 _ -> {
-                    let absurd: u32 = order_contradiction(a, false, pt.a, pt.b, lt.val, rt.val, ev);
-                    eq_intern(a, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
+                    let absurd: u32 = order_contradiction_slice(h, terms, false, pt.a, pt.b, lt.val, rt.val, ev);
+                    eq_intern_slice(h, terms, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
                 }
             }
         },
@@ -1214,14 +1595,15 @@ machine closed_relation_refutation_core(
 
 // Explicit-stack iterative `closed_inhabitant` with per-term DAG visit table
 // Pending frame kinds: 0=First(cod), 1=Second(fst_ev), 2=Zero(one_br), 3=One, 4=Body(dom)
-data InhFrame [copy] {
+public data InhFrame [copy] {
     kind: u8;
     orig: u32;
     arg: u32;
 }
 
 machine closed_inhabitant_loop(
-    a: @mutable EqArena,
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     cur: u32,
     phase: u32,
     res: u32,
@@ -1239,33 +1621,34 @@ machine closed_inhabitant_loop(
     match phase == 1u32 {
         true ->
             match (cur as u64) >= term_state.length || (cur as u64) >= term_val.length {
-                true -> closed_inhabitant_loop(a, 0u32, 0u32, INVALID_U32, stack, sp, rem_second, term_state, term_val, rem_unvisited),
+                true -> closed_inhabitant_loop(h, terms, 0u32, 0u32, INVALID_U32, stack, sp, rem_second, term_state, term_val, rem_unvisited),
                 _ -> {
                     let st: u8 = term_state[cur as u64];
                     match st == 2u8 {
-                        true -> closed_inhabitant_loop(a, 0u32, 0u32, term_val[cur as u64], stack, sp, rem_second, term_state, term_val, rem_unvisited),
+                        true -> closed_inhabitant_loop(h, terms, 0u32, 0u32, term_val[cur as u64], stack, sp, rem_second, term_state, term_val, rem_unvisited),
                         _ ->
                             match st == 1u8 || rem_unvisited == 0u32 {
-                                true -> closed_inhabitant_loop(a, 0u32, 0u32, INVALID_U32, stack, sp, rem_second, term_state, term_val, rem_unvisited),
+                                true -> closed_inhabitant_loop(h, terms, 0u32, 0u32, INVALID_U32, stack, sp, rem_second, term_state, term_val, rem_unvisited),
                                 _ -> {
                                     term_state[cur as u64] = 1u8;
                                     let next_rem: u32 = rem_unvisited - 1u32;
-                                    let atomic: u32 = closed_atomic_inhabitant(a, cur);
+                                    let atomic: u32 = closed_atomic_inhabitant_slice(h, terms, cur);
                                     match atomic != INVALID_U32 {
                                         true -> {
                                             term_state[cur as u64] = 2u8;
                                             term_val[cur as u64] = atomic;
-                                            closed_inhabitant_loop(a, 0u32, 0u32, atomic, stack, sp, rem_second, term_state, term_val, next_rem)
+                                            closed_inhabitant_loop(h, terms, 0u32, 0u32, atomic, stack, sp, rem_second, term_state, term_val, next_rem)
                                         },
                                         _ -> {
-                                            let t: EqTerm = get_term(a, cur);
+                                            let t: EqTerm = get_term_slice(h, terms, cur);
                                             match t.kind {
                                                 11u8 ->
                                                     match (sp as u64) < stack.length && sp < 1000000u32 && rem_second < 1000000u32 {
                                                         true -> {
                                                             stack[sp as u64] = InhFrame { kind: 0u8, orig: cur, arg: t.b };
                                                             closed_inhabitant_loop(
-                                                                a,
+                                                                h,
+                                                                terms,
                                                                 t.a,
                                                                 1u32,
                                                                 INVALID_U32,
@@ -1284,7 +1667,8 @@ machine closed_inhabitant_loop(
                                                         true -> {
                                                             stack[sp as u64] = InhFrame { kind: 2u8, orig: cur, arg: t.b };
                                                             closed_inhabitant_loop(
-                                                                a,
+                                                                h,
+                                                                terms,
                                                                 t.a,
                                                                 1u32,
                                                                 INVALID_U32,
@@ -1299,23 +1683,36 @@ machine closed_inhabitant_loop(
                                                         _ -> INVALID_U32
                                                     },
                                                 13u8 -> {
-                                                    let bound: u32 = mk_var(a, 0u32);
+                                                    let bound: u32 = mk_var_slice(h, terms, 0u32);
                                                     match t.a == t.b {
                                                         true -> {
-                                                            let lam: u32 = mk_lam(a, t.a, bound);
+                                                            let lam: u32 = mk_lam_slice(h, terms, t.a, bound);
                                                             term_state[cur as u64] = 2u8;
                                                             term_val[cur as u64] = lam;
-                                                            closed_inhabitant_loop(a, 0u32, 0u32, lam, stack, sp, rem_second, term_state, term_val, next_rem)
+                                                            closed_inhabitant_loop(
+                                                                h,
+                                                                terms,
+                                                                0u32,
+                                                                0u32,
+                                                                lam,
+                                                                stack,
+                                                                sp,
+                                                                rem_second,
+                                                                term_state,
+                                                                term_val,
+                                                                next_rem
+                                                            )
                                                         },
                                                         _ -> {
-                                                            let refut: u32 = closed_relation_refutation_core(a, t.a, bound, t.b);
+                                                            let refut: u32 = closed_relation_refutation_core_slice(h, terms, t.a, bound, t.b);
                                                             match refut != INVALID_U32 {
                                                                 true -> {
-                                                                    let lam: u32 = mk_lam(a, t.a, refut);
+                                                                    let lam: u32 = mk_lam_slice(h, terms, t.a, refut);
                                                                     term_state[cur as u64] = 2u8;
                                                                     term_val[cur as u64] = lam;
                                                                     closed_inhabitant_loop(
-                                                                        a,
+                                                                        h,
+                                                                        terms,
                                                                         0u32,
                                                                         0u32,
                                                                         lam,
@@ -1332,7 +1729,8 @@ machine closed_inhabitant_loop(
                                                                         true -> {
                                                                             stack[sp as u64] = InhFrame { kind: 4u8, orig: cur, arg: t.a };
                                                                             closed_inhabitant_loop(
-                                                                                a,
+                                                                                h,
+                                                                                terms,
                                                                                 t.b,
                                                                                 1u32,
                                                                                 INVALID_U32,
@@ -1353,7 +1751,19 @@ machine closed_inhabitant_loop(
                                                 _ -> {
                                                     term_state[cur as u64] = 2u8;
                                                     term_val[cur as u64] = INVALID_U32;
-                                                    closed_inhabitant_loop(a, 0u32, 0u32, INVALID_U32, stack, sp, rem_second, term_state, term_val, next_rem)
+                                                    closed_inhabitant_loop(
+                                                        h,
+                                                        terms,
+                                                        0u32,
+                                                        0u32,
+                                                        INVALID_U32,
+                                                        stack,
+                                                        sp,
+                                                        rem_second,
+                                                        term_state,
+                                                        term_val,
+                                                        next_rem
+                                                    )
                                                 }
                                             }
                                         }
@@ -1378,7 +1788,8 @@ machine closed_inhabitant_loop(
                                         true -> {
                                             stack[top_idx as u64] = InhFrame { kind: 1u8, orig: frame.orig, arg: res };
                                             closed_inhabitant_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 frame.arg,
                                                 1u32,
                                                 INVALID_U32,
@@ -1399,7 +1810,8 @@ machine closed_inhabitant_loop(
                                                 _ -> {}
                                             };
                                             closed_inhabitant_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 0u32,
                                                 0u32,
                                                 INVALID_U32,
@@ -1415,7 +1827,7 @@ machine closed_inhabitant_loop(
                             },
                         1u8 -> {
                             let paired: u32 = match res != INVALID_U32 {
-                                true -> mk_pair(a, frame.arg, res),
+                                true -> mk_pair_slice(h, terms, frame.arg, res),
                                 _ -> INVALID_U32
                             };
                             match (frame.orig as u64) < term_state.length && (frame.orig as u64) < term_val.length {
@@ -1425,7 +1837,7 @@ machine closed_inhabitant_loop(
                                 },
                                 _ -> {}
                             };
-                            closed_inhabitant_loop(a, 0u32, 0u32, paired, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
+                            closed_inhabitant_loop(h, terms, 0u32, 0u32, paired, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
                         },
                         2u8 ->
                             match rem_second == 0u32 {
@@ -1433,8 +1845,8 @@ machine closed_inhabitant_loop(
                                 _ ->
                                     match res != INVALID_U32 {
                                         true -> {
-                                            let t0: u32 = a.two_zero;
-                                            let tagged: u32 = mk_pair(a, t0, res);
+                                            let t0: u32 = h.two_zero;
+                                            let tagged: u32 = mk_pair_slice(h, terms, t0, res);
                                             match (frame.orig as u64) < term_state.length && (frame.orig as u64) < term_val.length {
                                                 true -> {
                                                     term_state[frame.orig as u64] = 2u8;
@@ -1443,7 +1855,8 @@ machine closed_inhabitant_loop(
                                                 _ -> {}
                                             };
                                             closed_inhabitant_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 0u32,
                                                 0u32,
                                                 tagged,
@@ -1458,7 +1871,8 @@ machine closed_inhabitant_loop(
                                         _ -> {
                                             stack[top_idx as u64] = InhFrame { kind: 3u8, orig: frame.orig, arg: 0u32 };
                                             closed_inhabitant_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 frame.arg,
                                                 1u32,
                                                 INVALID_U32,
@@ -1475,8 +1889,8 @@ machine closed_inhabitant_loop(
                         3u8 -> {
                             let tagged: u32 = match res != INVALID_U32 {
                                 true -> {
-                                    let t1: u32 = a.two_one;
-                                    mk_pair(a, t1, res)
+                                    let t1: u32 = h.two_one;
+                                    mk_pair_slice(h, terms, t1, res)
                                 },
                                 _ -> INVALID_U32
                             };
@@ -1487,11 +1901,11 @@ machine closed_inhabitant_loop(
                                 },
                                 _ -> {}
                             };
-                            closed_inhabitant_loop(a, 0u32, 0u32, tagged, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
+                            closed_inhabitant_loop(h, terms, 0u32, 0u32, tagged, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
                         },
                         4u8 -> {
                             let lamed: u32 = match res != INVALID_U32 {
-                                true -> mk_lam(a, frame.arg, res),
+                                true -> mk_lam_slice(h, terms, frame.arg, res),
                                 _ -> INVALID_U32
                             };
                             match (frame.orig as u64) < term_state.length && (frame.orig as u64) < term_val.length {
@@ -1501,7 +1915,7 @@ machine closed_inhabitant_loop(
                                 },
                                 _ -> {}
                             };
-                            closed_inhabitant_loop(a, 0u32, 0u32, lamed, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
+                            closed_inhabitant_loop(h, terms, 0u32, 0u32, lamed, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
                         },
                         _ -> INVALID_U32
                     }
@@ -1510,16 +1924,86 @@ machine closed_inhabitant_loop(
     }
 }
 
+public machine closed_inhabitant_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    goal: u32,
+    stack: @mutable [InhFrame],
+    term_state: @mutable [u8],
+    term_val: @mutable [u32]
+) -> u32
+    reaches none
+{
+    let state_limit: u64 = match (h.count as u64) <= term_state.length {
+        true -> h.count as u64,
+        _ -> term_state.length
+    };
+    let limit: u64 = match state_limit <= term_val.length {
+        true -> state_limit,
+        _ -> term_val.length
+    };
+    init_u8_loop(@mutable term_state[0u64..limit], 0u8, 0u64);
+    let rem_u64: u64 = match limit <= 1000000u64 {
+        true -> limit,
+        _ -> 1000000u64
+    };
+    closed_inhabitant_loop(
+        h,
+        terms,
+        goal,
+        1u32,
+        INVALID_U32,
+        stack,
+        0u32,
+        0u32,
+        @mutable term_state[0u64..limit],
+        @mutable term_val[0u64..limit],
+        rem_u64 as u32
+    )
+}
+
 public machine closed_inhabitant(
     a: @mutable EqArena,
     goal: u32
 ) -> u32
     reaches none
 {
+    mutable h: EqArenaHeader = arena_to_header(a);
     mutable stack: [InhFrame; 32];
     mutable term_state: [u8; 128] = zero_value::<[u8; 128]>();
     mutable term_val: [u32; 128] = zero_value::<[u32; 128]>();
-    closed_inhabitant_loop(a, goal, 1u32, INVALID_U32, @mutable stack[..], 0u32, 0u32, @mutable term_state[..], @mutable term_val[..], 128u32)
+    let res: u32 = closed_inhabitant_slice(@mutable h, @mutable a.terms[..], goal, @mutable stack[..], @mutable term_state[..], @mutable term_val[..]);
+    header_to_arena(a, h);
+    res
+}
+
+public machine closed_relation_refutation_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    prem: u32,
+    ev: u32,
+    goal: u32,
+    inh_stack: @mutable [InhFrame],
+    term_state: @mutable [u8],
+    term_val: @mutable [u32]
+) -> u32
+    reaches none
+{
+    let pt: EqTerm = get_term_slice(h, terms, prem);
+    let empty_t: u32 = h.empty_ty;
+    match pt.kind == 13u8 && pt.b == empty_t {
+        true -> {
+            let inh: u32 = closed_inhabitant_slice(h, terms, pt.a, inh_stack, term_state, term_val);
+            match inh != INVALID_U32 {
+                true -> {
+                    let absurd: u32 = mk_app_slice(h, terms, ev, inh);
+                    eq_intern_slice(h, terms, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
+                },
+                _ -> INVALID_U32
+            }
+        },
+        _ -> closed_relation_refutation_core_slice(h, terms, prem, ev, goal)
+    }
 }
 
 public machine closed_relation_refutation(
@@ -1530,21 +2014,22 @@ public machine closed_relation_refutation(
 ) -> u32
     reaches none
 {
-    let pt: EqTerm = get_term(a, prem);
-    let empty_t: u32 = a.empty_ty;
-    match pt.kind == 13u8 && pt.b == empty_t {
-        true -> {
-            let inh: u32 = closed_inhabitant(a, pt.a);
-            match inh != INVALID_U32 {
-                true -> {
-                    let absurd: u32 = mk_app(a, ev, inh);
-                    eq_intern(a, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
-                },
-                _ -> INVALID_U32
-            }
-        },
-        _ -> closed_relation_refutation_core(a, prem, ev, goal)
-    }
+    mutable h: EqArenaHeader = arena_to_header(a);
+    mutable stack: [InhFrame; 32];
+    mutable term_state: [u8; 128] = zero_value::<[u8; 128]>();
+    mutable term_val: [u32; 128] = zero_value::<[u32; 128]>();
+    let res: u32 = closed_relation_refutation_slice(
+        @mutable h,
+        @mutable a.terms[..],
+        prem,
+        ev,
+        goal,
+        @mutable stack[..],
+        @mutable term_state[..],
+        @mutable term_val[..]
+    );
+    header_to_arena(a, h);
+    res
 }
 
 // Iterative oriented coercion with packed u64 failed-pair memo set
@@ -1560,7 +2045,7 @@ data CoerceWork [copy] {
     e: u32;
 }
 
-data CoerceFrame [copy] {
+public data CoerceFrame [copy] {
     kind: u8;
     a: u32;
     b: u32;
@@ -1621,13 +2106,17 @@ machine pack_pair_key(
 }
 
 machine refute_conjunction_loop(
-    a: @mutable EqArena,
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     goal: u32,
     p_stack: @mutable [u32],
     e_stack: @mutable [u32],
     sp: u64,
     visited: @mutable [bool],
-    rem_unvisited: u64
+    rem_unvisited: u64,
+    inh_stack: @mutable [InhFrame],
+    term_state: @mutable [u8],
+    term_val: @mutable [u32]
 ) -> u32
     requires sp <= p_stack.length && sp <= e_stack.length && sp <= 1000000u64 && rem_unvisited <= 1000000u64
     reaches none
@@ -1640,35 +2129,51 @@ machine refute_conjunction_loop(
             let p: u32 = p_stack[top];
             let e: u32 = e_stack[top];
             match (p as u64) >= visited.length || visited[p as u64] {
-                true -> refute_conjunction_loop(a, goal, p_stack, e_stack, top, visited, rem_unvisited),
+                true -> refute_conjunction_loop(h, terms, goal, p_stack, e_stack, top, visited, rem_unvisited, inh_stack, term_state, term_val),
                 _ ->
                     match rem_unvisited == 0u64 {
                         true -> INVALID_U32,
                         _ -> {
                             visited[p as u64] = true;
                             let next_rem: u64 = rem_unvisited - 1u64;
-                            let pt: EqTerm = get_term(a, p);
-                            match pt.kind == 11u8 && top < 999999u64 && p_stack.length >= 2u64 && e_stack.length >= 2u64 && top <= p_stack.length - 2u64
-                                    && top <= e_stack.length - 2u64 {
-                                true -> {
-                                    let f_ev: u32 = mk_fst(a, e);
-                                    let s_ev: u32 = mk_snd(a, e);
-                                    match f_ev == INVALID_U32 || s_ev == INVALID_U32 {
-                                        true -> INVALID_U32,
-                                        _ -> {
-                                            p_stack[top] = pt.b;
-                                            e_stack[top] = s_ev;
-                                            p_stack[top + 1u64] = pt.a;
-                                            e_stack[top + 1u64] = f_ev;
-                                            refute_conjunction_loop(a, goal, p_stack, e_stack, top + 2u64, visited, next_rem)
-                                        }
-                                    }
-                                },
+                            let pt: EqTerm = get_term_slice(h, terms, p);
+                            match pt.kind == 11u8 {
+                                true ->
+                                    match top < 999999u64 && p_stack.length >= 2u64 && e_stack.length >= 2u64 && top <= p_stack.length - 2u64
+                                            && top <= e_stack.length - 2u64 {
+                                        true -> {
+                                            let f_ev: u32 = mk_fst_slice(h, terms, e);
+                                            let s_ev: u32 = mk_snd_slice(h, terms, e);
+                                            match f_ev == INVALID_U32 || s_ev == INVALID_U32 {
+                                                true -> INVALID_U32,
+                                                _ -> {
+                                                    p_stack[top] = pt.b;
+                                                    e_stack[top] = s_ev;
+                                                    p_stack[top + 1u64] = pt.a;
+                                                    e_stack[top + 1u64] = f_ev;
+                                                    refute_conjunction_loop(
+                                                        h,
+                                                        terms,
+                                                        goal,
+                                                        p_stack,
+                                                        e_stack,
+                                                        top + 2u64,
+                                                        visited,
+                                                        next_rem,
+                                                        inh_stack,
+                                                        term_state,
+                                                        term_val
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        _ -> INVALID_U32
+                                    },
                                 _ -> {
-                                    let refut: u32 = closed_relation_refutation(a, p, e, goal);
+                                    let refut: u32 = closed_relation_refutation_slice(h, terms, p, e, goal, inh_stack, term_state, term_val);
                                     match refut != INVALID_U32 {
                                         true -> refut,
-                                        _ -> refute_conjunction_loop(a, goal, p_stack, e_stack, top, visited, next_rem)
+                                        _ -> refute_conjunction_loop(h, terms, goal, p_stack, e_stack, top, visited, next_rem, inh_stack, term_state, term_val)
                                     }
                                 }
                             }
@@ -1679,20 +2184,38 @@ machine refute_conjunction_loop(
     }
 }
 
-machine refute_conjunction(
-    a: @mutable EqArena,
+public machine refute_conjunction_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     prem: u32,
     ev: u32,
-    goal: u32
+    goal: u32,
+    p_stack: @mutable [u32],
+    e_stack: @mutable [u32],
+    visited: @mutable [bool],
+    inh_stack: @mutable [InhFrame],
+    term_state: @mutable [u8],
+    term_val: @mutable [u32]
 ) -> u32
     reaches none
 {
-    mutable p_stack: [u32; 64];
-    mutable e_stack: [u32; 64];
-    mutable visited: [bool; 128] = zero_value::<[bool; 128]>();
-    p_stack[0u64] = prem;
-    e_stack[0u64] = ev;
-    refute_conjunction_loop(a, goal, @mutable p_stack[..], @mutable e_stack[..], 1u64, @mutable visited[..], 128u64)
+    match p_stack.length == 0u64 || e_stack.length == 0u64 {
+        true -> INVALID_U32,
+        _ -> {
+            let vis_limit: u64 = match (h.count as u64) <= visited.length {
+                true -> h.count as u64,
+                _ -> visited.length
+            };
+            init_bool_loop(@mutable visited[0u64..vis_limit], false, 0u64);
+            p_stack[0u64] = prem;
+            e_stack[0u64] = ev;
+            let rem_u64: u64 = match vis_limit <= 1000000u64 {
+                true -> vis_limit,
+                _ -> 1000000u64
+            };
+            refute_conjunction_loop(h, terms, goal, p_stack, e_stack, 1u64, @mutable visited[0u64..vis_limit], rem_u64, inh_stack, term_state, term_val)
+        }
+    }
 }
 
 // Structural potential for `coerce_loop`:
@@ -1705,7 +2228,8 @@ machine refute_conjunction(
 //   unwind = 0, Coerce(0) = 1, Shape(2)/ShuffleGoal(5) = 5,
 //   ShuffleRest(4) = 6, Shuffle(3) = 11.
 machine coerce_loop(
-    a: @mutable EqArena,
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
     work: CoerceWork,
     descending: bool,
     res: u32,
@@ -1714,11 +2238,17 @@ machine coerce_loop(
     sp: u32,
     pot: u32,
     memo: @mutable [u64],
-    memo_len: @mutable [u32]
+    memo_len: @mutable [u32],
+    inh_stack: @mutable [InhFrame],
+    term_state: @mutable [u8],
+    term_val: @mutable [u32],
+    ref_p_stack: @mutable [u32],
+    ref_e_stack: @mutable [u32],
+    ref_visited: @mutable [bool]
 ) -> CoercionResult
-    requires rem <= 4000000u32 && (sp as u64) <= frames.length && sp <= 1000000u32 && pot <= 780u32 && memo_len.length >= 1u64
+    requires rem <= 4000000u32 && (sp as u64) <= frames.length && sp <= 1000000u32 && pot <= 65000u32 && memo_len.length >= 1u64
     reaches none
-    terminates by 1000u32 * rem + pot
+    terminates by 65536u64 * (rem as u64) + (pot as u64)
 {
     match descending {
         true ->
@@ -1727,7 +2257,7 @@ machine coerce_loop(
                     let key: u64 = pack_pair_key(work.p, work.g);
                     let ml: u32 = memo_len[0u64];
                     match memo_contains_loop(memo, ml as u64, key, 0u64) || rem == 0u32 || frames.length < 3u64 || (sp as u64) > frames.length - 3u64
-                            || sp > 999997u32 || pot > 763u32 {
+                            || sp > 999997u32 || pot > 64983u32 {
                         true ->
                             match pot < 1u32 {
                                 true -> CoercionResult {
@@ -1735,7 +2265,26 @@ machine coerce_loop(
                                         remaining_budget: rem,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, sp, pot - 1u32, memo, memo_len)
+                                _ ->
+                                    coerce_loop(
+                                        h,
+                                        terms,
+                                        work,
+                                        false,
+                                        INVALID_U32,
+                                        rem,
+                                        frames,
+                                        sp,
+                                        pot - 1u32,
+                                        memo,
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
+                                    )
                             },
                         _ -> {
                             let next_rem: u32 = rem - 1u32;
@@ -1745,18 +2294,88 @@ machine coerce_loop(
                             let pot_unwind: u32 = pot + 12u32;
                             let pot_shape: u32 = pot + 17u32;
                             match work.p == work.g {
-                                true -> coerce_loop(a, work, false, work.e, next_rem, frames, sp2, pot_unwind, memo, memo_len),
+                                true ->
+                                    coerce_loop(
+                                        h,
+                                        terms,
+                                        work,
+                                        false,
+                                        work.e,
+                                        next_rem,
+                                        frames,
+                                        sp2,
+                                        pot_unwind,
+                                        memo,
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
+                                    ),
                                 _ -> {
-                                    let inh: u32 = closed_inhabitant(a, work.g);
+                                    let inh: u32 = closed_inhabitant_slice(h, terms, work.g, inh_stack, term_state, term_val);
                                     match inh != INVALID_U32 {
-                                        true -> coerce_loop(a, work, false, inh, next_rem, frames, sp2, pot_unwind, memo, memo_len),
+                                        true ->
+                                            coerce_loop(
+                                                h,
+                                                terms,
+                                                work,
+                                                false,
+                                                inh,
+                                                next_rem,
+                                                frames,
+                                                sp2,
+                                                pot_unwind,
+                                                memo,
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
+                                            ),
                                         _ -> {
-                                            let refut: u32 = refute_conjunction(a, work.p, work.e, work.g);
+                                            let refut: u32 = refute_conjunction_slice(
+                                                h,
+                                                terms,
+                                                work.p,
+                                                work.e,
+                                                work.g,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited,
+                                                inh_stack,
+                                                term_state,
+                                                term_val
+                                            );
                                             match refut != INVALID_U32 {
-                                                true -> coerce_loop(a, work, false, refut, next_rem, frames, sp2, pot_unwind, memo, memo_len),
+                                                true ->
+                                                    coerce_loop(
+                                                        h,
+                                                        terms,
+                                                        work,
+                                                        false,
+                                                        refut,
+                                                        next_rem,
+                                                        frames,
+                                                        sp2,
+                                                        pot_unwind,
+                                                        memo,
+                                                        memo_len,
+                                                        inh_stack,
+                                                        term_state,
+                                                        term_val,
+                                                        ref_p_stack,
+                                                        ref_e_stack,
+                                                        ref_visited
+                                                    ),
                                                 _ ->
                                                     coerce_loop(
-                                                        a,
+                                                        h,
+                                                        terms,
                                                         CoerceWork { kind: 2u8, p: work.p, g: work.g, e: work.e },
                                                         true,
                                                         INVALID_U32,
@@ -1765,7 +2384,13 @@ machine coerce_loop(
                                                         sp2,
                                                         pot_shape,
                                                         memo,
-                                                        memo_len
+                                                        memo_len,
+                                                        inh_stack,
+                                                        term_state,
+                                                        term_val,
+                                                        ref_p_stack,
+                                                        ref_e_stack,
+                                                        ref_visited
                                                     )
                                             }
                                         }
@@ -1776,8 +2401,8 @@ machine coerce_loop(
                     }
                 },
                 2u8 -> {
-                    let pt: EqTerm = get_term(a, work.p);
-                    let gt: EqTerm = get_term(a, work.g);
+                    let pt: EqTerm = get_term_slice(h, terms, work.p);
+                    let gt: EqTerm = get_term_slice(h, terms, work.g);
                     match pot < 5u32 {
                         true -> CoercionResult {
                                 term_id: INVALID_U32,
@@ -1787,17 +2412,36 @@ machine coerce_loop(
                         _ ->
                             match pt.kind == 8u8 && gt.kind == 8u8 && pt.a == gt.a && gt.b == pt.c && gt.c == pt.b {
                                 true -> {
-                                    let sym_ev: u32 = mk_sym(a, pt.b, pt.c, work.e);
-                                    coerce_loop(a, work, false, sym_ev, rem, frames, sp, pot - 5u32, memo, memo_len)
+                                    let sym_ev: u32 = mk_sym_slice(h, terms, pt.b, pt.c, work.e);
+                                    coerce_loop(
+                                        h,
+                                        terms,
+                                        work,
+                                        false,
+                                        sym_ev,
+                                        rem,
+                                        frames,
+                                        sp,
+                                        pot - 5u32,
+                                        memo,
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
+                                    )
                                 },
                                 _ ->
                                     match pt.kind == 13u8 && gt.kind == 13u8 && (sp as u64) < frames.length && sp < 1000000u32 {
                                         true -> {
-                                            let h: u32 = mk_var(a, 0u32);
+                                            let h_var: u32 = mk_var_slice(h, terms, 0u32);
                                             frames[sp as u64] = CoerceFrame { kind: 4u8, a: work.e, b: pt.b, c: gt.a, d: gt.b, f: 0u32 };
                                             coerce_loop(
-                                                a,
-                                                CoerceWork { kind: 0u8, p: gt.a, g: pt.a, e: h },
+                                                h,
+                                                terms,
+                                                CoerceWork { kind: 0u8, p: gt.a, g: pt.a, e: h_var },
                                                 true,
                                                 INVALID_U32,
                                                 rem,
@@ -1805,16 +2449,23 @@ machine coerce_loop(
                                                 sp + 1u32,
                                                 pot - 1u32,
                                                 memo,
-                                                memo_len
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
                                             )
                                         },
                                         _ ->
                                             match pt.kind == 11u8 && gt.kind == 11u8 && (sp as u64) < frames.length && sp < 1000000u32 {
                                                 true -> {
-                                                    let f_ev: u32 = mk_fst(a, work.e);
+                                                    let f_ev: u32 = mk_fst_slice(h, terms, work.e);
                                                     frames[sp as u64] = CoerceFrame { kind: 6u8, a: work.p, b: work.g, c: work.e, d: pt.b, f: gt.b };
                                                     coerce_loop(
-                                                        a,
+                                                        h,
+                                                        terms,
                                                         CoerceWork { kind: 0u8, p: pt.a, g: gt.a, e: f_ev },
                                                         true,
                                                         INVALID_U32,
@@ -1823,17 +2474,24 @@ machine coerce_loop(
                                                         sp + 1u32,
                                                         pot - 1u32,
                                                         memo,
-                                                        memo_len
+                                                        memo_len,
+                                                        inh_stack,
+                                                        term_state,
+                                                        term_val,
+                                                        ref_p_stack,
+                                                        ref_e_stack,
+                                                        ref_visited
                                                     )
                                                 },
                                                 _ ->
                                                     match pt.kind == 12u8 && gt.kind == 12u8 && (sp as u64) < frames.length && sp < 1000000u32 {
                                                         true -> {
-                                                            let h: u32 = mk_var(a, 0u32);
+                                                            let h_var: u32 = mk_var_slice(h, terms, 0u32);
                                                             frames[sp as u64] = CoerceFrame { kind: 8u8, a: pt.a, b: pt.b, c: gt.a, d: gt.b, f: work.e };
                                                             coerce_loop(
-                                                                a,
-                                                                CoerceWork { kind: 0u8, p: pt.a, g: gt.a, e: h },
+                                                                h,
+                                                                terms,
+                                                                CoerceWork { kind: 0u8, p: pt.a, g: gt.a, e: h_var },
                                                                 true,
                                                                 INVALID_U32,
                                                                 rem,
@@ -1841,10 +2499,35 @@ machine coerce_loop(
                                                                 sp + 1u32,
                                                                 pot - 1u32,
                                                                 memo,
-                                                                memo_len
+                                                                memo_len,
+                                                                inh_stack,
+                                                                term_state,
+                                                                term_val,
+                                                                ref_p_stack,
+                                                                ref_e_stack,
+                                                                ref_visited
                                                             )
                                                         },
-                                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, sp, pot - 5u32, memo, memo_len)
+                                                        _ ->
+                                                            coerce_loop(
+                                                                h,
+                                                                terms,
+                                                                work,
+                                                                false,
+                                                                INVALID_U32,
+                                                                rem,
+                                                                frames,
+                                                                sp,
+                                                                pot - 5u32,
+                                                                memo,
+                                                                memo_len,
+                                                                inh_stack,
+                                                                term_state,
+                                                                term_val,
+                                                                ref_p_stack,
+                                                                ref_e_stack,
+                                                                ref_visited
+                                                            )
                                                     }
                                             }
                                     }
@@ -1859,10 +2542,10 @@ machine coerce_loop(
                                 memo_fails: memo_len[0u64]
                             },
                         _ -> {
-                            let pt: EqTerm = get_term(a, work.p);
+                            let pt: EqTerm = get_term_slice(h, terms, work.p);
                             match pt.kind == 11u8 && (sp as u64) < frames.length && sp < 1000000u32 {
                                 true -> {
-                                    let proj: u32 = mk_fst(a, work.e);
+                                    let proj: u32 = mk_fst_slice(h, terms, work.e);
                                     frames[sp as u64] = CoerceFrame {
                                         kind: 10u8,
                                         a: work.p,
@@ -1872,7 +2555,8 @@ machine coerce_loop(
                                         f: 0u32
                                     };
                                     coerce_loop(
-                                        a,
+                                        h,
+                                        terms,
                                         CoerceWork { kind: 0u8, p: pt.a, g: work.g, e: proj },
                                         true,
                                         INVALID_U32,
@@ -1881,12 +2565,19 @@ machine coerce_loop(
                                         sp + 1u32,
                                         pot - 1u32,
                                         memo,
-                                        memo_len
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
                                     )
                                 },
                                 _ ->
                                     coerce_loop(
-                                        a,
+                                        h,
+                                        terms,
                                         CoerceWork { kind: 4u8, p: work.p, g: work.g, e: work.e },
                                         true,
                                         INVALID_U32,
@@ -1895,7 +2586,13 @@ machine coerce_loop(
                                         sp,
                                         pot - 5u32,
                                         memo,
-                                        memo_len
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
                                     )
                             }
                         }
@@ -1908,14 +2605,15 @@ machine coerce_loop(
                                 memo_fails: memo_len[0u64]
                             },
                         _ -> {
-                            let pt: EqTerm = get_term(a, work.p);
+                            let pt: EqTerm = get_term_slice(h, terms, work.p);
                             match pt.kind == 12u8 && (sp as u64) < frames.length && sp < 1000000u32 {
                                 true -> {
-                                    let h: u32 = mk_var(a, 0u32);
+                                    let h_var: u32 = mk_var_slice(h, terms, 0u32);
                                     frames[sp as u64] = CoerceFrame { kind: 8u8, a: pt.a, b: pt.b, c: work.g, d: work.g, f: work.e };
                                     coerce_loop(
-                                        a,
-                                        CoerceWork { kind: 0u8, p: pt.a, g: work.g, e: h },
+                                        h,
+                                        terms,
+                                        CoerceWork { kind: 0u8, p: pt.a, g: work.g, e: h_var },
                                         true,
                                         INVALID_U32,
                                         rem,
@@ -1923,12 +2621,19 @@ machine coerce_loop(
                                         sp + 1u32,
                                         pot - 2u32,
                                         memo,
-                                        memo_len
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
                                     )
                                 },
                                 _ ->
                                     coerce_loop(
-                                        a,
+                                        h,
+                                        terms,
                                         CoerceWork { kind: 5u8, p: work.p, g: work.g, e: work.e },
                                         true,
                                         INVALID_U32,
@@ -1937,7 +2642,13 @@ machine coerce_loop(
                                         sp,
                                         pot - 1u32,
                                         memo,
-                                        memo_len
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
                                     )
                             }
                         }
@@ -1950,7 +2661,7 @@ machine coerce_loop(
                                 memo_fails: memo_len[0u64]
                             },
                         _ -> {
-                            let gt: EqTerm = get_term(a, work.g);
+                            let gt: EqTerm = get_term_slice(h, terms, work.g);
                             match gt.kind == 11u8 && (sp as u64) < frames.length && sp < 1000000u32 {
                                 true -> {
                                     frames[sp as u64] = CoerceFrame {
@@ -1962,7 +2673,8 @@ machine coerce_loop(
                                         f: 0u32
                                     };
                                     coerce_loop(
-                                        a,
+                                        h,
+                                        terms,
                                         CoerceWork { kind: 0u8, p: work.p, g: gt.a, e: work.e },
                                         true,
                                         INVALID_U32,
@@ -1971,7 +2683,13 @@ machine coerce_loop(
                                         sp + 1u32,
                                         pot - 1u32,
                                         memo,
-                                        memo_len
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
                                     )
                                 },
                                 _ ->
@@ -1986,7 +2704,8 @@ machine coerce_loop(
                                                 f: 0u32
                                             };
                                             coerce_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 CoerceWork { kind: 0u8, p: work.p, g: gt.a, e: work.e },
                                                 true,
                                                 INVALID_U32,
@@ -1995,10 +2714,35 @@ machine coerce_loop(
                                                 sp + 1u32,
                                                 pot - 1u32,
                                                 memo,
-                                                memo_len
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
                                             )
                                         },
-                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, sp, pot - 5u32, memo, memo_len)
+                                        _ ->
+                                            coerce_loop(
+                                                h,
+                                                terms,
+                                                work,
+                                                false,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                sp,
+                                                pot - 5u32,
+                                                memo,
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
+                                            )
                                     }
                             }
                         }
@@ -2034,7 +2778,25 @@ machine coerce_loop(
                                         },
                                         _ -> {}
                                     };
-                                    coerce_loop(a, work, false, res, rem, frames, top_idx, pot - 1u32, memo, memo_len)
+                                    coerce_loop(
+                                        h,
+                                        terms,
+                                        work,
+                                        false,
+                                        res,
+                                        rem,
+                                        frames,
+                                        top_idx,
+                                        pot - 1u32,
+                                        memo,
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
+                                    )
                                 }
                             },
                         1u8 ->
@@ -2048,7 +2810,8 @@ machine coerce_loop(
                                     match res == INVALID_U32 {
                                         true ->
                                             coerce_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 CoerceWork { kind: 3u8, p: fr.a, g: fr.b, e: fr.c },
                                                 true,
                                                 INVALID_U32,
@@ -2057,9 +2820,34 @@ machine coerce_loop(
                                                 top_idx,
                                                 pot - 1u32,
                                                 memo,
-                                                memo_len
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
                                             ),
-                                        _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, pot - 12u32, memo, memo_len)
+                                        _ ->
+                                            coerce_loop(
+                                                h,
+                                                terms,
+                                                work,
+                                                false,
+                                                res,
+                                                rem,
+                                                frames,
+                                                top_idx,
+                                                pot - 12u32,
+                                                memo,
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
+                                            )
                                     }
                             },
                         4u8 ->
@@ -2072,10 +2860,11 @@ machine coerce_loop(
                                 _ ->
                                     match res != INVALID_U32 {
                                         true -> {
-                                            let app_ev: u32 = mk_app(a, fr.a, res);
+                                            let app_ev: u32 = mk_app_slice(h, terms, fr.a, res);
                                             frames[top_idx as u64] = CoerceFrame { kind: 5u8, a: fr.c, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
                                             coerce_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 CoerceWork { kind: 0u8, p: fr.b, g: fr.d, e: app_ev },
                                                 true,
                                                 INVALID_U32,
@@ -2084,10 +2873,35 @@ machine coerce_loop(
                                                 sp,
                                                 pot - 1u32,
                                                 memo,
-                                                memo_len
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
                                             )
                                         },
-                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, pot - 3u32, memo, memo_len)
+                                        _ ->
+                                            coerce_loop(
+                                                h,
+                                                terms,
+                                                work,
+                                                false,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                top_idx,
+                                                pot - 3u32,
+                                                memo,
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
+                                            )
                                     }
                             },
                         5u8 ->
@@ -2099,10 +2913,28 @@ machine coerce_loop(
                                     },
                                 _ -> {
                                     let next_res: u32 = match res != INVALID_U32 {
-                                        true -> mk_lam(a, fr.a, res),
+                                        true -> mk_lam_slice(h, terms, fr.a, res),
                                         _ -> INVALID_U32
                                     };
-                                    coerce_loop(a, work, false, next_res, rem, frames, top_idx, pot - 1u32, memo, memo_len)
+                                    coerce_loop(
+                                        h,
+                                        terms,
+                                        work,
+                                        false,
+                                        next_res,
+                                        rem,
+                                        frames,
+                                        top_idx,
+                                        pot - 1u32,
+                                        memo,
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
+                                    )
                                 }
                             },
                         6u8 ->
@@ -2115,10 +2947,11 @@ machine coerce_loop(
                                 _ ->
                                     match res != INVALID_U32 {
                                         true -> {
-                                            let s_ev: u32 = mk_snd(a, fr.c);
+                                            let s_ev: u32 = mk_snd_slice(h, terms, fr.c);
                                             frames[top_idx as u64] = CoerceFrame { kind: 7u8, a: res, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
                                             coerce_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 CoerceWork { kind: 0u8, p: fr.d, g: fr.f, e: s_ev },
                                                 true,
                                                 INVALID_U32,
@@ -2127,10 +2960,35 @@ machine coerce_loop(
                                                 sp,
                                                 pot - 1u32,
                                                 memo,
-                                                memo_len
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
                                             )
                                         },
-                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, pot - 3u32, memo, memo_len)
+                                        _ ->
+                                            coerce_loop(
+                                                h,
+                                                terms,
+                                                work,
+                                                false,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                top_idx,
+                                                pot - 3u32,
+                                                memo,
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
+                                            )
                                     }
                             },
                         7u8 ->
@@ -2142,10 +3000,28 @@ machine coerce_loop(
                                     },
                                 _ -> {
                                     let next_res: u32 = match res != INVALID_U32 {
-                                        true -> mk_pair(a, fr.a, res),
+                                        true -> mk_pair_slice(h, terms, fr.a, res),
                                         _ -> INVALID_U32
                                     };
-                                    coerce_loop(a, work, false, next_res, rem, frames, top_idx, pot - 1u32, memo, memo_len)
+                                    coerce_loop(
+                                        h,
+                                        terms,
+                                        work,
+                                        false,
+                                        next_res,
+                                        rem,
+                                        frames,
+                                        top_idx,
+                                        pot - 1u32,
+                                        memo,
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
+                                    )
                                 }
                             },
                         8u8 ->
@@ -2158,12 +3034,13 @@ machine coerce_loop(
                                 _ ->
                                     match res != INVALID_U32 {
                                         true -> {
-                                            let zb: u32 = mk_lam(a, fr.a, res);
-                                            let h: u32 = mk_var(a, 0u32);
+                                            let zb: u32 = mk_lam_slice(h, terms, fr.a, res);
+                                            let h_var: u32 = mk_var_slice(h, terms, 0u32);
                                             frames[top_idx as u64] = CoerceFrame { kind: 9u8, a: fr.b, b: zb, c: fr.f, d: 0u32, f: 0u32 };
                                             coerce_loop(
-                                                a,
-                                                CoerceWork { kind: 0u8, p: fr.b, g: fr.d, e: h },
+                                                h,
+                                                terms,
+                                                CoerceWork { kind: 0u8, p: fr.b, g: fr.d, e: h_var },
                                                 true,
                                                 INVALID_U32,
                                                 rem,
@@ -2171,10 +3048,35 @@ machine coerce_loop(
                                                 sp,
                                                 pot - 1u32,
                                                 memo,
-                                                memo_len
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
                                             )
                                         },
-                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, pot - 3u32, memo, memo_len)
+                                        _ ->
+                                            coerce_loop(
+                                                h,
+                                                terms,
+                                                work,
+                                                false,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                top_idx,
+                                                pot - 3u32,
+                                                memo,
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
+                                            )
                                     }
                             },
                         9u8 ->
@@ -2187,12 +3089,30 @@ machine coerce_loop(
                                 _ -> {
                                     let next_res: u32 = match res != INVALID_U32 {
                                         true -> {
-                                            let ob: u32 = mk_lam(a, fr.a, res);
-                                            eq_intern(a, EqTerm { kind: TK_CASE_TWO_ELIM, a: fr.b, b: ob, c: fr.c, val: 0i64 })
+                                            let ob: u32 = mk_lam_slice(h, terms, fr.a, res);
+                                            eq_intern_slice(h, terms, EqTerm { kind: TK_CASE_TWO_ELIM, a: fr.b, b: ob, c: fr.c, val: 0i64 })
                                         },
                                         _ -> INVALID_U32
                                     };
-                                    coerce_loop(a, work, false, next_res, rem, frames, top_idx, pot - 1u32, memo, memo_len)
+                                    coerce_loop(
+                                        h,
+                                        terms,
+                                        work,
+                                        false,
+                                        next_res,
+                                        rem,
+                                        frames,
+                                        top_idx,
+                                        pot - 1u32,
+                                        memo,
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
+                                    )
                                 }
                             },
                         10u8 ->
@@ -2205,10 +3125,11 @@ machine coerce_loop(
                                 _ ->
                                     match res == INVALID_U32 {
                                         true -> {
-                                            let s_ev: u32 = mk_snd(a, fr.c);
+                                            let s_ev: u32 = mk_snd_slice(h, terms, fr.c);
                                             frames[top_idx as u64] = CoerceFrame { kind: 11u8, a: fr.a, b: fr.b, c: fr.c, d: 0u32, f: 0u32 };
                                             coerce_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 CoerceWork { kind: 0u8, p: fr.d, g: fr.b, e: s_ev },
                                                 true,
                                                 INVALID_U32,
@@ -2217,10 +3138,35 @@ machine coerce_loop(
                                                 sp,
                                                 pot - 1u32,
                                                 memo,
-                                                memo_len
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
                                             )
                                         },
-                                        _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, pot - 9u32, memo, memo_len)
+                                        _ ->
+                                            coerce_loop(
+                                                h,
+                                                terms,
+                                                work,
+                                                false,
+                                                res,
+                                                rem,
+                                                frames,
+                                                top_idx,
+                                                pot - 9u32,
+                                                memo,
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
+                                            )
                                     }
                             },
                         11u8 ->
@@ -2234,7 +3180,8 @@ machine coerce_loop(
                                     match res == INVALID_U32 {
                                         true ->
                                             coerce_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 CoerceWork { kind: 4u8, p: fr.a, g: fr.b, e: fr.c },
                                                 true,
                                                 INVALID_U32,
@@ -2243,9 +3190,34 @@ machine coerce_loop(
                                                 top_idx,
                                                 pot - 1u32,
                                                 memo,
-                                                memo_len
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
                                             ),
-                                        _ -> coerce_loop(a, work, false, res, rem, frames, top_idx, pot - 7u32, memo, memo_len)
+                                        _ ->
+                                            coerce_loop(
+                                                h,
+                                                terms,
+                                                work,
+                                                false,
+                                                res,
+                                                rem,
+                                                frames,
+                                                top_idx,
+                                                pot - 7u32,
+                                                memo,
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
+                                            )
                                     }
                             },
                         12u8 ->
@@ -2260,7 +3232,8 @@ machine coerce_loop(
                                         true -> {
                                             frames[top_idx as u64] = CoerceFrame { kind: 7u8, a: res, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
                                             coerce_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 CoerceWork { kind: 0u8, p: fr.a, g: fr.d, e: fr.c },
                                                 true,
                                                 INVALID_U32,
@@ -2269,10 +3242,35 @@ machine coerce_loop(
                                                 sp,
                                                 pot - 1u32,
                                                 memo,
-                                                memo_len
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
                                             )
                                         },
-                                        _ -> coerce_loop(a, work, false, INVALID_U32, rem, frames, top_idx, pot - 3u32, memo, memo_len)
+                                        _ ->
+                                            coerce_loop(
+                                                h,
+                                                terms,
+                                                work,
+                                                false,
+                                                INVALID_U32,
+                                                rem,
+                                                frames,
+                                                top_idx,
+                                                pot - 3u32,
+                                                memo,
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
+                                            )
                                     }
                             },
                         13u8 ->
@@ -2285,14 +3283,33 @@ machine coerce_loop(
                                 _ ->
                                     match res != INVALID_U32 {
                                         true -> {
-                                            let t0: u32 = a.two_zero;
-                                            let tagged: u32 = mk_pair(a, t0, res);
-                                            coerce_loop(a, work, false, tagged, rem, frames, top_idx, pot - 3u32, memo, memo_len)
+                                            let t0: u32 = h.two_zero;
+                                            let tagged: u32 = mk_pair_slice(h, terms, t0, res);
+                                            coerce_loop(
+                                                h,
+                                                terms,
+                                                work,
+                                                false,
+                                                tagged,
+                                                rem,
+                                                frames,
+                                                top_idx,
+                                                pot - 3u32,
+                                                memo,
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
+                                            )
                                         },
                                         _ -> {
                                             frames[top_idx as u64] = CoerceFrame { kind: 14u8, a: 0u32, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
                                             coerce_loop(
-                                                a,
+                                                h,
+                                                terms,
                                                 CoerceWork { kind: 0u8, p: fr.a, g: fr.d, e: fr.c },
                                                 true,
                                                 INVALID_U32,
@@ -2301,7 +3318,13 @@ machine coerce_loop(
                                                 sp,
                                                 pot - 1u32,
                                                 memo,
-                                                memo_len
+                                                memo_len,
+                                                inh_stack,
+                                                term_state,
+                                                term_val,
+                                                ref_p_stack,
+                                                ref_e_stack,
+                                                ref_visited
                                             )
                                         }
                                     }
@@ -2316,12 +3339,30 @@ machine coerce_loop(
                                 _ -> {
                                     let tagged: u32 = match res != INVALID_U32 {
                                         true -> {
-                                            let t1: u32 = a.two_one;
-                                            mk_pair(a, t1, res)
+                                            let t1: u32 = h.two_one;
+                                            mk_pair_slice(h, terms, t1, res)
                                         },
                                         _ -> INVALID_U32
                                     };
-                                    coerce_loop(a, work, false, tagged, rem, frames, top_idx, pot - 1u32, memo, memo_len)
+                                    coerce_loop(
+                                        h,
+                                        terms,
+                                        work,
+                                        false,
+                                        tagged,
+                                        rem,
+                                        frames,
+                                        top_idx,
+                                        pot - 1u32,
+                                        memo,
+                                        memo_len,
+                                        inh_stack,
+                                        term_state,
+                                        term_val,
+                                        ref_p_stack,
+                                        ref_e_stack,
+                                        ref_visited
+                                    )
                                 }
                             },
                         _ -> CoercionResult {
@@ -2335,6 +3376,51 @@ machine coerce_loop(
     }
 }
 
+public machine oriented_coercion_slice(
+    h: @mutable EqArenaHeader,
+    terms: @mutable [EqTerm],
+    prem: u32,
+    goal: u32,
+    ev: u32,
+    budget: u32,
+    frames: @mutable [CoerceFrame],
+    memo: @mutable [u64],
+    inh_stack: @mutable [InhFrame],
+    term_state: @mutable [u8],
+    term_val: @mutable [u32],
+    ref_p_stack: @mutable [u32],
+    ref_e_stack: @mutable [u32],
+    ref_visited: @mutable [bool]
+) -> CoercionResult
+    reaches none
+{
+    mutable memo_len: [u32; 1];
+    memo_len[0u64] = 0u32;
+    let clamped_budget: u32 = match budget <= 4000000u32 {
+        true -> budget,
+        _ -> 4000000u32
+    };
+    coerce_loop(
+        h,
+        terms,
+        CoerceWork { kind: 0u8, p: prem, g: goal, e: ev },
+        true,
+        INVALID_U32,
+        clamped_budget,
+        frames,
+        0u32,
+        1u32,
+        memo,
+        @mutable memo_len[..],
+        inh_stack,
+        term_state,
+        term_val,
+        ref_p_stack,
+        ref_e_stack,
+        ref_visited
+    )
+}
+
 public machine oriented_coercion(
     a: @mutable EqArena,
     prem: u32,
@@ -2344,24 +3430,31 @@ public machine oriented_coercion(
 ) -> CoercionResult
     reaches none
 {
+    mutable h: EqArenaHeader = arena_to_header(a);
     mutable frames: [CoerceFrame; 64];
     mutable memo: [u64; 64];
-    mutable memo_len: [u32; 1];
-    memo_len[0u64] = 0u32;
-    let clamped_budget: u32 = match budget <= 4000000u32 {
-        true -> budget,
-        _ -> 4000000u32
-    };
-    coerce_loop(
-        a,
-        CoerceWork { kind: 0u8, p: prem, g: goal, e: ev },
-        true,
-        INVALID_U32,
-        clamped_budget,
+    mutable inh_stack: [InhFrame; 32];
+    mutable term_state: [u8; 128] = zero_value::<[u8; 128]>();
+    mutable term_val: [u32; 128] = zero_value::<[u32; 128]>();
+    mutable ref_p_stack: [u32; 64];
+    mutable ref_e_stack: [u32; 64];
+    mutable ref_visited: [bool; 128] = zero_value::<[bool; 128]>();
+    let res: CoercionResult = oriented_coercion_slice(
+        @mutable h,
+        @mutable a.terms[..],
+        prem,
+        goal,
+        ev,
+        budget,
         @mutable frames[..],
-        0u32,
-        1u32,
         @mutable memo[..],
-        @mutable memo_len[..]
-    )
+        @mutable inh_stack[..],
+        @mutable term_state[..],
+        @mutable term_val[..],
+        @mutable ref_p_stack[..],
+        @mutable ref_e_stack[..],
+        @mutable ref_visited[..]
+    );
+    header_to_arena(a, h);
+    res
 }
