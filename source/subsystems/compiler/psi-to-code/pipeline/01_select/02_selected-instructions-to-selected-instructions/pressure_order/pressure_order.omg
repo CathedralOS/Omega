@@ -477,33 +477,37 @@ machine is_leaf_inputs_sorted(
 machine sift_down_leaf_inputs(
     inputs: @mutable [LeafInput],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= inputs.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 4611686018427387903u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_len {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && leaf_input_lt(inputs[left_child], inputs[right_child]) {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match leaf_input_lt(inputs[left_child], inputs[right_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match leaf_input_lt(inputs[root_index], inputs[largest_child]) {
-                        false -> {},
-                        true -> {
-                            let tmp: LeafInput = inputs[root_index];
-                            inputs[root_index] = inputs[largest_child];
-                            inputs[largest_child] = tmp;
-                            sift_down_leaf_inputs(inputs, heap_len, largest_child, steps_remaining - 1u64)
-                        }
                     }
+                },
+                false -> left_child
+            };
+            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && leaf_input_lt(
+                    inputs[root_index],
+                    inputs[largest_child]
+                ) {
+                false -> {},
+                true -> {
+                    let tmp: LeafInput = inputs[root_index];
+                    inputs[root_index] = inputs[largest_child];
+                    inputs[largest_child] = tmp;
+                    sift_down_leaf_inputs(inputs, heap_len, largest_child)
                 }
             }
         }
@@ -522,7 +526,7 @@ machine build_leaf_inputs_heap(
         false -> {},
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_leaf_inputs(inputs, cnt, node_index, 64u64);
+            sift_down_leaf_inputs(inputs, cnt, node_index);
             build_leaf_inputs_heap(inputs, cnt, node_index)
         }
     }
@@ -542,7 +546,7 @@ machine extract_leaf_inputs_heap(
             let top: LeafInput = inputs[0u64];
             inputs[0u64] = inputs[last_index];
             inputs[last_index] = top;
-            sift_down_leaf_inputs(inputs, last_index, 0u64, 64u64);
+            sift_down_leaf_inputs(inputs, last_index, 0u64);
             extract_leaf_inputs_heap(inputs, last_index)
         }
     }
@@ -587,33 +591,34 @@ machine is_u32_sorted(
 machine sift_down_u32(
     values: @mutable [u32],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= values.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 4611686018427387903u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_len {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && values[left_child] < values[right_child] {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match values[left_child] < values[right_child] {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match values[root_index] < values[largest_child] {
-                        false -> {},
-                        true -> {
-                            let tmp: u32 = values[root_index];
-                            values[root_index] = values[largest_child];
-                            values[largest_child] = tmp;
-                            sift_down_u32(values, heap_len, largest_child, steps_remaining - 1u64)
-                        }
                     }
+                },
+                false -> left_child
+            };
+            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && values[root_index] < values[largest_child] {
+                false -> {},
+                true -> {
+                    let tmp: u32 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = tmp;
+                    sift_down_u32(values, heap_len, largest_child)
                 }
             }
         }
@@ -632,7 +637,7 @@ machine build_u32_heap(
         false -> {},
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_u32(values, cnt, node_index, 64u64);
+            sift_down_u32(values, cnt, node_index);
             build_u32_heap(values, cnt, node_index)
         }
     }
@@ -652,7 +657,7 @@ machine extract_u32_heap(
             let top: u32 = values[0u64];
             values[0u64] = values[last_index];
             values[last_index] = top;
-            sift_down_u32(values, last_index, 0u64, 64u64);
+            sift_down_u32(values, last_index, 0u64);
             extract_u32_heap(values, last_index)
         }
     }

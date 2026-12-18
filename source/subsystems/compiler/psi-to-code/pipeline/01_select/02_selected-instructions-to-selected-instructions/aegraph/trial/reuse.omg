@@ -68,53 +68,37 @@ machine u64_is_sorted_loop(
 machine u64_sift_down(
     items: @mutable [u64],
     len: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires len <= items.length && root < len
-    terminates by steps_remaining
+    terminates by len - root
 {
-    transition steps_remaining == 0u64 || root >= 4611686018427387903u64 {
-        true -> {},
-        _ -> {
-            let left: u64 = root + root + 1u64;
-            transition left >= len {
-                true -> {},
-                _ -> {
-                    let right: u64 = left + 1u64;
-                    let best_child: u64 = pick_larger_u64_child(items, len, left, right);
-                    transition items[root] < items[best_child] {
-                        true -> {
-                            let tmp: u64 = items[root];
-                            items[root] = items[best_child];
-                            items[best_child] = tmp;
-                            u64_sift_down(items, len, best_child, steps_remaining - 1u64)
-                        },
-                        _ -> {}
+    let tail_count: u64 = len - root;
+    transition tail_count > root + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = len - (rem_after_left - 1u64);
+                    match items[left] < items[right] {
+                        true -> right,
+                        _ -> left
                     }
-                }
+                },
+                _ -> left
+            };
+            transition best_child > root && len - best_child < len - root && items[root] < items[best_child] {
+                true -> {
+                    let tmp: u64 = items[root];
+                    items[root] = items[best_child];
+                    items[best_child] = tmp;
+                    u64_sift_down(items, len, best_child)
+                },
+                _ -> {}
             }
         }
-    }
-}
-
-machine pick_larger_u64_child(
-    items: @[u64],
-    len: u64,
-    left: u64,
-    right: u64
-) -> u64
-    requires len <= items.length && left < len && right >= left
-    ensures result < len && result >= left
-{
-    transition right < len {
-        true -> {
-            transition items[right] > items[left] {
-                true -> right,
-                _ -> left
-            }
-        },
-        _ -> left
     }
 }
 
@@ -130,7 +114,7 @@ machine u64_heapify_loop(
         true -> {},
         _ -> {
             let idx: u64 = rem - 1u64;
-            u64_sift_down(items, len, idx, 64u64);
+            u64_sift_down(items, len, idx);
             u64_heapify_loop(items, len, idx)
         }
     }
@@ -150,7 +134,7 @@ machine u64_drain_heap_loop(
             let top: u64 = items[0u64];
             items[0u64] = items[last];
             items[last] = top;
-            u64_sift_down(items, last, 0u64, 64u64);
+            u64_sift_down(items, last, 0u64);
             u64_drain_heap_loop(items, last)
         }
     }
@@ -260,54 +244,38 @@ machine snapshots_is_sorted_loop(
     }
 }
 
-machine pick_larger_snapshot_child(
-    rows: @[ReuseSnapshot],
-    len: u64,
-    left: u64,
-    right: u64
-) -> u64
-    requires len <= rows.length && left < len && right >= left
-    ensures result < len && result >= left
-{
-    transition right < len {
-        true -> {
-            transition rows[right].key.machine > rows[left].key.machine {
-                true -> right,
-                _ -> left
-            }
-        },
-        _ -> left
-    }
-}
-
 machine snapshots_sift_down(
     rows: @mutable [ReuseSnapshot],
     len: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires len <= rows.length && root < len
-    terminates by steps_remaining
+    terminates by len - root
 {
-    transition steps_remaining == 0u64 || root >= 4611686018427387903u64 {
-        true -> {},
-        _ -> {
-            let left: u64 = root + root + 1u64;
-            transition left >= len {
-                true -> {},
-                _ -> {
-                    let right: u64 = left + 1u64;
-                    let best_child: u64 = pick_larger_snapshot_child(rows, len, left, right);
-                    transition rows[root].key.machine < rows[best_child].key.machine {
-                        true -> {
-                            let tmp: ReuseSnapshot = rows[root];
-                            rows[root] = rows[best_child];
-                            rows[best_child] = tmp;
-                            snapshots_sift_down(rows, len, best_child, steps_remaining - 1u64)
-                        },
-                        _ -> {}
+    let tail_count: u64 = len - root;
+    transition tail_count > root + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = len - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = len - (rem_after_left - 1u64);
+                    match rows[left].key.machine < rows[right].key.machine {
+                        true -> right,
+                        _ -> left
                     }
-                }
+                },
+                _ -> left
+            };
+            transition best_child > root && len - best_child < len - root && rows[root].key.machine < rows[best_child].key.machine {
+                true -> {
+                    let tmp: ReuseSnapshot = rows[root];
+                    rows[root] = rows[best_child];
+                    rows[best_child] = tmp;
+                    snapshots_sift_down(rows, len, best_child)
+                },
+                _ -> {}
             }
         }
     }
@@ -325,7 +293,7 @@ machine snapshots_heapify_loop(
         true -> {},
         _ -> {
             let idx: u64 = rem - 1u64;
-            snapshots_sift_down(rows, len, idx, 64u64);
+            snapshots_sift_down(rows, len, idx);
             snapshots_heapify_loop(rows, len, idx)
         }
     }
@@ -345,7 +313,7 @@ machine snapshots_drain_heap_loop(
             let top: ReuseSnapshot = rows[0u64];
             rows[0u64] = rows[last];
             rows[last] = top;
-            snapshots_sift_down(rows, last, 0u64, 64u64);
+            snapshots_sift_down(rows, last, 0u64);
             snapshots_drain_heap_loop(rows, last)
         }
     }
