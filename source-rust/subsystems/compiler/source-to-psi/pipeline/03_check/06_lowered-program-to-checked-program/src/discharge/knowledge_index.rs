@@ -131,6 +131,14 @@ struct ValueRowRef {
     row_idx: u32,
 }
 
+/// Zero-clone view of dominating assumptions borrowed from [`SharedKnowledgeIndex`].
+/// Callers that actually emit a kernel-verified proof clone only on the proof path.
+pub(crate) struct BorrowedHypotheses<'a> {
+    pub(crate) assumption_rows: Vec<KnowledgeId>,
+    pub(crate) assumptions: Vec<&'a Proposition>,
+    pub(crate) axioms: Vec<Proposition>,
+}
+
 /// Immutable per-machine knowledge index built once per wave or discharge pass
 /// and shared across parallel worker threads via [`KnowledgeIndexPool`].
 pub(crate) struct SharedKnowledgeIndex {
@@ -138,6 +146,10 @@ pub(crate) struct SharedKnowledgeIndex {
     row_points: Vec<ProgramPoint>,
     row_is_axiom: Vec<bool>,
     row_props: Vec<Option<terminal_check_tables::FactId>>,
+    // Lazily decoded propositions shared across every worker thread in
+    // `KnowledgeIndexPool`, avoiding repeated O(N^2) tree reconstruction
+    // and cloning across sibling branch queries.
+    cached_propositions: Vec<std::sync::OnceLock<Proposition>>,
     row_locations: Vec<RowLocation>,
     bad_rows: Vec<(KnowledgeId, ProgramPoint)>,
     block_row_offsets: Vec<u32>,
@@ -620,6 +632,9 @@ impl SharedKnowledgeIndex {
             row_ids,
             row_points,
             row_is_axiom,
+            cached_propositions: (0..row_props.len())
+                .map(|_| std::sync::OnceLock::new())
+                .collect(),
             row_props,
             row_locations,
             bad_rows,
@@ -785,6 +800,18 @@ impl SharedKnowledgeIndex {
         Ok(total)
     }
 
+    fn proposition_ref(
+        &self,
+        propositions: &terminal_check_tables::MachinePropositions,
+        row_idx: usize,
+    ) -> &Proposition {
+        self.cached_propositions[row_idx].get_or_init(|| {
+            propositions
+                .get(self.row_props[row_idx].expect("validated row"))
+                .expect("validated proposition")
+        })
+    }
+
     fn materialize(
         &self,
         propositions: &terminal_check_tables::MachinePropositions,
@@ -804,9 +831,7 @@ impl SharedKnowledgeIndex {
         for &row_idx in rows {
             let idx = row_idx as usize;
             let row = self.row_ids[idx];
-            let proposition = propositions
-                .get(self.row_props[idx].expect("validated row"))
-                .expect("validated proposition");
+            let proposition = self.proposition_ref(propositions, idx).clone();
             if self.row_is_axiom[idx] {
                 axiom_rows.push(row);
                 axioms.push(proposition);
@@ -818,6 +843,39 @@ impl SharedKnowledgeIndex {
         Hypotheses {
             assumption_rows,
             axiom_rows,
+            assumptions,
+            axioms,
+        }
+    }
+
+    fn materialize_borrowed(
+        &self,
+        propositions: &terminal_check_tables::MachinePropositions,
+        rows: &[u32],
+    ) -> BorrowedHypotheses<'_> {
+        let mut axiom_count = 0usize;
+        for &row_idx in rows {
+            if self.row_is_axiom[row_idx as usize] {
+                axiom_count += 1;
+            }
+        }
+        let assumption_count = rows.len() - axiom_count;
+        let mut assumption_rows = Vec::with_capacity(assumption_count);
+        let mut assumptions = Vec::with_capacity(assumption_count);
+        let mut axioms = Vec::with_capacity(axiom_count);
+        for &row_idx in rows {
+            let idx = row_idx as usize;
+            let row = self.row_ids[idx];
+            let proposition = self.proposition_ref(propositions, idx);
+            if self.row_is_axiom[idx] {
+                axioms.push(proposition.clone());
+            } else {
+                assumption_rows.push(row);
+                assumptions.push(proposition);
+            }
+        }
+        BorrowedHypotheses {
+            assumption_rows,
             assumptions,
             axioms,
         }
@@ -869,6 +927,81 @@ impl KnowledgeIndex {
         (visit_stamp, kept_stamp)
     }
 
+    pub(crate) fn full_borrowed(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+    ) -> Checked<BorrowedHypotheses<'_>> {
+        self.collect_full_rows(graph, tables, id, concerns, point)?;
+        Ok(self
+            .shared
+            .materialize_borrowed(&tables.propositions, &self.kept_rows))
+    }
+
+    fn collect_full_rows(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+    ) -> Checked<()> {
+        self.shared
+            .check_bad_rows(graph, tables, id, concerns, point)?;
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+        let shared = &*self.shared;
+        self.kept_rows.clear();
+        let mut cursor = Some(used_block);
+        while let Some(block) = cursor {
+            let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+            let rows = shared.block_rows_of(slot);
+            if block == used_block {
+                let limit = rows.partition_point(|row| row.pos <= used_pos);
+                for row in &rows[..limit] {
+                    self.kept_rows.push(row.row_idx);
+                }
+            } else {
+                for row in rows {
+                    self.kept_rows.push(row.row_idx);
+                }
+            }
+            for &row_idx in shared.edge_target_rows_of(slot) {
+                self.kept_rows.push(row_idx);
+            }
+            cursor = graph.immediate_dominator(block)?;
+        }
+        if let ProgramPoint::Edge(edge) = point {
+            let start = shared
+                .exact_edge_rows
+                .partition_point(|&(candidate, _)| candidate < edge);
+            for &(candidate, row_idx) in &shared.exact_edge_rows[start..] {
+                if candidate != edge {
+                    break;
+                }
+                self.kept_rows.push(row_idx);
+            }
+        }
+        for &row_idx in &shared.cleanup_rows {
+            if shared.dominates_row(
+                graph,
+                row_idx as usize,
+                point,
+                used_block,
+                used_pos,
+                used_dom,
+            )? {
+                self.kept_rows.push(row_idx);
+            }
+        }
+        if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
+            self.kept_rows.sort_unstable();
+        }
+        Ok(())
+    }
+
     pub(crate) fn full(
         &mut self,
         graph: &Graph,
@@ -877,61 +1010,10 @@ impl KnowledgeIndex {
         concerns: Construct,
         point: ProgramPoint,
     ) -> Checked<Hypotheses> {
-        let shared = &*self.shared;
-        shared.check_bad_rows(graph, tables, id, concerns, point)?;
-        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
-        self.kept_rows.clear();
-        let is_cleanup = matches!(
-            point,
-            ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. }
-        );
-        let mut cur = Some(used_block);
-        while let Some(block) = cur {
-            let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
-            let rows = shared.block_rows_of(slot);
-            let limit = if block == used_block {
-                rows.partition_point(|row| row.pos <= used_pos)
-            } else {
-                rows.len()
-            };
-            for row in &rows[..limit] {
-                self.kept_rows.push(row.row_idx);
-            }
-            for &row_idx in shared.edge_target_rows_of(slot) {
-                if !is_cleanup || graph.dominates(shared.row_points[row_idx as usize], point)? {
-                    self.kept_rows.push(row_idx);
-                }
-            }
-            cur = graph.immediate_dominator(block)?;
-        }
-        if let ProgramPoint::Edge(used_edge) = point {
-            let start = shared
-                .exact_edge_rows
-                .partition_point(|&(edge, _)| edge < used_edge);
-            for &(edge, row_idx) in &shared.exact_edge_rows[start..] {
-                if edge != used_edge {
-                    break;
-                }
-                let already_counted = match shared.row_locations[row_idx as usize] {
-                    RowLocation::EdgeDominated { target } => {
-                        graph.dominance_of(target)?.dominates(used_dom)
-                    }
-                    _ => false,
-                };
-                if !already_counted {
-                    self.kept_rows.push(row_idx);
-                }
-            }
-        }
-        for &row_idx in &shared.cleanup_rows {
-            if graph.dominates(shared.row_points[row_idx as usize], point)? {
-                self.kept_rows.push(row_idx);
-            }
-        }
-        if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
-            self.kept_rows.sort_unstable();
-        }
-        Ok(shared.materialize(&tables.propositions, &self.kept_rows))
+        self.collect_full_rows(graph, tables, id, concerns, point)?;
+        Ok(self
+            .shared
+            .materialize(&tables.propositions, &self.kept_rows))
     }
 
     /// Dominating hypotheses at `ProgramPoint::BlockEntry(block)` narrowed to
@@ -940,14 +1022,14 @@ impl KnowledgeIndex {
     /// ground rows. Returns `Ok(None)` when `block` introduces no new knowledge
     /// rows at all, so any contradiction at `block` would already hold before
     /// the branch.
-    pub(crate) fn narrowed_for_block_entry(
+    pub(crate) fn narrowed_borrowed_for_block_entry(
         &mut self,
         graph: &Graph,
         tables: &MachineTables,
         id: MachineId,
         concerns: Construct,
         block: BlockId,
-    ) -> Checked<Option<Hypotheses>> {
+    ) -> Checked<Option<BorrowedHypotheses<'_>>> {
         let point = ProgramPoint::BlockEntry(block);
         self.shared
             .check_bad_rows(graph, tables, id, concerns, point)?;
@@ -960,7 +1042,9 @@ impl KnowledgeIndex {
             return Ok(None);
         }
         if self.shared.has_incomplete_rows {
-            return self.full(graph, tables, id, concerns, point).map(Some);
+            return self
+                .full_borrowed(graph, tables, id, concerns, point)
+                .map(Some);
         }
         let val_stamp = self.next_val_stamp();
         let (visit_stamp, kept_stamp) = self.next_row_stamps();
@@ -1029,9 +1113,10 @@ impl KnowledgeIndex {
         if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
             self.kept_rows.sort_unstable();
         }
-        Ok(Some(
-            shared.materialize(&tables.propositions, &self.kept_rows),
-        ))
+        Ok(Some(shared.materialize_borrowed(
+            &tables.propositions,
+            &self.kept_rows,
+        )))
     }
 
     pub(crate) fn narrowed_or_full(

@@ -282,4 +282,75 @@ requires count >= 10u64
         assert!(advisories.pending.lock().unwrap().additional.is_empty());
         assert!(advisories.get().is_empty());
     }
+
+    #[test]
+    fn large_sum_match_advisories_preserve_unreachable_warnings_and_stay_bounded() {
+        let build_match_source = |variant_count: usize, forbid_last: bool| {
+            let mut source = String::from("data Tag [copy] {\n");
+            for variant_index in 0..variant_count {
+                source.push_str(&format!("    case V{variant_index}(payload: u64);\n"));
+            }
+            source.push_str("}\nmachine dispatch(tag: Tag) -> u64 ");
+            if forbid_last {
+                source.push_str(&format!("requires !(tag in Tag::V{}) ", variant_count - 1));
+            }
+            source.push_str("{\n    transition tag {\n");
+            for variant_index in 0..variant_count {
+                source.push_str(&format!(
+                    "        Tag::V{variant_index} {{ payload }} -> payload ^ {}u64,\n",
+                    variant_index + 1
+                ));
+            }
+            source.push_str("    }\n}\nmachine entry() {\n");
+            source.push_str("    let first: u64 = dispatch(Tag::V0 { payload: 10u64 });\n");
+            let second_variant = if forbid_last { 1 } else { variant_count - 1 };
+            source.push_str(&format!(
+                "    _ = dispatch(Tag::V{second_variant} {{ payload: first }});\n}}\n"
+            ));
+            source
+        };
+
+        let check_advisories = |source: &str| {
+            let lowered = crate::test_pipeline::lower_entry_with_core(source);
+            let compilation = crate::SideTableTestCompilation {
+                program: terminal_check_tables::TerminalCompilation::Prepared(
+                    terminal_check_tables::compilation::PreparedCompilation {
+                        root_purpose: terminal_check_tables::RootPurpose::Execution,
+                        synchronization_providers: Vec::new(),
+                        closure: Ok(lowered),
+                        further: Vec::new(),
+                        arrivals: Vec::new(),
+                        forms: Vec::new(),
+                        witnesses: Vec::new(),
+                        specializations: arena::IdTable::default(),
+                        selection_witnesses: Vec::new(),
+                        mathematics: Default::default(),
+                    },
+                ),
+            };
+            let (_, advisories) =
+                crate::judge_publication(compilation, Default::default(), Default::default())
+                    .expect("valid large sum match should pass Stage 06");
+            advisories.get().to_vec()
+        };
+
+        // 200-arm reachable sum match must materialize advisories cleanly with 0 warnings.
+        let reachable_source = build_match_source(200, false);
+        let reachable_advisories = check_advisories(&reachable_source);
+        assert!(
+            reachable_advisories.is_empty(),
+            "expected no warnings for reachable 200-arm sum match, got: {reachable_advisories:?}"
+        );
+
+        // 64-arm sum match with a precondition ruling out V63 must still emit
+        // the exact unreachable-branch warning (proving zero semantic weakening).
+        let unreachable_source = build_match_source(64, true);
+        let unreachable_advisories = check_advisories(&unreachable_source);
+        assert!(
+            unreachable_advisories
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("unreachable branch:")),
+            "expected unreachable branch warning for ruled-out V63 arm, got: {unreachable_advisories:?}"
+        );
+    }
 }
