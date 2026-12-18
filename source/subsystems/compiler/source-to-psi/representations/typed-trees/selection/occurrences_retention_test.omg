@@ -2,6 +2,7 @@
 
 use type_records/type_occurrences.omg as to;
 use selection/live_application_retention.omg as lr;
+use typed_trees_entrypoints.omg as entry;
 
 public data OccurrencesRetentionTestBufs {
     occ_graph: |to|::OccurrenceGraph;
@@ -11,6 +12,12 @@ public data OccurrencesRetentionTestBufs {
     filtered: |to|::FilteredOccurrences;
     ret_in: |lr|::RetentionInput;
     ret_out: |lr|::RetentionResult;
+    big_captures: [|lr|::CapturedSupplyRow; 161];
+    big_data_apps: [|lr|::DataImplAppRow; 80];
+    big_trait_apps: [|lr|::TraitImplAppRow; 80];
+    big_supplies_out: [|lr|::SupplyPair; 80];
+    big_data_out: [u32; 80];
+    big_trait_out: [u32; 80];
 }
 
 public trait OccurrencesRetentionTests {
@@ -332,4 +339,140 @@ public machine test_live_application_retention_overflow_rejected(
 
     let rc: u8 = |lr|::lr_retain_live_applications(@bufs.ret_in, @mutable bufs.ret_out);
     assert_check(rc == |lr|::LR_ERR_OVERFLOW);
+}
+
+public machine test_live_application_retention_unbounded_heapsort_and_capacity(
+    bufs: @mutable OccurrencesRetentionTestBufs
+)
+    satisfies OccurrencesRetentionTests::run
+    crashes? Trap
+{
+    // 160 reverse-ordered capture rows (two interleaved waves of 80 distinct pairs > LR_MAX_ITEMS=64)
+    // into an exact-capacity 80-slot `big_supplies_out` slice, plus 80 removed-owner data apps
+    // rescued via captured supplies and 80 live trait apps.
+    let parents: [|lr|::ParentRow; 1] = [|lr|::ParentRow { symbol: 101u32, parent: 100u32 }];
+    let removed: [u32; 1] = [100u32];
+    let live_m: [u32; 1] = [900u32];
+    let cap_inst: [u32; 1] = [900u32];
+    let roots: [|lr|::AppliedRootRow; 1] = [|lr|::AppliedRootRow { argument_owner: 7u32, app_sig: 700u64 }];
+
+    fill_big_retention(@mutable bufs.big_captures[..], @mutable bufs.big_data_apps[..], @mutable bufs.big_trait_apps[..], 0u64, 80u32);
+
+    let counts: |lr|::RetentionSliceCounts = |entry|::tte_retain_live_applications_into(
+        @parents[..],
+        @removed[..],
+        @live_m[..],
+        @cap_inst[..],
+        @bufs.big_captures[..160u64],
+        @bufs.big_data_apps[..],
+        @bufs.big_trait_apps[..],
+        @roots[..],
+        @mutable bufs.big_supplies_out[..],
+        @mutable bufs.big_data_out[..],
+        @mutable bufs.big_trait_out[..]
+    );
+    assert_check(counts.status == |lr|::LR_OK);
+    assert_check(counts.captured_supplies_len == 80u64);
+    assert_check(counts.retained_data_len == 80u64);
+    assert_check(counts.retained_trait_len == 80u64);
+    verify_big_supplies(@bufs.big_supplies_out[..], 0u64, 1u32);
+    assert_check(|entry|::tte_has_captured_supply_slice(@bufs.big_supplies_out[..], counts.captured_supplies_len, 42u32, 1042u64));
+    assert_check(!|entry|::tte_has_captured_supply_slice(@bufs.big_supplies_out[..], counts.captured_supplies_len, 42u32, 9999u64));
+
+    // Fail-closed negative twin 1: 81st distinct capture overflows 80-slot `big_supplies_out`.
+    bufs.big_captures[160u64] = |lr|::CapturedSupplyRow {
+        supplying_application: 999u32,
+        conformance_app_sig: 9999u64,
+        decls_start: 0u32,
+        decls_len: 1u32
+    };
+    let cap_oom: |lr|::RetentionSliceCounts = |entry|::tte_retain_live_applications_into(
+        @parents[..],
+        @removed[..],
+        @live_m[..],
+        @cap_inst[..],
+        @bufs.big_captures[..],
+        @bufs.big_data_apps[..],
+        @bufs.big_trait_apps[..],
+        @roots[..],
+        @mutable bufs.big_supplies_out[..],
+        @mutable bufs.big_data_out[..],
+        @mutable bufs.big_trait_out[..]
+    );
+    assert_check(cap_oom.status == |lr|::LR_ERR_OVERFLOW);
+
+    // Fail-closed negative twin 2: undersized `retained_data_out` (79 < 80) fails closed.
+    let data_oom: |lr|::RetentionSliceCounts = |entry|::tte_retain_live_applications_into(
+        @parents[..],
+        @removed[..],
+        @live_m[..],
+        @cap_inst[..],
+        @bufs.big_captures[..160u64],
+        @bufs.big_data_apps[..],
+        @bufs.big_trait_apps[..],
+        @roots[..],
+        @mutable bufs.big_supplies_out[..],
+        @mutable bufs.big_data_out[..79u64],
+        @mutable bufs.big_trait_out[..]
+    );
+    assert_check(data_oom.status == |lr|::LR_ERR_OVERFLOW);
+
+    machine fill_big_retention(
+        caps: @mutable [|lr|::CapturedSupplyRow],
+        dapps: @mutable [|lr|::DataImplAppRow],
+        tapps: @mutable [|lr|::TraitImplAppRow],
+        idx: u64,
+        app_desc: u32
+    )
+        requires caps.length >= 160u64 && dapps.length >= 80u64 && tapps.length >= 80u64 && idx <= 80u64 && app_desc <= 80u32
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 && app_desc > 0u32 {
+            false -> {},
+            true -> {
+                let sig: u64 = 1000u64 + (app_desc as u64);
+                let cap_row: |lr|::CapturedSupplyRow = |lr|::CapturedSupplyRow {
+                    supplying_application: app_desc,
+                    conformance_app_sig: sig,
+                    decls_start: 0u32,
+                    decls_len: 1u32
+                };
+                caps[idx] = cap_row;
+                caps[80u64 + idx] = cap_row;
+                dapps[idx] = |lr|::DataImplAppRow {
+                    id: app_desc,
+                    lexical_owner: 101u32,
+                    supplying_application: app_desc,
+                    conformance_app_sig: sig
+                };
+                tapps[idx] = |lr|::TraitImplAppRow {
+                    id: app_desc,
+                    source_owner: 101u32,
+                    supplying_owner: 200u32,
+                    has_scope: true,
+                    scope_arg_owner: 7u32,
+                    scope_app_sig: 700u64
+                };
+                fill_big_retention(caps, dapps, tapps, idx + 1u64, app_desc - 1u32)
+            }
+        }
+    }
+
+    machine verify_big_supplies(
+        pairs: @[|lr|::SupplyPair],
+        idx: u64,
+        expected_app: u32
+    )
+        requires pairs.length >= 80u64 && idx <= 80u64 && expected_app <= 81u32
+        terminates by 80u64 - idx
+        crashes? Trap
+    {
+        transition idx < 80u64 && expected_app <= 80u32 {
+            false -> {},
+            true -> {
+                assert_check(pairs[idx].supplying_application == expected_app && pairs[idx].conformance_app_sig == 1000u64 + (expected_app as u64));
+                verify_big_supplies(pairs, idx + 1u64, expected_app + 1u32)
+            }
+        }
+    }
 }
