@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "frame_application" };
-    _ = builder.tests.group::<|test|::FrameApplicationTests::run>();
+    _ = builder.tests.group::<|test|::FrameApplicationTests::run, |test|::run_frame_application_test>();
 }

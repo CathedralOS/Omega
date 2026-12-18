@@ -1553,3 +1553,132 @@ public machine pack_byte_literal_pool(
         false -> pack_literals_loop(source_bytes, slices, slice_count, text_offset, pool_out, offsets_out, dedup_scratch, 0u64, 0u64, 0u64)
     }
 }
+
+public data BlockOffsetLookup [copy] {
+    found: bool;
+    offset: u64;
+}
+
+// Dense SoA strict monotonicity check over `@[u32]` block IDs, mirroring
+// `relative_branches::validate_rows` (`blocks_strictly_sorted`).
+public machine block_ids_strictly_sorted(
+    block_ids: @[u32]
+) -> bool {
+    transition block_ids.length <= 1u64 {
+        true -> true,
+        false -> scan_strict(block_ids, 1u64)
+    }
+
+    machine scan_strict(
+        ids: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> true,
+            true -> {
+                let prev: u32 = ids[idx - 1u64];
+                let curr: u32 = ids[idx];
+                match prev < curr {
+                    false -> false,
+                    true -> scan_strict(ids, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `relative_branches::lookup_block_offset` over parallel dense SoA
+// `@[u32]` / `@[u64]` columns: O(1) dense index probe -> O(log B) binary search
+// when strictly sorted -> linear fallback when unsorted.
+public machine lookup_block_offset_soa(
+    block_ids: @[u32],
+    offsets: @[u64],
+    target_block: u32,
+    is_sorted: bool
+) -> BlockOffsetLookup
+    requires block_ids.length == offsets.length
+{
+    let direct: u64 = target_block as u64;
+    match direct < block_ids.length {
+        true ->
+            match block_ids[direct] == target_block {
+                true -> BlockOffsetLookup { found: true, offset: offsets[direct] },
+                false -> lookup_fallback(block_ids, offsets, target_block, is_sorted)
+            },
+        false -> lookup_fallback(block_ids, offsets, target_block, is_sorted)
+    }
+
+    machine lookup_fallback(
+        ids: @[u32],
+        offs: @[u64],
+        target: u32,
+        sorted: bool
+    ) -> BlockOffsetLookup
+        requires ids.length == offs.length
+    {
+        match sorted {
+            true -> {
+                let pos: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
+                match pos < ids.length {
+                    true ->
+                        match ids[pos] == target {
+                            true -> BlockOffsetLookup { found: true, offset: offs[pos] },
+                            false -> BlockOffsetLookup { found: false, offset: 0u64 }
+                        },
+                    false -> BlockOffsetLookup { found: false, offset: 0u64 }
+                }
+            },
+            false -> scan_linear_u32(ids, offs, target, 0u64)
+        }
+    }
+
+    machine lower_bound_u32(
+        ids: @[u32],
+        target: u32,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires lo <= ids.length && len <= ids.length - lo
+        ensures result <= ids.length
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < ids.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match ids[mid] < target {
+                            true -> lower_bound_u32(ids, target, mid + 1u64, len - half - 1u64),
+                            false -> lower_bound_u32(ids, target, lo, half)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_linear_u32(
+        ids: @[u32],
+        offs: @[u64],
+        target: u32,
+        idx: u64
+    ) -> BlockOffsetLookup
+        requires ids.length == offs.length && idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> BlockOffsetLookup { found: false, offset: 0u64 },
+            true ->
+                match ids[idx] == target {
+                    true -> BlockOffsetLookup { found: true, offset: offs[idx] },
+                    false -> scan_linear_u32(ids, offs, target, idx + 1u64)
+                }
+        }
+    }
+}
