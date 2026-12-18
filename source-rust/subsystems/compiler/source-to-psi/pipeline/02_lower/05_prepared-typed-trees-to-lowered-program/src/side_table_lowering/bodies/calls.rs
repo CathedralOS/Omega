@@ -385,7 +385,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     [argument] => argument
                         .const_literal
                         .as_ref()
-                        .and_then(|literal| literal.value_u64()),
+                        .and_then(|literal| literal.value_u64())
+                        .or_else(|| {
+                            let symbol = self
+                                .context
+                                .resolved
+                                .static_argument_symbol(self.context.dense_index, argument)
+                                .or_else(|| {
+                                    argument
+                                        .type_reference
+                                        .is_valid()
+                                        .then(|| {
+                                            self.context.resolved.type_symbol(
+                                                self.context.dense_index,
+                                                argument.type_reference,
+                                            )
+                                        })
+                                        .flatten()
+                                })?;
+                            self.context.extent_for_symbol(
+                                self.machine_id,
+                                symbol,
+                                self.spec_type_args,
+                            )
+                        }),
                     _ => None,
                 });
                 if selected.is_none()
