@@ -5,6 +5,14 @@ public trait LayoutRelaxationTests {
         crashes? Trap;
 }
 
+public data LayoutRelaxationTestFn = machine() crashes? Trap;
+
+public machine run_layout_relaxation_test<const Test: LayoutRelaxationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "placed_body" };
-    _ = builder.tests.group::<|test|::PlacedBodyTests::run>();
+    _ = builder.tests.group::<|test|::PlacedBodyTests::run, |test|::run_placed_body_test>();
 }

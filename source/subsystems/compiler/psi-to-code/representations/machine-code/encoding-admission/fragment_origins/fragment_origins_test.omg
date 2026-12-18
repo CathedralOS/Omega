@@ -5,6 +5,14 @@ public trait FragmentOriginsTests {
         crashes? Trap;
 }
 
+public data FragmentOriginsTestFn = machine() crashes? Trap;
+
+public machine run_fragment_origins_test<const Test: FragmentOriginsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

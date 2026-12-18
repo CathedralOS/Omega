@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_stack_demand" };
-    _ = builder.tests.group::<|test|::NativeStackDemandTests::run>();
+    _ = builder.tests.group::<|test|::NativeStackDemandTests::run, |test|::run_native_stack_demand_test>();
 }

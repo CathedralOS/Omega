@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoding_admission_layout_validation" };
-    _ = builder.tests.group::<|lvtest|::LayoutValidationTests::run>();
+    _ = builder.tests.group::<|lvtest|::LayoutValidationTests::run, |lvtest|::run_layout_validation_test>();
 }

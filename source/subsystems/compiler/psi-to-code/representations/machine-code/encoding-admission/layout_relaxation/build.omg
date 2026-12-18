@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoding_admission_layout_relaxation" };
-    _ = builder.tests.group::<|lrtest|::LayoutRelaxationTests::run>();
+    _ = builder.tests.group::<|lrtest|::LayoutRelaxationTests::run, |lrtest|::run_layout_relaxation_test>();
 }

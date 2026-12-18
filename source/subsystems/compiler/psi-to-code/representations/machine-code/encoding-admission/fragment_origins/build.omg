@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoding_admission_fragment_origins" };
-    _ = builder.tests.group::<|fotest|::FragmentOriginsTests::run>();
+    _ = builder.tests.group::<|fotest|::FragmentOriginsTests::run, |fotest|::run_fragment_origins_test>();
 }

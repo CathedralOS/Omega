@@ -5,14 +5,21 @@ public trait ExitRequirementsTests {
         crashes? Trap;
 }
 
+public data ExitRequirementsTestFn = machine() crashes? Trap;
+
+public machine run_exit_requirements_test<const Test: ExitRequirementsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
