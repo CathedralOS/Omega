@@ -364,8 +364,56 @@ fn service_surface_for_declaration(
         return Err("native service must be a boundary trait");
     }
     let owner = definition.name.as_str(syntax);
+    let source_id = definition.name.source_span().source_id;
+    let source_file = sources.get(source_id);
+    let has_generic_method = syntax
+        .items
+        .state_signatures(definition.machines)
+        .iter()
+        .any(|&sig| !syntax.items.state_signature(sig).type_parameters.is_empty());
+    let canonical_owner_atom = has_generic_method
+        .then(|| {
+            use application_identity::type_identity::{
+                encoding::{atom, byte_atom},
+                vocabulary::OwnerForm,
+            };
+            let file = source_file?;
+            if let Some(package) = file.package_identity {
+                Some((
+                    Some(package),
+                    byte_atom(OwnerForm::Package, &package.digest()),
+                ))
+            } else if file.origin.is_toolchain() {
+                Some((None, atom(OwnerForm::Toolchain, "")))
+            } else {
+                None
+            }
+        })
+        .flatten();
+    let canonical_trait_name = canonical_owner_atom.as_ref().map(|(_, owner_atom)| {
+        use application_identity::type_identity::{
+            encoding::{CoordinateTag as Tag, atom, compound},
+            vocabulary::{Label, NameForm},
+        };
+        let owner_nominal = compound(
+            NameForm::Nominal,
+            [owner_atom.clone(), atom(Label::Path, owner)],
+        );
+        compound(
+            Tag::TraitApplication,
+            [
+                atom(Tag::Declaration, &owner_nominal),
+                compound(Tag::Arguments, std::iter::empty::<String>()),
+                compound(Tag::Lifetimes, std::iter::empty::<String>()),
+            ],
+        )
+    });
     let mut surface = ServiceSurface::default();
-    let trait_name = surface.identities.intern(owner);
+    if let Some((package, _)) = canonical_owner_atom {
+        surface.trait_package_identity = package;
+    }
+    let surface_owner_text = canonical_trait_name.as_deref().unwrap_or(owner);
+    let trait_name = surface.identities.intern(surface_owner_text);
     surface.trait_name = trait_name;
     let mut content_projected_domains: Option<Vec<SymbolId>> = None;
     for method in DeclaredBoundaryMethod::for_trait(syntax, symbol, definition)? {
@@ -379,7 +427,30 @@ fn service_surface_for_declaration(
             &mut content_projected_domains,
         )?;
         let name = method.method_name;
-        let requirement_identity = surface.identities.intern(&method.requirement_name);
+        let requirement_name = if let Some((_, owner_atom)) = &canonical_owner_atom {
+            use application_identity::type_identity::{
+                encoding::{CoordinateTag as Tag, atom, compound},
+                vocabulary::{Label, NameForm},
+            };
+            let method_nominal = compound(
+                NameForm::Nominal,
+                [
+                    owner_atom.clone(),
+                    atom(Label::Path, &method.requirement_name),
+                ],
+            );
+            compound(
+                Tag::NamedCallable,
+                [
+                    atom(Tag::Path, &method_nominal),
+                    atom(Tag::Parameters, ""),
+                    atom(Tag::ResultDispatch, ""),
+                ],
+            )
+        } else {
+            method.requirement_name
+        };
+        let requirement_identity = surface.identities.intern(&requirement_name);
         let parameters = method.parameter_types;
         let result = method.result_type;
         let declared_type_signature = service_surface::declared_type_signature(
@@ -400,7 +471,7 @@ fn service_surface_for_declaration(
         service_reach.dedup();
         surface.methods.push(ServiceMethod {
             name,
-            requirement_owner: owner.to_owned(),
+            requirement_owner: surface_owner_text.to_owned(),
             requirement_identity,
             parameter_count: parameters.len(),
             parameter_type_identities: parameters
@@ -1004,8 +1075,8 @@ pub fn attach_native_services(
                 .owning_service
                 .is_some_and(|existing| existing != binding.service)
             || declaration.execution != CheckedBoundaryExecution::Provider
-            || !declaration.method_arguments.is_empty()
-            || declaration.source.specialization.is_some()
+            || declaration.method_arguments.is_empty()
+                != declaration.source.specialization.is_none()
         {
             return Err("invalid selected native boundary");
         }
@@ -1050,6 +1121,134 @@ pub fn attach_native_services(
             .as_mut()
             .ok_or("missing native declaration")?;
         declaration.service_declaration = service.commitment();
+        if declaration.source.specialization.is_none()
+            && let Some(operands) = roots.specialized_boundary_operands(boundary_id)
+            && !operands.is_empty()
+        {
+            use application_identity::{
+                conformance_identity::{
+                    MachineOperandSelectionIdentity, requirement_application_commitment,
+                },
+                type_identity::{
+                    encoding::{
+                        CoordinateTag as Tag, atom, byte_atom, callable_declaration_path, compound,
+                    },
+                    package_declaration_identity,
+                    vocabulary::{Label, NameForm, OwnerForm},
+                },
+            };
+            let source_file = roots
+                .boundary_source(boundary_id)
+                .and_then(|source_id| sources.get(source_id));
+            let owner_atom = if let Some(package) = surface
+                .trait_package_identity
+                .or_else(|| source_file.and_then(|file| file.package_identity))
+            {
+                Some((
+                    Some(package),
+                    byte_atom(OwnerForm::Package, &package.digest()),
+                ))
+            } else if source_file.is_some_and(|file| file.origin.is_toolchain()) {
+                Some((None, atom(OwnerForm::Toolchain, "")))
+            } else {
+                None
+            };
+            if let Some((package, owner_atom)) = owner_atom {
+                let raw_path = identities
+                    .text(declaration.source.callable)
+                    .map(|text| text.split('#').next().unwrap_or(text).to_owned())
+                    .unwrap_or_else(|| format!("{}::{}", method.requirement_owner, method.name));
+                let method_nominal_text = compound(
+                    NameForm::Nominal,
+                    [owner_atom, atom(Label::Path, &raw_path)],
+                );
+                let declared_path = callable_declaration_path(&raw_path, requirement_text);
+                let template_semantic_text = match package {
+                    Some(package) => package_declaration_identity(package, &declared_path),
+                    None => format!("toolchain::{declared_path}"),
+                };
+                let mut commitment_args = Vec::with_capacity(operands.len());
+                let mut method_arguments = Vec::with_capacity(operands.len());
+                let mut param_entries = Vec::with_capacity(operands.len());
+                let mut raw_operand_texts = Vec::with_capacity(operands.len());
+                for (kind, operand_text) in operands {
+                    let operand_id = identities.intern(operand_text);
+                    match kind {
+                        semantic_vocabulary::CallingOperandKind::Const => {
+                            commitment_args
+                                .push(MachineOperandSelectionIdentity::Const(operand_text.clone()));
+                            method_arguments
+                                .push(terminal_psi::ClosedReachArgument::Const(operand_id));
+                            param_entries.push(compound(
+                                Tag::Parameter,
+                                [atom(Label::Kind, "const"), operand_text.clone()],
+                            ));
+                        }
+                        semantic_vocabulary::CallingOperandKind::Type => {
+                            commitment_args
+                                .push(MachineOperandSelectionIdentity::Type(operand_text.clone()));
+                            method_arguments
+                                .push(terminal_psi::ClosedReachArgument::Type(operand_id));
+                            param_entries.push(compound(
+                                Tag::Parameter,
+                                [atom(Label::Kind, "type"), operand_text.clone()],
+                            ));
+                        }
+                        _ => return Err("unsupported specialized native boundary operand"),
+                    }
+                    raw_operand_texts.push(operand_text.clone());
+                }
+                let commitment =
+                    requirement_application_commitment(requirement_text, &commitment_args)
+                        .map_err(|_| "invalid native specialization commitment")?;
+                let closed_semantic = compound(
+                    Tag::ClosedRequirement,
+                    [
+                        atom(Tag::Template, &template_semantic_text),
+                        atom(Tag::TraitApplication, owner_name),
+                        compound(Tag::LocalArguments, param_entries),
+                    ],
+                );
+                let closed_params = compound(
+                    Tag::ClosedRequirement,
+                    [
+                        atom(Tag::Template, requirement_text),
+                        atom(Tag::TraitApplication, owner_name),
+                        compound(Tag::LocalArguments, raw_operand_texts),
+                        atom(Tag::Parameters, ""),
+                    ],
+                );
+                let closed_callable = compound(
+                    Tag::NamedCallable,
+                    [
+                        atom(Tag::Path, &method_nominal_text),
+                        atom(Tag::Parameters, &closed_params),
+                        atom(Tag::ResultDispatch, ""),
+                    ],
+                );
+                let closed_callable_id = identities.intern(&closed_callable);
+                let method_nominal_id = terminal_psi::NominalDeclarationIdentity::new(
+                    identities.intern(&method_nominal_text),
+                );
+                declaration.method_arguments = method_arguments;
+                declaration.source.callable = closed_callable_id;
+                declaration.source.semantic_declaration = identities.intern(&closed_semantic);
+                declaration.source.specialization =
+                    Some(terminal_psi::CheckedMachineSpecialization {
+                        capture: None,
+                        template: method_nominal_id.clone(),
+                        template_entry: method_nominal_id,
+                        template_callable: identities.intern(requirement_text),
+                        template_semantic_declaration: identities.intern(&template_semantic_text),
+                        commitment,
+                    });
+                module.interfaces.boundary_machines[boundary_index].identity = closed_callable_id;
+            }
+        }
+        let declaration = module.interfaces.boundary_machines[boundary_index]
+            .declaration
+            .as_ref()
+            .ok_or("missing native declaration")?;
         if let Some(existing) = module.interfaces.service_schemas.iter().find(|schema| {
             schema.declaration == owner_declaration && schema.application == service_identity
         }) {
@@ -1198,6 +1397,16 @@ pub fn attach_native_services(
                     },
                 )
                 .collect();
+            let abi_generic_formals = abi_static_operands
+                .iter()
+                .map(
+                    |&(ordinal, kind, _, _)| semantic_vocabulary::CallingGenericFormal {
+                        ordinal,
+                        kind,
+                        callback: None,
+                    },
+                )
+                .collect();
             module
                 .interfaces
                 .calling_abi_signatures
@@ -1206,7 +1415,7 @@ pub fn attach_native_services(
                     requirement_identity,
                     declaring_application: service_identity,
                     operands: abi_operands,
-                    formals: Vec::new(),
+                    formals: abi_generic_formals,
                     default_eligible: input.policy.is_none(),
                     physical_owner: Ok(CallingDeclarationOwner::TopLevelRequirement),
                     storage: Ok(CallingAbiStorage {

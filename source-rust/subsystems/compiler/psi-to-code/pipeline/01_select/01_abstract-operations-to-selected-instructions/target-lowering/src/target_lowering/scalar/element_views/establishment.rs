@@ -83,6 +83,7 @@ pub(crate) fn source(
             backings
                 .descriptor(function, structural_types, source)
                 .or_else(|| backings.address(function, structural_types, source))
+                .or_else(|| backings.live_view(function, structural_types, source))
                 .ok_or_else(invalid)?
         };
     let (declared_root, multiplicity, access) = backings
@@ -104,13 +105,11 @@ pub(crate) fn source(
             })
         })
         .or_else(|| {
-            backings.view_result(function, source.place).map(|result| {
-                (
-                    result.structural_type,
-                    result.multiplicity,
-                    StructuralAccess::Owned,
-                )
-            })
+            backings.view_declaration(function, source.place).ok().map(
+                |(structural_type, multiplicity, _)| {
+                    (structural_type, multiplicity, StructuralAccess::Owned)
+                },
+            )
         })
         .ok_or_else(invalid)?;
     if declared_root != root_structural_type

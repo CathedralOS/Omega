@@ -204,6 +204,45 @@ impl<'a> ElementViewBackings<'a> {
             },
         ))
     }
+
+    pub(super) fn live_view(
+        self,
+        function: &AbstractFunction,
+        structural_types: &StructuralTypeLookup<'_>,
+        source: &StructuralArgument,
+    ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
+        let &(producer, live_type) = self.views.get(&source.place)?;
+        let (declared_type, _, result) = self.view_declaration(function, source.place).ok()?;
+        if declared_type != live_type {
+            return None;
+        }
+        let declaration = structural_types.get(live_type)?;
+        let descriptor_access = match result {
+            Some(result) => terminal_semantics::descriptor_results::result_access(
+                structural_types.declarations(),
+                result,
+            )?,
+            None if declaration.shape.is_shared_readable_byte_view() => {
+                StructuralAccess::SharedBorrow
+            }
+            None => return None,
+        };
+        if !source.access.admits_referent(descriptor_access) {
+            return None;
+        }
+        let backing = if matches!(declaration.shape, StructuralTypeShape::ElementView { .. }) {
+            TargetStructuralArgumentSource::EstablishedElementView {
+                psi_operation: producer,
+            }
+        } else if declaration.shape.is_borrowed_byte_carrier() {
+            TargetStructuralArgumentSource::EstablishedByteView {
+                psi_operation: producer,
+            }
+        } else {
+            return None;
+        };
+        Some((live_type, backing))
+    }
 }
 
 pub(crate) fn is_element_view_parameter(

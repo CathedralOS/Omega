@@ -57,7 +57,32 @@ impl<'a> SideTableContext<'a> {
         {
             declaration.callable = format!("{name} in {policy:?}");
         }
-        self.boundaries.rows.push(BoundarySource {
+        let disambiguated_base = if self
+            .boundaries
+            .rows
+            .iter()
+            .any(|(_, row)| row.declaration.callable == declaration.callable)
+        {
+            let base = declaration.callable.clone();
+            let mut suffix = self.boundaries.rows.len() + 1;
+            loop {
+                let candidate = format!("{base}#{suffix}");
+                if !self
+                    .boundaries
+                    .rows
+                    .iter()
+                    .any(|(_, row)| row.declaration.callable == candidate)
+                {
+                    declaration.callable = candidate;
+                    break;
+                }
+                suffix += 1;
+            }
+            Some(base)
+        } else {
+            None
+        };
+        let boundary_id = self.boundaries.rows.push(BoundarySource {
             source: symbols::SymbolHandle::invalid(),
             kind: BoundaryRequirementKind::Machine,
             signature,
@@ -69,7 +94,11 @@ impl<'a> SideTableContext<'a> {
             result_lifetime_inputs: None,
             returns_stored_element: false,
             execution: None,
-        })
+        });
+        if let Some(base) = disambiguated_base {
+            self.disambiguated_boundaries.push((boundary_id, base));
+        }
+        boundary_id
     }
 
     // An inherited body's lexical author is the trait, even when a

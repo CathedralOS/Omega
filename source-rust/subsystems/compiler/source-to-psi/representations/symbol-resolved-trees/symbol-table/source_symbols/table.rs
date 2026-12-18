@@ -345,6 +345,13 @@ impl SourceScopedTopLevelBinding {
         self
     }
 
+    /// Returns `(package_alias, package_identity)` when this binding crosses a dependency edge.
+    pub fn dependency_edge(&self) -> Option<(&str, PackageKeyIdentity)> {
+        self.dependency
+            .as_ref()
+            .map(|(alias, package)| (alias.as_ref(), *package))
+    }
+
     fn prelude_namespace(&self) -> Option<&str> {
         match &self.target {
             BindingTarget::PreludeModule(import) => Some(import),

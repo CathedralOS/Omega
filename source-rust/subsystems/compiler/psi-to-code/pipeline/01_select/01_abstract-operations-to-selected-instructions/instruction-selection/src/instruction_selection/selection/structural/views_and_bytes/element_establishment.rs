@@ -159,11 +159,39 @@ pub(crate) fn establish(
     } else {
         None
     };
+    let view_root = signature
+        .structural_place(source.place)
+        .and_then(|place| match place.kind {
+            StructuralPlaceKind::OperationResult {
+                producer,
+                structural_type,
+            } if signature
+                .structural_type(structural_type)
+                .is_some_and(|decl| {
+                    matches!(decl.shape, StructuralTypeShape::ElementView { .. })
+                        || decl.shape.is_borrowed_byte_carrier()
+                }) =>
+            {
+                function.blocks.iter().find_map(|block| {
+                    block.instructions.iter().find_map(|op| {
+                        (op.operation == producer)
+                            .then(|| op.kind.get_structural_result())
+                            .flatten()
+                            .filter(|res| {
+                                res.place == source.place && res.structural_type == structural_type
+                            })
+                            .map(local_home_root)
+                    })
+                })
+            }
+            _ => None,
+        });
     let Some(root) = parameter
         .or(local_root.as_ref())
         .or(block_home.map(|(_, declaration)| declaration))
         .or(descriptor_root)
         .or(literal.as_ref())
+        .or(view_root.as_ref())
     else {
         return Err(invalid());
     };
@@ -235,7 +263,11 @@ pub(crate) fn establish(
             )?;
             pointer_slots = slots;
             base.ok_or_else(invalid)?
-        } else if parameter.is_some() || descriptor_root.is_some() || literal.is_some() {
+        } else if parameter.is_some()
+            || descriptor_root.is_some()
+            || literal.is_some()
+            || view_root.is_some()
+        {
             if source.path.is_empty() {
                 builder
                     .transport

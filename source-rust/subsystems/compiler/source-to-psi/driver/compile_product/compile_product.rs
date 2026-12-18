@@ -2070,10 +2070,48 @@ fn compile_product_for_extent_target(
         })?;
     // Join the retained declaration to this publication's service ID. A valid
     // description with no calls contributes no authority to this deployment.
+    // A toolchain core marker trait (such as `ProgramLaunch`) may be imported
+    // into the Build file as a distinct `SourceId` copy from the lowered
+    // Product's copy; match identical toolchain marker declarations by exact
+    // path, source bytes, and span.
+    let toolchain_core_marker = |owner: symbol_resolved_trees::side_table::SymbolId| {
+        let handle = typed
+            .ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find(|&handle| {
+                typed.resolved.item_symbol(&typed.dense_index, handle) == Some(owner)
+            })?;
+        let syntax_trees::item::Item::Trait(definition) = typed.ast.items.item(handle) else {
+            return None;
+        };
+        let span = definition.name.source_span();
+        let file = source.parsed.files.get(span.source_id)?;
+        (file.origin == source_admission::SourceOrigin::Toolchain
+            && definition.is_boundary
+            && definition.is_public
+            && definition.machines.is_empty()
+            && definition.type_parameters.is_empty())
+        .then_some((file.path.as_path(), file.source.as_ref(), span.span))
+    };
     let applications_for = |owner| -> Result<Vec<String>, Vec<Diagnostic>> {
-        let Some(declaration) = extra_root_machines
-            .service_for_symbol(owner)
-            .and_then(|service| elaboration.module.service(service))
+        let service_id = extra_root_machines.service_for_symbol(owner).or_else(|| {
+            let (path, text, span) = toolchain_core_marker(owner)?;
+            extra_root_machines
+                .service_owners()
+                .iter()
+                .enumerate()
+                .find_map(|(index, candidate)| {
+                    let candidate_owner = (*candidate)?;
+                    let (other_path, other_text, other_span) =
+                        toolchain_core_marker(candidate_owner)?;
+                    (path == other_path && span == other_span && text == other_text)
+                        .then(|| semantic_vocabulary::ServiceId::new(index as u64 + 1))
+                        .flatten()
+                })
+        });
+        let Some(declaration) = service_id.and_then(|service| elaboration.module.service(service))
         else {
             return Ok(Vec::new());
         };
@@ -2134,6 +2172,11 @@ fn compile_product_for_extent_target(
             &prepared_side_table,
             &prepared_product.policy.native_export_constants,
         )?
+    };
+    let dependency_calls = if reach_policy.edges.is_empty() {
+        Vec::new()
+    } else {
+        collect_side_table_dependency_calls(&typed, &source.parsed.imports, &elaboration)
     };
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
@@ -2214,7 +2257,8 @@ fn compile_product_for_extent_target(
         Arc::clone(checked.program()),
         terminal_codec::TerminalPublication::Portable,
     )
-    .with_source_map(Arc::clone(&source.parsed.files));
+    .with_source_map(Arc::clone(&source.parsed.files))
+    .with_dependency_calls(dependency_calls);
 
     let native_supplies = complete_native_supplies(
         &prepared_product.native_supplies,
@@ -2245,6 +2289,190 @@ fn compile_product_for_extent_target(
         advisories,
         stats,
     })
+}
+
+fn collect_side_table_dependency_calls(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    imports: &[crate::source_symbols::SourceScopedTopLevelBinding],
+    elaboration: &terminal_check_tables::program::Elaboration,
+) -> Vec<lowered_source_publication::SourceDependencyCallSummary> {
+    use semantic_vocabulary::dependency_reach::DependencyCallOrigin;
+    use syntax_trees::expression::ExpressionNode;
+    use terminal_psi::{OperationKind, Terminator};
+
+    let ast = &typed.ast;
+    let mut alias_edges: Vec<(
+        usize,
+        &str,
+        Option<(&str, semantic_vocabulary::PackageKeyIdentity)>,
+    )> = imports
+        .iter()
+        .filter_map(|binding| {
+            let (file_alias, _) = binding.file_import_alias()?;
+            Some((
+                binding.reference_source().0,
+                file_alias,
+                binding.dependency_edge(),
+            ))
+        })
+        .collect();
+    if alias_edges.is_empty() {
+        return Vec::new();
+    }
+    alias_edges.sort_unstable_by_key(|&(source_id, file_alias, _)| (source_id, file_alias));
+    let lookup_dependency_file_use =
+        |source_id: source_text::SourceId,
+         file_alias: &str|
+         -> Option<(&str, semantic_vocabulary::PackageKeyIdentity)> {
+            let key = (source_id.0, file_alias);
+            let start = alias_edges.partition_point(|&(src, alias, _)| (src, alias) < key);
+            let end = alias_edges.partition_point(|&(src, alias, _)| (src, alias) <= key);
+            if end - start != 1 {
+                return None;
+            }
+            alias_edges[start].2
+        };
+
+    let span_key =
+        |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
+    let mut origins_by_span: Vec<(source_text::SourceSpan, String, DependencyCallOrigin)> =
+        Vec::new();
+
+    for (handle, node) in ast.expressions.iter_expressions() {
+        let raw_path = match node {
+            ExpressionNode::Call(call) => {
+                let target = call.target.as_str(ast);
+                if target.starts_with('|') {
+                    Some(target)
+                } else {
+                    let mut found = None;
+                    for candidate in [call.receiver, call.callee] {
+                        if candidate.is_valid()
+                            && let ExpressionNode::Name { members, .. } =
+                                ast.expressions.expression(candidate)
+                            && let Some(first) =
+                                ast.expressions.identifier_path_members(*members).first()
+                        {
+                            let text = first.as_str(ast);
+                            if text.starts_with('|') {
+                                found = Some(text);
+                                break;
+                            }
+                        }
+                    }
+                    found
+                }
+            }
+            ExpressionNode::Name { members, .. } => ast
+                .expressions
+                .identifier_path_members(*members)
+                .first()
+                .map(|first| first.as_str(ast))
+                .filter(|text| text.starts_with('|')),
+            _ => None,
+        };
+        let Some(raw_path) = raw_path else {
+            continue;
+        };
+        let file_alias = semantic_vocabulary::SourceLocator::parse(raw_path)
+            .and_then(|locator| locator.alias)
+            .or_else(|| semantic_vocabulary::SourceLocator::alias_component(raw_path));
+        let Some(file_alias) = file_alias else {
+            continue;
+        };
+        let span = ast.expressions.source_span(handle);
+        let Some((alias, package)) = lookup_dependency_file_use(span.source_id, file_alias) else {
+            continue;
+        };
+        origins_by_span.push((
+            span,
+            raw_path.to_owned(),
+            DependencyCallOrigin {
+                alias: alias.to_owned(),
+                package,
+            },
+        ));
+    }
+    if origins_by_span.is_empty() {
+        return Vec::new();
+    }
+    origins_by_span.sort_unstable_by_key(|(span, _, _)| span_key(*span));
+    origins_by_span.dedup_by_key(|(span, _, _)| span_key(*span));
+
+    let lookup_origin = |span: source_text::SourceSpan| -> Option<(&str, &DependencyCallOrigin)> {
+        let key = span_key(span);
+        let index = origins_by_span
+            .binary_search_by_key(&key, |(entry_span, _, _)| span_key(*entry_span))
+            .ok()?;
+        let (_, path, origin) = &origins_by_span[index];
+        Some((path.as_str(), origin))
+    };
+
+    let mut summaries = Vec::new();
+    for machine in &elaboration.module.machines {
+        let Some(machine_sources) = elaboration.sources.get(machine.id) else {
+            continue;
+        };
+        for block in &machine.blocks {
+            for operation in &block.operations {
+                let is_direct_call = matches!(
+                    operation.kind,
+                    OperationKind::BoundaryCall { .. }
+                        | OperationKind::Call { .. }
+                        | OperationKind::CallUnit { .. }
+                        | OperationKind::CallStructural { .. }
+                        | OperationKind::CallStructuralScalar { .. }
+                        | OperationKind::CallStructuralWithScalarArguments { .. }
+                );
+                if !is_direct_call {
+                    continue;
+                }
+                let Some(span) = machine_sources
+                    .operations
+                    .get(operation.id)
+                    .and_then(|origin| origin.span())
+                else {
+                    continue;
+                };
+                if let Some((path, origin)) = lookup_origin(span) {
+                    summaries.push(lowered_source_publication::SourceDependencyCallSummary {
+                        machine: machine.id,
+                        site: semantic_vocabulary::InvocationSite::Operation(operation.id),
+                        path: path.to_owned(),
+                        span,
+                        origin: Some(origin.clone()),
+                    });
+                }
+            }
+            let terminator_site = match &block.terminator {
+                Terminator::InvokeNoNormal { edge, .. } => Some((
+                    semantic_vocabulary::InvocationSite::InvokeNoNormal(*edge),
+                    *edge,
+                )),
+                Terminator::ExternalCompletion { edge, .. } => Some((
+                    semantic_vocabulary::InvocationSite::ExternalCompletion(*edge),
+                    *edge,
+                )),
+                _ => None,
+            };
+            if let Some((site, edge)) = terminator_site
+                && let Some(span) = machine_sources
+                    .edges
+                    .get(edge)
+                    .and_then(|origin| origin.span())
+                && let Some((path, origin)) = lookup_origin(span)
+            {
+                summaries.push(lowered_source_publication::SourceDependencyCallSummary {
+                    machine: machine.id,
+                    site,
+                    path: path.to_owned(),
+                    span,
+                    origin: Some(origin.clone()),
+                });
+            }
+        }
+    }
+    summaries
 }
 
 fn complete_native_supplies(
