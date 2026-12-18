@@ -201,3 +201,113 @@ public machine test_demanded_initializers_deferral_and_outcome_folding()
     require_true(|init|::fold_target_outcomes(@no_enc[..]).error == |init|::INIT_ERR_NO_ENCODING);
     require_true(|init|::fold_target_outcomes(@same_out[0u64..0u64]).error == |init|::INIT_ERR_NO_RESULT);
 }
+
+public machine test_initializers_with_scratch_exceed_legacy_64_cap()
+    satisfies CompileTimeConstantsInitializersTests::run
+    crashes? Trap
+{
+    // 80 reverse-ordered non-empty layout scopes (> legacy 64 cap) targeting 2 constants.
+    mutable scopes: [|init|::LayoutScopeRow; 80];
+    fill_80_reverse_scopes(0u64, @mutable scopes[..]);
+
+    mutable ordered_scratch: [|init|::LayoutScopeRow; 80];
+    mutable assignments: [|init|::ConstantTargetAssignment; 160];
+    let wide_targets: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets_with_scratch(
+        @scopes[..],
+        2u64,
+        @mutable ordered_scratch[..],
+        @mutable assignments[..]
+    );
+    require_true(wide_targets.error == |init|::INIT_OK && wide_targets.assignment_count == 160u64);
+    require_true(assignments[0u64].target_id == 100u64 && assignments[0u64].const_index == 0u64);
+    require_true(assignments[1u64].target_id == 100u64 && assignments[1u64].const_index == 1u64);
+    require_true(assignments[158u64].target_id == 179u64 && assignments[158u64].const_index == 0u64);
+    require_true(assignments[159u64].target_id == 179u64 && assignments[159u64].const_index == 1u64);
+
+    // Negative twin: undersized ordered_scratch (64 < 80) fails closed with INIT_ERR_CAPACITY.
+    let small_scopes: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets_with_scratch(
+        @scopes[..],
+        2u64,
+        @mutable ordered_scratch[0u64..64u64],
+        @mutable assignments[..]
+    );
+    require_true(small_scopes.error == |init|::INIT_ERR_CAPACITY && small_scopes.assignment_count == 0u64);
+
+    // 80 reverse-ordered selected constant declarations (> legacy 64 cap).
+    mutable decls: [|init|::ConstDeclRow; 80];
+    fill_80_reverse_decls(0u64, @mutable decls[..]);
+
+    mutable selected_scratch: [|init|::ConstDeclRow; 80];
+    mutable values_out: [|init|::ValueInputsRow; 80];
+    mutable jobs_out: [|init|::InitJobRow; 80];
+    let wide_demanded: |init|::DemandedInitOutcome = |init|::plan_demanded_initializers_with_scratch(
+        @decls[..],
+        @mutable selected_scratch[..],
+        @mutable values_out[..],
+        @mutable jobs_out[..]
+    );
+    require_true(wide_demanded.error == |init|::INIT_OK && wide_demanded.value_count == 80u64 && wide_demanded.job_count == 80u64);
+    require_true(values_out[0u64].symbol_key == 1000u64 && jobs_out[0u64].inputs_index == 0u64 && jobs_out[0u64].handle_id == 1u64);
+    require_true(values_out[79u64].symbol_key == 1079u64 && jobs_out[79u64].inputs_index == 79u64 && jobs_out[79u64].handle_id == 80u64);
+
+    // Negative twin: undersized selected_scratch (64 < 80) fails closed with INIT_ERR_CAPACITY.
+    let small_decls: |init|::DemandedInitOutcome = |init|::plan_demanded_initializers_with_scratch(
+        @decls[..],
+        @mutable selected_scratch[0u64..64u64],
+        @mutable values_out[..],
+        @mutable jobs_out[..]
+    );
+    require_true(small_decls.error == |init|::INIT_ERR_CAPACITY && small_decls.value_count == 0u64 && small_decls.job_count == 0u64);
+
+    machine fill_80_reverse_scopes(
+        scope_index: u64,
+        dest_scopes: @mutable [|init|::LayoutScopeRow]
+    )
+        reaches none
+        requires dest_scopes.length == 80u64
+        requires scope_index <= 80u64
+        terminates by 80u64 - scope_index
+    {
+        match scope_index < 80u64 {
+            false -> {},
+            true -> {
+                let reverse_rank: u64 = 79u64 - scope_index;
+                dest_scopes[scope_index] = |init|::LayoutScopeRow {
+                    target_id: 100u64 + reverse_rank,
+                    facts_hash: 5000u64 + reverse_rank,
+                    has_entries_or_providers: true,
+                    reached_const_mask: 3u64
+                };
+                fill_80_reverse_scopes(scope_index + 1u64, dest_scopes)
+            }
+        }
+    }
+
+    machine fill_80_reverse_decls(
+        decl_index: u64,
+        dest_decls: @mutable [|init|::ConstDeclRow]
+    )
+        reaches none
+        requires dest_decls.length == 80u64
+        requires decl_index <= 80u64
+        terminates by 80u64 - decl_index
+    {
+        match decl_index < 80u64 {
+            false -> {},
+            true -> {
+                let reverse_rank: u64 = 79u64 - decl_index;
+                dest_decls[decl_index] = |init|::ConstDeclRow {
+                    handle_id: 1u64 + reverse_rank,
+                    symbol_key: 1000u64 + reverse_rank,
+                    has_evaluated_value: false,
+                    has_evaluation_entry: true,
+                    evaluation_entry_valid: true,
+                    evaluation_entry_symbol: 2000u64 + reverse_rank,
+                    pending_target_observation: false,
+                    selected: true
+                };
+                fill_80_reverse_decls(decl_index + 1u64, dest_decls)
+            }
+        }
+    }
+}

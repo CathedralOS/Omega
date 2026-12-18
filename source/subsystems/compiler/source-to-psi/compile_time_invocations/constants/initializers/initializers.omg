@@ -161,6 +161,7 @@ public machine plan_retained_evaluation_entries(
 data ScopeCollectResult [copy] {
     count: u64;
     already_sorted: bool;
+    overflow: bool;
 }
 
 machine collect_nonempty_scopes_loop(
@@ -178,14 +179,22 @@ machine collect_nonempty_scopes_loop(
     terminates by scopes.length - idx
 {
     match idx < scopes.length {
-        false -> ScopeCollectResult { count: out_len, already_sorted: already_sorted },
+        false -> ScopeCollectResult {
+                count: out_len,
+                already_sorted: already_sorted,
+                overflow: false
+            },
         true -> {
             let s: LayoutScopeRow = scopes[idx];
             match !s.has_entries_or_providers {
                 true -> collect_nonempty_scopes_loop(scopes, idx + 1u64, out, out_len, already_sorted, has_prev, prev_target),
                 false ->
                     match out_len < out.length {
-                        false -> ScopeCollectResult { count: out_len, already_sorted: already_sorted },
+                        false -> ScopeCollectResult {
+                                count: out_len,
+                                already_sorted: already_sorted,
+                                overflow: true
+                            },
                         true -> {
                             out[out_len] = s;
                             let next_sorted: bool = already_sorted && (!has_prev || prev_target <= s.target_id);
@@ -197,49 +206,101 @@ machine collect_nonempty_scopes_loop(
     }
 }
 
-machine insert_scope_loop(
-    arr: @mutable [LayoutScopeRow],
-    row: LayoutScopeRow,
-    pos: u64
+machine scope_row_lt(
+    left_scope: LayoutScopeRow,
+    right_scope: LayoutScopeRow
+) -> bool {
+    left_scope.target_id < right_scope.target_id || (left_scope.target_id == right_scope.target_id && left_scope.facts_hash < right_scope.facts_hash)
+}
+
+machine sift_down_scopes(
+    rows: @mutable [LayoutScopeRow],
+    root_index: u64,
+    heap_end: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires root_index <= heap_end && heap_end <= rows.length
+    terminates by heap_end - root_index
 {
-    match pos == 0u64 {
+    transition root_index < heap_end && root_index < 4611686018427387903u64 {
         true -> {
-            arr[0u64] = row;
-        },
-        false -> {
-            let prev: LayoutScopeRow = arr[pos - 1u64];
-            match row.target_id < prev.target_id {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_end {
                 true -> {
-                    arr[pos] = prev;
-                    insert_scope_loop(arr, row, pos - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_end && scope_row_lt(rows[left_child], rows[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child > root_index && largest_child < heap_end && heap_end - largest_child < heap_end - root_index && scope_row_lt(
+                            rows[root_index],
+                            rows[largest_child]
+                        ) {
+                        true -> {
+                            let saved_root: LayoutScopeRow = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = saved_root;
+                            sift_down_scopes(rows, largest_child, heap_end)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    arr[pos] = row;
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_scopes_by_target_loop(
-    arr: @mutable [LayoutScopeRow],
-    len: u64,
-    idx: u64
+machine build_scopes_heap(
+    rows: @mutable [LayoutScopeRow],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
+    requires remaining_roots <= row_count && row_count <= rows.length
+    terminates by remaining_roots
 {
-    match idx < len {
-        false -> {},
+    transition remaining_roots > 0u64 {
         true -> {
-            let cur: LayoutScopeRow = arr[idx];
-            insert_scope_loop(arr, cur, idx);
-            sort_scopes_by_target_loop(arr, len, idx + 1u64)
-        }
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_scopes(rows, root_index, row_count);
+            build_scopes_heap(rows, root_index, row_count)
+        },
+        false -> {}
+    }
+}
+
+machine drain_scopes_heap(
+    rows: @mutable [LayoutScopeRow],
+    heap_end: u64
+)
+    requires heap_end <= rows.length
+    terminates by heap_end
+{
+    transition heap_end > 1u64 {
+        true -> {
+            let last_index: u64 = heap_end - 1u64;
+            let top_row: LayoutScopeRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_scopes(rows, 0u64, last_index);
+            drain_scopes_heap(rows, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine heapsort_scopes_by_target(
+    rows: @mutable [LayoutScopeRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count > 1u64 {
+        true -> {
+            build_scopes_heap(rows, row_count / 2u64, row_count);
+            drain_scopes_heap(rows, row_count)
+        },
+        false -> {}
     }
 }
 
@@ -342,8 +403,59 @@ machine apply_ordered_scopes_loop(
     }
 }
 
-// Mirrors `deployment_targets`: filters non-empty scopes, sorts by target only
-// when unsorted, deduplicates equal targets per constant, and rejects conflicting facts.
+// Mirrors `deployment_targets` over a caller-owned scope ordering scratch slice:
+// filters non-empty scopes, heapsorts by target only when unsorted, deduplicates
+// equal targets per constant, and rejects conflicting facts.
+public machine plan_deployment_targets_with_scratch(
+    scopes: @[LayoutScopeRow],
+    const_count: u64,
+    ordered_scratch: @mutable [LayoutScopeRow],
+    out: @mutable [ConstantTargetAssignment]
+) -> DeploymentTargetsOutcome
+    ensures result.assignment_count <= out.length
+{
+    match const_count == 0u64 || scopes.length == 0u64 {
+        true -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: 0u64 },
+        false ->
+            match const_count <= 64u64 {
+                false -> DeploymentTargetsOutcome { error: INIT_ERR_CAPACITY, assignment_count: 0u64 },
+                true -> {
+                    let collected: ScopeCollectResult = collect_nonempty_scopes_loop(scopes, 0u64, ordered_scratch, 0u64, true, false, 0u64);
+                    match collected.overflow {
+                        true -> DeploymentTargetsOutcome { error: INIT_ERR_CAPACITY, assignment_count: 0u64 },
+                        false ->
+                            match collected.count == 0u64 {
+                                true -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: 0u64 },
+                                false -> {
+                                    match !collected.already_sorted {
+                                        true -> {
+                                            heapsort_scopes_by_target(ordered_scratch, collected.count);
+                                        },
+                                        false -> {}
+                                    };
+                                    mutable last_has: [bool; 64];
+                                    mutable last_target: [u64; 64];
+                                    mutable last_facts: [u64; 64];
+                                    apply_ordered_scopes_loop(
+                                        @ordered_scratch[..],
+                                        collected.count,
+                                        0u64,
+                                        const_count,
+                                        @mutable last_has[..],
+                                        @mutable last_target[..],
+                                        @mutable last_facts[..],
+                                        out,
+                                        0u64
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `deployment_targets` using a 64-scope stack wrapper over `plan_deployment_targets_with_scratch`.
 public machine plan_deployment_targets(
     scopes: @[LayoutScopeRow],
     const_count: u64,
@@ -354,36 +466,11 @@ public machine plan_deployment_targets(
     match const_count == 0u64 || scopes.length == 0u64 {
         true -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: 0u64 },
         false ->
-            match const_count <= 64u64 && scopes.length <= 64u64 {
+            match scopes.length <= 64u64 {
                 false -> DeploymentTargetsOutcome { error: INIT_ERR_CAPACITY, assignment_count: 0u64 },
                 true -> {
                     mutable ordered: [LayoutScopeRow; 64];
-                    let collected: ScopeCollectResult = collect_nonempty_scopes_loop(scopes, 0u64, @mutable ordered[..], 0u64, true, false, 0u64);
-                    match collected.count == 0u64 {
-                        true -> DeploymentTargetsOutcome { error: INIT_OK, assignment_count: 0u64 },
-                        false -> {
-                            match !collected.already_sorted {
-                                true -> {
-                                    sort_scopes_by_target_loop(@mutable ordered[..], collected.count, 0u64);
-                                },
-                                false -> {}
-                            };
-                            mutable last_has: [bool; 64];
-                            mutable last_target: [u64; 64];
-                            mutable last_facts: [u64; 64];
-                            apply_ordered_scopes_loop(
-                                @ordered[..],
-                                collected.count,
-                                0u64,
-                                const_count,
-                                @mutable last_has[..],
-                                @mutable last_target[..],
-                                @mutable last_facts[..],
-                                out,
-                                0u64
-                            )
-                        }
-                    }
+                    plan_deployment_targets_with_scratch(scopes, const_count, @mutable ordered[..], out)
                 }
             }
     }
@@ -439,49 +526,101 @@ machine collect_selected_decls_loop(
     }
 }
 
-machine insert_decl_loop(
-    arr: @mutable [ConstDeclRow],
-    row: ConstDeclRow,
-    pos: u64
+machine decl_row_lt(
+    left_decl: ConstDeclRow,
+    right_decl: ConstDeclRow
+) -> bool {
+    left_decl.symbol_key < right_decl.symbol_key || (left_decl.symbol_key == right_decl.symbol_key && left_decl.handle_id < right_decl.handle_id)
+}
+
+machine sift_down_decls(
+    rows: @mutable [ConstDeclRow],
+    root_index: u64,
+    heap_end: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires root_index <= heap_end && heap_end <= rows.length
+    terminates by heap_end - root_index
 {
-    match pos == 0u64 {
+    transition root_index < heap_end && root_index < 4611686018427387903u64 {
         true -> {
-            arr[0u64] = row;
-        },
-        false -> {
-            let prev: ConstDeclRow = arr[pos - 1u64];
-            match row.symbol_key < prev.symbol_key {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_end {
                 true -> {
-                    arr[pos] = prev;
-                    insert_decl_loop(arr, row, pos - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_end && decl_row_lt(rows[left_child], rows[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child > root_index && largest_child < heap_end && heap_end - largest_child < heap_end - root_index && decl_row_lt(
+                            rows[root_index],
+                            rows[largest_child]
+                        ) {
+                        true -> {
+                            let saved_root: ConstDeclRow = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = saved_root;
+                            sift_down_decls(rows, largest_child, heap_end)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    arr[pos] = row;
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_decls_by_symbol_loop(
-    arr: @mutable [ConstDeclRow],
-    len: u64,
-    idx: u64
+machine build_decls_heap(
+    rows: @mutable [ConstDeclRow],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
+    requires remaining_roots <= row_count && row_count <= rows.length
+    terminates by remaining_roots
 {
-    match idx < len {
-        false -> {},
+    transition remaining_roots > 0u64 {
         true -> {
-            let cur: ConstDeclRow = arr[idx];
-            insert_decl_loop(arr, cur, idx);
-            sort_decls_by_symbol_loop(arr, len, idx + 1u64)
-        }
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_decls(rows, root_index, row_count);
+            build_decls_heap(rows, root_index, row_count)
+        },
+        false -> {}
+    }
+}
+
+machine drain_decls_heap(
+    rows: @mutable [ConstDeclRow],
+    heap_end: u64
+)
+    requires heap_end <= rows.length
+    terminates by heap_end
+{
+    transition heap_end > 1u64 {
+        true -> {
+            let last_index: u64 = heap_end - 1u64;
+            let top_row: ConstDeclRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_decls(rows, 0u64, last_index);
+            drain_decls_heap(rows, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine heapsort_decls_by_symbol(
+    rows: @mutable [ConstDeclRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count > 1u64 {
+        true -> {
+            build_decls_heap(rows, row_count / 2u64, row_count);
+            drain_decls_heap(rows, row_count)
+        },
+        false -> {}
     }
 }
 
@@ -534,7 +673,41 @@ machine emit_demanded_values_and_jobs_loop(
     }
 }
 
-// Mirrors `Initializers::demanded` single-pass filter + sort-when-needed + job nomination.
+// Mirrors `Initializers::demanded` over a caller-owned scratch slice: single-pass
+// filter + O(n log n) heapsort when unsorted + job nomination.
+public machine plan_demanded_initializers_with_scratch(
+    decls: @[ConstDeclRow],
+    selected_scratch: @mutable [ConstDeclRow],
+    out_values: @mutable [ValueInputsRow],
+    out_jobs: @mutable [InitJobRow]
+) -> DemandedInitOutcome
+    ensures result.value_count <= out_values.length
+    ensures result.job_count <= out_jobs.length
+{
+    let sel: SelectedDeclsResult = collect_selected_decls_loop(decls, 0u64, selected_scratch, 0u64, true, false, 0u64);
+    match sel.error != INIT_OK {
+        true -> DemandedInitOutcome { error: sel.error, value_count: 0u64, job_count: 0u64 },
+        false ->
+            match sel.count == 0u64 {
+                true -> DemandedInitOutcome { error: INIT_OK, value_count: 0u64, job_count: 0u64 },
+                false ->
+                    match sel.count <= out_values.length {
+                        false -> DemandedInitOutcome { error: INIT_ERR_CAPACITY, value_count: 0u64, job_count: 0u64 },
+                        true -> {
+                            match !sel.already_sorted {
+                                true -> {
+                                    heapsort_decls_by_symbol(selected_scratch, sel.count);
+                                },
+                                false -> {}
+                            };
+                            emit_demanded_values_and_jobs_loop(@selected_scratch[..], sel.count, 0u64, out_values, out_jobs, 0u64)
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `Initializers::demanded` using a 64-entry stack wrapper over `plan_demanded_initializers_with_scratch`.
 public machine plan_demanded_initializers(
     decls: @[ConstDeclRow],
     out_values: @mutable [ValueInputsRow],
@@ -547,27 +720,7 @@ public machine plan_demanded_initializers(
         false -> DemandedInitOutcome { error: INIT_ERR_CAPACITY, value_count: 0u64, job_count: 0u64 },
         true -> {
             mutable selected: [ConstDeclRow; 64];
-            let sel: SelectedDeclsResult = collect_selected_decls_loop(decls, 0u64, @mutable selected[..], 0u64, true, false, 0u64);
-            match sel.error != INIT_OK {
-                true -> DemandedInitOutcome { error: sel.error, value_count: 0u64, job_count: 0u64 },
-                false ->
-                    match sel.count == 0u64 {
-                        true -> DemandedInitOutcome { error: INIT_OK, value_count: 0u64, job_count: 0u64 },
-                        false ->
-                            match sel.count <= out_values.length {
-                                false -> DemandedInitOutcome { error: INIT_ERR_CAPACITY, value_count: 0u64, job_count: 0u64 },
-                                true -> {
-                                    match !sel.already_sorted {
-                                        true -> {
-                                            sort_decls_by_symbol_loop(@mutable selected[..], sel.count, 0u64);
-                                        },
-                                        false -> {}
-                                    };
-                                    emit_demanded_values_and_jobs_loop(@selected[..], sel.count, 0u64, out_values, out_jobs, 0u64)
-                                }
-                            }
-                    }
-            }
+            plan_demanded_initializers_with_scratch(decls, @mutable selected[..], out_values, out_jobs)
         }
     }
 }
