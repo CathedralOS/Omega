@@ -394,4 +394,112 @@ public machine test_wired_source_frontier_and_file_read_entrypoints()
     let files: [u64; 3] = [5u64, 12u64, 20u64];
     require_true(|entrypoints|::registered_root_contains_build_file(@files[..], 3u64, 12u64));
     require_true(!|entrypoints|::registered_root_contains_build_file(@files[..], 3u64, 13u64));
+    require_true(|entrypoints|::registered_root_contains_build_file_presorted(@files[..], 3u64, 12u64));
+    require_true(!|entrypoints|::registered_root_contains_build_file_presorted(@files[..], 3u64, 13u64));
+}
+
+machine seed_ascending_u64_presorted(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= buf.length
+    requires count <= 1000000u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> idx,
+        true -> {
+            let res: |sf|::SortedInsertResult = |entrypoints|::insert_sorted_unique_u64_presorted(buf, idx, (idx + 1u64) * 10u64);
+            transition res.status == |sf|::INSERT_OK_NEW && res.new_len == idx + 1u64 {
+                true -> seed_ascending_u64_presorted(buf, count, idx + 1u64),
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine seed_ascending_operands_presorted(
+    buf: @mutable [|sf|::OperandVisitKey],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= buf.length
+    requires count <= 1000000u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> idx,
+        true -> {
+            let key: |sf|::OperandVisitKey = |sf|::OperandVisitKey { source_id: idx + 1u64, alias_id: (idx + 1u64) * 3u64 };
+            let res: |sf|::SortedInsertResult = |entrypoints|::insert_visited_operand_presorted(buf, idx, key);
+            transition res.status == |sf|::INSERT_OK_NEW && res.new_len == idx + 1u64 {
+                true -> seed_ascending_operands_presorted(buf, count, idx + 1u64),
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+public machine test_presorted_frontier_lookups_and_inserts()
+    satisfies SourceFrontierAndFileReadTests::run
+    crashes? Trap
+{
+    // Ascending 32-element fast-path append + middle insert + duplicate + capacity fail-closed.
+    mutable files: [u64; 34];
+    let seeded_len: u64 = seed_ascending_u64_presorted(@mutable files[..], 32u64, 0u64);
+    require_true(seeded_len == 32u64);
+    require_true(|sf|::is_strictly_ascending_u64(@files[..], 32u64));
+    require_true(|entrypoints|::registered_root_contains_build_file_presorted(@files[..], 32u64, 10u64));
+    require_true(|entrypoints|::registered_root_contains_build_file_presorted(@files[..], 32u64, 170u64));
+    require_true(|entrypoints|::registered_root_contains_build_file_presorted(@files[..], 32u64, 320u64));
+    require_true(!|entrypoints|::registered_root_contains_build_file_presorted(@files[..], 32u64, 175u64));
+
+    let mid_ins: |sf|::SortedInsertResult = |entrypoints|::insert_sorted_unique_u64_presorted(@mutable files[..], 32u64, 175u64);
+    require_true(mid_ins.status == |sf|::INSERT_OK_NEW && mid_ins.new_len == 33u64);
+    require_true(|sf|::is_strictly_ascending_u64(@files[..], 33u64));
+    require_true(|entrypoints|::registered_root_contains_build_file_presorted(@files[..], 33u64, 175u64));
+
+    let dup_ins: |sf|::SortedInsertResult = |entrypoints|::insert_sorted_unique_u64_presorted(@mutable files[..], 33u64, 175u64);
+    require_true(dup_ins.status == |sf|::INSERT_OK_ALREADY_PRESENT && dup_ins.new_len == 33u64);
+
+    let fill_ins: |sf|::SortedInsertResult = |entrypoints|::insert_sorted_unique_u64_presorted(@mutable files[..], 33u64, 5u64);
+    require_true(fill_ins.status == |sf|::INSERT_OK_NEW && fill_ins.new_len == 34u64 && files[0u64] == 5u64);
+
+    // Negative twin: full buffer fails closed with INSERT_ERR_CAPACITY.
+    let cap_ins: |sf|::SortedInsertResult = |entrypoints|::insert_sorted_unique_u64_presorted(@mutable files[..], 34u64, 999u64);
+    require_true(cap_ins.status == |sf|::INSERT_ERR_CAPACITY && cap_ins.new_len == 34u64);
+
+    // Presorted OperandVisitKey fast-path append, middle insert, binary search, duplicate, capacity.
+    mutable ops: [|sf|::OperandVisitKey; 34];
+    let ops_len: u64 = seed_ascending_operands_presorted(@mutable ops[..], 32u64, 0u64);
+    require_true(ops_len == 32u64);
+    require_true(|sf|::is_strictly_ascending_operands(@ops[..], 32u64));
+
+    let op_mid: |sf|::OperandVisitKey = |sf|::OperandVisitKey { source_id: 16u64, alias_id: 49u64 };
+    let op_ins: |sf|::SortedInsertResult = |entrypoints|::insert_visited_operand_presorted(@mutable ops[..], 32u64, op_mid);
+    require_true(op_ins.status == |sf|::INSERT_OK_NEW && op_ins.new_len == 33u64);
+    require_true(|sf|::is_strictly_ascending_operands(@ops[..], 33u64));
+
+    let op_hit: |sf|::SearchIndexResult = |sf|::search_sorted_operand_presorted(@ops[..], 33u64, op_mid);
+    require_true(op_hit.found && op_hit.index == 16u64);
+
+    let op_dup: |sf|::SortedInsertResult = |entrypoints|::insert_visited_operand_presorted(@mutable ops[..], 33u64, op_mid);
+    require_true(op_dup.status == |sf|::INSERT_OK_ALREADY_PRESENT && op_dup.new_len == 33u64);
+
+    let op_front: |sf|::SortedInsertResult = |entrypoints|::insert_visited_operand_presorted(
+        @mutable ops[..],
+        33u64,
+        |sf|::OperandVisitKey { source_id: 0u64, alias_id: 0u64 }
+    );
+    require_true(op_front.status == |sf|::INSERT_OK_NEW && op_front.new_len == 34u64);
+
+    let op_cap: |sf|::SortedInsertResult = |entrypoints|::insert_visited_operand_presorted(
+        @mutable ops[..],
+        34u64,
+        |sf|::OperandVisitKey { source_id: 99u64, alias_id: 1u64 }
+    );
+    require_true(op_cap.status == |sf|::INSERT_ERR_CAPACITY && op_cap.new_len == 34u64);
 }

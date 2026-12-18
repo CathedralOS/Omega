@@ -18,3 +18,33 @@ public machine registered_root_contains_build_file(
 {
     |source_frontier|::registered_root_contains_build_file(build_files_sorted, len, file_id)
 }
+
+public machine registered_root_contains_build_file_presorted(
+    build_files_sorted: @[u64],
+    len: u64,
+    file_id: u64
+) -> bool
+    requires len <= build_files_sorted.length
+{
+    |source_frontier|::registered_root_contains_build_file_presorted(build_files_sorted, len, file_id)
+}
+
+public machine insert_sorted_unique_u64_presorted(
+    buf: @mutable [u64],
+    len: u64,
+    file_id: u64
+) -> |source_frontier|::SortedInsertResult
+    requires len <= buf.length
+{
+    |source_frontier|::insert_sorted_unique_u64_presorted(buf, len, file_id)
+}
+
+public machine insert_visited_operand_presorted(
+    visited: @mutable [|source_frontier|::OperandVisitKey],
+    len: u64,
+    key: |source_frontier|::OperandVisitKey
+) -> |source_frontier|::SortedInsertResult
+    requires len <= visited.length
+{
+    |source_frontier|::insert_visited_operand_presorted(visited, len, key)
+}
