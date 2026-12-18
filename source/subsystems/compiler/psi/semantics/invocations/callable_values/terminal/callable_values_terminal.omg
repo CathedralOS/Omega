@@ -115,33 +115,63 @@ public machine validate_declared_implementations(
     check_impls_loop(bindings, 0u64)
 }
 
-machine contains_sorted_u64(
-    sorted_values: @[u64],
-    low_index: u64,
-    span: u64,
-    needle: u64
+data SpecCountResult [copy] {
+    status: u32;
+    raw_boundary_count: u64;
+}
+
+const HEAPSORT_MAX_ROOT: u64 = 9223372036854775806u64;
+
+machine u64_prefix_is_nondecreasing(
+    values: @[u64],
+    count: u64,
+    value_cursor: u64
 ) -> bool
-    requires low_index <= sorted_values.length
-    requires span <= sorted_values.length - low_index
-    terminates by span
+    requires count <= values.length
+    requires value_cursor >= 1u64 && value_cursor <= count
+    terminates by count - value_cursor
 {
-    match span == 0u64 {
-        true -> false,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < sorted_values.length - low_index {
+    transition value_cursor < count {
+        false -> true,
+        true ->
+            match values[value_cursor - 1u64] <= values[value_cursor] {
                 false -> false,
+                true -> u64_prefix_is_nondecreasing(values, count, value_cursor + 1u64)
+            }
+    }
+}
+
+machine sift_down_u64(
+    values: @mutable [u64],
+    root_index: u64,
+    heap_size: u64,
+    remaining_depth: u64
+)
+    requires heap_size <= values.length
+    requires root_index < heap_size
+    terminates by remaining_depth
+{
+    transition remaining_depth > 0u64 && root_index <= HEAPSORT_MAX_ROOT {
+        false -> {},
+        true -> {
+            let doubled_root: u64 = root_index + root_index;
+            let left_child: u64 = doubled_root + 1u64;
+            transition left_child < heap_size {
+                false -> {},
                 true -> {
-                    let mid_index: u64 = low_index + half;
-                    let mid_value: u64 = sorted_values[mid_index];
-                    match mid_value == needle {
-                        true -> true,
-                        false ->
-                            match mid_value < needle {
-                                true -> contains_sorted_u64(sorted_values, mid_index + 1u64, span_m1 - half, needle),
-                                false -> contains_sorted_u64(sorted_values, low_index, half, needle)
-                            }
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_size && values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition values[root_index] < values[largest_child] {
+                        false -> {},
+                        true -> {
+                            let saved_root: u64 = values[root_index];
+                            values[root_index] = values[largest_child];
+                            values[largest_child] = saved_root;
+                            sift_down_u64(values, largest_child, heap_size, remaining_depth - 1u64)
+                        }
                     }
                 }
             }
@@ -149,48 +179,144 @@ machine contains_sorted_u64(
     }
 }
 
-machine bubble_insert_u64_loop(
-    buf: @mutable [u64],
-    pos: u64
+machine build_max_heap_u64(
+    values: @mutable [u64],
+    heap_size: u64,
+    remaining_roots: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires heap_size <= values.length
+    requires remaining_roots <= heap_size
+    terminates by remaining_roots
 {
-    match pos == 0u64 {
+    transition remaining_roots == 0u64 {
         true -> {},
         false -> {
-            let prev: u64 = buf[pos - 1u64];
-            let cur: u64 = buf[pos];
-            match cur < prev {
-                false -> {},
-                true -> {
-                    buf[pos - 1u64] = cur;
-                    buf[pos] = prev;
-                    bubble_insert_u64_loop(buf, pos - 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u64(values, root_index, heap_size, 64u64);
+            build_max_heap_u64(values, heap_size, root_index)
+        }
+    }
+}
+
+machine drain_max_heap_u64(
+    values: @mutable [u64],
+    heap_size: u64
+)
+    requires heap_size <= values.length
+    terminates by heap_size
+{
+    transition heap_size <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_size - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64(values, 0u64, last_index, 64u64);
+            drain_max_heap_u64(values, last_index)
+        }
+    }
+}
+
+machine heapsort_u64_prefix(
+    values: @mutable [u64],
+    count: u64
+)
+    requires count <= values.length
+{
+    transition count > 1u64 {
+        false -> {},
+        true -> {
+            transition u64_prefix_is_nondecreasing($values, count, 1u64) {
+                true -> {},
+                false -> {
+                    build_max_heap_u64(values, count, count / 2u64);
+                    drain_max_heap_u64(values, count)
                 }
             }
         }
     }
 }
 
+machine dedup_sorted_u64_prefix_loop(
+    values: @mutable [u64],
+    count: u64,
+    read_cursor: u64,
+    write_cursor: u64
+) -> u64
+    requires count <= values.length
+    requires read_cursor <= count
+    requires write_cursor >= 1u64 && write_cursor <= read_cursor
+    ensures result <= count
+    terminates by count - read_cursor
+{
+    transition read_cursor < count {
+        false -> write_cursor,
+        true -> {
+            let current_value: u64 = values[read_cursor];
+            let previous_value: u64 = values[write_cursor - 1u64];
+            match current_value == previous_value {
+                true -> dedup_sorted_u64_prefix_loop(values, count, read_cursor + 1u64, write_cursor),
+                false -> {
+                    values[write_cursor] = current_value;
+                    dedup_sorted_u64_prefix_loop(values, count, read_cursor + 1u64, write_cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine dedup_sorted_u64_prefix(
+    values: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= values.length
+    ensures result <= count
+{
+    transition count <= 1u64 {
+        true -> count,
+        false -> dedup_sorted_u64_prefix_loop(values, count, 1u64, 1u64)
+    }
+}
+
+machine copy_u64_prefix_loop(
+    source_values: @[u64],
+    target_values: @mutable [u64],
+    count: u64,
+    copy_cursor: u64
+)
+    requires count <= source_values.length
+    requires count <= target_values.length
+    requires copy_cursor <= count
+    terminates by count - copy_cursor
+{
+    transition copy_cursor < count {
+        false -> {},
+        true -> {
+            target_values[copy_cursor] = source_values[copy_cursor];
+            copy_u64_prefix_loop(source_values, target_values, count, copy_cursor + 1u64)
+        }
+    }
+}
+
 machine check_invocation_spec(
-    r: ReachedInvocationSpec
+    spec: ReachedInvocationSpec
 ) -> u32 {
-    match r.has_boundary && !r.boundary_declared {
+    match spec.has_boundary && !spec.boundary_declared {
         true -> ERR_ABSENT_BOUNDARY,
         false ->
-            match r.target_kind {
+            match spec.target_kind {
                 0u8 ->
-                    match !r.ceiling_contract_present {
+                    match !spec.ceiling_contract_present {
                         true -> ERR_ABSENT_CEILING_CONTRACT,
                         false ->
-                            match r.ceiling_has_invocations {
+                            match spec.ceiling_has_invocations {
                                 true -> ERR_UNRESOLVED_CEILING_DEMAND,
                                 false -> ERR_OK
                             }
                     },
                 1u8 ->
-                    match !r.has_boundary {
+                    match !spec.has_boundary {
                         true -> ERR_OPAQUE_NO_BOUNDARY,
                         false -> ERR_OK
                     },
@@ -200,92 +326,156 @@ machine check_invocation_spec(
     }
 }
 
+machine validate_specs_and_count_boundaries(
+    invocations: @[ReachedInvocationSpec],
+    invocation_cursor: u64,
+    raw_count: u64
+) -> SpecCountResult
+    requires invocation_cursor <= invocations.length
+    requires raw_count <= invocation_cursor
+    ensures result.raw_boundary_count <= invocations.length
+    terminates by invocations.length - invocation_cursor
+{
+    transition invocation_cursor < invocations.length {
+        false -> SpecCountResult { status: ERR_OK, raw_boundary_count: raw_count },
+        true -> {
+            let spec: ReachedInvocationSpec = invocations[invocation_cursor];
+            let spec_err: u32 = check_invocation_spec(spec);
+            transition spec_err == ERR_OK {
+                false -> SpecCountResult { status: spec_err, raw_boundary_count: 0u64 },
+                true -> {
+                    let next_count: u64 = match spec.has_boundary {
+                        true -> raw_count + 1u64,
+                        false -> raw_count
+                    };
+                    validate_specs_and_count_boundaries(invocations, invocation_cursor + 1u64, next_count)
+                }
+            }
+        }
+    }
+}
+
+machine copy_raw_boundaries_loop(
+    invocations: @[ReachedInvocationSpec],
+    invocation_cursor: u64,
+    out_boundaries: @mutable [u64],
+    write_cursor: u64
+) -> u64
+    requires invocation_cursor <= invocations.length
+    requires write_cursor <= out_boundaries.length
+    ensures result <= out_boundaries.length
+    terminates by invocations.length - invocation_cursor
+{
+    transition invocation_cursor < invocations.length {
+        false -> write_cursor,
+        true -> {
+            let spec: ReachedInvocationSpec = invocations[invocation_cursor];
+            match spec.has_boundary && write_cursor < out_boundaries.length {
+                false -> copy_raw_boundaries_loop(invocations, invocation_cursor + 1u64, out_boundaries, write_cursor),
+                true -> {
+                    out_boundaries[write_cursor] = spec.boundary_id;
+                    copy_raw_boundaries_loop(invocations, invocation_cursor + 1u64, out_boundaries, write_cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
 machine boundary_seen_before_loop(
     invocations: @[ReachedInvocationSpec],
     limit: u64,
     boundary_id: u64,
-    idx: u64
+    scan_cursor: u64
 ) -> bool
-    requires idx <= limit
+    requires scan_cursor <= limit
     requires limit <= invocations.length
-    terminates by limit - idx
+    terminates by limit - scan_cursor
 {
-    match idx < limit {
+    transition scan_cursor < limit {
         false -> false,
         true -> {
-            let r: ReachedInvocationSpec = invocations[idx];
-            match r.has_boundary && r.boundary_id == boundary_id {
+            let spec: ReachedInvocationSpec = invocations[scan_cursor];
+            match spec.has_boundary && spec.boundary_id == boundary_id {
                 true -> true,
-                false -> boundary_seen_before_loop(invocations, limit, boundary_id, idx + 1u64)
+                false -> boundary_seen_before_loop(invocations, limit, boundary_id, scan_cursor + 1u64)
             }
         }
     }
 }
 
-machine validate_boundaries_prepass(
+machine collect_unique_verified_fallback(
     invocations: @[ReachedInvocationSpec],
-    idx: u64,
+    invocation_cursor: u64,
+    out_boundaries: @mutable [u64],
+    write_cursor: u64
+) -> u64
+    requires invocation_cursor <= invocations.length
+    requires write_cursor <= out_boundaries.length
+    ensures result <= out_boundaries.length
+    terminates by invocations.length - invocation_cursor
+{
+    transition invocation_cursor < invocations.length {
+        false -> write_cursor,
+        true -> {
+            let spec: ReachedInvocationSpec = invocations[invocation_cursor];
+            match spec.has_boundary && !boundary_seen_before_loop(invocations, invocation_cursor, spec.boundary_id, 0u64) && write_cursor < out_boundaries.length {
+                false -> collect_unique_verified_fallback(invocations, invocation_cursor + 1u64, out_boundaries, write_cursor),
+                true -> {
+                    out_boundaries[write_cursor] = spec.boundary_id;
+                    collect_unique_verified_fallback(invocations, invocation_cursor + 1u64, out_boundaries, write_cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine count_unique_within_capacity(
+    invocations: @[ReachedInvocationSpec],
+    invocation_cursor: u64,
     capacity: u64,
     unique_count: u64
-) -> u32
-    requires idx <= invocations.length
+) -> bool
+    requires invocation_cursor <= invocations.length
     requires unique_count <= capacity
-    terminates by invocations.length - idx
+    terminates by invocations.length - invocation_cursor
 {
-    match idx < invocations.length {
-        false -> ERR_OK,
+    transition invocation_cursor < invocations.length {
+        false -> true,
         true -> {
-            let r: ReachedInvocationSpec = invocations[idx];
-            let spec_err: u32 = check_invocation_spec(r);
-            match spec_err == ERR_OK {
-                false -> spec_err,
+            let spec: ReachedInvocationSpec = invocations[invocation_cursor];
+            match spec.has_boundary && !boundary_seen_before_loop(invocations, invocation_cursor, spec.boundary_id, 0u64) {
+                false -> count_unique_within_capacity(invocations, invocation_cursor + 1u64, capacity, unique_count),
                 true ->
-                    match r.has_boundary && !boundary_seen_before_loop(invocations, idx, r.boundary_id, 0u64) {
-                        false -> validate_boundaries_prepass(invocations, idx + 1u64, capacity, unique_count),
-                        true ->
-                            match unique_count < capacity {
-                                false -> ERR_CAPACITY,
-                                true -> validate_boundaries_prepass(invocations, idx + 1u64, capacity, unique_count + 1u64)
-                            }
+                    match unique_count < capacity {
+                        false -> false,
+                        true -> count_unique_within_capacity(invocations, invocation_cursor + 1u64, capacity, unique_count + 1u64)
                     }
             }
         }
     }
 }
 
-machine collect_boundaries_loop(
+// Collects unique sorted reached boundary call IDs in O(N + M log M) using a
+// caller-owned scratch slice, leaving `out_boundaries` untouched on any error.
+public machine collect_reached_boundary_calls_with_scratch(
     invocations: @[ReachedInvocationSpec],
-    idx: u64,
-    out_boundaries: @mutable [u64],
-    out_len: u64
-) -> BoundaryReachResult
-    requires idx <= invocations.length
-    requires out_len <= out_boundaries.length
-    terminates by invocations.length - idx
-{
-    match idx < invocations.length {
-        false -> BoundaryReachResult { status: ERR_OK, boundary_count: out_len },
-        true -> {
-            let r: ReachedInvocationSpec = invocations[idx];
-            let spec_err: u32 = check_invocation_spec(r);
-            match spec_err == ERR_OK {
-                false -> BoundaryReachResult { status: spec_err, boundary_count: 0u64 },
-                true ->
-                    match r.has_boundary && !contains_sorted_u64(@out_boundaries[..], 0u64, out_len, r.boundary_id) {
-                        false -> collect_boundaries_loop(invocations, idx + 1u64, out_boundaries, out_len),
-                        true ->
-                            match out_len < out_boundaries.length {
-                                false -> BoundaryReachResult { status: ERR_CAPACITY, boundary_count: 0u64 },
-                                true -> {
-                                    out_boundaries[out_len] = r.boundary_id;
-                                    match out_len == 0u64 || out_boundaries[out_len - 1u64] < r.boundary_id {
-                                        true -> {},
-                                        false -> bubble_insert_u64_loop(out_boundaries, out_len)
-                                    };
-                                    collect_boundaries_loop(invocations, idx + 1u64, out_boundaries, out_len + 1u64)
-                                }
-                            }
-                    }
+    scratch_boundaries: @mutable [u64],
+    out_boundaries: @mutable [u64]
+) -> BoundaryReachResult {
+    let pre: SpecCountResult = validate_specs_and_count_boundaries(invocations, 0u64, 0u64);
+    transition {
+        pre.status != ERR_OK -> BoundaryReachResult { status: pre.status, boundary_count: 0u64 },
+        pre.raw_boundary_count > scratch_boundaries.length -> BoundaryReachResult { status: ERR_CAPACITY, boundary_count: 0u64 },
+        _ -> {
+            let copied: u64 = copy_raw_boundaries_loop(invocations, 0u64, scratch_boundaries, 0u64);
+            heapsort_u64_prefix(scratch_boundaries, copied);
+            let unique_count: u64 = dedup_sorted_u64_prefix(scratch_boundaries, copied);
+            transition unique_count > out_boundaries.length {
+                true -> BoundaryReachResult { status: ERR_CAPACITY, boundary_count: 0u64 },
+                false -> {
+                    copy_u64_prefix_loop($scratch_boundaries, out_boundaries, unique_count, 0u64);
+                    BoundaryReachResult { status: ERR_OK, boundary_count: unique_count }
+                }
             }
         }
     }
@@ -295,10 +485,37 @@ public machine collect_reached_boundary_calls(
     invocations: @[ReachedInvocationSpec],
     out_boundaries: @mutable [u64]
 ) -> BoundaryReachResult {
-    let pre_err: u32 = validate_boundaries_prepass(invocations, 0u64, out_boundaries.length, 0u64);
-    match pre_err == ERR_OK {
-        false -> BoundaryReachResult { status: pre_err, boundary_count: 0u64 },
-        true -> collect_boundaries_loop(invocations, 0u64, out_boundaries, 0u64)
+    let pre: SpecCountResult = validate_specs_and_count_boundaries(invocations, 0u64, 0u64);
+    transition {
+        pre.status != ERR_OK -> BoundaryReachResult { status: pre.status, boundary_count: 0u64 },
+        pre.raw_boundary_count <= out_boundaries.length -> {
+            let copied: u64 = copy_raw_boundaries_loop(invocations, 0u64, out_boundaries, 0u64);
+            heapsort_u64_prefix(out_boundaries, copied);
+            let unique_count: u64 = dedup_sorted_u64_prefix(out_boundaries, copied);
+            BoundaryReachResult { status: ERR_OK, boundary_count: unique_count }
+        },
+        pre.raw_boundary_count <= 256u64 -> {
+            mutable scratch_buf: [u64; 256];
+            let copied: u64 = copy_raw_boundaries_loop(invocations, 0u64, @mutable scratch_buf[..], 0u64);
+            heapsort_u64_prefix(@mutable scratch_buf[..], copied);
+            let unique_count: u64 = dedup_sorted_u64_prefix(@mutable scratch_buf[..], copied);
+            transition unique_count > out_boundaries.length {
+                true -> BoundaryReachResult { status: ERR_CAPACITY, boundary_count: 0u64 },
+                false -> {
+                    copy_u64_prefix_loop(@scratch_buf[..], out_boundaries, unique_count, 0u64);
+                    BoundaryReachResult { status: ERR_OK, boundary_count: unique_count }
+                }
+            }
+        },
+        _ ->
+            match count_unique_within_capacity(invocations, 0u64, out_boundaries.length, 0u64) {
+                false -> BoundaryReachResult { status: ERR_CAPACITY, boundary_count: 0u64 },
+                true -> {
+                    let unique_count: u64 = collect_unique_verified_fallback(invocations, 0u64, out_boundaries, 0u64);
+                    heapsort_u64_prefix(out_boundaries, unique_count);
+                    BoundaryReachResult { status: ERR_OK, boundary_count: unique_count }
+                }
+            }
     }
 }
 
