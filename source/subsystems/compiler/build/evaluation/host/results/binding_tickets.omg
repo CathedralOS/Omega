@@ -154,6 +154,9 @@ public data Activation {
     services: [|options|::IssuedServiceRow; 128];
     options: [|options|::IssuedOptionRow; 512];
     option_count: u64;
+    // The catalog deduplicates equal services. Each completed
+    // description still consumes a separate Build ticket.
+    descriptions: u64;
     service_count: u64;
     deferred: [|options|::DeferredServiceRow; 128];
     deferred_count: u64;
@@ -210,6 +213,7 @@ public machine begin(
     host.consumed = 0;
     host.catalog.count = 0;
     host.catalog.parent_count = 0;
+    host.descriptions = 0;
     host.service_count = 0;
     host.deferred_count = 0;
     host.service_bytes = 0;
@@ -611,6 +615,12 @@ machine consume(
             transition result {
                 Result::Refused -> result,
                 _ -> {
+                    match result in Result::Service {
+                        true -> {
+                            host.descriptions = host.descriptions +| 1;
+                        },
+                        false -> {}
+                    };
                     host.pending[ticket] = 0;
                     host.consumed = consumed;
                     result
@@ -875,6 +885,7 @@ public machine finish(
         true -> Completion::Returned { count: host.committed },
         false -> {
             host.committed = 0;
+            host.descriptions = 0;
             host.service_count = 0;
             host.deferred_count = 0;
             host.service_bytes = 0;

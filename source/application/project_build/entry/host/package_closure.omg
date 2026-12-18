@@ -90,10 +90,17 @@ public machine retain_requests(
         host.roots.owner
     );
     let pending: bool = application && committed != 0 && providers != 0 && providers <= host.roots.providers.length && returned;
+    // Only the final Application still owns a validated manifest with
+    // the service ceiling of each registration. Each description is a
+    // ticket, even if the receiver interned the same service twice.
+    let described: u64 = host.roots.descriptions;
+    let services: u64 = host.roots.service_count;
+    let reflected: bool = application && returned && services != 0 && services <= described && services <= host.roots.services.length && host.roots.option_count <= host.roots.options.length;
     result.requires_admission = result.requires_admission || result.pending_providers != 0 || (!application && committed != 0) || (providers != 0 && !pending)
-        || (groups != 0 && (!returned || groups > host.roots.groups.length)) || host.roots.issued != consumed || consumed < committed || consumed -| committed != providers +| groups
-        || host.roots.service_count != 0 || host.roots.deferred_count != 0 || host.roots.option_count != 0 || host.roots.native_count != 0 || host.roots.enabled_unsafe_atoms.bits != 0
-        || count > host.dependencies.length || !ordinary(@host.dependencies[..count], 0);
+        || (groups != 0 && (!returned || groups > host.roots.groups.length)) || host.roots.issued != consumed || consumed > host.roots.pending.length
+        || consumed < committed || consumed -| committed != providers +| groups +| described || (!reflected && (described != 0 || services != 0
+        || host.roots.option_count != 0)) || host.roots.deferred_count != 0 || host.roots.native_count != 0 || host.roots.enabled_unsafe_atoms.bits != 0
+        || count > host.dependencies.length || !ordinary(@host.dependencies[..count], reflected, 0);
 
     match pending && !result.requires_admission {
         true -> {
@@ -104,6 +111,7 @@ public machine retain_requests(
 
     machine ordinary(
         rows: @[|requests|::Dependency],
+        reflected: bool,
         index: u64
     ) -> bool
         requires index <= rows.length
@@ -111,9 +119,9 @@ public machine retain_requests(
     {
         transition {
             index == rows.length -> true,
-            !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) || rows[index].service_count != 0 || rows[index].deferred_count != 0 ->
+            !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) || (!reflected && rows[index].service_count != 0) || rows[index].deferred_count != 0 ->
                 false,
-            _ -> ordinary(rows, index + 1)
+            _ -> ordinary(rows, reflected, index + 1)
         }
     }
 }

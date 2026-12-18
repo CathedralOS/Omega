@@ -777,6 +777,30 @@ public machine test_trap() satisfies Tests::run crashes? Trap { crash Trap; }",
             total += 1;
             failures += calls(&app, cli, "build.omg", false);
         }
+        // A ceiling on the direct edge does not require its imported
+        // implementation to spend that authority.
+        for (index, cli) in compilers.iter().enumerate() {
+            let app = case.join(format!("ceiling-{index}"));
+            write_nested_application(&case, &app, false);
+            fs::write(
+                app.join("build.omg"),
+                r#"use entry.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "probe" };
+    let services: [BoundaryServiceReference; 1] = [
+        Build::service::<|proc_exit|::ProcessExit>(builder)
+    ];
+    let left: DependencyDescription = |dependency|::from_source(Source::Path { location: "../left" });
+    _ = |dependency|::add(builder, left, @services[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
+}"#,
+            )
+            .unwrap();
+            total += 1;
+            failures += calls(&app, cli, "build.omg", false);
+        }
         println!("{}/{total} closed package checks passed", total - failures);
         failures
     }
