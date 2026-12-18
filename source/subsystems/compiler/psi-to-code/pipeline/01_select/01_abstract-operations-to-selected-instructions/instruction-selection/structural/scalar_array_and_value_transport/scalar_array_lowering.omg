@@ -804,42 +804,35 @@ machine constants_is_sorted_loop(
 machine constants_sift_down(
     arr: @mutable [ValueConstEntry],
     end: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires end <= arr.length
     requires root < end
-    terminates by steps_remaining
+    terminates by end - root
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end && left < arr.length {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match arr[left].value_id < arr[right].value_id {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && arr[root].value_id < arr[best].value_id {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match arr[root].value_id < arr[left].value_id {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end && right < arr.length {
-                        true ->
-                            match arr[best_left].value_id < arr[right].value_id {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let tmp: ValueConstEntry = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            constants_sift_down(arr, end, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let tmp: ValueConstEntry = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = tmp;
+                    constants_sift_down(arr, end, best)
                 }
             }
         }
@@ -859,7 +852,7 @@ machine constants_heapify_loop(
         true -> {},
         false -> {
             let idx: u64 = rem - 1u64;
-            constants_sift_down(arr, len, idx, 64u64);
+            constants_sift_down(arr, len, idx);
             constants_heapify_loop(arr, len, idx)
         }
     }
@@ -879,7 +872,7 @@ machine constants_extract_loop(
             let tmp: ValueConstEntry = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
-            constants_sift_down(arr, last, 0u64, 64u64);
+            constants_sift_down(arr, last, 0u64);
             constants_extract_loop(arr, last)
         }
     }
@@ -1071,42 +1064,35 @@ machine block_reads_is_sorted_loop(
 machine block_reads_sift_down(
     arr: @mutable [BlockRead64],
     end: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires end <= arr.length
     requires root < end
-    terminates by steps_remaining
+    terminates by end - root
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end && left < arr.length {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match arr[left].value_id < arr[right].value_id {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && arr[root].value_id < arr[best].value_id {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match arr[root].value_id < arr[left].value_id {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end && right < arr.length {
-                        true ->
-                            match arr[best_left].value_id < arr[right].value_id {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let tmp: BlockRead64 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            block_reads_sift_down(arr, end, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let tmp: BlockRead64 = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = tmp;
+                    block_reads_sift_down(arr, end, best)
                 }
             }
         }
@@ -1126,7 +1112,7 @@ machine block_reads_heapify_loop(
         true -> {},
         false -> {
             let idx: u64 = rem - 1u64;
-            block_reads_sift_down(arr, len, idx, 64u64);
+            block_reads_sift_down(arr, len, idx);
             block_reads_heapify_loop(arr, len, idx)
         }
     }
@@ -1146,7 +1132,7 @@ machine block_reads_extract_loop(
             let tmp: BlockRead64 = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
-            block_reads_sift_down(arr, last, 0u64, 64u64);
+            block_reads_sift_down(arr, last, 0u64);
             block_reads_extract_loop(arr, last)
         }
     }
@@ -1745,42 +1731,35 @@ machine aliases_is_sorted_loop(
 machine aliases_sift_down(
     arr: @mutable [ByteSliceArrayAlias],
     end: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires end <= arr.length
     requires root < end
-    terminates by steps_remaining
+    terminates by end - root
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end && left < arr.length {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match arr[left].operation_id < arr[right].operation_id {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && arr[root].operation_id < arr[best].operation_id {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match arr[root].operation_id < arr[left].operation_id {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end && right < arr.length {
-                        true ->
-                            match arr[best_left].operation_id < arr[right].operation_id {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let tmp: ByteSliceArrayAlias = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            aliases_sift_down(arr, end, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let tmp: ByteSliceArrayAlias = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = tmp;
+                    aliases_sift_down(arr, end, best)
                 }
             }
         }
@@ -1800,7 +1779,7 @@ machine aliases_heapify_loop(
         true -> {},
         false -> {
             let idx: u64 = rem - 1u64;
-            aliases_sift_down(arr, len, idx, 64u64);
+            aliases_sift_down(arr, len, idx);
             aliases_heapify_loop(arr, len, idx)
         }
     }
@@ -1820,7 +1799,7 @@ machine aliases_extract_loop(
             let tmp: ByteSliceArrayAlias = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
-            aliases_sift_down(arr, last, 0u64, 64u64);
+            aliases_sift_down(arr, last, 0u64);
             aliases_extract_loop(arr, last)
         }
     }
@@ -1869,42 +1848,35 @@ machine u32_is_sorted_loop(
 machine u32_sift_down(
     arr: @mutable [u32],
     end: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires end <= arr.length
     requires root < end
-    terminates by steps_remaining
+    terminates by end - root
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end && left < arr.length {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match arr[left] < arr[right] {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && arr[root] < arr[best] {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match arr[root] < arr[left] {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end && right < arr.length {
-                        true ->
-                            match arr[best_left] < arr[right] {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let tmp: u32 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            u32_sift_down(arr, end, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let tmp: u32 = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = tmp;
+                    u32_sift_down(arr, end, best)
                 }
             }
         }
@@ -1924,7 +1896,7 @@ machine u32_heapify_loop(
         true -> {},
         false -> {
             let idx: u64 = rem - 1u64;
-            u32_sift_down(arr, len, idx, 64u64);
+            u32_sift_down(arr, len, idx);
             u32_heapify_loop(arr, len, idx)
         }
     }
@@ -1944,7 +1916,7 @@ machine u32_extract_loop(
             let tmp: u32 = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
-            u32_sift_down(arr, last, 0u64, 64u64);
+            u32_sift_down(arr, last, 0u64);
             u32_extract_loop(arr, last)
         }
     }

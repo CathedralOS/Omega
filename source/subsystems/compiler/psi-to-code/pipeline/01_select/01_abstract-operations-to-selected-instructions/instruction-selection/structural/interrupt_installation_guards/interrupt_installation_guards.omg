@@ -114,40 +114,32 @@ public machine find_unique_counterpart(
 machine binary_search_loop(
     sorted: @[u64],
     low_index: u64,
-    high_index: u64,
-    remaining: u64,
+    span: u64,
     target: u64
 ) -> bool
-    requires high_index <= sorted.length
-    requires low_index <= high_index
-    terminates by remaining
+    requires low_index <= sorted.length
+    requires span <= sorted.length - low_index
+    terminates by span
 {
-    match low_index < high_index {
+    transition span > 0u64 {
         false -> false,
         true -> {
-            let half_span: u64 = (high_index - low_index) / 2u64;
-            let middle_index: u64 = low_index + half_span;
-            let v: u64 = sorted[middle_index];
-            match v == target {
-                true -> true,
-                false ->
-                    match v < target {
-                        true -> {
-                            let next_low: u64 = middle_index + 1u64;
-                            let next_rem: u64 = high_index - next_low;
-                            match next_rem < remaining {
-                                true -> binary_search_loop(sorted, next_low, high_index, next_rem, target),
-                                false -> false
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < sorted.length - low_index {
+                false -> false,
+                true -> {
+                    let middle_index: u64 = low_index + half;
+                    let v: u64 = sorted[middle_index];
+                    match v == target {
+                        true -> true,
+                        false ->
+                            match v < target {
+                                true -> binary_search_loop(sorted, middle_index + 1u64, span_m1 - half, target),
+                                false -> binary_search_loop(sorted, low_index, half, target)
                             }
-                        },
-                        false -> {
-                            let next_rem: u64 = middle_index - low_index;
-                            match next_rem < remaining {
-                                true -> binary_search_loop(sorted, low_index, middle_index, next_rem, target),
-                                false -> false
-                            }
-                        }
                     }
+                }
             }
         }
     }
@@ -159,7 +151,7 @@ public machine binary_search_placement(
 ) -> bool {
     match is_strictly_increasing(sorted) {
         false -> false,
-        true -> binary_search_loop(sorted, 0u64, sorted.length, sorted.length, target)
+        true -> binary_search_loop(sorted, 0u64, sorted.length, target)
     }
 }
 
