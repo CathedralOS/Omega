@@ -161,6 +161,7 @@ impl BuildCall {
             Self::ExcludeService => Some(BuildOperation::ServiceExclusion),
             Self::AuditService => Some(BuildOperation::ServiceAudit),
             Self::AcceptBoundary => Some(BuildOperation::BoundaryAcceptance),
+            Self::EnableUnsafe => Some(BuildOperation::EnableUnsafe),
             Self::RequireWireCompatibility => Some(BuildOperation::WireCompatibilityRequest),
             _ => None,
         }

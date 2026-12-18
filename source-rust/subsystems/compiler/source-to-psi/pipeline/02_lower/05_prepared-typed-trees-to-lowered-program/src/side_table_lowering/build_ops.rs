@@ -291,6 +291,25 @@ pub(super) fn try_lower_designated_build_statement(
             }
             return Ok(true);
         }
+        BuildCall::EnableUnsafe => {
+            let expression = lower_enable_unsafe_selection(
+                lowerer,
+                expr_handle,
+                call,
+                &arguments,
+                call_span,
+                call_origin,
+            )?;
+            out.push(Statement::Evaluate {
+                expression,
+                discards_result: true,
+            });
+            lowerer.collected_calls.push(SideTableCallSite {
+                machine: lowerer.machine_id,
+                path: format!("Build::{operation_name}"),
+                span: call_span,
+            });
+        }
         BuildCall::SelectProvider
         | BuildCall::SelectRepresentation
         | BuildCall::BindNative
@@ -310,7 +329,6 @@ pub(super) fn try_lower_designated_build_statement(
         }
         BuildCall::AcceptBoundary
         | BuildCall::ExcludeService
-        | BuildCall::EnableUnsafe
         | BuildCall::RequireWireCompatibility
         | BuildCall::AuditService => {
             let Some(&builder_arg) = arguments.first() else {
@@ -1150,6 +1168,113 @@ fn specialized_protocol(
             const_overrides: Vec::new(),
         });
     Some(boundary_id)
+}
+
+fn lower_enable_unsafe_selection(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    handle: ExpressionHandle,
+    call: &TableCallExpression,
+    arguments: &[ExpressionHandle],
+    call_span: source_text::SourceSpan,
+    call_origin: SourceOrigin,
+) -> Checked<Expression> {
+    let syntax = lowerer.context.syntax;
+    let [builder] = arguments else {
+        return Err(refuse(
+            lowerer.machine_id,
+            Construct::Machine,
+            Unserved::Call("Build::enable_unsafe requires a builder argument"),
+        ));
+    };
+    let service_path = extract_service_argument_path(syntax, call).ok_or_else(|| {
+        refuse(
+            lowerer.machine_id,
+            Construct::Machine,
+            Unserved::Call("Build::enable_unsafe requires a specific Unsafe service type argument"),
+        )
+    })?;
+    let leaf = service_path.rsplit("::").next().unwrap_or(&service_path);
+    let Some(atom) = language_core::core_vocabulary::UnsafeAtom::ALL
+        .into_iter()
+        .find(|candidate| candidate.name() == leaf)
+    else {
+        return Err(crate::reject(
+            lowerer.machine_id,
+            call_origin,
+            format!(
+                "Build::enable_unsafe requires a specific Unsafe child service (`RawMemoryRead`, `RawMemoryWrite`, `BorrowMutabilityUpgrade`, or `ForeignCodeExecution`), not `{service_path}`"
+            ),
+        ));
+    };
+    let builder_expr = lowerer.selection_receiver(*builder)?;
+    let prepare_boundary =
+        binding_boundary(lowerer.context, Selection::Prepare).ok_or_else(|| {
+            refuse(
+                lowerer.machine_id,
+                Construct::Machine,
+                Unserved::Call("missing BuildBindingOperations::prepare boundary"),
+            )
+        })?;
+    let enable_boundary =
+        binding_boundary(lowerer.context, Selection::EnableUnsafe).ok_or_else(|| {
+            refuse(
+                lowerer.machine_id,
+                Construct::Machine,
+                Unserved::Call("missing BuildBindingOperations::enable_unsafe boundary"),
+            )
+        })?;
+    let selection_index = u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
+        refuse(
+            lowerer.machine_id,
+            Construct::Machine,
+            Unserved::Call("too many lowered Build selections"),
+        )
+    })?;
+    lowerer
+        .context
+        .build_selections
+        .push(LoweredBuildSelection::EnableUnsafe {
+            source_span: call_span,
+            atom,
+        });
+    let designated = Some(DesignatedOperands {
+        selecting: lowerer.machine_id,
+        readiness: None,
+        selection_index: Some(selection_index),
+    });
+    let prepare_sig_info = lowerer.context.boundaries.row(prepare_boundary).map(|row| {
+        (
+            row.signature.parameters.clone(),
+            row.signature
+                .borrowed
+                .iter()
+                .map(|item| (item.position, item.access))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let adapted_builder =
+        lowerer.adapt_call_argument(*builder, builder_expr, 0, prepare_sig_info.as_ref());
+    let ticket_type = lowerer
+        .context
+        .boundaries
+        .rows
+        .get(prepare_boundary)
+        .and_then(|boundary| boundary.signature.result);
+    let _ = handle;
+    let prepare_call = make_boundary_call(
+        prepare_boundary,
+        vec![adapted_builder],
+        ticket_type,
+        designated,
+        call_origin,
+    );
+    Ok(make_boundary_call(
+        enable_boundary,
+        vec![prepare_call],
+        None,
+        designated,
+        call_origin,
+    ))
 }
 
 fn lower_targeted_selection(

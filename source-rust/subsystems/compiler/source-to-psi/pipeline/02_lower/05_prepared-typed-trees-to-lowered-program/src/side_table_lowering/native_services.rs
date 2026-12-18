@@ -70,6 +70,10 @@ pub(super) fn declared_type(
                 .collect::<Vec<_>>();
             format!("{} in {}", nested(*base_type)?, domains.join(" + "))
         }
+        TypeReferenceNode::StaticSelection(selection)
+        | TypeReferenceNode::ConstructorCarrier(selection) => {
+            declared_static_argument(syntax, selection)?
+        }
         TypeReferenceNode::ConstExpression(expression) if expression.is_valid() => {
             let syntax_trees::expression::ExpressionNode::Integer(literal) =
                 syntax.expressions.expression(*expression)
@@ -86,9 +90,60 @@ pub(super) fn declared_type(
                 Some(_) => return Err("native requirement has a non-exact integer argument"),
             }
         }
+        TypeReferenceNode::SomeOpening(name) => format!("some {}", name.as_str(syntax)),
         TypeReferenceNode::Unit => "unit".to_owned(),
         _ => return Err("native requirement has an unsupported declared type"),
     })
+}
+
+fn declared_static_argument(
+    syntax: &SyntaxTrees,
+    argument: &syntax_trees::expression::StaticMachineArgument,
+) -> Result<String, &'static str> {
+    if argument.type_reference.is_valid() {
+        return declared_type(syntax, argument.type_reference);
+    }
+    if let Some(literal) = &argument.const_literal {
+        return Ok(literal.canonical_spelling().as_str().to_owned());
+    }
+    if let Some(projection) = &argument.evidence_projection {
+        return Ok(format!(
+            "{}.{}",
+            projection.term.as_str(syntax),
+            projection.member.as_str(syntax)
+        ));
+    }
+    let mut rendered = argument
+        .path
+        .iter()
+        .map(|ident| ident.as_str(syntax))
+        .collect::<Vec<_>>()
+        .join("::");
+    if let Some(application) = &argument.application {
+        let mut items = application
+            .lifetime_arguments
+            .iter()
+            .map(|name| name.as_str(syntax).to_owned())
+            .collect::<Vec<_>>();
+        for nested in &application.arguments {
+            items.push(declared_static_argument(syntax, nested)?);
+        }
+        if !items.is_empty() {
+            rendered.push('<');
+            rendered.push_str(&items.join(", "));
+            rendered.push('>');
+        }
+        if application.member.is_valid()
+            && let Some(member) = syntax.expressions.static_member(application.member)
+        {
+            rendered.push_str("::");
+            rendered.push_str(&declared_static_argument(syntax, member)?);
+        }
+    }
+    if rendered.is_empty() {
+        return Err("native requirement has an empty static selection");
+    }
+    Ok(rendered)
 }
 
 use std::sync::Arc;

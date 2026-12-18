@@ -9021,3 +9021,50 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
         "match arm rewritten to SavedSubject must not emit a duplicate structural move for affine payload"
     );
 }
+
+#[test]
+fn declared_type_renders_static_selection_and_const_expression() {
+    use syntax_trees::expression::{StaticMachineArgument, StaticSymbolApplication};
+    use syntax_trees::types::TypeReferenceNode;
+
+    let mut syntax = SyntaxTrees::default();
+    let const_expr = syntax.expressions.insert(ExpressionNode::Integer(
+        numeric_literals::IntegerLiteral::from_value(7),
+    ));
+    let const_ref = syntax
+        .type_references
+        .insert(TypeReferenceNode::ConstExpression(const_expr));
+    let payload_layout = StaticMachineArgument {
+        path: vec![make_ident("PayloadLayout", 5)].into_boxed_slice(),
+        application: Some(Box::new(StaticSymbolApplication {
+            member: Default::default(),
+            lifetime_arguments: Box::new([]),
+            arguments: Box::new([StaticMachineArgument {
+                type_reference: const_ref,
+                ..Default::default()
+            }]),
+        })),
+        ..Default::default()
+    };
+    let layout_storage = StaticMachineArgument {
+        path: vec![make_ident("layout", 20), make_ident("LayoutStorage", 30)].into_boxed_slice(),
+        application: Some(Box::new(StaticSymbolApplication {
+            member: Default::default(),
+            lifetime_arguments: Box::new([]),
+            arguments: Box::new([
+                StaticMachineArgument {
+                    path: vec![make_ident("Payload", 45)].into_boxed_slice(),
+                    ..Default::default()
+                },
+                payload_layout,
+            ]),
+        })),
+        ..Default::default()
+    };
+    let selection_ref = syntax
+        .type_references
+        .insert(TypeReferenceNode::StaticSelection(Box::new(layout_storage)));
+    let rendered = super::native_services::declared_type(&syntax, selection_ref)
+        .expect("static selection with const expression must format cleanly");
+    assert_eq!(rendered, "layout::LayoutStorage<Payload, PayloadLayout<7>>");
+}

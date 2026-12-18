@@ -8718,6 +8718,143 @@ impl<'input> SideTableTyper<'input> {
     }
 
     /// A static value must match its instantiated carrier even if the body never reads it.
+    fn check_const_trait_arguments(
+        &mut self,
+        owner: u32,
+        static_args: &[StaticMachineArgument],
+        call_bindings: &[(u32, TypeId)],
+        span: SourceSpan,
+    ) {
+        let const_entries: Vec<(u32, Option<TypeId>)> = self
+            .generic_params
+            .iter()
+            .filter(|entry| entry.owner_symbol == owner && entry.is_const)
+            .map(|entry| (entry.param_index, entry.const_type))
+            .collect();
+        if const_entries.is_empty() {
+            return;
+        }
+        let total_entries = self
+            .generic_params
+            .iter()
+            .filter(|entry| entry.owner_symbol == owner)
+            .count();
+        let align_const =
+            static_args.len() < total_entries && static_args.len() == const_entries.len();
+        for (const_idx, (param_index, const_ty_opt)) in const_entries.into_iter().enumerate() {
+            let Some(const_ty) = const_ty_opt else {
+                continue;
+            };
+            let Some(trait_row) = self.typed.type_pool.row(const_ty) else {
+                continue;
+            };
+            if !matches!(trait_row.kind, TypeKind::Data | TypeKind::GenericInstance) {
+                continue;
+            }
+            let required_trait_raw = trait_row.data_first;
+            let Some(required_trait) = SymbolId::new(required_trait_raw) else {
+                continue;
+            };
+            let Some(required_name) = self
+                .trait_schemas
+                .iter()
+                .find(|schema| schema.symbol_id == required_trait_raw)
+                .map(|schema| schema.name.clone())
+            else {
+                continue;
+            };
+            let arg_pos = if align_const {
+                const_idx
+            } else {
+                param_index as usize
+            };
+            let Some(argument) = static_args.get(arg_pos) else {
+                continue;
+            };
+            let Some(supplied) = self
+                .resolved
+                .static_argument_symbol(self.dense_index, argument)
+            else {
+                continue;
+            };
+            let Some(implemented) = self.resolved.conformance_trait(supplied) else {
+                continue;
+            };
+            let arg_span = argument
+                .selected_members(self.ast)
+                .last()
+                .map(|ident| ident.source_span())
+                .unwrap_or(span);
+            let supplied_leaf = argument
+                .selected_members(self.ast)
+                .last()
+                .map(|ident| ident.as_str(self.ast))
+                .unwrap_or("");
+            let satisfies_trait = self.trait_inherits_or_equals(implemented, required_trait)
+                || self.trait_schemas.iter().any(|candidate| {
+                    candidate.symbol_id == required_trait_raw
+                        && candidate.is_refinement
+                        && candidate
+                            .parent_traits
+                            .iter()
+                            .any(|&parent| self.trait_inherits_or_equals(implemented, parent))
+                });
+            if !satisfies_trait {
+                let implemented_name = self
+                    .trait_schemas
+                    .iter()
+                    .find(|schema| schema.symbol_id == implemented.raw())
+                    .map_or("", |schema| schema.name.as_str());
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    arg_span,
+                    None,
+                    None,
+                    format!(
+                        "`{supplied_leaf}` implements `{implemented_name}`, which neither is nor inherits `{required_name}`"
+                    ),
+                );
+                continue;
+            }
+            self.check_operational_refinements(supplied, required_trait, arg_span);
+            if trait_row.kind == TypeKind::GenericInstance {
+                let required_args: Vec<TypeId> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(trait_row.data_second, trait_row.data_third)
+                    .to_vec()
+                    .into_iter()
+                    .filter_map(TypeId::new)
+                    .map(|arg| substitute_type(&mut self.typed.type_pool, arg, call_bindings))
+                    .collect();
+                let supplied_args = self
+                    .conformance_keys
+                    .iter()
+                    .find(|key| key.alias_symbol == Some(supplied))
+                    .map(|key| key.argument_types.clone());
+                let matches = supplied_args.as_ref().is_some_and(|actual| {
+                    actual.len() == required_args.len()
+                        && actual.iter().zip(&required_args).all(
+                            |(&supplied_arg, &required_arg)| {
+                                self.types_compatible_for_conformance(required_arg, supplied_arg, 0)
+                            },
+                        )
+                });
+                if !matches {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        arg_span,
+                        None,
+                        None,
+                        format!(
+                            "`{supplied_leaf}` does not satisfy `{required_name}` with the required type arguments"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     fn check_boolean_arguments(
         &mut self,
         owner: u32,
@@ -10117,6 +10254,7 @@ impl<'input> SideTableTyper<'input> {
                 let call_bindings =
                     generic_bindings_for_owner(&self.generic_params, owner, &explicit_args);
                 self.check_boolean_arguments(owner, static_args, &call_bindings, span);
+                self.check_const_trait_arguments(owner, static_args, &call_bindings, span);
                 let requirements: Vec<_> = self
                     .const_param_callable_requirements
                     .iter()
