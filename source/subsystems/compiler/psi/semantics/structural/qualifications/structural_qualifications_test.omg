@@ -871,13 +871,7 @@ public machine test_sorted_edge_exposed_dfs_and_presorted_memo_tables()
     mutable exposed_count: u64 = 0u64;
     mutable worklist: [|op|::FlowPosition; 128];
 
-    assert_true(|sqe|::sq_collect_exposed_positions_sorted_edges(
-        @edges[..],
-        @seeds[..],
-        @mutable exposed[..],
-        @mutable exposed_count,
-        @mutable worklist[..]
-    ));
+    assert_true(|sqe|::sq_collect_exposed_positions_sorted_edges(@edges[..], @seeds[..], @mutable exposed[..], @mutable exposed_count, @mutable worklist[..]));
     assert_true(exposed_count == 64u64);
     assert_true(|op|::position_set_contains_presorted(@exposed[..], exposed_count, |op|::FlowPosition { block_id: 0u64, op_index: 0u64 }));
     assert_true(|op|::position_set_contains_presorted(@exposed[..], exposed_count, |op|::FlowPosition { block_id: 63u64, op_index: 0u64 }));
@@ -887,25 +881,13 @@ public machine test_sorted_edge_exposed_dfs_and_presorted_memo_tables()
     let saved0: |op|::FlowEdge = edges[0u64];
     edges[0u64] = edges[10u64];
     edges[10u64] = saved0;
-    assert_true(!|sqe|::sq_collect_exposed_positions_sorted_edges(
-        @edges[..],
-        @seeds[..],
-        @mutable exposed[..],
-        @mutable exposed_count,
-        @mutable worklist[..]
-    ));
+    assert_true(!|sqe|::sq_collect_exposed_positions_sorted_edges(@edges[..], @seeds[..], @mutable exposed[..], @mutable exposed_count, @mutable worklist[..]));
     assert_true(exposed_count == 0u64);
 
     // Restore sorted edges and re-collect for retain_unexposed_candidates_checked.
     edges[10u64] = edges[0u64];
     edges[0u64] = saved0;
-    assert_true(|sqe|::sq_collect_exposed_positions_sorted_edges(
-        @edges[..],
-        @seeds[..],
-        @mutable exposed[..],
-        @mutable exposed_count,
-        @mutable worklist[..]
-    ));
+    assert_true(|sqe|::sq_collect_exposed_positions_sorted_edges(@edges[..], @seeds[..], @mutable exposed[..], @mutable exposed_count, @mutable worklist[..]));
 
     let candidates: [|op|::FlowPosition; 4] = [
         |op|::FlowPosition { block_id: 10u64, op_index: 0u64 },
@@ -920,7 +902,12 @@ public machine test_sorted_edge_exposed_dfs_and_presorted_memo_tables()
 
     // Negative twin: undersized output buffer fails closed (`ok == false`) instead of silently truncating.
     mutable out_small: [|op|::FlowPosition; 1];
-    let ret_bad: |op|::RetainUnexposedResult = |sqe|::sq_retain_unexposed_candidates_checked(@candidates[..], @exposed[..], exposed_count, @mutable out_small[..]);
+    let ret_bad: |op|::RetainUnexposedResult = |sqe|::sq_retain_unexposed_candidates_checked(
+        @candidates[..],
+        @exposed[..],
+        exposed_count,
+        @mutable out_small[..]
+    );
     assert_true(!ret_bad.ok);
 
     // 2. Presorted O(log N) AnswerTable upsert + get roundtrip.
@@ -947,4 +934,83 @@ public machine test_sorted_edge_exposed_dfs_and_presorted_memo_tables()
     assert_true(memo_len == 2u64);
     assert_true(|sqe|::sq_answer_table_get_presorted(@memo[..], memo_len, mk1) == |op|::JUDGMENT_FOUND);
     assert_true(|sqe|::sq_answer_table_get_presorted(@memo[..], memo_len, mk2) == |op|::JUDGMENT_DENIED);
+}
+
+machine fill_reverse_borrowed_candidates(
+    candidates: @mutable [|sq|::BorrowedBlockParamCandidate],
+    block_ids: @mutable [u64],
+    place_rows: @mutable [|sq|::StructuralPlaceKindRow],
+    slot_index: u64
+)
+    requires candidates.length <= 128u64 && slot_index <= candidates.length && block_ids.length == candidates.length && place_rows.length == candidates.length
+    terminates by candidates.length - slot_index
+{
+    transition slot_index < candidates.length {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = candidates.length - 1u64 - slot_index;
+            let place_id: u64 = (reverse_index + 1u64) * 10u64;
+            let block_id: u64 = (reverse_index + 1u64) * 100u64;
+            candidates[slot_index] = |sq|::BorrowedBlockParamCandidate {
+                place: place_id,
+                block_id: block_id,
+                position: reverse_index % 4u64
+            };
+            block_ids[slot_index] = block_id;
+            place_rows[slot_index] = |sq|::StructuralPlaceKindRow {
+                place: place_id,
+                is_block_param: true,
+                block_id: block_id,
+                position: reverse_index % 4u64
+            };
+            fill_reverse_borrowed_candidates(candidates, block_ids, place_rows, slot_index + 1u64)
+        }
+    }
+}
+
+public machine test_collect_borrowed_block_params_heapsort_large()
+    satisfies PsiSemanticsStructuralQualificationsTests::run
+    crashes? Trap
+{
+    mutable candidates: [|sq|::BorrowedBlockParamCandidate; 64];
+    mutable block_ids: [u64; 64];
+    mutable place_rows: [|sq|::StructuralPlaceKindRow; 64];
+    fill_reverse_borrowed_candidates(@mutable candidates[..], @mutable block_ids[..], @mutable place_rows[..], 0u64);
+
+    mutable scratch_blocks: [u64; 64];
+    mutable scratch_block_counts: [u8; 64];
+    mutable scratch_candidates: [|sq|::BorrowedBlockParamCandidate; 64];
+    mutable scratch_place_counts: [u8; 64];
+    mutable scratch_place_matches: [bool; 64];
+    mutable out_places: [u64; 64];
+
+    let count: u64 = |sq|::collect_borrowed_block_params(
+        @candidates[..],
+        @block_ids[..],
+        @place_rows[..],
+        @mutable scratch_blocks[..],
+        @mutable scratch_block_counts[..],
+        @mutable scratch_candidates[..],
+        @mutable scratch_place_counts[..],
+        @mutable scratch_place_matches[..],
+        @mutable out_places[..]
+    );
+    assert_true(count == 64u64);
+    assert_true(out_places[0u64] == 10u64 && out_places[31u64] == 320u64 && out_places[63u64] == 640u64);
+
+    // Negative twin: duplicate block ID at far ends excludes both colliding candidates.
+    block_ids[63u64] = block_ids[0u64];
+    let count_dup_blk: u64 = |sq|::collect_borrowed_block_params(
+        @candidates[..],
+        @block_ids[..],
+        @place_rows[..],
+        @mutable scratch_blocks[..],
+        @mutable scratch_block_counts[..],
+        @mutable scratch_candidates[..],
+        @mutable scratch_place_counts[..],
+        @mutable scratch_place_matches[..],
+        @mutable out_places[..]
+    );
+    assert_true(count_dup_blk == 62u64);
+    assert_true(out_places[0u64] == 20u64 && out_places[61u64] == 630u64);
 }
