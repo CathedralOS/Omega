@@ -1,3 +1,4 @@
+use codecs/machines/closed_callbacks.omg as callbacks;
 use codecs/machines/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use codecs/machines/integer_predicates.omg as predicates;
@@ -289,6 +290,9 @@ public data RuntimeIndex [copy] {
 }
 
 public data ScalarOperation [copy] {
+    has_binding: bool;
+    binder: u32;
+    selection: |callbacks|::Selection;
     // Derived only after checking operand visibility. Never read from the wire.
     result_interval: |ranges|::ScalarInterval;
     runtime_index: RuntimeIndex;
@@ -587,6 +591,9 @@ machine result_carrier(
 }
 
 public data ScalarBodyResult [copy] {
+    semantic_declaration: u32;
+    contract: [u8; 32];
+    has_services: bool;
     origins: |inputs|::Origins;
     record_result: |inputs|::RecordResult;
     layout: FieldLayout;
@@ -896,8 +903,8 @@ public machine write_operation(
         offset,
         |blocks|::OperationPrefix {
             operation_id: op.id,
-            has_static_reach_binding: false,
-            static_reach_binding: 0,
+            has_static_reach_binding: op.has_binding,
+            static_reach_binding: op.binder,
             has_required_contract: false,
             required_contract: 0,
             result_tag: match unit {
@@ -1367,7 +1374,7 @@ machine read_operations(
         _ -> {
             let prefix: |blocks|::DecodeOperationPrefix = |blocks|::decode_operation_prefix(bytes, pos.offset);
             transition {
-                prefix.code != |blocks|::OK || prefix.value.has_static_reach_binding || prefix.value.has_required_contract || (prefix.value.result_tag != |blocks|::TAG_OP_RESULT_SCALAR && prefix.value.result_tag != |blocks|::TAG_OP_RESULT_UNIT && prefix.value.result_tag != |blocks|::TAG_OP_RESULT_STRUCTURAL) ->
+                prefix.code != |blocks|::OK || prefix.value.has_required_contract || (prefix.value.result_tag != |blocks|::TAG_OP_RESULT_SCALAR && prefix.value.result_tag != |blocks|::TAG_OP_RESULT_UNIT && prefix.value.result_tag != |blocks|::TAG_OP_RESULT_STRUCTURAL) ->
                     false,
                 _ -> {
                     pos.offset = prefix.offset;
@@ -1398,6 +1405,8 @@ machine read_operations(
                     let boundary: bool = kind.value == |structural|::OP_BOUNDARY_CALL;
                     mutable op: ScalarOperation = ScalarOperation {
                         id: prefix.value.operation_id,
+                        has_binding: prefix.value.has_static_reach_binding,
+                        binder: prefix.value.static_reach_binding,
                         result: result,
                         kind: match {
                             !boundary -> kind.value,
@@ -1417,6 +1426,7 @@ machine read_operations(
                     };
                     let call: bool = direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || returns_record(op.kind);
                     transition {
+                        op.has_binding && (boundary || !direct_call(op.kind)) -> false,
                         !kind.ok || unit != unit_operation(op.kind) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) -> false,
                         (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
@@ -3594,6 +3604,8 @@ machine requirements(
 }
 
 machine contract_tail(
+    header: @|declaration|::CheckedMachineDeclaration,
+    operations: @mutable [ScalarOperation],
     services: u64,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -3601,6 +3613,10 @@ machine contract_tail(
     locals: @|local_records|::Locals,
     body: @mutable ScalarBodyResult
 ) -> bool {
+    mutable effects: |callbacks|::Effects;
+    body.semantic_declaration = header.semantic_declaration;
+    body.contract = header.contract;
+    body.has_services = services != 0;
     // No boundary lifetimes, entry claims or synchronous entries.
     // Explicit crash routes (empty or unconditional Trap/Abort) and explicit
     // non-suspending/non-blocking promises.
@@ -3615,11 +3631,13 @@ machine contract_tail(
                 !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) -> false,
                 // Only the crash axis may carry a guarantee in this profile.
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !crash_promise(bytes, pos, body) -> false,
-                // Two published flags, absent closed reach application.
-                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
+                // Published suspension and blocking, then the retained application.
+                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !|callbacks|::read(bytes, pos, header, operations, body, @mutable effects) -> false,
                 // Checked service ceiling and no synchronous entries, then optional writes.
                 !service_ceiling(bytes, pos, services, false) || !count_is(bytes, pos, 0) || !published_writes(bytes, pos, locals, body) -> false,
                 !termination_promise(bytes, pos, body) -> false,
+                header.has_specialization && (!body.has_empty_write_frame || body.termination_guaranteed != effects.terminates || declared_mask != effects.crashes) ->
+                    false,
                 // Content claims (empty), then published crash_routes, then the erased and membership lists, requirements and guarantees.
                 !empty_lists(bytes, pos, 1) -> false,
                 _ -> {
@@ -3897,7 +3915,33 @@ public machine result_origins(
     }
 }
 
+// The callable codec has already checked the contract, specialization
+// and optional capture commitments. Resolve their names in this module.
+// The body still has to repeat the complete declaration byte for byte.
+public machine supports_declaration(
+    bytes: @[u8],
+    identities: @[|names|::IdentitySlot],
+    header: @|declaration|::CheckedMachineDeclaration
+) -> bool {
+    let spec: @|declaration|::CheckedMachineSpecialization = @header.specialization;
+    transition {
+        header.published_may_suspend || header.published_may_block -> false,
+        !header.has_specialization -> true,
+        _ ->
+            |names|::has_text(bytes, identities, spec.template) && |names|::has_text(bytes, identities, spec.template_entry) && |names|::has_text(
+                bytes,
+                identities,
+                spec.template_callable
+            ) && |names|::has_text(bytes, identities, spec.template_semantic_declaration) && (!spec.has_capture || |names|::has_text(
+                bytes,
+                identities,
+                spec.capture.template_identity
+            ))
+    }
+}
+
 machine signature(
+    operations: @mutable [ScalarOperation],
     qualifications: @|prelude|::QualificationRows,
     services: u64,
     bytes: @[u8],
@@ -3923,7 +3967,7 @@ machine signature(
             pos.offset = decl.next_offset;
             transition {
                 decl.status != |declaration|::CALLABLE_OK || decl.next_offset < start || decl.next_offset - start != size -> false,
-                decl.declaration.has_specialization || decl.declaration.published_may_suspend || decl.declaration.published_may_block -> false,
+                !supports_declaration(bytes, identities, @decl.declaration) -> false,
                 !equal_fields(bytes, first, start, size) || !byte_is(bytes, pos, 0) -> false,
                 !signature_parameters(qualifications, bytes, identities, pos, types, values, table, body) -> false,
                 _ -> {
@@ -3941,15 +3985,15 @@ machine signature(
                                 decl.declaration.result_type,
                                 multiplicity.value
                             ) && empty_lists(bytes, pos, 2) && result_origins(bytes, pos, locals, body.record_result.reference, @mutable body.origins)
-                                && contract_tail(services, bytes, pos, values, locals, body)
+                                && contract_tail(@decl.declaration, operations, services, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
-                            contract_tail(services, bytes, pos, values, locals, body)
+                            contract_tail(@decl.declaration, operations, services, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
                             body.result = value_decl(qualifications, bytes, pos);
-                            body.result.id != 0 && contract_tail(services, bytes, pos, values, locals, body)
+                            body.result.id != 0 && contract_tail(@decl.declaration, operations, services, bytes, pos, values, locals, body)
                         },
                         _ -> false
                     }
@@ -5606,7 +5650,7 @@ public machine read_with_records(
         !read_blocks(qualifications, @mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count || !|sets|::empty(locals.roots) ->
             body,
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
-        !signature(qualifications, contract.services, bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) ->
+        !signature(operations, qualifications, contract.services, bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) ->
             body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length || body.parameter_count > parameters.length -> body,
@@ -5971,6 +6015,7 @@ public machine call_at(
             false,
         recursive && !forwards_result(table.rows[block], ops[op_index], op_index) -> false,
         !call_result(ops[op_index], @callee) -> false,
+        ops[op_index].has_binding && !|callbacks|::matches(@ops[op_index].selection, @callee) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
         !|frames|::covers_call(@table.records, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
