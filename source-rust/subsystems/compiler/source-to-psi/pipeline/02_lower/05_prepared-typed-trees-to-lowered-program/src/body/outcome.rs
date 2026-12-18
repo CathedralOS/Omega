@@ -715,15 +715,23 @@ impl<'b> Walk<'b> {
             ExpressionKind::NativeBorrow {
                 operand,
                 element_count,
+                services,
                 ..
             } => {
                 if !self.expression(machine, operand)? {
                     return Ok(false);
                 }
-                match element_count {
-                    Some(count) => self.expression(machine, count),
-                    None => Ok(true),
+                if let Some(count) = element_count
+                    && !self.expression(machine, count)?
+                {
+                    return Ok(false);
                 }
+                for &service in services {
+                    if let Some(id) = ServiceId::new(u64::from(service.0)) {
+                        self.contributed[Axis::Reach as usize].services.push(id);
+                    }
+                }
+                Ok(true)
             }
             ExpressionKind::OwnedTemporary { value: operand, .. }
             | ExpressionKind::Not(operand)
