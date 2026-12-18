@@ -59,13 +59,33 @@ pub(super) fn transform_loop(
     .operands[1]
         .class;
     let shift = lp.domain.index_shift();
-    let op_prov = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+    let mut op_prov = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
         operations: vec![lp.owner_op],
         edges: Vec::new(),
         work: Vec::new(),
         obligations: Vec::new(),
         values: Vec::new(),
     });
+    if let Some((inlined_machine, call_chain)) = [lp.header_block, lp.latch]
+        .into_iter()
+        .filter_map(|block_id| function.block(block_id))
+        .flat_map(|block| {
+            block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        })
+        .find_map(|inst| {
+            inst.provenance
+                .inlined_machine()
+                .map(|machine| (machine, inst.provenance.inlined_call_chain().to_vec()))
+        })
+    {
+        op_prov.set_inlined_machine(inlined_machine);
+        if !call_chain.is_empty() {
+            op_prov.set_inlined_call_chain(call_chain);
+        }
+    }
 
     let u64_ty = ScalarType::Integer(
         IntegerType::new(IntegerSign::Unsigned, 64)
