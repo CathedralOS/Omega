@@ -591,3 +591,59 @@ public machine test_wired_known_entrypoints()
     assert_true(|ep|::known_in_namespace(fam, 10u64));
     assert_true(!|ep|::known_in_namespace(fam, 20u64));
 }
+
+machine fill_reverse_raw_values_step(
+    raw: @mutable [u64],
+    idx: u64
+)
+    requires idx <= raw.length
+    requires raw.length <= 64u64
+    terminates by raw.length - idx
+{
+    transition idx < raw.length {
+        false -> {},
+        true -> {
+            let bucket: u64 = (raw.length - 1u64 - idx) / 2u64;
+            raw[idx] = (bucket + 1u64) * 2u64;
+            fill_reverse_raw_values_step(raw, idx + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_members_step(
+    members: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count
+    requires count <= members.length
+    requires count <= 64u64
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match members[idx] == (idx + 1u64) * 2u64 {
+                false -> false,
+                true -> verify_sorted_members_step(members, count, idx + 1u64)
+            }
+    }
+}
+
+public machine test_build_value_family_reverse_heapsort_and_sorted_fast_path()
+    satisfies KnownTests::run
+    crashes? Trap
+{
+    // 48 reverse-ordered value IDs with 2x duplicates -> 24 sorted unique even members (2, 4, ..., 48).
+    mutable raw: [u64; 48];
+    fill_reverse_raw_values_step(@mutable raw[..], 0u64);
+    mutable members: [u64; 48];
+    let fam: |vr|::ValueFamilyMeta = |vr|::build_value_family(1u64, 100u64, @raw[..], 48u64, @mutable members[..]);
+    assert_true(fam.member_count == 24u64 && !fam.is_contiguous && fam.first_member == 2u64);
+    assert_true(verify_sorted_members_step(@members[..], fam.member_count, 0u64));
+
+    // Re-running on already-sorted unique members exercises the O(N) sorted fast path.
+    mutable members2: [u64; 24];
+    let fam2: |vr|::ValueFamilyMeta = |vr|::build_value_family(1u64, 100u64, @members[..24], 24u64, @mutable members2[..]);
+    assert_true(fam2.member_count == 24u64 && verify_sorted_members_step(@members2[..], fam2.member_count, 0u64));
+}

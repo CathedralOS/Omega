@@ -45,49 +45,122 @@ public machine in_namespace(
     value_id >= fam.ns_start && value_id < fam.ns_end
 }
 
-machine insert_u64_sorted(
-    buf: @mutable [u64],
-    pos: u64,
-    val: u64
-)
-    requires pos < buf.length
-    terminates by pos
+machine u64_slice_is_sorted(
+    buf: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= buf.length
+    requires idx >= 1u64
+    requires idx <= len
+    terminates by len - idx
 {
-    match pos == 0u64 {
+    transition idx < len {
+        false -> true,
+        true ->
+            match buf[idx - 1u64] <= buf[idx] {
+                false -> false,
+                true -> u64_slice_is_sorted(buf, len, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_u64_slice(
+    buf: @mutable [u64],
+    heap_count: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_count <= buf.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+        false -> {},
         true -> {
-            buf[0u64] = val;
-        },
-        false -> {
-            let prev: u64 = buf[pos - 1u64];
-            match val < prev {
+            let left: u64 = (root * 2u64) + 1u64;
+            match left < heap_count && left < buf.length {
+                false -> {},
                 true -> {
-                    buf[pos] = prev;
-                    insert_u64_sorted(buf, pos - 1u64, val)
-                },
-                false -> {
-                    buf[pos] = val;
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < buf.length {
+                        true ->
+                            match buf[left] < buf[right] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < buf.length && buf[root] < buf[best] {
+                        true -> {
+                            let tmp: u64 = buf[root];
+                            buf[root] = buf[best];
+                            buf[best] = tmp;
+                            sift_down_u64_slice(buf, heap_count, best, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
     }
 }
 
+machine build_u64_slice_heap(
+    buf: @mutable [u64],
+    heap_count: u64,
+    remaining: u64
+)
+    requires heap_count <= buf.length
+    requires remaining <= heap_count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_u64_slice(buf, heap_count, root, 64u64);
+            build_u64_slice_heap(buf, heap_count, root)
+        }
+    }
+}
+
+machine drain_u64_slice_heap(
+    buf: @mutable [u64],
+    remaining: u64
+)
+    requires remaining <= buf.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: u64 = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = top;
+            sift_down_u64_slice(buf, last, 0u64, 64u64);
+            drain_u64_slice_heap(buf, last)
+        }
+    }
+}
+
 machine sort_u64_slice(
     buf: @mutable [u64],
-    pos: u64,
+    _pos: u64,
     len: u64
 )
     requires len <= buf.length
-    requires pos <= len
-    terminates by len - pos
 {
-    match pos < len {
-        false -> {},
-        true -> {
-            let v: u64 = buf[pos];
-            insert_u64_sorted(buf, pos, v);
-            sort_u64_slice(buf, pos + 1u64, len)
-        }
+    match len <= 1u64 {
+        true -> {},
+        false ->
+            match u64_slice_is_sorted(@buf[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    build_u64_slice_heap(buf, len, len / 2u64);
+                    drain_u64_slice_heap(buf, len);
+                }
+            }
     }
 }
 
