@@ -33,6 +33,96 @@ public machine is_identity_operation(
     |vi|::is_identity_operation(op_kind)
 }
 
+public machine check_csr_acyclic_into(
+    node_count: u64,
+    expected_visited: u64,
+    entry: u64,
+    indegree: @mutable [u64],
+    edge_offsets: @[u64],
+    edge_targets: @[u64],
+    worklist: @mutable [u64]
+) -> u8 {
+    |csr|::check_csr_acyclic_into(node_count, expected_visited, entry, indegree, edge_offsets, edge_targets, worklist)
+}
+
+public machine require_acyclic_relevant_csr_into(
+    node_count: u64,
+    entry: u64,
+    relevant_nodes: @[bool],
+    edges: @[|vi|::CutEdge],
+    relevant_edges: @[bool],
+    indegree: @mutable [u64],
+    outdegree: @mutable [u64],
+    edge_offsets: @mutable [u64],
+    cursors: @mutable [u64],
+    edge_targets: @mutable [u64],
+    worklist: @mutable [u64]
+) -> u8 {
+    |csr|::require_acyclic_relevant_csr_into(
+        node_count,
+        entry,
+        relevant_nodes,
+        edges,
+        relevant_edges,
+        indegree,
+        outdegree,
+        edge_offsets,
+        cursors,
+        edge_targets,
+        worklist
+    )
+}
+
+public machine require_acyclic_relevant_into(
+    node_count: u64,
+    entry: u64,
+    relevant_nodes: @[bool],
+    edges: @[|vi|::CutEdge],
+    relevant_edges: @[bool],
+    indegree: @mutable [u64],
+    worklist: @mutable [u64]
+) -> u8 {
+    |vi|::require_acyclic_relevant_into(node_count, entry, relevant_nodes, edges, relevant_edges, indegree, worklist)
+}
+
+public machine check_value_identity_into(
+    site_kind: u8,
+    seed_kind: u8,
+    entry: u64,
+    establishment: u64,
+    observation: u64,
+    seed_loc: u64,
+    observed_loc: u64,
+    loc_types: @[u32],
+    steps: @[|vi|::PositionStep],
+    relevant_nodes: @[bool],
+    edges: @[|vi|::CutEdge],
+    relevant_edges: @[bool],
+    indegree: @mutable [u64],
+    worklist: @mutable [u64],
+    before_masks: @mutable [u64],
+    initialized: @mutable [bool]
+) -> u8 {
+    |vi|::check_value_identity_into(
+        site_kind,
+        seed_kind,
+        entry,
+        establishment,
+        observation,
+        seed_loc,
+        observed_loc,
+        loc_types,
+        steps,
+        relevant_nodes,
+        edges,
+        relevant_edges,
+        indegree,
+        worklist,
+        before_masks,
+        initialized
+    )
+}
+
 public machine bit_u64(
     idx: u64
 ) -> u64 {
