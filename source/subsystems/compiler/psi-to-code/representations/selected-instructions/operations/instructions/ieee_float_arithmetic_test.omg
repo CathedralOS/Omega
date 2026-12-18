@@ -1,6 +1,6 @@
 // Unit & parity tests for `ieee_float_arithmetic.omg`.
 
-use ieee_float_arithmetic.omg as fp;
+use instructions/ieee_float_arithmetic.omg as fp;
 
 public data IeeeFloatTestBufs {
     trapping_count: u64;

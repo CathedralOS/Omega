@@ -1,8 +1,8 @@
 // Unit & parity tests for `call_helpers.omg`
 // (`inline_path`, `private_inputs`, `dynamic`, and `tail_call`).
 
-use call_helpers.omg as ch;
-use operations_entrypoints.omg as ops_ep;
+use calls/call_helpers.omg as ch;
+use operations.omg as ops_ep;
 
 public data CallHelpersTestBufs {
     arena: |ch|::InlinePathArena;

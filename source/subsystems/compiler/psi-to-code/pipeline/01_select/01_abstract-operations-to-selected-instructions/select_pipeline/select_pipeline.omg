@@ -24,7 +24,7 @@ use {boolean_value_and_conversion}/compare.omg;
 use {control_flow_and_terminators}/branch_plan.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
-use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
+use {selected_instruction_operations}/instructions/aarch64_logical_immediate.omg as a64_imm;
 use {selected_instruction_program}/selected_functions.omg as sel_funcs;
 use {selected_slp_vectorize}/slp_vectorize.omg as slp_vec;
 use {shifted_alu_fusion}/shifted_alu_fusion.omg as shifted_alu;

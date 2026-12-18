@@ -1,13 +1,13 @@
 // Unit & parity tests for `atomic.omg`, `instruction_forms.omg`, and `values.omg`.
 
 use atomic.omg as at;
-use call_helpers.omg as ch;
-use call_slots.omg as cs;
-use ieee_float_arithmetic.omg as fp;
-use instruction_forms.omg as forms;
-use instruction_introspection.omg as ii;
+use calls/call_helpers.omg as ch;
+use calls/call_slots.omg as cs;
+use instructions/ieee_float_arithmetic.omg as fp;
+use instructions/instruction_forms.omg as forms;
+use instructions/instruction_introspection.omg as ii;
 use values.omg as vals;
-use operations_entrypoints.omg as ops_ep;
+use operations.omg as ops_ep;
 
 public data OperationsTestBufs {
     dummy: u8;

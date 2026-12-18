@@ -1,7 +1,7 @@
 // Unit & parity tests for `instruction_introspection.omg`
 // (`effect_introspection.rs` + `slot_introspection.rs`).
 
-use instruction_introspection.omg as ii;
+use instructions/instruction_introspection.omg as ii;
 
 public data IntrospectionTestBufs {
     desc: |ii|::SelectedInstructionKindDesc;

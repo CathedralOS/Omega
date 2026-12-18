@@ -1,4 +1,4 @@
-use {selected_instruction_operations}/instruction_forms.omg as forms;
+use {selected_instruction_operations}/instructions/instruction_forms.omg as forms;
 use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
 

@@ -1,9 +1,9 @@
-use aarch64_logical_immediate_test.omg as a64test;
-use call_slots_test.omg as cstest;
-use ieee_float_arithmetic_test.omg as fptest;
+use instructions/aarch64_logical_immediate_test.omg as a64test;
+use calls/call_slots_test.omg as cstest;
+use instructions/ieee_float_arithmetic_test.omg as fptest;
 use operations_test.omg as otest;
-use call_helpers_test.omg as chtest;
-use instruction_introspection_test.omg as iitest;
+use calls/call_helpers_test.omg as chtest;
+use instructions/instruction_introspection_test.omg as iitest;
 
 machine build(
     builder: @mutable BuildPlan
