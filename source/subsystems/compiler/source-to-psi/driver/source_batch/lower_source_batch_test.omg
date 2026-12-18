@@ -1152,6 +1152,18 @@ public machine test_closed_calls_share_one_body_per_argument_list()
     ) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
 
+public machine test_result_lifetime_selects_only_matching_inputs()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let selected: @[u8] = "machine pick<'a, 'b>(n: u64, x: @'a u64, y: @'b u64) -> @'b u64 { y }";
+    check(|envelope|::parse_through_check_text(selected, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.machine_result_lifetime_binder[0] && work.lowered.machine_result_lifetime_params[0] == 4u64);
+    let unrelated: @[u8] = "machine pick<'a, 'b>(n: u64, x: @'a u64, y: @'b u64) -> @'b u64 { x }";
+    check(|envelope|::parse_through_check_text(unrelated, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}
+
 public machine test_specialization_follows_parameter_order_into_locals()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
