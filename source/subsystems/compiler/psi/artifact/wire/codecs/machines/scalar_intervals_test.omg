@@ -1,0 +1,72 @@
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_intervals.omg as ranges;
+
+public trait ScalarIntervalTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    kind: u8,
+    ty: |scalar|::ScalarType,
+    first: i128,
+    last: i128,
+    low: i128,
+    high: i128,
+    expected_lo: i128,
+    expected_hi: i128
+)
+    crashes? Trap
+{
+    let op: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
+        kind: kind,
+        result: |scalar|::ScalarValue { id: 3, scalar_type: ty },
+        ..
+    };
+    let left: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: first, hi: last, ty: ty };
+    let right: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: low, hi: high, ty: ty };
+    let actual: |ranges|::ScalarInterval = |ranges|::leaf(op, left, right);
+    transition actual.valid && |scalar|::same_type(actual.ty, ty) && actual.lo == expected_lo && actual.hi == expected_hi {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bitwise_prefixes()
+    satisfies ScalarIntervalTests::run
+    crashes? Trap
+{
+    let u: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    check(|scalar|::INTEGER_BITWISE_OR, u, 16, 31, 32, 32, 48, 63);
+    check(|scalar|::INTEGER_BITWISE_XOR, u, 48, 63, 32, 32, 16, 31);
+    check(|scalar|::INTEGER_BITWISE_AND, u, 48, 63, 56, 56, 48, 56);
+    // 4 and 6 share a low zero bit but 5 does not.
+    check(|scalar|::INTEGER_BITWISE_AND, u, 4, 6, 1, 1, 0, 1);
+    check(|scalar|::INTEGER_BITWISE_AND, u, 0, 10, 0, 100, 0, 10);
+    check(|scalar|::INTEGER_BITWISE_OR, u, 5, 6, 0, 1, 5, 7);
+    check(|scalar|::INTEGER_BITWISE_XOR, u, 0, 1, 18446744073709551615i128, 18446744073709551615i128, 18446744073709551614i128, 18446744073709551615i128);
+}
+
+public machine test_bitwise_signed_order()
+    satisfies ScalarIntervalTests::run
+    crashes? Trap
+{
+    let i: |scalar|::ScalarType = |scalar|::signed_type(8);
+    check(|scalar|::INTEGER_BITWISE_OR, i, 0, 15, -128, -128, -128, -113);
+    check(|scalar|::INTEGER_BITWISE_XOR, i, -16, -1, -128, -128, 112, 127);
+    check(|scalar|::INTEGER_BITWISE_AND, i, -128, 127, 63, 63, 0, 63);
+    check(|scalar|::INTEGER_BITWISE_NOT, i, -11, 5, 0, 0, -6, 10);
+    check(|scalar|::INTEGER_BITWISE_OR, i, -1, 1, 0, 0, -128, 127);
+    check(
+        |scalar|::INTEGER_BITWISE_AND,
+        |scalar|::signed_type(64),
+        -9223372036854775808i128,
+        -9223372036854775808i128,
+        -1,
+        -1,
+        -9223372036854775808i128,
+        -9223372036854775808i128
+    );
+}
