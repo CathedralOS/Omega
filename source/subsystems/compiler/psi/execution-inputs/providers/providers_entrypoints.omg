@@ -1,5 +1,6 @@
 // Unified entrypoints for all 6 `psi_provider_selections` modules:
-// `providers`, `component`, `call_paths`, `logical_reach`, `dependency_reach`, and `memberships`.
+// `providers`, `component`, `call_paths`, `logical_reach`, `dependency_reach`, and `memberships`,
+// including all 31 unbounded caller-slice and CSR APIs.
 
 use providers.omg as prov;
 use component.omg as comp;
@@ -16,11 +17,263 @@ public machine ps_exec_identity_eq(
     |prov|::exec_identity_eq(a, b)
 }
 
+public machine ps_bytes_eq_slice(
+    a: @[u8],
+    a_start: u64,
+    a_len: u64,
+    b: @[u8],
+    b_start: u64,
+    b_len: u64
+) -> bool
+    requires a_start <= a.length && a_len <= a.length - a_start && b_start <= b.length && b_len <= b.length - b_start
+{
+    |prov|::bytes_eq_slice(a, a_start, a_len, b, b_start, b_len)
+}
+
+public machine ps_intern_identity_slice(
+    bytes: @mutable [u8],
+    byte_len: @mutable u64,
+    spans: @mutable [|prov|::TextSpan],
+    count: @mutable u64,
+    text: @[u8]
+) -> u32 {
+    |prov|::intern_identity_slice(bytes, byte_len, spans, count, text)
+}
+
+public machine ps_identity_matches_text_slice(
+    bytes: @[u8],
+    spans: @[|prov|::TextSpan],
+    count: u64,
+    id: u32,
+    text: @[u8],
+    text_len: u64
+) -> bool
+    requires count <= spans.length && text_len <= text.length
+{
+    |prov|::identity_matches_text_slice(bytes, spans, count, id, text, text_len)
+}
+
+public machine ps_identity_tables_same_nonempty_slice(
+    left_bytes: @[u8],
+    left_spans: @[|prov|::TextSpan],
+    left_count: u64,
+    left_id: u32,
+    right_bytes: @[u8],
+    right_spans: @[|prov|::TextSpan],
+    right_count: u64,
+    right_id: u32
+) -> bool
+    requires left_count <= left_spans.length && right_count <= right_spans.length
+{
+    |prov|::identity_tables_same_nonempty_slice(left_bytes, left_spans, left_count, left_id, right_bytes, right_spans, right_count, right_id)
+}
+
+public machine ps_find_boundary_in_slice(
+    boundaries: @[|prov|::BoundaryMachineDecl],
+    count: u64,
+    boundary: u32
+) -> u64
+    requires count <= boundaries.length
+    ensures result <= count
+{
+    |prov|::find_boundary_in_slice(boundaries, count, boundary)
+}
+
+public machine ps_find_machine_in_slice(
+    machines: @[|prov|::MachineDecl],
+    count: u64,
+    machine_id: u32
+) -> u64
+    requires count <= machines.length
+    ensures result <= count
+{
+    |prov|::find_machine_in_slice(machines, count, machine_id)
+}
+
+public machine ps_admitted_provider_entry_slice(
+    providers: @[|prov|::AdmittedProviderSelection],
+    provider_count: u64,
+    boundary: u32
+) -> |prov|::OptProviderSelection
+    requires provider_count <= providers.length
+{
+    |prov|::admitted_provider_entry_slice(providers, provider_count, boundary)
+}
+
+public machine ps_admitted_contains_candidate_slice(
+    providers: @[|prov|::AdmittedProviderSelection],
+    provider_count: u64,
+    admitted_region_args: @[u32],
+    admitted_region_arg_count: u64,
+    candidate: @|prov|::ProviderCandidateConformance,
+    module_region_args: @[u32]
+) -> bool
+    requires provider_count <= providers.length && admitted_region_arg_count <= admitted_region_args.length
+{
+    |prov|::admitted_contains_candidate_slice(providers, provider_count, admitted_region_args, admitted_region_arg_count, candidate, module_region_args)
+}
+
+public machine ps_admitted_is_subset_of_slice(
+    sub_identity: @|prov|::TerminalExecutionIdentity,
+    sub_has_folded: bool,
+    sub_folded: @[u8],
+    sub_providers: @[|prov|::AdmittedProviderSelection],
+    sub_provider_count: u64,
+    sub_region_args: @[u32],
+    sub_region_arg_count: u64,
+    complete_identity: @|prov|::TerminalExecutionIdentity,
+    complete_has_folded: bool,
+    complete_folded: @[u8],
+    complete_providers: @[|prov|::AdmittedProviderSelection],
+    complete_provider_count: u64,
+    complete_region_args: @[u32],
+    complete_region_arg_count: u64
+) -> bool {
+    |prov|::admitted_is_subset_of_slice(
+        sub_identity,
+        sub_has_folded,
+        sub_folded,
+        sub_providers,
+        sub_provider_count,
+        sub_region_args,
+        sub_region_arg_count,
+        complete_identity,
+        complete_has_folded,
+        complete_folded,
+        complete_providers,
+        complete_provider_count,
+        complete_region_args,
+        complete_region_arg_count
+    )
+}
+
+public machine ps_candidates_sorted_by_boundary_slice(
+    candidates: @[|prov|::ProviderCandidateConformance],
+    candidate_count: u64
+) -> bool
+    requires candidate_count <= candidates.length
+{
+    |prov|::candidates_sorted_by_boundary_slice(candidates, candidate_count)
+}
+
+public machine ps_admit_provider_selections_slice(
+    ident_bytes: @[u8],
+    ident_spans: @[|prov|::TextSpan],
+    ident_count: u64,
+    boundaries: @[|prov|::BoundaryMachineDecl],
+    boundary_count: u64,
+    machines: @[|prov|::MachineDecl],
+    machine_count: u64,
+    candidates: @[|prov|::ProviderCandidateConformance],
+    candidate_count: u64,
+    module_region_args: @[u32],
+    module_region_arg_count: u64,
+    selections: @[|prov|::ProviderInstallationSelection],
+    selection_count: u64,
+    out_providers: @mutable [|prov|::AdmittedProviderSelection],
+    out_provider_count: @mutable u64,
+    out_region_args: @mutable [u32],
+    out_region_arg_count: @mutable u64
+) -> |prov|::AdmitProvidersResult
+    requires selection_count <= selections.length
+{
+    |prov|::admit_provider_selections_slice(
+        ident_bytes,
+        ident_spans,
+        ident_count,
+        boundaries,
+        boundary_count,
+        machines,
+        machine_count,
+        candidates,
+        candidate_count,
+        module_region_args,
+        module_region_arg_count,
+        selections,
+        selection_count,
+        out_providers,
+        out_provider_count,
+        out_region_args,
+        out_region_arg_count
+    )
+}
+
 // 2. component.omg
 public machine ps_component_invocation_scope(
     c: @|comp|::AdmittedComponentProvider
 ) -> u8 {
     |comp|::component_invocation_scope(c)
+}
+
+public machine ps_component_input_membership_slice(
+    memberships: @[|comp|::MembershipMapEntry],
+    count: u64,
+    input_index: u32,
+    domain: u32
+) -> |comp|::OptDomainId
+    requires count <= memberships.length
+{
+    |comp|::component_input_membership_slice(memberships, count, input_index, domain)
+}
+
+public machine ps_component_result_membership_slice(
+    memberships: @[|comp|::MembershipMapEntry],
+    count: u64,
+    domain: u32
+) -> |comp|::OptDomainId
+    requires count <= memberships.length
+{
+    |comp|::component_result_membership_slice(memberships, count, domain)
+}
+
+public machine ps_admit_component_provider_slice(
+    receiver_ident_bytes: @[u8],
+    receiver_ident_spans: @[|prov|::TextSpan],
+    receiver_ident_count: u64,
+    receiver_boundaries: @[|prov|::BoundaryMachineDecl],
+    receiver_boundary_count: u64,
+    receiving_boundary: u32,
+    provider_ident_bytes: @[u8],
+    provider_ident_spans: @[|prov|::TextSpan],
+    provider_ident_count: u64,
+    provider_boundaries: @[|prov|::BoundaryMachineDecl],
+    provider_boundary_count: u64,
+    provider_machines: @[|prov|::MachineDecl],
+    provider_machine_count: u64,
+    provider_candidates: @[|prov|::ProviderCandidateConformance],
+    provider_candidate_count: u64,
+    provider_region_args: @[u32],
+    provider_region_arg_count: u64,
+    selected: |prov|::ProviderInstallationSelection,
+    out_providers: @mutable [|prov|::AdmittedProviderSelection],
+    out_provider_count: @mutable u64,
+    out_region_args: @mutable [u32],
+    out_region_arg_count: @mutable u64
+) -> u8 {
+    |comp|::admit_component_provider_slice(
+        receiver_ident_bytes,
+        receiver_ident_spans,
+        receiver_ident_count,
+        receiver_boundaries,
+        receiver_boundary_count,
+        receiving_boundary,
+        provider_ident_bytes,
+        provider_ident_spans,
+        provider_ident_count,
+        provider_boundaries,
+        provider_boundary_count,
+        provider_machines,
+        provider_machine_count,
+        provider_candidates,
+        provider_candidate_count,
+        provider_region_args,
+        provider_region_arg_count,
+        selected,
+        out_providers,
+        out_provider_count,
+        out_region_args,
+        out_region_arg_count
+    )
 }
 
 // 3. call_paths.omg
@@ -29,6 +282,152 @@ public machine ps_callable_eq(
     b: |cp|::CallableId
 ) -> bool {
     |cp|::callable_eq(a, b)
+}
+
+public machine ps_path_table_find_slice(
+    entries: @[|cp|::PathEntry],
+    count: u64,
+    node: |cp|::CallableId
+) -> u64
+    requires count <= entries.length
+    ensures result <= count
+{
+    |cp|::path_table_find_slice(entries, count, node)
+}
+
+public machine ps_path_table_insert_if_vacant_slice(
+    entries: @mutable [|cp|::PathEntry],
+    count: @mutable u64,
+    node: |cp|::CallableId,
+    via_kind: u8,
+    predecessor: |cp|::CallableId
+) -> bool {
+    |cp|::path_table_insert_if_vacant_slice(entries, count, node, via_kind, predecessor)
+}
+
+public machine ps_queue_push_slice(
+    items: @mutable [|cp|::CallableId],
+    tail: @mutable u64,
+    node: |cp|::CallableId
+) -> bool {
+    |cp|::queue_push_slice(items, tail, node)
+}
+
+public machine ps_complete_paths_slice(
+    edges: @[|cp|::CallEdge],
+    edge_count: u64,
+    path_entries: @mutable [|cp|::PathEntry],
+    path_count: @mutable u64,
+    queue_items: @mutable [|cp|::CallableId],
+    queue_head: @mutable u64,
+    queue_tail: @mutable u64,
+    reached: @mutable [|cp|::CallableId]
+) -> u64
+    requires edge_count <= edges.length
+    ensures result <= reached.length
+{
+    |cp|::complete_paths_slice(edges, edge_count, path_entries, path_count, queue_items, queue_head, queue_tail, reached)
+}
+
+public machine ps_call_path_slice(
+    path_entries: @[|cp|::PathEntry],
+    path_count: u64,
+    root_entries: @[|cp|::PathEntry],
+    root_count: u64,
+    current: |cp|::CallableId,
+    out: @mutable [|cp|::CallableId]
+) -> u64
+    requires path_count <= path_entries.length && root_count <= root_entries.length
+    ensures result <= out.length
+{
+    |cp|::call_path_slice(path_entries, path_count, root_entries, root_count, current, out)
+}
+
+public machine ps_dense_path_init_slice(
+    via_kind: @mutable [u8],
+    populated: @mutable u64
+) {
+    |cp|::dense_path_init_slice(via_kind, populated)
+}
+
+public machine ps_dense_path_insert_if_vacant_slice(
+    via_kind: @mutable [u8],
+    predecessor: @mutable [|cp|::CallableId],
+    populated: @mutable u64,
+    half_cap: u64,
+    node: |cp|::CallableId,
+    kind: u8,
+    pred: |cp|::CallableId
+) -> bool
+    requires via_kind.length == predecessor.length
+{
+    |cp|::dense_path_insert_if_vacant_slice(via_kind, predecessor, populated, half_cap, node, kind, pred)
+}
+
+public machine ps_dense_path_upsert_slice(
+    via_kind: @mutable [u8],
+    predecessor: @mutable [|cp|::CallableId],
+    populated: @mutable u64,
+    half_cap: u64,
+    node: |cp|::CallableId,
+    kind: u8,
+    pred: |cp|::CallableId
+) -> bool
+    requires via_kind.length == predecessor.length
+{
+    |cp|::dense_path_upsert_slice(via_kind, predecessor, populated, half_cap, node, kind, pred)
+}
+
+public machine ps_dense_complete_paths_slice(
+    edges: @[|cp|::CallEdge],
+    edge_count: u64,
+    via_kind: @mutable [u8],
+    predecessor: @mutable [|cp|::CallableId],
+    populated: @mutable u64,
+    half_cap: u64,
+    queue_items: @mutable [|cp|::CallableId],
+    queue_head: @mutable u64,
+    queue_tail: @mutable u64,
+    reached: @mutable [|cp|::CallableId]
+) -> u64
+    requires edge_count <= edges.length && via_kind.length == predecessor.length
+    ensures result <= reached.length
+{
+    |cp|::dense_complete_paths_slice(edges, edge_count, via_kind, predecessor, populated, half_cap, queue_items, queue_head, queue_tail, reached)
+}
+
+public machine ps_dense_complete_paths_csr(
+    edge_offsets: @[u64],
+    edge_callees: @[|cp|::CallableId],
+    via_kind: @mutable [u8],
+    predecessor: @mutable [|cp|::CallableId],
+    populated: @mutable u64,
+    half_cap: u64,
+    queue_items: @mutable [|cp|::CallableId],
+    queue_head: @mutable u64,
+    queue_tail: @mutable u64,
+    reached: @mutable [|cp|::CallableId]
+) -> u64
+    requires via_kind.length == predecessor.length
+    ensures result <= reached.length
+{
+    |cp|::dense_complete_paths_csr(edge_offsets, edge_callees, via_kind, predecessor, populated, half_cap, queue_items, queue_head, queue_tail, reached)
+}
+
+public machine ps_dense_call_path_slice(
+    paths_via: @[u8],
+    paths_pred: @[|cp|::CallableId],
+    roots_via: @[u8],
+    roots_pred: @[|cp|::CallableId],
+    roots_populated: u64,
+    half_cap: u64,
+    current: |cp|::CallableId,
+    out: @mutable [|cp|::CallableId]
+) -> u64
+    requires paths_via.length == paths_pred.length && roots_via.length == roots_pred.length
+    ensures result <= out.length
+{
+    |cp|::dense_call_path_slice(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, current, out)
 }
 
 // 4. logical_reach.omg
@@ -47,6 +446,61 @@ public machine ps_is_generated_accessor_boundary_sorted(
     |dr|::is_generated_accessor_boundary_sorted(sorted_accessors, boundary_id)
 }
 
+public machine ps_toolchain_boundary_invoked_by_requester_slice(
+    edges: @[|cp|::CallEdge],
+    edge_count: u64,
+    owners: @[|dr|::CallablePackageOwner],
+    boundary: |cp|::CallableId,
+    has_edge_requester: bool,
+    edge_requester_pkg: u64
+) -> bool
+    requires edge_count <= edges.length
+{
+    |dr|::toolchain_boundary_invoked_by_requester_slice(edges, edge_count, owners, boundary, has_edge_requester, edge_requester_pkg)
+}
+
+public machine ps_check_dependency_gate_slice(
+    edges: @[|cp|::CallEdge],
+    edge_count: u64,
+    owners: @[|dr|::CallablePackageOwner],
+    entry: |cp|::CallableId,
+    has_edge: bool,
+    has_edge_requester: bool,
+    edge_requester_pkg: u64,
+    edge_target_pkg: u64,
+    edge_max_reach_mask: u64,
+    product_enabled_unsafe_mask: u64,
+    unsafe_services_mask: u64,
+    path_entries: @mutable [|cp|::PathEntry],
+    path_count: @mutable u64,
+    queue_items: @mutable [|cp|::CallableId],
+    queue_head: @mutable u64,
+    queue_tail: @mutable u64,
+    reached: @mutable [|cp|::CallableId]
+) -> |dr|::EdgeCheckResult
+    requires edge_count <= edges.length
+{
+    |dr|::check_dependency_gate_slice(
+        edges,
+        edge_count,
+        owners,
+        entry,
+        has_edge,
+        has_edge_requester,
+        edge_requester_pkg,
+        edge_target_pkg,
+        edge_max_reach_mask,
+        product_enabled_unsafe_mask,
+        unsafe_services_mask,
+        path_entries,
+        path_count,
+        queue_items,
+        queue_head,
+        queue_tail,
+        reached
+    )
+}
+
 // 6. memberships.omg
 public machine ps_has_valid_required_closure(
     module: @|mem|::DomainModuleView,
@@ -55,4 +509,125 @@ public machine ps_has_valid_required_closure(
     requires root_idx < |mem|::MAX_DOMAINS
 {
     |mem|::has_valid_required_closure(module, root_idx)
+}
+
+public machine ps_has_valid_required_closure_slice(
+    domains: @[|mem|::StructuralDomainEntry],
+    domain_count: u64,
+    root_idx: u64,
+    visited: @mutable [u8],
+    stack_idx: @mutable [u64],
+    stack_child: @mutable [u64],
+    max_steps: u64
+) -> bool
+    requires domain_count <= domains.length
+        && root_idx < domain_count
+        && domain_count <= visited.length
+        && domain_count <= stack_idx.length
+        && domain_count <= stack_child.length
+{
+    |mem|::has_valid_required_closure_slice(domains, domain_count, root_idx, visited, stack_idx, stack_child, max_steps)
+}
+
+public machine ps_same_domain_definition_slice(
+    left_ids: @|prov|::IdentityTable,
+    source: |mem|::StructuralDomainEntry,
+    right_ids: @|prov|::IdentityTable,
+    target: |mem|::StructuralDomainEntry
+) -> bool {
+    |mem|::same_domain_definition_slice(left_ids, source, right_ids, target)
+}
+
+public machine ps_same_domain_slice(
+    left_ids: @|prov|::IdentityTable,
+    left_domains: @[|mem|::StructuralDomainEntry],
+    left_count: u64,
+    source_idx: u64,
+    right_ids: @|prov|::IdentityTable,
+    right_domains: @[|mem|::StructuralDomainEntry],
+    right_count: u64,
+    target_idx: u64,
+    visited_scratch: @mutable [u8],
+    stack_idx_scratch: @mutable [u64],
+    stack_child_scratch: @mutable [u64],
+    pending_scratch: @mutable [|mem|::IndexPair],
+    paired_scratch: @mutable [|mem|::DomainPair],
+    max_steps: u64
+) -> bool
+    requires left_count <= left_domains.length
+        && right_count <= right_domains.length
+        && source_idx < left_count
+        && target_idx < right_count
+        && left_count <= visited_scratch.length
+        && right_count <= visited_scratch.length
+        && left_count <= stack_idx_scratch.length
+        && right_count <= stack_idx_scratch.length
+        && left_count <= stack_child_scratch.length
+        && right_count <= stack_child_scratch.length
+        && pending_scratch.length > 0u64
+{
+    |mem|::same_domain_slice(
+        left_ids,
+        left_domains,
+        left_count,
+        source_idx,
+        right_ids,
+        right_domains,
+        right_count,
+        target_idx,
+        visited_scratch,
+        stack_idx_scratch,
+        stack_child_scratch,
+        pending_scratch,
+        paired_scratch,
+        max_steps
+    )
+}
+
+public machine ps_admit_memberships_slice(
+    source_ids: @|prov|::IdentityTable,
+    source_domains: @[|mem|::StructuralDomainEntry],
+    source_domain_count: u64,
+    source_type: u32,
+    source_required: @[u32],
+    target_ids: @|prov|::IdentityTable,
+    target_domains: @[|mem|::StructuralDomainEntry],
+    target_domain_count: u64,
+    target_type: u32,
+    target_required: @[u32],
+    input_index: u32,
+    out: @mutable [|comp|::MembershipMapEntry],
+    out_offset: u64,
+    mapped_scratch: @mutable [u32],
+    visited_scratch: @mutable [u8],
+    stack_idx_scratch: @mutable [u64],
+    stack_child_scratch: @mutable [u64],
+    pending_scratch: @mutable [|mem|::IndexPair],
+    paired_scratch: @mutable [|mem|::DomainPair],
+    max_steps: u64
+) -> |mem|::AdmitMembershipsResult
+    requires out_offset <= out.length
+{
+    |mem|::admit_memberships_slice(
+        source_ids,
+        source_domains,
+        source_domain_count,
+        source_type,
+        source_required,
+        target_ids,
+        target_domains,
+        target_domain_count,
+        target_type,
+        target_required,
+        input_index,
+        out,
+        out_offset,
+        mapped_scratch,
+        visited_scratch,
+        stack_idx_scratch,
+        stack_child_scratch,
+        pending_scratch,
+        paired_scratch,
+        max_steps
+    )
 }
