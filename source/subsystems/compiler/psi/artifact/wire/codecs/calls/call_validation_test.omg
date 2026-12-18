@@ -571,3 +571,156 @@ public machine test_installed_interrupts_validation_and_refusals(
         @mutable bufs.ii_scratch
     ) == |ii|::II_ERR_BAD_CALLBACK);
 }
+
+public machine test_installed_interrupts_unbounded_slices(
+    bufs: @mutable CallValidationTestBufs
+)
+    satisfies CallValidationTests::run
+    crashes? Trap
+{
+    bufs.ta_mod.demands_len = 0u64;
+    // 48 out-of-order install calls (> 32 legacy cap), 10 existing callbacks + 48 new callbacks = 58 total (> 32).
+    mutable install_calls: [|ii|::InterruptInstallCall; 48] = zero_value::<[|ii|::InterruptInstallCall; 48]>();
+    mutable existing_cbs: [u32; 10] = zero_value::<[u32; 10]>();
+    mutable regs: [|ii|::InterruptRegistrationSpec; 48] = zero_value::<[|ii|::InterruptRegistrationSpec; 48]>();
+    mutable cbs: [|ii|::InterruptCallbackSpec; 48] = zero_value::<[|ii|::InterruptCallbackSpec; 48]>();
+
+    init_install_calls_rev(@mutable install_calls[..], 0u64);
+    init_existing_cbs(@mutable existing_cbs[..], 0u64);
+    init_regs_and_cbs(@mutable regs[..], @mutable cbs[..], 0u64);
+
+    mutable calls_buf: [|ii|::InterruptInstallCall; 48] = zero_value::<[|ii|::InterruptInstallCall; 48]>();
+    mutable calls_matched: [bool; 48] = zero_value::<[bool; 48]>();
+    mutable cb_ids_buf: [u32; 58] = zero_value::<[u32; 58]>();
+
+    // Positive: 48 calls + 58 callback IDs pass.
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+        @install_calls[..],
+        @existing_cbs[..],
+        @regs[..],
+        @cbs[..],
+        @mutable calls_buf[..],
+        @mutable calls_matched[..],
+        @mutable cb_ids_buf[..]
+    ) == |ii|::II_OK);
+
+    // Fail-closed on undersized calls_buf, calls_matched, or callback_ids_buf.
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+        @install_calls[..],
+        @existing_cbs[..],
+        @regs[..],
+        @cbs[..],
+        @mutable calls_buf[..47u64],
+        @mutable calls_matched[..],
+        @mutable cb_ids_buf[..]
+    ) == |ii|::II_ERR_OVERFLOW);
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+        @install_calls[..],
+        @existing_cbs[..],
+        @regs[..],
+        @cbs[..],
+        @mutable calls_buf[..],
+        @mutable calls_matched[..47u64],
+        @mutable cb_ids_buf[..]
+    ) == |ii|::II_ERR_OVERFLOW);
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+        @install_calls[..],
+        @existing_cbs[..],
+        @regs[..],
+        @cbs[..],
+        @mutable calls_buf[..],
+        @mutable calls_matched[..],
+        @mutable cb_ids_buf[..57u64]
+    ) == |ii|::II_ERR_OVERFLOW);
+
+    // Negative: leftover unmatched install call beyond index 32.
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+        @install_calls[..],
+        @existing_cbs[..],
+        @regs[..47u64],
+        @cbs[..47u64],
+        @mutable calls_buf[..],
+        @mutable calls_matched[..],
+        @mutable cb_ids_buf[..]
+    ) == |ii|::II_ERR_UNMATCHED_INSTALL_CALL);
+
+    // Negative: callback at index 45 colliding with existing callback ID is rejected.
+    cbs[45u64].application_index = existing_cbs[5u64];
+    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+        @install_calls[..],
+        @existing_cbs[..],
+        @regs[..],
+        @cbs[..],
+        @mutable calls_buf[..],
+        @mutable calls_matched[..],
+        @mutable cb_ids_buf[..]
+    ) == |ii|::II_ERR_BAD_CALLBACK);
+
+    machine init_install_calls_rev(
+        dst: @mutable [|ii|::InterruptInstallCall],
+        idx: u64
+    )
+        requires idx <= dst.length && dst.length == 48u64
+        terminates by dst.length - idx
+    {
+        match idx >= dst.length {
+            true -> {},
+            false -> {
+                let k: u64 = 47u64 - idx;
+                dst[idx] = |ii|::InterruptInstallCall {
+                    machine_id: (k / 4u64 + 1u64) as u32,
+                    operation_id: (k % 4u64 + 1u64) as u32,
+                    installer_boundary: (100u64 + k) as u32
+                };
+                init_install_calls_rev(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_existing_cbs(
+        dst: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= dst.length && dst.length == 10u64
+        terminates by dst.length - idx
+    {
+        match idx >= dst.length {
+            true -> {},
+            false -> {
+                dst[idx] = (500u64 - idx) as u32;
+                init_existing_cbs(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_regs_and_cbs(
+        regs: @mutable [|ii|::InterruptRegistrationSpec],
+        cbs: @mutable [|ii|::InterruptCallbackSpec],
+        idx: u64
+    )
+        requires idx <= regs.length && regs.length == 48u64 && cbs.length == 48u64
+        terminates by regs.length - idx
+    {
+        match idx >= regs.length {
+            true -> {},
+            false -> {
+                let m_id: u32 = (idx / 4u64 + 1u64) as u32;
+                let op_id: u32 = (idx % 4u64 + 1u64) as u32;
+                regs[idx] = |ii|::InterruptRegistrationSpec {
+                    machine_id: m_id,
+                    operation_id: op_id,
+                    installer_boundary: (100u64 + idx) as u32,
+                    callbacks_start: idx as u32,
+                    callbacks_len: 1u32
+                };
+                cbs[idx] = |ii|::InterruptCallbackSpec {
+                    registrar_machine: m_id,
+                    registrar_operation: op_id,
+                    application_index: (1000u64 + idx) as u32,
+                    entry_admitted: true
+                };
+                init_regs_and_cbs(regs, cbs, idx + 1u64)
+            }
+        }
+    }
+}
