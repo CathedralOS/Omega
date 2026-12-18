@@ -399,7 +399,7 @@ pub fn attach_native_services(
     let mut updated_schemas = false;
     let mut updated_calling = false;
 
-    let mut policy_signatures = vec![Vec::new(); surfaces.len()];
+    let mut policy_signatures = PolicySignatureBuckets::new(surfaces.len());
     for binding in lowered {
         let mut matching = surfaces
             .iter()
@@ -504,7 +504,7 @@ pub fn attach_native_services(
             std::iter::empty::<(u32, semantic_vocabulary::CallingOperandKind, &str)>(),
         );
         if input.policy.is_some() {
-            policy_signatures[service_index].push(abi_id);
+            policy_signatures.push(service_index, abi_id);
         }
         if !module
             .interfaces
@@ -615,10 +615,11 @@ pub fn attach_native_services(
         updated_calling = true;
     }
 
-    for (service, mut signatures) in surfaces.iter().zip(policy_signatures) {
+    for (service_index, service) in surfaces.iter().enumerate() {
         let Some(symbol) = service.policy else {
             continue;
         };
+        let signatures = policy_signatures.collect_sorted_dedup(service_index);
         if signatures.is_empty() {
             continue;
         }
@@ -634,8 +635,6 @@ pub fn attach_native_services(
             .ok_or("native Calling lost its plan proof declaration")?;
         let owner = service.service.name();
         let declaring_application = identities.intern(owner);
-        signatures.sort_unstable();
-        signatures.dedup();
         module
             .interfaces
             .calling_policy_requests
@@ -674,4 +673,83 @@ pub fn attach_native_services(
     }
     module.identities = identities.build();
     Ok(elaboration)
+}
+
+struct PolicySignatureBuckets {
+    heads: Vec<u32>,
+    nodes: Vec<(semantic_vocabulary::CallingSignatureId, u32)>,
+}
+
+impl PolicySignatureBuckets {
+    const NONE: u32 = u32::MAX;
+
+    fn new(service_count: usize) -> Self {
+        Self {
+            heads: vec![Self::NONE; service_count],
+            nodes: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, service_index: usize, signature: semantic_vocabulary::CallingSignatureId) {
+        let prev = self.heads[service_index];
+        let node_index = self.nodes.len() as u32;
+        self.nodes.push((signature, prev));
+        self.heads[service_index] = node_index;
+    }
+
+    fn collect_sorted_dedup(
+        &self,
+        service_index: usize,
+    ) -> Vec<semantic_vocabulary::CallingSignatureId> {
+        let mut cursor = self.heads[service_index];
+        if cursor == Self::NONE {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        while cursor != Self::NONE {
+            let (signature, next) = self.nodes[cursor as usize];
+            out.push(signature);
+            cursor = next;
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PolicySignatureBuckets;
+    use semantic_vocabulary::{CallingOperandKind, CallingSignatureId};
+
+    #[test]
+    fn policy_signature_buckets_collect_sorted_dedup_per_service() {
+        let sig_a = CallingSignatureId::for_application(
+            "alpha",
+            "ServiceA",
+            std::iter::empty::<(u32, CallingOperandKind, &str)>(),
+        );
+        let sig_b = CallingSignatureId::for_application(
+            "beta",
+            "ServiceA",
+            std::iter::empty::<(u32, CallingOperandKind, &str)>(),
+        );
+        let sig_c = CallingSignatureId::for_application(
+            "gamma",
+            "ServiceC",
+            std::iter::empty::<(u32, CallingOperandKind, &str)>(),
+        );
+
+        let mut buckets = PolicySignatureBuckets::new(3);
+        buckets.push(0, sig_b);
+        buckets.push(2, sig_c);
+        buckets.push(0, sig_a);
+        buckets.push(0, sig_b);
+
+        let mut expected_zero = vec![sig_a, sig_b];
+        expected_zero.sort_unstable();
+        assert_eq!(buckets.collect_sorted_dedup(0), expected_zero);
+        assert!(buckets.collect_sorted_dedup(1).is_empty());
+        assert_eq!(buckets.collect_sorted_dedup(2), vec![sig_c]);
+    }
 }

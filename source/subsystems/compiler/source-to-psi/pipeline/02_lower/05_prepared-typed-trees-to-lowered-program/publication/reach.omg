@@ -1323,3 +1323,256 @@ public machine lookup_service_indexed(
             }
     }
 }
+
+// 1:1 port of Stage 05 `ClosedCallEdges` 2-pass flat `u32` CSR builder & reachability DFS
+// (`side_table_lowering/declarations.rs`) and `PolicySignatureBuckets` (`native_services.rs`).
+public data ClosedCallEdgePair [copy] {
+    caller_spec: u32;
+    callee_spec: u32;
+}
+
+public data ClosedCallCsrOutcome [copy] {
+    ok: bool;
+    total_edges: u64;
+}
+
+public machine build_closed_call_csr(
+    spec_count: u64,
+    pairs: @[ClosedCallEdgePair],
+    pair_count: u64,
+    offsets_out: @mutable [u32],
+    targets_out: @mutable [u32],
+    write_scratch: @mutable [u32],
+    inactive_out: @mutable [bool]
+) -> ClosedCallCsrOutcome
+    requires pair_count <= pairs.length
+    requires spec_count < offsets_out.length
+    requires write_scratch.length >= spec_count
+    requires inactive_out.length >= spec_count
+{
+    transition pair_count > targets_out.length || pair_count > 4294967295u64 || spec_count > 4294967295u64 {
+        true -> ClosedCallCsrOutcome { ok: false, total_edges: 0u64 },
+        false -> {
+            zero_u32(offsets_out, 0u64, spec_count + 1u64);
+            zero_bool(inactive_out, 0u64, spec_count);
+            let counted_ok: bool = count_pass(spec_count, pairs, pair_count, offsets_out, inactive_out, 0u64);
+            transition !counted_ok {
+                true -> ClosedCallCsrOutcome { ok: false, total_edges: 0u64 },
+                false -> {
+                    prefix_sum(spec_count, offsets_out, write_scratch, 0u64);
+                    scatter_pass(spec_count, pairs, pair_count, write_scratch, targets_out, 0u64);
+                    ClosedCallCsrOutcome { ok: true, total_edges: offsets_out[spec_count] as u64 }
+                }
+            }
+        }
+    }
+
+    machine zero_u32(
+        buf: @mutable [u32],
+        i: u64,
+        n: u64
+    )
+        requires n <= buf.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                buf[i] = 0u32;
+                zero_u32(buf, i + 1u64, n)
+            },
+            _ -> {}
+        }
+    }
+
+    machine zero_bool(
+        buf: @mutable [bool],
+        i: u64,
+        n: u64
+    )
+        requires n <= buf.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                buf[i] = false;
+                zero_bool(buf, i + 1u64, n)
+            },
+            _ -> {}
+        }
+    }
+
+    machine count_pass(
+        spec_count: u64,
+        pairs: @[ClosedCallEdgePair],
+        pair_count: u64,
+        offsets: @mutable [u32],
+        inactive: @mutable [bool],
+        i: u64
+    ) -> bool
+        requires pair_count <= pairs.length && pair_count <= 4294967295u64
+        requires spec_count < offsets.length && inactive.length >= spec_count
+        requires i <= pair_count
+        terminates by pair_count - i
+    {
+        transition i < pair_count {
+            false -> true,
+            true -> {
+                let edge: ClosedCallEdgePair = pairs[i];
+                let caller: u64 = edge.caller_spec as u64;
+                let callee: u64 = edge.callee_spec as u64;
+                transition caller < spec_count && callee < spec_count {
+                    false -> false,
+                    true -> {
+                        let cur: u32 = offsets[caller + 1u64];
+                        transition cur < 4294967295u32 {
+                            false -> false,
+                            true -> {
+                                offsets[caller + 1u64] = cur + 1u32;
+                                inactive[callee] = true;
+                                count_pass(spec_count, pairs, pair_count, offsets, inactive, i + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum(
+        spec_count: u64,
+        offsets: @mutable [u32],
+        write: @mutable [u32],
+        slot: u64
+    )
+        requires spec_count < offsets.length && write.length >= spec_count
+        requires slot <= spec_count
+        terminates by spec_count - slot
+    {
+        transition slot < spec_count {
+            true -> {
+                write [slot] = offsets[slot];
+                offsets[slot + 1u64] = offsets[slot] +| offsets[slot + 1u64];
+                prefix_sum(spec_count, offsets, write, slot + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine scatter_one(
+        spec_count: u64,
+        edge: ClosedCallEdgePair,
+        write: @mutable [u32],
+        targets: @mutable [u32]
+    )
+        requires write.length >= spec_count
+    {
+        let caller: u64 = edge.caller_spec as u64;
+        transition caller < spec_count {
+            true -> {
+                let pos: u64 = write [caller] as u64;
+                transition pos < targets.length {
+                    true -> {
+                        targets[pos] = edge.callee_spec;
+                        write [caller] = write [caller] +| 1u32;
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine scatter_pass(
+        spec_count: u64,
+        pairs: @[ClosedCallEdgePair],
+        pair_count: u64,
+        write: @mutable [u32],
+        targets: @mutable [u32],
+        i: u64
+    )
+        requires pair_count <= pairs.length && pair_count <= targets.length
+        requires write.length >= spec_count && i <= pair_count
+        terminates by pair_count - i
+    {
+        transition i < pair_count {
+            true -> {
+                scatter_one(spec_count, pairs[i], write, targets);
+                scatter_pass(spec_count, pairs, pair_count, write, targets, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public const POLICY_SIG_BUCKET_EMPTY: u32 = 4294967295u32;
+
+public data PolicySigNode [copy] {
+    abi_id: u64;
+    next: u32;
+}
+
+public data PolicySigPushOut [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
+public machine policy_sig_bucket_push(
+    heads: @mutable [u32],
+    nodes: @mutable [PolicySigNode],
+    node_len: u64,
+    surface_index: u64,
+    abi_id: u64
+) -> PolicySigPushOut
+    requires surface_index < heads.length && node_len <= nodes.length
+    ensures result.next_len <= nodes.length
+{
+    transition node_len < nodes.length && node_len < 4294967295u64 {
+        false -> PolicySigPushOut { ok: false, next_len: node_len },
+        true -> {
+            nodes[node_len] = PolicySigNode { abi_id: abi_id, next: heads[surface_index] };
+            heads[surface_index] = node_len as u32;
+            PolicySigPushOut { ok: true, next_len: node_len + 1u64 }
+        }
+    }
+}
+
+public machine policy_sig_bucket_collect_sorted_dedup(
+    heads: @[u32],
+    nodes: @[PolicySigNode],
+    node_len: u64,
+    surface_index: u64,
+    out_buf: @mutable [u64]
+) -> u64
+    requires surface_index < heads.length && node_len <= nodes.length
+    ensures result <= out_buf.length
+{
+    walk(nodes, node_len, heads[surface_index], out_buf, 0u64, node_len)
+
+    machine walk(
+        nodes: @[PolicySigNode],
+        node_len: u64,
+        cursor: u32,
+        out_buf: @mutable [u64],
+        out_len: u64,
+        budget: u64
+    ) -> u64
+        requires node_len <= nodes.length && out_len <= out_buf.length
+        ensures result <= out_buf.length
+        terminates by budget
+    {
+        transition cursor == POLICY_SIG_BUCKET_EMPTY || budget == 0u64 {
+            true -> out_len,
+            false -> {
+                let idx: u64 = cursor as u64;
+                transition idx < node_len {
+                    false -> out_len,
+                    true -> {
+                        let node: PolicySigNode = nodes[idx];
+                        let next_out: u64 = sorted_insert_one_u64(out_buf, out_len, node.abi_id);
+                        walk(nodes, node_len, node.next, out_buf, next_out, budget - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
