@@ -7859,3 +7859,80 @@ fn enclosing_spec_type_args_resolve_compound_generic_data_argument_twins() {
         "Boxed<@T> without enclosing specialization args must fail closed"
     );
 }
+
+#[test]
+fn qualify_resolves_module_qualified_domain_constraint_twins() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_carrier = make_named_type(&mut syntax, "u64");
+    let u64_base = make_named_type(&mut syntax, "u64");
+    let domain_item = syntax.push_root_item(Item::Domain(syntax_trees::item::DomainDefinition {
+        name: make_ident("Small", 1),
+        is_public: true,
+        target_type: u64_carrier,
+        ..Default::default()
+    }));
+    let qualified_constraint =
+        syntax
+            .type_references
+            .append_constraint(syntax_trees::types::DomainConstraint {
+                name: make_ident("|mod_alias|::Small", 10),
+                arguments: Default::default(),
+            });
+    let qualified_ref =
+        syntax
+            .type_references
+            .insert(syntax_trees::types::TypeReferenceNode::Constrained {
+                base_type: u64_base,
+                constraints: HandleSpan::from_parts(qualified_constraint, 1),
+            });
+    let missing_constraint =
+        syntax
+            .type_references
+            .append_constraint(syntax_trees::types::DomainConstraint {
+                name: make_ident("|mod_alias|::Missing", 20),
+                arguments: Default::default(),
+            });
+    let missing_ref =
+        syntax
+            .type_references
+            .insert(syntax_trees::types::TypeReferenceNode::Constrained {
+                base_type: u64_base,
+                constraints: HandleSpan::from_parts(missing_constraint, 1),
+            });
+
+    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 32);
+    let domain_sym = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
+    assert!(resolved.bind_constraint_domain(&dense_index, qualified_ref, 0, domain_sym));
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(u64_carrier).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(u64_base).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(qualified_ref).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(missing_ref).unwrap(),
+        TypeId::U64,
+    );
+
+    let mut ctx = super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    ctx.bind_symbol_item(domain_sym.raw(), domain_item);
+    ctx.bind_domain(domain_sym.raw(), "Small".to_owned(), domain_item);
+
+    // Positive twin: `constraint_definition` resolves `|mod_alias|::Small` via Stage 02 symbol.
+    assert!(
+        ctx.constraint_definition(qualified_ref, 0).is_some(),
+        "module-qualified domain constraint must resolve via Stage 02 constraint_domain"
+    );
+    // Negative twin: unknown module-qualified domain constraint returns None.
+    assert!(
+        ctx.constraint_definition(missing_ref, 0).is_none(),
+        "unknown module-qualified domain constraint must not resolve"
+    );
+}

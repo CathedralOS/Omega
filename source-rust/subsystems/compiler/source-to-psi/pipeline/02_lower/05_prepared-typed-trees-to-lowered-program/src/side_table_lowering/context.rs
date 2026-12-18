@@ -2632,7 +2632,12 @@ impl<'a> SideTableContext<'a> {
                     let target = self
                         .type_reference_type(*base_type)
                         .or_else(|| self.type_reference_type(reference));
-                    return self.domain_for_type(constraint.name.as_str(self.syntax), target);
+                    let raw_name = constraint.name.as_str(self.syntax);
+                    let lookup_name = raw_name
+                        .strip_prefix('|')
+                        .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+                        .unwrap_or(raw_name);
+                    return self.domain_for_type(lookup_name, target);
                 }
                 _ => return None,
             }

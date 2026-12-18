@@ -953,9 +953,22 @@ pub(super) fn qualify(
         return Ok(ty);
     };
     let mut qualification = ty.qualification();
-    for constraint in context.syntax.type_references.constraints(*constraints) {
-        let name = constraint.name.as_str(context.syntax);
-        let Some(definition) = carrier_domain(context, ty, name) else {
+    for (ordinal, constraint) in context
+        .syntax
+        .type_references
+        .constraints(*constraints)
+        .iter()
+        .enumerate()
+    {
+        let raw_name = constraint.name.as_str(context.syntax);
+        let lookup_name = raw_name
+            .strip_prefix('|')
+            .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+            .unwrap_or(raw_name);
+        let Some(definition) = context
+            .constraint_definition(reference, ordinal)
+            .or_else(|| carrier_domain(context, ty, lookup_name))
+        else {
             continue;
         };
         if !constraint.arguments.is_empty()
