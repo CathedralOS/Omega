@@ -48,72 +48,368 @@ public data PrivateBodyDemandTable [copy] {
     pending_count: u64;
 }
 
-public machine demand_init_roster(
+// Initializes the private-body callback occurrence demand roster into caller-provided
+// slices of arbitrary length, lifting the 16-occurrence PrivateBodyDemandTable cap.
+// Fails closed with DEMAND_ERR_CAPACITY_EXCEEDED when any slice is smaller than rows.length.
+public machine demand_init_roster_with_scratch(
     rows: @[CallbackOccurrenceRow],
-    table: @mutable PrivateBodyDemandTable
+    occurrences_out: @mutable [CallbackOccurrenceRow],
+    has_placement: @mutable [bool],
+    by_placement: @mutable [u64],
+    queued: @mutable [bool],
+    pending: @mutable [u64],
+    occurrence_count_out: @mutable u64,
+    pending_count_out: @mutable u64
 ) -> u64
     reaches none
 {
-    match rows.length > MAX_CALLBACK_OCCURRENCES {
+    let count: u64 = rows.length;
+    match count > occurrences_out.length || count > has_placement.length || count > by_placement.length || count > queued.length || count > pending.length
+            || count > 1073741824u64 {
         true -> DEMAND_ERR_CAPACITY_EXCEEDED,
         false -> {
-            let count: u64 = rows.length;
-            table.occurrence_count = count;
-            table.pending_count = 0u64;
-            reset_arrays(table, 0u64);
-            index_placements(rows, count, 0u64, table)
+            $occurrence_count_out = count;
+            $pending_count_out = 0u64;
+            reset_slices(count, 0u64, has_placement, by_placement, queued, pending);
+            index_placements_slice(rows, count, 0u64, occurrences_out, has_placement, by_placement)
         }
     }
 
-    machine reset_arrays(
-        target: @mutable PrivateBodyDemandTable,
-        slot_index: u64
+    machine reset_slices(
+        total_count: u64,
+        slot_index: u64,
+        has_pl: @mutable [bool],
+        by_pl: @mutable [u64],
+        q_buf: @mutable [bool],
+        p_buf: @mutable [u64]
     )
         reaches none
-        requires slot_index <= MAX_CALLBACK_OCCURRENCES
-        terminates by MAX_CALLBACK_OCCURRENCES - slot_index
+        requires total_count <= has_pl.length
+            && total_count <= by_pl.length
+            && total_count <= q_buf.length
+            && total_count <= p_buf.length
+            && slot_index <= total_count
+        terminates by total_count - slot_index
     {
-        match slot_index < MAX_CALLBACK_OCCURRENCES {
+        match slot_index < total_count {
             false -> {},
             true -> {
-                target.has_placement[slot_index] = false;
-                target.by_placement[slot_index] = 0u64;
-                target.queued[slot_index] = false;
-                target.pending[slot_index] = 0u64;
-                reset_arrays(target, slot_index + 1u64)
+                has_pl[slot_index] = false;
+                by_pl[slot_index] = 0u64;
+                q_buf[slot_index] = false;
+                p_buf[slot_index] = 0u64;
+                reset_slices(total_count, slot_index + 1u64, has_pl, by_pl, q_buf, p_buf)
             }
         }
     }
 
-    machine index_placements(
+    machine index_placements_slice(
         input_rows: @[CallbackOccurrenceRow],
         total_count: u64,
         row_index: u64,
-        target: @mutable PrivateBodyDemandTable
+        occ_out: @mutable [CallbackOccurrenceRow],
+        has_pl: @mutable [bool],
+        by_pl: @mutable [u64]
     ) -> u64
         reaches none
         requires total_count <= input_rows.length
-        requires total_count <= MAX_CALLBACK_OCCURRENCES
-        requires row_index <= total_count
+            && total_count <= occ_out.length
+            && total_count <= has_pl.length
+            && total_count <= by_pl.length
+            && row_index <= total_count
         terminates by total_count - row_index
     {
         match row_index < total_count {
             false -> DEMAND_OK,
             true -> {
                 let row: CallbackOccurrenceRow = input_rows[row_index];
-                target.occurrences[row_index] = row;
+                occ_out[row_index] = row;
                 match row.placement_index >= total_count {
                     true -> DEMAND_ERR_OUT_OF_RANGE_PLACEMENT,
                     false ->
-                        match target.has_placement[row.placement_index] {
+                        match has_pl[row.placement_index] {
                             true -> DEMAND_ERR_DUPLICATE_PLACEMENT,
                             false -> {
-                                target.has_placement[row.placement_index] = true;
-                                target.by_placement[row.placement_index] = row_index;
-                                index_placements(input_rows, total_count, row_index + 1u64, target)
+                                has_pl[row.placement_index] = true;
+                                by_pl[row.placement_index] = row_index;
+                                index_placements_slice(input_rows, total_count, row_index + 1u64, occ_out, has_pl, by_pl)
                             }
                         }
                 }
+            }
+        }
+    }
+}
+
+public machine demand_init_roster(
+    rows: @[CallbackOccurrenceRow],
+    table: @mutable PrivateBodyDemandTable
+) -> u64
+    reaches none
+{
+    mutable occ_count: u64 = 0u64;
+    mutable pend_count: u64 = 0u64;
+    let status: u64 = demand_init_roster_with_scratch(
+        rows,
+        @mutable table.occurrences[..],
+        @mutable table.has_placement[..],
+        @mutable table.by_placement[..],
+        @mutable table.queued[..],
+        @mutable table.pending[..],
+        @mutable occ_count,
+        @mutable pend_count
+    );
+    table.occurrence_count = occ_count;
+    table.pending_count = pend_count;
+    status
+}
+
+// Enqueues private callback references against caller-provided demand slices
+// without a 16-occurrence ceiling, sorting newly added siblings in producer
+// occurrence order in O(K log K) via heapsort.
+public machine demand_enqueue_references_with_scratch(
+    body_psi_id: u64,
+    callbacks_psi_id: u64,
+    interrupts_psi_id: u64,
+    references: @[PrivateReferenceRow],
+    occurrences: @[CallbackOccurrenceRow],
+    occurrence_count: u64,
+    has_placement: @[bool],
+    by_placement: @[u64],
+    queued: @mutable [bool],
+    pending: @mutable [u64],
+    pending_count_ref: @mutable u64
+) -> u64
+    reaches none
+{
+    match callbacks_psi_id != body_psi_id || interrupts_psi_id != body_psi_id {
+        true -> DEMAND_ERR_PSI_MISMATCH,
+        false ->
+            match occurrence_count > occurrences.length || occurrence_count > has_placement.length || occurrence_count > by_placement.length || occurrence_count > queued.length
+                    || $pending_count_ref > pending.length {
+                true -> DEMAND_ERR_CAPACITY_EXCEEDED,
+                false ->
+                    match references.length == 0u64 {
+                        true -> DEMAND_OK,
+                        false -> {
+                            let first_new: u64 = $pending_count_ref;
+                            let status: u64 = walk_references_slice(
+                                body_psi_id,
+                                references,
+                                0u64,
+                                occurrences,
+                                occurrence_count,
+                                has_placement,
+                                by_placement,
+                                queued,
+                                pending,
+                                pending_count_ref
+                            );
+                            match status == DEMAND_OK {
+                                true -> {
+                                    let new_end: u64 = $pending_count_ref;
+                                    match first_new <= new_end && new_end <= pending.length {
+                                        false -> DEMAND_ERR_CAPACITY_EXCEEDED,
+                                        true -> {
+                                            let added: u64 = new_end - first_new;
+                                            match added > 1u64 {
+                                                true -> {
+                                                    sort_pending_heapsort(@mutable pending[first_new..new_end], added);
+                                                },
+                                                false -> {}
+                                            };
+                                            DEMAND_OK
+                                        }
+                                    }
+                                },
+                                false -> status
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine walk_references_slice(
+        psi_id: u64,
+        ref_list: @[PrivateReferenceRow],
+        ref_index: u64,
+        occs: @[CallbackOccurrenceRow],
+        occ_count: u64,
+        has_pl: @[bool],
+        by_pl: @[u64],
+        q_buf: @mutable [bool],
+        p_buf: @mutable [u64],
+        p_count_ref: @mutable u64
+    ) -> u64
+        reaches none
+        requires occ_count <= occs.length
+            && occ_count <= has_pl.length
+            && occ_count <= by_pl.length
+            && occ_count <= q_buf.length
+            && ref_index <= ref_list.length
+        terminates by ref_list.length - ref_index
+    {
+        match ref_index < ref_list.length {
+            false -> DEMAND_OK,
+            true -> {
+                let ref_row: PrivateReferenceRow = ref_list[ref_index];
+                match !ref_row.has_placement_index || ref_row.placement_index >= occ_count {
+                    true -> DEMAND_ERR_MISSING_PLACEMENT,
+                    false ->
+                        match !has_pl[ref_row.placement_index] {
+                            true -> DEMAND_ERR_MISSING_PLACEMENT,
+                            false -> {
+                                let occ_index: u64 = by_pl[ref_row.placement_index];
+                                match occ_index >= occ_count {
+                                    true -> DEMAND_ERR_MISSING_PLACEMENT,
+                                    false -> {
+                                        let occ: CallbackOccurrenceRow = occs[occ_index];
+                                        let matches_row: bool = ref_row.caller_psi_id == psi_id && ref_row.callback_function_id == occ.callback_function_id
+                                            && ref_row.admitted_matches_occurrence;
+                                        match matches_row {
+                                            false -> DEMAND_ERR_OCCURRENCE_MISMATCH,
+                                            true ->
+                                                match !q_buf[occ_index] {
+                                                    false ->
+                                                        walk_references_slice(
+                                                            psi_id,
+                                                            ref_list,
+                                                            ref_index + 1u64,
+                                                            occs,
+                                                            occ_count,
+                                                            has_pl,
+                                                            by_pl,
+                                                            q_buf,
+                                                            p_buf,
+                                                            p_count_ref
+                                                        ),
+                                                    true -> {
+                                                        let write_index: u64 = $p_count_ref;
+                                                        match write_index < p_buf.length && write_index < 1073741824u64 {
+                                                            false -> DEMAND_ERR_CAPACITY_EXCEEDED,
+                                                            true -> {
+                                                                q_buf[occ_index] = true;
+                                                                p_buf[write_index] = occ_index;
+                                                                $p_count_ref = write_index + 1u64;
+                                                                walk_references_slice(
+                                                                    psi_id,
+                                                                    ref_list,
+                                                                    ref_index + 1u64,
+                                                                    occs,
+                                                                    occ_count,
+                                                                    has_pl,
+                                                                    by_pl,
+                                                                    q_buf,
+                                                                    p_buf,
+                                                                    p_count_ref
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine sift_down_pending(
+        values: @mutable [u64],
+        root_index: u64,
+        heap_count: u64,
+        steps_remaining: u64
+    )
+        reaches none
+        requires heap_count <= values.length && root_index < heap_count
+        terminates by steps_remaining
+    {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < values.length {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                            true ->
+                                match values[left_child] < values[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match values[root_index] < values[best_child] {
+                            false -> {},
+                            true -> {
+                                let saved: u64 = values[root_index];
+                                values[root_index] = values[best_child];
+                                values[best_child] = saved;
+                                sift_down_pending(values, best_child, heap_count, steps_remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_pending_heap(
+        values: @mutable [u64],
+        remaining_roots: u64,
+        count: u64
+    )
+        reaches none
+        requires count <= values.length && remaining_roots <= count
+        terminates by remaining_roots
+    {
+        match remaining_roots == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down_pending(values, root_index, count, 64u64);
+                build_pending_heap(values, root_index, count)
+            }
+        }
+    }
+
+    machine drain_pending_heap(
+        values: @mutable [u64],
+        heap_count: u64
+    )
+        reaches none
+        requires heap_count <= values.length
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let top: u64 = values[0u64];
+                values[0u64] = values[last_index];
+                values[last_index] = top;
+                sift_down_pending(values, 0u64, last_index, 64u64);
+                drain_pending_heap(values, last_index)
+            }
+        }
+    }
+
+    machine sort_pending_heapsort(
+        values: @mutable [u64],
+        count: u64
+    )
+        reaches none
+        requires count <= values.length
+    {
+        match count <= 1u64 {
+            true -> {},
+            false -> {
+                build_pending_heap(values, count / 2u64, count);
+                drain_pending_heap(values, count)
             }
         }
     }
@@ -128,147 +424,22 @@ public machine demand_enqueue_references(
 ) -> u64
     reaches none
 {
-    match callbacks_psi_id != body_psi_id || interrupts_psi_id != body_psi_id {
-        true -> DEMAND_ERR_PSI_MISMATCH,
-        false ->
-            match table.occurrence_count > MAX_CALLBACK_OCCURRENCES || table.pending_count > MAX_CALLBACK_OCCURRENCES {
-                true -> DEMAND_ERR_CAPACITY_EXCEEDED,
-                false ->
-                    match references.length == 0u64 {
-                        true -> DEMAND_OK,
-                        false -> {
-                            let first_new: u64 = table.pending_count;
-                            let status: u64 = walk_references(body_psi_id, references, 0u64, table);
-                            match status == DEMAND_OK {
-                                true ->
-                                    match table.pending_count <= MAX_CALLBACK_OCCURRENCES {
-                                        false -> DEMAND_ERR_CAPACITY_EXCEEDED,
-                                        true -> {
-                                            let new_end: u64 = table.pending_count;
-                                            match first_new < new_end {
-                                                true -> {
-                                                    sort_pending_range(table, first_new, new_end, first_new + 1u64);
-                                                },
-                                                false -> {}
-                                            };
-                                            DEMAND_OK
-                                        }
-                                    },
-                                false -> status
-                            }
-                        }
-                    }
-            }
-    }
-
-    machine walk_references(
-        psi_id: u64,
-        ref_list: @[PrivateReferenceRow],
-        ref_index: u64,
-        target: @mutable PrivateBodyDemandTable
-    ) -> u64
-        reaches none
-        requires ref_index <= ref_list.length
-        terminates by ref_list.length - ref_index
-    {
-        match ref_index < ref_list.length {
-            false -> DEMAND_OK,
-            true -> {
-                let ref_row: PrivateReferenceRow = ref_list[ref_index];
-                match target.occurrence_count > MAX_CALLBACK_OCCURRENCES {
-                    true -> DEMAND_ERR_CAPACITY_EXCEEDED,
-                    false -> {
-                        let occ_count: u64 = target.occurrence_count;
-                        match !ref_row.has_placement_index || ref_row.placement_index >= occ_count {
-                            true -> DEMAND_ERR_MISSING_PLACEMENT,
-                            false ->
-                                match !target.has_placement[ref_row.placement_index] {
-                                    true -> DEMAND_ERR_MISSING_PLACEMENT,
-                                    false -> {
-                                        let occ_index: u64 = target.by_placement[ref_row.placement_index];
-                                        match occ_index >= occ_count {
-                                            true -> DEMAND_ERR_MISSING_PLACEMENT,
-                                            false -> {
-                                                let occ: CallbackOccurrenceRow = target.occurrences[occ_index];
-                                                let matches_row: bool = ref_row.caller_psi_id == psi_id && ref_row.callback_function_id == occ.callback_function_id
-                                                    && ref_row.admitted_matches_occurrence;
-                                                match matches_row {
-                                                    false -> DEMAND_ERR_OCCURRENCE_MISMATCH,
-                                                    true ->
-                                                        match !target.queued[occ_index] {
-                                                            false -> walk_references(psi_id, ref_list, ref_index + 1u64, target),
-                                                            true -> {
-                                                                let write_index: u64 = target.pending_count;
-                                                                match write_index < MAX_CALLBACK_OCCURRENCES {
-                                                                    false -> DEMAND_ERR_CAPACITY_EXCEEDED,
-                                                                    true -> {
-                                                                        target.queued[occ_index] = true;
-                                                                        target.pending[write_index] = occ_index;
-                                                                        target.pending_count = write_index + 1u64;
-                                                                        walk_references(psi_id, ref_list, ref_index + 1u64, target)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine insert_descending(
-        target: @mutable PrivateBodyDemandTable,
-        range_start: u64,
-        cursor: u64
-    )
-        reaches none
-        requires range_start <= cursor
-        requires cursor < MAX_CALLBACK_OCCURRENCES
-        terminates by cursor - range_start
-    {
-        match cursor > range_start {
-            false -> {},
-            true -> {
-                let prev_val: u64 = target.pending[cursor - 1u64];
-                let curr_val: u64 = target.pending[cursor];
-                match prev_val > curr_val {
-                    true -> {
-                        target.pending[cursor - 1u64] = curr_val;
-                        target.pending[cursor] = prev_val;
-                        insert_descending(target, range_start, cursor - 1u64)
-                    },
-                    false -> {}
-                }
-            }
-        }
-    }
-
-    machine sort_pending_range(
-        target: @mutable PrivateBodyDemandTable,
-        range_start: u64,
-        range_end: u64,
-        next_index: u64
-    )
-        reaches none
-        requires range_start <= next_index
-        requires range_end <= MAX_CALLBACK_OCCURRENCES
-        requires next_index <= range_end
-        terminates by range_end - next_index
-    {
-        match next_index < range_end {
-            false -> {},
-            true -> {
-                insert_descending(target, range_start, next_index);
-                sort_pending_range(target, range_start, range_end, next_index + 1u64)
-            }
-        }
-    }
+    mutable pend_count: u64 = table.pending_count;
+    let status: u64 = demand_enqueue_references_with_scratch(
+        body_psi_id,
+        callbacks_psi_id,
+        interrupts_psi_id,
+        references,
+        @table.occurrences[..],
+        table.occurrence_count,
+        @table.has_placement[..],
+        @table.by_placement[..],
+        @mutable table.queued[..],
+        @mutable table.pending[..],
+        @mutable pend_count
+    );
+    table.pending_count = pend_count;
+    status
 }
 
 public machine bridge_entry_stack_cost(

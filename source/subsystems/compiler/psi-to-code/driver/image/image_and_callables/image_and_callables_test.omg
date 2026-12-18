@@ -125,3 +125,117 @@ public machine test_stack_cost_cohort_guards_and_parallel_policy()
     require_true(|image_mod|::validate_physical_root_adapter(true, true, 5u64, 5u64));
     require_true(!|image_mod|::validate_physical_root_adapter(true, true, 5u64, 9u64));
 }
+
+machine fill_unbounded_demand_rows(
+    idx: u64,
+    count: u64,
+    rows: @mutable [|image_mod|::CallbackOccurrenceRow],
+    refs: @mutable [|image_mod|::PrivateReferenceRow]
+)
+    requires idx <= count && count <= rows.length && count <= refs.length && count <= 1000u64
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            // Reversed placement indices so producer occurrence order [0..count)
+            // requires sorting newly enqueued references in O(K log K).
+            let rev_place: u64 = count - 1u64 - idx;
+            rows[idx] = |image_mod|::CallbackOccurrenceRow {
+                placement_index: rev_place,
+                terminal_operation_id: 100u64 + idx,
+                callback_function_id: 1000u64 + idx
+            };
+            // Reference in ascending placement order (which visits occurrences in descending order!).
+            refs[idx] = |image_mod|::PrivateReferenceRow {
+                caller_psi_id: 99u64,
+                has_placement_index: true,
+                placement_index: idx,
+                callback_function_id: 1000u64 + rev_place,
+                admitted_matches_occurrence: true
+            };
+            fill_unbounded_demand_rows(idx + 1u64, count, rows, refs)
+        }
+    }
+}
+
+public machine test_private_body_demand_unbounded_48_occurrences()
+    satisfies NativeDriverImageAndCallablesTests::run
+    crashes? Trap
+{
+    mutable rows: [|image_mod|::CallbackOccurrenceRow; 48];
+    mutable refs: [|image_mod|::PrivateReferenceRow; 48];
+    mutable occs_out: [|image_mod|::CallbackOccurrenceRow; 48];
+    mutable has_pl: [bool; 48];
+    mutable by_pl: [u64; 48];
+    mutable queued: [bool; 48];
+    mutable pending: [u64; 48];
+    mutable occ_count: u64 = 0u64;
+    mutable pend_count: u64 = 0u64;
+    fill_unbounded_demand_rows(0u64, 48u64, @mutable rows[..], @mutable refs[..]);
+
+    // Positive: 48 occurrences (> legacy 16-entry cap) initialize and enqueue in sorted producer order.
+    require_true(|image_mod|::demand_init_roster_with_scratch(
+        @rows[..],
+        @mutable occs_out[..],
+        @mutable has_pl[..],
+        @mutable by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable occ_count,
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_OK);
+    require_true(occ_count == 48u64 && pend_count == 0u64);
+    require_true(|image_mod|::demand_enqueue_references_with_scratch(
+        99u64,
+        99u64,
+        99u64,
+        @refs[..],
+        @occs_out[..],
+        occ_count,
+        @has_pl[..],
+        @by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_OK);
+    require_true(pend_count == 48u64);
+    require_true(pending[0u64] == 0u64 && pending[23u64] == 23u64 && pending[47u64] == 47u64);
+
+    // Negative twin 1: undersized scratch slice fails closed on init.
+    require_true(|image_mod|::demand_init_roster_with_scratch(
+        @rows[..],
+        @mutable occs_out[0u64..16u64],
+        @mutable has_pl[..],
+        @mutable by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable occ_count,
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_ERR_CAPACITY_EXCEEDED);
+
+    // Negative twin 2: undersized pending slice fails closed on enqueue.
+    require_true(|image_mod|::demand_init_roster_with_scratch(
+        @rows[..],
+        @mutable occs_out[..],
+        @mutable has_pl[..],
+        @mutable by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable occ_count,
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_OK);
+    require_true(|image_mod|::demand_enqueue_references_with_scratch(
+        99u64,
+        99u64,
+        99u64,
+        @refs[..],
+        @occs_out[..],
+        occ_count,
+        @has_pl[..],
+        @by_pl[..],
+        @mutable queued[..],
+        @mutable pending[0u64..16u64],
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_ERR_CAPACITY_EXCEEDED);
+}
