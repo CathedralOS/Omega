@@ -4658,3 +4658,32 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
         }
     }
 }
+
+public machine test_whole_array_copy_requires_the_same_unrestricted_storage()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let source: |homes|::Place = |homes|::Place {
+        live: true,
+        storage: 7,
+        extent: 1024,
+        element_storage: 4,
+        element: |body|::scalar_type_to_wire(|body|::unsigned_type(64)),
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    mutable target: |homes|::Place = source;
+    require_true(|body|::whole_array_copy(@source, @target));
+    target.extent = 1023;
+    require_true(!|body|::whole_array_copy(@source, @target));
+    target = source;
+    target.storage = 8;
+    require_true(!|body|::whole_array_copy(@source, @target));
+    target = source;
+    target.element = |body|::scalar_type_to_wire(|body|::unsigned_type(32));
+    require_true(!|body|::whole_array_copy(@source, @target));
+    target = source;
+    target.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    require_true(!|body|::whole_array_copy(@source, @target));
+    require_true(!|body|::whole_array_copy(@target, @source));
+}

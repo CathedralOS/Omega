@@ -483,6 +483,20 @@ public machine local_field_type(
     }
 }
 
+// A whole scalar array copy keeps the storage shape and element count.
+// Only a register result needs one field per element in the ABI layout.
+public machine whole_array_copy(
+    source: @|local_records|::Place,
+    target: @|local_records|::Place
+) -> bool {
+    source.live && target.live && source.storage != 0 && source.storage == target.storage && source.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+        && target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && source.count == 0 && target.count == 0 && target.extent != 0 && source.extent == target.extent
+        && source.element_storage == target.element_storage && source.element.tag != 0 && same_type(
+        admitted_type(source.element),
+        admitted_type(target.element)
+    )
+}
+
 // An intact record can be passed by value regardless of the target's
 // result registers. Retain the field range on both sides of a call.
 machine record_result(
@@ -2170,12 +2184,9 @@ machine read_operands(
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     transition {
                         path.len == 0 && home.element.tag != 0 -> {
-                            let fields: |inputs|::RecordResult = record_result(layout, op.left, op.left, home);
-                            op.constant = fields.count;
-                            home.live && fields.storage != 0 && source_id > 0 && source_id <= locals.slots.length && |local_records|::live_array(
-                                locals,
-                                source_id
-                            ) && locals.slots[source_id - 1].storage == fields.storage && locals.slots[source_id - 1].extent == fields.count
+                            op.constant = home.extent;
+                            source_id > 0 && source_id <= locals.slots.length && |local_records|::pass_array(locals, source_id, |tags|::ACCESS_SHARED_BORROW)
+                                && whole_array_copy(@locals.slots[source_id - 1], @home)
                         },
                         !field -> {
                             op.constant = home.count;
@@ -4394,6 +4405,15 @@ machine define_array_parameters(
     }
 }
 
+// A copy of a literal can reuse its immutable operand span. Arrays
+// returned in registers must first make their field values addressable.
+machine register_array(
+    layout: @FieldLayout,
+    place: u64
+) -> bool {
+    place > 0 && place <= layout.first.length && (layout.first[place - 1] as u64) < layout.fields.length
+}
+
 machine check_array_reads(
     params: @[ScalarValue],
     table: @ScalarBlocks,
@@ -4430,7 +4450,7 @@ machine check_array_reads(
             let ok: bool = match {
                 slot >= MAX_BLOCKS -> false,
                 call && !array_arguments(table, body, definitions, slot, args.first as u64, args.count as u64) -> false,
-                operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.right > 0 && operation.right <= body.layout.array_elements.length && body.layout.array_elements[operation.right - 1].tag != 0 && !array_use(table, body, definitions, slot, operation.right, true) ->
+                operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.right > 0 && operation.right <= body.layout.array_elements.length && body.layout.array_elements[operation.right - 1].tag != 0 && !array_use(table, body, definitions, slot, operation.right, register_array(@body.layout, operation.right)) ->
                     false,
                 construct -> {
                     let destination: u64 = match result {
