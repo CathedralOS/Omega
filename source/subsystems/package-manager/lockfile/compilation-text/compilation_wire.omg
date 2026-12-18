@@ -239,26 +239,14 @@ machine bytes_strictly_lt(
     bytes_lt_loop(left, right, 0u64)
 }
 
-machine popcount_mask_loop(
-    mask: u16,
-    bit_index: u64,
-    acc: u64
-) -> u64
-    requires bit_index <= MAX_AUTHORITY_CLASS_COUNT
-    requires acc <= bit_index
-    terminates by MAX_AUTHORITY_CLASS_COUNT - bit_index
-{
-    transition bit_index < MAX_AUTHORITY_CLASS_COUNT {
-        false -> acc,
-        true -> {
-            let bit: u16 = 1u16 << (bit_index as u16);
-            let next_acc: u64 = match (mask & bit) != 0u16 {
-                true -> acc + 1u64,
-                false -> acc
-            };
-            popcount_mask_loop(mask, bit_index + 1u64, next_acc)
-        }
-    }
+machine popcount_u16_mask(
+    mask: u16
+) -> u64 {
+    let x0: u64 = mask as u64;
+    let x1: u64 = (x0 & 0x5555u64) +% ((x0 >> 1u64) & 0x5555u64);
+    let x2: u64 = (x1 & 0x3333u64) +% ((x1 >> 2u64) & 0x3333u64);
+    let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0fu64;
+    (x3 +% (x3 >> 8u64)) & 0x1fu64
 }
 
 machine hex_nibble(
@@ -525,7 +513,7 @@ machine encode_permissions_loop(
                         false -> {
                             let c1: WriteCursor = append_row_digest(output, cursor, "schema", @perm.schema, max_bytes);
                             let c2: WriteCursor = append_framed_section(output, c1, "requirement", req_bytes, max_bytes);
-                            let class_count: u64 = popcount_mask_loop(perm.class_mask, 0u64, 0u64);
+                            let class_count: u64 = popcount_u16_mask(perm.class_mask);
                             let c3: WriteCursor = append_row_u64(output, c2, "classes", class_count, max_bytes);
                             let c4: WriteCursor = append_class_rows_loop(output, c3, perm.class_mask, 0u64, max_bytes);
                             encode_permissions_loop(output, c4, perms, text_pool, base_offset, rel_index + 1u64, perm_count, max_bytes)

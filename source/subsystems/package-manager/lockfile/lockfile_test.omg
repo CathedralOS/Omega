@@ -2709,3 +2709,71 @@ public machine test_admit_package_lock_recovery_slice_24()
     );
     require_true(bad_hash.status == |lf|::LOCK_ERR_TARGETS);
 }
+
+machine init_256_policy_membership_loop(
+    pkgs: @mutable [u64],
+    baselines: @mutable [|pm|::PolicyBaselineRow],
+    idx: u64
+)
+    requires pkgs.length == 256u64 && baselines.length == 256u64 && idx <= 256u64
+    terminates by 256u64 - idx
+{
+    transition idx < 256u64 {
+        false -> {},
+        true -> {
+            let rev: u64 = 255u64 - idx;
+            let pkg_id: u64 = rev * 2u64 + 100u64;
+            let owner_id: u64 = ((rev + 1u64) % 256u64) * 2u64 + 100u64;
+            pkgs[idx] = pkg_id;
+            baselines[idx] = |pm|::PolicyBaselineRow {
+                package_id: pkg_id,
+                context_id: 7u32,
+                referenced_pkg: owner_id,
+                has_boundary_owner: true,
+                owner_pkg: owner_id
+            };
+            init_256_policy_membership_loop(pkgs, baselines, idx + 1u64)
+        }
+    }
+}
+
+public machine test_policy_membership_heapsort_256_packages_and_baselines()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    mutable pkgs: [u64; 256];
+    mutable baselines: [|pm|::PolicyBaselineRow; 256];
+    init_256_policy_membership_loop(@mutable pkgs[..], @mutable baselines[..], 0u64);
+
+    // 1. Reverse-ordered 256 packages & 256 baselines sorted via heapsort, boundary owners verified.
+    let st1: |pm|::MembershipIndexStats = |pm|::validate_policy_source_membership_budgeted(@mutable pkgs[..], 256u64, @mutable baselines[..], 256u64, 65536u64);
+    require_true(
+        match st1.verdict {
+            |pm|::MembershipVerdict::Valid -> true,
+            _ -> false
+        }
+    );
+    require_true(st1.sorted_packages_performed && st1.sorted_baselines_performed);
+    require_true(pkgs[0u64] == 100u64 && pkgs[255u64] == 610u64);
+    require_true(baselines[0u64].package_id == 100u64 && baselines[255u64].package_id == 610u64);
+
+    // 2. Re-running on now-sorted slices takes the O(N) fast path without sorting.
+    let st2: |pm|::MembershipIndexStats = |pm|::validate_policy_source_membership_budgeted(@mutable pkgs[..], 256u64, @mutable baselines[..], 256u64, 65536u64);
+    require_true(
+        match st2.verdict {
+            |pm|::MembershipVerdict::Valid -> true,
+            _ -> false
+        }
+    );
+    require_true(!st2.sorted_packages_performed && !st2.sorted_baselines_performed);
+
+    // 3. Negative twin: missing boundary owner context detected cleanly.
+    baselines[128u64].owner_pkg = 999999u64;
+    let st3: |pm|::MembershipIndexStats = |pm|::validate_policy_source_membership_budgeted(@mutable pkgs[..], 256u64, @mutable baselines[..], 256u64, 65536u64);
+    require_true(
+        match st3.verdict {
+            |pm|::MembershipVerdict::BoundaryApplicationMismatch -> true,
+            _ -> false
+        }
+    );
+}

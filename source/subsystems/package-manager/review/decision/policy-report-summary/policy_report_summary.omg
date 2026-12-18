@@ -724,9 +724,27 @@ machine contains_u64(
     }
 }
 
+machine is_u64_non_decreasing(
+    items: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    transition items.length > 0 && idx < items.length - 1 {
+        true ->
+            match items[idx] <= items[idx + 1] {
+                true -> is_u64_non_decreasing(items, idx + 1),
+                false -> false
+            },
+        false -> true
+    }
+}
+
 machine all_targets_in_closure_loop(
     edge_targets: @[u64],
     closure_packages: @[u64],
+    closure_sorted: bool,
     idx: u64
 ) -> bool
     requires idx <= edge_targets.length
@@ -734,8 +752,12 @@ machine all_targets_in_closure_loop(
 {
     transition idx < edge_targets.length {
         true -> {
-            match contains_u64(closure_packages, edge_targets[idx], 0) {
-                true -> all_targets_in_closure_loop(edge_targets, closure_packages, idx + 1),
+            let hit: bool = match closure_sorted {
+                true -> u64_contains_sorted(closure_packages, closure_packages.length, edge_targets[idx]),
+                false -> contains_u64(closure_packages, edge_targets[idx], 0)
+            };
+            match hit {
+                true -> all_targets_in_closure_loop(edge_targets, closure_packages, closure_sorted, idx + 1),
                 false -> false
             }
         },
@@ -747,7 +769,8 @@ public machine validate_unsafe_dependency_edges(
     edge_targets: @[u64],
     closure_packages: @[u64]
 ) -> bool {
-    all_targets_in_closure_loop(edge_targets, closure_packages, 0)
+    let sorted: bool = is_u64_non_decreasing(closure_packages, 0);
+    all_targets_in_closure_loop(edge_targets, closure_packages, sorted, 0)
 }
 
 // =========================================================================
@@ -771,31 +794,84 @@ machine copy_u64_slice(
     }
 }
 
-machine sort_u64_insert_step(
+machine sift_down_u64(
     items: @mutable [u64],
-    val: u64,
-    j: u64
-) -> u64
-    requires j < items.length
-    terminates by j
+    root: u64,
+    end: u64,
+    steps_left: u64
+)
+    requires end <= items.length && root < end
+    terminates by steps_left
 {
-    transition j > 0 {
+    transition steps_left > 0u64 && root < 9223372036854775807u64 {
+        false -> {},
         true -> {
-            let prev: u64 = items[j - 1];
-            match prev > val {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
                 true -> {
-                    items[j] = prev;
-                    sort_u64_insert_step(items, val, j - 1)
-                },
-                false -> {
-                    items[j] = val;
-                    j
+                    let right: u64 = left + 1u64;
+                    let best_l: u64 = match items[left] > items[root] {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match items[right] > items[best_l] {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    match best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = items[root];
+                            items[root] = items[best];
+                            items[best] = tmp;
+                            sift_down_u64(items, best, end, steps_left - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        false -> {
-            items[0] = val;
-            0
+        }
+    }
+}
+
+machine build_heap_u64(
+    items: @mutable [u64],
+    len: u64,
+    remaining: u64
+)
+    requires len <= items.length && remaining <= len
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_u64(items, root, len, len);
+            build_heap_u64(items, len, root)
+        }
+    }
+}
+
+machine drain_heap_u64(
+    items: @mutable [u64],
+    end: u64
+)
+    requires end <= items.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = items[0u64];
+            items[0u64] = items[last];
+            items[last] = tmp;
+            sift_down_u64(items, 0u64, last, last);
+            drain_heap_u64(items, last)
         }
     }
 }
@@ -829,29 +905,6 @@ machine classify_u64_order(
     }
 }
 
-machine sort_u64_loop(
-    items: @mutable [u64],
-    len: u64,
-    idx: u64
-) -> u64
-    requires len <= items.length, idx <= len
-    terminates by len - idx
-{
-    transition idx < len {
-        true -> {
-            let val: u64 = items[idx];
-            match idx > 0 && items[idx - 1] > val {
-                true -> {
-                    let _pos: u64 = sort_u64_insert_step(items, val, idx);
-                },
-                false -> {}
-            };
-            sort_u64_loop(items, len, idx + 1)
-        },
-        false -> idx
-    }
-}
-
 machine has_adjacent_duplicate_u64(
     items: @[u64],
     len: u64,
@@ -875,6 +928,7 @@ machine all_present_in_accepted(
     selected: @[u64],
     len: u64,
     accepted: @[u64],
+    accepted_sorted: bool,
     idx: u64
 ) -> bool
     requires len <= selected.length, idx <= len
@@ -882,8 +936,12 @@ machine all_present_in_accepted(
 {
     transition idx < len {
         true -> {
-            match contains_u64(accepted, selected[idx], 0) {
-                true -> all_present_in_accepted(selected, len, accepted, idx + 1),
+            let hit: bool = match accepted_sorted {
+                true -> u64_contains_sorted(accepted, accepted.length, selected[idx]),
+                false -> contains_u64(accepted, selected[idx], 0)
+            };
+            match hit {
+                true -> all_present_in_accepted(selected, len, accepted, accepted_sorted, idx + 1),
                 false -> false
             }
         },
@@ -891,15 +949,18 @@ machine all_present_in_accepted(
     }
 }
 
-machine sort_u64_if_needed(
+machine heapsort_u64(
     items: @mutable [u64],
     len: u64
-) -> u64
+)
     requires len <= items.length
 {
-    transition len > 1 {
-        true -> sort_u64_loop(items, len, 1),
-        false -> len
+    transition len > 1u64 {
+        true -> {
+            build_heap_u64(items, len, len / 2u64);
+            drain_heap_u64(items, len);
+        },
+        false -> {}
     }
 }
 
@@ -953,7 +1014,7 @@ public machine select_inspection_targets(
                                     match order_kind == TARGET_ORDER_DUPLICATE {
                                         true -> true,
                                         false -> {
-                                            let _sorted: u64 = sort_u64_if_needed(out_targets, len);
+                                            heapsort_u64(out_targets, len);
                                             has_adjacent_duplicate_u64(out_targets, len, 0)
                                         }
                                     }
@@ -965,11 +1026,13 @@ public machine select_inspection_targets(
                         true -> TargetSelectionResult { status: TARGET_SEL_DUPLICATE_TARGET, selected_len: 0 },
                         false ->
                             match has_accepted_lock {
-                                true ->
-                                    match all_present_in_accepted(out_targets, len, accepted_targets, 0) {
+                                true -> {
+                                    let acc_sorted: bool = is_u64_non_decreasing(accepted_targets, 0);
+                                    match all_present_in_accepted(out_targets, len, accepted_targets, acc_sorted, 0) {
                                         true -> TargetSelectionResult { status: TARGET_SEL_OK, selected_len: len },
                                         false -> TargetSelectionResult { status: TARGET_SEL_MISSING_FROM_LOCK, selected_len: 0 }
-                                    },
+                                    }
+                                },
                                 false -> TargetSelectionResult { status: TARGET_SEL_OK, selected_len: len }
                             }
                     }
