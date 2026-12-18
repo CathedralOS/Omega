@@ -110,6 +110,20 @@ fn is_float_type(ty: ClosedScalarType) -> bool {
     matches!(ty, ClosedScalarType::IeeeFloat(_))
 }
 
+const fn owned_local_slot_layout(byte_size: u32, alignment: u32) -> (u64, u64) {
+    let align = if alignment > 8 { alignment as u64 } else { 8 };
+    let bytes = if byte_size > 0 && byte_size <= 8 {
+        8
+    } else {
+        byte_size as u64
+    };
+    (bytes, align)
+}
+
+fn is_trivial_edge(edge: &LegalizedScalarSuccessor) -> bool {
+    edge.cleanup_calls.is_empty() && edge.structural_bindings.is_empty() && edge.bindings.is_empty()
+}
+
 impl<'a> Selector<'a> {
     fn function(
         function: &'a LegalizedScalarFunction,
@@ -191,13 +205,7 @@ impl<'a> Selector<'a> {
                     PlaceKind::Owned => {
                         // Primitive scalar locals reserve at least 8 bytes so LoadLocal/StoreLocal
                         // word transfers stay in bounds; larger aggregates keep their exact layout.
-                        let align = u64::from(alignment.max(1)).max(8);
-                        let bytes = u64::from(byte_size).max(if byte_size > 0 && byte_size <= 8 {
-                            8
-                        } else {
-                            u64::from(byte_size)
-                        });
-                        (bytes, align)
+                        owned_local_slot_layout(byte_size, alignment)
                     }
                     PlaceKind::IndirectPointer => (8, 8),
                 };
@@ -571,7 +579,7 @@ impl<'a> Selector<'a> {
     }
 
     pub(super) fn is_float_value(&self, value: ValueId) -> bool {
-        self.float_values.binary_search(&value).is_ok()
+        !self.float_values.is_empty() && self.float_values.binary_search(&value).is_ok()
     }
 
     pub(super) fn value_type(&self, value: ValueId) -> Option<ClosedScalarType> {
@@ -593,6 +601,13 @@ impl<'a> Selector<'a> {
     }
 
     pub(super) fn intern_data(&mut self, bytes: &[u8]) -> usize {
+        if let Some(index) = self
+            .data
+            .iter()
+            .position(|existing| existing.as_slice() == bytes)
+        {
+            return index;
+        }
         let index = self.data.len();
         self.data.push(bytes.to_vec());
         index
@@ -749,40 +764,70 @@ impl<'a> Selector<'a> {
         }
         // Stage structural block bindings before overwriting any successor place.
         self.apply_structural_bindings(&edge.structural_bindings)?;
-        // A backedge can permute the homes of loop-carried values. Stage all
-        // scalar arguments before touching any successor home, including spilled ones.
-        for (index, binding) in edge.bindings.iter().enumerate() {
-            let slot = self.ensure_parallel_scalar_slot(index);
-            if self.is_float_value(binding.argument) {
-                self.emit(
-                    Operation::StoreFloatLocal(slot),
-                    NONE,
-                    NONE,
-                    Value(binding.argument),
-                );
-            } else {
-                self.emit(
-                    Operation::StoreLocal(slot),
-                    NONE,
-                    NONE,
-                    Value(binding.argument),
-                );
+        // Elide identity self-copies; emit a direct register move for a single
+        // scalar binding without allocating a parallel staging stack slot.
+        let mut non_identity_count = 0usize;
+        let mut single_binding = None;
+        for binding in &edge.bindings {
+            if binding.argument != binding.parameter {
+                non_identity_count += 1;
+                single_binding = Some(binding);
             }
         }
-        for (index, binding) in edge.bindings.iter().enumerate() {
-            let slot = self.ensure_parallel_scalar_slot(index);
+        if non_identity_count == 1
+            && let Some(binding) = single_binding
+        {
             if self.is_float_value(binding.parameter) {
-                self.unary(
-                    Operation::LoadFloatLocal(slot),
-                    Parameter(binding.parameter),
-                    NONE,
-                );
+                self.float_copy(Parameter(binding.parameter), Value(binding.argument));
             } else {
-                self.unary(
-                    Operation::LoadLocal(slot),
-                    Parameter(binding.parameter),
-                    NONE,
-                );
+                self.copy(Parameter(binding.parameter), Value(binding.argument));
+            }
+        } else if non_identity_count > 1 {
+            // A backedge can permute the homes of loop-carried values. Stage all
+            // non-identity scalar arguments before touching any successor home.
+            let mut stage_pos = 0usize;
+            for binding in &edge.bindings {
+                if binding.argument == binding.parameter {
+                    continue;
+                }
+                let slot = self.ensure_parallel_scalar_slot(stage_pos);
+                stage_pos += 1;
+                if self.is_float_value(binding.argument) {
+                    self.emit(
+                        Operation::StoreFloatLocal(slot),
+                        NONE,
+                        NONE,
+                        Value(binding.argument),
+                    );
+                } else {
+                    self.emit(
+                        Operation::StoreLocal(slot),
+                        NONE,
+                        NONE,
+                        Value(binding.argument),
+                    );
+                }
+            }
+            stage_pos = 0;
+            for binding in &edge.bindings {
+                if binding.argument == binding.parameter {
+                    continue;
+                }
+                let slot = self.ensure_parallel_scalar_slot(stage_pos);
+                stage_pos += 1;
+                if self.is_float_value(binding.parameter) {
+                    self.unary(
+                        Operation::LoadFloatLocal(slot),
+                        Parameter(binding.parameter),
+                        NONE,
+                    );
+                } else {
+                    self.unary(
+                        Operation::LoadLocal(slot),
+                        Parameter(binding.parameter),
+                        NONE,
+                    );
+                }
             }
         }
         self.simple(Operation::Jump(Label::Block(self.machine, edge.target)));
@@ -802,16 +847,40 @@ impl<'a> Selector<'a> {
                 when_false,
                 ..
             } => {
-                let otherwise = self.label();
-                self.emit(
-                    Operation::Branch(Condition::Equal, otherwise),
-                    NONE,
-                    Value(*condition),
-                    NONE,
-                );
-                self.successor(when_true)?;
-                self.simple(Operation::Label(otherwise));
-                self.successor(when_false)?;
+                if is_trivial_edge(when_false) {
+                    self.emit(
+                        Operation::Branch(
+                            Condition::Equal,
+                            Label::Block(self.machine, when_false.target),
+                        ),
+                        NONE,
+                        Value(*condition),
+                        NONE,
+                    );
+                    self.successor(when_true)?;
+                } else if is_trivial_edge(when_true) {
+                    self.emit(
+                        Operation::Branch(
+                            Condition::NotEqual,
+                            Label::Block(self.machine, when_true.target),
+                        ),
+                        NONE,
+                        Value(*condition),
+                        NONE,
+                    );
+                    self.successor(when_false)?;
+                } else {
+                    let otherwise = self.label();
+                    self.emit(
+                        Operation::Branch(Condition::Equal, otherwise),
+                        NONE,
+                        Value(*condition),
+                        NONE,
+                    );
+                    self.successor(when_true)?;
+                    self.simple(Operation::Label(otherwise));
+                    self.successor(when_false)?;
+                }
             }
             Terminator::StructuralCase {
                 source,
@@ -878,5 +947,68 @@ impl<'a> Selector<'a> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BlockId, MachineId, ValueId};
+
+    #[test]
+    fn slot_layout_data_interning_and_single_edge_copy_work() {
+        assert_eq!(owned_local_slot_layout(0, 1), (0, 8));
+        assert_eq!(owned_local_slot_layout(1, 1), (8, 8));
+        assert_eq!(owned_local_slot_layout(4, 4), (8, 8));
+        assert_eq!(owned_local_slot_layout(8, 8), (8, 8));
+        assert_eq!(owned_local_slot_layout(24, 16), (24, 16));
+
+        let mut data = Vec::new();
+        let machine = MachineId::new(1).unwrap();
+        let mut selector = Selector {
+            machine,
+            code: Vec::new(),
+            locals: Vec::new(),
+            local_layouts: Vec::new(),
+            sret_slot: None,
+            parallel_scalar_slots: Vec::new(),
+            parallel_structural_slots: Vec::new(),
+            float_values: Vec::new(),
+            value_types: Vec::new(),
+            resolver: None,
+            layouts: None,
+            data: &mut data,
+            label_count: 0,
+        };
+        let i0 = selector.intern_data(b"hello");
+        let i1 = selector.intern_data(b"world");
+        let i2 = selector.intern_data(b"hello");
+        assert_eq!(i0, 0);
+        assert_eq!(i1, 1);
+        assert_eq!(i2, 0);
+        assert_eq!(selector.data.len(), 2);
+
+        // Single non-identity binding emits direct copy + jump without allocating a staging slot.
+        let edge = LegalizedScalarSuccessor {
+            edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+            target: BlockId::new(2).unwrap(),
+            bindings: vec![target_vocabulary::ValueBinding {
+                parameter: ValueId::new(10).unwrap(),
+                argument: ValueId::new(11).unwrap(),
+                scalar_type: ClosedScalarType::Boolean.into(),
+            }],
+            structural_bindings: Vec::new(),
+            work: Vec::new(),
+            cleanup_calls: Vec::new(),
+        };
+        selector.successor(&edge).unwrap();
+        assert!(selector.parallel_scalar_slots.is_empty());
+        assert_eq!(selector.code.len(), 2);
+        assert_eq!(selector.code[0].operation, Operation::AddImmediate(0));
+        assert_eq!(
+            selector.code[0].destination,
+            Parameter(ValueId::new(10).unwrap())
+        );
+        assert_eq!(selector.code[0].left, Value(ValueId::new(11).unwrap()));
     }
 }

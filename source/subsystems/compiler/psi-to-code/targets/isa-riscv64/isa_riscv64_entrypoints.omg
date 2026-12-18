@@ -1,6 +1,7 @@
 // Unified public facade for the `backend_isa_riscv64` package wiring
 // `encoding.omg`, `binding.omg`, `program.omg`, `float_selection.omg`,
-// `call_selection.omg`, `integer_selection.omg`, and `structural_selection.omg`.
+// `call_selection.omg`, `integer_selection.omg`, `structural_selection.omg`,
+// and `block_selection.omg`.
 
 use encoding.omg as enc;
 use binding.omg as bnd;
@@ -9,6 +10,7 @@ use float_selection.omg as fsel;
 use call_selection.omg as csel;
 use integer_selection.omg as isel;
 use structural_selection.omg as ssel;
+use block_selection.omg as bsel;
 
 public machine riscv64_binary_word(
     operator: u8,
@@ -525,4 +527,86 @@ public machine riscv64_select_byte_sequence_predicate_into(
     ensures result <= out.length
 {
     |ssel|::rv_select_byte_sequence_predicate_into(out, count, dest, ptr, len, predicate, label_base)
+}
+
+public machine riscv64_owned_local_slot_layout(
+    byte_size: u32,
+    alignment: u32
+) -> |bsel|::RvSlotLayout {
+    |bsel|::rv_owned_local_slot_layout(byte_size, alignment)
+}
+
+public machine riscv64_select_scalar_edge_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    machine_id: i64,
+    target_block_id: u64,
+    bindings: @[|bsel|::RvScalarEdgeBinding],
+    binding_count: u64,
+    base_stage_slot: u64
+) -> |bsel|::RvEdgeEmitResult
+    requires count <= out.length && binding_count <= bindings.length && binding_count <= 1073741824u64 && base_stage_slot <= 1073741824u64
+    ensures result.emitted_count <= out.length
+{
+    |bsel|::rv_select_scalar_edge_into(out, count, machine_id, target_block_id, bindings, binding_count, base_stage_slot)
+}
+
+public machine riscv64_select_conditional_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    machine_id: i64,
+    cond_reg: |bnd|::RvRegSpec,
+    true_target: u64,
+    true_bindings: @[|bsel|::RvScalarEdgeBinding],
+    true_count: u64,
+    false_target: u64,
+    false_bindings: @[|bsel|::RvScalarEdgeBinding],
+    false_count: u64,
+    base_stage_slot: u64,
+    otherwise_label_id: u64
+) -> |bsel|::RvEdgeEmitResult
+    requires count <= out.length
+        && true_count <= true_bindings.length
+        && false_count <= false_bindings.length
+        && true_count <= 1073741824u64
+        && false_count <= 1073741824u64
+        && base_stage_slot <= 1073741824u64
+    ensures result.emitted_count <= out.length
+{
+    |bsel|::rv_select_conditional_into(
+        out,
+        count,
+        machine_id,
+        cond_reg,
+        true_target,
+        true_bindings,
+        true_count,
+        false_target,
+        false_bindings,
+        false_count,
+        base_stage_slot,
+        otherwise_label_id
+    )
+}
+
+public machine riscv64_select_hosted_write_byte_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    source_reg: |bnd|::RvRegSpec
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |bsel|::rv_select_hosted_write_byte_into(out, count, source_reg)
+}
+
+public machine riscv64_select_hosted_exit_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    code_reg: |bnd|::RvRegSpec
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |bsel|::rv_select_hosted_exit_into(out, count, code_reg)
 }

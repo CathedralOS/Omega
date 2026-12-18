@@ -1,0 +1,401 @@
+// 1:1 port of `targets/isa-riscv64/selection.rs`: owned local slot layout,
+// identity-eliding and single-binding direct scalar edge lowering, trivial-edge
+// direct conditional branch lowering, and hosted write/exit syscall emitters.
+
+use encoding.omg as enc;
+use binding.omg as bnd;
+use program.omg as prog;
+use float_selection.omg as fsel;
+use call_selection.omg as csel;
+
+// Additional selected operand kind for successor block parameters (`Register::Parameter`).
+public const REG_PARAMETER: u8 = 3u8;
+
+public data RvSlotLayout [copy] {
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data RvScalarEdgeBinding [copy] {
+    parameter_id: u64;
+    argument_id: u64;
+    is_float: bool;
+}
+
+public data RvEdgeEmitResult [copy] {
+    emitted_count: u64;
+    stage_slots_used: u64;
+}
+
+machine fixed_int_reg(
+    reg: u8
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_INT, reg_num: reg }
+}
+
+machine value_reg(
+    value_id: u64
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: value_id, kind: |bnd|::REG_VALUE, reg_num: 0u8 }
+}
+
+machine param_reg(
+    value_id: u64
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: value_id, kind: REG_PARAMETER, reg_num: 0u8 }
+}
+
+machine push_selected(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    inst: |bnd|::RvSelectedInst
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    transition count < out.length {
+        true -> {
+            out[count] = inst;
+            count + 1u64
+        },
+        _ -> count
+    }
+}
+
+machine make_selected(
+    op: u8,
+    dest: |bnd|::RvRegSpec,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
+    imm: i64,
+    slot_index: u64,
+    aux0: u8,
+    aux1: u8
+) -> |bnd|::RvSelectedInst {
+    |bnd|::RvSelectedInst {
+        imm: imm,
+        slot_index: slot_index,
+        dest: dest,
+        left: left,
+        right: right,
+        third: fixed_int_reg(|enc|::RV_ZERO),
+        op: op,
+        aux0: aux0,
+        aux1: aux1,
+        aux2: 0u8
+    }
+}
+
+// 1:1 port of `selection.rs::owned_local_slot_layout`.
+public machine rv_owned_local_slot_layout(
+    byte_size: u32,
+    alignment: u32
+) -> RvSlotLayout {
+    let align: u64 = match alignment > 8u32 {
+        true -> alignment as u64,
+        _ -> 8u64
+    };
+    let bytes: u64 = match byte_size > 0u32 && byte_size <= 8u32 {
+        true -> 8u64,
+        _ -> byte_size as u64
+    };
+    RvSlotLayout { byte_size: bytes, alignment: align }
+}
+
+// 1:1 port of `selection.rs::is_trivial_edge`.
+public machine rv_is_trivial_edge(
+    cleanup_count: u64,
+    structural_binding_count: u64,
+    scalar_binding_count: u64
+) -> bool {
+    cleanup_count == 0u64 && structural_binding_count == 0u64 && scalar_binding_count == 0u64
+}
+
+machine count_non_identity_loop(
+    bindings: @[RvScalarEdgeBinding],
+    idx: u64,
+    count: u64,
+    acc: u64
+) -> u64
+    requires count <= bindings.length && idx <= count && acc <= idx
+    ensures result <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> acc,
+        _ -> {
+            let b: RvScalarEdgeBinding = bindings[idx];
+            let next_acc: u64 = match b.argument_id != b.parameter_id {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            count_non_identity_loop(bindings, idx + 1u64, count, next_acc)
+        }
+    }
+}
+
+machine find_first_non_identity_loop(
+    bindings: @[RvScalarEdgeBinding],
+    idx: u64,
+    count: u64
+) -> RvScalarEdgeBinding
+    requires count <= bindings.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> RvScalarEdgeBinding { parameter_id: 0u64, argument_id: 0u64, is_float: false },
+        _ -> {
+            let b: RvScalarEdgeBinding = bindings[idx];
+            transition b.argument_id != b.parameter_id {
+                true -> b,
+                _ -> find_first_non_identity_loop(bindings, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine stage_store_loop(
+    out: @mutable [|bnd|::RvSelectedInst],
+    out_count: u64,
+    bindings: @[RvScalarEdgeBinding],
+    idx: u64,
+    count: u64,
+    base_slot: u64,
+    stage_pos: u64
+) -> u64
+    requires out_count <= out.length && count <= bindings.length && idx <= count && stage_pos <= idx && base_slot <= 1073741824u64 && count <= 1073741824u64
+    ensures result <= out.length
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> out_count,
+        _ -> {
+            let b: RvScalarEdgeBinding = bindings[idx];
+            transition b.argument_id == b.parameter_id {
+                true -> stage_store_loop(out, out_count, bindings, idx + 1u64, count, base_slot, stage_pos),
+                _ -> {
+                    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+                    let op: u8 = match b.is_float {
+                        true -> |bnd|::OP_STORE_FLOAT_LOCAL,
+                        _ -> |bnd|::OP_STORE_LOCAL
+                    };
+                    let next_out: u64 = push_selected(
+                        out,
+                        out_count,
+                        make_selected(op, zero, zero, value_reg(b.argument_id), 0i64, base_slot + stage_pos, 0u8, 0u8)
+                    );
+                    stage_store_loop(out, next_out, bindings, idx + 1u64, count, base_slot, stage_pos + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine stage_load_loop(
+    out: @mutable [|bnd|::RvSelectedInst],
+    out_count: u64,
+    bindings: @[RvScalarEdgeBinding],
+    idx: u64,
+    count: u64,
+    base_slot: u64,
+    stage_pos: u64
+) -> u64
+    requires out_count <= out.length && count <= bindings.length && idx <= count && stage_pos <= idx && base_slot <= 1073741824u64 && count <= 1073741824u64
+    ensures result <= out.length
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> out_count,
+        _ -> {
+            let b: RvScalarEdgeBinding = bindings[idx];
+            transition b.argument_id == b.parameter_id {
+                true -> stage_load_loop(out, out_count, bindings, idx + 1u64, count, base_slot, stage_pos),
+                _ -> {
+                    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+                    let op: u8 = match b.is_float {
+                        true -> |bnd|::OP_LOAD_FLOAT_LOCAL,
+                        _ -> |bnd|::OP_LOAD_LOCAL
+                    };
+                    let next_out: u64 = push_selected(
+                        out,
+                        out_count,
+                        make_selected(op, param_reg(b.parameter_id), zero, zero, 0i64, base_slot + stage_pos, 0u8, 0u8)
+                    );
+                    stage_load_loop(out, next_out, bindings, idx + 1u64, count, base_slot, stage_pos + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of optimized `selection.rs::successor` for scalar block-parameter edges:
+// - 0 non-identity bindings: Jump only, 0 staging slots.
+// - 1 non-identity binding: direct copy / float_copy + Jump, 0 staging slots.
+// - >= 2 non-identity bindings: staged StoreLocal/LoadLocal + Jump.
+public machine rv_select_scalar_edge_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    machine_id: i64,
+    target_block_id: u64,
+    bindings: @[RvScalarEdgeBinding],
+    binding_count: u64,
+    base_stage_slot: u64
+) -> RvEdgeEmitResult
+    requires count <= out.length && binding_count <= bindings.length && binding_count <= 1073741824u64 && base_stage_slot <= 1073741824u64
+    ensures result.emitted_count <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let non_id: u64 = count_non_identity_loop(bindings, 0u64, binding_count, 0u64);
+    transition non_id == 0u64 {
+        true -> {
+            let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_JUMP, zero, zero, zero, machine_id, target_block_id, |prog|::LABEL_BLOCK, 0u8));
+            RvEdgeEmitResult { emitted_count: c1, stage_slots_used: 0u64 }
+        },
+        _ -> {
+            transition non_id == 1u64 {
+                true -> {
+                    let b: RvScalarEdgeBinding = find_first_non_identity_loop(bindings, 0u64, binding_count);
+                    let c1: u64 = match b.is_float {
+                        true -> |prog|::rv_select_float_copy_into(out, count, param_reg(b.parameter_id), value_reg(b.argument_id)),
+                        _ ->
+                            push_selected(
+                                out,
+                                count,
+                                make_selected(|bnd|::OP_ADD_IMM, param_reg(b.parameter_id), value_reg(b.argument_id), zero, 0i64, 0u64, 0u8, 0u8)
+                            )
+                    };
+                    let c2: u64 = push_selected(
+                        out,
+                        c1,
+                        make_selected(|prog|::OP_JUMP, zero, zero, zero, machine_id, target_block_id, |prog|::LABEL_BLOCK, 0u8)
+                    );
+                    RvEdgeEmitResult { emitted_count: c2, stage_slots_used: 0u64 }
+                },
+                _ -> {
+                    let c1: u64 = stage_store_loop(out, count, bindings, 0u64, binding_count, base_stage_slot, 0u64);
+                    let c2: u64 = stage_load_loop(out, c1, bindings, 0u64, binding_count, base_stage_slot, 0u64);
+                    let c3: u64 = push_selected(
+                        out,
+                        c2,
+                        make_selected(|prog|::OP_JUMP, zero, zero, zero, machine_id, target_block_id, |prog|::LABEL_BLOCK, 0u8)
+                    );
+                    RvEdgeEmitResult { emitted_count: c3, stage_slots_used: non_id }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of optimized `Terminator::Conditional` in `selection.rs::terminator`:
+// branches directly to `false_target` or `true_target` when that edge is trivial.
+public machine rv_select_conditional_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    machine_id: i64,
+    cond_reg: |bnd|::RvRegSpec,
+    true_target: u64,
+    true_bindings: @[RvScalarEdgeBinding],
+    true_count: u64,
+    false_target: u64,
+    false_bindings: @[RvScalarEdgeBinding],
+    false_count: u64,
+    base_stage_slot: u64,
+    otherwise_label_id: u64
+) -> RvEdgeEmitResult
+    requires count <= out.length
+        && true_count <= true_bindings.length
+        && false_count <= false_bindings.length
+        && true_count <= 1073741824u64
+        && false_count <= 1073741824u64
+        && base_stage_slot <= 1073741824u64
+    ensures result.emitted_count <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    transition false_count == 0u64 {
+        true -> {
+            let c1: u64 = push_selected(
+                out,
+                count,
+                make_selected(|fsel|::OP_BRANCH, zero, cond_reg, zero, machine_id, false_target, |enc|::COND_EQ, |prog|::LABEL_BLOCK)
+            );
+            rv_select_scalar_edge_into(out, c1, machine_id, true_target, true_bindings, true_count, base_stage_slot)
+        },
+        _ -> {
+            transition true_count == 0u64 {
+                true -> {
+                    let c1: u64 = push_selected(
+                        out,
+                        count,
+                        make_selected(|fsel|::OP_BRANCH, zero, cond_reg, zero, machine_id, true_target, |enc|::COND_NE, |prog|::LABEL_BLOCK)
+                    );
+                    rv_select_scalar_edge_into(out, c1, machine_id, false_target, false_bindings, false_count, base_stage_slot)
+                },
+                _ -> {
+                    let c1: u64 = push_selected(
+                        out,
+                        count,
+                        make_selected(|fsel|::OP_BRANCH, zero, cond_reg, zero, machine_id, otherwise_label_id, |enc|::COND_EQ, |prog|::LABEL_LOCAL)
+                    );
+                    let r_true: RvEdgeEmitResult = rv_select_scalar_edge_into(out, c1, machine_id, true_target, true_bindings, true_count, base_stage_slot);
+                    let c2: u64 = push_selected(
+                        out,
+                        r_true.emitted_count,
+                        make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, otherwise_label_id, 0u8, 0u8)
+                    );
+                    let r_false: RvEdgeEmitResult = rv_select_scalar_edge_into(out, c2, machine_id, false_target, false_bindings, false_count, base_stage_slot);
+                    let max_slots: u64 = match r_true.stage_slots_used >= r_false.stage_slots_used {
+                        true -> r_true.stage_slots_used,
+                        _ -> r_false.stage_slots_used
+                    };
+                    RvEdgeEmitResult {
+                        emitted_count: r_false.emitted_count,
+                        stage_slots_used: max_slots
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `HostedWriteByteI32` (Linux RISC-V syscall 64) in `selection.rs::operation`.
+public machine rv_select_hosted_write_byte_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    source_reg: |bnd|::RvRegSpec
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let sp: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_SP);
+    let a0: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A0);
+    let a1: |bnd|::RvRegSpec = fixed_int_reg(11u8);
+    let a2: |bnd|::RvRegSpec = fixed_int_reg(12u8);
+    let a7: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A7);
+    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, sp, sp, zero, -16i64, 0u64, 0u8, 0u8));
+    let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, sp, source_reg, 0i64, 0u64, |enc|::ACCESS_BYTE, 0u8));
+    let c3: u64 = push_selected(out, c2, make_selected(|bnd|::OP_CONSTANT, a0, zero, zero, 1i64, 0u64, 0u8, 0u8));
+    let c4: u64 = push_selected(out, c3, make_selected(|bnd|::OP_ADD_IMM, a1, sp, zero, 0i64, 0u64, 0u8, 0u8));
+    let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_CONSTANT, a2, zero, zero, 1i64, 0u64, 0u8, 0u8));
+    let c6: u64 = push_selected(out, c5, make_selected(|bnd|::OP_CONSTANT, a7, zero, zero, 64i64, 0u64, 0u8, 0u8));
+    let c7: u64 = push_selected(out, c6, make_selected(|csel|::OP_ECALL, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+    push_selected(out, c7, make_selected(|bnd|::OP_ADD_IMM, sp, sp, zero, 16i64, 0u64, 0u8, 0u8))
+}
+
+// 1:1 port of `HostedExitProcessI32` (Linux RISC-V syscall 94) in `selection.rs::terminator`.
+public machine rv_select_hosted_exit_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    code_reg: |bnd|::RvRegSpec
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let a0: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A0);
+    let a7: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A7);
+    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, a0, code_reg, zero, 0i64, 0u64, 0u8, 0u8));
+    let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, a7, zero, zero, 94i64, 0u64, 0u8, 0u8));
+    let c3: u64 = push_selected(out, c2, make_selected(|csel|::OP_ECALL, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
+    push_selected(out, c3, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8))
+}
