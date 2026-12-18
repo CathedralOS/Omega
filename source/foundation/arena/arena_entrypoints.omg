@@ -31,11 +31,37 @@ public machine arena_extent_ledger_init(
     |slab|::extent_ledger_init()
 }
 
+public machine arena_out_view_append_slice(
+    view: @mutable |slab|::OutputView,
+    bytes: @mutable [u8],
+    src_bytes: @[u8],
+    src_length: u64
+) -> bool {
+    |slab|::out_view_append_slice(view, bytes, src_bytes, src_length)
+}
+
+public machine arena_img_view_copy_slice(
+    view: @mutable |slab|::ImageView,
+    bytes: @mutable [u8],
+    dst_offset: u64,
+    src_bytes: @[u8],
+    src_length: u64
+) -> bool {
+    |slab|::img_view_copy_slice(view, bytes, dst_offset, src_bytes, src_length)
+}
+
 // 2. handles/handle_set.omg
 public machine arena_hset_clear(
     set: @mutable |hs|::HandleSet
 ) {
     |hs|::hset_clear(set);
+}
+
+public machine arena_hset_extend_slice(
+    set: @mutable |hs|::HandleSet,
+    incoming: @[|h|::Handle]
+) -> |hs|::HandleCountResult {
+    |hs|::hset_extend_slice(set, incoming)
 }
 
 // 3. handles/handles.omg
@@ -104,6 +130,14 @@ public machine arena_association_page_count(
     |rt|::association_page_count(length)
 }
 
+public machine arena_rows_slice(
+    rows: |rt|::RootRowsRange,
+    rel_start: u64,
+    rel_end: u64
+) -> |rt|::RootRowsRange {
+    |rt|::rows_slice(rows, rel_start, rel_end)
+}
+
 // 10. storage/slot_arena.omg
 public machine arena_slot_init(
     arena: @mutable |sa|::SlotArena
@@ -135,6 +169,23 @@ public machine arena_norm_set_len(
     set: @|ns|::NormalizedIdentitySet
 ) -> u64 {
     |ns|::norm_set_len(set)
+}
+
+public machine arena_norm_set_from_slice(
+    out: @mutable |ns|::NormalizedIdentitySet,
+    ids: @[u64]
+) -> bool {
+    |ns|::norm_set_from_slice(out, ids)
+}
+
+public machine arena_norm_set_view_union_into(
+    left_view: @|ns|::NormalizedIdentitySetView,
+    left_items: @[u64],
+    right_view: @|ns|::NormalizedIdentitySetView,
+    right_items: @[u64],
+    out_items: @mutable [u64]
+) -> |ns|::NormSetViewMergeResult {
+    |ns|::norm_set_view_union_into(left_view, left_items, right_view, right_items, out_items)
 }
 
 // 14. tables/ordered_roots.omg
