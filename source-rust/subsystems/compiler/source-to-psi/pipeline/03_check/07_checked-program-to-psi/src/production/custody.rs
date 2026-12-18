@@ -146,6 +146,83 @@ impl ProducedTerminalProgram {
         };
         Ok((modular_bytes, summary))
     }
+
+    /// Emits the complete Section 6 interface bundle (`PSISUM\0\0` + naturally 64-byte-aligned
+    /// `PSIALN\0\0` 64-byte `MachineSummary` table + canonical `abi_hash` and `content_sha256`)
+    /// directly from this produced Terminal Psi program without re-reading source text.
+    pub fn emit_section6_interface_bundle(
+        &self,
+    ) -> Result<Section6InterfaceBundle, terminal_codec::InterfaceSummaryError> {
+        Section6InterfaceBundle::from_terminal_module(self.view().module())
+    }
+
+    /// Emits both the modular `.psi` (`PSIMOD\0\0`) container and the full Section 6 interface
+    /// bundle (`PSISUM\0\0` + `PSIALN\0\0`) in one pass without re-reading source text.
+    pub fn emit_modular_psi_with_section6_bundle(
+        &self,
+    ) -> Result<(Vec<u8>, Section6InterfaceBundle), terminal_codec::InterfaceSummaryError> {
+        let bundle = self.emit_section6_interface_bundle()?;
+        let modular_bytes = match self.program.portable() {
+            Ok(artifact) => terminal_codec::pack_modular_psi_bytes(
+                Some(&bundle.section6_bytes),
+                artifact.semantic_bytes(),
+            ),
+            Err(_) => {
+                terminal_codec::encode_modular_psi(self.view().module(), Some(&bundle.summary))?
+            }
+        };
+        Ok((modular_bytes, bundle))
+    }
+}
+
+/// Complete Stage 07 Section 6 interface artifact (`PSISUM\0\0` + 64-byte-aligned `PSIALN\0\0`)
+/// carrying canonical `abi_hash` and `content_sha256` commitments for O(interface size) upstream
+/// loading without re-lexing, re-parsing, or re-checking upstream bodies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section6InterfaceBundle {
+    pub summary: terminal_codec::InterfaceSummarySection,
+    pub section6_bytes: Vec<u8>,
+    pub aligned_summaries: terminal_codec::AlignedMachineSummaryBuffer,
+}
+
+impl Section6InterfaceBundle {
+    /// Derives and encodes both `PSISUM\0\0` and 64-byte-aligned `PSIALN\0\0` directly from a
+    /// verified [`terminal_psi::TerminalModule`].
+    pub fn from_terminal_module(
+        module: &terminal_psi::TerminalModule,
+    ) -> Result<Self, terminal_codec::InterfaceSummaryError> {
+        let summary = terminal_codec::derive_interface_summary(module)?;
+        let section6_bytes = terminal_codec::encode_interface_summary(&summary)?;
+        let aligned_summaries = terminal_codec::encode_aligned_machine_summaries(&summary)?;
+        Ok(Self {
+            summary,
+            section6_bytes,
+            aligned_summaries,
+        })
+    }
+
+    /// Exact host trust commitment for the `PSISUM\0\0` interface summary.
+    pub const fn trust_artifact(&self) -> terminal_codec::TrustedInterfaceArtifact {
+        terminal_codec::TrustedInterfaceArtifact {
+            semantic: self.summary.semantic,
+            expected_abi_hash: self.summary.abi_hash,
+            expected_content_sha256: self.summary.content_sha256,
+        }
+    }
+
+    /// Exact host trust commitment for the 64-byte-aligned `PSIALN\0\0` machine summary view.
+    pub const fn aligned_trust_artifact(&self) -> terminal_codec::TrustedInterfaceArtifact {
+        self.aligned_summaries.trusted_artifact()
+    }
+
+    /// Opens a zero-copy 64-byte-aligned read-only view over `PSIALN\0\0` under `policy`.
+    pub fn open_aligned_view(
+        &self,
+        policy: &terminal_codec::InterfaceSummaryTrustPolicy,
+    ) -> Result<terminal_codec::AlignedMachineSummaryView<'_>, terminal_codec::InterfaceSummaryError>
+    {
+        terminal_codec::AlignedMachineSummaryView::open(self.aligned_summaries.as_bytes(), policy)
+    }
 }
 
 /// Derives a canonical Section 6 [`terminal_codec::InterfaceSummarySection`] directly from a
@@ -167,6 +244,14 @@ pub fn emit_modular_psi_from_checked_program(
     let summary = terminal_codec::derive_interface_summary(module)?;
     let bytes = terminal_codec::encode_modular_psi(module, Some(&summary))?;
     Ok((bytes, summary))
+}
+
+/// Emits the complete Stage 07 [`Section6InterfaceBundle`] (`PSISUM\0\0` + `PSIALN\0\0`)
+/// directly from a Stage 06 [`checked_program::CheckedProgram`] (source-free).
+pub fn emit_section6_interface_bundle_from_checked_program(
+    program: &checked_program::CheckedProgram,
+) -> Result<Section6InterfaceBundle, terminal_codec::InterfaceSummaryError> {
+    Section6InterfaceBundle::from_terminal_module(&program.elaboration().module)
 }
 
 #[derive(Clone, Copy, Default)]

@@ -334,6 +334,33 @@ impl SideTableCompiledProduct {
             target,
         )
     }
+
+    /// Emits this compiled Product's canonical Stage 07 Section 6 interface bundle
+    /// (`PSISUM\0\0` + 64-byte-aligned `PSIALN\0\0` + `abi_hash` + `content_sha256`)
+    /// directly from the sealed portable Psi module without re-reading source text.
+    pub fn emit_section6_interface_bundle(
+        &self,
+    ) -> Result<
+        checked_program_to_psi::Section6InterfaceBundle,
+        terminal_codec::InterfaceSummaryError,
+    > {
+        checked_program_to_psi::Section6InterfaceBundle::from_terminal_module(
+            self.psi.semantic_module(),
+        )
+    }
+
+    /// Emits and persists this compiled Product's verified Section 6 interface summary
+    /// into the in-process and disk-backed [`crate::driver::interface_summary_store`].
+    pub fn store_section6_interface_summary(
+        &self,
+        package_name: &str,
+        upstream_sources: &[crate::UpstreamSourceUnit<'_>],
+    ) -> Result<Arc<crate::RetainedUpstreamInterface>, crate::InterfaceStoreMissReason> {
+        let bundle = self
+            .emit_section6_interface_bundle()
+            .map_err(crate::InterfaceStoreMissReason::SummaryVerificationFailed)?;
+        crate::store_retained_upstream_interface(package_name, upstream_sources, &bundle)
+    }
 }
 
 fn portable_source(
@@ -562,6 +589,29 @@ pub fn compile_product_via_side_tables(
     compile_product_via_side_tables_with_entry(source, activation, None, declaration_usage, timings)
 }
 
+/// Compile a settled [`crate::StageSource`] with pre-verified upstream Section 6 `.psi`
+/// [`symbol_resolved_trees::side_table::ImportedInterfaceSummary`] records indexed directly
+/// into Stage 02 in O(interface size) without lexing, parsing, or checking upstream bodies.
+pub fn compile_product_via_side_tables_with_imported_interfaces(
+    source: &crate::StageSource<'_>,
+    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
+    imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    timings: &mut crate::CompileTimings,
+) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    compile_product_for_extent_target(
+        source,
+        activation,
+        None,
+        declaration_usage,
+        timings,
+        None,
+        &[],
+        None,
+        imported_interfaces,
+    )
+}
+
 pub(crate) fn compile_product_via_side_tables_with_entry(
     source: &crate::StageSource<'_>,
     activation: Option<symbol_resolved_trees::side_table::SymbolId>,
@@ -740,9 +790,11 @@ fn compile_product(
         review_declarations,
         test_bindings,
         None,
+        &[],
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_product_for_extent_target(
     source: &crate::StageSource<'_>,
     activation: Option<symbol_resolved_trees::side_table::SymbolId>,
@@ -752,6 +804,7 @@ fn compile_product_for_extent_target(
     review_declarations: Option<&mut Option<PackageDeclarations>>,
     test_bindings: &[crate::declaration_selection::ProductEntryBinding],
     extent_target_override: Option<&str>,
+    imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     use std::time::Instant;
 
@@ -770,7 +823,10 @@ fn compile_product_for_extent_target(
     let mut stats = crate::driver::frontend_stats::FrontendStageStats::default();
 
     let resolved = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
-        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution)
+        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces(
+            request.resolution,
+            imported_interfaces,
+        )
     });
     stats.record_syntax(&resolved.ast);
     stats.record_resolved_side_table(&resolved.side_table);
@@ -1010,6 +1066,7 @@ fn compile_product_for_extent_target(
                     },
                     test_bindings,
                     Some(cohort_target),
+                    imported_interfaces,
                 )?;
                 final_compiled = Some(compiled);
             }

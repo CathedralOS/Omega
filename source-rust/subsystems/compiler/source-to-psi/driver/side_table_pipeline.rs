@@ -65,6 +65,7 @@ pub(crate) fn lowering_diagnostics(refusal: terminal_check_tables::Refusal) -> V
 /// side-table frontend (`Stages 02 -> 06`).
 pub struct SideTablePipelineRequest {
     pub resolution: ResolutionRequest,
+    pub imported_interfaces: Vec<symbol_resolved_trees::side_table::ImportedInterfaceSummary>,
     pub specialization_requests: Vec<SpecializationRequest>,
     pub compile_time_requests:
         Vec<crate::compile_time_invocations::side_table::SideTableExecutionRequest>,
@@ -530,6 +531,7 @@ impl SideTablePipelineRequest {
                 sources: None,
                 top_level_bindings: Vec::new(),
             },
+            imported_interfaces: Vec::new(),
             specialization_requests: Vec::new(),
             compile_time_requests: Vec::new(),
             entry_specialization: None,
@@ -549,6 +551,64 @@ impl SideTablePipelineRequest {
     ) -> Self {
         self.compile_time_requests = requests;
         self
+    }
+
+    /// Attaches verified upstream Section 6 `.psi` interface summaries for O(interface size)
+    /// Stage 02 resolution without lexing or parsing upstream bodies.
+    pub fn with_imported_interfaces(
+        mut self,
+        interfaces: Vec<symbol_resolved_trees::side_table::ImportedInterfaceSummary>,
+    ) -> Self {
+        self.imported_interfaces = interfaces;
+        self
+    }
+
+    /// Lexes and parses only `downstream_sources`, attaching pre-verified cached upstream
+    /// Section 6 interfaces (`PSISUM\0\0` + `PSIALN\0\0`) so upstream bodies are never
+    /// lexed, parsed, or re-checked.
+    pub fn from_downstream_with_retained_upstream_interfaces(
+        downstream_sources: &[(&str, &str)],
+        upstream_interfaces: &[std::sync::Arc<crate::RetainedUpstreamInterface>],
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let mut syntax = syntax_trees::SyntaxTrees::default();
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let mut scratch = tokens::TokenScratch::default();
+        for &(path, source_text) in downstream_sources {
+            let source_id = sources
+                .add_with_metadata(
+                    PathBuf::from(path),
+                    source_text.to_owned(),
+                    PathBuf::new(),
+                    None,
+                    source_admission::SourceOrigin::User,
+                )
+                .source_id;
+            let lexed =
+                source_lexer::lex_unit_reusing(source_text, &mut scratch).map_err(|error| {
+                    vec![Diagnostic::error(format!(
+                        "downstream source `{path}` failed to lex: {error:?}"
+                    ))]
+                })?;
+            source_parser::parse_with_origin(
+                &mut syntax,
+                source_id,
+                Arc::from(source_text),
+                None,
+                &lexed,
+            )
+            .map_err(|error| {
+                vec![Diagnostic::error(format!(
+                    "downstream source `{path}` failed to parse: {error:?}"
+                ))]
+            })?;
+        }
+        let mut request = Self::from_syntax_trees(syntax);
+        request.resolution.sources = Some(Arc::new(sources));
+        request.imported_interfaces = upstream_interfaces
+            .iter()
+            .map(|cached| cached.stage02_imported_interface().clone())
+            .collect();
+        Ok(request)
     }
 
     /// Selects a named top-level monomorphic machine as the Stage 05 entry
@@ -712,7 +772,11 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     let entry_name_for_usage = request.entry_machine_name.clone();
 
     // Stage 02: SyntaxTrees -> ResolvedSyntaxProgram (zero-copy move).
-    let resolved_program = resolve_to_side_table(request.resolution);
+    let resolved_program =
+        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces(
+            request.resolution,
+            &request.imported_interfaces,
+        );
     if let Some(stage_stats) = stats.as_deref_mut() {
         stage_stats.record_resolved_side_table(&resolved_program.side_table);
     }

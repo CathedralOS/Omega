@@ -59,6 +59,7 @@ pub mod compile_time_invocations;
 pub mod core_store;
 pub(crate) mod declaration_usage;
 pub mod frontend_stats;
+pub mod interface_summary_store;
 pub(crate) mod judge_lowered_source;
 pub(crate) mod package_handoff;
 #[path = "parse_source_batch/parse_source_batch.rs"]

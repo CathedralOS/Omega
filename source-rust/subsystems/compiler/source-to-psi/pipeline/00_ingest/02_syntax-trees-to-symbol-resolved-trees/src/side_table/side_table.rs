@@ -14,7 +14,9 @@ mod symbols;
 
 use crate::ResolutionRequest;
 use symbol_resolved_trees::side_table::{
-    CallRoute, ResolvedMemberTypes, ResolvedSideTable, ResolvedSyntaxProgram, SymbolId,
+    CallRoute, ImportedDeclarationKind, ImportedInterfaceSummary, ImportedSymbolBinding,
+    ResolveRefusalKind, ResolvedImportedMachine, ResolvedMemberTypes, ResolvedSideTable,
+    ResolvedSyntaxProgram, SymbolId,
 };
 use symbols::SideTableSymbolIndex;
 use syntax_trees::DenseSyntaxIndex;
@@ -106,7 +108,21 @@ impl ResolveSink<'_> {
 /// Callers check [`ResolvedSyntaxProgram::is_ok`] and inspect
 /// `program.side_table.refusals()` for fail-closed Stage 02 resolution diagnostics.
 pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgram {
-    resolve(request, None, &mut Vec::new(), false)
+    resolve(request, &[], None, &mut Vec::new(), false)
+}
+
+/// Resolve a [`ResolutionRequest`] with pre-verified upstream Section 6 `.psi`
+/// [`ImportedInterfaceSummary`] records indexed directly into Stage 02 in O(interface size)
+/// without lexing, parsing, or resolving upstream bodies.
+///
+/// Fails closed by recording [`ResolveRefusalKind::InvalidImportedInterface`] if any imported
+/// summary carries zero cryptographic commitments, empty declaration names, or non-canonical
+/// `decl_id` ordering.
+pub fn resolve_to_side_table_with_imported_interfaces(
+    request: ResolutionRequest,
+    imported_interfaces: &[ImportedInterfaceSummary],
+) -> ResolvedSyntaxProgram {
+    resolve(request, imported_interfaces, None, &mut Vec::new(), false)
 }
 
 /// A selected Product header and the types a declaration description observes.
@@ -122,7 +138,7 @@ pub fn resolve_member_types(
     member: &MemberTypes,
 ) -> ResolvedMemberTypes {
     let mut declarations = Vec::new();
-    let program = resolve(request, Some(member), &mut declarations, false);
+    let program = resolve(request, &[], Some(member), &mut declarations, false);
     ResolvedMemberTypes {
         program,
         declarations,
@@ -130,10 +146,178 @@ pub fn resolve_member_types(
 }
 
 pub fn index_product_declarations(request: ResolutionRequest) -> ResolvedSyntaxProgram {
-    resolve(request, None, &mut Vec::new(), true)
+    resolve(request, &[], None, &mut Vec::new(), true)
 }
+
+fn index_imported_interfaces(
+    imported_interfaces: &[ImportedInterfaceSummary],
+    sink: &mut ResolveSink<'_>,
+    symbol_index: &mut SideTableSymbolIndex,
+) {
+    if imported_interfaces.is_empty() {
+        return;
+    }
+    let total_decls: usize = imported_interfaces
+        .iter()
+        .map(|interface| interface.declarations.len())
+        .sum();
+    let total_machines: usize = imported_interfaces
+        .iter()
+        .map(|interface| interface.machines.len())
+        .sum();
+    sink.side_table
+        .imported_interfaces
+        .reserve(imported_interfaces.len());
+    sink.side_table
+        .imported_symbol_bindings
+        .reserve(total_decls);
+    sink.side_table
+        .imported_machine_summaries
+        .reserve(total_machines);
+
+    for (raw_index, interface) in imported_interfaces.iter().enumerate() {
+        let Ok(interface_index) = u32::try_from(raw_index) else {
+            SideTableSymbolIndex::record_refusal(
+                sink.side_table,
+                ResolveRefusalKind::InvalidImportedInterface,
+                source_text::SourceSpan::default(),
+                None,
+                None,
+            );
+            return;
+        };
+        if interface.program_fingerprint == [0u8; 32]
+            || interface.abi_hash == [0u8; 32]
+            || interface.content_sha256 == [0u8; 32]
+        {
+            SideTableSymbolIndex::record_refusal(
+                sink.side_table,
+                ResolveRefusalKind::InvalidImportedInterface,
+                source_text::SourceSpan::default(),
+                None,
+                None,
+            );
+            continue;
+        }
+        let mut previous_machine_decl_id = 0u64;
+        let mut machines_canonical = true;
+        for machine in &interface.machines {
+            if machine.decl_id == 0
+                || machine.decl_id <= previous_machine_decl_id
+                || machine.content_sha256 == [0u8; 32]
+            {
+                machines_canonical = false;
+                break;
+            }
+            previous_machine_decl_id = machine.decl_id;
+        }
+        if !machines_canonical {
+            SideTableSymbolIndex::record_refusal(
+                sink.side_table,
+                ResolveRefusalKind::InvalidImportedInterface,
+                source_text::SourceSpan::default(),
+                None,
+                None,
+            );
+            continue;
+        }
+
+        let mut previous_decl_id = 0u64;
+        let mut decls_canonical = true;
+        for declaration in &interface.declarations {
+            if declaration.decl_id == 0
+                || declaration.decl_id <= previous_decl_id
+                || declaration.name.is_empty()
+            {
+                decls_canonical = false;
+                break;
+            }
+            previous_decl_id = declaration.decl_id;
+        }
+        if !decls_canonical {
+            SideTableSymbolIndex::record_refusal(
+                sink.side_table,
+                ResolveRefusalKind::InvalidImportedInterface,
+                source_text::SourceSpan::default(),
+                None,
+                None,
+            );
+            continue;
+        }
+
+        sink.side_table.imported_interfaces.push(interface.clone());
+        let mut bound_machines = vec![false; interface.machines.len()];
+        for declaration in &interface.declarations {
+            let symbol_kind = match declaration.kind {
+                ImportedDeclarationKind::Data => symbols::SideTableSymbolKind::Data,
+                ImportedDeclarationKind::Machine => symbols::SideTableSymbolKind::Machine,
+                ImportedDeclarationKind::Trait => symbols::SideTableSymbolKind::Trait,
+                ImportedDeclarationKind::Conformance => symbols::SideTableSymbolKind::Conformance,
+                ImportedDeclarationKind::Domain => symbols::SideTableSymbolKind::Domain,
+                ImportedDeclarationKind::Const => symbols::SideTableSymbolKind::Constant,
+                ImportedDeclarationKind::Proposition => symbols::SideTableSymbolKind::Proposition,
+            };
+            let name_id = symbol_index.intern_str(&declaration.name);
+            let symbol = symbol_index.insert_symbol(
+                symbol_kind,
+                Some(SymbolId::ROOT),
+                name_id,
+                source_text::SourceId(0),
+                true,
+                None,
+            );
+            sink.side_table
+                .imported_symbol_bindings
+                .push(ImportedSymbolBinding {
+                    symbol,
+                    interface_index,
+                    decl_id: declaration.decl_id,
+                    kind: declaration.kind,
+                    abi_hash: declaration.abi_hash,
+                });
+            if declaration.kind == ImportedDeclarationKind::Machine
+                && let Ok(machine_slot) = interface
+                    .machines
+                    .binary_search_by_key(&declaration.decl_id, |summary| summary.decl_id)
+            {
+                bound_machines[machine_slot] = true;
+                sink.side_table
+                    .imported_machine_summaries
+                    .push(ResolvedImportedMachine {
+                        symbol,
+                        interface_index,
+                        summary: interface.machines[machine_slot],
+                    });
+            }
+        }
+        // Preserve any remaining machine summaries whose numeric MachineId overlapped a Data
+        // type_id in `public_decls` so every 64-byte MachineSummary remains addressable.
+        for (machine_slot, machine_summary) in interface.machines.iter().enumerate() {
+            if bound_machines[machine_slot] {
+                continue;
+            }
+            let symbol = symbol_index.insert_symbol(
+                symbols::SideTableSymbolKind::Machine,
+                Some(SymbolId::ROOT),
+                0,
+                source_text::SourceId(0),
+                true,
+                None,
+            );
+            sink.side_table
+                .imported_machine_summaries
+                .push(ResolvedImportedMachine {
+                    symbol,
+                    interface_index,
+                    summary: *machine_summary,
+                });
+        }
+    }
+}
+
 fn resolve(
     request: ResolutionRequest,
+    imported_interfaces: &[ImportedInterfaceSummary],
     member: Option<&MemberTypes>,
     declarations: &mut Vec<ItemHandle>,
     index_only: bool,
@@ -155,6 +339,7 @@ fn resolve(
             side_table: &mut program.side_table,
             member_types: member.map(|_| Vec::new()),
         };
+        index_imported_interfaces(imported_interfaces, &mut sink, &mut symbol_index);
         declarations::index_file_aliases(
             ast,
             &mut sink,
