@@ -1,11 +1,11 @@
-use file_result.omg;
-use filesystem_and_bindings_dispatch.omg;
-use network_and_files.omg;
-use program_installation.omg;
-use program_result.omg;
+use filesystem/file_result.omg;
+use filesystem/filesystem_and_bindings_dispatch.omg;
+use filesystem/network_and_files.omg;
+use programs/program_installation.omg;
+use programs/program_result.omg;
 use binding_tickets.omg as hr_bt;
 use service_catalog.omg as hr_sc;
-use host_results_entrypoints.omg as hr_ep;
+use results.omg as hr_ep;
 
 public trait BuildEvaluationHostResultsTests {
     machine run()

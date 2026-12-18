@@ -1,15 +1,20 @@
-// Canonical entrypoint facade for `build_evaluation_host_results`, wiring all
-// 7 direct modules (`binding_tickets`, `file_result`,
-// `filesystem_and_bindings_dispatch`, `network_and_files`,
-// `program_installation`, `program_result`, and `service_catalog`).
+// Entry point and directory map for `build_evaluation_host_results`:
+//
+// Root host contracts:
+//   - `binding_tickets.omg` : build host binding ticket issuance and retention
+//   - `service_catalog.omg` : service reach catalog reflection
+//
+// Sub-rooms:
+//   - `filesystem/` : file/network host results and filesystem/binding dispatch
+//   - `programs/`   : program execution results and installation handling
 
 use {build_host_requests}/dependency_options.omg as hr_options;
 use binding_tickets.omg as hr_bt;
-use file_result.omg as hr_fr;
-use filesystem_and_bindings_dispatch.omg as hr_fs;
-use network_and_files.omg as hr_nf;
-use program_installation.omg as hr_pi;
-use program_result.omg as hr_pr;
+use filesystem/file_result.omg as hr_fr;
+use filesystem/filesystem_and_bindings_dispatch.omg as hr_fs;
+use filesystem/network_and_files.omg as hr_nf;
+use programs/program_installation.omg as hr_pi;
+use programs/program_result.omg as hr_pr;
 use service_catalog.omg as hr_sc;
 
 public machine hr_discard_unissued_pairs(
