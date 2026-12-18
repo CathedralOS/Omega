@@ -208,6 +208,7 @@ pub(in crate::encoding::recovery) fn register(reader: &mut Reader<'_>) -> Result
         18 => Register::Aarch64V(reader.byte()?),
         19 => Register::Alpha(reader.byte()?),
         20 => Register::RiscvX(reader.byte()?),
+        21 => Register::RiscvF(reader.byte()?),
     }))
 }
 

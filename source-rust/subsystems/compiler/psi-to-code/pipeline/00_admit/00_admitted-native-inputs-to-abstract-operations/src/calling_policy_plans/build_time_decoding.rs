@@ -380,6 +380,10 @@ fn decode_register(value: &BuildTimeValue) -> Result<MachineRegister, String> {
             number @ 0..=31 => Ok(MachineRegister::RiscvX(number)),
             _ => Err("RISC-V register index must be in 0..32".into()),
         },
+        "RiscvF" => match indexed("RiscvF")? {
+            number @ 0..=31 => Ok(MachineRegister::RiscvF(number)),
+            _ => Err("RISC-V float register index must be in 0..32".into()),
+        },
         other => Err(format!(
             "MachineRegister case `{other}` is outside the compiler-owned vocabulary"
         )),

@@ -1,6 +1,10 @@
-//! Resolve local text relocations against the address of the instruction.
-//! The whole segment moves together, so Linux needs no dynamic linker.
-use super::{A7, Access, Alu, Bound, Condition, FramedProgram, Label, Operation, RA, ZERO};
+//! Resolve local text and read-only data relocations against the address of
+//! the instruction. The whole segment moves together, so Linux needs no
+//! dynamic linker.
+use super::{
+    A7, Access, Alu, Bound, Condition, FloatBinaryOp, FloatCompareOp, FloatConvertOp, FloatMoveOp,
+    FloatPrecision, FramedProgram, Label, Operation, RA, RoundingMode, ZERO,
+};
 
 fn fields(opcode: u32, function: u32, destination: u8, left: u8, right: u8) -> u32 {
     opcode
@@ -15,11 +19,19 @@ fn immediate(base: u32, value: i64) -> u32 {
     base | ((value as u32) << 20)
 }
 
+fn store_word(opcode: u32, function: u32, base: u8, value: u8, offset: i64) -> u32 {
+    debug_assert!((-2048..=2047).contains(&offset));
+    let bits = offset as u32;
+    fields(opcode, function, ZERO, base, value) | ((bits & 31) << 7) | ((bits & 0xfe0) << 20)
+}
+
 fn binary(operator: Alu, destination: u8, left: u8, right: u8) -> u32 {
     let (high, low) = match operator {
         Alu::Add => (0, 0),
         Alu::Sub => (32, 0),
         Alu::Mul => (1, 0),
+        Alu::Mulh => (1, 1),
+        Alu::Mulhu => (1, 3),
         Alu::Div => (1, 4),
         Alu::Divu => (1, 5),
         Alu::Rem => (1, 6),
@@ -32,6 +44,113 @@ fn binary(operator: Alu, destination: u8, left: u8, right: u8) -> u32 {
         Alu::Sra => (32, 5),
     };
     fields(0x33, low, destination, left, right) | (high << 25)
+}
+
+fn float_binary(
+    precision: FloatPrecision,
+    operator: FloatBinaryOp,
+    rounding: RoundingMode,
+    destination: u8,
+    left: u8,
+    right: u8,
+) -> u32 {
+    let fmt = precision.fmt_bits();
+    let rm = rounding as u32;
+    let (funct7_base, funct3) = match operator {
+        FloatBinaryOp::Add => (0x00, rm),
+        FloatBinaryOp::Sub => (0x04, rm),
+        FloatBinaryOp::Mul => (0x08, rm),
+        FloatBinaryOp::Div => (0x0c, rm),
+        FloatBinaryOp::SignInject => (0x10, 0),
+        FloatBinaryOp::SignInjectNegate => (0x10, 1),
+        FloatBinaryOp::SignInjectXor => (0x10, 2),
+        FloatBinaryOp::Min => (0x14, 0),
+        FloatBinaryOp::Max => (0x14, 1),
+    };
+    fields(0x53, funct3, destination, left, right) | ((funct7_base | fmt) << 25)
+}
+
+fn float_sqrt(
+    precision: FloatPrecision,
+    rounding: RoundingMode,
+    destination: u8,
+    source: u8,
+) -> u32 {
+    let funct7 = 0x2c | precision.fmt_bits();
+    fields(0x53, rounding as u32, destination, source, 0) | (funct7 << 25)
+}
+
+fn float_fma(
+    precision: FloatPrecision,
+    rounding: RoundingMode,
+    destination: u8,
+    left: u8,
+    right: u8,
+    addend: u8,
+) -> u32 {
+    fields(0x43, rounding as u32, destination, left, right)
+        | (precision.fmt_bits() << 25)
+        | (u32::from(addend) << 27)
+}
+
+fn float_compare(
+    precision: FloatPrecision,
+    operator: FloatCompareOp,
+    destination: u8,
+    left: u8,
+    right: u8,
+) -> u32 {
+    let funct7 = 0x50 | precision.fmt_bits();
+    let funct3 = match operator {
+        FloatCompareOp::LessOrEqual => 0,
+        FloatCompareOp::Less => 1,
+        FloatCompareOp::Equal => 2,
+    };
+    fields(0x53, funct3, destination, left, right) | (funct7 << 25)
+}
+
+fn float_classify(precision: FloatPrecision, destination: u8, source: u8) -> u32 {
+    let funct7 = 0x70 | precision.fmt_bits();
+    fields(0x53, 1, destination, source, 0) | (funct7 << 25)
+}
+
+fn float_convert(
+    operator: FloatConvertOp,
+    rounding: RoundingMode,
+    destination: u8,
+    source: u8,
+) -> u32 {
+    let (funct7, rs2) = match operator {
+        FloatConvertOp::SingleFromDouble => (0x20, 1),
+        FloatConvertOp::DoubleFromSingle => (0x21, 0),
+        FloatConvertOp::WordFromSingle => (0x60, 0),
+        FloatConvertOp::UnsignedWordFromSingle => (0x60, 1),
+        FloatConvertOp::LongFromSingle => (0x60, 2),
+        FloatConvertOp::UnsignedLongFromSingle => (0x60, 3),
+        FloatConvertOp::WordFromDouble => (0x61, 0),
+        FloatConvertOp::UnsignedWordFromDouble => (0x61, 1),
+        FloatConvertOp::LongFromDouble => (0x61, 2),
+        FloatConvertOp::UnsignedLongFromDouble => (0x61, 3),
+        FloatConvertOp::SingleFromWord => (0x68, 0),
+        FloatConvertOp::SingleFromUnsignedWord => (0x68, 1),
+        FloatConvertOp::SingleFromLong => (0x68, 2),
+        FloatConvertOp::SingleFromUnsignedLong => (0x68, 3),
+        FloatConvertOp::DoubleFromWord => (0x69, 0),
+        FloatConvertOp::DoubleFromUnsignedWord => (0x69, 1),
+        FloatConvertOp::DoubleFromLong => (0x69, 2),
+        FloatConvertOp::DoubleFromUnsignedLong => (0x69, 3),
+    };
+    fields(0x53, rounding as u32, destination, source, rs2) | (funct7 << 25)
+}
+
+fn float_move(operator: FloatMoveOp, destination: u8, source: u8) -> u32 {
+    let funct7 = match operator {
+        FloatMoveOp::IntFromSingle => 0x70,
+        FloatMoveOp::SingleFromInt => 0x78,
+        FloatMoveOp::IntFromDouble => 0x71,
+        FloatMoveOp::DoubleFromInt => 0x79,
+    };
+    fields(0x53, 0, destination, source, 0) | (funct7 << 25)
 }
 
 fn branch(condition: Condition, left: u8, right: u8, offset: i64) -> Result<u32, String> {
@@ -98,6 +217,7 @@ enum Relocation {
     Branch(Condition, u8, u8),
     Jump,
     Call,
+    DataAddress(u8),
 }
 
 #[derive(Default)]
@@ -111,12 +231,21 @@ impl Text {
     fn reference(&mut self, label: Label, relocation: Relocation) {
         self.references.push((self.words.len(), label, relocation));
         self.words.push(0);
-        if matches!(relocation, Relocation::Call) {
+        if matches!(relocation, Relocation::Call | Relocation::DataAddress(_)) {
             self.words.push(0);
         }
     }
 
-    fn finish(mut self) -> Result<Vec<u8>, String> {
+    fn finish(mut self, data: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
+        let mut bytes: Vec<u8> = Vec::with_capacity(self.words.len() * 4);
+        // Place 8-byte-aligned read-only data blobs immediately after the text.
+        let mut data_byte_offsets = Vec::with_capacity(data.len());
+        let mut cursor = self.words.len() * 4;
+        for blob in &data {
+            cursor = (cursor + 7) & !7;
+            data_byte_offsets.push(cursor);
+            cursor += blob.len();
+        }
         self.definitions.sort_unstable_by_key(|&(label, _)| label);
         if self
             .definitions
@@ -126,11 +255,19 @@ impl Text {
             return Err("duplicate RISC-V text label".into());
         }
         for (site, label, relocation) in self.references {
-            let index = self
-                .definitions
-                .binary_search_by_key(&label, |&(key, _)| key)
-                .map_err(|_| format!("undefined RISC-V text label {label:?}"))?;
-            let offset = (self.definitions[index].1 as i64 - site as i64) * 4;
+            let target_byte_offset = match label {
+                Label::Data(index) => *data_byte_offsets
+                    .get(index)
+                    .ok_or_else(|| format!("undefined RISC-V data label {index}"))?,
+                _ => {
+                    let index = self
+                        .definitions
+                        .binary_search_by_key(&label, |&(key, _)| key)
+                        .map_err(|_| format!("undefined RISC-V text label {label:?}"))?;
+                    self.definitions[index].1 * 4
+                }
+            };
+            let offset = target_byte_offset as i64 - (site as i64 * 4);
             self.words[site] = match relocation {
                 Relocation::Branch(condition, left, right) => {
                     branch(condition, left, right, offset)?
@@ -144,9 +281,22 @@ impl Text {
                     self.words[site + 1] = immediate(fields(0x67, 0, RA, RA, 0), low);
                     fields(0x17, 0, RA, 0, 0) | high as u32
                 }
+                Relocation::DataAddress(destination) => {
+                    let low = signed_low(offset);
+                    let high = i32::try_from(offset - low)
+                        .map_err(|_| "RISC-V data address out of range")?;
+                    self.words[site + 1] =
+                        immediate(fields(0x13, 0, destination, destination, 0), low);
+                    fields(0x17, 0, destination, 0, 0) | high as u32
+                }
             };
         }
-        Ok(self.words.into_iter().flat_map(u32::to_le_bytes).collect())
+        bytes.extend(self.words.into_iter().flat_map(u32::to_le_bytes));
+        for (blob, target_offset) in data.into_iter().zip(data_byte_offsets) {
+            bytes.resize(target_offset, 0);
+            bytes.extend_from_slice(&blob);
+        }
+        Ok(bytes)
     }
 
     fn emit(&mut self, instruction: Bound) -> Result<(), String> {
@@ -155,6 +305,7 @@ impl Text {
             destination,
             left,
             right,
+            third,
         } = instruction;
         let value = match operation {
             Operation::Label(label) => {
@@ -186,8 +337,13 @@ impl Text {
                 fields(
                     0x03,
                     match access {
-                        Access::Byte => 4,
+                        Access::ByteSigned => 0,
+                        Access::HalfSigned => 1,
+                        Access::WordSigned => 2,
                         Access::Double => 3,
+                        Access::Byte => 4,
+                        Access::Half => 5,
+                        Access::Word => 6,
                     },
                     destination,
                     left,
@@ -195,19 +351,61 @@ impl Text {
                 ),
                 offset,
             ),
-            Operation::Store(access, offset) => {
-                let bits = offset as u32;
+            Operation::Store(access, offset) => store_word(
+                0x23,
+                match access {
+                    Access::Byte | Access::ByteSigned => 0,
+                    Access::Half | Access::HalfSigned => 1,
+                    Access::Word | Access::WordSigned => 2,
+                    Access::Double => 3,
+                },
+                left,
+                right,
+                offset,
+            ),
+            Operation::FloatLoad(precision, offset) => immediate(
                 fields(
-                    0x23,
-                    match access {
-                        Access::Byte => 0,
-                        Access::Double => 3,
+                    0x07,
+                    match precision {
+                        FloatPrecision::Single => 2,
+                        FloatPrecision::Double => 3,
                     },
-                    ZERO,
+                    destination,
                     left,
-                    right,
-                ) | ((bits & 31) << 7)
-                    | ((bits & 0xfe0) << 20)
+                    0,
+                ),
+                offset,
+            ),
+            Operation::FloatStore(precision, offset) => store_word(
+                0x27,
+                match precision {
+                    FloatPrecision::Single => 2,
+                    FloatPrecision::Double => 3,
+                },
+                left,
+                right,
+                offset,
+            ),
+            Operation::FloatBinary(precision, operator, rounding) => {
+                float_binary(precision, operator, rounding, destination, left, right)
+            }
+            Operation::FloatSqrt(precision, rounding) => {
+                float_sqrt(precision, rounding, destination, left)
+            }
+            Operation::FloatFma(precision, rounding) => {
+                float_fma(precision, rounding, destination, left, right, third)
+            }
+            Operation::FloatCompare(precision, operator) => {
+                float_compare(precision, operator, destination, left, right)
+            }
+            Operation::FloatClassify(precision) => float_classify(precision, destination, left),
+            Operation::FloatConvert(operator, rounding) => {
+                float_convert(operator, rounding, destination, left)
+            }
+            Operation::FloatMove(operator) => float_move(operator, destination, left),
+            Operation::AddressData(index) => {
+                self.reference(Label::Data(index), Relocation::DataAddress(destination));
+                return Ok(());
             }
             Operation::Branch(condition, label) => {
                 self.reference(label, Relocation::Branch(condition, left, right));
@@ -228,6 +426,8 @@ impl Text {
             | Operation::Leave
             | Operation::LoadLocal(_)
             | Operation::StoreLocal(_)
+            | Operation::LoadFloatLocal(_)
+            | Operation::StoreFloatLocal(_)
             | Operation::AddressLocal(_) => return Err("unbound RISC-V frame operation".into()),
         };
         self.words.push(value);
@@ -243,13 +443,13 @@ pub(crate) fn encode(program: FramedProgram) -> Result<Vec<u8>, String> {
     for instruction in program.code {
         text.emit(instruction)?;
     }
-    text.finish()
+    text.finish(program.data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::isa_riscv64::{A0, MachineId, SP};
+    use crate::isa_riscv64::{A0, FA0, MachineId, SP};
 
     #[test]
     fn rv64im_register_and_memory_words_match_the_isa() {
@@ -285,6 +485,7 @@ mod tests {
                 destination,
                 left,
                 right,
+                third: ZERO,
             })
             .unwrap();
         }
@@ -298,6 +499,160 @@ mod tests {
                 0x0000_8067,
                 0x0000_0073
             ]
+        );
+    }
+
+    #[test]
+    fn rv64fd_float_encodings_match_the_isa() {
+        // rd/frd=10 (a0/fa0), rs1/frs1=11 (a1/fa1), rs2/frs2=12 (a2/fa2), rs3=13 (fa3).
+        assert_eq!(
+            float_binary(
+                FloatPrecision::Single,
+                FloatBinaryOp::Add,
+                RoundingMode::NearestEven,
+                FA0,
+                11,
+                12
+            ),
+            0x00c5_8553
+        );
+        assert_eq!(
+            float_binary(
+                FloatPrecision::Double,
+                FloatBinaryOp::Add,
+                RoundingMode::NearestEven,
+                FA0,
+                11,
+                12
+            ),
+            0x02c5_8553
+        );
+        assert_eq!(
+            float_binary(
+                FloatPrecision::Double,
+                FloatBinaryOp::Sub,
+                RoundingMode::NearestEven,
+                FA0,
+                11,
+                12
+            ),
+            0x0ac5_8553
+        );
+        assert_eq!(
+            float_binary(
+                FloatPrecision::Double,
+                FloatBinaryOp::Mul,
+                RoundingMode::NearestEven,
+                FA0,
+                11,
+                12
+            ),
+            0x12c5_8553
+        );
+        assert_eq!(
+            float_binary(
+                FloatPrecision::Double,
+                FloatBinaryOp::Div,
+                RoundingMode::NearestEven,
+                FA0,
+                11,
+                12
+            ),
+            0x1ac5_8553
+        );
+        assert_eq!(
+            float_sqrt(FloatPrecision::Double, RoundingMode::NearestEven, FA0, 11),
+            0x5a05_8553
+        );
+        assert_eq!(
+            float_fma(
+                FloatPrecision::Double,
+                RoundingMode::NearestEven,
+                FA0,
+                11,
+                12,
+                13
+            ),
+            0x6ac5_8543
+        );
+        assert_eq!(
+            float_compare(FloatPrecision::Double, FloatCompareOp::Equal, A0, 11, 12),
+            0xa2c5_a553
+        );
+        assert_eq!(
+            float_compare(FloatPrecision::Double, FloatCompareOp::Less, A0, 11, 12),
+            0xa2c5_9553
+        );
+        assert_eq!(
+            float_compare(
+                FloatPrecision::Double,
+                FloatCompareOp::LessOrEqual,
+                A0,
+                11,
+                12
+            ),
+            0xa2c5_8553
+        );
+        assert_eq!(float_classify(FloatPrecision::Double, A0, 11), 0xe205_9553);
+        assert_eq!(float_move(FloatMoveOp::IntFromDouble, A0, 11), 0xe205_8553);
+        assert_eq!(float_move(FloatMoveOp::DoubleFromInt, FA0, 11), 0xf205_8553);
+        assert_eq!(
+            float_convert(
+                FloatConvertOp::DoubleFromSingle,
+                RoundingMode::NearestEven,
+                FA0,
+                11
+            ),
+            0x4205_8553
+        );
+        assert_eq!(
+            float_convert(
+                FloatConvertOp::LongFromDouble,
+                RoundingMode::TowardZero,
+                A0,
+                11
+            ),
+            0xc225_9553
+        );
+        let mut text = Text::default();
+        for (operation, destination, left, right) in [
+            (
+                Operation::FloatLoad(FloatPrecision::Single, 4),
+                FA0,
+                SP,
+                ZERO,
+            ),
+            (
+                Operation::FloatLoad(FloatPrecision::Double, -8),
+                FA0,
+                SP,
+                ZERO,
+            ),
+            (
+                Operation::FloatStore(FloatPrecision::Single, 4),
+                ZERO,
+                SP,
+                FA0,
+            ),
+            (
+                Operation::FloatStore(FloatPrecision::Double, -8),
+                ZERO,
+                SP,
+                FA0,
+            ),
+        ] {
+            text.emit(Bound {
+                operation,
+                destination,
+                left,
+                right,
+                third: ZERO,
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            text.words,
+            [0x0041_2507, 0xff81_3507, 0x00a1_2227, 0xfea1_3c27]
         );
     }
 
@@ -334,11 +689,11 @@ mod tests {
         text.words.resize(512, 0x13);
         text.definitions.push((label, text.words.len()));
         text.words.push(0x8067);
-        let bytes = text.finish().unwrap();
+        let bytes = text.finish(Vec::new()).unwrap();
         assert_eq!(&bytes[..8], &[0x97, 0x10, 0, 0, 0xe7, 0x80, 0, 0x80]);
         let mut missing = Text::default();
         missing.reference(label, Relocation::Jump);
-        assert!(missing.finish().is_err());
+        assert!(missing.finish(Vec::new()).is_err());
     }
 
     #[test]

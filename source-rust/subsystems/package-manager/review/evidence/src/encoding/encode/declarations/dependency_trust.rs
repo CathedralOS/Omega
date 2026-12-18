@@ -399,6 +399,10 @@ pub(crate) fn encode_machine_register(
             encoder.tag("riscv_x", 20);
             let _ = encoder.byte_field("index", index);
         }
+        PackageReviewMachineRegister::RiscvF(index) => {
+            encoder.tag("riscv_f", 21);
+            let _ = encoder.byte_field("index", index);
+        }
     }
 }
 

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use register_homes::{
     FunctionAllocationLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
 };
-use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use register_model::{RegisterClassId, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instruction_analyses::live_ranges::compute::scalar::{
     ScalarBlock, ScalarRanges, compute_scalar_ranges,
 };
@@ -33,14 +33,30 @@ pub fn assign_scalar_homes(
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Result<Vec<(ValueId, ScalarHome)>, String> {
     let model = physical.model();
-    let allocatable = model.views.iter().filter(|view| view.allocatable);
-    let class = allocatable
-        .clone()
-        .next()
+    let class = model
+        .views
+        .iter()
+        .find(|view| view.allocatable)
         .ok_or("no allocatable scalar registers")?
         .class;
-    if allocatable.clone().any(|view| view.class != class) {
-        return Err("scalar allocation requires a single register class".into());
+    assign_scalar_homes_for_class(machine, blocks, physical, class.0)
+}
+
+/// Return one home per definition in the requested register class, sorted by value identity.
+pub fn assign_scalar_homes_for_class(
+    machine: MachineId,
+    blocks: &[ScalarBlock],
+    physical: &ValidatedPhysicalRegisterModel,
+    class_index: u16,
+) -> Result<Vec<(ValueId, ScalarHome)>, String> {
+    let class = RegisterClassId(class_index);
+    let model = physical.model();
+    let allocatable = model
+        .views
+        .iter()
+        .filter(|view| view.allocatable && view.class == class);
+    if allocatable.clone().next().is_none() {
+        return Err("no allocatable scalar registers in requested class".into());
     }
     let [convention] = model.conventions.as_slice() else {
         return Err("scalar allocation requires a single calling convention".into());

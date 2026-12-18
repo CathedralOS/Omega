@@ -353,10 +353,15 @@ impl LeafClassifier {
                 || (self.policy == CallingPolicy::SystemVAMD64
                     && members > 1
                     && self.referent.byte_size <= 16)
+                || (self.policy == CallingPolicy::RiscvLp64d && members == 2)
             {
                 return Ok(ValueClass::HomogeneousFloatAggregate { members });
             }
-            if self.policy == CallingPolicy::SystemVAMD64 && members == 1 {
+            if matches!(
+                self.policy,
+                CallingPolicy::SystemVAMD64 | CallingPolicy::RiscvLp64d
+            ) && members == 1
+            {
                 return Ok(ValueClass::Float);
             }
         }

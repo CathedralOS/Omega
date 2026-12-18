@@ -466,6 +466,10 @@ fn hash_machine_register(
             digest.byte(21);
             digest.byte(index);
         }
+        MachineRegister::RiscvF(index) => {
+            digest.byte(22);
+            digest.byte(index);
+        }
     }
 }
 

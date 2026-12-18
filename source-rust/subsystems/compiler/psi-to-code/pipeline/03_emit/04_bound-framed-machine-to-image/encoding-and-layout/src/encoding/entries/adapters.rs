@@ -116,6 +116,7 @@ fn x86_64_view_slot(register: MachineRegister) -> Option<usize> {
         | MachineRegister::Aarch64X(_)
         | MachineRegister::Aarch64V(_)
         | MachineRegister::RiscvX(_)
+        | MachineRegister::RiscvF(_)
         | MachineRegister::Alpha(_) => None,
     }
 }
@@ -146,6 +147,7 @@ fn aarch64_view_slot(register: MachineRegister, size: u8) -> Option<usize> {
         | MachineRegister::Aarch64X(_)
         | MachineRegister::Aarch64V(_)
         | MachineRegister::RiscvX(_)
+        | MachineRegister::RiscvF(_)
         | MachineRegister::Alpha(_) => None,
     }
 }

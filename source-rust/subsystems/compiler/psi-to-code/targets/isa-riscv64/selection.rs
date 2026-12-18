@@ -1,36 +1,78 @@
-//! Select the integer subset of the legalized operation graph. A scalar has
-//! its mathematical sign or zero extension internally. At LP64D boundaries
-//! even a u32 travels sign-extended from bit 31.
+//! Select legalized scalar, F/D floating-point, and aggregate/slice operations
+//! into symbolic RV64GC instructions.
 mod calls;
+mod float;
 mod integer;
+mod structural;
 
 use super::{
-    A0, A7, Access, Alu, Block, Condition, FP, Function, Label, MachineId, Operation, Program,
+    A0, A7, Access, Alu, Block, Condition, FA0, FP, FT0, FloatBinaryOp, FloatCompareOp,
+    FloatConvertOp, FloatMoveOp, FloatPrecision, Function, Label, MachineId, Operation, Program,
     Register,
-    Register::{Fixed, Parameter, Value},
-    SP, Selected, ZERO,
+    Register::{Fixed, FixedFloat, Parameter, Value},
+    RoundingMode, SP, Selected, ZERO,
 };
 use allocation::{ScalarBlock, ScalarInstruction};
-use calling_conventions::CallingPolicy;
+use calling_conventions::{
+    CallingPolicy,
+    terminal_layout::{StructuralLayoutResolver, StructuralLayouts},
+};
 use legalized_operations::{
     LegalizedOperationPlan, LegalizedScalarFunction, LegalizedScalarInstruction,
     LegalizedScalarInstructionKind as Kind, LegalizedScalarReturnValue as Returned,
     LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator,
 };
-use semantic_vocabulary::{ClosedScalarType, IntegerSign, PlaceId};
+use semantic_vocabulary::{ClosedScalarType, IntegerSign, PlaceId, StructuralTypeId, ValueId};
 use target_vocabulary::{
     BoundaryExecutionBinding, CompilerBuiltinExecution, ExternalCompletionBinding,
 };
 
 const NONE: Register = Fixed(ZERO);
-const TEMP: Register = Fixed(5);
-const SECOND: Register = Fixed(6);
+const TEMP: Register = Fixed(5); // t0
+const SECOND: Register = Fixed(6); // t1
+const THIRD: Register = Fixed(7); // t2
+const AUX: Register = Fixed(16); // a6 (leaf helpers only, never across call arg setup)
+const AUX2: Register = Fixed(17); // a7 (leaf helpers only, never across call arg setup)
 
-struct Selector {
+const F_TEMP0: Register = FixedFloat(FT0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlaceKind {
+    /// Frame slot holds the raw value bytes directly (`AddressLocal(slot)`).
+    Owned,
+    /// Frame slot is an 8-byte pointer to caller/borrowed storage (`LoadLocal(slot)`).
+    IndirectPointer,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LocalSlot {
+    place: PlaceId,
+    slot_index: usize,
+    byte_size: u32,
+    alignment: u32,
+    kind: PlaceKind,
+    structural_type: Option<StructuralTypeId>,
+}
+
+struct Selector<'a> {
     machine: MachineId,
     code: Vec<Selected>,
-    locals: Vec<(PlaceId, u32)>,
-    parallel_slots: usize,
+    /// Sorted by `PlaceId`.
+    locals: Vec<LocalSlot>,
+    /// Frame `(byte_size, alignment)` for each local slot (user places + sret + parallel staging).
+    local_layouts: Vec<(u64, u64)>,
+    /// Optional 8-byte frame slot holding the incoming `a0` indirect-return (`sret`) pointer.
+    sret_slot: Option<usize>,
+    /// Parallel-copy staging slots allocated on demand (word-sized or byte-sized).
+    parallel_scalar_slots: Vec<usize>,
+    parallel_structural_slots: Vec<(u32, usize)>,
+    /// Sorted list of `ValueId`s that live in the floating-point register bank (`fpr64`).
+    float_values: Vec<ValueId>,
+    /// Sorted list of `(ValueId, ClosedScalarType)` for operand type queries.
+    value_types: Vec<(ValueId, ClosedScalarType)>,
+    resolver: Option<StructuralLayoutResolver<'a>>,
+    layouts: Option<StructuralLayouts<'a>>,
+    data: &'a mut Vec<Vec<u8>>,
     label_count: usize,
 }
 
@@ -49,63 +91,376 @@ pub(crate) fn select(plan: &LegalizedOperationPlan) -> Result<(Program, u64), St
             "linux_riscv64 requires a parameterless unit entry without installations".into(),
         );
     }
+    let mut data = Vec::new();
     let functions = plan
         .scalar_functions
         .iter()
-        .map(Selector::function)
+        .map(|function| Selector::function(function, &mut data))
         .collect::<Result<_, _>>()?;
     let program = Program {
         entry: plan.entry,
         functions,
+        data,
     };
     let count = program.count();
     Ok((program, count))
 }
 
-impl Selector {
-    fn function(function: &LegalizedScalarFunction) -> Result<Function, String> {
-        if function.call_plan.policy != CallingPolicy::RiscvLp64d
-            || function.call_plan.parameters.len() != function.parameters.len()
-        {
-            return Err("linux_riscv64 requires scalar LP64D parameters".into());
+fn is_float_type(ty: ClosedScalarType) -> bool {
+    matches!(ty, ClosedScalarType::IeeeFloat(_))
+}
+
+impl<'a> Selector<'a> {
+    fn function(
+        function: &'a LegalizedScalarFunction,
+        data: &'a mut Vec<Vec<u8>>,
+    ) -> Result<Function, String> {
+        if function.call_plan.policy != CallingPolicy::RiscvLp64d {
+            return Err("linux_riscv64 requires LP64D calling convention".into());
         }
         let mut supported = true;
         function.visit_closed_types(|ty| {
             supported &= match ty {
                 ClosedScalarType::Boolean => true,
                 ClosedScalarType::Integer(integer) => (1..=64).contains(&integer.bits()),
-                _ => false,
+                ClosedScalarType::IeeeFloat(_) | ClosedScalarType::Callable(_) => true,
             }
         });
         if !supported {
-            return Err("linux_riscv64 supports only Boolean and 1..64 bit integer values".into());
+            return Err(
+                "linux_riscv64 supports Boolean, 1..64 bit integer, and f32/f64 values".into(),
+            );
         }
-        let mut locals = function
-            .instructions()
-            .filter_map(|instruction| match &instruction.kind {
-                Kind::EstablishPrimitiveLocal { result, shape, .. }
-                | Kind::EstablishStructuralLocal { result, shape }
-                    if (1..=8).contains(&shape.byte_size) =>
-                {
-                    Some((result.place, shape.byte_size))
+
+        let (resolver, layouts) = match function.structural.as_ref() {
+            Some(contract) => {
+                let decls = contract.structural_types.as_slice();
+                let inputs = contract.structural_types.storage_inputs();
+                let resolver = StructuralLayoutResolver::with_storage_inputs(decls, inputs)
+                    .map_err(|err| format!("invalid RISC-V structural type catalog: {err:?}"))?;
+                let layouts = StructuralLayouts::with_storage_inputs(decls, inputs)
+                    .map_err(|err| format!("invalid RISC-V structural layouts: {err:?}"))?;
+                (Some(resolver), Some(layouts))
+            }
+            None => (None, None),
+        };
+
+        // Collect all ValueId types so we partition integer vs float register banks accurately.
+        let mut value_types: Vec<(ValueId, ClosedScalarType)> = Vec::new();
+        for parameter in &function.parameters {
+            value_types.push((parameter.value, parameter.scalar_type));
+        }
+        for block in &function.blocks {
+            for parameter in &block.parameters {
+                value_types.push((parameter.value, parameter.scalar_type));
+            }
+            for instruction in &block.instructions {
+                if let Some(result) = instruction.result {
+                    value_types.push((result.value, result.scalar_type));
                 }
-                _ => None,
+            }
+            if let Terminator::StructuralCase { cases, .. } = &block.terminator {
+                for case in cases {
+                    for payload in &case.payloads {
+                        value_types.push((payload.parameter.value, payload.parameter.scalar_type));
+                    }
+                }
+            }
+        }
+        value_types.sort_unstable_by_key(|&(id, _)| id);
+        value_types.dedup_by_key(|&mut (id, _)| id);
+        let float_values: Vec<ValueId> = value_types
+            .iter()
+            .filter_map(|&(id, ty)| is_float_type(ty).then_some(id))
+            .collect();
+
+        // Discover all local & parameter structural/primitive places and allocate frame slots.
+        let mut locals: Vec<LocalSlot> = Vec::new();
+        let mut local_layouts: Vec<(u64, u64)> = Vec::new();
+        let mut reserve_place =
+            |place: PlaceId,
+             byte_size: u32,
+             alignment: u32,
+             kind: PlaceKind,
+             structural_type: Option<StructuralTypeId>| {
+                if locals.iter().any(|slot| slot.place == place) {
+                    return;
+                }
+                let slot_index = local_layouts.len();
+                let (slot_bytes, slot_align) = match kind {
+                    PlaceKind::Owned => {
+                        // Primitive scalar locals reserve at least 8 bytes so LoadLocal/StoreLocal
+                        // word transfers stay in bounds; larger aggregates keep their exact layout.
+                        let align = u64::from(alignment.max(1)).max(8);
+                        let bytes = u64::from(byte_size).max(if byte_size > 0 && byte_size <= 8 {
+                            8
+                        } else {
+                            u64::from(byte_size)
+                        });
+                        (bytes, align)
+                    }
+                    PlaceKind::IndirectPointer => (8, 8),
+                };
+                local_layouts.push((slot_bytes, slot_align));
+                locals.push(LocalSlot {
+                    place,
+                    slot_index,
+                    byte_size,
+                    alignment: alignment.max(1),
+                    kind,
+                    structural_type,
+                });
+            };
+
+        // 1. Structural function parameters (owned & borrowed).
+        if let Some(contract) = &function.structural {
+            for param in &contract.parameters {
+                let shape = param.target.placement.shape;
+                let is_indirect = matches!(
+                    param.target.placement.locations.as_slice(),
+                    [calling_conventions::ValueLocation::Indirect { .. }]
+                );
+                reserve_place(
+                    param.semantic.place,
+                    shape.byte_size,
+                    u32::from(shape.alignment),
+                    if is_indirect {
+                        PlaceKind::IndirectPointer
+                    } else {
+                        PlaceKind::Owned
+                    },
+                    Some(param.semantic.structural_type),
+                );
+            }
+        }
+
+        // 2. Block structural parameters.
+        for block in &function.blocks {
+            for param in block.structural_parameters.iter() {
+                let is_view_descriptor = matches!(
+                    resolver
+                        .as_ref()
+                        .and_then(|r| r.declaration(param.structural_type).ok())
+                        .map(|d| &d.shape),
+                    Some(
+                        terminal_psi::StructuralTypeShape::ElementView { .. }
+                            | terminal_psi::StructuralTypeShape::ByteSequence(
+                                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                                    | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                            )
+                    )
+                );
+                let shape = if is_view_descriptor {
+                    calling_conventions::ValueShape::integer(16, 8)
+                } else {
+                    resolver
+                        .as_ref()
+                        .and_then(|r| r.shape(param.structural_type).ok())
+                        .unwrap_or_else(|| calling_conventions::ValueShape::integer(8, 8))
+                };
+                let kind = if matches!(
+                    param.access,
+                    terminal_psi::StructuralAccess::SharedBorrow
+                        | terminal_psi::StructuralAccess::MutableBorrow
+                ) && !is_view_descriptor
+                {
+                    PlaceKind::IndirectPointer
+                } else {
+                    PlaceKind::Owned
+                };
+                reserve_place(
+                    param.place,
+                    shape.byte_size,
+                    u32::from(shape.alignment),
+                    kind,
+                    Some(param.structural_type),
+                );
+            }
+        }
+
+        // 3. Local places established by instructions.
+        for instruction in function.instructions() {
+            match &instruction.kind {
+                Kind::EstablishPrimitiveLocal { result, shape, .. } => {
+                    reserve_place(
+                        result.place,
+                        shape.byte_size,
+                        u32::from(shape.alignment),
+                        PlaceKind::Owned,
+                        Some(result.structural_type),
+                    );
+                }
+                Kind::EstablishStructuralLocal { result, shape }
+                | Kind::EstablishZeroedStructural { result, shape }
+                | Kind::EstablishRecord { result, shape, .. }
+                | Kind::EstablishStructuralArray { result, shape, .. }
+                | Kind::EstablishReference { result, shape, .. }
+                | Kind::EstablishAccessReference { result, shape, .. }
+                | Kind::ElementViewFixedArray { result, shape, .. }
+                | Kind::BorrowAt { result, shape, .. }
+                | Kind::UpgradeMutability { result, shape, .. }
+                | Kind::StructuralLeafCopy { result, shape, .. } => {
+                    reserve_place(
+                        result.place,
+                        shape.byte_size,
+                        u32::from(shape.alignment),
+                        PlaceKind::Owned,
+                        Some(result.structural_type),
+                    );
+                }
+                Kind::EstablishScalarArray {
+                    result, storage, ..
+                } => {
+                    let shape = storage.shape();
+                    reserve_place(
+                        result.place,
+                        shape.byte_size,
+                        u32::from(shape.alignment),
+                        PlaceKind::Owned,
+                        Some(result.structural_type),
+                    );
+                }
+                Kind::EstablishCase { result, layout, .. }
+                | Kind::IeeeFloatClassify { result, layout, .. } => {
+                    let shape = layout.shape;
+                    reserve_place(
+                        result.place,
+                        shape.byte_size,
+                        u32::from(shape.alignment),
+                        PlaceKind::Owned,
+                        Some(result.structural_type),
+                    );
+                }
+                Kind::EstablishByteSequenceLiteral {
+                    destination,
+                    structural_type,
+                    ..
+                } => {
+                    // Canonical 16-byte (ptr, len) descriptor pointing to .rodata.
+                    reserve_place(
+                        destination.id,
+                        16,
+                        8,
+                        PlaceKind::Owned,
+                        Some(structural_type.id),
+                    );
+                }
+                Kind::EstablishTrivialAffineLocal {
+                    place,
+                    structural_type,
+                } => {
+                    reserve_place(place.id, 0, 1, PlaceKind::Owned, Some(structural_type.id));
+                }
+                Kind::ByteSequenceSubslice { result, .. }
+                | Kind::EstablishElementView { result, .. }
+                | Kind::ElementViewSubslice { result, .. } => {
+                    reserve_place(
+                        result.place,
+                        16,
+                        8,
+                        PlaceKind::Owned,
+                        Some(result.structural_type),
+                    );
+                }
+                Kind::EstablishByteSequenceConcatenation { result, .. } => {
+                    let shape = resolver
+                        .as_ref()
+                        .and_then(|r| r.shape(result.structural_type).ok())
+                        .unwrap_or_else(|| calling_conventions::ValueShape::integer(16, 8));
+                    reserve_place(
+                        result.place,
+                        shape.byte_size,
+                        u32::from(shape.alignment),
+                        PlaceKind::Owned,
+                        Some(result.structural_type),
+                    );
+                }
+                Kind::Call(call) => {
+                    if let Some(res) = &call.structural_result {
+                        let shape = call
+                            .result_placement
+                            .as_ref()
+                            .map(|p| p.shape)
+                            .or_else(|| {
+                                resolver
+                                    .as_ref()
+                                    .and_then(|r| r.shape(res.structural_type).ok())
+                            })
+                            .unwrap_or_else(|| calling_conventions::ValueShape::integer(0, 1));
+                        reserve_place(
+                            res.place,
+                            shape.byte_size,
+                            u32::from(shape.alignment),
+                            PlaceKind::Owned,
+                            Some(res.structural_type),
+                        );
+                    }
+                }
+                _ => {
+                    if let Some(res) = instruction.kind.get_structural_result() {
+                        let shape = resolver
+                            .as_ref()
+                            .and_then(|r| r.shape(res.structural_type).ok())
+                            .unwrap_or_else(|| calling_conventions::ValueShape::integer(8, 8));
+                        reserve_place(
+                            res.place,
+                            shape.byte_size,
+                            u32::from(shape.alignment),
+                            PlaceKind::Owned,
+                            Some(res.structural_type),
+                        );
+                    }
+                }
+            }
+        }
+        locals.sort_unstable_by_key(|slot| slot.place);
+
+        // Reserve an 8-byte frame slot if this function returns an aggregate indirectly in `a0`.
+        let sret_slot = function
+            .call_plan
+            .result
+            .as_ref()
+            .filter(|placement| {
+                matches!(
+                    placement.locations.as_slice(),
+                    [calling_conventions::ValueLocation::Indirect { .. }]
+                )
             })
-            .collect::<Vec<_>>();
-        locals.sort_unstable();
-        locals.dedup();
+            .map(|_| {
+                let index = local_layouts.len();
+                local_layouts.push((8, 8));
+                index
+            });
+
         let machine = function.machine;
         let mut selector = Selector {
             machine,
             code: Vec::new(),
             locals,
-            parallel_slots: 0,
+            local_layouts,
+            sret_slot,
+            parallel_scalar_slots: Vec::new(),
+            parallel_structural_slots: Vec::new(),
+            float_values,
+            value_types,
+            resolver,
+            layouts,
+            data,
             label_count: 0,
         };
+
         selector.simple(Operation::Label(Label::Function(machine)));
         selector.simple(Operation::Enter);
+        if let Some(sret) = selector.sret_slot {
+            selector.emit(Operation::StoreLocal(sret), NONE, NONE, Fixed(A0));
+        }
         for parameter in &function.parameters {
             selector.parameter(parameter)?;
+        }
+        if let Some(contract) = &function.structural {
+            for parameter in &contract.parameters {
+                selector.structural_parameter(parameter)?;
+            }
         }
         if function
             .blocks
@@ -115,95 +470,204 @@ impl Selector {
             selector.simple(Operation::Jump(Label::Block(machine, function.entry_block)));
         }
         let prologue = std::mem::take(&mut selector.code);
+
         let mut blocks = Vec::with_capacity(function.blocks.len());
         for block in &function.blocks {
-            if !block.structural_parameters.is_empty() {
-                return Err("linux_riscv64 cannot bind aggregate block parameters".into());
-            }
-            let mut parameters = Vec::new();
+            let mut int_parameters = Vec::new();
+            let mut float_parameters = Vec::new();
             if block.id == function.entry_block {
-                parameters.extend(function.parameters.iter().map(|parameter| parameter.value));
+                for parameter in &function.parameters {
+                    if selector.is_float_value(parameter.value) {
+                        float_parameters.push(parameter.value);
+                    } else {
+                        int_parameters.push(parameter.value);
+                    }
+                }
             }
-            parameters.extend(block.parameters.iter().map(|parameter| parameter.value));
+            for parameter in &block.parameters {
+                if selector.is_float_value(parameter.value) {
+                    float_parameters.push(parameter.value);
+                } else {
+                    int_parameters.push(parameter.value);
+                }
+            }
             selector.simple(Operation::Label(Label::Block(machine, block.id)));
             for instruction in &block.instructions {
                 selector.operation(instruction)?;
             }
-            selector.terminator(&block.terminator)?;
+            selector.terminator(&block.terminator, function.call_plan.result.as_ref())?;
             let code = std::mem::take(&mut selector.code);
-            let mut allocation = ScalarBlock {
+
+            let mut int_allocation = ScalarBlock {
                 source: block.id,
-                parameters,
+                parameters: int_parameters,
+                instructions: Vec::new(),
+                successors: Vec::new(),
+            };
+            let mut float_allocation = ScalarBlock {
+                source: block.id,
+                parameters: float_parameters,
                 instructions: Vec::new(),
                 successors: Vec::new(),
             };
             for instruction in &code {
-                if let Operation::Jump(Label::Block(_, target)) = instruction.operation {
-                    allocation.successors.push(target);
+                if let Operation::Jump(Label::Block(_, target))
+                | Operation::Branch(_, Label::Block(_, target)) = instruction.operation
+                    && !int_allocation.successors.contains(&target)
+                {
+                    int_allocation.successors.push(target);
+                    float_allocation.successors.push(target);
                 }
-                let source = |register| match register {
-                    Value(value) => Some(value),
-                    _ => None,
-                };
-                let reads = [instruction.left, instruction.right]
-                    .into_iter()
-                    .filter_map(source)
-                    .collect::<Vec<_>>();
-                let write = source(instruction.destination);
                 let call = matches!(instruction.operation, Operation::Call(_) | Operation::Ecall);
-                if call || write.is_some() || !reads.is_empty() {
-                    allocation
-                        .instructions
-                        .push(ScalarInstruction { reads, write, call });
+                let mut int_reads = Vec::new();
+                let mut float_reads = Vec::new();
+                for operand in [instruction.left, instruction.right, instruction.third] {
+                    if let Value(value) = operand {
+                        if selector.is_float_value(value) {
+                            float_reads.push(value);
+                        } else {
+                            int_reads.push(value);
+                        }
+                    }
+                }
+                let (int_write, float_write) = match instruction.destination {
+                    Value(value) => {
+                        if selector.is_float_value(value) {
+                            (None, Some(value))
+                        } else {
+                            (Some(value), None)
+                        }
+                    }
+                    _ => (None, None),
+                };
+                if call || int_write.is_some() || !int_reads.is_empty() {
+                    int_allocation.instructions.push(ScalarInstruction {
+                        reads: int_reads,
+                        write: int_write,
+                        call,
+                    });
+                }
+                if call || float_write.is_some() || !float_reads.is_empty() {
+                    float_allocation.instructions.push(ScalarInstruction {
+                        reads: float_reads,
+                        write: float_write,
+                        call,
+                    });
                 }
             }
-            blocks.push(Block { allocation, code });
+            blocks.push(Block {
+                int_allocation,
+                float_allocation,
+                code,
+            });
         }
         Ok(Function {
             machine,
-            locals: selector.locals.len() + selector.parallel_slots,
+            local_layouts: selector.local_layouts,
+            float_values: selector.float_values,
             prologue,
             blocks,
         })
     }
 
-    fn local(&self, place: PlaceId) -> Result<usize, String> {
+    pub(super) fn is_float_value(&self, value: ValueId) -> bool {
+        self.float_values.binary_search(&value).is_ok()
+    }
+
+    pub(super) fn value_type(&self, value: ValueId) -> Option<ClosedScalarType> {
+        self.value_types
+            .binary_search_by_key(&value, |&(id, _)| id)
+            .ok()
+            .map(|index| self.value_types[index].1)
+    }
+
+    pub(super) fn local_slot(&self, place: PlaceId) -> Result<LocalSlot, String> {
         self.locals
-            .binary_search_by_key(&place, |&(identity, _)| identity)
+            .binary_search_by_key(&place, |slot| slot.place)
+            .map(|index| self.locals[index])
             .map_err(|_| format!("unsupported linux_riscv64 storage for {place:?}"))
     }
 
-    fn label(&mut self) -> Label {
+    pub(super) fn local(&self, place: PlaceId) -> Result<usize, String> {
+        Ok(self.local_slot(place)?.slot_index)
+    }
+
+    pub(super) fn intern_data(&mut self, bytes: &[u8]) -> usize {
+        let index = self.data.len();
+        self.data.push(bytes.to_vec());
+        index
+    }
+
+    fn ensure_parallel_scalar_slot(&mut self, position: usize) -> usize {
+        while self.parallel_scalar_slots.len() <= position {
+            let slot = self.local_layouts.len();
+            self.local_layouts.push((8, 8));
+            self.parallel_scalar_slots.push(slot);
+        }
+        self.parallel_scalar_slots[position]
+    }
+
+    fn alloc_temp_structural_slot(&mut self, byte_size: u32, alignment: u32) -> usize {
+        if let Some(&(_, slot)) = self
+            .parallel_structural_slots
+            .iter()
+            .find(|&&(size, _)| size >= byte_size)
+        {
+            return slot;
+        }
+        let slot = self.local_layouts.len();
+        self.local_layouts
+            .push((u64::from(byte_size.max(8)), u64::from(alignment.max(8))));
+        self.parallel_structural_slots.push((byte_size, slot));
+        slot
+    }
+
+    pub(super) fn label(&mut self) -> Label {
         self.label_count += 1;
         Label::Local(self.machine, self.label_count)
     }
 
-    fn emit(
+    pub(super) fn emit(
         &mut self,
         operation: Operation,
         destination: Register,
         left: Register,
         right: Register,
     ) {
+        self.emit4(operation, destination, left, right, NONE);
+    }
+
+    pub(super) fn emit4(
+        &mut self,
+        operation: Operation,
+        destination: Register,
+        left: Register,
+        right: Register,
+        third: Register,
+    ) {
         self.code.push(Selected {
             operation,
             destination,
             left,
             right,
+            third,
         });
     }
 
-    fn simple(&mut self, operation: Operation) {
-        self.emit(operation, NONE, NONE, NONE)
+    pub(super) fn simple(&mut self, operation: Operation) {
+        self.emit(operation, NONE, NONE, NONE);
     }
-    fn unary(&mut self, operation: Operation, destination: Register, source: Register) {
-        self.emit(operation, destination, source, NONE)
+
+    pub(super) fn unary(&mut self, operation: Operation, destination: Register, source: Register) {
+        self.emit(operation, destination, source, NONE);
     }
-    fn copy(&mut self, destination: Register, source: Register) {
-        self.unary(Operation::AddImmediate(0), destination, source)
+
+    pub(super) fn copy(&mut self, destination: Register, source: Register) {
+        self.unary(Operation::AddImmediate(0), destination, source);
     }
-    fn constant(&mut self, destination: Register, bits: i64) {
-        self.unary(Operation::Constant(bits), destination, NONE)
+
+    pub(super) fn constant(&mut self, destination: Register, bits: i64) {
+        self.unary(Operation::Constant(bits), destination, NONE);
     }
 
     fn operation(&mut self, instruction: &LegalizedScalarInstruction) -> Result<(), String> {
@@ -211,47 +675,42 @@ impl Selector {
         match &instruction.kind {
             Kind::Call(call) => self.call(call, result)?,
             Kind::NormalizedForeignCall(call) => self.syscall(call, result)?,
-            // An uninitialized primitive owns one word of storage. Its first
-            // write can arrive separately when the address escapes to ecall.
-            Kind::EstablishStructuralLocal { shape, .. } if (1..=8).contains(&shape.byte_size) => {}
-            Kind::WriteOnlyPrimitiveStore {
-                destination,
-                path,
-                value,
-                byte_offset: 0,
-                byte_size,
-                indices,
-            } if path.is_empty() && indices.is_empty() => {
-                let local = self.local(destination.place())?;
-                if self.locals[local].1 != u32::from(*byte_size) {
-                    return Err("linux_riscv64 requires a whole scalar store".into());
-                }
-                self.emit(Operation::StoreLocal(local), NONE, NONE, Value(value.value));
-            }
-            Kind::EstablishPrimitiveLocal { result, value, .. } => self.emit(
-                Operation::StoreLocal(self.local(result.place)?),
-                NONE,
-                NONE,
-                Value(value.value),
-            ),
-            Kind::PrimitiveLocalStore { destination, value } => self.emit(
-                Operation::StoreLocal(self.local(*destination)?),
-                NONE,
-                NONE,
-                Value(value.value),
-            ),
-            Kind::PrimitiveScalarRead {
-                source,
-                path,
-                indices,
-                ..
-            } if path.is_empty() && indices.is_empty() => {
-                let result = result.ok_or("missing local read result")?;
-                self.unary(
-                    Operation::LoadLocal(self.local(*source)?),
+            Kind::IeeeFloatCompare {
+                comparison,
+                format,
+                left,
+                right,
+            } => {
+                let result = result.ok_or("missing float compare result")?;
+                self.float_compare(
                     Value(result.value),
-                    NONE,
+                    *format,
+                    *comparison,
+                    Value(*left),
+                    Value(*right),
                 );
+            }
+            Kind::IeeeFloatClassify {
+                format,
+                argument,
+                result: structural_result,
+                ..
+            } => {
+                self.emit_float_classify_word(*format, Value(*argument), TEMP);
+                let slot = self.local(structural_result.place)?;
+                self.emit(Operation::StoreLocal(slot), NONE, NONE, TEMP);
+            }
+            Kind::FloatResultPolicy { format, policy } => {
+                let result = result.ok_or("missing float result policy result")?;
+                self.float_result_policy(*format, *policy, result)?;
+            }
+            Kind::NearestIeeeFloatArithmetic {
+                realization,
+                arguments,
+                ..
+            } => {
+                let result = result.ok_or("missing float arithmetic result")?;
+                self.nearest_float_arithmetic(*realization, arguments, result)?;
             }
             Kind::HostedWriteByteI32 {
                 source,
@@ -275,6 +734,7 @@ impl Selector {
                 self.simple(Operation::Ecall);
                 self.unary(Operation::AddImmediate(16), Fixed(SP), Fixed(SP));
             }
+            kind if self.try_structural(kind, result)? => {}
             kind => self.integer(
                 kind,
                 result.ok_or_else(|| format!("unsupported linux_riscv64 effect {kind:?}"))?,
@@ -283,36 +743,57 @@ impl Selector {
         Ok(())
     }
 
-    fn successor(&mut self, edge: &LegalizedScalarSuccessor) -> Result<(), String> {
-        if !edge.structural_bindings.is_empty() {
-            return Err("linux_riscv64 cannot transfer aggregate block arguments".into());
-        }
+    pub(super) fn successor(&mut self, edge: &LegalizedScalarSuccessor) -> Result<(), String> {
         for (_, call) in &edge.cleanup_calls {
             self.call(call, None)?;
         }
+        // Stage structural block bindings before overwriting any successor place.
+        self.apply_structural_bindings(&edge.structural_bindings)?;
         // A backedge can permute the homes of loop-carried values. Stage all
-        // arguments before touching any successor home, including spilled ones.
-        self.parallel_slots = self.parallel_slots.max(edge.bindings.len());
+        // scalar arguments before touching any successor home, including spilled ones.
         for (index, binding) in edge.bindings.iter().enumerate() {
-            self.emit(
-                Operation::StoreLocal(self.locals.len() + index),
-                NONE,
-                NONE,
-                Value(binding.argument),
-            );
+            let slot = self.ensure_parallel_scalar_slot(index);
+            if self.is_float_value(binding.argument) {
+                self.emit(
+                    Operation::StoreFloatLocal(slot),
+                    NONE,
+                    NONE,
+                    Value(binding.argument),
+                );
+            } else {
+                self.emit(
+                    Operation::StoreLocal(slot),
+                    NONE,
+                    NONE,
+                    Value(binding.argument),
+                );
+            }
         }
         for (index, binding) in edge.bindings.iter().enumerate() {
-            self.unary(
-                Operation::LoadLocal(self.locals.len() + index),
-                Parameter(binding.parameter),
-                NONE,
-            );
+            let slot = self.ensure_parallel_scalar_slot(index);
+            if self.is_float_value(binding.parameter) {
+                self.unary(
+                    Operation::LoadFloatLocal(slot),
+                    Parameter(binding.parameter),
+                    NONE,
+                );
+            } else {
+                self.unary(
+                    Operation::LoadLocal(slot),
+                    Parameter(binding.parameter),
+                    NONE,
+                );
+            }
         }
         self.simple(Operation::Jump(Label::Block(self.machine, edge.target)));
         Ok(())
     }
 
-    fn terminator(&mut self, terminator: &Terminator) -> Result<(), String> {
+    fn terminator(
+        &mut self,
+        terminator: &Terminator,
+        result_placement: Option<&calling_conventions::ValuePlacement>,
+    ) -> Result<(), String> {
         match terminator {
             Terminator::Jump { successor, .. } => self.successor(successor)?,
             Terminator::Conditional {
@@ -332,19 +813,24 @@ impl Selector {
                 self.simple(Operation::Label(otherwise));
                 self.successor(when_false)?;
             }
+            Terminator::StructuralCase {
+                source,
+                path,
+                indices,
+                byte_offset,
+                layout,
+                cases,
+                ..
+            } => {
+                self.structural_case(source, path, indices, *byte_offset, layout, cases)?;
+            }
             Terminator::Return(returned) | Terminator::ReturnCleanup { returned, .. } => {
                 if let Terminator::ReturnCleanup { calls, .. } = terminator {
                     for (_, call) in calls {
                         self.call(call, None)?;
                     }
                 }
-                match returned.value {
-                    Returned::Unit => self.constant(Fixed(A0), 0),
-                    Returned::Value { value, scalar_type } => {
-                        self.outgoing(Fixed(A0), Value(value), scalar_type)
-                    }
-                    _ => return Err("linux_riscv64 does not return aggregates".into()),
-                }
+                self.return_value(&returned.value, result_placement)?;
                 self.simple(Operation::Leave);
                 self.simple(Operation::Return);
             }

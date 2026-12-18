@@ -16,7 +16,9 @@ mod scalar;
 mod storage;
 
 pub(crate) use callee_save_storage::stage_non_authoritative_callee_save_storage;
-pub use scalar::{ScalarFrame, plan_riscv64_frame, plan_scalar_frame};
+pub use scalar::{
+    Riscv64Frame, ScalarFrame, plan_riscv64_frame, plan_riscv64_frame_extended, plan_scalar_frame,
+};
 use storage::{FrameArea, place_storage};
 
 /// Derive the frame layout. `function_layout` enforces the slot, alignment,

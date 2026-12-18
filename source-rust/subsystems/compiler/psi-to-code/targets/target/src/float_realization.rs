@@ -178,6 +178,7 @@ impl TargetProfile {
             self,
             Self::LinuxArm64 | Self::MacosArm64 | Self::WindowsArm64
         );
+        let riscv = matches!(self, Self::LinuxRiscv64);
         let alpha = matches!(self, Self::AlphaBootstrap);
         let wasm = self.is_wasm();
         let controls = if alpha {
@@ -195,7 +196,7 @@ impl TargetProfile {
         } else {
             FloatControlObligation::CanonicalControls
         };
-        if !(x86 || arm || alpha || wasm) {
+        if !(x86 || arm || riscv || alpha || wasm) {
             CanonicalFloatRealization::Unsupported {
                 constraint: "the target declares no floating-point realization table",
             }

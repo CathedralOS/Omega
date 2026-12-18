@@ -34,13 +34,21 @@ Windows import library tables, and x86-64 interrupt gate address assembly.
 pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;
 
-/// LP64D scalar arguments use a0–a7. The standard frame chain reserves s0.
+/// LP64D scalar arguments use a0–a7 and fa0–fa7. The standard frame chain reserves s0.
 pub const RISCV_ARGUMENT_REGISTERS: std::ops::Range<u8> = 10..18;
 pub const RISCV_CALLEE_SAVED_REGISTERS: [u8; 12] = [8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
+pub const RISCV_FLOAT_ARGUMENT_REGISTERS: std::ops::Range<u8> = 10..18;
+pub const RISCV_FLOAT_CALLEE_SAVED_REGISTERS: [u8; 12] =
+    [8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
 
 fn riscv_caller_saved(number: u8) -> bool {
     // ra, t0–t2, a0–a7 and t3–t6. Never allocate zero, sp, gp or tp.
     matches!(number, 1 | 5..=7 | 10..=17 | 28..=31)
+}
+
+fn riscv_float_caller_saved(number: u8) -> bool {
+    // ft0–ft7, fa0–fa7 and ft8–ft11. Callee-saved are fs0–fs11 (f8, f9, f18–f27).
+    matches!(number, 0..=7 | 10..=17 | 28..=31)
 }
 
 /// Alpha passes eight volatile word arguments and returns a word in R0.

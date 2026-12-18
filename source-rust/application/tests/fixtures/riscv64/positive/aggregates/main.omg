@@ -1,0 +1,128 @@
+// Exercises LP64D aggregate passing & returns:
+// - Small struct (<= 8 bytes) in a0
+// - Medium struct (16 bytes) in a0..a1
+// - Large struct (32 bytes) via indirect caller copy + a0 sret return
+// - 2-f64 Homogeneous Float Aggregate (HFA) in fa0..fa1
+// - Mutable borrow @mutable LargeStruct mutation
+// - Tagged sum/enum construction and case matching
+
+data SmallPair {
+    left: i32;
+    right: i32;
+}
+
+data MediumPair {
+    first: i64;
+    second: i64;
+}
+
+data LargeQuad {
+    a: i64;
+    b: i64;
+    c: i64;
+    d: i64;
+}
+
+data Vec2 {
+    x: f64;
+    y: f64;
+}
+
+data Shape {
+    case Circle(radius: f64);
+    case Rect(width: i64, height: i64);
+}
+
+machine swap_small(
+    pair: SmallPair
+) -> SmallPair {
+    SmallPair { left: pair.right, right: pair.left }
+}
+
+machine add_medium(
+    left: MediumPair,
+    right: MediumPair
+) -> MediumPair {
+    MediumPair {
+        first: left.first +% right.first,
+        second: left.second +% right.second
+    }
+}
+
+machine combine_large(
+    left: LargeQuad,
+    right: LargeQuad,
+    scale: i64
+) -> LargeQuad {
+    LargeQuad {
+        a: (left.a +% right.a) *% scale,
+        b: (left.b +% right.b) *% scale,
+        c: (left.c +% right.c) *% scale,
+        d: (left.d +% right.d) *% scale
+    }
+}
+
+machine add_vec2(
+    left: Vec2,
+    right: Vec2
+) -> Vec2 {
+    Vec2 { x: left.x + right.x, y: left.y + right.y }
+}
+
+machine bump_large(
+    target: @mutable LargeQuad,
+    delta: i64
+) {
+    target.b = target.b +% delta;
+    target.d = target.d +% delta;
+}
+
+machine shape_score(
+    shape: @Shape
+) -> i64 {
+    transition shape {
+        Shape::Circle { radius } -> {
+            transition radius == 2.5 {
+                true -> 25i64,
+                false -> 0i64
+            }
+        },
+        Shape::Rect { width, height } -> width *% height
+    }
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine main()
+    crashes? Trap
+{
+    let small: SmallPair = swap_small(SmallPair { left: 11, right: 29 });
+    check(small.left == 29 && small.right == 11);
+
+    let med: MediumPair = add_medium(MediumPair { first: 100, second: -20 }, MediumPair { first: 23, second: 50 });
+    check(med.first == 123 && med.second == 30);
+
+    mutable quad: LargeQuad = combine_large(LargeQuad { a: 1, b: 2, c: 3, d: 4 }, LargeQuad { a: 10, b: 20, c: 30, d: 40 }, 2);
+    check(quad.a == 22 && quad.b == 44 && quad.c == 66 && quad.d == 88);
+    bump_large(@mutable quad, 6);
+    check(quad.b == 50 && quad.d == 94);
+
+    let vec: Vec2 = add_vec2(Vec2 { x: 1.5, y: 2.25 }, Vec2 { x: 3.5, y: 4.75 });
+    check(vec.x == 5.0 && vec.y == 7.0);
+
+    let circle: Shape = Shape::Circle { radius: 2.5 };
+    let rect: Shape = Shape::Rect { width: 6, height: 7 };
+    check(shape_score(@circle) == 25);
+    check(shape_score(@rect) == 42);
+}

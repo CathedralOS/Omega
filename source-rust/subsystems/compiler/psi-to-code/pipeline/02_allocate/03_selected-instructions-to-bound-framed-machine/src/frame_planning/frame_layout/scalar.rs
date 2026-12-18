@@ -1,7 +1,9 @@
 //! Shared storage layout for word-sized scalar register machines.
 use super::storage::{FrameArea, place_storage};
 use super::{FramePreservationPlacement, MAX_FRAME_BYTES, TargetFrameLayoutError, align_up_frame};
-use calling_conventions::{ALPHA_CALLEE_SAVED_REGISTERS, RISCV_CALLEE_SAVED_REGISTERS};
+use calling_conventions::{
+    ALPHA_CALLEE_SAVED_REGISTERS, RISCV_CALLEE_SAVED_REGISTERS, RISCV_FLOAT_CALLEE_SAVED_REGISTERS,
+};
 
 const WORD_BYTES: u64 = 8;
 
@@ -41,6 +43,121 @@ pub fn plan_scalar_frame(
         None,
     )
     .map_err(|error| format!("invalid Alpha frame: {error:?}"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Riscv64Frame {
+    pub size_bytes: u64,
+    pub local_offsets: Vec<u64>,
+    pub spill_offsets: Vec<u64>,
+    pub saved_int_registers: Vec<(u8, u64)>,
+    pub saved_float_registers: Vec<(u8, u64)>,
+}
+
+/// Plan an LP64D frame with variable-sized aligned locals, word-sized spill
+/// slots, and callee-saved integer (`s1..s11`) and floating-point (`fs0..fs11`)
+/// registers. The frame record (`fp`, `ra`) sits immediately below caller `sp`.
+pub fn plan_riscv64_frame_extended(
+    local_layouts: &[(u64, u64)],
+    spills: usize,
+    saved_int: &[u8],
+    saved_float: &[u8],
+) -> Result<Riscv64Frame, String> {
+    if let Some(register) = saved_int
+        .iter()
+        .find(|register| !RISCV_CALLEE_SAVED_REGISTERS.contains(register))
+    {
+        return Err(format!("x{register} is not an LP64D callee-saved register"));
+    }
+    if let Some(register) = saved_float
+        .iter()
+        .find(|register| !RISCV_FLOAT_CALLEE_SAVED_REGISTERS.contains(register))
+    {
+        return Err(format!(
+            "f{register} is not an LP64D callee-saved float register"
+        ));
+    }
+    let convention = register_environment::validated_riscv64_physical_register_model()
+        .model()
+        .convention_named("lp64d")
+        .ok_or("missing LP64D calling convention")?;
+    let int_registers = RISCV_CALLEE_SAVED_REGISTERS
+        .into_iter()
+        .filter(|register| *register != 8 && saved_int.contains(register));
+    let float_registers = RISCV_FLOAT_CALLEE_SAVED_REGISTERS
+        .into_iter()
+        .filter(|register| saved_float.contains(register));
+    layout_riscv64(
+        local_layouts,
+        spills,
+        int_registers,
+        float_registers,
+        convention.stack_alignment,
+    )
+    .map_err(|error| format!("invalid LP64D frame: {error:?}"))
+}
+
+fn layout_riscv64(
+    local_layouts: &[(u64, u64)],
+    spills: usize,
+    saved_int: impl Iterator<Item = u8>,
+    saved_float: impl Iterator<Item = u8>,
+    stack_alignment: u16,
+) -> Result<Riscv64Frame, TargetFrameLayoutError> {
+    let mut saves = FrameArea::empty();
+    let mut saved_int_registers = Vec::new();
+    for register in saved_int {
+        saved_int_registers.push((register, saves.reserve(WORD_BYTES, WORD_BYTES)?));
+    }
+    let mut saved_float_registers = Vec::new();
+    for register in saved_float {
+        saved_float_registers.push((register, saves.reserve(WORD_BYTES, WORD_BYTES)?));
+    }
+    let spill_bytes = u64::try_from(spills)
+        .ok()
+        .and_then(|count| count.checked_mul(WORD_BYTES))
+        .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
+    let (storage, (local_offsets, spill_base)) = place_storage(
+        0,
+        FramePreservationPlacement::AboveLocals,
+        saves,
+        Some(2 * WORD_BYTES),
+        |area| {
+            let mut local_offsets = Vec::with_capacity(local_layouts.len());
+            for &(byte_size, alignment) in local_layouts {
+                let align = alignment.max(1);
+                let offset = area.reserve(byte_size, align)?;
+                local_offsets.push(offset);
+            }
+            let spill_base = area.reserve(spill_bytes, WORD_BYTES)?;
+            Ok((local_offsets, spill_base))
+        },
+    )?;
+    let size_bytes = align_up_frame(storage.used_bytes, u64::from(stack_alignment))?;
+    if size_bytes > MAX_FRAME_BYTES {
+        return Err(TargetFrameLayoutError::GeometryOverflow);
+    }
+    for (_, offset) in &mut saved_int_registers {
+        *offset += storage.preservation_offset;
+    }
+    for (_, offset) in &mut saved_float_registers {
+        *offset += storage.preservation_offset;
+    }
+    let link_offset = storage
+        .link_offset
+        .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
+    saved_int_registers.push((8, link_offset));
+    saved_int_registers.push((1, link_offset + WORD_BYTES));
+    let spill_offsets = (0..spills)
+        .map(|index| spill_base + index as u64 * WORD_BYTES)
+        .collect();
+    Ok(Riscv64Frame {
+        size_bytes,
+        local_offsets,
+        spill_offsets,
+        saved_int_registers,
+        saved_float_registers,
+    })
 }
 
 /// The frame pointer points to the caller's sp. Put the two-word frame record
