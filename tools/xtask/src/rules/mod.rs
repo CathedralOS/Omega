@@ -168,7 +168,8 @@ pub(super) fn collect_files_with_ext(
         .map_err(read_error)?;
     paths.sort();
     for path in paths {
-        if path.file_name().is_some_and(|name| name == "target") {
+        // Omega packages such as psi-to-code/targets/target contain authored source.
+        if ext != "omg" && path.file_name().is_some_and(|name| name == "target") {
             continue;
         }
         if path.is_dir() {
