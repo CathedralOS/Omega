@@ -381,3 +381,73 @@ public machine test_move_buckets_intrusive_chain_and_fail_closed()
     );
     require_true(!bad_cap_res.ok);
 }
+
+data LargeLivenessScratch {
+    transfers: [|palt|::BlockTransferRow; 300];
+    succs: [u64; 300];
+    live_out: [u64; 300];
+    dom_matrix: [bool; 90000];
+}
+
+public machine test_unbounded_300_blocks_dominates_and_live_entries_fixpoint()
+    satisfies PlainAffineLivenessTransferredTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeLivenessScratch;
+    fill_300_blocks(@mutable scratch.transfers[..], @mutable scratch.succs[..], 0u64);
+
+    // 1. live_entries_fixpoint scales past the old 256-block cap without per-iteration popcount sweeps.
+    //    Chain 0 -> 1 -> ... -> 299 where block 299 uses bit 5, block 150 defines bit 5 and uses bit 2.
+    scratch.transfers[299u64].uses_mask = 32u64;
+    scratch.transfers[150u64].defs_mask = 32u64;
+    scratch.transfers[150u64].uses_mask = 4u64;
+    require_true(|palt|::live_entries_fixpoint(@scratch.transfers[..], @scratch.succs[0u64..299u64], @mutable scratch.live_out[..], 320u64));
+    require_true(scratch.live_out[299u64] == 32u64);
+    require_true(scratch.live_out[151u64] == 32u64);
+    require_true(scratch.live_out[150u64] == 4u64);
+    require_true(scratch.live_out[0u64] == 4u64);
+
+    // Negative twin: exhausted fuel fails closed and fills live_out with U64_MAX.
+    require_true(!|palt|::live_entries_fixpoint(@scratch.transfers[..], @scratch.succs[0u64..299u64], @mutable scratch.live_out[..], 10u64));
+    require_true(scratch.live_out[0u64] == |palt|::U64_MAX && scratch.live_out[299u64] == |palt|::U64_MAX);
+
+    // 2. dominates scales past the old 256-block cap (300 x 300 matrix).
+    scratch.dom_matrix[260u64 * 300u64 + 299u64] = true;
+    require_true(|palt|::dominates(@scratch.dom_matrix[..], 300u64, 260u64, 299u64));
+    require_true(!|palt|::dominates(@scratch.dom_matrix[..], 300u64, 299u64, 260u64));
+    // Negative twin: out-of-range block index fails closed.
+    require_true(!|palt|::dominates(@scratch.dom_matrix[..], 300u64, 300u64, 299u64));
+
+    machine fill_300_blocks(
+        transfers: @mutable [|palt|::BlockTransferRow],
+        succs: @mutable [u64],
+        idx: u64
+    )
+        requires transfers.length == 300u64 && succs.length == 300u64 && idx <= 300u64
+        terminates by 300u64 - idx
+    {
+        transition idx < 300u64 {
+            false -> {},
+            true -> {
+                let has_next: bool = idx + 1u64 < 300u64;
+                let slen: u64 = match has_next {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                match has_next {
+                    true -> {
+                        succs[idx] = idx + 1u64;
+                    },
+                    false -> {}
+                };
+                transfers[idx] = |palt|::BlockTransferRow {
+                    uses_mask: 0u64,
+                    defs_mask: 0u64,
+                    succ_start: idx,
+                    succ_len: slen
+                };
+                fill_300_blocks(transfers, succs, idx + 1u64)
+            }
+        }
+    }
+}
