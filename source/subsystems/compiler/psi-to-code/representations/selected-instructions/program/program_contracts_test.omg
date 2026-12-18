@@ -443,3 +443,140 @@ public machine test_contracts_unbounded_slices(
     require_true(!|pc|::contracts_contains_inlined_callee_slice(@callees[..], callee_count, extra_rec));
     require_true(callee_count == 40u64);
 }
+
+machine init_csr_params_16(
+    params: @mutable [|pc|::EntryParamContract],
+    i: u64
+)
+    requires params.length == 20u64 && i <= 16u64
+    terminates by 16u64 - i
+{
+    transition i < 16u64 {
+        false -> {},
+        true -> {
+            match i % 3u64 == 0u64 {
+                true -> {
+                    params[i] = |pc|::EntryParamContract {
+                        value_class: |pc|::VALUE_CLASS_ORDINARY,
+                        has_codec: true,
+                        codec_word: 0u64
+                    };
+                },
+                false ->
+                    match i % 3u64 == 1u64 {
+                        true -> {
+                            params[i] = |pc|::EntryParamContract {
+                                value_class: |pc|::VALUE_CLASS_BORROWED_SCALAR_REF,
+                                has_codec: true,
+                                codec_word: 8u64
+                            };
+                        },
+                        false -> {
+                            params[i] = |pc|::EntryParamContract {
+                                value_class: |pc|::VALUE_CLASS_BORROWED_SCALAR_REF,
+                                has_codec: false,
+                                codec_word: 0u64
+                            };
+                        }
+                    }
+            };
+            init_csr_params_16(params, i + 1u64)
+        }
+    }
+}
+
+machine init_csr_abis_20(
+    abis: @mutable [|pc|::FunctionAbiContractRowCsr],
+    pubs: @mutable [u64],
+    i: u64
+)
+    requires abis.length == 20u64 && pubs.length == 20u64 && i <= 20u64
+    terminates by 20u64 - i
+{
+    transition i < 20u64 {
+        false -> {},
+        true -> {
+            let mid: u64 = 100u64 + i * 10u64;
+            let p_start: u64 = match i == 0u64 {
+                true -> 0u64,
+                false -> 16u64
+            };
+            let p_cnt: u64 = match i == 0u64 {
+                true -> 16u64,
+                false -> 2u64
+            };
+            abis[i] = |pc|::FunctionAbiContractRowCsr {
+                machine_id: mid,
+                param_start: p_start,
+                param_count: p_cnt,
+                codec_count: p_cnt,
+                has_unclosed_scalar: false,
+                row_digest: 0x2000u64 + i
+            };
+            pubs[i] = mid;
+            init_csr_abis_20(abis, pubs, i + 1u64)
+        }
+    }
+}
+
+public machine test_contracts_csr_unbounded_params(
+    bufs: @mutable ProgramContractsTestBufs
+)
+    satisfies ProgramContractsTests::run
+    crashes? Trap
+{
+    let _touch: u64 = bufs.contracts.inlined_callee_count;
+    require_true(_touch == _touch);
+
+    // 20 functions (> MAX_CONTRACT_FUNCTIONS=16) where function 0 has 16 parameters (> MAX_CONTRACT_PARAMS=8).
+    mutable params: [|pc|::EntryParamContract; 20];
+    init_csr_params_16(@mutable params[..], 0u64);
+    params[16u64] = |pc|::EntryParamContract {
+        value_class: |pc|::VALUE_CLASS_ORDINARY,
+        has_codec: true,
+        codec_word: 0u64
+    };
+    params[17u64] = |pc|::EntryParamContract {
+        value_class: |pc|::VALUE_CLASS_BORROWED_SCALAR_REF,
+        has_codec: true,
+        codec_word: 8u64
+    };
+
+    mutable abis: [|pc|::FunctionAbiContractRowCsr; 20];
+    mutable pubs: [u64; 20];
+    init_csr_abis_20(@mutable abis[..], @mutable pubs[..], 0u64);
+
+    let header: |pc|::ProgramContractHeader = |pc|::ProgramContractHeader {
+        borrowed_storage_layouts_digest: 0x1111u64,
+        has_profile: true,
+        profile_id: 7u64,
+        publication_digest: 0x2222u64,
+        has_execution: true,
+        execution_entry: 290u64,
+        execution_digest: 0x3333u64
+    };
+    mutable out_header: |pc|::SealedProgramContractsHeader;
+    mutable out_abis: [|pc|::FunctionAbiContractRowCsr; 20];
+
+    // Positive twin: 20-function roster with 16-param function seals and supports O(log N) lookup.
+    require_true(|prog_ep|::prog_contracts_seal_csr(@header, @abis[..], @params[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_OK);
+    require_true(out_header.function_count == 20u64 && out_header.allow_opportunistic_vector_registers && out_header.metadata_digest != 0u64);
+    require_true(|prog_ep|::prog_contracts_find_function_abi_csr(@out_abis[..], 100u64) == 0u64);
+    require_true(|prog_ep|::prog_contracts_find_function_abi_csr(@out_abis[..], 290u64) == 19u64);
+    require_true(|prog_ep|::prog_contracts_find_function_abi_csr(@out_abis[..], 999u64) == 20u64);
+
+    // Negative twin 1: invalid codec at parameter index 15 (> 8) fails closed.
+    params[15u64].codec_word = 8u64;
+    require_true(|prog_ep|::prog_contracts_seal_csr(@header, @abis[..], @params[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC);
+    params[15u64].codec_word = 0u64;
+
+    // Negative twin 2: out-of-bounds param_start + param_count > params.length fails closed.
+    abis[19u64].param_start = 19u64;
+    require_true(|prog_ep|::prog_contracts_seal_csr(@header, @abis[..], @params[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_ERR_ENTRY_CODEC_COUNT_MISMATCH);
+    abis[19u64].param_start = 16u64;
+
+    // Negative twin 3: unsorted ABI row fails closed on both seal and binary search.
+    abis[19u64].machine_id = 280u64;
+    require_true(|prog_ep|::prog_contracts_seal_csr(@header, @abis[..], @params[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI);
+    require_true(|prog_ep|::prog_contracts_find_function_abi_csr(@abis[..], 100u64) == 20u64);
+}

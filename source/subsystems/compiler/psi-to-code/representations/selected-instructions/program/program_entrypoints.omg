@@ -15,6 +15,26 @@ public machine prog_is_valid_scalar_storage_codec_word(
     |sp_pc|::is_valid_scalar_storage_codec_word(word)
 }
 
+public machine prog_contracts_seal_csr(
+    header: @|sp_pc|::ProgramContractHeader,
+    function_abis: @[|sp_pc|::FunctionAbiContractRowCsr],
+    params: @[|sp_pc|::EntryParamContract],
+    publication_machines: @[u64],
+    out_header: @mutable |sp_pc|::SealedProgramContractsHeader,
+    out_function_abis: @mutable [|sp_pc|::FunctionAbiContractRowCsr]
+) -> u8 {
+    |sp_pc|::contracts_seal_csr(header, function_abis, params, publication_machines, out_header, out_function_abis)
+}
+
+public machine prog_contracts_find_function_abi_csr(
+    function_abis: @[|sp_pc|::FunctionAbiContractRowCsr],
+    machine_id: u64
+) -> u64
+    ensures result <= function_abis.length
+{
+    |sp_pc|::contracts_find_function_abi_csr(function_abis, machine_id)
+}
+
 public machine prog_provenance_is_empty(
     p: @|sp_prov|::SelectedInstructionProvenance
 ) -> bool {
