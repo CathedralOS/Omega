@@ -341,7 +341,9 @@ public const CRASH_MASK_ABORT: u8 = 2u8;
 public data FieldLayout [copy] {
     parameters: |inputs|::Formals;
     first: [u8; |sets|::CAPACITY];
-    // Scalar arrays have no entries in the flattened record field table.
+    // Only arrays crossing the structural return boundary need scalar
+    // result fields. Reserve their ranges after ordinary record layouts.
+    field_count: u64;
     array_elements: [ScalarType; |sets|::CAPACITY];
     // Materialize at construction so the frame dominates every indexed load.
     array_storage: [bool; |sets|::CAPACITY];
@@ -360,14 +362,20 @@ machine field_layout(
     terminates by |sets|::CAPACITY - index
 {
     transition {
-        index >= locals.count && index >= locals.total -> true,
+        index >= locals.count && index >= locals.total -> {
+            out.field_count = locals.total;
+            true
+        },
         index >= |sets|::CAPACITY || locals.total > out.fields.length -> false,
         // An array after a full table consumes no field slots.
         index < locals.count && locals.slots[index].first > 64 -> false,
         _ -> {
             match index < locals.count {
                 true -> {
-                    out.first[index] = locals.slots[index].first as u8;
+                    out.first[index] = match locals.slots[index].element.tag == 0 {
+                        true -> locals.slots[index].first as u8,
+                        false -> out.fields.length as u8
+                    };
                     out.array_elements[index] = admitted_type(locals.slots[index].element);
                 },
                 false -> {}
@@ -404,13 +412,68 @@ public machine local_field_type(
 // An intact record can be passed by value regardless of the target's
 // result registers. Retain the field range on both sides of a call.
 machine record_result(
+    layout: @mutable FieldLayout,
+    place: u64,
+    source: u64,
+    home: |local_records|::Place
+) -> |inputs|::RecordResult {
+    // A place can reach multiple returns. Reuse its layout after
+    // reserving it once, even when a later block returns it again.
+    transition {
+        home.extent == 0 -> field_result(layout, place, home),
+        home.element.tag == 0 || home.count != 0 || home.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> |inputs|::RecordResult { .. },
+        source == 0 || source > layout.first.length || source > layout.array_elements.length -> |inputs|::RecordResult { .. },
+        _ -> {
+            let scalar: ScalarType = layout.array_elements[source - 1];
+            let base: u64 = layout.first[source - 1] as u64;
+            let first: u64 = match base == layout.fields.length {
+                true -> layout.field_count,
+                false -> base
+            };
+            transition {
+                first >= layout.fields.length || home.extent > layout.fields.length - first -> |inputs|::RecordResult { .. },
+                _ -> {
+                    match base == layout.fields.length {
+                        true -> {
+                            fill(@mutable layout.fields[first..first + home.extent], scalar);
+                            layout.first[source - 1] = first as u8;
+                            layout.field_count = first + home.extent;
+                        },
+                        false -> {}
+                    };
+                    mutable leaves: |local_records|::Place = home;
+                    leaves.first = first;
+                    leaves.count = home.extent;
+                    field_result(layout, place, leaves)
+                }
+            }
+        }
+    }
+
+    machine fill(
+        fields: @mutable [ScalarType],
+        scalar: ScalarType
+    )
+        terminates by fields.length
+    {
+        transition fields.length > 0 {
+            true -> {
+                fields[0] = scalar;
+                fill(@mutable fields[1..], scalar)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine field_result(
     layout: @FieldLayout,
     place: u64,
     home: |local_records|::Place
 ) -> |inputs|::RecordResult {
     let invalid: |inputs|::RecordResult = |inputs|::RecordResult { .. };
     transition {
-        place == 0 || home.storage == 0 || home.count == 0 || home.case_count != 0 || home.extent != 0 -> invalid,
+        place == 0 || home.storage == 0 || home.count == 0 || home.case_count != 0 -> invalid,
         home.first > layout.fields.length || home.count > layout.fields.length - home.first -> invalid,
         !record_fields(@layout.fields[home.first..home.first + home.count], home.count) -> invalid,
         _ -> |inputs|::RecordResult {
@@ -1849,7 +1912,7 @@ machine read_operands(
                 _ -> {
                     let place: u64 = produced.prefix.slot_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
-                    let record: |inputs|::RecordResult = record_result(layout, place, home);
+                    let record: |inputs|::RecordResult = record_result(layout, place, place, home);
                     locals.ordered = locals.ordered || !entry;
                     // A linked return substitutes the callee's declared origins
                     // for this operation result. Keep its local ID until then.
@@ -2764,12 +2827,14 @@ machine read_ordinary_exit(
                 head.list_count_a != 0 || !count.ok || locals.result_place == 0 || source == 0 || source > locals.slots.length -> false,
                 _ -> {
                     let home: |local_records|::Place = locals.slots[source - 1];
-                    let record: |inputs|::RecordResult = record_result(@body.layout, locals.result_place, home);
+                    let record: |inputs|::RecordResult = record_result(@mutable body.layout, locals.result_place, source, home);
                     transition {
                         record.storage == 0 -> false,
                         body.record_result.storage != 0 && body.record_result.storage != home.storage -> false,
                         record.reference && !|local_records|::finish_reference(locals, source, true) -> false,
-                        !record.reference && (locals.open_reference != 0 || !|local_records|::pass_record(locals, source, |tags|::ACCESS_OWNED)) -> false,
+                        !record.reference && locals.open_reference != 0 -> false,
+                        home.extent != 0 && !|local_records|::pass_array(locals, source, |tags|::ACCESS_OWNED) -> false,
+                        home.extent == 0 && !record.reference && !|local_records|::pass_record(locals, source, |tags|::ACCESS_OWNED) -> false,
                         _ -> {
                             body.record_result = record;
                             body.result.scalar_type = result_carrier(@body.layout, record);
@@ -3834,7 +3899,7 @@ machine check_array_reads(
     terminates by ops.length - index
 {
     transition {
-        index == ops.length -> true,
+        index == ops.length -> array_returns(table, body, definitions, body.block_count),
         _ -> {
             let operation: ScalarOperation = ops[index];
             let place: u64 = operation.left;
@@ -3844,7 +3909,9 @@ machine check_array_reads(
             let observation: bool = storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0;
             let view: bool = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW;
             let read: bool = view || measure || observation || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
-            let construct: bool = scalar_array_constructor(@operation);
+            let output: u64 = operation.record_result.place;
+            let result: bool = output > 0 && output <= body.layout.array_elements.length && body.layout.array_elements[output - 1].tag != 0;
+            let construct: bool = scalar_array_constructor(@operation) || result;
             let slot: u64 = match read || construct || call {
                 true -> owner(table, body, index, body.block_count),
                 false -> 0
@@ -3852,12 +3919,17 @@ machine check_array_reads(
             let runtime: RuntimeIndex = operation.runtime_index;
             let ok: bool = match {
                 slot >= MAX_BLOCKS -> false,
-                call -> array_arguments(table, body, definitions, slot, args.first as u64, args.count as u64),
+                call && !array_arguments(table, body, definitions, slot, args.first as u64, args.count as u64) -> false,
                 construct -> {
+                    let destination: u64 = match result {
+                        true -> output,
+                        false -> place
+                    };
                     match {
-                        place <= (body.layout.parameters.span.count as u64) || place > definitions.blocks.length || definitions.blocks[place - 1] != 0 -> false,
+                        destination == 0 || destination <= (body.layout.parameters.span.count as u64) || destination > definitions.blocks.length || definitions.blocks[destination - 1] != 0 ->
+                            false,
                         _ -> {
-                            definitions.blocks[place - 1] = slot + 1;
+                            definitions.blocks[destination - 1] = slot + 1;
                             true
                         }
                     }
@@ -3885,6 +3957,40 @@ machine check_array_reads(
             };
             transition ok {
                 true -> check_array_reads(params, table, body, ops, definitions, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine array_returns(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    definitions: @mutable ArrayDefinitions,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let slot: u64 = body.first_block +| (remaining -| 1);
+    transition {
+        remaining == 0 -> true,
+        slot >= table.rows.length -> false,
+        _ -> {
+            let row: ScalarBlock = table.rows[slot];
+            let valid: bool = match row.exit {
+                ScalarExit::ReturnStructural { source,.. } ->
+                    source > 0 && source <= body.layout.array_elements.length && (body.layout.array_elements[source - 1].tag == 0 || array_use(
+                        table,
+                        body,
+                        definitions,
+                        slot,
+                        source,
+                        true
+                    )),
+                _ -> true
+            };
+            transition valid {
+                true -> array_returns(table, body, definitions, remaining - 1),
                 false -> false
             }
         }

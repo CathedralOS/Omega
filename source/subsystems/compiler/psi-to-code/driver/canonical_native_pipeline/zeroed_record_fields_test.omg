@@ -223,6 +223,42 @@ public machine test_record_jump_and_destination_agree_on_scalar_arity(
     require_ok(!admit_published(bufs, true));
 }
 
+public machine test_array_result_forwards_the_returned_registers_in_element_order(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    locals.layout.array_elements[0] = |scalar_body|::unsigned_type(8);
+    locals.layout.fields[0] = locals.layout.array_elements[0];
+    locals.layout.fields[1] = locals.layout.array_elements[0];
+    locals.next_register = 6;
+    let result: |inputs|::RecordResult = |inputs|::RecordResult { place: 1, storage: 2, count: 2, .. };
+    mutable at: u64 = 0;
+    require_ok(|places|::bind_result(@mutable locals, result, 4, true, @mutable bufs.bridge_workspace.input_program.operations[..], @mutable at));
+    require_ok(locals.arrays[0].live && locals.arrays[0].extent == 2);
+    bufs.bridge_workspace.input_program.arguments.count = 0;
+    let exit: |abstract_ir|::AdmittedBlockInput = |places|::return_fields(
+        @mutable locals,
+        1,
+        @mutable bufs.bridge_workspace.input_program.arguments,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at
+    );
+    require_ok(at == 0 && exit.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE);
+    require_ok(exit.returned_fields.start == 0 && exit.returned_fields.count == 2);
+    require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == 4 && bufs.bridge_workspace.input_program.arguments.values[1] == 5);
+
+    // A call that needs addressable storage cannot allocate it on a
+    // path where frame allocation is unavailable.
+    mutable escaped: |places|::LocalFields;
+    escaped.layout = locals.layout;
+    escaped.layout.array_storage[0] = true;
+    escaped.next_register = 6;
+    require_ok(!|places|::bind_result(@mutable escaped, result, 4, false, @mutable bufs.bridge_workspace.input_program.operations[..], @mutable at));
+}
+
 public machine test_reference_result_returns_the_pointer_and_reads_the_declared_width(
     bufs: @mutable RecordFieldTestBufs
 )
@@ -233,8 +269,8 @@ public machine test_reference_result_returns_the_pointer_and_reads_the_declared_
     locals.layout.fields[0] = |scalar_body|::signed_type(32);
     locals.next_register = 6;
     let result: |inputs|::RecordResult = |inputs|::RecordResult { reference: true, place: 1, storage: 2, count: 1, .. };
-    require_ok(|places|::bind_result(@mutable locals, result, 4));
     mutable at: u64 = 0;
+    require_ok(|places|::bind_result(@mutable locals, result, 4, true, @mutable bufs.bridge_workspace.input_program.operations[..], @mutable at));
     let exit: |abstract_ir|::AdmittedBlockInput = |places|::return_fields(
         @mutable locals,
         1,

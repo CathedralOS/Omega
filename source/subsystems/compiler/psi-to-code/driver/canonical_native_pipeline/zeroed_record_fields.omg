@@ -437,6 +437,8 @@ machine load_element(
     transition {
         !home.live || op.constant >= extent || extent > 4294967295u64 / 8u64 || op.right != 0 -> rejected,
         op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || width == 0 || width > 8 || stride == 0 || stride > 8 -> rejected,
+        op.left > 0 && op.left <= locals.homes.length && locals.homes[op.left - 1].count != 0 ->
+            load_field(locals, field_at(locals, op.left, op.constant), op.result.id, result_type, dest, out_input),
         op.left > 0 && op.left <= (locals.layout.parameters.span.count as u64) && op.left <= locals.homes.length -> {
             let field: LocalField = LocalField {
                 address: locals.homes[op.left - 1].address,
@@ -528,14 +530,27 @@ machine bind_reference(
     }
 }
 
+// Bind returned scalar leaves after the call has defined them. An array
+// that escapes by address needs a frame home dominating its uses.
 public machine bind_result(
     locals: @mutable LocalFields,
     result: |inputs|::RecordResult,
-    reg: u64
+    reg: u64,
+    in_entry_chain: bool,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
 ) -> bool {
-    transition result.reference {
-        true -> result.count == 1 && bind_reference(locals, result.place, reg),
-        false -> bind_record(locals, result.place, reg, result.count)
+    let place: u64 = result.place;
+    transition {
+        place == 0 -> true,
+        result.reference -> result.count == 1 && bind_reference(locals, place, reg),
+        result.count > locals.layout.fields.length || !bind_record(locals, place, reg, result.count) -> false,
+        place > locals.layout.array_elements.length || place > locals.layout.array_storage.length || place > locals.arrays.length -> false,
+        locals.layout.array_elements[place - 1].tag == 0 -> true,
+        _ -> {
+            locals.arrays[place - 1] = ArrayHome { live: true, extent: result.count as u32, .. };
+            !locals.layout.array_storage[place - 1] || record_address(locals, place, in_entry_chain, operations, cursor) != 0
+        }
     }
 }
 
@@ -589,6 +604,9 @@ public machine return_fields(
     let missing: |ir|::AdmittedBlockInput = |ir|::AdmittedBlockInput { .. };
     transition {
         place == 0 || place > locals.homes.length -> missing,
+        place > locals.arrays.length -> missing,
+        locals.arrays[place - 1].live && locals.homes[place - 1].count == 0 && (locals.homes[place - 1].address == 0 || !establish(locals, place, locals.arrays[place - 1].extent as u64)) ->
+            missing,
         _ -> {
             let count: u64 = locals.homes[place - 1].count;
             transition {

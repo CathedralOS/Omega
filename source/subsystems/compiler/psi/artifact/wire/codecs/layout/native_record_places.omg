@@ -767,8 +767,11 @@ public machine result_matches(
     multiplicity: u8
 ) -> bool {
     let row: u64 = storage_index(records, storage, 0);
-    row < records.length && (scalar_reference(records, row) || record_index(records, storage, true) == row) && declared != 0 && records[row].header.identity == declared
-        && records[row].header.multiplicity == multiplicity
+    row < records.length && (scalar_reference(records, row) || record_index(records, storage, true) == row || plain_storage(
+        @records[row],
+        |types|::TAG_FIXED_ARRAY,
+        records[row].header.declaration_identity == 0
+    )) && declared != 0 && records[row].header.identity == declared && records[row].header.multiplicity == multiplicity
 }
 
 machine read_storage(
