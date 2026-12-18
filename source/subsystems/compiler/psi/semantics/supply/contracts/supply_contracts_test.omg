@@ -408,3 +408,162 @@ public machine test_wired_all_supply_contracts_entrypoints()
     blocks[0u64].term_kind = |ec|::TERM_RETURN;
     expect(|ep|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 1u64, @block_params[..], @edge_args[..]) == |ec|::EXT_FAULT_RETURNS);
 }
+
+public machine test_unbounded_external_completions_past_legacy_caps()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    // 132-block CFG (past legacy blocks_len <= 128, frames <= 32, done <= 64 caps):
+    // B0..B61: filler crash blocks; B62 -> B63(v1) -> ... -> B131(v69) -> ExternalCompletion(v70).
+    // Formal param is v1; B_{63+k} (k = 0..68) has param v_{k+2} (69 block params total).
+    mutable formals: [u32; 1];
+    formals[0u64] = 1u32;
+    mutable block_params: [u32; 69];
+    mutable edge_args: [u32; 70];
+    mutable blocks: [|ec|::ExtBlockRow; 132];
+    fill_ext_chain(@mutable block_params[..], @mutable edge_args[..], @mutable blocks[..], 0u64);
+
+    mutable frames: [|ec|::TraceFrame; 72];
+    mutable done: [|ec|::TraceDoneEntry; 72];
+    mutable tiny_frames: [|ec|::TraceFrame; 32];
+    mutable tiny_done: [|ec|::TraceDoneEntry; 32];
+
+    // Positive: 132 blocks, 69-frame DFS stack, 69 memoized done entries -> EXT_OK.
+    expect(|ep|::validate_external_completion_machine_with_scratch(
+        true,
+        1u8,
+        false,
+        @formals[..],
+        1u64,
+        @blocks[..],
+        132u64,
+        @block_params[..],
+        @edge_args[..],
+        @mutable frames[..],
+        @mutable done[..]
+    ) == |ec|::EXT_OK);
+
+    // Negative twin 1: undersized frames scratch (< 69) fails closed.
+    let short_frames: |ec|::ReceivedResult = |ep|::received_value_with_scratch(
+        @formals[..],
+        1u64,
+        @blocks[..],
+        132u64,
+        @block_params[..],
+        @edge_args[..],
+        70u32,
+        @mutable tiny_frames[..],
+        @mutable done[..]
+    );
+    expect(!short_frames.found);
+
+    // Negative twin 2: undersized done scratch (< 69) fails closed instead of dropping memo entries.
+    let short_done: |ec|::ReceivedResult = |ep|::received_value_with_scratch(
+        @formals[..],
+        1u64,
+        @blocks[..],
+        132u64,
+        @block_params[..],
+        @edge_args[..],
+        70u32,
+        @mutable frames[..],
+        @mutable tiny_done[..]
+    );
+    expect(!short_done.found);
+
+    // Negative twin 3: mutating incoming edge argument to an unreceived value fails closed.
+    edge_args[68u64] = 9999u32;
+    expect(|ep|::validate_external_completion_machine_with_scratch(
+        true,
+        1u8,
+        false,
+        @formals[..],
+        1u64,
+        @blocks[..],
+        132u64,
+        @block_params[..],
+        @edge_args[..],
+        @mutable frames[..],
+        @mutable done[..]
+    ) == |ec|::EXT_FAULT_CHANGED_ARGS);
+
+    machine fill_ext_chain(
+        block_params: @mutable [u32],
+        edge_args: @mutable [u32],
+        blocks: @mutable [|ec|::ExtBlockRow],
+        idx: u64
+    )
+        requires block_params.length == 69u64 && edge_args.length == 70u64 &&
+        blocks.length == 132u64
+        requires idx <= 132u64
+        terminates by 132u64 - idx
+    {
+        transition idx < 132u64 {
+            false -> {},
+            true -> {
+                match idx < 62u64 {
+                    true -> {
+                        blocks[idx] = |ec|::ExtBlockRow {
+                            block_id: idx as u32,
+                            params_start: 0u64,
+                            params_len: 0u64,
+                            term_kind: |ec|::TERM_CRASH_OR_ELIM,
+                            ext_kind: 0u8,
+                            has_struct_args: false,
+                            target1: 0u32,
+                            args1_start: 0u64,
+                            args1_len: 0u64,
+                            target2: 0u32,
+                            args2_start: 0u64,
+                            args2_len: 0u64
+                        };
+                    },
+                    false -> {
+                        let step: u64 = idx - 62u64;
+                        edge_args[step] = (step + 1u64) as u32;
+                        let has_param: bool = step > 0u64;
+                        let p_start: u64 = match has_param {
+                            true -> step - 1u64,
+                            false -> 0u64
+                        };
+                        let p_len: u64 = match has_param {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        match has_param {
+                            true -> {
+                                block_params[step - 1u64] = (step + 1u64) as u32;
+                            },
+                            false -> {}
+                        };
+                        let is_last: bool = idx == 131u64;
+                        blocks[idx] = |ec|::ExtBlockRow {
+                            block_id: idx as u32,
+                            params_start: p_start,
+                            params_len: p_len,
+                            term_kind: match is_last {
+                                true -> |ec|::TERM_EXTERNAL_COMPLETION,
+                                false -> |ec|::TERM_JUMP
+                            },
+                            ext_kind: match is_last {
+                                true -> 1u8,
+                                false -> 0u8
+                            },
+                            has_struct_args: false,
+                            target1: match is_last {
+                                true -> 0u32,
+                                false -> (idx + 1u64) as u32
+                            },
+                            args1_start: step,
+                            args1_len: 1u64,
+                            target2: 0u32,
+                            args2_start: 0u64,
+                            args2_len: 0u64
+                        };
+                    }
+                };
+                fill_ext_chain(block_params, edge_args, blocks, idx + 1u64)
+            }
+        }
+    }
+}

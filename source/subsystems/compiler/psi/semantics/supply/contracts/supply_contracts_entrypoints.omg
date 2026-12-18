@@ -108,3 +108,53 @@ public machine validate_external_completion_machine(
         edge_args
     )
 }
+
+public machine received_value_with_scratch(
+    formals: @[u32],
+    formals_len: u64,
+    blocks: @[|ec|::ExtBlockRow],
+    blocks_len: u64,
+    block_params: @[u32],
+    edge_args: @[u32],
+    value_id: u32,
+    frames: @mutable [|ec|::TraceFrame],
+    done: @mutable [|ec|::TraceDoneEntry]
+) -> |ec|::ReceivedResult
+    requires formals_len <= formals.length
+    requires blocks_len <=
+    blocks.length
+{
+    |ec|::received_value_with_scratch(formals, formals_len, blocks, blocks_len, block_params, edge_args, value_id, frames, done)
+}
+
+public machine validate_external_completion_machine_with_scratch(
+    has_ext_requirement: bool,
+    expected_kind: u8,
+    has_struct_params: bool,
+    formals: @[u32],
+    formals_len: u64,
+    blocks: @[|ec|::ExtBlockRow],
+    blocks_len: u64,
+    block_params: @[u32],
+    edge_args: @[u32],
+    frames: @mutable [|ec|::TraceFrame],
+    done: @mutable [|ec|::TraceDoneEntry]
+) -> u8
+    requires formals_len <= formals.length
+    requires blocks_len <=
+    blocks.length
+{
+    |ec|::validate_external_completion_machine_with_scratch(
+        has_ext_requirement,
+        expected_kind,
+        has_struct_params,
+        formals,
+        formals_len,
+        blocks,
+        blocks_len,
+        block_params,
+        edge_args,
+        frames,
+        done
+    )
+}
