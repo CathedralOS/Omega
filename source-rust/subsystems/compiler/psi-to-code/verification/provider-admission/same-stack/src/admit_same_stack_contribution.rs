@@ -113,8 +113,12 @@ impl AdmittedSameStackContribution {
         receipts: impl IntoIterator<Item = [u8; 32]>,
     ) -> Self {
         let mut receipts: Vec<[u8; 32]> = receipts.into_iter().collect();
-        receipts.sort_unstable();
-        receipts.dedup();
+        if receipts.len() > 1 {
+            if !receipts.is_sorted() {
+                receipts.sort_unstable();
+            }
+            receipts.dedup();
+        }
         if receipts.is_empty() {
             return self;
         }
@@ -131,8 +135,12 @@ impl AdmittedSameStackContribution {
             self.hosted_foreign_frames = receipts;
         } else {
             self.hosted_foreign_frames.extend(receipts);
-            self.hosted_foreign_frames.sort_unstable();
-            self.hosted_foreign_frames.dedup();
+            if self.hosted_foreign_frames.len() > 1 {
+                if !self.hosted_foreign_frames.is_sorted() {
+                    self.hosted_foreign_frames.sort_unstable();
+                }
+                self.hosted_foreign_frames.dedup();
+            }
         }
         self
     }

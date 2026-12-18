@@ -7,5 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "provider_cohorts" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
-    _ = builder.tests.group::<|test|::ProviderCohortsTests::run>();
+    _ = builder.tests.group::<|test|::ProviderCohortsTests::run, |test|::run_provider_cohorts_test>();
 }

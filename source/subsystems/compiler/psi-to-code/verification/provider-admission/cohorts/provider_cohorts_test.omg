@@ -8,6 +8,14 @@ public trait ProviderCohortsTests {
         crashes? Trap;
 }
 
+public data ProviderCohortsTestFn = machine() crashes? Trap;
+
+public machine run_provider_cohorts_test<const Test: ProviderCohortsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

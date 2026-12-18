@@ -6,6 +6,15 @@ public trait SourceEvaluatedBindingsTests {
         reaches none;
 }
 
+public data SourceEvaluatedBindingsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_source_evaluated_bindings_test<const Test: SourceEvaluatedBindingsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

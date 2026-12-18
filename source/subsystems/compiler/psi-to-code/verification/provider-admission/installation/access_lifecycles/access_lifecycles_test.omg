@@ -6,6 +6,15 @@ public trait AccessLifecyclesTests {
         reaches none;
 }
 
+public data AccessLifecyclesTestFn = machine() crashes? Trap reaches none;
+
+public machine run_access_lifecycles_test<const Test: AccessLifecyclesTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

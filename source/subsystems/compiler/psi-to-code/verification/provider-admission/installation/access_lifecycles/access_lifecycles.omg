@@ -1630,9 +1630,9 @@ machine bind_profile_operands_loop(
                                                                     || call_row.scalar_argument_count != 0 {
                                                                 true -> STATUS_ERR_PROFILE_CALL_ARGS_INVALID,
                                                                 _ ->
-                                                                    match storage_arg.path_len > MAX_PATH_SEGMENTS || call_row.supplied_storage_path_len > MAX_PATH_SEGMENTS {
-                                                                        true -> STATUS_ERR_EXTENT_MISMATCH,
-                                                                        _ ->
+                                                                    match storage_arg.path_len <= MAX_PATH_SEGMENTS && call_row.supplied_storage_path_len <= MAX_PATH_SEGMENTS {
+                                                                        false -> STATUS_ERR_EXTENT_MISMATCH,
+                                                                        true ->
                                                                             match operand.occupied && !input.plan.has_owner_storage_path {
                                                                                 true -> STATUS_ERR_OWNER_PATH_MISSING,
                                                                                 _ ->
@@ -3582,9 +3582,9 @@ machine al_require_image_contract_unbounded(
                     match schema.shape_kind != SHAPE_RECORD {
                         true -> STATUS_ERR_NOT_RECORD_IMAGE,
                         _ ->
-                            match plan.image_field_count > MAX_IMAGE_FIELDS || schema.field_count > MAX_FIELDS {
-                                true -> STATUS_ERR_IMAGE_FIELD_ABSENT,
-                                _ ->
+                            match plan.image_field_count <= MAX_IMAGE_FIELDS && schema.field_count <= MAX_FIELDS {
+                                false -> STATUS_ERR_IMAGE_FIELD_ABSENT,
+                                true ->
                                     match plan.operation_kind == LIFECYCLE_OPERATION_INITIALIZE && !al_all_image_fields_present(
                                             @plan.image_fields[..],
                                             0,

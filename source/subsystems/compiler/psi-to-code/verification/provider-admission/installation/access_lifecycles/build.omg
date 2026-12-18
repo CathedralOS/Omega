@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_access_lifecycles" };
-    _ = builder.tests.group::<|altest|::AccessLifecyclesTests::run>();
+    _ = builder.tests.group::<|altest|::AccessLifecyclesTests::run, |altest|::run_access_lifecycles_test>();
 }

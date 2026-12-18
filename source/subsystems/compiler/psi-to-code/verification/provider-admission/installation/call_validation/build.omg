@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_call_validation" };
-    _ = builder.tests.group::<|irtest|::ProviderCallValidationTests::run>();
+    _ = builder.tests.group::<|irtest|::ProviderCallValidationTests::run, |irtest|::run_provider_call_validation_test>();
 }

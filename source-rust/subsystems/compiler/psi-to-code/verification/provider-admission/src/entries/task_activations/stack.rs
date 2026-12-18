@@ -70,10 +70,18 @@ pub(super) fn validate_task_stack_frame_summary(
             )));
         }
     }
-    summary.calls.sort_unstable();
-    summary.calls.dedup();
-    summary.unresolved_calls.sort_unstable();
-    summary.unresolved_calls.dedup();
+    if summary.calls.len() > 1 {
+        if !summary.calls.is_sorted() {
+            summary.calls.sort_unstable();
+        }
+        summary.calls.dedup();
+    }
+    if summary.unresolved_calls.len() > 1 {
+        if !summary.unresolved_calls.is_sorted() {
+            summary.unresolved_calls.sort_unstable();
+        }
+        summary.unresolved_calls.dedup();
+    }
     Ok(ValidatedTaskStackFrameSummary(summary))
 }
 
@@ -85,10 +93,21 @@ pub(super) fn task_stack_frame_validation_identity(
     calls: &[u64],
     unresolved_calls: &[UnresolvedCallSite],
 ) -> u64 {
-    let mut calls = calls.to_vec();
-    calls.sort_unstable();
-    let mut unresolved_calls = unresolved_calls.to_vec();
-    unresolved_calls.sort_unstable();
+    let calls: std::borrow::Cow<'_, [u64]> = if calls.len() <= 1 || calls.is_sorted() {
+        std::borrow::Cow::Borrowed(calls)
+    } else {
+        let mut owned = calls.to_vec();
+        owned.sort_unstable();
+        std::borrow::Cow::Owned(owned)
+    };
+    let unresolved_calls: std::borrow::Cow<'_, [UnresolvedCallSite]> =
+        if unresolved_calls.len() <= 1 || unresolved_calls.is_sorted() {
+            std::borrow::Cow::Borrowed(unresolved_calls)
+        } else {
+            let mut owned = unresolved_calls.to_vec();
+            owned.sort_unstable();
+            std::borrow::Cow::Owned(owned)
+        };
     let mut hash = Fnv1a::new();
     hash.byte(0x56);
     hash.u64(frame);
@@ -96,7 +115,7 @@ pub(super) fn task_stack_frame_validation_identity(
     hash.u64(local_bytes);
     hash.u64(alignment);
     hash.u64(calls.len() as u64);
-    for call in &calls {
+    for call in calls.as_ref() {
         hash.byte(1);
         hash.u64(*call);
     }
@@ -274,14 +293,22 @@ pub(super) fn compose_task_stack_demand(
         .iter()
         .map(|(_, summary)| summary.summary().validation)
         .collect();
-    frame_validations.sort_unstable();
-    frame_validations.dedup();
+    if frame_validations.len() > 1 {
+        if !frame_validations.is_sorted() {
+            frame_validations.sort_unstable();
+        }
+        frame_validations.dedup();
+    }
     let mut unresolved_calls: Vec<UnresolvedCallSite> = frames
         .iter()
         .flat_map(|(_, summary)| summary.summary().unresolved_calls.iter().cloned())
         .collect();
-    unresolved_calls.sort_unstable();
-    unresolved_calls.dedup();
+    if unresolved_calls.len() > 1 {
+        if !unresolved_calls.is_sorted() {
+            unresolved_calls.sort_unstable();
+        }
+        unresolved_calls.dedup();
+    }
     let identity = composition_report_fingerprint(root, &frames, bytes, alignment);
     Ok(ComposedTaskStackDemand {
         identity,

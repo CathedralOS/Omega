@@ -3186,12 +3186,12 @@ machine fa_csr_extract_fixed_case(
                                             out
                                         },
                                         false ->
-                                            match cl.fields_start > case_fields.length || cl.fields_len > case_fields.length - cl.fields_start {
-                                                true -> {
+                                            match cl.fields_start <= case_fields.length && cl.fields_len <= case_fields.length - cl.fields_start {
+                                                false -> {
                                                     out.status = FA_ERR_CAPACITY_EXCEEDED;
                                                     out
                                                 },
-                                                false -> {
+                                                true -> {
                                                     out.fixed_case.tag = cl.tag_value;
                                                     out.fixed_case.field_count = role_n_raw;
                                                     let f_st: u64 = fa_csr_fill_case_roles(

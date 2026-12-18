@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_task_activations" };
-    _ = builder.tests.group::<|tatest|::TaskActivationsTests::run>();
+    _ = builder.tests.group::<|tatest|::TaskActivationsTests::run, |tatest|::run_task_activations_test>();
 }

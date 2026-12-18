@@ -6,6 +6,15 @@ public trait ProviderInstallationAndBindingsTests {
         reaches none;
 }
 
+public data ProviderInstallationAndBindingsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_provider_installation_and_bindings_test<const Test: ProviderInstallationAndBindingsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

@@ -5,6 +5,14 @@ public trait SettlementAndInstallationTests {
         crashes? Trap;
 }
 
+public data SettlementAndInstallationTestFn = machine() crashes? Trap;
+
+public machine run_settlement_and_installation_test<const Test: SettlementAndInstallationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
