@@ -9,6 +9,7 @@ use publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_semantics_structural_projections}/primitive_place.omg as place;
+use {wire}/codec_bytes.omg as bytes;
 
 // 1. envelope.omg
 public machine envelope_is_resource_refusal(
@@ -39,6 +40,26 @@ public machine scalar_carrier_bounds(
     ty: |scalar|::ScalarType
 ) -> |goal|::FixedBounds {
     |integer|::scalar_carrier_bounds(ty)
+}
+
+public machine write_contract_requires_list_with_scratch(
+    out: @mutable [u8],
+    offset: u64,
+    props: @[|integer|::ScalarContractProp],
+    pool: @mutable [u8],
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    order: @mutable [u64]
+) -> |bytes|::WriteResult {
+    |integer|::write_contract_requires_list_with_scratch(out, offset, props, pool, starts, lens, order)
+}
+
+public machine write_contract_ensures_list_unbounded(
+    out: @mutable [u8],
+    offset: u64,
+    props: @[|integer|::ScalarContractProp]
+) -> |bytes|::WriteResult {
+    |integer|::write_contract_ensures_list_unbounded(out, offset, props)
 }
 
 // 3. measured_index_evidence.omg
