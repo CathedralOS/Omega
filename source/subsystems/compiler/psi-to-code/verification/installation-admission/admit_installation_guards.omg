@@ -138,117 +138,193 @@ public machine req_placement_key(
     }
 }
 
-machine insert_entry_iter(
-    buf: @mutable [PlacementKey],
-    pos: u64,
-    key: PlacementKey
+machine heapsort_placement_entries(
+    entries: @mutable [PlacementKey],
+    count: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires count <= entries.length
 {
-    transition (pos == 0u64) {
-        true -> {
-            buf[0u64] = key;
-        },
+    transition count <= 1u64 {
+        true -> {},
         false -> {
-            let prev: PlacementKey = buf[pos - 1u64];
-            transition (!placement_key_lt(key, prev)) {
-                true -> {
-                    buf[pos] = key;
-                },
-                false -> {
-                    buf[pos] = prev;
-                    insert_entry_iter(buf, pos - 1u64, key)
+            build_max_heap(entries, count, count / 2u64);
+            extract_max_heap(entries, count);
+        }
+    }
+
+    machine sift_down_entry(
+        heap_entries: @mutable [PlacementKey],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap_entries.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match placement_key_lt(heap_entries[left_child], heap_entries[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match placement_key_lt(heap_entries[root_index], heap_entries[largest_child]) {
+                            true -> {
+                                let saved: PlacementKey = heap_entries[root_index];
+                                heap_entries[root_index] = heap_entries[largest_child];
+                                heap_entries[largest_child] = saved;
+                                sift_down_entry(heap_entries, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_entries_iter(
-    buf: @mutable [PlacementKey],
-    len: u64,
-    entry_index: u64
-)
-    requires len <= buf.length && entry_index <= len
-    terminates by len - entry_index
-{
-    transition (entry_index >= len) {
-        true -> {},
-        false -> {
-            transition (entry_index > 0u64) {
-                true -> {
-                    let prev_index: u64 = entry_index - 1u64;
-                    let prev: PlacementKey = buf[prev_index];
-                    let key: PlacementKey = buf[entry_index];
-                    transition (placement_key_lt(key, prev)) {
-                        true -> {
-                            buf[entry_index] = prev;
-                            insert_entry_iter(buf, prev_index, key);
-                            sort_entries_iter(buf, len, entry_index + 1u64)
-                        },
-                        false -> sort_entries_iter(buf, len, entry_index + 1u64)
-                    }
-                },
-                false -> sort_entries_iter(buf, len, entry_index + 1u64)
+    machine build_max_heap(
+        heap_entries: @mutable [PlacementKey],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_entries.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_entry(heap_entries, heap_size, start_index, 64u64);
+                build_max_heap(heap_entries, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_entries: @mutable [PlacementKey],
+        heap_size: u64
+    )
+        requires heap_size <= heap_entries.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: PlacementKey = heap_entries[0u64];
+                heap_entries[0u64] = heap_entries[last_index];
+                heap_entries[last_index] = saved;
+                sift_down_entry(heap_entries, last_index, 0u64, 64u64);
+                extract_max_heap(heap_entries, last_index)
             }
         }
     }
 }
 
-machine insert_req_iter(
-    buf: @mutable [InstalledStackRequirement],
-    pos: u64,
-    key: InstalledStackRequirement
+machine heapsort_stack_requirements(
+    requirements: @mutable [InstalledStackRequirement],
+    count: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires count <= requirements.length
 {
-    transition (pos == 0u64) {
-        true -> {
-            buf[0u64] = key;
-        },
+    transition count <= 1u64 {
+        true -> {},
         false -> {
-            let prev: InstalledStackRequirement = buf[pos - 1u64];
-            transition (!placement_key_lt(req_placement_key(key), req_placement_key(prev))) {
-                true -> {
-                    buf[pos] = key;
-                },
-                false -> {
-                    buf[pos] = prev;
-                    insert_req_iter(buf, pos - 1u64, key)
+            build_max_heap(requirements, count, count / 2u64);
+            extract_max_heap(requirements, count);
+        }
+    }
+
+    machine sift_down_requirement(
+        heap_reqs: @mutable [InstalledStackRequirement],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap_reqs.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match placement_key_lt(req_placement_key(heap_reqs[left_child]), req_placement_key(heap_reqs[right_child])) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match placement_key_lt(req_placement_key(heap_reqs[root_index]), req_placement_key(heap_reqs[largest_child])) {
+                            true -> {
+                                let saved: InstalledStackRequirement = heap_reqs[root_index];
+                                heap_reqs[root_index] = heap_reqs[largest_child];
+                                heap_reqs[largest_child] = saved;
+                                sift_down_requirement(heap_reqs, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_reqs_iter(
-    buf: @mutable [InstalledStackRequirement],
-    len: u64,
-    req_index: u64
-)
-    requires len <= buf.length && req_index <= len
-    terminates by len - req_index
-{
-    transition (req_index >= len) {
-        true -> {},
-        false -> {
-            transition (req_index > 0u64) {
-                true -> {
-                    let prev_index: u64 = req_index - 1u64;
-                    let prev: InstalledStackRequirement = buf[prev_index];
-                    let key: InstalledStackRequirement = buf[req_index];
-                    transition (placement_key_lt(req_placement_key(key), req_placement_key(prev))) {
-                        true -> {
-                            buf[req_index] = prev;
-                            insert_req_iter(buf, prev_index, key);
-                            sort_reqs_iter(buf, len, req_index + 1u64)
-                        },
-                        false -> sort_reqs_iter(buf, len, req_index + 1u64)
-                    }
-                },
-                false -> sort_reqs_iter(buf, len, req_index + 1u64)
+    machine build_max_heap(
+        heap_reqs: @mutable [InstalledStackRequirement],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_reqs.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_requirement(heap_reqs, heap_size, start_index, 64u64);
+                build_max_heap(heap_reqs, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_reqs: @mutable [InstalledStackRequirement],
+        heap_size: u64
+    )
+        requires heap_size <= heap_reqs.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: InstalledStackRequirement = heap_reqs[0u64];
+                heap_reqs[0u64] = heap_reqs[last_index];
+                heap_reqs[last_index] = saved;
+                sift_down_requirement(heap_reqs, last_index, 0u64, 64u64);
+                extract_max_heap(heap_reqs, last_index)
             }
         }
     }
@@ -360,10 +436,7 @@ machine maybe_sort_entries(
 )
     requires len <= buf.length
 {
-    transition (len <= 1u64) {
-        true -> {},
-        false -> sort_entries_iter(buf, len, 1u64)
-    }
+    heapsort_placement_entries(buf, len);
 }
 
 machine maybe_sort_reqs(
@@ -372,10 +445,7 @@ machine maybe_sort_reqs(
 )
     requires len <= buf.length
 {
-    transition (len <= 1u64) {
-        true -> {},
-        false -> sort_reqs_iter(buf, len, 1u64)
-    }
+    heapsort_stack_requirements(buf, len);
 }
 
 machine has_dup_entries(
@@ -453,20 +523,28 @@ machine active_ops_canonical(
     }
 }
 
-machine contains_op_iter(
+machine contains_op_bsearch(
     ops: @[OperationKey],
     target: OperationKey,
-    idx: u64
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
 ) -> bool
-    requires idx <= ops.length
-    terminates by ops.length - idx
+    requires low_index <= high_index && high_index <= ops.length
+    terminates by remaining_steps
 {
-    transition (idx >= ops.length) {
-        true -> false,
-        false -> {
-            transition (op_key_eq(ops[idx], target)) {
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> false,
+        true -> {
+            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
+            let middle_op: OperationKey = ops[middle_index];
+            match op_key_eq(middle_op, target) {
                 true -> true,
-                false -> contains_op_iter(ops, target, idx + 1u64)
+                false ->
+                    match op_key_lt(middle_op, target) {
+                        true -> contains_op_bsearch(ops, target, middle_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> contains_op_bsearch(ops, target, low_index, middle_index, remaining_steps - 1u64)
+                    }
             }
         }
     }
@@ -491,7 +569,7 @@ machine check_surviving_placements_iter(
         false -> {
             let e: PlacementKey = entries[e_idx];
             let op: OperationKey = OperationKey { machine_id: e.machine_id, operation_id: e.operation_id };
-            let is_active: bool = contains_op_iter(active_ops, op, 0u64);
+            let is_active: bool = contains_op_bsearch(active_ops, op, 0u64, active_ops.length, 64u64);
             transition (!is_active) {
                 true -> check_surviving_placements_iter(entries, entries_len, active_ops, reqs, reqs_len, e_idx + 1u64, r_idx),
                 false -> {

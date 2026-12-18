@@ -839,3 +839,131 @@ public machine test_arrival_simultaneous_placements_csr_past_64_vectors(
     let collide_rc: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries72[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
     require_true(collide_rc == |arr|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
 }
+
+machine fill_reverse_guard_entries_80(
+    entries: @mutable [|grd|::PlacementKey],
+    cursor_index: u64
+)
+    requires entries.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            entries[cursor_index] = |grd|::PlacementKey {
+                machine_id: 10u32 + ((reverse_slot / 16u64) as u32),
+                operation_id: 100u32 + ((reverse_slot % 16u64) as u32),
+                placement_index: reverse_slot
+            };
+            fill_reverse_guard_entries_80(entries, cursor_index + 1u64)
+        }
+    }
+}
+
+machine fill_active_ops_and_reverse_reqs_40(
+    active_ops: @mutable [|grd|::OperationKey],
+    reqs: @mutable [|grd|::InstalledStackRequirement],
+    cursor_index: u64
+)
+    requires active_ops.length >= 40u64 && reqs.length >= 40u64 && cursor_index <= 40u64
+    terminates by 40u64 - cursor_index
+{
+    transition cursor_index == 40u64 {
+        true -> {},
+        false -> {
+            let even_slot: u64 = cursor_index * 2u64;
+            active_ops[cursor_index] = |grd|::OperationKey {
+                machine_id: 10u32 + ((even_slot / 16u64) as u32),
+                operation_id: 100u32 + ((even_slot % 16u64) as u32)
+            };
+            let reverse_even_slot: u64 = (39u64 - cursor_index) * 2u64;
+            reqs[cursor_index] = |grd|::InstalledStackRequirement {
+                installation_machine: 10u32 + ((reverse_even_slot / 16u64) as u32),
+                operation_id: 100u32 + ((reverse_even_slot % 16u64) as u32),
+                placement_index: reverse_even_slot,
+                psi: 9001u64,
+                target: 7u32,
+                entry_machine: 10u32,
+                body_bytes: 64u64,
+                bridge_bytes: 32u64,
+                call_stack_bias: 16u64,
+                alignment: 16u32,
+                has_fault_exclusion: false,
+                has_arrival: false,
+                arrival_root_reserve: 0u64,
+                arrival_domain_bytes: 0u64
+            };
+            fill_active_ops_and_reverse_reqs_40(active_ops, reqs, cursor_index + 1u64)
+        }
+    }
+}
+
+public machine test_admit_planned_guards_heapsort_and_bsearch_80(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    crashes? Trap
+{
+    let program: |grd|::BoundInstalledEntry = |grd|::BoundInstalledEntry { psi: 9001u64, target: 7u32, machine_id: 10u32 };
+    let entry_exec: |grd|::InstalledEntryExecution = |grd|::InstalledEntryExecution {
+        present: true,
+        psi: 9001u64,
+        target: 7u32,
+        machine_id: 10u32,
+        is_current_in_cohort: true,
+        permits_vector_registers: true
+    };
+    mutable entries_80: [|grd|::PlacementKey; 80];
+    mutable active_ops_40: [|grd|::OperationKey; 40];
+    mutable reqs_40: [|grd|::InstalledStackRequirement; 40];
+    fill_reverse_guard_entries_80(@mutable entries_80[..], 0u64);
+    fill_active_ops_and_reverse_reqs_40(@mutable active_ops_40[..], @mutable reqs_40[..], 0u64);
+
+    let ok_out: |grd|::PlannedGuardsOutcome = |grd|::admit_planned_guards(
+        program,
+        9001u64,
+        9001u64,
+        entry_exec,
+        @mutable entries_80[..],
+        80u64,
+        @mutable reqs_40[..],
+        40u64,
+        @active_ops_40[..]
+    );
+    require_true(ok_out.status == |grd|::GUARD_OK && ok_out.requirements_len == 40u64 && ok_out.permits_opportunistic_vectors);
+    // Verify entries and requirements are sorted ascending after heapsort.
+    require_true(entries_80[0u64].placement_index == 0u64 && entries_80[79u64].placement_index == 79u64);
+    require_true(reqs_40[0u64].placement_index == 0u64 && reqs_40[39u64].placement_index == 78u64);
+
+    // Negative twin: duplicate entry fails closed with GUARD_ERR_DUPLICATE_ENTRY_OR_REQ.
+    mutable dup_entries: [|grd|::PlacementKey; 80];
+    fill_reverse_guard_entries_80(@mutable dup_entries[..], 0u64);
+    dup_entries[0u64] = dup_entries[79u64];
+    let dup_out: |grd|::PlannedGuardsOutcome = |grd|::admit_planned_guards(
+        program,
+        9001u64,
+        9001u64,
+        entry_exec,
+        @mutable dup_entries[..],
+        80u64,
+        @mutable reqs_40[..],
+        40u64,
+        @active_ops_40[..]
+    );
+    require_true(dup_out.status == |grd|::GUARD_ERR_DUPLICATE_ENTRY_OR_REQ);
+
+    // Negative twin: missing surviving requirement for an active op fails closed.
+    let short_out: |grd|::PlannedGuardsOutcome = |grd|::admit_planned_guards(
+        program,
+        9001u64,
+        9001u64,
+        entry_exec,
+        @mutable entries_80[..],
+        80u64,
+        @mutable reqs_40[..],
+        39u64,
+        @active_ops_40[..]
+    );
+    require_true(short_out.status == |grd|::GUARD_ERR_SURVIVING_PLACEMENTS_DIFFER);
+}
