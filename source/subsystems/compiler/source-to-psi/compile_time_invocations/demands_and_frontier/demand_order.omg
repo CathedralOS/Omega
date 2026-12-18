@@ -93,32 +93,6 @@ machine holder_binding_equals(
     |demand_types|::symbol_key_equals(left.symbol, right.symbol) && left.value_index == right.value_index
 }
 
-machine insert_holder_binding_into_prefix(
-    bindings: @mutable [HolderBinding],
-    candidate: HolderBinding,
-    cursor_index: u64
-)
-    reaches none
-    requires cursor_index < bindings.length
-    terminates by cursor_index
-{
-    transition cursor_index > 0u64 {
-        false -> {
-            bindings[0u64] = candidate;
-        },
-        true ->
-            match holder_binding_less(candidate, bindings[cursor_index - 1u64]) {
-                false -> {
-                    bindings[cursor_index] = candidate;
-                },
-                true -> {
-                    bindings[cursor_index] = bindings[cursor_index - 1u64];
-                    insert_holder_binding_into_prefix(bindings, candidate, cursor_index - 1u64)
-                }
-            }
-    }
-}
-
 machine sort_and_deduplicate_holder_bindings(
     bindings: @mutable [HolderBinding],
     binding_count: u64
@@ -130,29 +104,115 @@ machine sort_and_deduplicate_holder_bindings(
     match binding_count <= 1u64 {
         true -> binding_count,
         false -> {
-            sort_step(bindings, binding_count, 1u64);
+            match is_sorted(bindings, binding_count, 1u64) {
+                true -> {},
+                false -> {
+                    heapify(bindings, binding_count / 2u64, binding_count);
+                    extract(bindings, binding_count);
+                }
+            };
             compact_step(bindings, binding_count, 1u64, 1u64)
         }
     }
 
-    machine sort_step(
-        bindings: @mutable [HolderBinding],
-        binding_count: u64,
-        sorted_prefix_count: u64
+    machine is_sorted(
+        buf: @[HolderBinding],
+        count: u64,
+        idx: u64
+    ) -> bool
+        reaches none
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && holder_binding_less(buf[idx], buf[idx - 1u64]) {
+                    true -> false,
+                    false -> is_sorted(buf, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_down(
+        buf: @mutable [HolderBinding],
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
         reaches none
-        requires binding_count <= bindings.length
-        requires sorted_prefix_count <= binding_count
-        terminates by binding_count - sorted_prefix_count
+        requires heap_len <= buf.length && root < heap_len
+        terminates by steps_remaining
     {
-        transition sorted_prefix_count < binding_count {
-            false -> {
-            },
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                let candidate: HolderBinding = bindings[sorted_prefix_count];
-                insert_holder_binding_into_prefix(bindings, candidate, sorted_prefix_count);
-                sort_step(bindings, binding_count, sorted_prefix_count + 1u64)
-            }
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match holder_binding_less(buf[root], buf[left]) {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match holder_binding_less(buf[best_left], buf[right]) {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
+                    true -> {
+                        let tmp: HolderBinding = buf[root];
+                        buf[root] = buf[best];
+                        buf[best] = tmp;
+                        sift_down(buf, best, heap_len, steps_remaining - 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine heapify(
+        buf: @mutable [HolderBinding],
+        idx: u64,
+        count: u64
+    )
+        reaches none
+        requires count <= buf.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down(buf, parent, count, 64u64);
+                heapify(buf, parent, count)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract(
+        buf: @mutable [HolderBinding],
+        end: u64
+    )
+        reaches none
+        requires end <= buf.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: HolderBinding = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = tmp;
+                sift_down(buf, 0u64, last, 64u64);
+                extract(buf, last)
+            },
+            false -> {}
         }
     }
 
@@ -224,34 +284,6 @@ machine find_holder_partition_point(
     }
 }
 
-machine insert_u32_into_range_prefix(
-    values: @mutable [u32],
-    range_start: u64,
-    candidate: u32,
-    cursor_index: u64
-)
-    reaches none
-    requires range_start <= cursor_index
-    requires cursor_index < values.length
-    terminates by cursor_index - range_start
-{
-    transition cursor_index > range_start {
-        false -> {
-            values[range_start] = candidate;
-        },
-        true ->
-            match candidate < values[cursor_index - 1u64] {
-                false -> {
-                    values[cursor_index] = candidate;
-                },
-                true -> {
-                    values[cursor_index] = values[cursor_index - 1u64];
-                    insert_u32_into_range_prefix(values, range_start, candidate, cursor_index - 1u64)
-                }
-            }
-    }
-}
-
 machine sort_u32_range(
     values: @mutable [u32],
     range_start: u64,
@@ -261,32 +293,114 @@ machine sort_u32_range(
     requires range_start <= range_end
     requires range_end <= values.length
 {
-    match range_end - range_start <= 1u64 {
+    let len: u64 = range_end - range_start;
+    let sub: @mutable [u32] = @mutable values[range_start..range_end];
+    match len > 1u64 && len <= sub.length && !is_sorted(sub, len, 1u64) {
         true -> {
+            heapify(sub, len / 2u64, len);
+            extract(sub, len);
         },
-        false -> sort_step(values, range_start, range_end, range_start + 1u64)
+        false -> {}
     }
 
-    machine sort_step(
-        values: @mutable [u32],
-        range_start: u64,
-        range_end: u64,
-        current_index: u64
+    machine is_sorted(
+        buf: @[u32],
+        count: u64,
+        idx: u64
+    ) -> bool
+        reaches none
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx >= count {
+            true -> true,
+            false ->
+                match idx > 0u64 && buf[idx] < buf[idx - 1u64] {
+                    true -> false,
+                    false -> is_sorted(buf, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_down(
+        buf: @mutable [u32],
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
         reaches none
-        requires range_start <= current_index
-        requires current_index <= range_end
-        requires range_end <= values.length
-        terminates by range_end - current_index
+        requires heap_len <= buf.length && root < heap_len
+        terminates by steps_remaining
     {
-        transition current_index < range_end {
-            false -> {
-            },
+        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
             true -> {
-                let candidate: u32 = values[current_index];
-                insert_u32_into_range_prefix(values, range_start, candidate, current_index);
-                sort_step(values, range_start, range_end, current_index + 1u64)
-            }
+                let left: u64 = root * 2u64 + 1u64;
+                let right: u64 = left + 1u64;
+                let best_left: u64 = match left < heap_len {
+                    true -> match buf[root] < buf[left] {
+                        true -> left,
+                        false -> root
+                    },
+                    false -> root
+                };
+                let best: u64 = match right < heap_len {
+                    true -> match buf[best_left] < buf[right] {
+                        true -> right,
+                        false -> best_left
+                    },
+                    false -> best_left
+                };
+                match best != root {
+                    true -> {
+                        let tmp: u32 = buf[root];
+                        buf[root] = buf[best];
+                        buf[best] = tmp;
+                        sift_down(buf, best, heap_len, steps_remaining - 1u64)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine heapify(
+        buf: @mutable [u32],
+        idx: u64,
+        count: u64
+    )
+        reaches none
+        requires count <= buf.length && idx <= count
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            true -> {
+                let parent: u64 = idx - 1u64;
+                sift_down(buf, parent, count, 64u64);
+                heapify(buf, parent, count)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract(
+        buf: @mutable [u32],
+        end: u64
+    )
+        reaches none
+        requires end <= buf.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: u32 = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = tmp;
+                sift_down(buf, 0u64, last, 64u64);
+                extract(buf, last)
+            },
+            false -> {}
         }
     }
 }
