@@ -1,0 +1,59 @@
+// Page starts are 0..7. Both slots are usable because count distinguishes
+// full from empty even when the cursors coincide.
+public data Ring {
+    pages: [u64; 2];
+    head: u64;
+    tail: u64;
+    count: u64;
+}
+
+machine advance(
+    cursor: u64
+) -> u64 {
+    transition cursor == 0 {
+        true -> (1),
+        false -> (0)
+    }
+}
+
+public machine send(
+    queue: @mutable Ring,
+    page: u64
+) -> bool
+    requires page < 8
+{
+    transition queue.count < 2 && queue.tail < 2 {
+        true -> enqueue(queue, page),
+        false -> (false)
+    }
+    machine enqueue(
+        queue: @mutable Ring,
+        page: u64
+    ) -> bool
+        requires queue.count < 2 && queue.tail < 2
+    {
+        queue.pages[queue.tail] = page;
+        queue.tail = advance(queue.tail);
+        queue.count = queue.count + 1;
+        true
+    }
+}
+
+public machine receive(
+    queue: @mutable Ring
+) -> u64 {
+    transition queue.count > 0 && queue.head < 2 {
+        true -> dequeue(queue),
+        false -> (8)
+    }
+    machine dequeue(
+        queue: @mutable Ring
+    ) -> u64
+        requires queue.count > 0 && queue.head < 2
+    {
+        let page: u64 = queue.pages[queue.head];
+        queue.head = advance(queue.head);
+        queue.count = queue.count - 1;
+        page
+    }
+}

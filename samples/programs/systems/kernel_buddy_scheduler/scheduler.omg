@@ -1,0 +1,58 @@
+// A quantum costs three virtual ticks divided by the task's weight.
+// The sender wins ties. A retired sender leaves the receiver to drain IPC.
+public data Task {
+    weight: u64;
+    vruntime: u64;
+}
+
+machine charge(
+    task: @mutable Task
+)
+    crashes? Trap
+{
+    transition task.weight > 0 && task.weight <= 3 && task.vruntime < 100 {
+        true -> tick(task),
+        false -> invalid()
+    }
+    machine tick(
+        task: @mutable Task
+    )
+        requires task.weight > 0 && task.weight <= 3 && task.vruntime < 100
+    {
+        task.vruntime = task.vruntime + 3 / task.weight;
+    }
+    machine invalid()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine dispatch(
+    sender: @mutable Task,
+    receiver: @mutable Task,
+    sending: bool
+) -> bool
+    crashes? Trap
+{
+    transition sending && sender.vruntime <= receiver.vruntime {
+        true -> produce(sender),
+        false -> consume(receiver)
+    }
+    machine produce(
+        task: @mutable Task
+    ) -> bool
+        crashes? Trap
+    {
+        charge(task);
+        true
+    }
+    machine consume(
+        task: @mutable Task
+    ) -> bool
+        crashes? Trap
+    {
+        charge(task);
+        false
+    }
+}
