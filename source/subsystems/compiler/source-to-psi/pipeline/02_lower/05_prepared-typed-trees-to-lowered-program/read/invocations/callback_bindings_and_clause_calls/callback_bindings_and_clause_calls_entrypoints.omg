@@ -28,6 +28,30 @@ public machine collect_forwarded_machine_binders(
     |cb|::collect_forwarded_machine_binders(has_application, explicit_entries, explicit_count, same_instantiation, binding_kinds, binding_count, out)
 }
 
+public machine collect_forwarded_machine_binders_indexed(
+    has_application: bool,
+    explicit_entries: @[|cb|::ForwardedInput],
+    explicit_count: u64,
+    same_instantiation: bool,
+    binding_kinds: @[u64],
+    binding_count: u64,
+    callee_slots: @mutable [u64],
+    out: @mutable [|cb|::ForwardedPair]
+) -> |cb|::ForwardedIndexedResult
+    ensures result.count <= out.length
+{
+    |cb|::collect_forwarded_machine_binders_indexed(
+        has_application,
+        explicit_entries,
+        explicit_count,
+        same_instantiation,
+        binding_kinds,
+        binding_count,
+        callee_slots,
+        out
+    )
+}
+
 public machine evaluate_callable_application_arguments(
     has_callee_context: bool,
     args: @[|cb|::CallbackArgEntry],

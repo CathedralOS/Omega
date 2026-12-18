@@ -352,6 +352,36 @@ public machine verify_static_argument_selection(
     }
 }
 
+machine lower_bound_forwarded_pair(
+    out: @[ForwardedPair],
+    end_bound: u64,
+    lo: u64,
+    span: u64,
+    callee_pos: u64
+) -> u64
+    requires end_bound <= out.length && lo <= end_bound && span <= end_bound - lo
+    ensures result <= end_bound
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            let rem: u64 = span - half;
+            match half < span && half < end_bound - lo && rem >= 1u64 {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match out[mid].callee_pos < callee_pos {
+                        true -> lower_bound_forwarded_pair(out, end_bound, mid + 1u64, rem - 1u64, callee_pos),
+                        false -> lower_bound_forwarded_pair(out, end_bound, lo, half, callee_pos)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
 public machine insert_sorted_unique_pair_loop(
     out: @mutable [ForwardedPair],
     count: @mutable u64,
@@ -359,10 +389,9 @@ public machine insert_sorted_unique_pair_loop(
     index: u64
 ) -> bool
     requires index <= out.length
-    terminates by out.length - index
 {
     let cur: u64 = $count;
-    match index >= cur || index >= out.length {
+    transition cur > out.length || index >= cur {
         true ->
             match cur < out.length {
                 true -> {
@@ -373,25 +402,36 @@ public machine insert_sorted_unique_pair_loop(
                 false -> false
             },
         false -> {
-            let existing: ForwardedPair = out[index];
-            match existing.callee_pos == pair.callee_pos {
-                // Deduplicate by callee_pos keeping the first entry.
-                true -> true,
-                false ->
-                    match pair.callee_pos < existing.callee_pos {
+            // O(1) ascending-append fast path; otherwise O(log N) binary search over [index..cur).
+            let last: ForwardedPair = out[cur - 1u64];
+            transition last.callee_pos < pair.callee_pos {
+                true ->
+                    match cur < out.length {
                         true -> {
-                            let shifted: bool = shift_pairs_right_loop(out, cur, index);
-                            match shifted && cur < out.length {
+                            out[cur] = pair;
+                            $count = cur + 1u64;
+                            true
+                        },
+                        false -> false
+                    },
+                false -> {
+                    let pos: u64 = lower_bound_forwarded_pair(@out[..], cur, index, cur - index, pair.callee_pos);
+                    transition pos < cur && out[pos].callee_pos == pair.callee_pos {
+                        // Deduplicate by callee_pos keeping the first entry.
+                        true -> true,
+                        false -> {
+                            let shifted: bool = shift_pairs_right_loop(out, cur, pos);
+                            match shifted && cur < out.length && pos < out.length {
                                 true -> {
-                                    out[index] = pair;
+                                    out[pos] = pair;
                                     $count = cur + 1u64;
                                     true
                                 },
                                 false -> false
                             }
-                        },
-                        false -> insert_sorted_unique_pair_loop(out, count, pair, index + 1u64)
+                        }
                     }
+                }
             }
         }
     }
@@ -486,6 +526,350 @@ public machine collect_forwarded_machine_binders(
                     ForwardedResult { count: out_count }
                 },
                 false -> ForwardedResult { count: 0u64 }
+            }
+    }
+}
+
+public const FORWARDED_INDEX_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data ForwardedIndexedResult [copy] {
+    status: u64;
+    count: u64;
+}
+
+machine hash_callee_pos(
+    key: u64
+) -> u64 {
+    let low_half: u64 = key & 4294967295u64;
+    let high_half: u64 = (key >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine clear_forwarded_slots(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        false -> {},
+        true -> {
+            slots[idx] = FORWARDED_INDEX_EMPTY_SLOT;
+            clear_forwarded_slots(slots, idx + 1u64)
+        }
+    }
+}
+
+machine heapsort_forwarded_pairs(
+    out: @mutable [ForwardedPair],
+    count: u64
+)
+    requires count <= out.length
+{
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(out, count, count / 2u64);
+            extract_max_heap(out, count);
+        }
+    }
+
+    machine sift_down_pair(
+        heap: @mutable [ForwardedPair],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child].callee_pos < heap[right_child].callee_pos {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index].callee_pos < heap[largest_child].callee_pos {
+                            true -> {
+                                let saved: ForwardedPair = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down_pair(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap: @mutable [ForwardedPair],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_pair(heap, heap_size, start_index, 64u64);
+                build_max_heap(heap, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap: @mutable [ForwardedPair],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: ForwardedPair = heap[0u64];
+                heap[0u64] = heap[last_index];
+                heap[last_index] = saved;
+                sift_down_pair(heap, last_index, 0u64, 64u64);
+                extract_max_heap(heap, last_index)
+            }
+        }
+    }
+}
+
+data InsertPairIndexedOutcome [copy] {
+    status: u64;
+    next_count: u64;
+    is_strictly_asc: bool;
+}
+
+machine insert_unique_forwarded_indexed(
+    out: @mutable [ForwardedPair],
+    cur_count: u64,
+    is_asc: bool,
+    callee_slots: @mutable [u64],
+    pair: ForwardedPair
+) -> InsertPairIndexedOutcome
+    requires cur_count <= out.length
+    ensures result.next_count <= out.length
+{
+    transition callee_slots.length == 0u64 {
+        true -> InsertPairIndexedOutcome {
+                status: cb_unserved(),
+                next_count: cur_count,
+                is_strictly_asc: is_asc
+            },
+        false -> probe(out, cur_count, is_asc, callee_slots, pair, hash_callee_pos(pair.callee_pos) % callee_slots.length, callee_slots.length)
+    }
+
+    machine probe(
+        out: @mutable [ForwardedPair],
+        cur_count: u64,
+        is_asc: bool,
+        callee_slots: @mutable [u64],
+        pair: ForwardedPair,
+        slot: u64,
+        remaining: u64
+    ) -> InsertPairIndexedOutcome
+        requires cur_count <= out.length && slot < callee_slots.length && remaining <= callee_slots.length
+        ensures result.next_count <= out.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> InsertPairIndexedOutcome {
+                    status: cb_unserved(),
+                    next_count: cur_count,
+                    is_strictly_asc: is_asc
+                },
+            false -> {
+                let entry: u64 = callee_slots[slot];
+                transition entry == FORWARDED_INDEX_EMPTY_SLOT {
+                    true -> {
+                        transition cur_count < out.length {
+                            false -> InsertPairIndexedOutcome {
+                                    status: cb_unserved(),
+                                    next_count: cur_count,
+                                    is_strictly_asc: is_asc
+                                },
+                            true -> {
+                                let next_asc: bool = match is_asc && cur_count > 0u64 {
+                                    true -> out[cur_count - 1u64].callee_pos < pair.callee_pos,
+                                    false -> is_asc
+                                };
+                                out[cur_count] = pair;
+                                callee_slots[slot] = cur_count;
+                                InsertPairIndexedOutcome {
+                                    status: cb_ok(),
+                                    next_count: cur_count + 1u64,
+                                    is_strictly_asc: next_asc
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        // Keep the first entry on duplicate callee_pos.
+                        let is_dup: bool = match entry < cur_count {
+                            true -> out[entry].callee_pos == pair.callee_pos,
+                            false -> false
+                        };
+                        match is_dup {
+                            true -> InsertPairIndexedOutcome {
+                                    status: cb_ok(),
+                                    next_count: cur_count,
+                                    is_strictly_asc: is_asc
+                                },
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < callee_slots.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(out, cur_count, is_asc, callee_slots, pair, next_slot, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_explicit_forwarded_indexed_loop(
+    entries: @[ForwardedInput],
+    limit: u64,
+    index: u64,
+    cur_count: u64,
+    is_asc: bool,
+    callee_slots: @mutable [u64],
+    out: @mutable [ForwardedPair]
+) -> InsertPairIndexedOutcome
+    requires limit <= entries.length && index <= limit && cur_count <= out.length
+    ensures result.next_count <= out.length
+    terminates by limit - index
+{
+    transition index < limit {
+        false -> InsertPairIndexedOutcome {
+                status: cb_ok(),
+                next_count: cur_count,
+                is_strictly_asc: is_asc
+            },
+        true -> {
+            let item: ForwardedInput = entries[index];
+            match !item.has_caller_pos {
+                true -> collect_explicit_forwarded_indexed_loop(entries, limit, index + 1u64, cur_count, is_asc, callee_slots, out),
+                false -> {
+                    let step: InsertPairIndexedOutcome = insert_unique_forwarded_indexed(
+                        out,
+                        cur_count,
+                        is_asc,
+                        callee_slots,
+                        ForwardedPair { callee_pos: item.callee_pos, caller_pos: item.caller_pos }
+                    );
+                    match step.status != cb_ok() {
+                        true -> step,
+                        false -> collect_explicit_forwarded_indexed_loop(entries, limit, index + 1u64, step.next_count, step.is_strictly_asc, callee_slots, out)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_same_inst_forwarded_checked_loop(
+    binding_kinds: @[u64],
+    limit: u64,
+    index: u64,
+    cur_count: u64,
+    out: @mutable [ForwardedPair]
+) -> ForwardedIndexedResult
+    requires limit <= binding_kinds.length && index <= limit && cur_count <= out.length
+    ensures result.count <= out.length
+    terminates by limit - index
+{
+    transition index < limit {
+        false -> ForwardedIndexedResult { status: cb_ok(), count: cur_count },
+        true -> {
+            match binding_kinds[index] != static_val_machine() {
+                true -> collect_same_inst_forwarded_checked_loop(binding_kinds, limit, index + 1u64, cur_count, out),
+                false -> {
+                    transition cur_count < out.length {
+                        false -> ForwardedIndexedResult { status: cb_unserved(), count: cur_count },
+                        true -> {
+                            out[cur_count] = ForwardedPair { callee_pos: index, caller_pos: index };
+                            collect_same_inst_forwarded_checked_loop(binding_kinds, limit, index + 1u64, cur_count + 1u64, out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(E + U log U) expected forwarded machine binder collector using caller-owned arbitrary/prime
+// `callee_slots` (>= unique forwarded count) for O(1) first-entry deduplication and an O(E)
+// strictly-ascending fast path backed by in-place O(U log U) heapsort. Fails closed with
+// `cb_unserved()` when `callee_slots` or `out` cannot fit another unique forwarded binder.
+public machine collect_forwarded_machine_binders_indexed(
+    has_application: bool,
+    explicit_entries: @[ForwardedInput],
+    explicit_count: u64,
+    same_instantiation: bool,
+    binding_kinds: @[u64],
+    binding_count: u64,
+    callee_slots: @mutable [u64],
+    out: @mutable [ForwardedPair]
+) -> ForwardedIndexedResult
+    ensures result.count <= out.length
+{
+    match has_application && (explicit_count > 0u64) {
+        true -> {
+            let limit: u64 = match explicit_count <= explicit_entries.length {
+                true -> explicit_count,
+                false -> explicit_entries.length
+            };
+            clear_forwarded_slots(callee_slots, 0u64);
+            let collected: InsertPairIndexedOutcome = collect_explicit_forwarded_indexed_loop(explicit_entries, limit, 0u64, 0u64, true, callee_slots, out);
+            match collected.status != cb_ok() {
+                true -> ForwardedIndexedResult { status: collected.status, count: collected.next_count },
+                false -> {
+                    match collected.is_strictly_asc {
+                        true -> {},
+                        false -> heapsort_forwarded_pairs(out, collected.next_count)
+                    };
+                    ForwardedIndexedResult { status: cb_ok(), count: collected.next_count }
+                }
+            }
+        },
+        false ->
+            match same_instantiation {
+                true -> {
+                    let limit: u64 = match binding_count <= binding_kinds.length {
+                        true -> binding_count,
+                        false -> binding_kinds.length
+                    };
+                    collect_same_inst_forwarded_checked_loop(binding_kinds, limit, 0u64, 0u64, out)
+                },
+                false -> ForwardedIndexedResult { status: cb_ok(), count: 0u64 }
             }
     }
 }

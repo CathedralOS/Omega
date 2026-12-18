@@ -395,3 +395,241 @@ public machine test_wired_all_callback_bindings_and_clause_calls_entrypoints()
         }
     };
 }
+
+public machine test_forwarded_machine_binders_indexed_scaling_and_parity()
+    satisfies Stage05CallbackBindingsAndDispatchTests::run
+    crashes? Trap
+{
+    // 144 explicit entries:
+    //   0..63: reverse callee_pos 63..0 with caller_pos = 1000 + callee_pos (first-entry winner)
+    //   64..127: duplicate callee_pos 0..63 with conflicting caller_pos = 9000 + callee_pos (must be ignored!)
+    //   128..143: has_caller_pos == false (must be skipped!)
+    mutable entries144: [|cb|::ForwardedInput; 144];
+    fill_entries144(@mutable entries144[..], 0u64);
+    let empty_kinds: [u64; 0] = [];
+
+    // Reference result from `collect_forwarded_machine_binders` (now binary-search backed).
+    mutable ref_out: [|cb|::ForwardedPair; 64];
+    let ref_res: |cb|::ForwardedResult = |ep|::collect_forwarded_machine_binders(
+        true,
+        @entries144[..],
+        144u64,
+        false,
+        @empty_kinds[..],
+        0u64,
+        @mutable ref_out[..]
+    );
+    assert_ok(ref_res.count == 64u64 && ref_out[0u64].callee_pos == 0u64 && ref_out[0u64].caller_pos == 1000u64);
+    assert_ok(ref_out[63u64].callee_pos == 63u64 && ref_out[63u64].caller_pos == 1063u64);
+
+    // Indexed path on dirty prime-sized hash table (71 slots).
+    mutable prime_slots: [u64; 71];
+    dirty_slots(@mutable prime_slots[..], 0u64);
+    mutable idx_out: [|cb|::ForwardedPair; 64];
+    let prime_res: |cb|::ForwardedIndexedResult = |ep|::collect_forwarded_machine_binders_indexed(
+        true,
+        @entries144[..],
+        144u64,
+        false,
+        @empty_kinds[..],
+        0u64,
+        @mutable prime_slots[..],
+        @mutable idx_out[..]
+    );
+    assert_ok(prime_res.status == |cb|::cb_ok() && prime_res.count == 64u64);
+    assert_ok(pairs_equal(@ref_out[..], @idx_out[..], 0u64));
+
+    // Indexed path at 100% load (64 slots for 64 unique forwarded pairs) on dirty scratch.
+    mutable full_slots: [u64; 64];
+    dirty_slots(@mutable full_slots[..], 0u64);
+    let full_res: |cb|::ForwardedIndexedResult = |ep|::collect_forwarded_machine_binders_indexed(
+        true,
+        @entries144[..],
+        144u64,
+        false,
+        @empty_kinds[..],
+        0u64,
+        @mutable full_slots[..],
+        @mutable idx_out[..]
+    );
+    assert_ok(full_res.status == |cb|::cb_ok() && full_res.count == 64u64);
+    assert_ok(pairs_equal(@ref_out[..], @idx_out[..], 0u64));
+
+    // Already strictly ascending 64 inputs exercise the O(E) zero-swap fast path.
+    mutable asc64: [|cb|::ForwardedInput; 64];
+    fill_asc64(@mutable asc64[..], 0u64);
+    let asc_res: |cb|::ForwardedIndexedResult = |ep|::collect_forwarded_machine_binders_indexed(
+        true,
+        @asc64[..],
+        64u64,
+        false,
+        @empty_kinds[..],
+        0u64,
+        @mutable prime_slots[..],
+        @mutable idx_out[..]
+    );
+    assert_ok(asc_res.status == |cb|::cb_ok() && asc_res.count == 64u64);
+    assert_ok(pairs_equal(@ref_out[..], @idx_out[..], 0u64));
+
+    // Negative twin 1: undersized callee_slots (63 < 64 unique) fails closed with cb_unserved().
+    let short_slots: |cb|::ForwardedIndexedResult = |ep|::collect_forwarded_machine_binders_indexed(
+        true,
+        @entries144[..],
+        144u64,
+        false,
+        @empty_kinds[..],
+        0u64,
+        @mutable full_slots[0u64..63u64],
+        @mutable idx_out[..]
+    );
+    assert_ok(short_slots.status == |cb|::cb_unserved());
+
+    // Negative twin 2: undersized out buffer (63 < 64 unique) fails closed with cb_unserved().
+    let short_out: |cb|::ForwardedIndexedResult = |ep|::collect_forwarded_machine_binders_indexed(
+        true,
+        @entries144[..],
+        144u64,
+        false,
+        @empty_kinds[..],
+        0u64,
+        @mutable prime_slots[..],
+        @mutable idx_out[0u64..63u64]
+    );
+    assert_ok(short_out.status == |cb|::cb_unserved());
+
+    // Same-instantiation path positive + undersized out negative twin.
+    let kinds: [u64; 4] = [
+        |cb|::static_val_machine(),
+        0u64,
+        |cb|::static_val_machine(),
+        |cb|::static_val_machine()
+    ];
+    let same_ok: |cb|::ForwardedIndexedResult = |ep|::collect_forwarded_machine_binders_indexed(
+        false,
+        @entries144[0u64..0u64],
+        0u64,
+        true,
+        @kinds[..],
+        4u64,
+        @mutable full_slots[0u64..0u64],
+        @mutable idx_out[0u64..3u64]
+    );
+    assert_ok(same_ok.status == |cb|::cb_ok() && same_ok.count == 3u64 && idx_out[0u64].callee_pos == 0u64 && idx_out[2u64].callee_pos == 3u64);
+    let same_short: |cb|::ForwardedIndexedResult = |ep|::collect_forwarded_machine_binders_indexed(
+        false,
+        @entries144[0u64..0u64],
+        0u64,
+        true,
+        @kinds[..],
+        4u64,
+        @mutable full_slots[0u64..0u64],
+        @mutable idx_out[0u64..2u64]
+    );
+    assert_ok(same_short.status == |cb|::cb_unserved());
+
+    machine assert_ok(
+        cond: bool
+    )
+        crashes? Trap
+    {
+        match cond {
+            true -> {},
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+
+    machine fill_entries144(
+        entries: @mutable [|cb|::ForwardedInput],
+        idx: u64
+    )
+        requires entries.length == 144u64 && idx <= 144u64
+        terminates by 144u64 - idx
+    {
+        transition idx < 144u64 {
+            false -> {},
+            true -> {
+                match idx < 64u64 {
+                    true -> {
+                        let cp: u64 = 63u64 - idx;
+                        entries[idx] = |cb|::ForwardedInput {
+                            callee_pos: cp,
+                            has_caller_pos: true,
+                            caller_pos: 1000u64 + cp
+                        };
+                    },
+                    false ->
+                        match idx < 128u64 {
+                            true -> {
+                                let cp: u64 = idx - 64u64;
+                                entries[idx] = |cb|::ForwardedInput {
+                                    callee_pos: cp,
+                                    has_caller_pos: true,
+                                    caller_pos: 9000u64 + cp
+                                };
+                            },
+                            false -> {
+                                entries[idx] = |cb|::ForwardedInput { callee_pos: idx, has_caller_pos: false, caller_pos: 0u64 };
+                            }
+                        }
+                };
+                fill_entries144(entries, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_asc64(
+        entries: @mutable [|cb|::ForwardedInput],
+        idx: u64
+    )
+        requires entries.length == 64u64 && idx <= 64u64
+        terminates by 64u64 - idx
+    {
+        transition idx < 64u64 {
+            false -> {},
+            true -> {
+                entries[idx] = |cb|::ForwardedInput {
+                    callee_pos: idx,
+                    has_caller_pos: true,
+                    caller_pos: 1000u64 + idx
+                };
+                fill_asc64(entries, idx + 1u64)
+            }
+        }
+    }
+
+    machine dirty_slots(
+        slots: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        transition idx < slots.length {
+            false -> {},
+            true -> {
+                slots[idx] = ((idx % 11u64) * 7u64) % 11u64;
+                dirty_slots(slots, idx + 1u64)
+            }
+        }
+    }
+
+    machine pairs_equal(
+        a: @[|cb|::ForwardedPair],
+        b: @[|cb|::ForwardedPair],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length && idx <= a.length
+        terminates by a.length - idx
+    {
+        transition idx < a.length {
+            false -> true,
+            true ->
+                match a[idx].callee_pos == b[idx].callee_pos && a[idx].caller_pos == b[idx].caller_pos {
+                    false -> false,
+                    true -> pairs_equal(a, b, idx + 1u64)
+                }
+        }
+    }
+}
