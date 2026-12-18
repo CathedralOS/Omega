@@ -39,13 +39,13 @@ public machine find_block_index(
                         true -> {
                             transition blocks[probe].block_id == block_id {
                                 true -> |lp|::IndexLookup { found: true, index: probe },
-                                _ -> bsearch(blocks, 0u64, blocks.length, block_id, blocks.length)
+                                _ -> bsearch(blocks, 0u64, blocks.length, block_id)
                             }
                         },
-                        _ -> bsearch(blocks, 0u64, blocks.length, block_id, blocks.length)
+                        _ -> bsearch(blocks, 0u64, blocks.length, block_id)
                     }
                 },
-                _ -> bsearch(blocks, 0u64, blocks.length, block_id, blocks.length)
+                _ -> bsearch(blocks, 0u64, blocks.length, block_id)
             }
         }
     }
@@ -71,25 +71,31 @@ public machine find_block_index(
     machine bsearch(
         rows: @[LegalizedBlockRow],
         lo: u64,
-        hi: u64,
-        target: u64,
-        remaining: u64
+        span: u64,
+        target: u64
     ) -> |lp|::IndexLookup
-        requires lo <= hi && hi <= rows.length
-        terminates by remaining
+        requires lo <= rows.length && span <= rows.length - lo
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: u64 = rows[mid].block_id;
-                transition cur == target {
-                    true -> |lp|::IndexLookup { found: true, index: mid },
-                    _ -> {
-                        transition cur < target {
-                            true -> bsearch(rows, mid + 1u64, hi, target, remaining - 1u64),
-                            _ -> bsearch(rows, lo, mid, target, remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < rows.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let cur: u64 = rows[mid].block_id;
+                        transition cur == target {
+                            true -> |lp|::IndexLookup { found: true, index: mid },
+                            _ -> {
+                                transition cur < target {
+                                    true -> bsearch(rows, mid + 1u64, span_m1 - half, target),
+                                    _ -> bsearch(rows, lo, half, target)
+                                }
+                            }
                         }
-                    }
+                    },
+                    _ -> |lp|::IndexLookup { found: false, index: 0u64 }
                 }
             },
             _ -> |lp|::IndexLookup { found: false, index: 0u64 }
@@ -109,11 +115,8 @@ public machine find_structural_producers(
     transition !sorted_ok {
         true -> ProducerSpan { start: 0u64, end: 0u64 },
         _ -> {
-            let first: u64 = lower_bound(sorted_rows, 0u64, sorted_rows.length, place_id, sorted_rows.length);
-            let end: u64 = match first <= sorted_rows.length {
-                true -> scan_end(sorted_rows, first, place_id),
-                _ -> sorted_rows.length
-            };
+            let first: u64 = lower_bound(sorted_rows, 0u64, sorted_rows.length, place_id);
+            let end: u64 = scan_end(sorted_rows, first, place_id);
             ProducerSpan { start: first, end: end }
         }
     }
@@ -139,19 +142,26 @@ public machine find_structural_producers(
     machine lower_bound(
         rows: @[StructuralProducerRow],
         lo: u64,
-        hi: u64,
-        target: u64,
-        remaining: u64
+        span: u64,
+        target: u64
     ) -> u64
-        requires lo <= hi && hi <= rows.length
-        terminates by remaining
+        requires lo <= rows.length && span <= rows.length - lo
+        ensures result <= rows.length
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                transition rows[mid].place_id < target {
-                    true -> lower_bound(rows, mid + 1u64, hi, target, remaining - 1u64),
-                    _ -> lower_bound(rows, lo, mid, target, remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < rows.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        transition rows[mid].place_id < target {
+                            true -> lower_bound(rows, mid + 1u64, span_m1 - half, target),
+                            _ -> lower_bound(rows, lo, half, target)
+                        }
+                    },
+                    _ -> lo
                 }
             },
             _ -> lo

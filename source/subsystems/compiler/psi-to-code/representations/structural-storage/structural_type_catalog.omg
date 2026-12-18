@@ -247,37 +247,35 @@ machine witnesses_strictly_ascending(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 9223372036854775806u64;
-
 machine sift_down_u64(
     arr: @mutable [u64],
     root: u64,
-    heap_len: u64,
-    fuel: u64
+    heap_len: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by fuel
+    terminates by heap_len - root
 {
-    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         true -> {
-            let dbl: u64 = root + root;
-            let left: u64 = dbl + 1u64;
-            match left < heap_len {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let largest: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let largest: u64 = match right < heap_len && arr[right] > arr[left] {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match arr[right] > arr[left] {
                         true -> right,
                         _ -> left
-                    };
-                    match arr[largest] > arr[root] {
-                        true -> {
-                            let tmp: u64 = arr[root];
-                            arr[root] = arr[largest];
-                            arr[largest] = tmp;
-                            sift_down_u64(arr, largest, heap_len, fuel - 1u64)
-                        },
-                        _ -> {}
                     }
+                },
+                _ -> left
+            };
+            transition largest > root && heap_len - largest < heap_len - root && arr[largest] > arr[root] {
+                true -> {
+                    let tmp: u64 = arr[root];
+                    arr[root] = arr[largest];
+                    arr[largest] = tmp;
+                    sift_down_u64(arr, largest, heap_len)
                 },
                 _ -> {}
             }
@@ -297,7 +295,7 @@ machine build_u64_heap(
     transition rem > 0u64 {
         true -> {
             let parent: u64 = rem - 1u64;
-            sift_down_u64(arr, parent, n, 64u64);
+            sift_down_u64(arr, parent, n);
             build_u64_heap(arr, n, parent)
         },
         _ -> {}
@@ -317,7 +315,7 @@ machine drain_u64_heap(
             let tmp: u64 = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
-            sift_down_u64(arr, 0u64, last, 64u64);
+            sift_down_u64(arr, 0u64, last);
             drain_u64_heap(arr, last)
         },
         _ -> {}
@@ -549,29 +547,29 @@ machine lower_bound(
     requires n <= arr.length
     ensures result <= n
 {
-    search(arr, 0u64, n, n, target, 64u64)
+    search(arr, 0u64, n, n, target)
 
     machine search(
         arr: @[u64],
         lo: u64,
-        hi: u64,
+        span: u64,
         n: u64,
-        target: u64,
-        remaining: u64
+        target: u64
     ) -> u64
-        requires lo <= hi && hi <= n && n <= arr.length
+        requires lo <= n && span <= n - lo && n <= arr.length
         ensures result <= n
-        terminates by remaining
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let half: u64 = (hi - lo) / 2u64;
-                match half < hi - lo {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < n - lo {
                     true -> {
                         let mid: u64 = lo + half;
                         match arr[mid] < target {
-                            true -> search(arr, mid + 1u64, hi, n, target, remaining - 1u64),
-                            _ -> search(arr, lo, mid, n, target, remaining - 1u64)
+                            true -> search(arr, mid + 1u64, span_m1 - half, n, target),
+                            _ -> search(arr, lo, half, n, target)
                         }
                     },
                     _ -> lo
