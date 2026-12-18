@@ -26,6 +26,24 @@ public machine sc_write_only_bytes(
     |nonobs|::write_only_bytes(carrier_kind, has_access, access)
 }
 
+public machine sc_requires_checked_non_observation_slice(
+    params: @[|nonobs|::BoundaryParam],
+    params_len: u64,
+    types: @[|nonobs|::TypeSummary],
+    types_len: u64,
+    cases: @[|nonobs|::CaseSummary],
+    fields: @[|nonobs|::FieldSummary],
+    pending: @mutable [u64],
+    visited_dense: @mutable [bool],
+    visited_sparse: @mutable [u64]
+) -> bool
+    requires params_len <= params.length
+    requires types_len <= types.length
+    reaches none
+{
+    |nonobs|::requires_checked_non_observation_slice(params, params_len, types, types_len, cases, fields, pending, visited_dense, visited_sparse)
+}
+
 // 3. service_schemas.omg
 public machine sc_join_service_schemas(
     existing: @[|sch|::ServiceSchemaRow],
@@ -39,6 +57,21 @@ public machine sc_join_service_schemas(
     requires incoming_len <= 16u64
 {
     |sch|::join_service_schemas(existing, existing_len, incoming, incoming_len)
+}
+
+public machine sc_join_service_schemas_slice(
+    existing: @[|sch|::ServiceSchemaRow],
+    existing_len: u64,
+    incoming: @[|sch|::ServiceSchemaRow],
+    incoming_len: u64,
+    sorted_scratch: @mutable [|sch|::ServiceSchemaRow],
+    output: @mutable [|sch|::ServiceSchemaRow]
+) -> |sch|::JoinSchemasSliceResult
+    requires existing_len <= existing.length
+    requires incoming_len <= incoming.length
+    reaches none
+{
+    |sch|::join_service_schemas_slice(existing, existing_len, incoming, incoming_len, sorted_scratch, output)
 }
 
 // 4. reach_applications.omg

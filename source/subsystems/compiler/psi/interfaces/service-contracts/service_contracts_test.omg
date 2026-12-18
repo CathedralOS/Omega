@@ -477,7 +477,7 @@ public machine test_service_contracts_unbounded_slices()
     mutable visited_sparse: [u64; 80];
     dirty_bool_slice(@mutable visited_dense[..], 0u64);
     // All 80 dense IDs fit in `visited_dense` even with 0 sparse capacity!
-    require_true(!|nonobs|::requires_checked_non_observation_slice(
+    require_true(!|sce|::sc_requires_checked_non_observation_slice(
         @p_dense[..],
         1u64,
         @types_dense[..],
@@ -491,7 +491,7 @@ public machine test_service_contracts_unbounded_slices()
 
     // Marking node 78 (beyond 64!) as ACCESS_WRITE_ONLY -> returns true.
     types_dense[78u64].access = |nonobs|::ACCESS_WRITE_ONLY;
-    require_true(|nonobs|::requires_checked_non_observation_slice(
+    require_true(|sce|::sc_requires_checked_non_observation_slice(
         @p_dense[..],
         1u64,
         @types_dense[..],
@@ -510,7 +510,7 @@ public machine test_service_contracts_unbounded_slices()
     mutable p_sparse: [|nonobs|::BoundaryParam; 1];
     p_sparse[0u64] = |nonobs|::BoundaryParam { structural_type: 1000u64, access: |nonobs|::ACCESS_SHARED };
     require_true(|nonobs|::requires_checked_non_observation(@p_sparse[..], 1u64, @types_sparse[..], 80u64, @cases[..], @fields[..]));
-    require_true(!|nonobs|::requires_checked_non_observation_slice(
+    require_true(!|sce|::sc_requires_checked_non_observation_slice(
         @p_sparse[..],
         1u64,
         @types_sparse[..],
@@ -523,7 +523,7 @@ public machine test_service_contracts_unbounded_slices()
     ));
 
     // Undersized sparse slice (79 < 80) fails closed to true!
-    require_true(|nonobs|::requires_checked_non_observation_slice(
+    require_true(|sce|::sc_requires_checked_non_observation_slice(
         @p_sparse[..],
         1u64,
         @types_sparse[..],
@@ -565,7 +565,7 @@ public machine test_service_contracts_unbounded_slices()
 
     mutable sorted_scratch: [|sch|::ServiceSchemaRow; 70];
     mutable out_rows: [|sch|::ServiceSchemaRow; 60];
-    let joined: |sch|::JoinSchemasSliceResult = |sch|::join_service_schemas_slice(
+    let joined: |sch|::JoinSchemasSliceResult = |sce|::sc_join_service_schemas_slice(
         @existing[..],
         30u64,
         @incoming[..],
@@ -576,6 +576,6 @@ public machine test_service_contracts_unbounded_slices()
     require_true(joined.ok && joined.len == 60u64 && out_rows[0u64].declaration == 10u32 && out_rows[59u64].declaration == 69u32);
 
     // Undersized scratch (69 < 70) and undersized output (59 < 60) fail closed!
-    require_true(!|sch|::join_service_schemas_slice(@existing[..], 30u64, @incoming[..], 40u64, @mutable sorted_scratch[0u64..69u64], @mutable out_rows[..]).ok);
-    require_true(!|sch|::join_service_schemas_slice(@existing[..], 30u64, @incoming[..], 40u64, @mutable sorted_scratch[..], @mutable out_rows[0u64..59u64]).ok);
+    require_true(!|sce|::sc_join_service_schemas_slice(@existing[..], 30u64, @incoming[..], 40u64, @mutable sorted_scratch[0u64..69u64], @mutable out_rows[..]).ok);
+    require_true(!|sce|::sc_join_service_schemas_slice(@existing[..], 30u64, @incoming[..], 40u64, @mutable sorted_scratch[..], @mutable out_rows[0u64..59u64]).ok);
 }
