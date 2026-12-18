@@ -942,3 +942,86 @@ public machine test_wired_ordering_entrypoints()
     let unknown_min: |po|::OptI64 = |ep|::ordering_carrier_min_i64(999u64);
     assert_true(!unknown_min.present);
 }
+
+public machine test_overflow_dir_edges_csr_with_scratch_stable()
+    satisfies OrderingTests::run
+    crashes? Trap
+{
+    let z_edge: |po|::DirEdge = |po|::DirEdge {
+        neighbor: 0u64,
+        weight: 0i64,
+        fact_index: 0u64,
+        reverse: false,
+        ordinary: true
+    };
+    let z_row: |po|::OverflowDirEdgeRow = |po|::OverflowDirEdgeRow { value_id: 0u64, edge: z_edge };
+    mutable rows: [|po|::OverflowDirEdgeRow; 7] = [
+        |po|::OverflowDirEdgeRow {
+            value_id: 500u64,
+            edge: |po|::DirEdge { neighbor: 1u64, weight: 10i64, fact_index: 101u64, reverse: false, ordinary: true }
+        },
+        |po|::OverflowDirEdgeRow {
+            value_id: 300u64,
+            edge: |po|::DirEdge { neighbor: 2u64, weight: 20i64, fact_index: 102u64, reverse: false, ordinary: true }
+        },
+        |po|::OverflowDirEdgeRow {
+            value_id: 500u64,
+            edge: |po|::DirEdge { neighbor: 3u64, weight: 30i64, fact_index: 103u64, reverse: false, ordinary: true }
+        },
+        |po|::OverflowDirEdgeRow {
+            value_id: 100u64,
+            edge: |po|::DirEdge { neighbor: 4u64, weight: 40i64, fact_index: 104u64, reverse: false, ordinary: true }
+        },
+        |po|::OverflowDirEdgeRow {
+            value_id: 300u64,
+            edge: |po|::DirEdge { neighbor: 5u64, weight: 50i64, fact_index: 105u64, reverse: false, ordinary: true }
+        },
+        |po|::OverflowDirEdgeRow {
+            value_id: 500u64,
+            edge: |po|::DirEdge { neighbor: 6u64, weight: 60i64, fact_index: 106u64, reverse: false, ordinary: true }
+        },
+        |po|::OverflowDirEdgeRow {
+            value_id: 300u64,
+            edge: |po|::DirEdge { neighbor: 7u64, weight: 70i64, fact_index: 107u64, reverse: false, ordinary: true }
+        }
+    ];
+    mutable scratch: [|po|::OverflowDirEdgeRow; 7] = [z_row, z_row, z_row, z_row, z_row, z_row, z_row];
+    mutable keys: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable edges: [|po|::DirEdge; 7] = [z_edge, z_edge, z_edge, z_edge, z_edge, z_edge, z_edge];
+
+    let summary: |po|::OverflowDirEdgeSummary = |po|::build_overflow_dir_edges_csr_with_scratch(
+        @mutable rows[..],
+        7u64,
+        @mutable scratch[..],
+        @mutable keys[..],
+        @mutable offsets[..],
+        @mutable edges[..]
+    );
+    assert_true(summary.key_count == 3u64 && summary.edge_count == 7u64);
+    assert_true(keys[0u64] == 100u64 && keys[1u64] == 300u64 && keys[2u64] == 500u64);
+
+    let r100: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@keys[..], @offsets[..], summary.key_count, 100u64);
+    let r300: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@keys[..], @offsets[..], summary.key_count, 300u64);
+    let r500: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@keys[..], @offsets[..], summary.key_count, 500u64);
+    assert_true(r100.start == 0u64 && r100.end == 1u64);
+    assert_true(r300.start == 1u64 && r300.end == 4u64);
+    assert_true(r500.start == 4u64 && r500.end == 7u64);
+
+    // Authored insertion order must be preserved inside each equal-value_id bucket.
+    assert_true(edges[0u64].fact_index == 104u64);
+    assert_true(edges[1u64].fact_index == 102u64 && edges[2u64].fact_index == 105u64 && edges[3u64].fact_index == 107u64);
+    assert_true(edges[4u64].fact_index == 101u64 && edges[5u64].fact_index == 103u64 && edges[6u64].fact_index == 106u64);
+
+    // Re-running on already-sorted rows hits the O(N) fast path and yields identical CSR.
+    let summary_sorted: |po|::OverflowDirEdgeSummary = |po|::build_overflow_dir_edges_csr_with_scratch(
+        @mutable rows[..],
+        7u64,
+        @mutable scratch[..],
+        @mutable keys[..],
+        @mutable offsets[..],
+        @mutable edges[..]
+    );
+    assert_true(summary_sorted.key_count == 3u64 && summary_sorted.edge_count == 7u64);
+    assert_true(edges[1u64].fact_index == 102u64 && edges[4u64].fact_index == 101u64);
+}
