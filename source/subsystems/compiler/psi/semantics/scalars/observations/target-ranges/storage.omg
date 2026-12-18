@@ -60,43 +60,37 @@ machine u64_strictly_sorted(
 machine u64_sift_down(
     arr: @mutable [u64],
     root: u64,
-    heap_len: u64,
-    fuel: u64
+    heap_len: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by fuel
+    terminates by heap_len - root
 {
-    transition fuel > 0u64 {
-        false -> {},
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         true -> {
-            let rem_m1: u64 = (heap_len - root) - 1u64;
-            match root < rem_m1 {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let tail: u64 = rem_m1 - root;
-                    let left: u64 = heap_len - tail;
-                    let best: u64 = match tail > 1u64 {
-                        true -> {
-                            let right: u64 = heap_len - (tail - 1u64);
-                            match arr[left] < arr[right] {
-                                true -> right,
-                                false -> left
-                            }
-                        },
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match arr[left] < arr[right] {
+                        true -> right,
                         false -> left
-                    };
-                    match arr[root] < arr[best] {
-                        true -> {
-                            let tmp: u64 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            u64_sift_down(arr, best, heap_len, fuel - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left
+            };
+            match best > root && heap_len - best < heap_len - root && arr[root] < arr[best] {
+                true -> {
+                    let tmp: u64 = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = tmp;
+                    u64_sift_down(arr, best, heap_len)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -112,7 +106,7 @@ machine u64_build_heap(
         false -> {},
         true -> {
             let root: u64 = next_root - 1u64;
-            u64_sift_down(arr, root, count, 64u64);
+            u64_sift_down(arr, root, count);
             u64_build_heap(arr, count, root)
         }
     }
@@ -132,7 +126,7 @@ machine u64_drain_heap(
             let tmp: u64 = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
-            u64_sift_down(arr, 0u64, last, 64u64);
+            u64_sift_down(arr, 0u64, last);
             u64_drain_heap(arr, last)
         }
     }

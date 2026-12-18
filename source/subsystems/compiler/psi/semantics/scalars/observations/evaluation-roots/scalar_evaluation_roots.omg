@@ -411,43 +411,37 @@ machine eval_entries_strictly_sorted(
 machine eval_entries_sift_down(
     entries: @mutable [EvalEntry],
     root: u64,
-    heap_len: u64,
-    fuel: u64
+    heap_len: u64
 )
     requires heap_len <= entries.length && root < heap_len
-    terminates by fuel
+    terminates by heap_len - root
 {
-    transition fuel > 0u64 {
-        false -> {},
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         true -> {
-            let rem_m1: u64 = (heap_len - root) - 1u64;
-            match root < rem_m1 {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let tail: u64 = rem_m1 - root;
-                    let left: u64 = heap_len - tail;
-                    let best: u64 = match tail > 1u64 {
-                        true -> {
-                            let right: u64 = heap_len - (tail - 1u64);
-                            match entry_lt(entries[left], entries[right]) {
-                                true -> right,
-                                false -> left
-                            }
-                        },
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match entry_lt(entries[left], entries[right]) {
+                        true -> right,
                         false -> left
-                    };
-                    match entry_lt(entries[root], entries[best]) {
-                        true -> {
-                            let tmp: EvalEntry = entries[root];
-                            entries[root] = entries[best];
-                            entries[best] = tmp;
-                            eval_entries_sift_down(entries, best, heap_len, fuel - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left
+            };
+            match best > root && heap_len - best < heap_len - root && entry_lt(entries[root], entries[best]) {
+                true -> {
+                    let tmp: EvalEntry = entries[root];
+                    entries[root] = entries[best];
+                    entries[best] = tmp;
+                    eval_entries_sift_down(entries, best, heap_len)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -463,7 +457,7 @@ machine eval_entries_build_heap(
         false -> {},
         true -> {
             let root: u64 = next_root - 1u64;
-            eval_entries_sift_down(entries, root, count, 64u64);
+            eval_entries_sift_down(entries, root, count);
             eval_entries_build_heap(entries, count, root)
         }
     }
@@ -483,7 +477,7 @@ machine eval_entries_drain_heap(
             let tmp: EvalEntry = entries[0u64];
             entries[0u64] = entries[last];
             entries[last] = tmp;
-            eval_entries_sift_down(entries, 0u64, last, 64u64);
+            eval_entries_sift_down(entries, 0u64, last);
             eval_entries_drain_heap(entries, last)
         }
     }

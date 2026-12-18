@@ -74,36 +74,36 @@ machine is_strictly_sorted(
 machine sift_down_rows(
     rows: @mutable [FlatCaptureRow],
     heap_count: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     reaches none
-    requires heap_count <= rows.length
-    terminates by steps_remaining
+    requires heap_count <= rows.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < rows.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                        true ->
-                            match compare_capture_positions(rows[left_child].position, rows[right_child].position) < 0i8 {
-                                true -> right_child,
-                                false -> left_child
-                            },
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match compare_capture_positions(rows[left_child].position, rows[right_child].position) < 0i8 {
+                        true -> right_child,
                         false -> left_child
-                    };
-                    match best_child < rows.length && compare_capture_positions(rows[root_index].position, rows[best_child].position) < 0i8 {
-                        true -> {
-                            let tmp: FlatCaptureRow = rows[root_index];
-                            rows[root_index] = rows[best_child];
-                            rows[best_child] = tmp;
-                            sift_down_rows(rows, heap_count, best_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && compare_capture_positions(
+                    rows[root_index].position,
+                    rows[best_child].position
+                ) < 0i8 {
+                true -> {
+                    let tmp: FlatCaptureRow = rows[root_index];
+                    rows[root_index] = rows[best_child];
+                    rows[best_child] = tmp;
+                    sift_down_rows(rows, heap_count, best_child)
                 },
                 false -> {}
             }
@@ -118,13 +118,13 @@ machine build_rows_heap(
     cursor: u64
 )
     reaches none
-    requires heap_count <= rows.length
+    requires heap_count <= rows.length && cursor <= heap_count
     terminates by cursor
 {
     transition cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
-            sift_down_rows(rows, heap_count, next_root, 64u64);
+            sift_down_rows(rows, heap_count, next_root);
             build_rows_heap(rows, heap_count, next_root)
         },
         false -> {}
@@ -145,7 +145,7 @@ machine drain_rows_heap(
             let max_row: FlatCaptureRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = max_row;
-            sift_down_rows(rows, last_index, 0u64, 64u64);
+            sift_down_rows(rows, last_index, 0u64);
             drain_rows_heap(rows, last_index)
         },
         false -> {}

@@ -341,36 +341,37 @@ public machine finalize_sorted_block_roots(
     machine sift_down(
         rows: @mutable [BlockRootPair],
         heap_len: u64,
-        root: u64,
-        steps_left: u64
+        root: u64
     )
         requires root < heap_len && heap_len <= rows.length
-        terminates by steps_left
+        terminates by heap_len - root
     {
-        transition steps_left == 0u64 || root > 9223372036854775806u64 {
-            true -> {},
-            false -> {
-                let left: u64 = root * 2u64 + 1u64;
-                match left >= heap_len {
-                    true -> {},
-                    false -> {
-                        let right: u64 = left + 1u64;
-                        let best_child: u64 = match right < heap_len && block_root_gt(rows[right], rows[left]) {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
+            true -> {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match block_root_gt(rows[right], rows[left]) {
                             true -> right,
                             false -> left
-                        };
-                        match block_root_gt(rows[best_child], rows[root]) {
-                            false -> {},
-                            true -> {
-                                let tmp: BlockRootPair = rows[root];
-                                rows[root] = rows[best_child];
-                                rows[best_child] = tmp;
-                                sift_down(rows, heap_len, best_child, steps_left - 1u64)
-                            }
                         }
-                    }
+                    },
+                    false -> left
+                };
+                match best_child > root && heap_len - best_child < heap_len - root && block_root_gt(rows[best_child], rows[root]) {
+                    true -> {
+                        let tmp: BlockRootPair = rows[root];
+                        rows[root] = rows[best_child];
+                        rows[best_child] = tmp;
+                        sift_down(rows, heap_len, best_child)
+                    },
+                    false -> {}
                 }
-            }
+            },
+            false -> {}
         }
     }
 
@@ -386,7 +387,7 @@ public machine finalize_sorted_block_roots(
             true -> {},
             false -> {
                 let idx: u64 = remaining - 1u64;
-                sift_down(rows, heap_len, idx, 64u64);
+                sift_down(rows, heap_len, idx);
                 heapify_loop(rows, heap_len, idx)
             }
         }
@@ -406,7 +407,7 @@ public machine finalize_sorted_block_roots(
                 let max_item: BlockRootPair = rows[0u64];
                 rows[0u64] = rows[last];
                 rows[last] = max_item;
-                sift_down(rows, last, 0u64, 64u64);
+                sift_down(rows, last, 0u64);
                 drain_heap_loop(rows, last)
             }
         }
