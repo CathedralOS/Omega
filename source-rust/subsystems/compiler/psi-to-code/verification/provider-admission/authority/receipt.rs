@@ -24,7 +24,7 @@
 // classification vs. permission axes, and duplicate-site rejection.
 
 #![forbid(unsafe_code)]
-
+#![deny(clippy::wildcard_enum_match_arm)]
 use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 
 mod mechanisms;
@@ -345,7 +345,8 @@ impl TerminalAuthorityClosureLeaf {
     pub const fn native_binding_receipt(&self) -> Option<[u8; 32]> {
         match self.custody {
             TerminalAuthorityClosureCustody::NativeBinding { receipt, .. } => Some(receipt),
-            _ => None,
+            TerminalAuthorityClosureCustody::ProgramRoot { .. }
+            | TerminalAuthorityClosureCustody::SelectedRequirement { .. } => None,
         }
     }
 

@@ -1,5 +1,6 @@
 // Verifies value-preserving integer widenings and sealed exact casts so selected exact operands can alias their normalized source registers.
 
+#![deny(clippy::wildcard_enum_match_arm)]
 use super::{build_vreg_source_value_table, extract_selected_exact_instruction};
 use legalized_operations::{
     LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
@@ -90,7 +91,16 @@ pub(super) fn collect(
                             {
                                 Some((register.scalar_type, register.definition_site?))
                             }
-                            _ => None,
+                            VirtualRegisterOrigin::EntryParameter { .. }
+                            | VirtualRegisterOrigin::BlockParameter { .. }
+                            | VirtualRegisterOrigin::InstructionResult { .. }
+                            | VirtualRegisterOrigin::ActivationOwner
+                            | VirtualRegisterOrigin::InstructionScratch { .. }
+                            | VirtualRegisterOrigin::StructuralObservation { .. }
+                            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                            | VirtualRegisterOrigin::SpillAddress { .. }
+                            | VirtualRegisterOrigin::StructuralParameter { .. }
+                            | VirtualRegisterOrigin::AbiTransport { .. } => None,
                         });
                 uses.push((value, carrier));
             }

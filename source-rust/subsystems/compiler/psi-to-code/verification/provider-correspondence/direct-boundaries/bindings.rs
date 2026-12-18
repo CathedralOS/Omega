@@ -15,7 +15,7 @@
 // signature, and sharing a template or physical signature never substitutes
 // for exact declaration and ABI custody.
 #![forbid(unsafe_code)]
-
+#![deny(clippy::wildcard_enum_match_arm)]
 mod schemas;
 mod scoped_selection;
 pub use scoped_selection::VerifiedDirectProviderSelection;
@@ -62,7 +62,24 @@ impl DirectBindingSource {
             CheckedBoundaryExecution::Provider => Ok(Self::Provider),
             CheckedBoundaryExecution::HostedPrimitive { .. }
             | CheckedBoundaryExecution::NumericPrimitive => Ok(Self::CompilerCatalog),
-            _ => Err("a direct native binding cannot supply this compiler-owned operation"),
+            CheckedBoundaryExecution::LayoutTargetFacts
+            | CheckedBoundaryExecution::OwnedActivation(_)
+            | CheckedBoundaryExecution::AccessInitialize
+            | CheckedBoundaryExecution::AccessMoveOut
+            | CheckedBoundaryExecution::AccessRelocate
+            | CheckedBoundaryExecution::AccessView
+            | CheckedBoundaryExecution::EmptyRunRelease
+            | CheckedBoundaryExecution::RunPartition(_)
+            | CheckedBoundaryExecution::RunSlice(_)
+            | CheckedBoundaryExecution::ByteRun(_)
+            | CheckedBoundaryExecution::ZeroedRun { .. }
+            | CheckedBoundaryExecution::StaticInterruptInstall
+            | CheckedBoundaryExecution::StaticInterruptContext
+            | CheckedBoundaryExecution::StaticInterruptBeginCompletion
+            | CheckedBoundaryExecution::StaticInterruptFinishCompletion
+            | CheckedBoundaryExecution::StaticInterruptArrivalFrame => {
+                Err("a direct native binding cannot supply this compiler-owned operation")
+            }
         }
     }
 }
@@ -605,7 +622,10 @@ impl DirectBoundaryLeaf {
                 language_core::sealed_intrinsics::HostedOperation::ProcessExit => {
                     native_intrinsics::CompilerIntrinsicExecutionIdentity::HostedExitProcessI32
                 }
-                _ => return Err("hosted primitive has no exact native execution".into()),
+                language_core::sealed_intrinsics::HostedOperation::ConsoleWriteByte
+                | language_core::sealed_intrinsics::HostedOperation::ConsoleReadByte => {
+                    return Err("hosted primitive has no exact native execution".into());
+                }
             };
             if self.satisfied_schema != expected
                 || self.execution != DirectBoundaryExecution::Intrinsic(Some(execution))

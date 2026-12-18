@@ -50,7 +50,15 @@ pub fn selected_constant_operand(
     let expression = values.input(row, operand)?;
     Ok(match expression.word() {
         Word::Constant(value) => Some(*value),
-        _ => None,
+        Word::Parameter(_)
+        | Word::Value(_)
+        | Word::Frame(_)
+        | Word::Image(_)
+        | Word::RootBoundary { .. }
+        | Word::Load { .. }
+        | Word::Binary(..)
+        | Word::Cpu { .. }
+        | Word::Call(_) => None,
     })
 }
 

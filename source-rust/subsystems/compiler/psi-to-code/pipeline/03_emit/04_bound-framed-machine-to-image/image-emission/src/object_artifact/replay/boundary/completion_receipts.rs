@@ -3,6 +3,8 @@
 // enforcing deterministic error precedence (`ArgumentPath` ->
 // `ReceiptArgumentIndex` -> `ReceiptCustody` -> `ProviderCustody`).
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use machine_code::{BoundarySettlementRecord, derive_completion_provider_custody};
 use semantic_vocabulary::{ClaimId, ContentPlaceSegment, ContentPlaceVersion};
 use target_vocabulary::CompletionClaimSource;
@@ -41,27 +43,57 @@ pub(crate) fn validate_completion_custody(
     ) {
         return Err(CompletionCustodyError::ReceiptCustody);
     }
-    let execution_realization_pair_is_exact = match (settlement.execution, settlement.realization) {
-        (
-            machine_code::BoundaryExecutionRecord::AdmittedProvider(_),
-            target_vocabulary::BoundaryRealization::HostedWriteByteI32(_),
-        ) => true,
-        (
-            machine_code::BoundaryExecutionRecord::CompilerBuiltin(
-                target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
+    let execution_realization_pair_is_exact = match settlement.execution {
+        machine_code::BoundaryExecutionRecord::AdmittedProvider(_) => {
+            match settlement.realization {
+                target_vocabulary::BoundaryRealization::HostedExitProcessI32(_) => false,
+                target_vocabulary::BoundaryRealization::EmptyRunRelease
+                | target_vocabulary::BoundaryRealization::RunPartition(_)
+                | target_vocabulary::BoundaryRealization::RunSlice(_)
+                | target_vocabulary::BoundaryRealization::ByteRun(_)
+                | target_vocabulary::BoundaryRealization::ZeroedRun { .. }
+                | target_vocabulary::BoundaryRealization::StaticInterrupt { .. }
+                | target_vocabulary::BoundaryRealization::AccessLifecycle { .. }
+                | target_vocabulary::BoundaryRealization::ProgramImageRetainedSuffixStart
+                | target_vocabulary::BoundaryRealization::WasmIntrinsic
+                | target_vocabulary::BoundaryRealization::AccessorScalarAccess(_)
+                | target_vocabulary::BoundaryRealization::MetadataOnlyPort(_)
+                | target_vocabulary::BoundaryRealization::DirectPortReadU8(_)
+                | target_vocabulary::BoundaryRealization::LinuxWriteLine(_)
+                | target_vocabulary::BoundaryRealization::HostedWriteByteI32(_)
+                | target_vocabulary::BoundaryRealization::ClaimCompletionOnly(_)
+                | target_vocabulary::BoundaryRealization::NearestIeeeFloatArithmetic(_) => true,
+            }
+        }
+        machine_code::BoundaryExecutionRecord::CompilerBuiltin(builtin) => match builtin {
+            target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32 => matches!(
+                settlement.realization,
+                target_vocabulary::BoundaryRealization::HostedExitProcessI32(_)
             ),
-            target_vocabulary::BoundaryRealization::HostedExitProcessI32(_),
-        )
-        | (
-            machine_code::BoundaryExecutionRecord::CompilerBuiltin(
-                target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32,
+            target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32 => matches!(
+                settlement.realization,
+                target_vocabulary::BoundaryRealization::HostedWriteByteI32(_)
             ),
-            target_vocabulary::BoundaryRealization::HostedWriteByteI32(_),
-        ) => true,
-        (machine_code::BoundaryExecutionRecord::CompilerBuiltin(_), _)
-        | (machine_code::BoundaryExecutionRecord::NativeBinding(_), _)
-        | (_, target_vocabulary::BoundaryRealization::HostedExitProcessI32(_)) => false,
-        _ => true,
+            target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
+            | target_vocabulary::CompilerBuiltinExecution::EmptyRunRelease
+            | target_vocabulary::CompilerBuiltinExecution::RunPartition(_)
+            | target_vocabulary::CompilerBuiltinExecution::RunSlice(_)
+            | target_vocabulary::CompilerBuiltinExecution::ByteRun(_)
+            | target_vocabulary::CompilerBuiltinExecution::ZeroedRun
+            | target_vocabulary::CompilerBuiltinExecution::StaticInterrupt { .. }
+            | target_vocabulary::CompilerBuiltinExecution::AccessLifecycle { .. }
+            | target_vocabulary::CompilerBuiltinExecution::AccessorScalarAccess { .. }
+            | target_vocabulary::CompilerBuiltinExecution::ProgramImageRetainedSuffixStart
+            | target_vocabulary::CompilerBuiltinExecution::ProgramStorageEntry
+            | target_vocabulary::CompilerBuiltinExecution::WasmMemoryGrow
+            | target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait32
+            | target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait64
+            | target_vocabulary::CompilerBuiltinExecution::WasmAtomicNotify
+            | target_vocabulary::CompilerBuiltinExecution::NearestIeeeFloatArithmetic { .. } => {
+                false
+            }
+        },
+        machine_code::BoundaryExecutionRecord::NativeBinding(_) => false,
     };
     if !execution_realization_pair_is_exact {
         return Err(CompletionCustodyError::ProviderCustody);
@@ -267,7 +299,7 @@ fn claim_source_is_canonical(
                         },
                     )
             }
-            _ => true,
+            (Some(_), None) | (None, Some(_)) | (None, None) => true,
         };
     (source.entry.is_some() || source.content.is_some())
         && entry_is_canonical

@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Measures and charges retained cell and byte custody for a completed invocation result.
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -93,7 +94,9 @@ impl<'storage> ResultCustody<'storage> {
         match binding {
             ByteSequenceBinding::Immutable(view) => self.bytes(view)?,
             ByteSequenceBinding::Representation(view) => self.element_view(view)?,
-            _ => {}
+            ByteSequenceBinding::MutableArray { .. }
+            | ByteSequenceBinding::MutableField { .. }
+            | ByteSequenceBinding::MutableOwner { .. } => {}
         }
         Ok(())
     }
@@ -139,7 +142,11 @@ impl<'storage> ResultCustody<'storage> {
                     self.endpoint(&fragment.storage.endpoint)?;
                 }
             }
-            _ => {}
+            PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::Scalar(_)
+            | PrimitiveStorageEndpoint::ScalarField(_)
+            | PrimitiveStorageEndpoint::ArrayElement { .. }
+            | PrimitiveStorageEndpoint::OwnedArrayElement { .. } => {}
         }
         Ok(())
     }

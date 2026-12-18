@@ -423,28 +423,33 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
             let row = binding;
             let facts = match &row.binding {
                 ProviderBinding::CheckedAdapter { .. } => checked_row_facts(source, row),
-                _ => exact_authored_invocations(source, method).map(|entries| {
-                    let targets = entries
-                        .iter()
-                        .map(|declaration| SynchronousBoundaryTarget::Application {
-                            declaration: declaration.clone(),
-                            package: None,
-                            application: None,
-                        })
-                        .collect();
-                    let direct_entries = entries
-                        .into_iter()
-                        .map(|application| SynchronousEntryIdentity {
-                            application,
-                            declaration: None,
-                            package: None,
-                        })
-                        .collect();
-                    ProviderRowInvocationFacts {
-                        targets,
-                        direct_entries,
-                    }
-                }),
+                ProviderBinding::FunctionField { .. }
+                | ProviderBinding::Import { .. }
+                | ProviderBinding::Syscall { .. }
+                | ProviderBinding::CompilerIntrinsic { .. } => {
+                    exact_authored_invocations(source, method).map(|entries| {
+                        let targets = entries
+                            .iter()
+                            .map(|declaration| SynchronousBoundaryTarget::Application {
+                                declaration: declaration.clone(),
+                                package: None,
+                                application: None,
+                            })
+                            .collect();
+                        let direct_entries = entries
+                            .into_iter()
+                            .map(|application| SynchronousEntryIdentity {
+                                application,
+                                declaration: None,
+                                package: None,
+                            })
+                            .collect();
+                        ProviderRowInvocationFacts {
+                            targets,
+                            direct_entries,
+                        }
+                    })
+                }
             };
             let facts = match facts {
                 Ok(facts) => facts,

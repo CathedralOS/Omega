@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Validates and stages completed borrowed structural buffers (in-place scalar
 // updates or whole-subtree sum-case replacements) and commits them to execution state.
 
@@ -211,7 +212,11 @@ pub(crate) fn stage(
                 StorageLeafKind::Case {
                     destination, case, ..
                 } => Some((destination, *case)),
-                _ => None,
+                StorageLeafKind::Scalar { .. }
+                | StorageLeafKind::Opaque { .. }
+                | StorageLeafKind::ByteField { .. }
+                | StorageLeafKind::ByteArray { .. }
+                | StorageLeafKind::EmptyScalarArray { .. } => None,
             })
             .collect::<Vec<_>>();
         execution.validate_normal_case_preservation(
@@ -293,7 +298,10 @@ pub(crate) fn stage(
                 .is_some_and(|leaf| {
                     matches!(&leaf.kind, StorageLeafKind::ByteField { declaration: current, .. } if current == declaration)
                 }),
-                _ => true,
+                StorageLeafKind::Scalar { .. }
+                | StorageLeafKind::Case { .. }
+                | StorageLeafKind::ByteArray { .. }
+                | StorageLeafKind::EmptyScalarArray { .. } => true,
             };
             if !retained {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
@@ -404,7 +412,7 @@ pub(crate) fn stage(
                     )?;
                     staged.stage_byte_array(destination.clone(), *structural_type, bytes)?;
                 }
-                _ => {}
+                StorageLeafKind::Scalar { .. } | StorageLeafKind::Case { .. } => {}
             }
         }
         binding.replacement = Some(

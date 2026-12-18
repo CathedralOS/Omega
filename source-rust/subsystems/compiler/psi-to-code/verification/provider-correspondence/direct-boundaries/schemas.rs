@@ -28,7 +28,9 @@ pub fn hosted_requirement_schema(
         .ok_or("hosted schema has no complete declared callable")?;
     let method_name = match operation {
         HostedOperation::ProcessExit => "exit_process",
-        _ => return Err("hosted operation has no complete canonical schema projection".into()),
+        HostedOperation::ConsoleWriteByte | HostedOperation::ConsoleReadByte => {
+            return Err("hosted operation has no complete canonical schema projection".into());
+        }
     };
     // The supported canonical contract has no receiver arguments, structural
     // claim, or progress-profile parameter. Do not invent empty rows for an
@@ -309,22 +311,57 @@ pub fn compiler_primitive_schemas(module: &TerminalModule) -> Result<Vec<Service
         let Some(declaration) = &boundary.declaration else {
             continue;
         };
-        let requirement = match declaration.execution {
-            CheckedBoundaryExecution::HostedPrimitive { requirement, .. } => requirement,
-            CheckedBoundaryExecution::NumericPrimitive => boundary.id,
-            _ => continue,
+        enum DirectPrimitiveKind {
+            Hosted {
+                operation: HostedOperation,
+                requirement: semantic_vocabulary::BoundaryMachineId,
+            },
+            Numeric {
+                requirement: semantic_vocabulary::BoundaryMachineId,
+            },
+        }
+        let kind = match declaration.execution {
+            CheckedBoundaryExecution::HostedPrimitive {
+                operation,
+                requirement,
+            } => DirectPrimitiveKind::Hosted {
+                operation,
+                requirement,
+            },
+            CheckedBoundaryExecution::NumericPrimitive => DirectPrimitiveKind::Numeric {
+                requirement: boundary.id,
+            },
+            CheckedBoundaryExecution::Provider
+            | CheckedBoundaryExecution::LayoutTargetFacts
+            | CheckedBoundaryExecution::OwnedActivation(_)
+            | CheckedBoundaryExecution::AccessInitialize
+            | CheckedBoundaryExecution::AccessMoveOut
+            | CheckedBoundaryExecution::AccessRelocate
+            | CheckedBoundaryExecution::AccessView
+            | CheckedBoundaryExecution::EmptyRunRelease
+            | CheckedBoundaryExecution::RunPartition(_)
+            | CheckedBoundaryExecution::RunSlice(_)
+            | CheckedBoundaryExecution::ByteRun(_)
+            | CheckedBoundaryExecution::ZeroedRun { .. }
+            | CheckedBoundaryExecution::StaticInterruptInstall
+            | CheckedBoundaryExecution::StaticInterruptContext
+            | CheckedBoundaryExecution::StaticInterruptBeginCompletion
+            | CheckedBoundaryExecution::StaticInterruptFinishCompletion
+            | CheckedBoundaryExecution::StaticInterruptArrivalFrame => continue,
+        };
+        let requirement = match kind {
+            DirectPrimitiveKind::Hosted { requirement, .. }
+            | DirectPrimitiveKind::Numeric { requirement } => requirement,
         };
         if requirements.contains(requirement) {
             continue;
         }
-        projected.push(match declaration.execution {
-            CheckedBoundaryExecution::HostedPrimitive { operation, .. } => {
-                hosted_requirement_schema(module, operation, requirement)?
-            }
-            CheckedBoundaryExecution::NumericPrimitive => {
-                numeric_requirement_schema(module, boundary)?
-            }
-            _ => unreachable!("only direct primitives reach schema projection"),
+        projected.push(match kind {
+            DirectPrimitiveKind::Hosted {
+                operation,
+                requirement,
+            } => hosted_requirement_schema(module, operation, requirement)?,
+            DirectPrimitiveKind::Numeric { .. } => numeric_requirement_schema(module, boundary)?,
         });
         requirements.insert(requirement);
     }

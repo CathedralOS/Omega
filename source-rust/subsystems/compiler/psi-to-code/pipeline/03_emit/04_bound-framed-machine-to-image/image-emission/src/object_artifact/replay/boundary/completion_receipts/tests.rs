@@ -254,6 +254,27 @@ fn complete_custody_replay_preserves_validation_precedence() {
         validate_completion_custody(&reverse_role_substitution, &Default::default()),
         Err(CompletionCustodyError::ProviderCustody)
     );
+
+    let mut builtin_mismatch = settlement(Vec::new(), Vec::new(), Vec::new());
+    builtin_mismatch.execution = machine_code::BoundaryExecutionRecord::CompilerBuiltin(
+        target_vocabulary::CompilerBuiltinExecution::EmptyRunRelease,
+    );
+    builtin_mismatch.realization = target_vocabulary::BoundaryRealization::EmptyRunRelease;
+    assert_eq!(
+        validate_completion_custody(&builtin_mismatch, &Default::default()),
+        Err(CompletionCustodyError::ProviderCustody)
+    );
+
+    let mut builtin_write_exit_mismatch = settlement(Vec::new(), Vec::new(), Vec::new());
+    builtin_write_exit_mismatch.execution = machine_code::BoundaryExecutionRecord::CompilerBuiltin(
+        target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32,
+    );
+    builtin_write_exit_mismatch.realization =
+        target_vocabulary::BoundaryRealization::HostedExitProcessI32(Default::default());
+    assert_eq!(
+        validate_completion_custody(&builtin_write_exit_mismatch, &Default::default()),
+        Err(CompletionCustodyError::ProviderCustody)
+    );
 }
 
 #[test]

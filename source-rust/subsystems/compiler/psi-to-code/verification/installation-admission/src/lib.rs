@@ -17,7 +17,7 @@
 // allocate registers, or emit machine code.
 
 #![forbid(unsafe_code)]
-
+#![deny(clippy::wildcard_enum_match_arm)]
 pub mod arrival;
 mod authority;
 #[path = "../admit_installation_guards.rs"]

@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Result-aware interpreter adapter for IEEE-754 arithmetic, integer
 // conversions, and float classification over demanded Psi boundary imports.
 //
@@ -21,7 +22,6 @@
 // payloads match native sign-bit hardware behavior, whereas at compile time we
 // route through `FloatSemantics::negate` so NaNs remain `UndeterminedNaN`
 // instead of committing to a target-specific payload bit pattern.
-
 #![forbid(unsafe_code)]
 
 use bignum::BigInt;
@@ -161,15 +161,7 @@ impl TerminalEffectHandler for NumericImport {
             || !arguments
                 .iter()
                 .zip(&self.signature.scalar_parameters)
-                .all(|(value, expected)| {
-                    value.scalar_type() == *expected
-                        && match value {
-                            TerminalScalarValue::Integer { scalar_type, value } => {
-                                scalar_type.admits(*value)
-                            }
-                            _ => true,
-                        }
-                })
+                .all(|(value, expected)| scalar_argument_admitted(value, *expected))
         {
             return Err(rejected("numeric operands differ from the bound contract"));
         }
@@ -216,6 +208,20 @@ impl TerminalEffectHandler for NumericImport {
     }
 }
 
+fn scalar_argument_admitted(value: &TerminalScalarValue, expected: ScalarType) -> bool {
+    value.scalar_type() == expected
+        && match value {
+            TerminalScalarValue::Integer { scalar_type, value } => scalar_type.admits(*value),
+            TerminalScalarValue::WideInteger { scalar_type, value } => {
+                scalar_type.admits_big(value)
+            }
+            TerminalScalarValue::Boolean(_)
+            | TerminalScalarValue::IeeeFloat(_)
+            | TerminalScalarValue::UndeterminedNaN(_) => true,
+            TerminalScalarValue::HostAddress { .. } | TerminalScalarValue::Callable { .. } => false,
+        }
+}
+
 fn evaluate(
     evaluation: FloatEvaluation,
     realization: NearestIeeeFloatArithmeticRealization,
@@ -257,7 +263,13 @@ fn evaluate(
             TerminalScalarValue::UndeterminedNaN(format) => {
                 TerminalScalarValue::UndeterminedNaN(format)
             }
-            _ => return Err(rejected("negation requires a floating operand")),
+            TerminalScalarValue::Boolean(_)
+            | TerminalScalarValue::Integer { .. }
+            | TerminalScalarValue::WideInteger { .. }
+            | TerminalScalarValue::Callable { .. }
+            | TerminalScalarValue::HostAddress { .. } => {
+                return Err(rejected("negation requires a floating operand"));
+            }
         };
         return Ok(scalar(result));
     }
@@ -633,5 +645,30 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn rejects_host_address_and_out_of_range_wide_integer_arguments() {
+        let unsigned_64 =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 integer type");
+        let expected = ScalarType::Integer(unsigned_64);
+        let host_address = TerminalScalarValue::HostAddress {
+            scalar_type: unsigned_64,
+            address: 0x1000,
+        };
+        assert!(!scalar_argument_admitted(&host_address, expected));
+
+        let negative_wide = TerminalScalarValue::WideInteger {
+            scalar_type: unsigned_64,
+            value: Box::new(bignum::BigInt::from(-1i64)),
+        };
+        assert!(!scalar_argument_admitted(&negative_wide, expected));
+
+        let valid_u64 = TerminalScalarValue::Integer {
+            scalar_type: unsigned_64,
+            value: semantic_vocabulary::IntegerValue::Unsigned(42),
+        };
+        assert!(scalar_argument_admitted(&valid_u64, expected));
     }
 }
