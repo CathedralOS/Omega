@@ -231,6 +231,8 @@ public data ScalarOperation [copy] {
     record_result: |inputs|::RecordResult;
     // Literal bits, the TrappingInteger primitive, or the direct call's
     // decoded Truth continuation mask (checked against the callee).
+    // Storage alignment uses zero for a whole place and a one-based
+    // position for a projected leaf. Scalar reads remain zero-based.
     constant: u64;
     constant_high: u64;
     // The wire carries a distinct proof obligation ID on integer tags 21 through 32.
@@ -293,6 +295,8 @@ public const CRASH_MASK_ABORT: u8 = 2u8;
 public data FieldLayout [copy] {
     parameters: |inputs|::Formals;
     first: [u8; |sets|::CAPACITY];
+    // Scalar arrays have no entries in the flattened record field table.
+    array_elements: [ScalarType; |sets|::CAPACITY];
     fields: [ScalarType; 64];
     // A record element occupies at least one field. Its checked source
     // is a local place, separate from the dense scalar argument table.
@@ -316,6 +320,7 @@ machine field_layout(
             match index < locals.count {
                 true -> {
                     out.first[index] = locals.slots[index].first as u8;
+                    out.array_elements[index] = admitted_type(locals.slots[index].element);
                 },
                 false -> {}
             };
@@ -1302,27 +1307,41 @@ public machine read_scalar_projection(
     transition {
         !valid || source.status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
         |local_records|::read_field_path(@mutable reader, bytes, true, @mutable path) != |err|::CODEC_OK || path.len > path.segments.length -> false,
-        !observe && path.len == 1 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX -> {
-            let index: u64 = path.segments[0].value;
-            transition |local_records|::array_index(locals, place, index) && same_type(op.result.scalar_type, admitted_type(locals.slots[place - 1].element)) {
-                false -> false,
-                true -> {
+        observe && path.len == 0 -> {
+            let home: |local_records|::Place = locals.slots[place - 1];
+            transition {
+                home.case_count != 0 -> false,
+                home.element.tag != 0 && admitted_type(home.element).tag == 0 -> false,
+                home.element.tag == 0 && (home.count == 0 || (!entry && !|local_records|::readable_record(locals, place))) -> false,
+                _ -> {
                     pos.offset = reader.offset;
                     op.left = place;
-                    op.constant = index;
+                    op.constant = 0;
                     true
                 }
             }
         },
-        !entry && (path.len == 0 || path.segments[0].tag != |paths|::SEG_FIXED_INDEX) && !|local_records|::readable_record(locals, place) -> false,
+        path.len == 0 -> false,
+        path.len == 1 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX -> {
+            let index: u64 = path.segments[0].value;
+            let element: ScalarType = admitted_type(locals.slots[place - 1].element);
+            transition |local_records|::array_index(locals, place, index) && element.tag != 0 && (observe || same_type(op.result.scalar_type, element)) {
+                false -> false,
+                true -> {
+                    pos.offset = reader.offset;
+                    op.left = place;
+                    op.constant = match observe {
+                        true -> index +| 1,
+                        false -> index
+                    };
+                    true
+                }
+            }
+        },
+        !entry && path.segments[0].tag != |paths|::SEG_FIXED_INDEX && !|local_records|::readable_record(locals, place) -> false,
         _ -> {
             let invalid: u64 = locals.scalars.length;
             let index: u64 = match {
-                path.len == 0 ->
-                    match observe && locals.slots[place - 1].primitive && locals.slots[place - 1].count == 1 {
-                        true -> 0,
-                        false -> invalid
-                    },
                 path.segments[path.len - 1].tag == |paths|::SEG_FIELD -> {
                     let field: u64 = path.segments[path.len - 1].value;
                     path.len = path.len - 1;
@@ -1340,7 +1359,10 @@ public machine read_scalar_projection(
                 true -> {
                     pos.offset = reader.offset;
                     op.left = place;
-                    op.constant = index;
+                    op.constant = match observe {
+                        true -> index +| 1,
+                        false -> index
+                    };
                     op.kind = match observe {
                         true -> |structural|::OP_STORAGE_ALIGNMENT,
                         false -> |structural|::OP_SCALAR_STRUCTURAL_FIELD
@@ -3367,7 +3389,9 @@ machine check_array_reads(
             let place: u64 = operation.left;
             // Only a folded length retains a place on an integer literal.
             let measure: bool = operation.kind == INTEGER_CONSTANT && place != 0;
-            let read: bool = measure || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+            let alignment: bool = operation.kind == |structural|::OP_STORAGE_ALIGNMENT && place > 0 && place <= body.layout.array_elements.length
+                && body.layout.array_elements[place - 1].tag != 0;
+            let read: bool = measure || alignment || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let construct: bool = scalar_array_constructor(@operation);
             transition {
                 !construct && !read -> check_array_reads(table, body, ops, definitions, index + 1),

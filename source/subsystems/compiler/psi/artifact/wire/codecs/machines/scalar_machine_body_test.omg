@@ -917,6 +917,15 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
     require_true(pos.offset == 0 && op.left == 0);
     require_true(|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
     require_true(pos.offset == source.length && op.left == 1 && op.constant == 0 && op.result.id == 9 && op.kind == |structural|::OP_STORAGE_ALIGNMENT);
+    pos.offset = 0;
+    locals.slots[0].primitive = false;
+    locals.slots[0].count = 2;
+    layout.fields[1] = |body|::unsigned_type(32);
+    locals.slots[0].case_count = 1;
+    require_true(!|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    locals.slots[0].case_count = 0;
+    require_true(|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    require_true(pos.offset == source.length && op.left == 1 && op.constant == 0);
 }
 
 public machine test_length_requires_a_live_array_and_shared_access()
