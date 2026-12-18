@@ -1,7 +1,10 @@
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/publication/synchronization.omg as codec_sync;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use synchronization.omg as driver_sync;
 
 public machine compile_saved_psi(
@@ -12,6 +15,30 @@ public machine compile_saved_psi(
     image_output: @mutable [u8]
 ) -> |pipeline|::CanonicalNativeResult {
     |bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(artifact_bytes, load_limits, selected_profile, workspace, image_output)
+}
+
+public machine compile_saved_psi_with_inspection(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    workspace: @mutable |bridge|::PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |pipeline|::CanonicalNativeResult {
+    |bridge|::compile_with_inspection(artifact_bytes, load_limits, selected_profile, workspace, image_output, ids, scratch)
+}
+
+public machine compile_verified_psi_program(
+    selected_profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable |bridge|::PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |pipeline|::CanonicalNativeResult {
+    |bridge|::compile_program(selected_profile, program, parameters, operations, arguments, workspace, image_output)
 }
 
 public machine admit_driver_synchronization(
