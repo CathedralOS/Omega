@@ -6,7 +6,7 @@
 //     `validate_structural_argument`, `validate_result`, and
 //     `validate_normalized_foreign_call` (fail-closed ABI and shape validation)
 
-use call_abi.omg as cabi;
+use abi/call_abi.omg as cabi;
 
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;

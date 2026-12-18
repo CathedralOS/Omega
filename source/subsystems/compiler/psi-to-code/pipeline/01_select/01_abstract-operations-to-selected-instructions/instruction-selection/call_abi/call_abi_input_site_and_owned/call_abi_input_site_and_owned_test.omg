@@ -1,8 +1,7 @@
 use call_abi_input_site_and_owned.omg as ci;
-use call_abi.omg as cabi;
-use normalized_foreign.omg as nf;
-use borrowed_argument.omg as ba;
-use call_abi_input_site_and_owned_entrypoints.omg as cabie;
+use abi/call_abi.omg as cabi;
+use abi/normalized_foreign.omg as nf;
+use abi/borrowed_argument.omg as ba;
 
 public trait CallAbiInputSiteAndOwnedTests {
     machine run()
@@ -756,18 +755,18 @@ public machine test_wired_all_call_abi_input_site_and_owned_entrypoints()
     crashes? Trap
 {
     // 1. borrowed_argument.omg (positive mutable borrow vs negative shared/unknown)
-    assert_true(|cabie|::cabi_is_exclusive_borrow(|nf|::ACCESS_MUTABLE_BORROW));
-    assert_true(!|cabie|::cabi_is_exclusive_borrow(|nf|::ACCESS_SHARED_BORROW));
+    assert_true(|ci|::cabi_is_exclusive_borrow(|nf|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|ci|::cabi_is_exclusive_borrow(|nf|::ACCESS_SHARED_BORROW));
 
     // 2. call_abi.omg (empty argument list has 0 register arguments)
     let empty_args: [|cabi|::CallArgumentAbiDesc; 0] = [];
-    assert_true(|cabie|::cabi_register_argument_count(@empty_args[..]) == 0u64);
+    assert_true(|ci|::cabi_register_argument_count(@empty_args[..]) == 0u64);
 
     // 3. call_abi_input_site_and_owned.omg (fail-closed empty cleanup table)
     let empty_cleanups: [|ci|::CleanupEntry; 0] = [];
-    assert_true(!|cabie|::cabi_find_cleanup_call_single_pass(@empty_cleanups[..], 1u64, 0u64).found);
+    assert_true(!|ci|::find_cleanup_call_single_pass(@empty_cleanups[..], 1u64, 0u64).found);
 
     // 4. normalized_foreign.omg
-    let sh8: |nf|::AbiValueShape = |cabie|::cabi_abi_shape_integer(8u32, 8u16);
+    let sh8: |nf|::AbiValueShape = |ci|::cabi_abi_shape_integer(8u32, 8u16);
     assert_true(sh8.byte_size == 8u32 && sh8.alignment == 8u16);
 }
