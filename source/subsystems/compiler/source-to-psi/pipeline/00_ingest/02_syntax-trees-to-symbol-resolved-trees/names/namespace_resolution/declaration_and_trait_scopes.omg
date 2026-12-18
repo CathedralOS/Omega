@@ -129,6 +129,201 @@ public machine merge_declaration_type_scope(
     }
 }
 
+public data ScopeMergeResult [copy] {
+    count: u32;
+    overflow: bool;
+}
+
+machine clear_u64_slots(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        false -> {},
+        true -> {
+            slots[idx] = 0u64;
+            clear_u64_slots(slots, idx + 1u64)
+        }
+    }
+}
+
+machine scope_hash_mix(
+    h: u64,
+    v: u64
+) -> u64 {
+    let x: u64 = (h ^ v) *% 11400714819323198485u64;
+    x ^ (x >> 31u64)
+}
+
+machine scope_hash_pair(
+    owner_symbol: u32,
+    name_hash: u64
+) -> u64 {
+    let h0: u64 = scope_hash_mix(14695981039346656037u64, owner_symbol as u64);
+    scope_hash_mix(h0, name_hash)
+}
+
+// O(L + O) open-addressed declaration type-scope merge supporting arbitrary/prime
+// hash-slot lengths, 100% load factor, dirty scratch, and fail-closed overflow detection.
+public machine merge_declaration_type_scope_indexed(
+    local_parameters: @[ScopedTypeParameterRow],
+    owner_parameters: @[ScopedTypeParameterRow],
+    output: @mutable [ScopedTypeParameterRow],
+    local_hash_slots: @mutable [u64]
+) -> ScopeMergeResult {
+    let l_len: u64 = local_parameters.length;
+    transition output.length < l_len || l_len >= 18446744073709551615u64 || l_len > 4294967295u64 || (l_len > 0u64 && local_hash_slots.length == 0u64) {
+        true -> ScopeMergeResult { count: 0u32, overflow: true },
+        false -> {
+            clear_u64_slots(local_hash_slots, 0u64);
+            let indexed_ok: bool = copy_and_index_locals(local_parameters, output, local_hash_slots, 0u64);
+            transition !indexed_ok {
+                true -> ScopeMergeResult { count: 0u32, overflow: true },
+                false -> append_unshadowed_owners_indexed(local_parameters, owner_parameters, output, @local_hash_slots[..], 0u64, l_len)
+            }
+        }
+    }
+
+    machine insert_local_hash(
+        locals: @[ScopedTypeParameterRow],
+        local_idx: u64,
+        slots: @mutable [u64],
+        probe: u64,
+        probes_left: u64
+    ) -> bool
+        requires local_idx < locals.length && local_idx < 18446744073709551615u64
+        requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
+        terminates by probes_left
+    {
+        transition probes_left == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = slots[probe];
+                transition entry == 0u64 {
+                    true -> {
+                        slots[probe] = local_idx + 1u64;
+                        true
+                    },
+                    false -> {
+                        let existing: u64 = entry - 1u64;
+                        match existing < locals.length && locals[existing].name_hash == locals[local_idx].name_hash {
+                            true -> true,
+                            false -> {
+                                let next_probe: u64 = match probe + 1u64 < slots.length {
+                                    true -> probe + 1u64,
+                                    false -> 0u64
+                                };
+                                insert_local_hash(locals, local_idx, slots, next_probe, probes_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_and_index_locals(
+        locals: @[ScopedTypeParameterRow],
+        out: @mutable [ScopedTypeParameterRow],
+        slots: @mutable [u64],
+        idx: u64
+    ) -> bool
+        requires locals.length <= out.length && locals.length < 18446744073709551615u64 && idx <= locals.length
+        requires locals.length == 0u64 || slots.length > 0u64
+        terminates by locals.length - idx
+    {
+        transition idx < locals.length {
+            false -> true,
+            true -> {
+                out[idx] = locals[idx];
+                let start_slot: u64 = scope_hash_mix(14695981039346656037u64, locals[idx].name_hash) % slots.length;
+                match insert_local_hash(locals, idx, slots, start_slot, slots.length) {
+                    false -> false,
+                    true -> copy_and_index_locals(locals, out, slots, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine lookup_local_hash(
+        locals: @[ScopedTypeParameterRow],
+        slots: @[u64],
+        target_hash: u64,
+        probe: u64,
+        probes_left: u64
+    ) -> bool
+        requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
+        terminates by probes_left
+    {
+        transition probes_left == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = slots[probe];
+                transition entry == 0u64 {
+                    true -> false,
+                    false -> {
+                        let existing: u64 = entry - 1u64;
+                        match existing < locals.length && locals[existing].name_hash == target_hash {
+                            true -> true,
+                            false -> {
+                                let next_probe: u64 = match probe + 1u64 < slots.length {
+                                    true -> probe + 1u64,
+                                    false -> 0u64
+                                };
+                                lookup_local_hash(locals, slots, target_hash, next_probe, probes_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_unshadowed_owners_indexed(
+        locals: @[ScopedTypeParameterRow],
+        owners: @[ScopedTypeParameterRow],
+        out: @mutable [ScopedTypeParameterRow],
+        slots: @[u64],
+        owner_idx: u64,
+        write_count: u64
+    ) -> ScopeMergeResult
+        requires owner_idx <= owners.length && write_count <= out.length
+        requires locals.length == 0u64 || slots.length > 0u64
+        terminates by owners.length - owner_idx
+    {
+        transition owner_idx < owners.length {
+            false -> ScopeMergeResult {
+                    count: clamp_u64_to_u32(write_count),
+                    overflow: write_count > 4294967295u64
+                },
+            true -> {
+                let candidate: ScopedTypeParameterRow = owners[owner_idx];
+                let shadowed: bool = match locals.length == 0u64 {
+                    true -> false,
+                    false -> {
+                        let start_slot: u64 = scope_hash_mix(14695981039346656037u64, candidate.name_hash) % slots.length;
+                        lookup_local_hash(locals, slots, candidate.name_hash, start_slot, slots.length)
+                    }
+                };
+                match shadowed {
+                    true -> append_unshadowed_owners_indexed(locals, owners, out, slots, owner_idx + 1u64, write_count),
+                    false ->
+                        match write_count < out.length && write_count < 4294967295u64 {
+                            false -> ScopeMergeResult { count: clamp_u64_to_u32(write_count), overflow: true },
+                            true -> {
+                                out[write_count] = candidate;
+                                append_unshadowed_owners_indexed(locals, owners, out, slots, owner_idx + 1u64, write_count + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
 public data TraitRequirementCollectionResult [copy] {
     count: u32;
     overflow: bool;
@@ -614,6 +809,292 @@ public machine walk_nested_self_chain_type(
                 match next_data_symbol == SCOPE_ABSENT {
                     true -> SCOPE_ABSENT,
                     false -> step_hop(fields, hop_name_hashes, next_data_symbol, hop_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Build a reusable O(1) open-addressed index over visible attached machine candidates
+// preserving first-occurrence roster precedence per `(owner_data_symbol, entry_name_hash)`.
+// Supports arbitrary/prime `target_hash_slots` lengths, 100% load, dirty scratch, and fails closed.
+public machine build_attached_call_target_index(
+    candidates: @[AttachedMachineCandidate],
+    target_hash_slots: @mutable [u64]
+) -> bool {
+    clear_u64_slots(target_hash_slots, 0u64);
+    transition candidates.length >= 18446744073709551615u64 {
+        true -> false,
+        false -> insert_loop(candidates, target_hash_slots, 0u64)
+    }
+
+    machine insert_candidate(
+        cands: @[AttachedMachineCandidate],
+        cand_idx: u64,
+        slots: @mutable [u64],
+        probe: u64,
+        probes_left: u64
+    ) -> bool
+        requires cand_idx < cands.length && cand_idx < 18446744073709551615u64
+        requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
+        terminates by probes_left
+    {
+        transition probes_left == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = slots[probe];
+                transition entry == 0u64 {
+                    true -> {
+                        slots[probe] = cand_idx + 1u64;
+                        true
+                    },
+                    false -> {
+                        let existing: u64 = entry - 1u64;
+                        match existing < cands.length && cands[existing].owner_data_symbol == cands[cand_idx].owner_data_symbol && cands[existing].entry_name_hash == cands[cand_idx].entry_name_hash {
+                            true -> true,
+                            false -> {
+                                let next_probe: u64 = match probe + 1u64 < slots.length {
+                                    true -> probe + 1u64,
+                                    false -> 0u64
+                                };
+                                insert_candidate(cands, cand_idx, slots, next_probe, probes_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_loop(
+        cands: @[AttachedMachineCandidate],
+        slots: @mutable [u64],
+        idx: u64
+    ) -> bool
+        requires cands.length < 18446744073709551615u64 && idx <= cands.length
+        terminates by cands.length - idx
+    {
+        transition idx < cands.length {
+            false -> true,
+            true -> {
+                let c: AttachedMachineCandidate = cands[idx];
+                match c.is_visible_from_source && c.entry_state_symbol != SCOPE_ABSENT {
+                    false -> insert_loop(cands, slots, idx + 1u64),
+                    true ->
+                        match slots.length == 0u64 {
+                            true -> false,
+                            false -> {
+                                let start_slot: u64 = scope_hash_pair(c.owner_data_symbol, c.entry_name_hash) % slots.length;
+                                match insert_candidate(cands, idx, slots, start_slot, slots.length) {
+                                    false -> false,
+                                    true -> insert_loop(cands, slots, idx + 1u64)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// O(1) lookup for the first visible attached call target using a prebuilt index.
+public machine select_first_visible_attached_call_target_with_index(
+    candidates: @[AttachedMachineCandidate],
+    target_hash_slots: @[u64],
+    owner_data_symbol: u32,
+    target_name_hash: u64
+) -> u32 {
+    transition target_hash_slots.length == 0u64 {
+        true -> SCOPE_ABSENT,
+        false -> {
+            let start_slot: u64 = scope_hash_pair(owner_data_symbol, target_name_hash) % target_hash_slots.length;
+            probe(candidates, target_hash_slots, owner_data_symbol, target_name_hash, start_slot, target_hash_slots.length)
+        }
+    }
+
+    machine probe(
+        cands: @[AttachedMachineCandidate],
+        slots: @[u64],
+        owner_sym: u32,
+        name_hash: u64,
+        slot: u64,
+        probes_left: u64
+    ) -> u32
+        requires slots.length > 0u64 && slot < slots.length && probes_left <= slots.length
+        terminates by probes_left
+    {
+        transition probes_left == 0u64 {
+            true -> SCOPE_ABSENT,
+            false -> {
+                let entry: u64 = slots[slot];
+                transition entry == 0u64 {
+                    true -> SCOPE_ABSENT,
+                    false -> {
+                        let idx: u64 = entry - 1u64;
+                        match idx < cands.length && cands[idx].owner_data_symbol == owner_sym && cands[idx].entry_name_hash == name_hash {
+                            true -> cands[idx].entry_state_symbol,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < slots.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(cands, slots, owner_sym, name_hash, next_slot, probes_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Build a reusable O(1) open-addressed index over `(owner_data_symbol, field_name_hash)`
+// preserving first-occurrence precedence for `walk_nested_self_chain_type_with_index`.
+public machine build_data_field_type_index(
+    fields: @[DataFieldTypeRow],
+    field_hash_slots: @mutable [u64]
+) -> bool {
+    clear_u64_slots(field_hash_slots, 0u64);
+    transition fields.length >= 18446744073709551615u64 || (fields.length > 0u64 && field_hash_slots.length == 0u64) {
+        true -> false,
+        false -> insert_loop(fields, field_hash_slots, 0u64)
+    }
+
+    machine insert_field(
+        fields: @[DataFieldTypeRow],
+        field_idx: u64,
+        slots: @mutable [u64],
+        probe: u64,
+        probes_left: u64
+    ) -> bool
+        requires field_idx < fields.length && field_idx < 18446744073709551615u64
+        requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
+        terminates by probes_left
+    {
+        transition probes_left == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = slots[probe];
+                transition entry == 0u64 {
+                    true -> {
+                        slots[probe] = field_idx + 1u64;
+                        true
+                    },
+                    false -> {
+                        let existing: u64 = entry - 1u64;
+                        match existing < fields.length && fields[existing].owner_data_symbol == fields[field_idx].owner_data_symbol && fields[existing].field_name_hash == fields[field_idx].field_name_hash {
+                            true -> true,
+                            false -> {
+                                let next_probe: u64 = match probe + 1u64 < slots.length {
+                                    true -> probe + 1u64,
+                                    false -> 0u64
+                                };
+                                insert_field(fields, field_idx, slots, next_probe, probes_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_loop(
+        fields: @[DataFieldTypeRow],
+        slots: @mutable [u64],
+        idx: u64
+    ) -> bool
+        requires fields.length < 18446744073709551615u64 && idx <= fields.length
+        requires fields.length == 0u64 || slots.length > 0u64
+        terminates by fields.length - idx
+    {
+        transition idx < fields.length {
+            false -> true,
+            true -> {
+                let row: DataFieldTypeRow = fields[idx];
+                let start_slot: u64 = scope_hash_pair(row.owner_data_symbol, row.field_name_hash) % slots.length;
+                match insert_field(fields, idx, slots, start_slot, slots.length) {
+                    false -> false,
+                    true -> insert_loop(fields, slots, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// O(H) nested `self`-chain walk using a prebuilt field-type index (O(1) per hop).
+public machine walk_nested_self_chain_type_with_index(
+    attached_data_symbol: u32,
+    fields: @[DataFieldTypeRow],
+    field_hash_slots: @[u64],
+    hop_name_hashes: @[u64]
+) -> u32 {
+    transition attached_data_symbol == SCOPE_ABSENT {
+        true -> SCOPE_ABSENT,
+        false ->
+            match hop_name_hashes.length == 0u64 {
+                true -> attached_data_symbol,
+                false ->
+                    match field_hash_slots.length == 0u64 {
+                        true -> SCOPE_ABSENT,
+                        false -> step_hop_indexed(fields, field_hash_slots, hop_name_hashes, attached_data_symbol, 0u64)
+                    }
+            }
+    }
+
+    machine lookup_field_indexed(
+        fields: @[DataFieldTypeRow],
+        slots: @[u64],
+        owner_sym: u32,
+        field_hash: u64,
+        slot: u64,
+        probes_left: u64
+    ) -> u32
+        requires slots.length > 0u64 && slot < slots.length && probes_left <= slots.length
+        terminates by probes_left
+    {
+        transition probes_left == 0u64 {
+            true -> SCOPE_ABSENT,
+            false -> {
+                let entry: u64 = slots[slot];
+                transition entry == 0u64 {
+                    true -> SCOPE_ABSENT,
+                    false -> {
+                        let idx: u64 = entry - 1u64;
+                        match idx < fields.length && fields[idx].owner_data_symbol == owner_sym && fields[idx].field_name_hash == field_hash {
+                            true -> fields[idx].plain_named_type_symbol,
+                            false -> {
+                                let next_slot: u64 = match slot + 1u64 < slots.length {
+                                    true -> slot + 1u64,
+                                    false -> 0u64
+                                };
+                                lookup_field_indexed(fields, slots, owner_sym, field_hash, next_slot, probes_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_hop_indexed(
+        fields: @[DataFieldTypeRow],
+        slots: @[u64],
+        hop_name_hashes: @[u64],
+        current_data_symbol: u32,
+        hop_index: u64
+    ) -> u32
+        requires slots.length > 0u64 && hop_index <= hop_name_hashes.length
+        terminates by hop_name_hashes.length - hop_index
+    {
+        transition hop_index >= hop_name_hashes.length {
+            true -> current_data_symbol,
+            false -> {
+                let h: u64 = hop_name_hashes[hop_index];
+                let start_slot: u64 = scope_hash_pair(current_data_symbol, h) % slots.length;
+                let next_data_symbol: u32 = lookup_field_indexed(fields, slots, current_data_symbol, h, start_slot, slots.length);
+                match next_data_symbol == SCOPE_ABSENT {
+                    true -> SCOPE_ABSENT,
+                    false -> step_hop_indexed(fields, slots, hop_name_hashes, next_data_symbol, hop_index + 1u64)
                 }
             }
         }
