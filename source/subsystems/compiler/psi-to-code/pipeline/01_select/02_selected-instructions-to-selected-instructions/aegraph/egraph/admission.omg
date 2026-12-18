@@ -1,0 +1,455 @@
+// 1:1 port of `aegraph/admission.rs`: pure-region instruction admission for `AeGraph` construction.
+// Architecture tags matching `register_environment::admits_scalar_*`.
+public const ADM_ARCH_AARCH64: u8 = 0u8;
+public const ADM_ARCH_X86_64: u8 = 1u8;
+public const ADM_ARCH_RISCV64: u8 = 2u8;
+public const ADM_ARCH_OTHER: u8 = 3u8;
+
+// Operand access roles.
+public const ADM_ACCESS_USE: u8 = 0u8;
+public const ADM_ACCESS_DEF: u8 = 1u8;
+
+// Emit-row capability bitmask flags (scalar + 128-bit vector).
+public const ADM_CAP_ADD_IMM: u64 = 1u64;
+public const ADM_CAP_SUB_IMM: u64 = 2u64;
+public const ADM_CAP_SELECT: u64 = 4u64;
+public const ADM_CAP_VEC_ZERO: u64 = 8u64;
+public const ADM_CAP_VEC_COPY_128: u64 = 16u64;
+public const ADM_CAP_VEC_ADD_I16X8: u64 = 32u64;
+public const ADM_CAP_VEC_SUB_I16X8: u64 = 64u64;
+public const ADM_CAP_VEC_MUL_I16X8: u64 = 128u64;
+public const ADM_CAP_VEC_MUL_ADD_I16X8: u64 = 256u64;
+public const ADM_CAP_VEC_SRA_I16X8: u64 = 512u64;
+public const ADM_CAP_VEC_NARROW_I16X8_U8X8: u64 = 1024u64;
+public const ADM_CAP_VEC_ADD_U32X4: u64 = 2048u64;
+public const ADM_CAP_VEC_SUB_I32X4: u64 = 4096u64;
+public const ADM_CAP_VEC_MUL_I32X4: u64 = 8192u64;
+public const ADM_CAP_VEC_FMA_F32X4: u64 = 16384u64;
+public const ADM_CAP_VEC_ADD_F32X4: u64 = 32768u64;
+public const ADM_CAP_VEC_SUB_F32X4: u64 = 65536u64;
+public const ADM_CAP_VEC_MUL_F32X4: u64 = 131072u64;
+public const ADM_CAP_VEC_ADD_F64X2: u64 = 262144u64;
+public const ADM_CAP_VEC_SUB_F64X2: u64 = 524288u64;
+public const ADM_CAP_VEC_MUL_F64X2: u64 = 1048576u64;
+public const ADM_CAP_VEC_FMA_F64X2: u64 = 2097152u64;
+public const ADM_CAP_VEC_XOR_U64X2: u64 = 4194304u64;
+public const ADM_CAP_VEC_XOR_U32X4: u64 = 8388608u64;
+public const ADM_CAP_VEC_AND_U32X4: u64 = 16777216u64;
+public const ADM_CAP_VEC_OR_U32X4: u64 = 33554432u64;
+public const ADM_CAP_VEC_AND_I16X8: u64 = 67108864u64;
+public const ADM_CAP_VEC_WIDEN_U8X8_I16X8: u64 = 134217728u64;
+public const ADM_CAP_VEC_WIDEN_LOW_I16X8_I32X4: u64 = 268435456u64;
+public const ADM_CAP_VEC_WIDEN_HIGH_I16X8_I32X4: u64 = 536870912u64;
+public const ADM_CAP_VEC_PACK_I32X4_PAIR_I16X8_SAT: u64 = 1073741824u64;
+public const ADM_CAP_VEC_SRA_I32X4: u64 = 2147483648u64;
+public const ADM_CAP_VEC_SAT_ADD_I16X8: u64 = 4294967296u64;
+public const ADM_CAP_VEC_SAT_SUB_I16X8: u64 = 8589934592u64;
+
+// SelectedInstructionKind tags (0 = barrier/unsupported).
+public const ADM_KIND_OTHER: u8 = 0u8;
+// Scalar pure kinds (1..=15)
+public const ADM_KIND_MATERIALIZE_I64: u8 = 1u8;
+public const ADM_KIND_SCALAR_UNARY: u8 = 2u8;
+public const ADM_KIND_SHIFT_IMM: u8 = 3u8;
+public const ADM_KIND_EXTRACT_BITS_U64: u8 = 4u8;
+public const ADM_KIND_BITWISE_AND_MASK: u8 = 5u8;
+public const ADM_KIND_WRAPPING_ADD_IMM: u8 = 6u8;
+public const ADM_KIND_EXACT_ADD_IMM: u8 = 7u8;
+public const ADM_KIND_SUB_IMM: u8 = 8u8;
+public const ADM_KIND_SCALAR_BINARY: u8 = 9u8;
+public const ADM_KIND_ADD_SHIFTED_LEFT: u8 = 10u8;
+public const ADM_KIND_SHIFTED_ALU: u8 = 11u8;
+public const ADM_KIND_MULTIPLY_ADD_I64: u8 = 12u8;
+public const ADM_KIND_SELECT_I64: u8 = 13u8;
+// Vector pure kinds (32..=63)
+public const ADM_KIND_VEC_ZERO: u8 = 32u8;
+public const ADM_KIND_VEC_COPY_128: u8 = 33u8;
+public const ADM_KIND_VEC_ADD_I16X8: u8 = 34u8;
+public const ADM_KIND_VEC_SUB_I16X8: u8 = 35u8;
+public const ADM_KIND_VEC_MUL_I16X8: u8 = 36u8;
+public const ADM_KIND_VEC_MUL_ADD_I16X8: u8 = 37u8;
+public const ADM_KIND_VEC_SRA_I16X8: u8 = 38u8;
+public const ADM_KIND_VEC_NARROW_I16X8_U8X8: u8 = 39u8;
+public const ADM_KIND_VEC_SRA_NARROW_I16X8_U8X8: u8 = 40u8;
+public const ADM_KIND_VEC_ADD_U32X4: u8 = 41u8;
+public const ADM_KIND_VEC_SUB_I32X4: u8 = 42u8;
+public const ADM_KIND_VEC_MUL_I32X4: u8 = 43u8;
+public const ADM_KIND_VEC_MUL_ADD_I32X4: u8 = 44u8;
+public const ADM_KIND_VEC_ADD_F32X4: u8 = 45u8;
+public const ADM_KIND_VEC_SUB_F32X4: u8 = 46u8;
+public const ADM_KIND_VEC_MUL_F32X4: u8 = 47u8;
+public const ADM_KIND_VEC_FMA_F32X4: u8 = 48u8;
+public const ADM_KIND_VEC_ADD_F64X2: u8 = 49u8;
+public const ADM_KIND_VEC_SUB_F64X2: u8 = 50u8;
+public const ADM_KIND_VEC_MUL_F64X2: u8 = 51u8;
+public const ADM_KIND_VEC_FMA_F64X2: u8 = 52u8;
+public const ADM_KIND_VEC_XOR_U64X2: u8 = 53u8;
+public const ADM_KIND_VEC_XOR_U32X4: u8 = 54u8;
+public const ADM_KIND_VEC_AND_U32X4: u8 = 55u8;
+public const ADM_KIND_VEC_OR_U32X4: u8 = 56u8;
+public const ADM_KIND_VEC_AND_I16X8: u8 = 57u8;
+public const ADM_KIND_VEC_WIDEN_U8X8_I16X8: u8 = 58u8;
+public const ADM_KIND_VEC_WIDEN_LOW_I16X8_I32X4: u8 = 59u8;
+public const ADM_KIND_VEC_WIDEN_HIGH_I16X8_I32X4: u8 = 60u8;
+public const ADM_KIND_VEC_PACK_I32X4_PAIR_I16X8_SAT: u8 = 61u8;
+public const ADM_KIND_VEC_SRA_I32X4: u8 = 62u8;
+public const ADM_KIND_VEC_SAT_ADD_I16X8: u8 = 63u8;
+public const ADM_KIND_VEC_SAT_SUB_I16X8: u8 = 64u8;
+
+public data AdmissionEmitCaps [copy] {
+    cap_mask: u64;
+    arch: u8;
+}
+
+public data AdmissionOperandSpec [copy] {
+    vreg: u32;
+    access: u8;
+    has_fixed_view: bool;
+    has_tied_to: bool;
+}
+
+public data AdmissionInstSpec [copy] {
+    source_operation: u64;
+    imm_u64: u64;
+    inst_id: u32;
+    imm_offset: i32;
+    kind: u8;
+    shift_or_count: u8;
+    width: u8;
+    has_source_operation: bool;
+    imm_is_unsigned: bool;
+    imm_fits_u64: bool;
+    has_implicit_uses: bool;
+    has_implicit_defs: bool;
+    has_provenance_edges: bool;
+    has_clobbers: bool;
+}
+
+machine has_cap(
+    caps: AdmissionEmitCaps,
+    bit: u64
+) -> bool {
+    (caps.cap_mask & bit) != 0u64
+}
+
+public machine adm_admits_scalar_unsigned_immediate(
+    arch: u8,
+    immediate: u64
+) -> bool {
+    transition arch == ADM_ARCH_X86_64 {
+        true -> immediate <= 2147483647u64,
+        _ -> {
+            transition arch == ADM_ARCH_AARCH64 {
+                true -> immediate < 4096u64 || ((immediate & 4095u64) == 0u64 && (immediate >> 12u64) < 4096u64),
+                _ -> {
+                    transition arch == ADM_ARCH_RISCV64 {
+                        true -> immediate < 2048u64,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine abs_i32_to_u64(
+    offset: i32
+) -> u64 {
+    let wide: i64 = offset as i64;
+    transition wide < 0i64 {
+        true -> (0i64 - wide) as u64,
+        _ -> wide as u64
+    }
+}
+
+public machine adm_admits_scalar_add_offset(
+    arch: u8,
+    offset: i32
+) -> bool {
+    transition arch == ADM_ARCH_X86_64 {
+        true -> true,
+        _ -> {
+            transition arch == ADM_ARCH_RISCV64 {
+                true -> offset >= -2048i32 && offset <= 2047i32,
+                _ -> adm_admits_scalar_unsigned_immediate(arch, abs_i32_to_u64(offset))
+            }
+        }
+    }
+}
+
+public machine adm_supports_unsigned_field(
+    arch: u8,
+    shift: u8,
+    width: u8
+) -> bool {
+    let sum: u16 = (shift as u16) + (width as u16);
+    arch == ADM_ARCH_AARCH64 && shift != 0u8 && width != 0u8 && sum <= 64u16
+}
+
+machine safe_midpoint(
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo < hi
+    ensures result >= lo && result < hi
+{
+    let diff: u64 = hi - lo;
+    let step: u64 = diff / 2u64;
+    transition step < diff {
+        true -> lo + step,
+        _ -> lo
+    }
+}
+
+machine sorted_contains_u32_loop(
+    items: @[u32],
+    lo: u64,
+    hi: u64,
+    needle: u32,
+    steps_remaining: u64
+) -> bool
+    requires lo <= hi && hi <= items.length
+    terminates by steps_remaining
+{
+    transition steps_remaining == 0u64 || lo >= hi {
+        true -> false,
+        _ -> {
+            let mid: u64 = safe_midpoint(lo, hi);
+            let val: u32 = items[mid];
+            transition val == needle {
+                true -> true,
+                _ -> {
+                    transition val < needle {
+                        true -> sorted_contains_u32_loop(items, mid + 1u64, hi, needle, steps_remaining - 1u64),
+                        _ -> sorted_contains_u32_loop(items, lo, mid, needle, steps_remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sorted_contains_u64_loop(
+    items: @[u64],
+    lo: u64,
+    hi: u64,
+    needle: u64,
+    steps_remaining: u64
+) -> bool
+    requires lo <= hi && hi <= items.length
+    terminates by steps_remaining
+{
+    transition steps_remaining == 0u64 || lo >= hi {
+        true -> false,
+        _ -> {
+            let mid: u64 = safe_midpoint(lo, hi);
+            let val: u64 = items[mid];
+            transition val == needle {
+                true -> true,
+                _ -> {
+                    transition val < needle {
+                        true -> sorted_contains_u64_loop(items, mid + 1u64, hi, needle, steps_remaining - 1u64),
+                        _ -> sorted_contains_u64_loop(items, lo, mid, needle, steps_remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine admits_vec_kind(
+    inst: AdmissionInstSpec,
+    n_ops: u64,
+    caps: AdmissionEmitCaps
+) -> bool {
+    transition inst.kind {
+        32u8 -> n_ops == 1u64 && has_cap(caps, ADM_CAP_VEC_ZERO),
+        33u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_VEC_COPY_128),
+        34u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_ADD_I16X8),
+        35u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_SUB_I16X8),
+        36u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_MUL_I16X8),
+        37u8 -> n_ops == 4u64 && has_cap(caps, ADM_CAP_VEC_MUL_ADD_I16X8),
+        38u8 -> n_ops == 2u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 16u8 && has_cap(caps, ADM_CAP_VEC_SRA_I16X8),
+        39u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_VEC_NARROW_I16X8_U8X8),
+        40u8 -> n_ops == 2u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 8u8 && has_cap(caps, ADM_CAP_VEC_NARROW_I16X8_U8X8),
+        41u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_ADD_U32X4),
+        42u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_SUB_I32X4),
+        43u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_MUL_I32X4),
+        44u8 -> n_ops == 4u64 && has_cap(caps, ADM_CAP_VEC_FMA_F32X4),
+        45u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_ADD_F32X4),
+        46u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_SUB_F32X4),
+        47u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_MUL_F32X4),
+        48u8 -> n_ops == 4u64 && has_cap(caps, ADM_CAP_VEC_FMA_F32X4),
+        49u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_ADD_F64X2),
+        50u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_SUB_F64X2),
+        51u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_MUL_F64X2),
+        52u8 -> n_ops == 4u64 && has_cap(caps, ADM_CAP_VEC_FMA_F64X2),
+        53u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_XOR_U64X2),
+        54u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_XOR_U32X4),
+        55u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_AND_U32X4),
+        56u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_OR_U32X4),
+        57u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_AND_I16X8),
+        58u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_VEC_WIDEN_U8X8_I16X8),
+        59u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_VEC_WIDEN_LOW_I16X8_I32X4),
+        60u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_VEC_WIDEN_HIGH_I16X8_I32X4),
+        61u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_PACK_I32X4_PAIR_I16X8_SAT),
+        62u8 -> n_ops == 2u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 31u8 && has_cap(caps, ADM_CAP_VEC_SRA_I32X4),
+        63u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_SAT_ADD_I16X8),
+        64u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_VEC_SAT_SUB_I16X8),
+        _ -> false
+    }
+}
+
+machine admits_scalar_kind(
+    inst: AdmissionInstSpec,
+    n_ops: u64,
+    caps: AdmissionEmitCaps
+) -> bool {
+    transition inst.kind {
+        1u8 -> n_ops == 1u64 && inst.imm_fits_u64,
+        2u8 -> n_ops == 2u64,
+        3u8 -> n_ops == 2u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 63u8,
+        4u8 -> n_ops == 2u64 && adm_supports_unsigned_field(caps.arch, inst.shift_or_count, inst.width),
+        5u8 -> n_ops == 2u64 && inst.width >= 1u8 && inst.width <= 63u8,
+        6u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_ADD_IMM) && adm_admits_scalar_add_offset(caps.arch, inst.imm_offset),
+        7u8 ->
+            n_ops == 2u64 && has_cap(caps, ADM_CAP_ADD_IMM) && inst.imm_is_unsigned && inst.imm_fits_u64 && adm_admits_scalar_unsigned_immediate(
+                caps.arch,
+                inst.imm_u64
+            ),
+        8u8 ->
+            n_ops == 2u64 && has_cap(caps, ADM_CAP_SUB_IMM) && inst.imm_is_unsigned && inst.imm_fits_u64 && adm_admits_scalar_unsigned_immediate(
+                caps.arch,
+                inst.imm_u64
+            ),
+        9u8 -> n_ops == 3u64,
+        10u8 -> n_ops == 3u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 63u8,
+        11u8 -> n_ops == 3u64 && inst.shift_or_count >= 1u8 && inst.shift_or_count <= 63u8,
+        12u8 -> n_ops == 4u64,
+        13u8 -> n_ops == 3u64 && has_cap(caps, ADM_CAP_SELECT) && !inst.has_clobbers,
+        _ -> false
+    }
+}
+
+machine check_operands_loop(
+    operands: @[AdmissionOperandSpec],
+    n_ops: u64,
+    idx: u64,
+    expect_vec: bool,
+    vreg_count: u64,
+    is_gpr64: @[bool],
+    is_vec128: @[bool]
+) -> bool
+    requires n_ops <= operands.length && idx <= n_ops && vreg_count <= is_gpr64.length && vreg_count <= is_vec128.length
+    terminates by n_ops - idx
+{
+    transition idx >= n_ops {
+        true -> true,
+        _ -> {
+            let op: AdmissionOperandSpec = operands[idx];
+            let v_idx: u64 = op.vreg as u64;
+            let expected_access: u8 = expected_operand_access(idx, n_ops);
+            transition v_idx < vreg_count && !op.has_fixed_view && !op.has_tied_to && op.access == expected_access {
+                true -> {
+                    let bank_ok: bool = operand_bank_ok(expect_vec, is_gpr64[v_idx], is_vec128[v_idx]);
+                    transition bank_ok {
+                        true -> check_operands_loop(operands, n_ops, idx + 1u64, expect_vec, vreg_count, is_gpr64, is_vec128),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine expected_operand_access(
+    idx: u64,
+    n_ops: u64
+) -> u8
+    requires idx < n_ops
+{
+    transition idx + 1u64 == n_ops {
+        true -> ADM_ACCESS_DEF,
+        _ -> ADM_ACCESS_USE
+    }
+}
+
+machine operand_bank_ok(
+    expect_vec: bool,
+    gpr: bool,
+    vec: bool
+) -> bool {
+    transition expect_vec {
+        true -> vec,
+        _ -> gpr
+    }
+}
+
+machine admits_kind_for_bank(
+    inst: AdmissionInstSpec,
+    n_ops: u64,
+    expect_vec: bool,
+    caps: AdmissionEmitCaps
+) -> bool {
+    transition expect_vec {
+        true -> admits_vec_kind(inst, n_ops, caps),
+        _ -> admits_scalar_kind(inst, n_ops, caps)
+    }
+}
+
+public machine adm_is_pure_aegraph_inst(
+    inst: AdmissionInstSpec,
+    operands: @[AdmissionOperandSpec],
+    n_ops: u64,
+    def_count: @[u32],
+    is_gpr64: @[bool],
+    is_vec128: @[bool],
+    is_edge_transfer_arg: @[bool],
+    mem_inst_ids: @[u32],
+    protected_foreign_ops: @[u64],
+    caps: AdmissionEmitCaps
+) -> bool
+    requires n_ops <= operands.length
+        && def_count.length <= is_gpr64.length
+        && def_count.length <= is_vec128.length
+        && def_count.length <= is_edge_transfer_arg.length
+{
+    let is_select: bool = inst.kind == ADM_KIND_SELECT_I64;
+    let header_bad: bool = n_ops == 0u64 || (!is_select && inst.has_implicit_uses) || inst.has_implicit_defs || inst.has_provenance_edges;
+    transition header_bad {
+        true -> false,
+        _ -> {
+            let dst_idx: u64 = operands[n_ops - 1u64].vreg as u64;
+            transition dst_idx < def_count.length {
+                true -> {
+                    let dst_bad: bool = def_count[dst_idx] != 1u32 || is_edge_transfer_arg[dst_idx];
+                    transition dst_bad {
+                        true -> false,
+                        _ -> {
+                            let expect_vec: bool = is_vec128[dst_idx];
+                            transition admits_kind_for_bank(inst, n_ops, expect_vec, caps) {
+                                true -> {
+                                    let is_mem: bool = sorted_contains_u32_loop(mem_inst_ids, 0u64, mem_inst_ids.length, inst.inst_id, 64u64);
+                                    let is_foreign: bool = inst.has_source_operation && sorted_contains_u64_loop(
+                                        protected_foreign_ops,
+                                        0u64,
+                                        protected_foreign_ops.length,
+                                        inst.source_operation,
+                                        64u64
+                                    );
+                                    transition is_mem || is_foreign {
+                                        true -> false,
+                                        _ -> check_operands_loop(operands, n_ops, 0u64, expect_vec, def_count.length, is_gpr64, is_vec128)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}

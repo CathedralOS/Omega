@@ -17,24 +17,18 @@ pub(super) fn is_pure_aegraph_inst(
     protected_foreign_ops: &[semantic_vocabulary::OperationId],
     emit_rows: &EmitRows<'_>,
 ) -> bool {
-    let is_select = matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. });
-    if (!is_select && !inst.implicit_uses.is_empty())
-        || !inst.implicit_defs.is_empty()
-        || !inst.provenance.edges.is_empty()
-        || (!mem_inst_ids.is_empty() && mem_inst_ids.binary_search(&inst.id).is_ok())
-        || (!protected_foreign_ops.is_empty()
-            && crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
-                inst,
-                protected_foreign_ops,
-            ))
-    {
-        return false;
-    }
-
     let n_ops = inst.operands.len();
     if n_ops == 0 {
         return false;
     }
+    let is_select = matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. });
+    if (!is_select && !inst.implicit_uses.is_empty())
+        || !inst.implicit_defs.is_empty()
+        || !inst.provenance.edges.is_empty()
+    {
+        return false;
+    }
+
     let dst_idx = inst.operands[n_ops - 1].virtual_register.0 as usize;
     // Stage 07 assigns each edge-transfer argument and its target block
     // parameter to one `SameHomeComponent` and refuses if they interfere
@@ -46,6 +40,20 @@ pub(super) fn is_pure_aegraph_inst(
     }
 
     let expect_vec = is_vec128[dst_idx];
+    if !admits_instruction_kind(inst, n_ops, expect_vec, emit_rows) {
+        return false;
+    }
+
+    if (!mem_inst_ids.is_empty() && mem_inst_ids.binary_search(&inst.id).is_ok())
+        || (!protected_foreign_ops.is_empty()
+            && crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
+                inst,
+                protected_foreign_ops,
+            ))
+    {
+        return false;
+    }
+
     for (idx, op) in inst.operands.iter().enumerate() {
         let v_idx = op.virtual_register.0 as usize;
         if v_idx >= def_count.len() {
@@ -71,6 +79,15 @@ pub(super) fn is_pure_aegraph_inst(
         }
     }
 
+    true
+}
+
+fn admits_instruction_kind(
+    inst: &SelectedInstruction,
+    n_ops: usize,
+    expect_vec: bool,
+    emit_rows: &EmitRows<'_>,
+) -> bool {
     if expect_vec {
         #[allow(clippy::wildcard_enum_match_arm)]
         // Conservative whitelist of pure, untied 128-bit vector register forms.
@@ -250,5 +267,140 @@ pub(super) fn is_pure_aegraph_inst(
             n_ops == 3 && emit_rows.select_key.is_some() && inst.clobbers.is_empty()
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_environment::baseline_target_register_environment;
+    use register_model::RegisterConstraintKey;
+    use selected_instructions::{
+        SelectedInstructionProvenance, SelectedOperand, VirtualRegisterId,
+    };
+    use semantic_vocabulary::OperationId;
+    use target::NativeTarget;
+
+    #[test]
+    fn admission_checks_scalar_vector_immediates_and_barriers() {
+        let target = NativeTarget::macos_arm64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let emit_rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let gpr = environment
+            .constraint(keys.materialize_i64)
+            .unwrap()
+            .operands[0]
+            .class;
+        let op = |operand: u16, vreg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(vreg),
+            class: gpr,
+            access,
+            early_clobber: false,
+            fixed_view: None,
+            tied_to: None,
+        };
+        let mut add = SelectedInstruction {
+            id: SelectedInstructionId(7),
+            kind: SelectedInstructionKind::WrappingAddI64,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands: vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 1, RegisterOperandAccess::Use),
+                op(2, 2, RegisterOperandAccess::Def),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let def_count = [1u32, 1, 1];
+        let is_gpr64 = [true, true, true];
+        let is_vec128 = [false, false, false];
+        let edge_arg = [false, false, false];
+
+        assert!(is_pure_aegraph_inst(
+            &add,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[],
+            &[],
+            &emit_rows,
+        ));
+        // Memory-associated instruction ID is rejected as a barrier.
+        assert!(!is_pure_aegraph_inst(
+            &add,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[SelectedInstructionId(7)],
+            &[],
+            &emit_rows,
+        ));
+        // Edge-transfer argument destination is rejected as a barrier.
+        assert!(!is_pure_aegraph_inst(
+            &add,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &[false, false, true],
+            &[],
+            &[],
+            &emit_rows,
+        ));
+        // Protected foreign operation rejects admission.
+        let foreign_op = OperationId::new(42).unwrap();
+        add.provenance.operations.push(foreign_op);
+        assert!(!is_pure_aegraph_inst(
+            &add,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[],
+            &[foreign_op],
+            &emit_rows,
+        ));
+        add.provenance.operations.clear();
+        // Tied operand rejects admission.
+        add.operands[0].tied_to = Some(2);
+        assert!(!is_pure_aegraph_inst(
+            &add,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[],
+            &[],
+            &emit_rows,
+        ));
+        // Shift out of 1..=63 rejects admission before touching memory tables.
+        let bad_shift = SelectedInstruction {
+            id: SelectedInstructionId(8),
+            kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 64 },
+            constraint: RegisterConstraintKey::instruction(0),
+            operands: vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Def),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        assert!(!is_pure_aegraph_inst(
+            &bad_shift,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &edge_arg,
+            &[],
+            &[],
+            &emit_rows,
+        ));
     }
 }

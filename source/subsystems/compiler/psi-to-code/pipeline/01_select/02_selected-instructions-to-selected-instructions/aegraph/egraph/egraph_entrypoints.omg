@@ -1,10 +1,11 @@
-// Unified entrypoints for all 4 `selected_aegraph_egraph` modules:
-// `enode`, `egraph`, `known_bits`, and `entry_ranges`.
+// Unified entrypoints for all 5 `selected_aegraph_egraph` modules:
+// `enode`, `egraph`, `known_bits`, `entry_ranges`, and `admission`.
 
 use enode.omg as en;
 use egraph.omg as eg;
 use known_bits.omg as kb;
 use entry_ranges.omg as er;
+use admission.omg as adm;
 
 // 1. enode.omg
 public machine ae_enode_empty(
@@ -53,4 +54,32 @@ public machine ae_entry_range_incoming(
     requires param_count <= checked_params.length
 {
     |er|::entry_range_incoming(normalize, checked_params, param_count, register)
+}
+
+// 5. admission.omg
+public machine ae_admits_scalar_add_offset(
+    arch: u8,
+    offset: i32
+) -> bool {
+    |adm|::adm_admits_scalar_add_offset(arch, offset)
+}
+
+public machine ae_is_pure_aegraph_inst(
+    inst: |adm|::AdmissionInstSpec,
+    operands: @[|adm|::AdmissionOperandSpec],
+    n_ops: u64,
+    def_count: @[u32],
+    is_gpr64: @[bool],
+    is_vec128: @[bool],
+    is_edge_transfer_arg: @[bool],
+    mem_inst_ids: @[u32],
+    protected_foreign_ops: @[u64],
+    caps: |adm|::AdmissionEmitCaps
+) -> bool
+    requires n_ops <= operands.length
+        && def_count.length <= is_gpr64.length
+        && def_count.length <= is_vec128.length
+        && def_count.length <= is_edge_transfer_arg.length
+{
+    |adm|::adm_is_pure_aegraph_inst(inst, operands, n_ops, def_count, is_gpr64, is_vec128, is_edge_transfer_arg, mem_inst_ids, protected_foreign_ops, caps)
 }

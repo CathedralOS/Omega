@@ -3,6 +3,7 @@ use enode.omg as en;
 use egraph.omg as eg;
 use known_bits.omg as kb;
 use entry_ranges.omg as er;
+use admission.omg as adm;
 use egraph_entrypoints.omg as ege;
 
 public data TestBufs {
@@ -2000,5 +2001,247 @@ public machine test_wired_egraph_entrypoints(
     let reg_z: |er|::VirtualRegisterSummary = zero_value::<|er|::VirtualRegisterSummary>();
     let inc: |eg|::ValueRange = |ege|::ae_entry_range_incoming(true, @empty_params[..], 0u64, reg_z);
     require_true(!inc.has);
+    bufs.parent[0u64] = 0u64;
+}
+
+public machine test_aegraph_admission_scalar_vector_and_barriers(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    // 1. Immediate admission checks across AArch64, x86-64, and RISC-V 64.
+    require_true(|ege|::ae_admits_scalar_add_offset(|adm|::ADM_ARCH_AARCH64, 4095i32));
+    require_true(|ege|::ae_admits_scalar_add_offset(|adm|::ADM_ARCH_AARCH64, -4096i32));
+    require_true(!|ege|::ae_admits_scalar_add_offset(|adm|::ADM_ARCH_AARCH64, 4097i32));
+    require_true(|ege|::ae_admits_scalar_add_offset(|adm|::ADM_ARCH_RISCV64, -2048i32));
+    require_true(|ege|::ae_admits_scalar_add_offset(|adm|::ADM_ARCH_RISCV64, 2047i32));
+    require_true(!|ege|::ae_admits_scalar_add_offset(|adm|::ADM_ARCH_RISCV64, 2048i32));
+    require_true(|ege|::ae_admits_scalar_add_offset(|adm|::ADM_ARCH_X86_64, 1000000i32));
+
+    let caps: |adm|::AdmissionEmitCaps = |adm|::AdmissionEmitCaps {
+        cap_mask: |adm|::ADM_CAP_ADD_IMM | |adm|::ADM_CAP_SELECT | |adm|::ADM_CAP_VEC_ADD_U32X4 | |adm|::ADM_CAP_VEC_SRA_I32X4,
+        arch: |adm|::ADM_ARCH_AARCH64
+    };
+    let def_count: [u32; 4] = [1u32, 1u32, 1u32, 1u32];
+    let is_gpr: [bool; 4] = [true, true, true, false];
+    let is_vec: [bool; 4] = [false, false, false, true];
+    let no_edge: [bool; 4] = [false, false, false, false];
+    let edge_dst2: [bool; 4] = [false, false, true, false];
+    let no_mem: [u32; 0] = [];
+    let mem7: [u32; 1] = [7u32];
+    let no_for: [u64; 0] = [];
+    let for42: [u64; 1] = [42u64];
+
+    let add_ops: [|adm|::AdmissionOperandSpec; 3] = [
+        |adm|::AdmissionOperandSpec {
+            vreg: 0u32,
+            access: |adm|::ADM_ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false
+        },
+        |adm|::AdmissionOperandSpec {
+            vreg: 1u32,
+            access: |adm|::ADM_ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false
+        },
+        |adm|::AdmissionOperandSpec {
+            vreg: 2u32,
+            access: |adm|::ADM_ACCESS_DEF,
+            has_fixed_view: false,
+            has_tied_to: false
+        }
+    ];
+    let add_inst: |adm|::AdmissionInstSpec = |adm|::AdmissionInstSpec {
+        source_operation: 42u64,
+        imm_u64: 0u64,
+        inst_id: 7u32,
+        imm_offset: 0i32,
+        kind: |adm|::ADM_KIND_SCALAR_BINARY,
+        shift_or_count: 0u8,
+        width: 0u8,
+        has_source_operation: false,
+        imm_is_unsigned: false,
+        imm_fits_u64: false,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_provenance_edges: false,
+        has_clobbers: false
+    };
+    require_true(|ege|::ae_is_pure_aegraph_inst(
+        add_inst,
+        @add_ops[..],
+        3u64,
+        @def_count[..],
+        @is_gpr[..],
+        @is_vec[..],
+        @no_edge[..],
+        @no_mem[..],
+        @no_for[..],
+        caps
+    ));
+    // Memory instruction barrier.
+    require_true(!|ege|::ae_is_pure_aegraph_inst(
+        add_inst,
+        @add_ops[..],
+        3u64,
+        @def_count[..],
+        @is_gpr[..],
+        @is_vec[..],
+        @no_edge[..],
+        @mem7[..],
+        @no_for[..],
+        caps
+    ));
+    // Edge-transfer argument barrier.
+    require_true(!|ege|::ae_is_pure_aegraph_inst(
+        add_inst,
+        @add_ops[..],
+        3u64,
+        @def_count[..],
+        @is_gpr[..],
+        @is_vec[..],
+        @edge_dst2[..],
+        @no_mem[..],
+        @no_for[..],
+        caps
+    ));
+    // Protected foreign operation barrier.
+    let foreign_inst: |adm|::AdmissionInstSpec = |adm|::AdmissionInstSpec {
+        source_operation: 42u64,
+        imm_u64: 0u64,
+        inst_id: 7u32,
+        imm_offset: 0i32,
+        kind: |adm|::ADM_KIND_SCALAR_BINARY,
+        shift_or_count: 0u8,
+        width: 0u8,
+        has_source_operation: true,
+        imm_is_unsigned: false,
+        imm_fits_u64: false,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_provenance_edges: false,
+        has_clobbers: false
+    };
+    require_true(!|ege|::ae_is_pure_aegraph_inst(
+        foreign_inst,
+        @add_ops[..],
+        3u64,
+        @def_count[..],
+        @is_gpr[..],
+        @is_vec[..],
+        @no_edge[..],
+        @no_mem[..],
+        @for42[..],
+        caps
+    ));
+
+    // Tied operand rejects admission.
+    let tied_ops: [|adm|::AdmissionOperandSpec; 3] = [
+        |adm|::AdmissionOperandSpec {
+            vreg: 0u32,
+            access: |adm|::ADM_ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: true
+        },
+        |adm|::AdmissionOperandSpec {
+            vreg: 1u32,
+            access: |adm|::ADM_ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false
+        },
+        |adm|::AdmissionOperandSpec {
+            vreg: 2u32,
+            access: |adm|::ADM_ACCESS_DEF,
+            has_fixed_view: false,
+            has_tied_to: false
+        }
+    ];
+    require_true(!|ege|::ae_is_pure_aegraph_inst(
+        add_inst,
+        @tied_ops[..],
+        3u64,
+        @def_count[..],
+        @is_gpr[..],
+        @is_vec[..],
+        @no_edge[..],
+        @no_mem[..],
+        @no_for[..],
+        caps
+    ));
+
+    // Vector SRA i32x4 admits count in 1..=31 and rejects 32.
+    let vec_ops: [|adm|::AdmissionOperandSpec; 2] = [
+        |adm|::AdmissionOperandSpec {
+            vreg: 3u32,
+            access: |adm|::ADM_ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false
+        },
+        |adm|::AdmissionOperandSpec {
+            vreg: 3u32,
+            access: |adm|::ADM_ACCESS_DEF,
+            has_fixed_view: false,
+            has_tied_to: false
+        }
+    ];
+    let vec_sra_ok: |adm|::AdmissionInstSpec = |adm|::AdmissionInstSpec {
+        source_operation: 0u64,
+        imm_u64: 0u64,
+        inst_id: 9u32,
+        imm_offset: 0i32,
+        kind: |adm|::ADM_KIND_VEC_SRA_I32X4,
+        shift_or_count: 15u8,
+        width: 0u8,
+        has_source_operation: false,
+        imm_is_unsigned: false,
+        imm_fits_u64: false,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_provenance_edges: false,
+        has_clobbers: false
+    };
+    let vec_sra_bad: |adm|::AdmissionInstSpec = |adm|::AdmissionInstSpec {
+        source_operation: 0u64,
+        imm_u64: 0u64,
+        inst_id: 9u32,
+        imm_offset: 0i32,
+        kind: |adm|::ADM_KIND_VEC_SRA_I32X4,
+        shift_or_count: 32u8,
+        width: 0u8,
+        has_source_operation: false,
+        imm_is_unsigned: false,
+        imm_fits_u64: false,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_provenance_edges: false,
+        has_clobbers: false
+    };
+    require_true(|ege|::ae_is_pure_aegraph_inst(
+        vec_sra_ok,
+        @vec_ops[..],
+        2u64,
+        @def_count[..],
+        @is_gpr[..],
+        @is_vec[..],
+        @no_edge[..],
+        @no_mem[..],
+        @no_for[..],
+        caps
+    ));
+    require_true(!|ege|::ae_is_pure_aegraph_inst(
+        vec_sra_bad,
+        @vec_ops[..],
+        2u64,
+        @def_count[..],
+        @is_gpr[..],
+        @is_vec[..],
+        @no_edge[..],
+        @no_mem[..],
+        @no_for[..],
+        caps
+    ));
+
     bufs.parent[0u64] = 0u64;
 }
