@@ -95,9 +95,22 @@ public data TestInvocationOutcome [copy] {
     status: u8;
 }
 
-data AdapterSeenTable [copy] {
+public data DirectRootsOutcome [copy] {
+    status: u8;
     count: u64;
-    adapters: [EntrySymbolKey; 8];
+}
+
+public data LayoutOriginsOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data SpecializedEntriesOutcome [copy] {
+    status: u8;
+    has_specialization: bool;
+    primary_binding: EntryRootBinding;
+    applied_check_count: u64;
+    cohort_entry_count: u64;
 }
 
 public machine empty_entry_symbol(
@@ -134,61 +147,233 @@ public machine entry_symbol_equals(
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
+public machine direct_roots_into(
+    mode: u8,
+    direct_bindings: @[EntryRootBinding],
+    cohort_slots: @[CohortSlotRecord],
+    out_bindings: @mutable [EntryRootBinding]
+) -> DirectRootsOutcome
+    reaches none
+{
+    match mode == ROOTS_MODE_DIRECT {
+        true ->
+            match direct_bindings.length > out_bindings.length {
+                true -> DirectRootsOutcome { status: ENTRY_ROOTS_CAPACITY_EXCEEDED, count: 0u64 },
+                false -> {
+                    copy_bindings(direct_bindings, 0u64, out_bindings);
+                    DirectRootsOutcome { status: ENTRY_ROOTS_OK, count: direct_bindings.length }
+                }
+            },
+        false ->
+            match mode == ROOTS_MODE_COHORT && cohort_slots.length > 0u64 && !cohort_slots[0u64].is_applied {
+                true ->
+                    match out_bindings.length == 0u64 {
+                        true -> DirectRootsOutcome { status: ENTRY_ROOTS_CAPACITY_EXCEEDED, count: 0u64 },
+                        false -> {
+                            out_bindings[0u64] = cohort_slots[0u64].binding;
+                            DirectRootsOutcome { status: ENTRY_ROOTS_OK, count: 1u64 }
+                        }
+                    },
+                false -> DirectRootsOutcome { status: ENTRY_ROOTS_OK, count: 0u64 }
+            }
+    }
+
+    machine copy_bindings(
+        src: @[EntryRootBinding],
+        binding_index: u64,
+        dst: @mutable [EntryRootBinding]
+    )
+        reaches none
+        requires src.length <= dst.length
+        requires binding_index <= src.length
+        terminates by src.length - binding_index
+    {
+        match binding_index == src.length {
+            true -> {},
+            false -> {
+                dst[binding_index] = src[binding_index];
+                copy_bindings(src, binding_index + 1u64, dst)
+            }
+        }
+    }
+}
+
 public machine direct_roots(
     roots: ProductRootsRecord
 ) -> DirectRootsResult
     reaches none
     requires roots.direct_count <= MAX_ROOT_SLOTS && roots.cohort_count <= MAX_ROOT_SLOTS
 {
-    let empty_binding: EntryRootBinding = empty_entry_root_binding();
-    let empty_list: [EntryRootBinding; 8] = [
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding
-    ];
-    match roots.mode == ROOTS_MODE_DIRECT {
-        true -> DirectRootsResult { count: roots.direct_count, bindings: roots.direct_bindings },
-        false ->
-            match roots.mode == ROOTS_MODE_COHORT && roots.cohort_count > 0u64 && !roots.cohort_slots[0u64].is_applied {
-                true -> {
-                    let single: [EntryRootBinding; 8] = [
-                        roots.cohort_slots[0u64].binding,
-                        empty_binding,
-                        empty_binding,
-                        empty_binding,
-                        empty_binding,
-                        empty_binding,
-                        empty_binding,
-                        empty_binding
-                    ];
-                    DirectRootsResult { count: 1u64, bindings: single }
-                },
-                false -> DirectRootsResult { count: 0u64, bindings: empty_list }
-            }
-    }
+    mutable out_bindings: [EntryRootBinding; 8];
+    let outcome: DirectRootsOutcome = direct_roots_into(
+        roots.mode,
+        @roots.direct_bindings[0u64..roots.direct_count],
+        @roots.cohort_slots[0u64..roots.cohort_count],
+        @mutable out_bindings[..]
+    );
+    DirectRootsResult { count: outcome.count, bindings: out_bindings }
 }
 
-machine adapter_seen_contains(
-    table: @AdapterSeenTable,
+machine adapter_seen_in_slice(
+    adapters: @[EntrySymbolKey],
     remaining: u64,
     candidate: EntrySymbolKey
 ) -> bool
     reaches none
-    requires remaining <= MAX_ROOT_SLOTS
+    requires remaining <= adapters.length
     terminates by remaining
 {
     match remaining == 0u64 {
         true -> false,
         false -> {
             let adapter_index: u64 = remaining - 1u64;
-            match entry_symbol_equals(table.adapters[adapter_index], candidate) {
+            match entry_symbol_equals(adapters[adapter_index], candidate) {
                 true -> true,
-                false -> adapter_seen_contains(table, adapter_index, candidate)
+                false -> adapter_seen_in_slice(adapters, adapter_index, candidate)
+            }
+        }
+    }
+}
+
+public machine layout_origins_with_scratch(
+    mode: u8,
+    direct_bindings: @[EntryRootBinding],
+    applied_test: EntryRootBinding,
+    applied_application: EntryApplicationRecord,
+    cohort_slots: @[CohortSlotRecord],
+    seen_adapters: @mutable [EntrySymbolKey],
+    out_origins: @mutable [EntryRootBinding]
+) -> LayoutOriginsOutcome
+    reaches none
+{
+    match mode == ROOTS_MODE_DIRECT {
+        true ->
+            match direct_bindings.length > out_origins.length {
+                true -> LayoutOriginsOutcome { status: ENTRY_ROOTS_CAPACITY_EXCEEDED, count: 0u64 },
+                false -> {
+                    copy_direct_origins(direct_bindings, 0u64, out_origins);
+                    LayoutOriginsOutcome { status: ENTRY_ROOTS_OK, count: direct_bindings.length }
+                }
+            },
+        false ->
+            match mode == ROOTS_MODE_APPLIED {
+                true ->
+                    match applied_application.belongs_to_source {
+                        false -> LayoutOriginsOutcome { status: ENTRY_ROOTS_ADAPTER_OUT_OF_SOURCE, count: 0u64 },
+                        true ->
+                            match out_origins.length < 2u64 {
+                                true -> LayoutOriginsOutcome { status: ENTRY_ROOTS_CAPACITY_EXCEEDED, count: 0u64 },
+                                false -> {
+                                    out_origins[0u64] = applied_test;
+                                    out_origins[1u64] = EntryRootBinding {
+                                        slot_id: applied_test.slot_id,
+                                        implementation_symbol: applied_application.adapter_symbol
+                                    };
+                                    LayoutOriginsOutcome { status: ENTRY_ROOTS_OK, count: 2u64 }
+                                }
+                            }
+                    },
+                false -> walk_cohort_origins(cohort_slots, 0u64, seen_adapters, 0u64, out_origins, 0u64)
+            }
+    }
+
+    machine copy_direct_origins(
+        src: @[EntryRootBinding],
+        binding_index: u64,
+        dst: @mutable [EntryRootBinding]
+    )
+        reaches none
+        requires src.length <= dst.length
+        requires binding_index <= src.length
+        terminates by src.length - binding_index
+    {
+        match binding_index == src.length {
+            true -> {},
+            false -> {
+                dst[binding_index] = src[binding_index];
+                copy_direct_origins(src, binding_index + 1u64, dst)
+            }
+        }
+    }
+
+    machine walk_cohort_origins(
+        slots: @[CohortSlotRecord],
+        slot_index: u64,
+        seen: @mutable [EntrySymbolKey],
+        seen_count: u64,
+        origins: @mutable [EntryRootBinding],
+        origin_count: u64
+    ) -> LayoutOriginsOutcome
+        reaches none
+        requires slot_index <= slots.length
+        requires seen_count <= seen.length
+        requires origin_count <= origins.length
+        terminates by slots.length - slot_index
+    {
+        match slot_index == slots.length {
+            true -> LayoutOriginsOutcome { status: ENTRY_ROOTS_OK, count: origin_count },
+            false -> {
+                let slot: CohortSlotRecord = slots[slot_index];
+                match slot.is_applied {
+                    false ->
+                        match origin_count >= origins.length {
+                            true -> LayoutOriginsOutcome { status: ENTRY_ROOTS_CAPACITY_EXCEEDED, count: origin_count },
+                            false -> {
+                                origins[origin_count] = slot.binding;
+                                walk_cohort_origins(slots, slot_index + 1u64, seen, seen_count, origins, origin_count + 1u64)
+                            }
+                        },
+                    true ->
+                        match slot.application.belongs_to_source {
+                            false -> LayoutOriginsOutcome {
+                                    status: ENTRY_ROOTS_ADAPTER_OUT_OF_SOURCE,
+                                    count: origin_count
+                                },
+                            true -> {
+                                let adapter: EntrySymbolKey = slot.application.adapter_symbol;
+                                match adapter_seen_in_slice(@seen[..], seen_count, adapter) {
+                                    true ->
+                                        match origin_count >= origins.length {
+                                            true -> LayoutOriginsOutcome { status: ENTRY_ROOTS_CAPACITY_EXCEEDED, count: origin_count },
+                                            false -> {
+                                                origins[origin_count] = slot.binding;
+                                                walk_cohort_origins(slots, slot_index + 1u64, seen, seen_count, origins, origin_count + 1u64)
+                                            }
+                                        },
+                                    false ->
+                                        match seen_count >= seen.length {
+                                            true -> LayoutOriginsOutcome { status: ENTRY_ROOTS_CAPACITY_EXCEEDED, count: origin_count },
+                                            false ->
+                                                match origin_count >= origins.length {
+                                                    true -> LayoutOriginsOutcome { status: ENTRY_ROOTS_CAPACITY_EXCEEDED, count: origin_count },
+                                                    false -> {
+                                                        seen[seen_count] = adapter;
+                                                        origins[origin_count] = EntryRootBinding {
+                                                            slot_id: slot.binding.slot_id,
+                                                            implementation_symbol: adapter
+                                                        };
+                                                        let after_adapter: u64 = origin_count + 1u64;
+                                                        match after_adapter >= origins.length {
+                                                            true -> LayoutOriginsOutcome { status: ENTRY_ROOTS_CAPACITY_EXCEEDED, count: after_adapter },
+                                                            false -> {
+                                                                origins[after_adapter] = slot.binding;
+                                                                walk_cohort_origins(
+                                                                    slots,
+                                                                    slot_index + 1u64,
+                                                                    seen,
+                                                                    seen_count + 1u64,
+                                                                    origins,
+                                                                    after_adapter + 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                }
             }
         }
     }
@@ -201,129 +386,189 @@ public machine layout_origins(
     reaches none
     requires roots.direct_count <= MAX_ROOT_SLOTS && roots.cohort_count <= MAX_ROOT_SLOTS
 {
-    output.status = ENTRY_ROOTS_OK;
-    output.count = 0u64;
-    let final_status: u8 = match roots.mode == ROOTS_MODE_DIRECT {
-        true -> {
-            copy_direct_origins(roots, 0u64, output);
-            ENTRY_ROOTS_OK
-        },
-        false ->
-            match roots.mode == ROOTS_MODE_APPLIED {
-                true ->
-                    match roots.applied_application.belongs_to_source {
-                        false -> ENTRY_ROOTS_ADAPTER_OUT_OF_SOURCE,
-                        true -> {
-                            output.origins[0u64] = roots.applied_test;
-                            output.origins[1u64] = EntryRootBinding {
-                                slot_id: roots.applied_test.slot_id,
-                                implementation_symbol: roots.applied_application.adapter_symbol
-                            };
-                            output.count = 2u64;
-                            ENTRY_ROOTS_OK
-                        }
-                    },
-                false -> {
-                    mutable seen: AdapterSeenTable;
-                    seen.count = 0u64;
-                    walk_cohort_origins(roots, 0u64, @mutable seen, output)
-                }
-            }
-    };
-    output.status = final_status;
-    final_status
+    mutable seen_adapters: [EntrySymbolKey; 8];
+    let outcome: LayoutOriginsOutcome = layout_origins_with_scratch(
+        roots.mode,
+        @roots.direct_bindings[0u64..roots.direct_count],
+        roots.applied_test,
+        roots.applied_application,
+        @roots.cohort_slots[0u64..roots.cohort_count],
+        @mutable seen_adapters[..],
+        @mutable output.origins[..]
+    );
+    output.status = outcome.status;
+    output.count = outcome.count;
+    outcome.status
+}
 
-    machine copy_direct_origins(
-        roots: ProductRootsRecord,
-        binding_index: u64,
-        output: @mutable LayoutOriginsResult
-    )
-        reaches none
-        requires roots.direct_count <= MAX_ROOT_SLOTS
-        requires binding_index <= roots.direct_count
-        terminates by roots.direct_count - binding_index
-    {
-        match binding_index == roots.direct_count {
-            true -> {
-                output.count = roots.direct_count;
+public machine specialized_entries_into(
+    mode: u8,
+    applied_test: EntryRootBinding,
+    applied_application: EntryApplicationRecord,
+    cohort_slots: @[CohortSlotRecord],
+    out_applied_checks: @mutable [AppliedCheckRecord],
+    out_cohort_entries: @mutable [EntrySymbolKey]
+) -> SpecializedEntriesOutcome
+    reaches none
+{
+    match mode == ROOTS_MODE_DIRECT {
+        true ->
+            SpecializedEntriesOutcome {
+                status: ENTRY_ROOTS_OK,
+                has_specialization: false,
+                primary_binding: empty_entry_root_binding(),
+                applied_check_count: 0u64,
+                cohort_entry_count: 0u64
             },
-            false -> {
-                output.origins[binding_index] = roots.direct_bindings[binding_index];
-                copy_direct_origins(roots, binding_index + 1u64, output)
+        false ->
+            match mode == ROOTS_MODE_APPLIED {
+                true ->
+                    match applied_application.has_specialized_entry {
+                        false ->
+                            SpecializedEntriesOutcome {
+                                status: ENTRY_ROOTS_SPECIALIZATION_LOST,
+                                has_specialization: false,
+                                primary_binding: empty_entry_root_binding(),
+                                applied_check_count: 0u64,
+                                cohort_entry_count: 0u64
+                            },
+                        true ->
+                            match out_applied_checks.length == 0u64 || out_cohort_entries.length == 0u64 {
+                                true ->
+                                    SpecializedEntriesOutcome {
+                                        status: ENTRY_ROOTS_CAPACITY_EXCEEDED,
+                                        has_specialization: false,
+                                        primary_binding: empty_entry_root_binding(),
+                                        applied_check_count: 0u64,
+                                        cohort_entry_count: 0u64
+                                    },
+                                false -> {
+                                    let entry_symbol: EntrySymbolKey = applied_application.specialized_entry_symbol;
+                                    out_applied_checks[0u64] = AppliedCheckRecord {
+                                        test_binding: applied_test,
+                                        application_id: applied_application.application_id,
+                                        specialized_entry_symbol: entry_symbol
+                                    };
+                                    out_cohort_entries[0u64] = entry_symbol;
+                                    SpecializedEntriesOutcome {
+                                        status: ENTRY_ROOTS_OK,
+                                        has_specialization: true,
+                                        primary_binding: EntryRootBinding {
+                                            slot_id: applied_test.slot_id,
+                                            implementation_symbol: entry_symbol
+                                        },
+                                        applied_check_count: 1u64,
+                                        cohort_entry_count: 1u64
+                                    }
+                                }
+                            }
+                    },
+                false -> walk_cohort_specialized(cohort_slots, 0u64, false, empty_entry_root_binding(), out_applied_checks, 0u64, out_cohort_entries, 0u64)
             }
-        }
     }
 
-    machine push_origin(
-        output: @mutable LayoutOriginsResult,
-        binding: EntryRootBinding
-    ) -> u8
-        reaches none
-    {
-        match output.count >= MAX_LAYOUT_ORIGINS {
-            true -> ENTRY_ROOTS_CAPACITY_EXCEEDED,
-            false -> {
-                let write_index: u64 = output.count;
-                output.origins[write_index] = binding;
-                output.count = write_index + 1u64;
-                ENTRY_ROOTS_OK
-            }
-        }
-    }
-
-    machine walk_cohort_origins(
-        roots: ProductRootsRecord,
+    machine walk_cohort_specialized(
+        slots: @[CohortSlotRecord],
         slot_index: u64,
-        seen: @mutable AdapterSeenTable,
-        output: @mutable LayoutOriginsResult
-    ) -> u8
+        has_specialization: bool,
+        primary_binding: EntryRootBinding,
+        applied_checks: @mutable [AppliedCheckRecord],
+        applied_check_count: u64,
+        cohort_entries: @mutable [EntrySymbolKey],
+        cohort_entry_count: u64
+    ) -> SpecializedEntriesOutcome
         reaches none
-        requires roots.cohort_count <= MAX_ROOT_SLOTS
-        requires slot_index <= roots.cohort_count
-        terminates by roots.cohort_count - slot_index
+        requires slot_index <= slots.length
+        requires applied_check_count <= applied_checks.length
+        requires cohort_entry_count <= cohort_entries.length
+        terminates by slots.length - slot_index
     {
-        match slot_index == roots.cohort_count {
-            true -> ENTRY_ROOTS_OK,
+        match slot_index == slots.length {
+            true ->
+                SpecializedEntriesOutcome {
+                    status: ENTRY_ROOTS_OK,
+                    has_specialization: has_specialization,
+                    primary_binding: primary_binding,
+                    applied_check_count: applied_check_count,
+                    cohort_entry_count: cohort_entry_count
+                },
             false -> {
-                let slot: CohortSlotRecord = roots.cohort_slots[slot_index];
+                let slot: CohortSlotRecord = slots[slot_index];
                 match slot.is_applied {
                     false -> {
-                        let status: u8 = push_origin(output, slot.binding);
-                        match status != ENTRY_ROOTS_OK {
-                            true -> status,
-                            false -> walk_cohort_origins(roots, slot_index + 1u64, seen, output)
+                        let next_primary: EntryRootBinding = match has_specialization {
+                            false -> slot.binding,
+                            true -> primary_binding
+                        };
+                        match cohort_entry_count >= cohort_entries.length {
+                            true ->
+                                SpecializedEntriesOutcome {
+                                    status: ENTRY_ROOTS_CAPACITY_EXCEEDED,
+                                    has_specialization: true,
+                                    primary_binding: next_primary,
+                                    applied_check_count: applied_check_count,
+                                    cohort_entry_count: cohort_entry_count
+                                },
+                            false -> {
+                                cohort_entries[cohort_entry_count] = slot.binding.implementation_symbol;
+                                walk_cohort_specialized(
+                                    slots,
+                                    slot_index + 1u64,
+                                    true,
+                                    next_primary,
+                                    applied_checks,
+                                    applied_check_count,
+                                    cohort_entries,
+                                    cohort_entry_count + 1u64
+                                )
+                            }
                         }
                     },
                     true ->
-                        match slot.application.belongs_to_source {
-                            false -> ENTRY_ROOTS_ADAPTER_OUT_OF_SOURCE,
+                        match slot.application.has_specialized_entry {
+                            false ->
+                                SpecializedEntriesOutcome {
+                                    status: ENTRY_ROOTS_SPECIALIZATION_LOST,
+                                    has_specialization: has_specialization,
+                                    primary_binding: primary_binding,
+                                    applied_check_count: applied_check_count,
+                                    cohort_entry_count: cohort_entry_count
+                                },
                             true -> {
-                                let adapter: EntrySymbolKey = slot.application.adapter_symbol;
-                                let bounded_seen: u64 = match seen.count <= MAX_ROOT_SLOTS {
-                                    true -> seen.count,
-                                    false -> MAX_ROOT_SLOTS
+                                let entry_symbol: EntrySymbolKey = slot.application.specialized_entry_symbol;
+                                let next_primary: EntryRootBinding = match has_specialization {
+                                    false -> EntryRootBinding {
+                                            slot_id: slot.binding.slot_id,
+                                            implementation_symbol: entry_symbol
+                                        },
+                                    true -> primary_binding
                                 };
-                                let adapter_status: u8 = match adapter_seen_contains(seen, bounded_seen, adapter) {
-                                    true -> ENTRY_ROOTS_OK,
-                                    false ->
-                                        match seen.count >= MAX_ROOT_SLOTS {
-                                            true -> ENTRY_ROOTS_CAPACITY_EXCEEDED,
-                                            false -> {
-                                                let seen_index: u64 = seen.count;
-                                                seen.adapters[seen_index] = adapter;
-                                                seen.count = seen_index + 1u64;
-                                                push_origin(output, EntryRootBinding { slot_id: slot.binding.slot_id, implementation_symbol: adapter })
-                                            }
-                                        }
-                                };
-                                match adapter_status != ENTRY_ROOTS_OK {
-                                    true -> adapter_status,
+                                match applied_check_count >= applied_checks.length || cohort_entry_count >= cohort_entries.length {
+                                    true ->
+                                        SpecializedEntriesOutcome {
+                                            status: ENTRY_ROOTS_CAPACITY_EXCEEDED,
+                                            has_specialization: true,
+                                            primary_binding: next_primary,
+                                            applied_check_count: applied_check_count,
+                                            cohort_entry_count: cohort_entry_count
+                                        },
                                     false -> {
-                                        let test_status: u8 = push_origin(output, slot.binding);
-                                        match test_status != ENTRY_ROOTS_OK {
-                                            true -> test_status,
-                                            false -> walk_cohort_origins(roots, slot_index + 1u64, seen, output)
-                                        }
+                                        applied_checks[applied_check_count] = AppliedCheckRecord {
+                                            test_binding: slot.binding,
+                                            application_id: slot.application.application_id,
+                                            specialized_entry_symbol: entry_symbol
+                                        };
+                                        cohort_entries[cohort_entry_count] = entry_symbol;
+                                        walk_cohort_specialized(
+                                            slots,
+                                            slot_index + 1u64,
+                                            true,
+                                            next_primary,
+                                            applied_checks,
+                                            applied_check_count + 1u64,
+                                            cohort_entries,
+                                            cohort_entry_count + 1u64
+                                        )
                                     }
                                 }
                             }
@@ -341,112 +586,20 @@ public machine specialized_entries(
     reaches none
     requires roots.cohort_count <= MAX_ROOT_SLOTS
 {
-    output.status = ENTRY_ROOTS_OK;
-    output.has_specialization = false;
-    output.primary_binding = empty_entry_root_binding();
-    output.applied_check_count = 0u64;
-    output.cohort_entry_count = 0u64;
-    let final_status: u8 = match roots.mode == ROOTS_MODE_DIRECT {
-        true -> ENTRY_ROOTS_OK,
-        false ->
-            match roots.mode == ROOTS_MODE_APPLIED {
-                true ->
-                    match roots.applied_application.has_specialized_entry {
-                        false -> ENTRY_ROOTS_SPECIALIZATION_LOST,
-                        true -> {
-                            let entry_symbol: EntrySymbolKey = roots.applied_application.specialized_entry_symbol;
-                            output.has_specialization = true;
-                            output.primary_binding = EntryRootBinding {
-                                slot_id: roots.applied_test.slot_id,
-                                implementation_symbol: entry_symbol
-                            };
-                            output.applied_checks[0u64] = AppliedCheckRecord {
-                                test_binding: roots.applied_test,
-                                application_id: roots.applied_application.application_id,
-                                specialized_entry_symbol: entry_symbol
-                            };
-                            output.applied_check_count = 1u64;
-                            output.cohort_entries[0u64] = entry_symbol;
-                            output.cohort_entry_count = 1u64;
-                            ENTRY_ROOTS_OK
-                        }
-                    },
-                false -> walk_cohort_specialized(roots, 0u64, output)
-            }
-    };
-    output.status = final_status;
-    final_status
-
-    machine walk_cohort_specialized(
-        roots: ProductRootsRecord,
-        slot_index: u64,
-        output: @mutable SpecializedEntriesResult
-    ) -> u8
-        reaches none
-        requires roots.cohort_count <= MAX_ROOT_SLOTS
-        requires slot_index <= roots.cohort_count
-        terminates by roots.cohort_count - slot_index
-    {
-        match slot_index == roots.cohort_count {
-            true -> ENTRY_ROOTS_OK,
-            false -> {
-                let slot: CohortSlotRecord = roots.cohort_slots[slot_index];
-                match slot.is_applied {
-                    false -> {
-                        match output.has_specialization {
-                            false -> {
-                                output.has_specialization = true;
-                                output.primary_binding = slot.binding;
-                            },
-                            true -> {}
-                        };
-                        match output.cohort_entry_count >= MAX_ROOT_SLOTS {
-                            true -> ENTRY_ROOTS_CAPACITY_EXCEEDED,
-                            false -> {
-                                let entry_write_index: u64 = output.cohort_entry_count;
-                                output.cohort_entries[entry_write_index] = slot.binding.implementation_symbol;
-                                output.cohort_entry_count = entry_write_index + 1u64;
-                                walk_cohort_specialized(roots, slot_index + 1u64, output)
-                            }
-                        }
-                    },
-                    true ->
-                        match slot.application.has_specialized_entry {
-                            false -> ENTRY_ROOTS_SPECIALIZATION_LOST,
-                            true -> {
-                                let entry_symbol: EntrySymbolKey = slot.application.specialized_entry_symbol;
-                                match output.has_specialization {
-                                    false -> {
-                                        output.has_specialization = true;
-                                        output.primary_binding = EntryRootBinding {
-                                            slot_id: slot.binding.slot_id,
-                                            implementation_symbol: entry_symbol
-                                        };
-                                    },
-                                    true -> {}
-                                };
-                                match output.applied_check_count >= MAX_ROOT_SLOTS || output.cohort_entry_count >= MAX_ROOT_SLOTS {
-                                    true -> ENTRY_ROOTS_CAPACITY_EXCEEDED,
-                                    false -> {
-                                        let check_write_index: u64 = output.applied_check_count;
-                                        output.applied_checks[check_write_index] = AppliedCheckRecord {
-                                            test_binding: slot.binding,
-                                            application_id: slot.application.application_id,
-                                            specialized_entry_symbol: entry_symbol
-                                        };
-                                        output.applied_check_count = check_write_index + 1u64;
-                                        let entry_write_index: u64 = output.cohort_entry_count;
-                                        output.cohort_entries[entry_write_index] = entry_symbol;
-                                        output.cohort_entry_count = entry_write_index + 1u64;
-                                        walk_cohort_specialized(roots, slot_index + 1u64, output)
-                                    }
-                                }
-                            }
-                        }
-                }
-            }
-        }
-    }
+    let outcome: SpecializedEntriesOutcome = specialized_entries_into(
+        roots.mode,
+        roots.applied_test,
+        roots.applied_application,
+        @roots.cohort_slots[0u64..roots.cohort_count],
+        @mutable output.applied_checks[..],
+        @mutable output.cohort_entries[..]
+    );
+    output.status = outcome.status;
+    output.has_specialization = outcome.has_specialization;
+    output.primary_binding = outcome.primary_binding;
+    output.applied_check_count = outcome.applied_check_count;
+    output.cohort_entry_count = outcome.cohort_entry_count;
+    outcome.status
 }
 
 public machine verify_test_invocation_at_entry(
