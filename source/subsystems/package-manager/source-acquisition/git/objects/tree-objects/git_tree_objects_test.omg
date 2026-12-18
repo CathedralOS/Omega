@@ -333,3 +333,215 @@ public machine test_wired_tree_objects_entrypoints()
     let bad_proj: |pr|::ProjectionResult = |ep|::tree_objects_project_member_subtree(@entries, 17u64, prefix, 16u64, 8u64);
     assert_true(bad_proj.err == |gp|::ERR_TOO_MANY_FILES);
 }
+
+machine fill_long_path_48_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition idx >= 48u64 {
+        true -> {},
+        false -> {
+            // Pattern: "aaa/aaa/.../aaa" (4-byte groups, 11 slashes, depth 11)
+            buf[idx] = match idx % 4u64 == 3u64 && idx < 47u64 {
+                true -> 47u8,
+                false -> 97u8
+            };
+            fill_long_path_48_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine fill_80_span_rows_loop(
+    pool: @mutable [u8],
+    rows: @mutable [|gp|::GitEntrySpanRow],
+    idx: u64
+)
+    requires pool.length == 640u64 && rows.length == 80u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx >= 80u64 {
+        true -> {},
+        false -> {
+            let base: u64 = idx * 8u64;
+            // Prefix: 0..29 -> 'a', 30..49 -> 'm', 50..79 -> 'z'
+            let bucket: u8 = match idx < 30u64 {
+                true -> 97u8,
+                false ->
+                    match idx < 50u64 {
+                        true -> 109u8,
+                        false -> 122u8
+                    }
+            };
+            let hi: u8 = (48u64 + (idx / 10u64)) as u8;
+            let lo: u8 = (48u64 + (idx % 10u64)) as u8;
+            // Path: "<bucket>/p<hi><lo>.o" (7 bytes, strictly ascending by idx)
+            pool[base] = bucket;
+            pool[base + 1u64] = 47u8;
+            pool[base + 2u64] = 112u8;
+            pool[base + 3u64] = hi;
+            pool[base + 4u64] = lo;
+            pool[base + 5u64] = 46u8;
+            pool[base + 6u64] = 111u8;
+            pool[base + 7u64] = 0u8;
+            rows[idx] = |gp|::GitEntrySpanRow {
+                path_offset: base,
+                path_len: 7u64,
+                kind: |gp|::KIND_FILE,
+                size: 10u64,
+                oid_tag: idx + 1u64
+            };
+            fill_80_span_rows_loop(pool, rows, idx + 1u64)
+        }
+    }
+}
+
+machine insert_80_unique_spans_loop(
+    header: @mutable |gp|::UniquePathSliceHeader,
+    entries: @mutable [|gp|::UniquePathSpanEntry],
+    slots: @mutable [u64],
+    pool: @[u8],
+    rows: @[|gp|::GitEntrySpanRow],
+    idx: u64
+)
+    requires rows.length == 80u64 && idx <= 80u64
+    crashes? Trap
+    terminates by 80u64 - idx
+{
+    transition idx >= 80u64 {
+        true -> {},
+        false -> {
+            let row: |gp|::GitEntrySpanRow = rows[idx];
+            assert_true(|gp|::unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
+            assert_true(!|gp|::unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
+            insert_80_unique_spans_loop(header, entries, slots, pool, rows, idx + 1u64)
+        }
+    }
+}
+
+machine verify_80_unique_spans_present_loop(
+    header: @|gp|::UniquePathSliceHeader,
+    entries: @[|gp|::UniquePathSpanEntry],
+    slots: @[u64],
+    pool: @[u8],
+    rows: @[|gp|::GitEntrySpanRow],
+    idx: u64
+)
+    requires pool.length == 640u64 && rows.length == 80u64 && idx <= 80u64
+    crashes? Trap
+    terminates by 80u64 - idx
+{
+    transition idx >= 80u64 {
+        true -> {},
+        false -> {
+            let base: u64 = idx * 8u64;
+            assert_true(|gp|::unique_path_slice_contains(header, entries, slots, pool, @pool[base..base + 7u64]));
+            verify_80_unique_spans_present_loop(header, entries, slots, pool, rows, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
+    satisfies GitTreeObjectsTests::run
+    crashes? Trap
+{
+    // 48-byte portable path (>32 byte GitPath32 cap): 11 slashes -> depth 11.
+    mutable long_path: [u8; 48];
+    fill_long_path_48_loop(@mutable long_path[..], 0u64);
+    assert_true(|ep|::tree_objects_validate_git_path_slice(@long_path[..], 11u64) == |gp|::GIT_OK);
+    assert_true(|ep|::tree_objects_validate_git_path_slice(@long_path[..], 10u64) == |gp|::ERR_TOO_DEEP);
+
+    // Trailing dot at byte 47 fails closed with ERR_TRAILING_DOT_SPACE.
+    long_path[47u64] = 46u8;
+    assert_true(|ep|::tree_objects_validate_git_path_slice(@long_path[..], 16u64) == |gp|::ERR_TRAILING_DOT_SPACE);
+    long_path[47u64] = 97u8;
+
+    // Reserved Windows device name "con" in the final 4-byte component (bytes 44..47).
+    long_path[44u64] = 99u8;
+    long_path[45u64] = 111u8;
+    long_path[46u64] = 110u8;
+    assert_true(|ep|::tree_objects_validate_git_path_slice(@long_path[0u64..47u64], 16u64) == |gp|::ERR_RESERVED_DEVICE);
+    long_path[44u64] = 97u8;
+    long_path[45u64] = 97u8;
+    long_path[46u64] = 97u8;
+
+    // Symlink target validation over 48-byte link (depth 11) with relative traversal.
+    let ok_rel: [u8; 5] = [46u8, 46u8, 47u8, 111u8, 107u8];
+    assert_true(|gp|::validate_git_symlink_target_slice(@long_path[..], @ok_rel[..]) == |gp|::GIT_OK);
+
+    // Build 80 sorted span rows (>16 legacy ingest/projection cap and >64 UniquePathSet cap).
+    mutable pool: [u8; 640];
+    mutable rows: [|gp|::GitEntrySpanRow; 80];
+    fill_80_span_rows_loop(@mutable pool[..], @mutable rows[..], 0u64);
+
+    // Unbounded unique path set: insert 80 unique paths, verify rehash + membership + reset/reuse.
+    mutable uheader: |gp|::UniquePathSliceHeader = |gp|::unique_path_slice_header_empty();
+    mutable uentries: [|gp|::UniquePathSpanEntry; 80];
+    mutable uslots: [u64; 256];
+    |gp|::unique_path_slice_reset(@mutable uheader, @mutable uslots[..]);
+    insert_80_unique_spans_loop(@mutable uheader, @mutable uentries[..], @mutable uslots[..], @pool[..], @rows[..], 0u64);
+    assert_true(uheader.use_slots && uheader.entry_count == 80u64);
+    verify_80_unique_spans_present_loop(@uheader, @uentries[..], @uslots[..], @pool[..], @rows[..], 0u64);
+
+    // Unbounded ingest: 80 sorted entries -> already_sorted=true, sort_calls=0, 800 bytes.
+    let ing_ok: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
+        @pool[..],
+        @rows[..],
+        100u64,
+        10000u64,
+        8u64,
+        true,
+        @mutable uentries[..],
+        @mutable uslots[..]
+    );
+    assert_true(ing_ok.err == |gp|::GIT_OK);
+    assert_true(ing_ok.entry_count == 80u64);
+    assert_true(ing_ok.total_blob_bytes == 800u64);
+    assert_true(ing_ok.already_sorted && ing_ok.sort_calls == 0u64);
+
+    // Swap entries 0 and 79 -> unsorted (sort_calls=1); duplicate entry 0 at 79 -> ERR_DUPLICATE_PATH.
+    let r0: |gp|::GitEntrySpanRow = rows[0u64];
+    let r79: |gp|::GitEntrySpanRow = rows[79u64];
+    rows[0u64] = r79;
+    rows[79u64] = r0;
+    let ing_unsorted: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
+        @pool[..],
+        @rows[..],
+        100u64,
+        10000u64,
+        8u64,
+        true,
+        @mutable uentries[..],
+        @mutable uslots[..]
+    );
+    assert_true(ing_unsorted.err == |gp|::GIT_OK && !ing_unsorted.already_sorted && ing_unsorted.sort_calls == 1u64);
+    rows[0u64] = r0;
+    rows[79u64] = r0;
+    let ing_dup: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
+        @pool[..],
+        @rows[..],
+        100u64,
+        10000u64,
+        8u64,
+        true,
+        @mutable uentries[..],
+        @mutable uslots[..]
+    );
+    assert_true(ing_dup.err == |gp|::ERR_DUPLICATE_PATH && ing_dup.entry_count == 79u64);
+    rows[79u64] = r79;
+
+    // Unbounded subtree projection over 80 sorted rows: prefix "m/" projects 20 entries in 21 scans!
+    let prefix_m: [u8; 2] = [109u8, 47u8];
+    let proj_m: |pr|::ProjectionResult = |ep|::tree_objects_project_member_subtree_slice(@pool[..], @rows[..], @prefix_m[..], 32u64, 4u64);
+    assert_true(proj_m.err == |gp|::GIT_OK);
+    assert_true(proj_m.projected_count == 20u64);
+    assert_true(proj_m.entries_scanned == 21u64);
+    assert_true(proj_m.first_projected_depth == 0u64);
+
+    // Prefix "z/" projects all 30 trailing entries in 30 scans (no extra break scan past end).
+    let prefix_z: [u8; 2] = [122u8, 47u8];
+    let proj_z: |pr|::ProjectionResult = |ep|::tree_objects_project_member_subtree_slice(@pool[..], @rows[..], @prefix_z[..], 32u64, 4u64);
+    assert_true(proj_z.err == |gp|::GIT_OK && proj_z.projected_count == 30u64 && proj_z.entries_scanned == 30u64);
+}

@@ -17,3 +17,20 @@ public machine tree_objects_project_member_subtree(
 ) -> |pr|::ProjectionResult {
     |pr|::project_member_subtree(entries, count, member_prefix, max_entries, max_depth)
 }
+
+public machine tree_objects_validate_git_path_slice(
+    path: @[u8],
+    max_depth: u64
+) -> u64 {
+    |gp|::validate_git_path_slice(path, max_depth)
+}
+
+public machine tree_objects_project_member_subtree_slice(
+    path_pool: @[u8],
+    entries: @[|gp|::GitEntrySpanRow],
+    member_prefix: @[u8],
+    max_entries: u64,
+    max_depth: u64
+) -> |pr|::ProjectionResult {
+    |pr|::project_member_subtree_slice(path_pool, entries, member_prefix, max_entries, max_depth)
+}
