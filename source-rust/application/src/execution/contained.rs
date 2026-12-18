@@ -55,7 +55,6 @@ pub(super) fn standalone_filesystem(
     Ok(TerminalFilesystemDelegation::Mapped(directories))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn execute(
     contained: &psi_authorization::ContainedTerminalArtifact,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
