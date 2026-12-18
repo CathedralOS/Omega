@@ -236,33 +236,34 @@ machine mappings_is_sorted_step(
 machine sift_down_mapping_heap(
     arr: @mutable [FormalMapping],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && arr[left].formal_place < arr[right].formal_place {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match arr[left].formal_place < arr[right].formal_place {
                         true -> right,
                         false -> left
-                    };
-                    match arr[root].formal_place < arr[best].formal_place {
-                        false -> {},
-                        true -> {
-                            let tmp: FormalMapping = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_mapping_heap(arr, heap_len, best, steps_remaining - 1u64)
-                        }
                     }
+                },
+                false -> left
+            };
+            match best > root && heap_len - best < heap_len - root && arr[root].formal_place < arr[best].formal_place {
+                false -> {},
+                true -> {
+                    let tmp: FormalMapping = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = tmp;
+                    sift_down_mapping_heap(arr, heap_len, best)
                 }
             }
         }
@@ -281,7 +282,7 @@ machine build_mapping_heap_loop(
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            sift_down_mapping_heap(arr, heap_len, root, 64u64);
+            sift_down_mapping_heap(arr, heap_len, root);
             build_mapping_heap_loop(arr, heap_len, root)
         }
     }
@@ -301,7 +302,7 @@ machine extract_mapping_heap_loop(
             let top: FormalMapping = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = top;
-            sift_down_mapping_heap(arr, last, 0u64, 64u64);
+            sift_down_mapping_heap(arr, last, 0u64);
             extract_mapping_heap_loop(arr, last)
         }
     }

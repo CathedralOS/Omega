@@ -161,42 +161,35 @@ machine collect_matching_candidates_loop(
 machine sift_down_u64(
     values: @mutable [u64],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= values.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_length - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < values.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && values[root_index] < values[best_child] {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match values[root_index] < values[left_child] {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < values.length {
-                        true ->
-                            match values[largest_with_left] < values[right_child] {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: u64 = values[root_index];
-                            values[root_index] = values[largest_index];
-                            values[largest_index] = saved_root;
-                            sift_down_u64(values, heap_length, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = values[root_index];
+                    values[root_index] = values[best_child];
+                    values[best_child] = saved_root;
+                    sift_down_u64(values, heap_length, best_child)
                 }
             }
         }
@@ -216,7 +209,7 @@ machine build_u64_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_u64(values, heap_length, root_index, 64u64);
+            sift_down_u64(values, heap_length, root_index);
             build_u64_heap(values, heap_length, root_index)
         }
     }
@@ -236,7 +229,7 @@ machine extract_u64_heap(
             let top_value: u64 = values[0u64];
             values[0u64] = values[last_index];
             values[last_index] = top_value;
-            sift_down_u64(values, last_index, 0u64, 64u64);
+            sift_down_u64(values, last_index, 0u64);
             extract_u64_heap(values, last_index)
         }
     }
@@ -446,7 +439,7 @@ public machine select_candidate_positions_for_row(
                 scratch_reqs,
                 0u64
             );
-            transition collected.overflow || collected.count > 1073741824u64 {
+            transition collected.overflow {
                 true -> SelectionOutcome { status: SELECT_ERR_CAPACITY, matched_count: 0u64 },
                 false -> {
                     let count: u64 = collected.count;

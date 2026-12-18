@@ -110,42 +110,35 @@ machine occurrence_less(
 machine sift_down_occurrences(
     items: @mutable [WitnessOccurrence],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= items.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_length - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < items.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
+                    match occurrence_less(items[left_child], items[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && occurrence_less(items[root_index], items[best_child]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match occurrence_less(items[root_index], items[left_child]) {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < items.length {
-                        true ->
-                            match occurrence_less(items[largest_with_left], items[right_child]) {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: WitnessOccurrence = items[root_index];
-                            items[root_index] = items[largest_index];
-                            items[largest_index] = saved_root;
-                            sift_down_occurrences(items, heap_length, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: WitnessOccurrence = items[root_index];
+                    items[root_index] = items[best_child];
+                    items[best_child] = saved_root;
+                    sift_down_occurrences(items, heap_length, best_child)
                 }
             }
         }
@@ -165,7 +158,7 @@ machine build_occurrences_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_occurrences(items, heap_length, root_index, 64u64);
+            sift_down_occurrences(items, heap_length, root_index);
             build_occurrences_heap(items, heap_length, root_index)
         }
     }
@@ -185,7 +178,7 @@ machine extract_occurrences_heap(
             let top_item: WitnessOccurrence = items[0u64];
             items[0u64] = items[last_index];
             items[last_index] = top_item;
-            sift_down_occurrences(items, last_index, 0u64, 64u64);
+            sift_down_occurrences(items, last_index, 0u64);
             extract_occurrences_heap(items, last_index)
         }
     }
