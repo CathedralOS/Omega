@@ -1,8 +1,16 @@
 use hosted_unit_stacks.omg as unit_stacks;
 
+public data HostedUnitStacksTestFn = machine() crashes? Trap;
+
 public trait HostedUnitStacksTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_hosted_unit_stacks_test<const Test: HostedUnitStacksTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(
@@ -23,17 +31,15 @@ public machine test_loader_entry_matching_all_targets()
     crashes? Trap
 {
     // Linux x86-64: start = 32, entry = 16 -> rel32 = 16 - (32 + 5) = -21 = 0xFFFFFFEB
-    let linux_x64_bytes: [u8; 19] = [
+    // tail: 11-byte LINUX_X64_EXIT_ZERO (xor edi, edi; mov eax, 231; syscall; ud2)
+    let linux_x64_bytes: [u8; 16] = [
         232u8,
         235u8,
         255u8,
         255u8,
         255u8,
-        191u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
+        49u8,
+        255u8,
         184u8,
         231u8,
         0u8,
@@ -48,6 +54,7 @@ public machine test_loader_entry_matching_all_targets()
     assert_true(!|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_LINUX_X64, 32u64, 20u64, @linux_x64_bytes[..]));
 
     // Windows x86-64: start = 16, entry = 64 -> rel32 = 64 - (16 + 9) = 39 = 0x27
+    // suffix: xor ecx, ecx; call ExitProcess
     let win_x64_bytes: [u8; 16] = [
         72u8,
         131u8,
@@ -58,15 +65,16 @@ public machine test_loader_entry_matching_all_targets()
         0u8,
         0u8,
         0u8,
-        72u8,
-        131u8,
-        196u8,
-        40u8,
         49u8,
-        192u8,
-        195u8
+        201u8,
+        232u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
     ];
     assert_true(|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_WINDOWS_X64, 16u64, 64u64, @win_x64_bytes[..]));
+    assert_true(!|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_MACOS_X64, 16u64, 64u64, @win_x64_bytes[..]));
 
     // macOS x86-64: start = 16, entry = 64 -> rel32 = 64 - (16 + 9) = 39 = 0x27
     let macos_x64_bytes: [u8; 16] = [
@@ -146,7 +154,33 @@ public machine test_loader_entry_matching_all_targets()
         214u8
     ];
     assert_true(|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_MACOS_ARM64, 16u64, 40u64, @macos_arm64_bytes[..]));
-    assert_true(|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_WINDOWS_ARM64, 16u64, 40u64, @macos_arm64_bytes[..]));
+    assert_true(!|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_WINDOWS_ARM64, 16u64, 40u64, @macos_arm64_bytes[..]));
+
+    // Windows AArch64: 20 bytes (prefix: 0xa9bf7bfd, 0x910003fd; bl +4; suffix: 0x52800000, 0x94000000)
+    let win_arm64_bytes: [u8; 20] = [
+        253u8,
+        123u8,
+        191u8,
+        169u8,
+        253u8,
+        3u8,
+        0u8,
+        145u8,
+        4u8,
+        0u8,
+        0u8,
+        148u8,
+        0u8,
+        0u8,
+        128u8,
+        82u8,
+        0u8,
+        0u8,
+        0u8,
+        148u8
+    ];
+    assert_true(|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_WINDOWS_ARM64, 16u64, 40u64, @win_arm64_bytes[..]));
+    assert_true(!|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_MACOS_ARM64, 16u64, 40u64, @win_arm64_bytes[..]));
 
     let check_ok: |unit_stacks|::LoaderStackEntryCheck = |unit_stacks|::LoaderStackEntryCheck {
         target_kind: |unit_stacks|::TARGET_LINUX_X64,
@@ -215,7 +249,7 @@ public machine test_owned_stack_partitions_and_x64_validation()
     // aligned up to 32 from 80 -> 96; +64 = 160; +16 = 176
     assert_true(placed.partitions.end_offset == 176u64);
 
-    // Construct exact Linux x86-64 owned-stack shim bytes:
+    // Construct exact Linux x86-64 owned-stack shim bytes (26 + 11 = 37 bytes):
     // text_address = 0x4000, shim_offset = 64 -> shim_address = 0x4040 (16448)
     // entry_function_text_offset = 0 -> entry_address = 0x4000 (16384)
     // bss_address = 0x6000 (24576)
@@ -225,8 +259,8 @@ public machine test_owned_stack_partitions_and_x64_validation()
     // step 2 (cursor 7..14): next_pc = 0x404E (16462), disp = 24656 - 16462 = 8194 = 0x00002002 = [2, 32, 0, 0]
     // step 4 (cursor 14..19): next_pc = 0x4053 (16467), disp = 16384 - 16467 = -83 = 0xFFFFFFAD = [173, 255, 255, 255]
     // step 5 (cursor 19..26): next_pc = 0x405A (16474), disp = 24592 - 16474 = 8118 = 0x00001FB6 = [182, 31, 0, 0]
-    // tail (cursor 26..40): LINUX_X64_EXIT_ZERO
-    let linux_owned_shim: [u8; 40] = [
+    // tail (cursor 26..37): 11-byte LINUX_X64_EXIT_ZERO
+    let linux_owned_shim: [u8; 37] = [
         72u8,
         137u8,
         37u8,
@@ -253,11 +287,8 @@ public machine test_owned_stack_partitions_and_x64_validation()
         31u8,
         0u8,
         0u8,
-        191u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
+        49u8,
+        255u8,
         184u8,
         231u8,
         0u8,
@@ -279,7 +310,7 @@ public machine test_owned_stack_partitions_and_x64_validation()
         has_hosted_receiver_binding: false,
         shim_offset: 64u64,
         artifact_text_len: 64u64,
-        total_text_len: 104u64,
+        total_text_len: 101u64,
         entry_symbol_matches: true,
         unique_region_valid: true,
         header_check_valid: true,
@@ -298,7 +329,7 @@ public machine test_owned_stack_partitions_and_x64_validation()
     assert_true(|unit_stacks|::validate_owned_stack_entry(owned_check, @extents[..], @linux_owned_shim[..]) == |unit_stacks|::STATUS_OK);
 
     // Mutated continuation displacement must fail closed
-    let bad_owned_shim: [u8; 40] = [
+    let bad_owned_shim: [u8; 37] = [
         72u8,
         137u8,
         37u8,
@@ -325,11 +356,8 @@ public machine test_owned_stack_partitions_and_x64_validation()
         31u8,
         0u8,
         0u8,
-        191u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
+        49u8,
+        255u8,
         184u8,
         231u8,
         0u8,
@@ -369,7 +397,7 @@ public machine test_owned_stack_partitions_and_x64_validation()
         has_hosted_receiver_binding: false,
         shim_offset: 64u64,
         artifact_text_len: 64u64,
-        total_text_len: 104u64,
+        total_text_len: 101u64,
         entry_symbol_matches: true,
         unique_region_valid: true,
         header_check_valid: true,

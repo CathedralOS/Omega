@@ -30,8 +30,8 @@ fn place_with(
     target: target::NativeTarget,
     layout: &HostedStackLayout,
     existing_bss: u64,
-    mut record: impl FnMut(PrivateRamPlacement),
-) -> Result<HostedEntryPartitions, Diagnostic> {
+    mut record: impl FnMut(usize, PrivateRamPlacement) -> Result<(), Diagnostic>,
+) -> Result<(HostedEntryPartitions, u64), Diagnostic> {
     let invalid = || invalid(target);
     let saved_continuation_offset = existing_bss
         .checked_next_multiple_of(16)
@@ -43,10 +43,12 @@ fn place_with(
         .checked_add(layout.stack_byte_count)
         .ok_or_else(invalid)?;
     let mut end_offset = allocation_offset;
-    for extent in &layout.private_ram {
+    let mut max_alignment = 16u64;
+    for (index, extent) in layout.private_ram.iter().enumerate() {
         if !extent.alignment.is_power_of_two() {
             return Err(invalid());
         }
+        max_alignment = max_alignment.max(extent.alignment);
         let offset = end_offset
             .checked_next_multiple_of(extent.alignment)
             .ok_or_else(invalid)?;
@@ -56,29 +58,37 @@ fn place_with(
         end_offset = header_offset
             .checked_add(extent.observation_header_bytes)
             .ok_or_else(invalid)?;
-        record(PrivateRamPlacement {
-            offset,
-            header_offset,
-            end: end_offset,
-        });
+        record(
+            index,
+            PrivateRamPlacement {
+                offset,
+                header_offset,
+                end: end_offset,
+            },
+        )?;
     }
-    Ok(HostedEntryPartitions {
-        saved_continuation_offset,
-        stack_offset,
-        stack_byte_count: layout.stack_byte_count,
-        allocation_offset,
-        end_offset,
-    })
+    Ok((
+        HostedEntryPartitions {
+            saved_continuation_offset,
+            stack_offset,
+            stack_byte_count: layout.stack_byte_count,
+            allocation_offset,
+            end_offset,
+        },
+        max_alignment,
+    ))
 }
 
+#[cfg(test)]
 fn place(
     target: target::NativeTarget,
     layout: &HostedStackLayout,
     existing_bss: u64,
 ) -> Result<(HostedEntryPartitions, Vec<PrivateRamPlacement>), Diagnostic> {
     let mut placements = Vec::with_capacity(layout.private_ram.len());
-    let partitions = place_with(target, layout, existing_bss, |placement| {
+    let (partitions, _) = place_with(target, layout, existing_bss, |_, placement| {
         placements.push(placement);
+        Ok(())
     })?;
     Ok((partitions, placements))
 }
@@ -88,7 +98,7 @@ pub(super) fn partitions(
     layout: &HostedStackLayout,
     existing_bss: u64,
 ) -> Result<HostedEntryPartitions, Diagnostic> {
-    place_with(target, layout, existing_bss, |_| {})
+    place_with(target, layout, existing_bss, |_, _| Ok(())).map(|(partitions, _)| partitions)
 }
 
 pub(crate) struct HostedEntryStorage {
@@ -113,20 +123,61 @@ pub(crate) fn provision(
     let invalid = || invalid(artifact.target);
     let mut object = artifact.object.clone();
     let existing = artifact.original_bss()?;
-    let (partitions, placements) = place(
-        artifact.target,
-        layout,
-        existing.map_or(0, |(_, size, _)| size as u64),
+    let existing_bss = existing.map_or(0, |(_, size, _)| size as u64);
+    let symbol_at = |object: &mut native_object::ObjectPlan,
+                     name: String,
+                     offset: u64,
+                     size: u64|
+     -> Result<_, Diagnostic> {
+        Ok(object.layout.symbols.insert(SymbolPlan {
+            name,
+            section: SymbolSection::Section(SectionKind::Bss),
+            offset: usize::try_from(offset).map_err(|_| invalid())?,
+            size: usize::try_from(size).map_err(|_| invalid())?,
+            kind: SymbolKind::Object,
+        }))
+    };
+    let saved_continuation_offset = existing_bss
+        .checked_next_multiple_of(16)
+        .ok_or_else(invalid)?;
+    let stack_offset = saved_continuation_offset
+        .checked_add(16)
+        .ok_or_else(invalid)?;
+    let allocation_offset = stack_offset
+        .checked_add(layout.stack_byte_count)
+        .ok_or_else(invalid)?;
+    let scratch = symbol_at(
+        &mut object,
+        "omega_hosted_saved_continuation".into(),
+        saved_continuation_offset,
+        16,
     )?;
+    let stack_top = symbol_at(
+        &mut object,
+        "omega_hosted_stack_top".into(),
+        allocation_offset,
+        0,
+    )?;
+    let mut private_ram = Vec::with_capacity(layout.private_ram.len());
+    let mut observation_headers = Vec::with_capacity(layout.private_ram.len());
+    let (partitions, max_alignment) =
+        place_with(artifact.target, layout, existing_bss, |index, placement| {
+            private_ram.push(symbol_at(
+                &mut object,
+                format!("omega_hosted_private_entry_ram_{index}"),
+                placement.offset,
+                placement.header_offset - placement.offset,
+            )?);
+            observation_headers.push(symbol_at(
+                &mut object,
+                format!("omega_hosted_private_ram_observation_header_{index}"),
+                placement.header_offset,
+                placement.end - placement.header_offset,
+            )?);
+            Ok(())
+        })?;
     let end = usize::try_from(partitions.end_offset).map_err(|_| invalid())?;
-    let alignment = usize::try_from(
-        layout
-            .private_ram
-            .iter()
-            .map(|recipe| recipe.alignment)
-            .fold(16, u64::max),
-    )
-    .map_err(|_| invalid())?;
+    let alignment = usize::try_from(max_alignment).map_err(|_| invalid())?;
     if let Some((handle, _, previous_alignment)) = existing {
         let section = object.layout.sections.get_mut(handle);
         section.size = end;
@@ -137,39 +188,6 @@ pub(crate) fn provision(
             size: end,
             alignment,
         });
-    }
-    let mut symbol_at = |name: String, offset: u64, size: u64| -> Result<_, Diagnostic> {
-        Ok(object.layout.symbols.insert(SymbolPlan {
-            name,
-            section: SymbolSection::Section(SectionKind::Bss),
-            offset: usize::try_from(offset).map_err(|_| invalid())?,
-            size: usize::try_from(size).map_err(|_| invalid())?,
-            kind: SymbolKind::Object,
-        }))
-    };
-    let scratch = symbol_at(
-        "omega_hosted_saved_continuation".into(),
-        partitions.saved_continuation_offset,
-        16,
-    )?;
-    let stack_top = symbol_at(
-        "omega_hosted_stack_top".into(),
-        partitions.allocation_offset,
-        0,
-    )?;
-    let mut private_ram = Vec::with_capacity(placements.len());
-    let mut observation_headers = Vec::with_capacity(placements.len());
-    for (index, placement) in placements.iter().enumerate() {
-        private_ram.push(symbol_at(
-            format!("omega_hosted_private_entry_ram_{index}"),
-            placement.offset,
-            placement.header_offset - placement.offset,
-        )?);
-        observation_headers.push(symbol_at(
-            format!("omega_hosted_private_ram_observation_header_{index}"),
-            placement.header_offset,
-            placement.end - placement.header_offset,
-        )?);
     }
     Ok((
         object,

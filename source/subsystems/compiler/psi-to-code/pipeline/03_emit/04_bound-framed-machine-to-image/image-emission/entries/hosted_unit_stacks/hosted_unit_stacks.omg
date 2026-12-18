@@ -320,11 +320,11 @@ public machine matches_hosted_loader_entry(
             }
         },
         _ -> {
-            match target_kind == TARGET_MACOS_ARM64 || target_kind == TARGET_WINDOWS_ARM64 {
+            match target_kind == TARGET_WINDOWS_ARM64 {
                 true -> {
                     let prefix: [u32; 2] = [2847898621u32, 2432697341u32];
-                    let suffix: [u32; 3] = [2831252477u32, 1384120320u32, 3596551104u32];
-                    match (start_offset % 4u64) == 0u64 && bytes.length == 24u64 && start_offset <= MAX_U64 - 8u64 {
+                    let suffix: [u32; 2] = [1384120320u32, 2483027968u32];
+                    match (start_offset % 4u64) == 0u64 && bytes.length == 20u64 && start_offset <= MAX_U64 - 8u64 {
                         false -> false,
                         _ -> {
                             let branch_word: u32 = read_le_u32(bytes, 8u64);
@@ -334,61 +334,54 @@ public machine matches_hosted_loader_entry(
                     }
                 },
                 _ -> {
-                    match target_kind == TARGET_LINUX_X64 {
+                    match target_kind == TARGET_MACOS_ARM64 {
                         true -> {
-                            let linux_exit_zero: [u8; 14] = [
-                                191u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                184u8,
-                                231u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                15u8,
-                                5u8,
-                                15u8,
-                                11u8
-                            ];
-                            match bytes.length == 19u64 && start_offset <= MAX_U64 - 5u64 {
+                            let prefix: [u32; 2] = [2847898621u32, 2432697341u32];
+                            let suffix: [u32; 3] = [2831252477u32, 1384120320u32, 3596551104u32];
+                            match (start_offset % 4u64) == 0u64 && bytes.length == 24u64 && start_offset <= MAX_U64 - 8u64 {
                                 false -> false,
                                 _ -> {
-                                    let opcode_ok: bool = bytes[0u64] == 232u8;
-                                    let displacement: u32 = read_le_u32(bytes, 1u64);
-                                    opcode_ok && rel32_target_matches(start_offset + 5u64, displacement, entry_offset) && bytes_equal_at(
-                                        bytes,
-                                        5u64,
-                                        @linux_exit_zero[..],
-                                        0u64
-                                    )
+                                    let branch_word: u32 = read_le_u32(bytes, 8u64);
+                                    words_equal_at(bytes, 0u64, @prefix[..], 0u64) && aarch64_bl_target_matches(start_offset + 8u64, branch_word, entry_offset)
+                                        && words_equal_at(bytes, 12u64, @suffix[..], 0u64)
                                 }
                             }
                         },
                         _ -> {
-                            match target_kind == TARGET_WINDOWS_X64 {
+                            match target_kind == TARGET_LINUX_X64 {
                                 true -> {
-                                    let prefix: [u8; 4] = [72u8, 131u8, 236u8, 40u8];
-                                    let suffix: [u8; 7] = [72u8, 131u8, 196u8, 40u8, 49u8, 192u8, 195u8];
-                                    match bytes.length == 16u64 && start_offset <= MAX_U64 - 9u64 {
+                                    let linux_exit_zero: [u8; 11] = [
+                                        49u8,
+                                        255u8,
+                                        184u8,
+                                        231u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        15u8,
+                                        5u8,
+                                        15u8,
+                                        11u8
+                                    ];
+                                    match bytes.length == 16u64 && start_offset <= MAX_U64 - 5u64 {
                                         false -> false,
                                         _ -> {
-                                            let opcode_ok: bool = bytes[4u64] == 232u8;
-                                            let displacement: u32 = read_le_u32(bytes, 5u64);
-                                            bytes_equal_at(bytes, 0u64, @prefix[..], 0u64) && opcode_ok && rel32_target_matches(
-                                                start_offset + 9u64,
-                                                displacement,
-                                                entry_offset
-                                            ) && bytes_equal_at(bytes, 9u64, @suffix[..], 0u64)
+                                            let opcode_ok: bool = bytes[0u64] == 232u8;
+                                            let displacement: u32 = read_le_u32(bytes, 1u64);
+                                            opcode_ok && rel32_target_matches(start_offset + 5u64, displacement, entry_offset) && bytes_equal_at(
+                                                bytes,
+                                                5u64,
+                                                @linux_exit_zero[..],
+                                                0u64
+                                            )
                                         }
                                     }
                                 },
                                 _ -> {
-                                    match target_kind == TARGET_MACOS_X64 {
+                                    match target_kind == TARGET_WINDOWS_X64 {
                                         true -> {
-                                            let prefix: [u8; 4] = [72u8, 131u8, 236u8, 8u8];
-                                            let suffix: [u8; 7] = [72u8, 131u8, 196u8, 8u8, 49u8, 192u8, 195u8];
+                                            let prefix: [u8; 4] = [72u8, 131u8, 236u8, 40u8];
+                                            let suffix: [u8; 7] = [49u8, 201u8, 232u8, 0u8, 0u8, 0u8, 0u8];
                                             match bytes.length == 16u64 && start_offset <= MAX_U64 - 9u64 {
                                                 false -> false,
                                                 _ -> {
@@ -402,7 +395,27 @@ public machine matches_hosted_loader_entry(
                                                 }
                                             }
                                         },
-                                        _ -> false
+                                        _ -> {
+                                            match target_kind == TARGET_MACOS_X64 {
+                                                true -> {
+                                                    let prefix: [u8; 4] = [72u8, 131u8, 236u8, 8u8];
+                                                    let suffix: [u8; 7] = [72u8, 131u8, 196u8, 8u8, 49u8, 192u8, 195u8];
+                                                    match bytes.length == 16u64 && start_offset <= MAX_U64 - 9u64 {
+                                                        false -> false,
+                                                        _ -> {
+                                                            let opcode_ok: bool = bytes[4u64] == 232u8;
+                                                            let displacement: u32 = read_le_u32(bytes, 5u64);
+                                                            bytes_equal_at(bytes, 0u64, @prefix[..], 0u64) && opcode_ok && rel32_target_matches(
+                                                                start_offset + 9u64,
+                                                                displacement,
+                                                                entry_offset
+                                                            ) && bytes_equal_at(bytes, 9u64, @suffix[..], 0u64)
+                                                        }
+                                                    }
+                                                },
+                                                _ -> false
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -617,12 +630,9 @@ public machine validate_x86_64_owned_stack_bytes(
                             let op_win_shadow: [u8; 4] = [72u8, 131u8, 236u8, 32u8];
                             let op_call: [u8; 1] = [232u8];
                             let op_restore_rsp: [u8; 3] = [72u8, 139u8, 37u8];
-                            let linux_exit_zero: [u8; 14] = [
-                                191u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
+                            let linux_exit_zero: [u8; 11] = [
+                                49u8,
+                                255u8,
                                 184u8,
                                 231u8,
                                 0u8,
@@ -676,7 +686,7 @@ public machine validate_x86_64_owned_stack_bytes(
                                                                 _ -> {
                                                                     match target_kind == TARGET_LINUX_X64 {
                                                                         true -> {
-                                                                            let final_cursor: CheckedU64 = checked_add_u64(step_5.value, 14u64);
+                                                                            let final_cursor: CheckedU64 = checked_add_u64(step_5.value, 11u64);
                                                                             match final_cursor.ok && final_cursor.value == bytes.length && bytes_equal_at(
                                                                                     bytes,
                                                                                     step_5.value,
