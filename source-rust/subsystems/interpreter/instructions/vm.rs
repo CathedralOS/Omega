@@ -746,7 +746,6 @@ impl CompiledProgram {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compile_op(
     operation: &Operation,
     machine: &terminal_psi::TerminalMachine,
@@ -1363,7 +1362,6 @@ fn compile_int_binop(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compile_fast_edge(
     edge: EdgeId,
     target: BlockId,
@@ -1435,7 +1433,6 @@ fn compile_fast_edge(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compile_terminator(
     terminator: &Terminator,
     machine: &terminal_psi::TerminalMachine,

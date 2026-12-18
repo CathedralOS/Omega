@@ -153,7 +153,6 @@ pub struct PreparedCohortSession<'host, 'program> {
 }
 
 impl<'program> PreparedCohortHost<'program> {
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         artifact: &'program terminal_codec::CanonicalTerminalArtifact,
         target: &'program str,

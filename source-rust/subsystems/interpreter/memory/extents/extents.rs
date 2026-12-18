@@ -464,7 +464,6 @@ mod roots {
                 ))
             }
 
-            #[allow(clippy::too_many_arguments)]
             pub const fn from_admitted_provider(
                 issuance: ExtentIssuanceId,
                 backing: ExtentBackingId,

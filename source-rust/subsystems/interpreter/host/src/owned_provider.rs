@@ -446,7 +446,6 @@ impl OwnedPsiProvider {
     /// Stage host-owned provider backings alongside a candidate load. On
     /// failure, returns the refusal and every staged backing intact so the
     /// caller can retire or reuse them explicitly.
-    #[allow(clippy::too_many_arguments)]
     pub fn load_staged(
         receiver: &AuthorizedTerminalArtifact,
         declaration: TerminalIdentityIndex,
@@ -505,7 +504,6 @@ impl OwnedPsiProvider {
     /// Stage a replacement candidate with host-owned provider backings under
     /// this accepted installation's exclusion envelope. Refusal leaves `self`
     /// intact and returns every staged backing for explicit retirement.
-    #[allow(clippy::too_many_arguments)]
     pub fn replace_staged(
         &self,
         receiver: &AuthorizedTerminalArtifact,

@@ -392,7 +392,6 @@ pub mod macos_gui {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn objc_msg_send_rect(
         receiver: u64,
         selector: u64,
@@ -603,7 +602,6 @@ pub mod macos_gui {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn cg_image_create(
         width: u64,
         height: u64,

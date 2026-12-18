@@ -1479,7 +1479,6 @@ fn translate_access(desired_access: u32) -> u32 {
     access
 }
 
-#[allow(clippy::too_many_arguments)]
 fn nt_create_relative(
     parent: HANDLE,
     leaf: &[u16],

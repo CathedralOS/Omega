@@ -170,7 +170,6 @@ pub mod windows_gui {
         ) -> i32;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn create_window_ex_a(
         ex_style: u32,
         class_name: &[u8],
@@ -291,7 +290,6 @@ pub mod windows_gui {
         Ok(result)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn stretch_dibits(
         hdc: u64,
         dx: i32,
