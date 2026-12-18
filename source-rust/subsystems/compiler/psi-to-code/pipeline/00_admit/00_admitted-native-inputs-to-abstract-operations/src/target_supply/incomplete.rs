@@ -92,6 +92,16 @@ impl From<MissingTargetSupplies> for Vec<Diagnostic> {
         let target = missing.target.target_name();
         let module = missing.artifact.view().module();
         missing.requirements.into_iter().map(|(boundary, label)| {
+            // Both source and reopened publications carry unique callable identities.
+            // Hide lowering's numeric disambiguator only when rendering the diagnostic.
+            let label = label.as_deref().map(|identity| {
+                identity
+                    .rsplit_once('#')
+                    .filter(|(_, ordinal)| {
+                        !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+                    .map_or(identity, |(name, _)| name)
+            });
             let message = match label {
                 Some(label) => format!("boundary requirement `{label}` has no provider on target `{target}`: the Build selects none and the target package declares no default"),
                 None => match module
