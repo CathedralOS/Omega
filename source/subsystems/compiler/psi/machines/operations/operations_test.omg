@@ -298,7 +298,7 @@ public machine test_instructions_unbounded_slices(
 
     mutable vis40: [bool; 40] = zero_value::<[bool; 40]>();
     mutable pend40: [u64; 40] = zero_value::<[u64; 40]>();
-    let r_hit: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_into(
+    let r_hit: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_into(
         @m34[..],
         34u64,
         @buffers.providers[..],
@@ -310,7 +310,7 @@ public machine test_instructions_unbounded_slices(
     require_true(r_hit.ok && r_hit.can_end);
 
     // Dirty vis40 reuse on isolated cycle 100 <-> 101 returns ok=true, can_end=false.
-    let r_iso: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_into(
+    let r_iso: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_into(
         @m34[..],
         34u64,
         @buffers.providers[..],
@@ -323,7 +323,7 @@ public machine test_instructions_unbounded_slices(
 
     // Undersized visited (33 < 34) fails closed (ok=false, can_end=true).
     mutable vis33: [bool; 33] = zero_value::<[bool; 33]>();
-    let r_oom: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_into(
+    let r_oom: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_into(
         @m34[..],
         34u64,
         @buffers.providers[..],
@@ -350,8 +350,9 @@ public machine test_instructions_unbounded_slices(
     csr40[39u64].has_external_completion = true;
 
     let provs: [|instructions|::ProviderCandidateRow; 1] = [|instructions|::ProviderCandidateRow { boundary: 505u32, candidate: 20u32 }];
-    require_true(|instructions|::psi_can_end_the_process_slice(@csr40[..]));
-    let csr_hit: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+    require_true(|moe|::mo_psi_can_end_the_process_slice(@csr40[..]));
+    require_true(!|moe|::mo_psi_can_end_the_process_slice(@csr40[0u64..39u64]));
+    let csr_hit: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_csr_into(
         @csr40[..],
         @direct_pool[..],
         @boundary_pool[..],
@@ -365,7 +366,7 @@ public machine test_instructions_unbounded_slices(
 
     // Without providers, entry 0 cannot reach machine 20 or 39 (dirty vis40 reused!).
     let empty_provs: [|instructions|::ProviderCandidateRow; 0] = [];
-    let csr_no_prov: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+    let csr_no_prov: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_csr_into(
         @csr40[..],
         @direct_pool[..],
         @boundary_pool[..],
@@ -379,7 +380,7 @@ public machine test_instructions_unbounded_slices(
 
     // Undersized scratch (39 < 40) fails closed.
     mutable vis39: [bool; 39] = zero_value::<[bool; 39]>();
-    let csr_oom: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+    let csr_oom: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_csr_into(
         @csr40[..],
         @direct_pool[..],
         @boundary_pool[..],
@@ -394,7 +395,7 @@ public machine test_instructions_unbounded_slices(
     // Out-of-bounds CSR span fails closed.
     mutable csr_bad: [|instructions|::MachineProcessSliceSummary; 40] = csr40;
     csr_bad[0u64].direct_callees_len = 9u64;
-    let csr_oob: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+    let csr_oob: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_csr_into(
         @csr_bad[..],
         @direct_pool[..],
         @boundary_pool[..],
@@ -434,20 +435,11 @@ public machine test_instructions_unbounded_slices(
         single_empty_block: true
     };
     let sites_csr: [|instructions|::ExternalCompletionSiteSummary; 2] = [lit_site, sealed_site];
-    require_true(|instructions|::psi_excludes_zero_exit_status_csr(
-        @sites_csr[..],
-        @csr40[..],
-        @direct_pool[..],
-        @cleanup_pool[..],
-        @provs[..],
-        true,
-        0u32,
-        false
-    ));
+    require_true(|moe|::mo_psi_excludes_zero_exit_status_csr(@sites_csr[..], @csr40[..], @direct_pool[..], @cleanup_pool[..], @provs[..], true, 0u32, false));
 
     // Direct invocation of sealed provider 20 at callee slot 7 (> 4!) fails closed.
     let direct_calls_sealed: [u32; 8] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 20u32];
-    require_true(!|instructions|::psi_excludes_zero_exit_status_csr(
+    require_true(!|moe|::mo_psi_excludes_zero_exit_status_csr(
         @sites_csr[..],
         @csr40[..],
         @direct_calls_sealed[..],
@@ -459,16 +451,7 @@ public machine test_instructions_unbounded_slices(
     ));
 
     // Out-of-bounds CSR span in psi_excludes_zero_exit_status_csr fails closed.
-    require_true(!|instructions|::psi_excludes_zero_exit_status_csr(
-        @sites_csr[..],
-        @csr_bad[..],
-        @direct_pool[..],
-        @cleanup_pool[..],
-        @provs[..],
-        true,
-        0u32,
-        false
-    ));
+    require_true(!|moe|::mo_psi_excludes_zero_exit_status_csr(@sites_csr[..], @csr_bad[..], @direct_pool[..], @cleanup_pool[..], @provs[..], true, 0u32, false));
 
     machine fill_chain32(
         m: @mutable [|instructions|::MachineProcessSummary],
