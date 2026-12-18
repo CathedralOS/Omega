@@ -731,3 +731,347 @@ public machine test_negative_rows_and_git_fields(
         }
     }
 }
+
+machine build_aliased_git_rows(
+    exprs: @mutable [|pp|::ExprNode],
+    fields: @mutable [|pp|::StructFieldNode],
+    args: @mutable [u64],
+    stmts: @mutable [|pp|::StmtNode],
+    sp_pkg_sel: |pp|::TextSpan,
+    sp_src_git: |pp|::TextSpan,
+    sp_pkg_field: |pp|::TextSpan,
+    sp_repo_field: |pp|::TextSpan,
+    sp_rev_field: |pp|::TextSpan,
+    sp_sel_field: |pp|::TextSpan,
+    sp_from_src: |pp|::TextSpan,
+    sp_with_alias: |pp|::TextSpan,
+    sp_dep: |pp|::TextSpan,
+    sp_g: |pp|::TextSpan,
+    sp_reg: |pp|::TextSpan,
+    row_idx: u64,
+    row_count: u64
+)
+    requires row_count <= 24u64 && row_idx <= row_count
+    requires exprs.length >= 128u64 && fields.length >= 96u64 && args.length >= 120u64 && stmts.length >= 72u64
+    terminates by row_count - row_idx
+{
+    transition row_idx < row_count {
+        false -> {},
+        true -> {
+            let eb: u64 = 8u64 + (row_idx * 5u64);
+            let fb: u64 = row_idx * 4u64;
+            let ab: u64 = row_idx * 5u64;
+            let sb: u64 = row_idx * 3u64;
+            let empty_e: |pp|::ExprNode = |pp|::empty_expr();
+
+            fields[fb] = |pp|::StructFieldNode { name: sp_pkg_field, value_expr: 4u64 };
+            fields[fb + 1u64] = |pp|::StructFieldNode { name: sp_repo_field, value_expr: 2u64 };
+            fields[fb + 2u64] = |pp|::StructFieldNode { name: sp_rev_field, value_expr: 3u64 };
+            fields[fb + 3u64] = |pp|::StructFieldNode { name: sp_sel_field, value_expr: eb };
+
+            exprs[eb] = |pp|::ExprNode {
+                kind: |pp|::EXPR_STRUCT,
+                name_seg_count: 0u64,
+                name_first: empty_e.name_first,
+                has_application: false,
+                str_val: empty_e.str_val,
+                str_valid_utf8: true,
+                ctor_name: sp_pkg_sel,
+                field_start: fb,
+                field_len: 1u64,
+                receiver_valid: false,
+                receiver_expr: 0u64,
+                target: empty_e.target,
+                target_is_static: false,
+                has_machine_args: false,
+                has_evidence_args: false,
+                has_op_ack: false,
+                arg_start: 0u64,
+                arg_len: 0u64,
+                borrow_is_exclusive: false,
+                borrow_target: 0u64
+            };
+            exprs[eb + 1u64] = |pp|::ExprNode {
+                kind: |pp|::EXPR_STRUCT,
+                name_seg_count: 0u64,
+                name_first: empty_e.name_first,
+                has_application: false,
+                str_val: empty_e.str_val,
+                str_valid_utf8: true,
+                ctor_name: sp_src_git,
+                field_start: fb + 1u64,
+                field_len: 3u64,
+                receiver_valid: false,
+                receiver_expr: 0u64,
+                target: empty_e.target,
+                target_is_static: false,
+                has_machine_args: false,
+                has_evidence_args: false,
+                has_op_ack: false,
+                arg_start: 0u64,
+                arg_len: 0u64,
+                borrow_is_exclusive: false,
+                borrow_target: 0u64
+            };
+
+            args[ab] = eb + 1u64;
+            args[ab + 1u64] = 7u64;
+            args[ab + 2u64] = 5u64;
+            args[ab + 3u64] = 1u64;
+            args[ab + 4u64] = 6u64;
+
+            exprs[eb + 2u64] = |pp|::ExprNode {
+                kind: |pp|::EXPR_CALL,
+                name_seg_count: 0u64,
+                name_first: empty_e.name_first,
+                has_application: false,
+                str_val: empty_e.str_val,
+                str_valid_utf8: true,
+                ctor_name: empty_e.ctor_name,
+                field_start: 0u64,
+                field_len: 0u64,
+                receiver_valid: false,
+                receiver_expr: 0u64,
+                target: sp_from_src,
+                target_is_static: true,
+                has_machine_args: false,
+                has_evidence_args: false,
+                has_op_ack: false,
+                arg_start: ab,
+                arg_len: 1u64,
+                borrow_is_exclusive: false,
+                borrow_target: 0u64
+            };
+            exprs[eb + 3u64] = |pp|::ExprNode {
+                kind: |pp|::EXPR_CALL,
+                name_seg_count: 0u64,
+                name_first: empty_e.name_first,
+                has_application: false,
+                str_val: empty_e.str_val,
+                str_valid_utf8: true,
+                ctor_name: empty_e.ctor_name,
+                field_start: 0u64,
+                field_len: 0u64,
+                receiver_valid: false,
+                receiver_expr: 0u64,
+                target: sp_with_alias,
+                target_is_static: true,
+                has_machine_args: false,
+                has_evidence_args: false,
+                has_op_ack: false,
+                arg_start: ab + 1u64,
+                arg_len: 2u64,
+                borrow_is_exclusive: false,
+                borrow_target: 0u64
+            };
+            exprs[eb + 4u64] = |pp|::ExprNode {
+                kind: |pp|::EXPR_CALL,
+                name_seg_count: 0u64,
+                name_first: empty_e.name_first,
+                has_application: false,
+                str_val: empty_e.str_val,
+                str_valid_utf8: true,
+                ctor_name: empty_e.ctor_name,
+                field_start: 0u64,
+                field_len: 0u64,
+                receiver_valid: true,
+                receiver_expr: 0u64,
+                target: sp_dep,
+                target_is_static: true,
+                has_machine_args: false,
+                has_evidence_args: false,
+                has_op_ack: false,
+                arg_start: ab + 3u64,
+                arg_len: 2u64,
+                borrow_is_exclusive: false,
+                borrow_target: 0u64
+            };
+
+            stmts[sb] = |pp|::StmtNode {
+                kind: |pp|::STMT_LOCAL,
+                expr_valid: true,
+                expr: eb + 2u64,
+                discards_result: false,
+                local_name: sp_g,
+                local_is_mutable: true
+            };
+            stmts[sb + 1u64] = |pp|::StmtNode {
+                kind: |pp|::STMT_CALL,
+                expr_valid: true,
+                expr: eb + 3u64,
+                discards_result: false,
+                local_name: |pp|::empty_span(),
+                local_is_mutable: false
+            };
+            stmts[sb + 2u64] = |pp|::StmtNode {
+                kind: |pp|::STMT_LOCAL,
+                expr_valid: true,
+                expr: eb + 4u64,
+                discards_result: false,
+                local_name: sp_reg,
+                local_is_mutable: false
+            };
+
+            build_aliased_git_rows(
+                exprs,
+                fields,
+                args,
+                stmts,
+                sp_pkg_sel,
+                sp_src_git,
+                sp_pkg_field,
+                sp_repo_field,
+                sp_rev_field,
+                sp_sel_field,
+                sp_from_src,
+                sp_with_alias,
+                sp_dep,
+                sp_g,
+                sp_reg,
+                row_idx + 1u64,
+                row_count
+            )
+        }
+    }
+}
+
+public machine test_project_editable_build_dependencies_above_16_rows_and_48_calls(
+    bufs: @mutable ProjectionBufs
+)
+    satisfies DependencyDeclarationsProjectionTests::run
+    crashes? Trap
+{
+    bufs.pool_len = 0u64;
+    bufs.items[0] = make_dep_import(bufs, "dependency");
+    bufs.items[1] = make_valid_build_item(bufs, 0u64, 60u64);
+
+    mutable exprs: [|pp|::ExprNode; 128];
+    mutable fields: [|pp|::StructFieldNode; 96];
+    mutable args: [u64; 120];
+    mutable stmts: [|pp|::StmtNode; 72];
+
+    exprs[0] = make_name_expr(bufs, "Build");
+    exprs[1] = make_name_expr(bufs, "builder");
+    exprs[2] = make_str_expr(bufs, "https://example/repo.git", true);
+    exprs[3] = make_str_expr(bufs, "v1", true);
+    exprs[4] = make_str_expr(bufs, "sub-pkg", true);
+    exprs[5] = make_str_expr(bufs, "aliased_git", true);
+    exprs[6] = make_name_expr(bufs, "g");
+    exprs[7] = make_borrow_expr(true, 6u64);
+
+    let sp_pkg_sel: |pp|::TextSpan = push_str(bufs, "PackageSelection::Named");
+    let sp_src_git: |pp|::TextSpan = push_str(bufs, "Source::Git");
+    let sp_pkg_field: |pp|::TextSpan = push_str(bufs, "package");
+    let sp_repo_field: |pp|::TextSpan = push_str(bufs, "repository");
+    let sp_rev_field: |pp|::TextSpan = push_str(bufs, "revision");
+    let sp_sel_field: |pp|::TextSpan = push_str(bufs, "selection");
+    let sp_from_src: |pp|::TextSpan = push_str(bufs, "|dependency|::from_source");
+    let sp_with_alias: |pp|::TextSpan = push_str(bufs, "|dependency|::with_alias");
+    let sp_dep: |pp|::TextSpan = push_str(bufs, "dependency");
+    let sp_g: |pp|::TextSpan = push_str(bufs, "g");
+    let sp_reg: |pp|::TextSpan = push_str(bufs, "reg");
+
+    // 20 aliased Git rows (> MAX_ROWS = 16) with 60 accepted calls (> MAX_ACCEPTED_CALLS = 48) and 20 selections.
+    build_aliased_git_rows(
+        @mutable exprs[..],
+        @mutable fields[..],
+        @mutable args[..],
+        @mutable stmts[..],
+        sp_pkg_sel,
+        sp_src_git,
+        sp_pkg_field,
+        sp_repo_field,
+        sp_rev_field,
+        sp_sel_field,
+        sp_from_src,
+        sp_with_alias,
+        sp_dep,
+        sp_g,
+        sp_reg,
+        0u64,
+        20u64
+    );
+
+    mutable raw_rows: [|pp|::DependencyRow; 24];
+    mutable accepted_sources: [u64; 24];
+    mutable accepted_sels: [u64; 24];
+    mutable accepted_calls: [u64; 72];
+    mutable staged_rows: [|pp|::ProjectedRow; 24];
+    mutable projected_out: [|pp|::ProjectedRow; 24];
+
+    let ok_res: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
+        @bufs.pool[..],
+        @bufs.items[..],
+        2u64,
+        @exprs[..],
+        108u64,
+        @fields[..],
+        @args[..],
+        @stmts[..],
+        @mutable raw_rows[..],
+        @mutable accepted_sources[..],
+        @mutable accepted_sels[..],
+        @mutable accepted_calls[..],
+        @mutable staged_rows[..],
+        @mutable projected_out[..]
+    );
+    require_true(ok_res.err == |pp|::PROJ_OK && ok_res.row_count == 20u64 && ok_res.accepted_call_count == 60u64 && projected_out[19u64].source_kind == |pp|::SOURCE_KIND_GIT
+        && projected_out[19u64].has_alias && projected_out[19u64].selection_kind == |pp|::SELECTION_NAMED);
+
+    // Fail-closed negative twins: undersized calls (59 < 60), selections (19 < 20), and rows (19 < 20)
+    // all return ERR_CAPACITY_EXCEEDED and leave `projected_out` untouched.
+    projected_out[0u64].source_expr = 555555u64;
+    let short_calls: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
+        @bufs.pool[..],
+        @bufs.items[..],
+        2u64,
+        @exprs[..],
+        108u64,
+        @fields[..],
+        @args[..],
+        @stmts[..],
+        @mutable raw_rows[..],
+        @mutable accepted_sources[..],
+        @mutable accepted_sels[..],
+        @mutable accepted_calls[0u64..59u64],
+        @mutable staged_rows[..],
+        @mutable projected_out[..]
+    );
+    require_true(short_calls.err == |pp|::ERR_CAPACITY_EXCEEDED && projected_out[0u64].source_expr == 555555u64);
+
+    let short_sels: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
+        @bufs.pool[..],
+        @bufs.items[..],
+        2u64,
+        @exprs[..],
+        108u64,
+        @fields[..],
+        @args[..],
+        @stmts[..],
+        @mutable raw_rows[..],
+        @mutable accepted_sources[..],
+        @mutable accepted_sels[0u64..19u64],
+        @mutable accepted_calls[..],
+        @mutable staged_rows[..],
+        @mutable projected_out[..]
+    );
+    require_true(short_sels.err == |pp|::ERR_CAPACITY_EXCEEDED && projected_out[0u64].source_expr == 555555u64);
+
+    let short_rows: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
+        @bufs.pool[..],
+        @bufs.items[..],
+        2u64,
+        @exprs[..],
+        108u64,
+        @fields[..],
+        @args[..],
+        @stmts[..],
+        @mutable raw_rows[0u64..19u64],
+        @mutable accepted_sources[..],
+        @mutable accepted_sels[..],
+        @mutable accepted_calls[..],
+        @mutable staged_rows[..],
+        @mutable projected_out[..]
+    );
+    require_true(short_rows.err == |pp|::ERR_CAPACITY_EXCEEDED && projected_out[0u64].source_expr == 555555u64);
+}

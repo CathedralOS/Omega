@@ -1150,9 +1150,9 @@ machine project_rows_loop(
     receiver_name: TextSpan,
     pos: u64,
     row_count: u64,
-    rows_out: @mutable [DependencyRow; 16]
+    rows_out: @mutable [DependencyRow]
 ) -> RowsResult
-    requires item_count <= items.length, expr_count <= exprs.length, stmt_start <= stmts.length, stmt_len <= stmts.length - stmt_start, pos <= stmt_len, row_count <= MAX_ROWS
+    requires item_count <= items.length, expr_count <= exprs.length, stmt_start <= stmts.length, stmt_len <= stmts.length - stmt_start, pos <= stmt_len, row_count <= rows_out.length
     terminates by stmt_len - pos
 {
     transition pos < stmt_len {
@@ -1170,7 +1170,7 @@ machine project_rows_loop(
                             match !fd.matched && !valid_direct {
                                 true -> RowsResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, count: row_count },
                                 false -> {
-                                    match row_count >= MAX_ROWS {
+                                    match row_count >= rows_out.length {
                                         true -> RowsResult { err: ERR_CAPACITY_EXCEEDED, count: row_count },
                                         false -> {
                                             let src_expr: u64 = match fd.matched {
@@ -1249,7 +1249,7 @@ machine project_rows_loop(
                                                             match ares.err != PROJ_OK {
                                                                 true -> RowsResult { err: ares.err, count: row_count },
                                                                 false -> {
-                                                                    match row_count >= MAX_ROWS {
+                                                                    match row_count >= rows_out.length {
                                                                         true -> RowsResult { err: ERR_CAPACITY_EXCEEDED, count: row_count },
                                                                         false -> {
                                                                             rows_out[row_count] = ares.row;
@@ -1304,6 +1304,27 @@ machine project_rows_loop(
     }
 }
 
+public machine project_dependency_rows_into(
+    pool: @[u8],
+    items: @[RootItem],
+    item_count: u64,
+    exprs: @[ExprNode],
+    expr_count: u64,
+    args: @[u64],
+    stmts: @[StmtNode],
+    entry: BuildEntryProjection,
+    rows_out: @mutable [DependencyRow]
+) -> RowsResult
+    requires item_count <= items.length, expr_count <= exprs.length
+{
+    let ss: u64 = entry.stmt_start;
+    let sl: u64 = entry.stmt_len;
+    transition ss <= stmts.length && sl <= stmts.length - ss {
+        true -> project_rows_loop(pool, items, item_count, exprs, expr_count, args, stmts, ss, sl, entry.receiver_name, 0u64, 0u64, rows_out),
+        false -> RowsResult { err: ERR_CAPACITY_EXCEEDED, count: 0 }
+    }
+}
+
 public machine project_dependency_rows(
     pool: @[u8],
     items: @[RootItem],
@@ -1317,12 +1338,7 @@ public machine project_dependency_rows(
 ) -> RowsResult
     requires item_count <= items.length, expr_count <= exprs.length
 {
-    let ss: u64 = entry.stmt_start;
-    let sl: u64 = entry.stmt_len;
-    transition ss <= stmts.length && sl <= stmts.length - ss {
-        true -> project_rows_loop(pool, items, item_count, exprs, expr_count, args, stmts, ss, sl, entry.receiver_name, 0u64, 0u64, rows_out),
-        false -> RowsResult { err: ERR_CAPACITY_EXCEEDED, count: 0 }
-    }
+    project_dependency_rows_into(pool, items, item_count, exprs, expr_count, args, stmts, entry, @mutable rows_out[..])
 }
 
 // =========================================================================
@@ -1879,6 +1895,11 @@ machine contains_u64_loop(
     }
 }
 
+data SelCollectResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine collect_selection_fields_loop(
     pool: @[u8],
     fields: @[StructFieldNode],
@@ -1886,23 +1907,24 @@ machine collect_selection_fields_loop(
     flen: u64,
     idx: u64,
     sel_count: u64,
-    accepted_sels: @mutable [u64; 16]
-) -> u64
-    requires fstart <= fields.length, flen <= fields.length - fstart, idx <= flen, sel_count <= MAX_ROWS
+    accepted_sels: @mutable [u64]
+) -> SelCollectResult
+    requires fstart <= fields.length, flen <= fields.length - fstart, idx <= flen, sel_count <= accepted_sels.length
+    ensures result.count <= accepted_sels.length
     terminates by flen - idx
 {
     transition idx < flen {
-        false -> sel_count,
+        false -> SelCollectResult { ok: true, count: sel_count },
         true -> {
             let f: StructFieldNode = fields[fstart + idx];
             match span_eq_lit(pool, f.name, "selection") {
                 true ->
-                    match sel_count < MAX_ROWS {
+                    match sel_count < accepted_sels.length {
                         true -> {
                             accepted_sels[sel_count] = f.value_expr;
                             collect_selection_fields_loop(pool, fields, fstart, flen, idx + 1u64, sel_count + 1u64, accepted_sels)
                         },
-                        false -> MAX_ROWS + 1u64
+                        false -> SelCollectResult { ok: false, count: sel_count }
                     },
                 false -> collect_selection_fields_loop(pool, fields, fstart, flen, idx + 1u64, sel_count, accepted_sels)
             }
@@ -1919,13 +1941,14 @@ machine collect_accepted_selections_loop(
     source_count: u64,
     idx: u64,
     sel_count: u64,
-    accepted_sels: @mutable [u64; 16]
-) -> u64
-    requires expr_count <= exprs.length, source_count <= accepted_sources.length, idx <= source_count, sel_count <= MAX_ROWS
+    accepted_sels: @mutable [u64]
+) -> SelCollectResult
+    requires expr_count <= exprs.length, source_count <= accepted_sources.length, idx <= source_count, sel_count <= accepted_sels.length
+    ensures result.count <= accepted_sels.length
     terminates by source_count - idx
 {
     transition idx < source_count {
-        false -> sel_count,
+        false -> SelCollectResult { ok: true, count: sel_count },
         true -> {
             let sid: u64 = accepted_sources[idx];
             transition sid < expr_count && sid < exprs.length {
@@ -1935,8 +1958,8 @@ machine collect_accepted_selections_loop(
                     let flen: u64 = e.field_len;
                     transition e.kind == EXPR_STRUCT && fstart <= fields.length && flen <= fields.length - fstart {
                         true -> {
-                            let next_sel: u64 = collect_selection_fields_loop(pool, fields, fstart, flen, 0u64, sel_count, accepted_sels);
-                            transition next_sel <= MAX_ROWS {
+                            let next_sel: SelCollectResult = collect_selection_fields_loop(pool, fields, fstart, flen, 0u64, sel_count, accepted_sels);
+                            transition next_sel.ok {
                                 true ->
                                     collect_accepted_selections_loop(
                                         pool,
@@ -1946,10 +1969,10 @@ machine collect_accepted_selections_loop(
                                         accepted_sources,
                                         source_count,
                                         idx + 1u64,
-                                        next_sel,
+                                        next_sel.count,
                                         accepted_sels
                                     ),
-                                false -> MAX_ROWS + 1u64
+                                false -> SelCollectResult { ok: false, count: next_sel.count }
                             }
                         },
                         false ->
@@ -2106,6 +2129,52 @@ machine scan_unprojected_exprs_loop(
     }
 }
 
+public machine reject_unprojected_dependency_syntax_with_scratch(
+    pool: @[u8],
+    items: @[RootItem],
+    item_count: u64,
+    exprs: @[ExprNode],
+    expr_count: u64,
+    fields: @[StructFieldNode],
+    accepted_sources: @[u64],
+    source_count: u64,
+    accepted_calls: @[u64],
+    call_count: u64,
+    accepted_sels_scratch: @mutable [u64]
+) -> u8
+    requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, call_count <= accepted_calls.length
+{
+    let sel_res: SelCollectResult = collect_accepted_selections_loop(
+        pool,
+        exprs,
+        expr_count,
+        fields,
+        accepted_sources,
+        source_count,
+        0u64,
+        0u64,
+        accepted_sels_scratch
+    );
+    transition sel_res.ok {
+        true ->
+            scan_unprojected_exprs_loop(
+                pool,
+                items,
+                item_count,
+                exprs,
+                expr_count,
+                accepted_sources,
+                source_count,
+                @accepted_sels_scratch[..],
+                sel_res.count,
+                accepted_calls,
+                call_count,
+                0u64
+            ),
+        false -> ERR_CAPACITY_EXCEEDED
+    }
+}
+
 public machine reject_unprojected_dependency_syntax(
     pool: @[u8],
     items: @[RootItem],
@@ -2121,64 +2190,80 @@ public machine reject_unprojected_dependency_syntax(
 ) -> u8
     requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, call_count <= accepted_calls.length
 {
-    let sel_count: u64 = collect_accepted_selections_loop(pool, exprs, expr_count, fields, accepted_sources, source_count, 0u64, 0u64, accepted_sels_scratch);
-    transition sel_count <= MAX_ROWS {
-        true ->
-            scan_unprojected_exprs_loop(
-                pool,
-                items,
-                item_count,
-                exprs,
-                expr_count,
-                accepted_sources,
-                source_count,
-                @accepted_sels_scratch[..],
-                sel_count,
-                accepted_calls,
-                call_count,
-                0u64
-            ),
-        false -> ERR_CAPACITY_EXCEEDED
-    }
+    reject_unprojected_dependency_syntax_with_scratch(
+        pool,
+        items,
+        item_count,
+        exprs,
+        expr_count,
+        fields,
+        accepted_sources,
+        source_count,
+        accepted_calls,
+        call_count,
+        @mutable accepted_sels_scratch[..]
+    )
 }
 
 // =========================================================================
 // End-to-end projection (`projection/{projection,calls}.rs`)
 // =========================================================================
 
+data AppendCallsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine append_row_calls(
     row: DependencyRow,
     call_count: u64,
-    accepted_calls: @mutable [u64; 48]
-) -> u64
-    requires call_count <= MAX_ACCEPTED_CALLS
+    accepted_calls: @mutable [u64]
+) -> AppendCallsResult
+    requires call_count <= accepted_calls.length
+    ensures result.count <= accepted_calls.length
 {
     let c0: u8 = row.call_count;
-    transition c0 == 1u8 && call_count + 1u64 <= MAX_ACCEPTED_CALLS {
+    transition c0 == 1u8 && call_count < accepted_calls.length {
         true -> {
             accepted_calls[call_count] = row.calls[0];
-            call_count + 1u64
+            AppendCallsResult { ok: true, count: call_count + 1u64 }
         },
-        false -> {
-            match c0 == 2u8 && call_count + 2u64 <= MAX_ACCEPTED_CALLS {
+        false ->
+            match c0 == 2u8 && call_count < accepted_calls.length {
                 true -> {
-                    accepted_calls[call_count] = row.calls[0];
-                    accepted_calls[call_count + 1u64] = row.calls[1];
-                    call_count + 2u64
-                },
-                false -> {
-                    match c0 == 3u8 && call_count + 3u64 <= MAX_ACCEPTED_CALLS {
+                    let p1: u64 = call_count + 1u64;
+                    match p1 < accepted_calls.length {
                         true -> {
                             accepted_calls[call_count] = row.calls[0];
-                            accepted_calls[call_count + 1u64] = row.calls[1];
-                            accepted_calls[call_count + 2u64] = row.calls[2];
-                            call_count + 3u64
+                            accepted_calls[p1] = row.calls[1];
+                            AppendCallsResult { ok: true, count: p1 + 1u64 }
                         },
-                        false -> MAX_ACCEPTED_CALLS + 1u64
+                        false -> AppendCallsResult { ok: false, count: call_count }
                     }
-                }
+                },
+                false ->
+                    match c0 == 3u8 && call_count < accepted_calls.length {
+                        true -> {
+                            let p1: u64 = call_count + 1u64;
+                            match p1 < accepted_calls.length {
+                                true -> {
+                                    let p2: u64 = p1 + 1u64;
+                                    match p2 < accepted_calls.length {
+                                        true -> {
+                                            accepted_calls[call_count] = row.calls[0];
+                                            accepted_calls[p1] = row.calls[1];
+                                            accepted_calls[p2] = row.calls[2];
+                                            AppendCallsResult { ok: true, count: p2 + 1u64 }
+                                        },
+                                        false -> AppendCallsResult { ok: false, count: call_count }
+                                    }
+                                },
+                                false -> AppendCallsResult { ok: false, count: call_count }
+                            }
+                        },
+                        false -> AppendCallsResult { ok: false, count: call_count }
+                    }
             }
-        }
     }
 }
 
@@ -2187,12 +2272,12 @@ data StagedProjected {
 }
 
 machine copy_projected_rows_loop(
-    src: @[ProjectedRow; 16],
-    dst: @mutable [ProjectedRow; 16],
+    src: @[ProjectedRow],
+    dst: @mutable [ProjectedRow],
     idx: u64,
     count: u64
 )
-    requires idx <= count && count <= MAX_ROWS
+    requires idx <= count && count <= src.length && count <= dst.length
     terminates by count - idx
 {
     transition idx < count {
@@ -2213,11 +2298,11 @@ machine project_rows_to_requests_loop(
     row_count: u64,
     idx: u64,
     call_count: u64,
-    projected_out: @mutable [ProjectedRow; 16],
-    accepted_sources: @mutable [u64; 16],
-    accepted_calls: @mutable [u64; 48]
+    projected_out: @mutable [ProjectedRow],
+    accepted_sources: @mutable [u64],
+    accepted_calls: @mutable [u64]
 ) -> ProjectionSummary
-    requires expr_count <= exprs.length, row_count <= raw_rows.length, row_count <= MAX_ROWS, idx <= row_count, call_count <= MAX_ACCEPTED_CALLS
+    requires expr_count <= exprs.length, row_count <= raw_rows.length, row_count <= projected_out.length, row_count <= accepted_sources.length, idx <= row_count, call_count <= accepted_calls.length
     terminates by row_count - idx
 {
     transition idx < row_count {
@@ -2252,8 +2337,8 @@ machine project_rows_to_requests_loop(
                         false -> {
                             projected_out[idx] = src_res.projected;
                             accepted_sources[idx] = r.source_expr;
-                            let next_calls: u64 = append_row_calls(r, call_count, accepted_calls);
-                            transition next_calls <= MAX_ACCEPTED_CALLS {
+                            let next_calls: AppendCallsResult = append_row_calls(r, call_count, accepted_calls);
+                            transition next_calls.ok {
                                 true ->
                                     project_rows_to_requests_loop(
                                         pool,
@@ -2263,7 +2348,7 @@ machine project_rows_to_requests_loop(
                                         raw_rows,
                                         row_count,
                                         idx + 1u64,
-                                        next_calls,
+                                        next_calls.count,
                                         projected_out,
                                         accepted_sources,
                                         accepted_calls
@@ -2283,7 +2368,10 @@ machine project_rows_to_requests_loop(
     }
 }
 
-public machine project_editable_build_dependencies(
+/// Unbounded scratch-slice counterpart of `project_editable_build_dependencies`:
+/// lifts the fixed 16-row and 48-accepted-call limits while preserving atomic
+/// staging so `projected_out` is untouched on any projection or policy failure.
+public machine project_editable_build_dependencies_with_scratch(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
@@ -2292,11 +2380,12 @@ public machine project_editable_build_dependencies(
     fields: @[StructFieldNode],
     args: @[u64],
     stmts: @[StmtNode],
-    raw_rows_scratch: @mutable [DependencyRow; 16],
-    accepted_sources_scratch: @mutable [u64; 16],
-    accepted_sels_scratch: @mutable [u64; 16],
-    accepted_calls_scratch: @mutable [u64; 48],
-    projected_out: @mutable [ProjectedRow; 16]
+    raw_rows_scratch: @mutable [DependencyRow],
+    accepted_sources_scratch: @mutable [u64],
+    accepted_sels_scratch: @mutable [u64],
+    accepted_calls_scratch: @mutable [u64],
+    staged_rows_scratch: @mutable [ProjectedRow],
+    projected_out: @mutable [ProjectedRow]
 ) -> ProjectionSummary
     requires item_count <= items.length, expr_count <= exprs.length
 {
@@ -2305,7 +2394,7 @@ public machine project_editable_build_dependencies(
         true -> {
             match entry.err == ERR_MISSING_BUILD_MACHINE {
                 true -> {
-                    let unproj: u8 = reject_unprojected_dependency_syntax(
+                    let unproj: u8 = reject_unprojected_dependency_syntax_with_scratch(
                         pool,
                         items,
                         item_count,
@@ -2338,7 +2427,7 @@ public machine project_editable_build_dependencies(
             }
         },
         false -> {
-            let rows_res: RowsResult = project_dependency_rows(pool, items, item_count, exprs, expr_count, args, stmts, entry, raw_rows_scratch);
+            let rows_res: RowsResult = project_dependency_rows_into(pool, items, item_count, exprs, expr_count, args, stmts, entry, raw_rows_scratch);
             match rows_res.err != PROJ_OK {
                 true -> ProjectionSummary {
                         err: rows_res.err,
@@ -2347,7 +2436,8 @@ public machine project_editable_build_dependencies(
                         duplicate_count: 1
                     },
                 false ->
-                    match rows_res.count > MAX_ROWS {
+                    match rows_res.count > raw_rows_scratch.length || rows_res.count > staged_rows_scratch.length || rows_res.count > accepted_sources_scratch.length
+                            || rows_res.count > projected_out.length {
                         true -> ProjectionSummary {
                                 err: ERR_CAPACITY_EXCEEDED,
                                 row_count: 0,
@@ -2355,7 +2445,6 @@ public machine project_editable_build_dependencies(
                                 duplicate_count: 1
                             },
                         false -> {
-                            mutable staged: StagedProjected = StagedProjected { .. };
                             let reqs: ProjectionSummary = project_rows_to_requests_loop(
                                 pool,
                                 exprs,
@@ -2365,7 +2454,7 @@ public machine project_editable_build_dependencies(
                                 rows_res.count,
                                 0u64,
                                 0u64,
-                                @mutable staged.rows,
+                                staged_rows_scratch,
                                 accepted_sources_scratch,
                                 accepted_calls_scratch
                             );
@@ -2377,7 +2466,8 @@ public machine project_editable_build_dependencies(
                                         duplicate_count: 1
                                     },
                                 false ->
-                                    match reqs.row_count > MAX_ROWS || reqs.accepted_call_count > MAX_ACCEPTED_CALLS {
+                                    match reqs.row_count > accepted_sources_scratch.length || reqs.row_count > staged_rows_scratch.length || reqs.row_count > projected_out.length
+                                            || reqs.accepted_call_count > accepted_calls_scratch.length {
                                         true -> ProjectionSummary {
                                                 err: ERR_CAPACITY_EXCEEDED,
                                                 row_count: 0,
@@ -2385,7 +2475,7 @@ public machine project_editable_build_dependencies(
                                                 duplicate_count: 1
                                             },
                                         false -> {
-                                            let policy_err: u8 = reject_unprojected_dependency_syntax(
+                                            let policy_err: u8 = reject_unprojected_dependency_syntax_with_scratch(
                                                 pool,
                                                 items,
                                                 item_count,
@@ -2406,7 +2496,7 @@ public machine project_editable_build_dependencies(
                                                         duplicate_count: 1
                                                     },
                                                 false -> {
-                                                    copy_projected_rows_loop(@staged.rows, projected_out, 0u64, reqs.row_count);
+                                                    copy_projected_rows_loop(@staged_rows_scratch[..], projected_out, 0u64, reqs.row_count);
                                                     reqs
                                                 }
                                             }
@@ -2418,4 +2508,40 @@ public machine project_editable_build_dependencies(
             }
         }
     }
+}
+
+public machine project_editable_build_dependencies(
+    pool: @[u8],
+    items: @[RootItem],
+    item_count: u64,
+    exprs: @[ExprNode],
+    expr_count: u64,
+    fields: @[StructFieldNode],
+    args: @[u64],
+    stmts: @[StmtNode],
+    raw_rows_scratch: @mutable [DependencyRow; 16],
+    accepted_sources_scratch: @mutable [u64; 16],
+    accepted_sels_scratch: @mutable [u64; 16],
+    accepted_calls_scratch: @mutable [u64; 48],
+    projected_out: @mutable [ProjectedRow; 16]
+) -> ProjectionSummary
+    requires item_count <= items.length, expr_count <= exprs.length
+{
+    mutable staged: StagedProjected = StagedProjected { .. };
+    project_editable_build_dependencies_with_scratch(
+        pool,
+        items,
+        item_count,
+        exprs,
+        expr_count,
+        fields,
+        args,
+        stmts,
+        @mutable raw_rows_scratch[..],
+        @mutable accepted_sources_scratch[..],
+        @mutable accepted_sels_scratch[..],
+        @mutable accepted_calls_scratch[..],
+        @mutable staged.rows[..],
+        @mutable projected_out[..]
+    )
 }
