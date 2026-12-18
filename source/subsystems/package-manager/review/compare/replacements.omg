@@ -133,44 +133,37 @@ machine sort_dep_indices_u32(
         deps: @[DependencySelectionRecord],
         order: @mutable [u32],
         root: u64,
-        end: u64,
-        remaining: u64
+        end: u64
     )
-        requires root < end && end <= MAX_U32_DEPS && end <= order.length
-        terminates by remaining
+        requires root < end && end <= order.length
+        terminates by end - root
     {
-        transition remaining == 0u64 {
-            true -> {},
-            false -> {
-                let left: u64 = (root * 2u64) + 1u64;
-                transition left < end {
-                    false -> {},
+        let tail_count: u64 = end - root;
+        transition tail_count > root + 1u64 {
+            true -> {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = end - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best_left: u64 = match dep_idx_lt(deps, order[root], order[left]) {
-                            true -> left,
-                            _ -> root
-                        };
-                        let best: u64 = match right < end {
-                            true ->
-                                match dep_idx_lt(deps, order[best_left], order[right]) {
-                                    true -> right,
-                                    _ -> best_left
-                                },
-                            _ -> best_left
-                        };
-                        transition best > root && best < end {
-                            true -> {
-                                let tmp: u32 = order[root];
-                                order[root] = order[best];
-                                order[best] = tmp;
-                                sift_down(deps, order, best, end, remaining - 1u64)
-                            },
-                            _ -> {}
+                        let right: u64 = end - (rem_after_left - 1u64);
+                        match dep_idx_lt(deps, order[left], order[right]) {
+                            true -> right,
+                            _ -> left
                         }
-                    }
+                    },
+                    _ -> left
+                };
+                transition best > root && end - best < end - root && dep_idx_lt(deps, order[root], order[best]) {
+                    true -> {
+                        let tmp: u32 = order[root];
+                        order[root] = order[best];
+                        order[best] = tmp;
+                        sift_down(deps, order, best, end)
+                    },
+                    _ -> {}
                 }
-            }
+            },
+            _ -> {}
         }
     }
 
@@ -180,12 +173,12 @@ machine sort_dep_indices_u32(
         n: u64,
         pos: u64
     )
-        requires n <= MAX_U32_DEPS && n <= order.length && pos <= n
+        requires n <= order.length && pos <= n
         terminates by pos
     {
         transition pos > 0u64 {
             true -> {
-                sift_down(deps, order, pos - 1u64, n, n);
+                sift_down(deps, order, pos - 1u64, n);
                 build_heap(deps, order, n, pos - 1u64)
             },
             _ -> {}
@@ -197,7 +190,7 @@ machine sort_dep_indices_u32(
         order: @mutable [u32],
         end: u64
     )
-        requires end <= MAX_U32_DEPS && end <= order.length
+        requires end <= order.length
         terminates by end
     {
         transition end > 1u64 {
@@ -206,7 +199,7 @@ machine sort_dep_indices_u32(
                 let tmp: u32 = order[0u64];
                 order[0u64] = order[last];
                 order[last] = tmp;
-                sift_down(deps, order, 0u64, last, last);
+                sift_down(deps, order, 0u64, last);
                 drain_heap(deps, order, last)
             },
             _ -> {}

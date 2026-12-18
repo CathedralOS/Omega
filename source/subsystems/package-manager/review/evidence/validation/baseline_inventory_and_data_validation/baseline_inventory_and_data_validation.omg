@@ -222,44 +222,37 @@ machine sift_down_name_order(
     spans: @[NameSpan],
     order: @mutable [u64],
     end: u64,
-    root: u64,
-    remaining: u64
+    root: u64
 )
-    requires end <= order.length && end <= MAX_SCRATCH_SORT_LEN && root < end
-    terminates by remaining
+    requires end <= order.length && root < end
+    terminates by end - root
 {
-    transition (remaining == 0u64) {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition (left < end) {
-                false -> {},
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_l: u64 = match name_idx_less(pool, spans, order[root], order[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match name_idx_less(pool, spans, order[best_l], order[right]) {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition (best == root) {
-                        true -> {},
-                        false -> {
-                            let tmp: u64 = order[root];
-                            order[root] = order[best];
-                            order[best] = tmp;
-                            sift_down_name_order(pool, spans, order, end, best, remaining - 1u64)
-                        }
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match name_idx_less(pool, spans, order[left], order[right]) {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && name_idx_less(pool, spans, order[root], order[best]) {
+                true -> {
+                    let tmp: u64 = order[root];
+                    order[root] = order[best];
+                    order[best] = tmp;
+                    sift_down_name_order(pool, spans, order, end, best)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -270,14 +263,14 @@ machine build_name_heap_loop(
     count: u64,
     next_root: u64
 )
-    requires count <= order.length && count <= MAX_SCRATCH_SORT_LEN && next_root <= count
+    requires count <= order.length && next_root <= count
     terminates by next_root
 {
     transition (next_root == 0u64) {
         true -> {},
         false -> {
             let r: u64 = next_root - 1u64;
-            sift_down_name_order(pool, spans, order, count, r, 64u64);
+            sift_down_name_order(pool, spans, order, count, r);
             build_name_heap_loop(pool, spans, order, count, r)
         }
     }
@@ -289,7 +282,7 @@ machine extract_name_heap_loop(
     order: @mutable [u64],
     end: u64
 )
-    requires end <= order.length && end <= MAX_SCRATCH_SORT_LEN
+    requires end <= order.length
     terminates by end
 {
     transition (end <= 1u64) {
@@ -299,7 +292,7 @@ machine extract_name_heap_loop(
             let top: u64 = order[0u64];
             order[0u64] = order[last];
             order[last] = top;
-            sift_down_name_order(pool, spans, order, last, 0u64, 64u64);
+            sift_down_name_order(pool, spans, order, last, 0u64);
             extract_name_heap_loop(pool, spans, order, last)
         }
     }
@@ -548,44 +541,37 @@ machine sift_down_coord_order(
     by_identity: bool,
     order: @mutable [u64],
     end: u64,
-    root: u64,
-    remaining: u64
+    root: u64
 )
-    requires end <= order.length && end <= MAX_SCRATCH_SORT_LEN && root < end
-    terminates by remaining
+    requires end <= order.length && root < end
+    terminates by end - root
 {
-    transition (remaining == 0u64) {
-        true -> {},
-        false -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition (left < end) {
-                false -> {},
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_l: u64 = match coord_key_less(coords, by_identity, order[root], order[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match coord_key_less(coords, by_identity, order[best_l], order[right]) {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition (best == root) {
-                        true -> {},
-                        false -> {
-                            let tmp: u64 = order[root];
-                            order[root] = order[best];
-                            order[best] = tmp;
-                            sift_down_coord_order(coords, by_identity, order, end, best, remaining - 1u64)
-                        }
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match coord_key_less(coords, by_identity, order[left], order[right]) {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && coord_key_less(coords, by_identity, order[root], order[best]) {
+                true -> {
+                    let tmp: u64 = order[root];
+                    order[root] = order[best];
+                    order[best] = tmp;
+                    sift_down_coord_order(coords, by_identity, order, end, best)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -596,14 +582,14 @@ machine build_coord_heap_loop(
     count: u64,
     next_root: u64
 )
-    requires count <= order.length && count <= MAX_SCRATCH_SORT_LEN && next_root <= count
+    requires count <= order.length && next_root <= count
     terminates by next_root
 {
     transition (next_root == 0u64) {
         true -> {},
         false -> {
             let r: u64 = next_root - 1u64;
-            sift_down_coord_order(coords, by_identity, order, count, r, 64u64);
+            sift_down_coord_order(coords, by_identity, order, count, r);
             build_coord_heap_loop(coords, by_identity, order, count, r)
         }
     }
@@ -615,7 +601,7 @@ machine extract_coord_heap_loop(
     order: @mutable [u64],
     end: u64
 )
-    requires end <= order.length && end <= MAX_SCRATCH_SORT_LEN
+    requires end <= order.length
     terminates by end
 {
     transition (end <= 1u64) {
@@ -625,7 +611,7 @@ machine extract_coord_heap_loop(
             let top: u64 = order[0u64];
             order[0u64] = order[last];
             order[last] = top;
-            sift_down_coord_order(coords, by_identity, order, last, 0u64, 64u64);
+            sift_down_coord_order(coords, by_identity, order, last, 0u64);
             extract_coord_heap_loop(coords, by_identity, order, last)
         }
     }

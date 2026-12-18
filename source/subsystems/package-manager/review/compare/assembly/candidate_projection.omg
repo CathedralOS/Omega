@@ -105,44 +105,37 @@ machine custodies_already_sorted(
 machine sift_down_reviews(
     reviews: @mutable [CandidateReviewRow],
     start: u64,
-    end: u64,
-    remaining: u64
+    end: u64
 )
-    requires end <= reviews.length && end <= 1000000000u64 && start < end
-    terminates by remaining
+    requires end <= reviews.length && start < end
+    terminates by end - start
 {
-    transition remaining == 0u64 {
-        true -> {},
-        false -> {
-            let left: u64 = (start * 2u64) + 1u64;
-            transition left < end {
-                false -> {},
+    let tail_count: u64 = end - start;
+    transition tail_count > start + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (start + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_l: u64 = match review_lt(reviews[start], reviews[left]) {
-                        true -> left,
-                        false -> start
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match review_lt(reviews[best_l], reviews[right]) {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best > start && best < end {
-                        true -> {
-                            let tmp: CandidateReviewRow = reviews[start];
-                            reviews[start] = reviews[best];
-                            reviews[best] = tmp;
-                            sift_down_reviews(reviews, best, end, remaining - 1u64)
-                        },
-                        false -> {}
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match review_lt(reviews[left], reviews[right]) {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > start && end - best < end - start && review_lt(reviews[start], reviews[best]) {
+                true -> {
+                    let tmp: CandidateReviewRow = reviews[start];
+                    reviews[start] = reviews[best];
+                    reviews[best] = tmp;
+                    sift_down_reviews(reviews, best, end)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -151,12 +144,12 @@ machine heapify_reviews(
     rem: u64,
     count: u64
 )
-    requires count <= reviews.length && count <= 1000000000u64 && rem <= count
+    requires count <= reviews.length && rem <= count
     terminates by rem
 {
     transition rem > 0u64 {
         true -> {
-            sift_down_reviews(reviews, rem - 1u64, count, count);
+            sift_down_reviews(reviews, rem - 1u64, count);
             heapify_reviews(reviews, rem - 1u64, count)
         },
         false -> {}
@@ -167,7 +160,7 @@ machine extract_reviews(
     reviews: @mutable [CandidateReviewRow],
     end: u64
 )
-    requires end <= reviews.length && end <= 1000000000u64
+    requires end <= reviews.length
     terminates by end
 {
     transition end > 1u64 {
@@ -176,7 +169,7 @@ machine extract_reviews(
             let tmp: CandidateReviewRow = reviews[0u64];
             reviews[0u64] = reviews[last];
             reviews[last] = tmp;
-            sift_down_reviews(reviews, 0u64, last, last);
+            sift_down_reviews(reviews, 0u64, last);
             extract_reviews(reviews, last)
         },
         false -> {}
@@ -186,44 +179,37 @@ machine extract_reviews(
 machine sift_down_custodies(
     custodies: @mutable [CustodyRow],
     start: u64,
-    end: u64,
-    remaining: u64
+    end: u64
 )
-    requires end <= custodies.length && end <= 1000000000u64 && start < end
-    terminates by remaining
+    requires end <= custodies.length && start < end
+    terminates by end - start
 {
-    transition remaining == 0u64 {
-        true -> {},
-        false -> {
-            let left: u64 = (start * 2u64) + 1u64;
-            transition left < end {
-                false -> {},
+    let tail_count: u64 = end - start;
+    transition tail_count > start + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (start + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_l: u64 = match custodies[start].key_id < custodies[left].key_id {
-                        true -> left,
-                        false -> start
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match custodies[best_l].key_id < custodies[right].key_id {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    transition best > start && best < end {
-                        true -> {
-                            let tmp: CustodyRow = custodies[start];
-                            custodies[start] = custodies[best];
-                            custodies[best] = tmp;
-                            sift_down_custodies(custodies, best, end, remaining - 1u64)
-                        },
-                        false -> {}
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match custodies[left].key_id < custodies[right].key_id {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > start && end - best < end - start && custodies[start].key_id < custodies[best].key_id {
+                true -> {
+                    let tmp: CustodyRow = custodies[start];
+                    custodies[start] = custodies[best];
+                    custodies[best] = tmp;
+                    sift_down_custodies(custodies, best, end)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -232,12 +218,12 @@ machine heapify_custodies(
     rem: u64,
     count: u64
 )
-    requires count <= custodies.length && count <= 1000000000u64 && rem <= count
+    requires count <= custodies.length && rem <= count
     terminates by rem
 {
     transition rem > 0u64 {
         true -> {
-            sift_down_custodies(custodies, rem - 1u64, count, count);
+            sift_down_custodies(custodies, rem - 1u64, count);
             heapify_custodies(custodies, rem - 1u64, count)
         },
         false -> {}
@@ -248,7 +234,7 @@ machine extract_custodies(
     custodies: @mutable [CustodyRow],
     end: u64
 )
-    requires end <= custodies.length && end <= 1000000000u64
+    requires end <= custodies.length
     terminates by end
 {
     transition end > 1u64 {
@@ -257,7 +243,7 @@ machine extract_custodies(
             let tmp: CustodyRow = custodies[0u64];
             custodies[0u64] = custodies[last];
             custodies[last] = tmp;
-            sift_down_custodies(custodies, 0u64, last, last);
+            sift_down_custodies(custodies, 0u64, last);
             extract_custodies(custodies, last)
         },
         false -> {}

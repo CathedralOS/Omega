@@ -294,45 +294,38 @@ machine sift_down_targets_slice(
     pool: @[u8],
     targets: @mutable [TargetIdentityEntry],
     root: u64,
-    end: u64,
-    remaining: u64
+    end: u64
 )
-    requires root < end && end <= 576460752303423487u64 && end <= targets.length
-    terminates by remaining
+    requires root < end && end <= targets.length
+    terminates by end - root
     reaches none
 {
-    transition remaining == 0u64 {
-        true -> {},
-        false -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            transition left < end {
-                false -> {},
+    let tail_count: u64 = end - root;
+    transition tail_count > root + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match target_entry_lt(pool, targets[root], targets[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match target_entry_lt(pool, targets[best_left], targets[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    transition best > root && best < end {
-                        true -> {
-                            let tmp: TargetIdentityEntry = targets[root];
-                            targets[root] = targets[best];
-                            targets[best] = tmp;
-                            sift_down_targets_slice(pool, targets, best, end, remaining - 1u64)
-                        },
-                        false -> {}
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match target_entry_lt(pool, targets[left], targets[right]) {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
+            };
+            transition best > root && end - best < end - root && target_entry_lt(pool, targets[root], targets[best]) {
+                true -> {
+                    let tmp: TargetIdentityEntry = targets[root];
+                    targets[root] = targets[best];
+                    targets[best] = tmp;
+                    sift_down_targets_slice(pool, targets, best, end)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -342,13 +335,13 @@ machine build_heap_targets_slice(
     n: u64,
     pos: u64
 )
-    requires n <= 576460752303423487u64 && n <= targets.length && pos <= n
+    requires n <= targets.length && pos <= n
     terminates by pos
     reaches none
 {
     transition pos > 0u64 {
         true -> {
-            sift_down_targets_slice(pool, targets, pos - 1u64, n, n);
+            sift_down_targets_slice(pool, targets, pos - 1u64, n);
             build_heap_targets_slice(pool, targets, n, pos - 1u64)
         },
         false -> {}
@@ -360,7 +353,7 @@ machine drain_heap_targets_slice(
     targets: @mutable [TargetIdentityEntry],
     end: u64
 )
-    requires end <= 576460752303423487u64 && end <= targets.length
+    requires end <= targets.length
     terminates by end
     reaches none
 {
@@ -370,7 +363,7 @@ machine drain_heap_targets_slice(
             let tmp: TargetIdentityEntry = targets[0u64];
             targets[0u64] = targets[last];
             targets[last] = tmp;
-            sift_down_targets_slice(pool, targets, 0u64, last, last);
+            sift_down_targets_slice(pool, targets, 0u64, last);
             drain_heap_targets_slice(pool, targets, last)
         },
         false -> {}
@@ -382,7 +375,7 @@ machine sort_targets_slice(
     targets: @mutable [TargetIdentityEntry],
     count: u64
 )
-    requires count <= 576460752303423487u64 && count <= targets.length
+    requires count <= targets.length
     reaches none
 {
     transition count > 1u64 {
@@ -556,7 +549,7 @@ public machine select_inspection_targets_into(
                     }
             },
         false ->
-            match requested.length <= out_targets.length && requested.length <= 576460752303423487u64 {
+            match requested.length <= out_targets.length {
                 false -> SelectTargetsResult {
                         status: INSPECT_ERR_CAPACITY,
                         count: 0u64,

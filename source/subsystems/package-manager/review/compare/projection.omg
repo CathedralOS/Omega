@@ -96,7 +96,7 @@ machine sort_review_indices(
     n: u64,
     order: @mutable [u64]
 )
-    requires n <= 576460752303423487u64 && n <= reviews.length && n <= order.length
+    requires n <= reviews.length && n <= order.length
 {
     init_order(order, n, 0u64);
     match n > 1u64 {
@@ -128,44 +128,37 @@ machine sort_review_indices(
         reviews: @[CandidateReviewHeader],
         order: @mutable [u64],
         root: u64,
-        end: u64,
-        remaining: u64
+        end: u64
     )
-        requires root < end && end <= 576460752303423487u64 && end <= order.length
-        terminates by remaining
+        requires root < end && end <= order.length
+        terminates by end - root
     {
-        transition remaining == 0u64 {
-            true -> {},
-            false -> {
-                let left: u64 = (root * 2u64) + 1u64;
-                transition left < end {
-                    false -> {},
+        let tail_count: u64 = end - root;
+        transition tail_count > root + 1u64 {
+            true -> {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = end - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best_left: u64 = match review_idx_lt(reviews, order[root], order[left]) {
-                            true -> left,
-                            _ -> root
-                        };
-                        let best: u64 = match right < end {
-                            true ->
-                                match review_idx_lt(reviews, order[best_left], order[right]) {
-                                    true -> right,
-                                    _ -> best_left
-                                },
-                            _ -> best_left
-                        };
-                        transition best > root && best < end {
-                            true -> {
-                                let tmp: u64 = order[root];
-                                order[root] = order[best];
-                                order[best] = tmp;
-                                sift_down(reviews, order, best, end, remaining - 1u64)
-                            },
-                            _ -> {}
+                        let right: u64 = end - (rem_after_left - 1u64);
+                        match review_idx_lt(reviews, order[left], order[right]) {
+                            true -> right,
+                            _ -> left
                         }
-                    }
+                    },
+                    _ -> left
+                };
+                transition best > root && end - best < end - root && review_idx_lt(reviews, order[root], order[best]) {
+                    true -> {
+                        let tmp: u64 = order[root];
+                        order[root] = order[best];
+                        order[best] = tmp;
+                        sift_down(reviews, order, best, end)
+                    },
+                    _ -> {}
                 }
-            }
+            },
+            _ -> {}
         }
     }
 
@@ -175,12 +168,12 @@ machine sort_review_indices(
         n: u64,
         pos: u64
     )
-        requires n <= 576460752303423487u64 && n <= order.length && pos <= n
+        requires n <= order.length && pos <= n
         terminates by pos
     {
         transition pos > 0u64 {
             true -> {
-                sift_down(reviews, order, pos - 1u64, n, n);
+                sift_down(reviews, order, pos - 1u64, n);
                 build_heap(reviews, order, n, pos - 1u64)
             },
             _ -> {}
@@ -192,7 +185,7 @@ machine sort_review_indices(
         order: @mutable [u64],
         end: u64
     )
-        requires end <= 576460752303423487u64 && end <= order.length
+        requires end <= order.length
         terminates by end
     {
         transition end > 1u64 {
@@ -201,7 +194,7 @@ machine sort_review_indices(
                 let tmp: u64 = order[0u64];
                 order[0u64] = order[last];
                 order[last] = tmp;
-                sift_down(reviews, order, 0u64, last, last);
+                sift_down(reviews, order, 0u64, last);
                 drain_heap(reviews, order, last)
             },
             _ -> {}
@@ -228,7 +221,7 @@ machine sort_custody_indices(
     n: u64,
     order: @mutable [u64]
 )
-    requires n <= 576460752303423487u64 && n <= custodies.length && n <= order.length
+    requires n <= custodies.length && n <= order.length
 {
     init_order(order, n, 0u64);
     match n > 1u64 {
@@ -260,44 +253,37 @@ machine sort_custody_indices(
         custodies: @[CustodyHeader],
         order: @mutable [u64],
         root: u64,
-        end: u64,
-        remaining: u64
+        end: u64
     )
-        requires root < end && end <= 576460752303423487u64 && end <= order.length
-        terminates by remaining
+        requires root < end && end <= order.length
+        terminates by end - root
     {
-        transition remaining == 0u64 {
-            true -> {},
-            false -> {
-                let left: u64 = (root * 2u64) + 1u64;
-                transition left < end {
-                    false -> {},
+        let tail_count: u64 = end - root;
+        transition tail_count > root + 1u64 {
+            true -> {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = end - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best_left: u64 = match custody_idx_lt(custodies, order[root], order[left]) {
-                            true -> left,
-                            _ -> root
-                        };
-                        let best: u64 = match right < end {
-                            true ->
-                                match custody_idx_lt(custodies, order[best_left], order[right]) {
-                                    true -> right,
-                                    _ -> best_left
-                                },
-                            _ -> best_left
-                        };
-                        transition best > root && best < end {
-                            true -> {
-                                let tmp: u64 = order[root];
-                                order[root] = order[best];
-                                order[best] = tmp;
-                                sift_down(custodies, order, best, end, remaining - 1u64)
-                            },
-                            _ -> {}
+                        let right: u64 = end - (rem_after_left - 1u64);
+                        match custody_idx_lt(custodies, order[left], order[right]) {
+                            true -> right,
+                            _ -> left
                         }
-                    }
+                    },
+                    _ -> left
+                };
+                transition best > root && end - best < end - root && custody_idx_lt(custodies, order[root], order[best]) {
+                    true -> {
+                        let tmp: u64 = order[root];
+                        order[root] = order[best];
+                        order[best] = tmp;
+                        sift_down(custodies, order, best, end)
+                    },
+                    _ -> {}
                 }
-            }
+            },
+            _ -> {}
         }
     }
 
@@ -307,12 +293,12 @@ machine sort_custody_indices(
         n: u64,
         pos: u64
     )
-        requires n <= 576460752303423487u64 && n <= order.length && pos <= n
+        requires n <= order.length && pos <= n
         terminates by pos
     {
         transition pos > 0u64 {
             true -> {
-                sift_down(custodies, order, pos - 1u64, n, n);
+                sift_down(custodies, order, pos - 1u64, n);
                 build_heap(custodies, order, n, pos - 1u64)
             },
             _ -> {}
@@ -324,7 +310,7 @@ machine sort_custody_indices(
         order: @mutable [u64],
         end: u64
     )
-        requires end <= 576460752303423487u64 && end <= order.length
+        requires end <= order.length
         terminates by end
     {
         transition end > 1u64 {
@@ -333,7 +319,7 @@ machine sort_custody_indices(
                 let tmp: u64 = order[0u64];
                 order[0u64] = order[last];
                 order[last] = tmp;
-                sift_down(custodies, order, 0u64, last, last);
+                sift_down(custodies, order, 0u64, last);
                 drain_heap(custodies, order, last)
             },
             _ -> {}
@@ -476,7 +462,7 @@ public machine validate_candidate_reviews_unbounded(
         true -> max_pkgs * 2u64,
         _ -> |lim|::U64_MAX
     };
-    match reviews.length > max_reviews || custodies.length > max_pkgs || reviews.length > 576460752303423487u64 || custodies.length > 576460752303423487u64 {
+    match reviews.length > max_reviews || custodies.length > max_pkgs {
         true -> CandidateProjectionResult {
                 status: |lim|::CMP_ERR_LIMIT_PACKAGES,
                 count: 0u64,
@@ -490,7 +476,18 @@ public machine validate_candidate_reviews_unbounded(
                         offending_index: 0u64
                     },
                 _ -> {
-                    let slot_bytes: u64 = reviews.length * REVIEW_PTR_SLOT_BYTES + custodies.length * CUSTODY_PTR_SLOT_BYTES;
+                    let review_slot_bytes: u64 = match reviews.length <= |lim|::U64_MAX / REVIEW_PTR_SLOT_BYTES {
+                        true -> reviews.length * REVIEW_PTR_SLOT_BYTES,
+                        _ -> |lim|::U64_MAX
+                    };
+                    let custody_slot_bytes: u64 = match custodies.length <= |lim|::U64_MAX / CUSTODY_PTR_SLOT_BYTES {
+                        true -> custodies.length * CUSTODY_PTR_SLOT_BYTES,
+                        _ -> |lim|::U64_MAX
+                    };
+                    let slot_bytes: u64 = match custody_slot_bytes <= |lim|::U64_MAX - review_slot_bytes {
+                        true -> review_slot_bytes + custody_slot_bytes,
+                        _ -> |lim|::U64_MAX
+                    };
                     let slot_charge: u8 = |lim|::budget_charge_context(budget, slot_bytes);
                     match slot_charge != |lim|::CMP_OK {
                         true -> CandidateProjectionResult { status: slot_charge, count: 0u64, offending_index: 0u64 },
