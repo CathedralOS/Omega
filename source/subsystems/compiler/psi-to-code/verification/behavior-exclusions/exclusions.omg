@@ -13,6 +13,13 @@ public const SVC_LOOKUP_OK: u8 = 0u8;
 public const SVC_LOOKUP_MISSING: u8 = 1u8;
 public const SVC_LOOKUP_AMBIGUOUS: u8 = 2u8;
 
+public data ExclusionCounts [copy] {
+    crash_mask: u8;
+    physical_mask: u16;
+    service_count: u64;
+    absent_service_count: u64;
+}
+
 public data BehaviorExclusions [copy] {
     crash_mask: u8; // bit 0 = Trap, bit 1 = Abort
     physical_mask: u16; // TerminalAuthorityDisposition 16-bit mask
@@ -43,6 +50,11 @@ public machine crash_cause_bit(
                 _ -> 0u8
             }
     }
+}
+
+public machine exclusion_counts_empty(
+) -> ExclusionCounts {
+    zero_value::<ExclusionCounts>()
 }
 
 public machine exclusions_empty(
@@ -140,6 +152,17 @@ public machine sorted_u64_contains(
     }
 }
 
+public machine excludes_service_slice(
+    services: @[u64],
+    service_count: u64,
+    service_id: u64
+) -> bool {
+    match service_count <= services.length {
+        true -> sorted_u64_contains(services, service_count, service_id),
+        false -> false
+    }
+}
+
 public machine excludes_service(
     ex: BehaviorExclusions,
     service_id: u64
@@ -184,28 +207,31 @@ public data ExclusionUpdateResult [copy] {
     exclusions: BehaviorExclusions;
 }
 
-data InsertSortedResult [copy] {
+public data InsertSortedResult [copy] {
     ok: bool;
     count: u64;
 }
 
-machine insert_sorted_unique_16_checked(
+public machine insert_sorted_unique_u64_into(
     arr: @mutable [u64],
     count: u64,
     value: u64
-) -> InsertSortedResult
-    requires count <= arr.length
-{
-    let pos: u64 = find_pos(@arr[..], count, value, 0u64);
-    transition pos < count && arr[pos] == value {
-        true -> InsertSortedResult { ok: true, count: count },
-        _ -> {
-            transition pos > count || count >= arr.length {
-                true -> InsertSortedResult { ok: false, count: count },
+) -> InsertSortedResult {
+    match count <= arr.length {
+        false -> InsertSortedResult { ok: false, count: count },
+        true -> {
+            let pos: u64 = find_pos(@arr[..], count, value, 0u64);
+            transition pos < count && arr[pos] == value {
+                true -> InsertSortedResult { ok: true, count: count },
                 _ -> {
-                    shift_right(arr, pos, count);
-                    arr[pos] = value;
-                    InsertSortedResult { ok: true, count: count + 1u64 }
+                    transition pos > count || count >= arr.length {
+                        true -> InsertSortedResult { ok: false, count: count },
+                        _ -> {
+                            shift_right(arr, pos, count);
+                            arr[pos] = value;
+                            InsertSortedResult { ok: true, count: count + 1u64 }
+                        }
+                    }
                 }
             }
         }
@@ -252,6 +278,98 @@ machine insert_sorted_unique_16_checked(
     }
 }
 
+public machine exclusions_with_service_into(
+    services: @mutable [u64],
+    counts: @mutable ExclusionCounts,
+    service_id: u64
+) -> bool {
+    let res: InsertSortedResult = insert_sorted_unique_u64_into(services, counts.service_count, service_id);
+    match res.ok {
+        true -> {
+            counts.service_count = res.count;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine exclusions_with_absent_service_into(
+    absent_services: @mutable [u64],
+    counts: @mutable ExclusionCounts,
+    identity_token: u64
+) -> bool {
+    let res: InsertSortedResult = insert_sorted_unique_u64_into(absent_services, counts.absent_service_count, identity_token);
+    match res.ok {
+        true -> {
+            counts.absent_service_count = res.count;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine exclusions_union_into(
+    dst_services: @mutable [u64],
+    dst_absent: @mutable [u64],
+    dst_counts: @mutable ExclusionCounts,
+    rhs_services: @[u64],
+    rhs_absent: @[u64],
+    rhs_counts: ExclusionCounts
+) -> bool {
+    match dst_counts.service_count <= dst_services.length && dst_counts.absent_service_count <= dst_absent.length && rhs_counts.service_count <= rhs_services.length
+            && rhs_counts.absent_service_count <= rhs_absent.length {
+        false -> false,
+        true -> {
+            let s_res: InsertSortedResult = merge_sorted_into(dst_services, dst_counts.service_count, rhs_services, rhs_counts.service_count, 0u64);
+            match s_res.ok {
+                false -> false,
+                true -> {
+                    let a_res: InsertSortedResult = merge_sorted_into(
+                        dst_absent,
+                        dst_counts.absent_service_count,
+                        rhs_absent,
+                        rhs_counts.absent_service_count,
+                        0u64
+                    );
+                    match a_res.ok {
+                        false -> false,
+                        true -> {
+                            dst_counts.crash_mask = dst_counts.crash_mask | rhs_counts.crash_mask;
+                            dst_counts.physical_mask = dst_counts.physical_mask | rhs_counts.physical_mask;
+                            dst_counts.service_count = s_res.count;
+                            dst_counts.absent_service_count = a_res.count;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine merge_sorted_into(
+        dst: @mutable [u64],
+        dst_count: u64,
+        src: @[u64],
+        src_count: u64,
+        i: u64
+    ) -> InsertSortedResult
+        requires src_count <= src.length
+        requires i <= src_count
+        terminates by src_count - i
+    {
+        transition i < src_count {
+            true -> {
+                let next: InsertSortedResult = insert_sorted_unique_u64_into(dst, dst_count, src[i]);
+                match next.ok {
+                    true -> merge_sorted_into(dst, next.count, src, src_count, i + 1u64),
+                    false -> next
+                }
+            },
+            _ -> InsertSortedResult { ok: true, count: dst_count }
+        }
+    }
+}
+
 public machine exclusions_with_service_checked(
     ex: BehaviorExclusions,
     service_id: u64
@@ -261,7 +379,7 @@ public machine exclusions_with_service_checked(
     transition n > 16u64 {
         true -> ExclusionUpdateResult { ok: false, exclusions: ex },
         _ -> {
-            let res: InsertSortedResult = insert_sorted_unique_16_checked(@mutable svcs[..], n, service_id);
+            let res: InsertSortedResult = insert_sorted_unique_u64_into(@mutable svcs[..], n, service_id);
             transition res.ok {
                 true ->
                     ExclusionUpdateResult {
@@ -297,7 +415,7 @@ public machine exclusions_with_absent_service_checked(
     transition n > 16u64 {
         true -> ExclusionUpdateResult { ok: false, exclusions: ex },
         _ -> {
-            let res: InsertSortedResult = insert_sorted_unique_16_checked(@mutable abs[..], n, identity_token);
+            let res: InsertSortedResult = insert_sorted_unique_u64_into(@mutable abs[..], n, identity_token);
             transition res.ok {
                 true ->
                     ExclusionUpdateResult {

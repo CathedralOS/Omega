@@ -1,6 +1,7 @@
 // Canonical facade entrypoints for the backend behavior-exclusions verification package.
 // Wires all 4 sibling modules (closure, exclusions, physical, receipt).
 
+use {wire}/hashes/digest_encoder.omg as dde;
 use closure.omg as clo;
 use exclusions.omg as ex;
 use physical.omg as phys;
@@ -40,4 +41,57 @@ public machine behavior_exclusions_digest32_eq(
     b: [u8; 32]
 ) -> bool {
     |rcpt|::digest32_eq(a, b)
+}
+
+public machine behavior_exclusions_with_service_into(
+    services: @mutable [u64],
+    counts: @mutable |ex|::ExclusionCounts,
+    service_id: u64
+) -> bool {
+    |ex|::exclusions_with_service_into(services, counts, service_id)
+}
+
+public machine behavior_exclusions_union_into(
+    dst_services: @mutable [u64],
+    dst_absent: @mutable [u64],
+    dst_counts: @mutable |ex|::ExclusionCounts,
+    rhs_services: @[u64],
+    rhs_absent: @[u64],
+    rhs_counts: |ex|::ExclusionCounts
+) -> bool {
+    |ex|::exclusions_union_into(dst_services, dst_absent, dst_counts, rhs_services, rhs_absent, rhs_counts)
+}
+
+public machine behavior_exclusions_receipt_seal_slice(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    header: |rcpt|::ReceiptHeader,
+    selected_machines: @[u64],
+    service_spans: @[|rcpt|::ByteSpan],
+    text_pool: @[u8]
+) -> |rcpt|::ReceiptSealResult {
+    |rcpt|::receipt_seal_slice(enc, header, selected_machines, service_spans, text_pool)
+}
+
+public machine behavior_exclusions_verify_saved_publication_claim_slice(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    inputs: |rcpt|::SavedPublicationCheckHeader,
+    expected_scope: @[u64],
+    claimed: |rcpt|::ReceiptHeader,
+    claimed_machines: @[u64],
+    claimed_services: @[|rcpt|::ByteSpan],
+    required_masks: |rcpt|::CanonicalExclusionMasks,
+    required_services: @[|rcpt|::ByteSpan],
+    text_pool: @[u8]
+) -> u8 {
+    |rcpt|::verify_saved_publication_claim_slice(
+        enc,
+        inputs,
+        expected_scope,
+        claimed,
+        claimed_machines,
+        claimed_services,
+        required_masks,
+        required_services,
+        text_pool
+    )
 }
