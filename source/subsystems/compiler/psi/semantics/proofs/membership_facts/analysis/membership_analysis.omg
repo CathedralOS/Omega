@@ -1200,51 +1200,38 @@ public machine pending_slice_pop_first(
         }
     }
 
-    machine pick_smallest_child(
-        heap: @[PositionKey],
-        left: u64,
-        n: u64
-    ) -> u64
-        requires n <= heap.length && left < n
-        ensures result >= left && result < n
-    {
-        let right: u64 = left + 1u64;
-        match right < n {
-            true ->
-                match position_key_cmp(heap[right], heap[left]) < 0i8 {
-                    true -> right,
-                    _ -> left
-                },
-            _ -> left
-        }
-    }
-
     machine sift_down_slice(
         heap: @mutable [PositionKey],
-        idx: u64,
-        n: u64
+        root_index: u64,
+        heap_size: u64
     )
-        requires idx < n && n <= heap.length
-        terminates by n - idx
+        requires root_index < heap_size && heap_size <= heap.length
+        terminates by heap_size - root_index
     {
-        match idx < 9223372036854775807u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let left: u64 = idx + idx + 1u64;
-                transition left < n {
-                    false -> {},
-                    _ -> {
-                        let smallest: u64 = pick_smallest_child(@heap[..], left, n);
-                        match n - smallest < n - idx && position_key_cmp(heap[smallest], heap[idx]) < 0i8 {
-                            true -> {
-                                let tmp: PositionKey = heap[idx];
-                                heap[idx] = heap[smallest];
-                                heap[smallest] = tmp;
-                                sift_down_slice(heap, smallest, n)
-                            },
-                            _ -> {}
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let smallest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match position_key_cmp(heap[right_child], heap[left_child]) < 0i8 {
+                            true -> right_child,
+                            _ -> left_child
                         }
-                    }
+                    },
+                    _ -> left_child
+                };
+                transition heap_size - smallest_child < heap_size - root_index && position_key_cmp(heap[smallest_child], heap[root_index]) < 0i8 {
+                    true -> {
+                        let saved_root: PositionKey = heap[root_index];
+                        heap[root_index] = heap[smallest_child];
+                        heap[smallest_child] = saved_root;
+                        sift_down_slice(heap, smallest_child, heap_size)
+                    },
+                    _ -> {}
                 }
             }
         }
