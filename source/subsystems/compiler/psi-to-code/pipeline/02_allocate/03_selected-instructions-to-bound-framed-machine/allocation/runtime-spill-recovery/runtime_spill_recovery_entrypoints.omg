@@ -157,8 +157,38 @@ public machine spill_recovery_access_reads(
 
 // 4. traffic.omg
 public machine spill_recovery_zero_traffic_totals(
-) -> |tr|::TrafficTotals {
+) -> |tr|::TrafficTotals
+    reaches none
+{
     |tr|::zero_traffic_totals()
+}
+
+public machine spill_recovery_minimum_spill_traffic_slice(
+    requests: @[|tr|::SpillRequest],
+    request_count: u64,
+    slots: @mutable [u32],
+    current: @mutable [|tr|::TrafficEntry],
+    next: @mutable [|tr|::TrafficEntry]
+) -> |tr|::TrafficOptimumResult
+    reaches none
+{
+    |tr|::minimum_spill_traffic_slice(requests, request_count, slots, current, next)
+}
+
+public machine spill_recovery_measure_block_traffic_slice(
+    insts: @[|tr|::TrafficInstruction],
+    inst_count: u64,
+    speculative: bool,
+    totals: @mutable |tr|::TrafficTotals,
+    slots: @mutable [u32],
+    current: @mutable [|tr|::TrafficEntry],
+    next: @mutable [|tr|::TrafficEntry],
+    window_requests: @mutable [|tr|::SpillRequest]
+)
+    requires inst_count <= insts.length
+    reaches none
+{
+    |tr|::measure_block_traffic_slice(insts, inst_count, speculative, totals, slots, current, next, window_requests);
 }
 
 // 5. uses.omg
