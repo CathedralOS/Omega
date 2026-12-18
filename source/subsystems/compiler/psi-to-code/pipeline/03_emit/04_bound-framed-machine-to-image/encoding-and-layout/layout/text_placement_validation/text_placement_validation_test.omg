@@ -7,6 +7,14 @@ public trait TextPlacementValidationTests {
         crashes? Trap;
 }
 
+public data TextPlacementValidationTestFn = machine() crashes? Trap;
+
+public machine run_text_placement_validation_test<const Test: TextPlacementValidationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     ok: bool
 )
@@ -111,4 +119,32 @@ public machine test_unchanged_bytes_and_trampoline_fast_paths()
         |tpv|::TrampolineEdge { from_machine: 3u32, to_machine: 2u32 }
     ];
     require_ok(|tpv|::resolve_internal_call_target(@rho[..], 1u32) == 1u32);
+}
+
+public machine test_trampoline_soa_sorted_and_unsorted_resolution()
+    satisfies TextPlacementValidationTests::run
+    crashes? Trap
+{
+    let empty_from: [u32; 0] = [];
+    let empty_to: [u32; 0] = [];
+    require_ok(|tpv|::trampoline_sources_sorted(@empty_from[..]));
+    require_ok(|tpv|::resolve_internal_call_target_soa(@empty_from[..], @empty_to[..], 42u32, true) == 42u32);
+
+    // Sorted SoA columns: 10 -> 20 -> 30 -> 99, 50 -> 50 (self-loop), 60 -> 70 -> 60 (cycle).
+    let sorted_from: [u32; 6] = [10u32, 20u32, 30u32, 50u32, 60u32, 70u32];
+    let sorted_to: [u32; 6] = [20u32, 30u32, 99u32, 50u32, 70u32, 60u32];
+    require_ok(|tpv|::trampoline_sources_sorted(@sorted_from[..]));
+    require_ok(|tpv|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 10u32, true) == 99u32);
+    require_ok(|tpv|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 20u32, true) == 99u32);
+    require_ok(|tpv|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 50u32, true) == 50u32);
+    require_ok(|tpv|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 60u32, true) == 60u32);
+    require_ok(|tpv|::resolve_internal_call_target_soa(@sorted_from[..], @sorted_to[..], 42u32, true) == 42u32);
+
+    // Unsorted SoA columns with rho-shaped cycle (1 -> 2 -> 3 -> 2) and linear chain (40 -> 20 -> 5).
+    let unsorted_from: [u32; 5] = [40u32, 2u32, 20u32, 3u32, 1u32];
+    let unsorted_to: [u32; 5] = [20u32, 3u32, 5u32, 2u32, 2u32];
+    require_ok(!|tpv|::trampoline_sources_sorted(@unsorted_from[..]));
+    require_ok(|tpv|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 40u32, false) == 5u32);
+    require_ok(|tpv|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 1u32, false) == 1u32);
+    require_ok(|tpv|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 99u32, false) == 99u32);
 }

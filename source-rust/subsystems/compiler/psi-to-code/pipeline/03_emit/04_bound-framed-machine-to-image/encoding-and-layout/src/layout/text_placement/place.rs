@@ -91,7 +91,7 @@ pub(crate) fn place_fixed_frame(
         .get(fragments.entry)
         .ok_or(RelocationFreeTextSectionPlacementError::MissingSemanticEntry(fragments.entry))?;
     let trampolines = if tail_call_trampoline_bypass {
-        direct_tail_call_trampolines(fragments)
+        direct_tail_call_trampolines(fragments, &offsets)
     } else {
         Vec::new()
     };
