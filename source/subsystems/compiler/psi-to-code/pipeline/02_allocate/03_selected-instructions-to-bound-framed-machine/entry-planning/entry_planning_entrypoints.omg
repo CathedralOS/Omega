@@ -13,6 +13,37 @@ public machine entry_planning_fixed_activation_fits(
     |ai|::fixed_activation_fits(layout, base, available)
 }
 
+public machine entry_planning_compute_may_suspend_slice(
+    node_count: u64,
+    initial_suspend: @[bool],
+    edges: @[|ai|::CallEdge],
+    out_may_suspend: @mutable [bool],
+    offsets_scratch: @mutable [u64],
+    cursors_scratch: @mutable [u64],
+    rev_callers_scratch: @mutable [u64],
+    queue_scratch: @mutable [u64]
+) -> bool {
+    |ai|::compute_may_suspend_slice(node_count, initial_suspend, edges, out_may_suspend, offsets_scratch, cursors_scratch, rev_callers_scratch, queue_scratch)
+}
+
+public machine entry_planning_insert_handler_measurement_slice(
+    rows: @mutable [|ai|::HandlerMeasurement],
+    count: @mutable u64,
+    row: |ai|::HandlerMeasurement
+) -> u8 {
+    |ai|::insert_handler_measurement_slice(rows, count, row)
+}
+
+public machine entry_planning_lookup_handler_measurement_slice(
+    rows: @[|ai|::HandlerMeasurement],
+    count: u64,
+    machine_id: u32,
+    operation: u32,
+    placement_index: u64
+) -> |ai|::OptHandler {
+    |ai|::lookup_handler_measurement_slice(rows, count, machine_id, operation, placement_index)
+}
+
 public machine entry_planning_is_pow2_u16(
     v: u16
 ) -> bool {
