@@ -963,8 +963,8 @@ public machine test_layout_geometry_unbounded_slices_exceed_legacy_cap(
         @blocks[..]
     ));
 
-    // Positive run: all 48 blocks resolve beyond the legacy 32-block cap.
-    require_ok(|lg|::resolve_trampolines_and_elide_into(
+    // Positive run via entrypoint facade: all 48 blocks resolve beyond the legacy 32-block cap.
+    require_ok(|ep|::encoding_admission_resolve_trampolines_and_elide_into(
         @mutable exits[..],
         @mutable next_indices[..],
         @mutable exit_block_indices[..],
@@ -981,17 +981,28 @@ public machine test_layout_geometry_unbounded_slices_exceed_legacy_cap(
     let offset_count: u64 = insert_odd_offsets_descending(@mutable offset_entries[..], after_even, 24u64);
     require_ok(offset_count == 48u64);
 
-    // Negative twins: duplicate rejection and full-slice refusal.
-    let duplicate_outcome: |lg|::BlockOffsetInsertOutcome = |lg|::insert_block_offset_into(@mutable offset_entries[..], offset_count, 17u32, 999u64);
-    let full_outcome: |lg|::BlockOffsetInsertOutcome = |lg|::insert_block_offset_into(@mutable offset_entries[..], offset_count, 99u32, 999u64);
+    // Negative twins via entrypoint facade: duplicate rejection and full-slice refusal.
+    let duplicate_outcome: |lg|::BlockOffsetInsertOutcome = |ep|::encoding_admission_insert_block_offset_into(
+        @mutable offset_entries[..],
+        offset_count,
+        17u32,
+        999u64
+    );
+    let full_outcome: |lg|::BlockOffsetInsertOutcome = |ep|::encoding_admission_insert_block_offset_into(
+        @mutable offset_entries[..],
+        offset_count,
+        99u32,
+        999u64
+    );
     require_ok(!duplicate_outcome.inserted && duplicate_outcome.count == 48u64);
     require_ok(!full_outcome.inserted && full_outcome.count == 48u64);
 
     // Positive lookups across all 48 entries + missing ID negative twin + out-of-bounds count refusal.
     verify_block_offsets(@offset_entries[..], offset_count, 0u64, 48u64);
-    let missing_offset: |cb|::OptU64 = |lg|::lookup_block_offset_slice(@offset_entries[..], offset_count, 48u32);
-    let invalid_count: |cb|::OptU64 = |lg|::lookup_block_offset_slice(@offset_entries[..], 49u64, 0u32);
-    require_ok(!missing_offset.some && !invalid_count.some);
+    let ep_hit: |cb|::OptU64 = |ep|::encoding_admission_lookup_block_offset_slice(@offset_entries[..], offset_count, 47u32);
+    let missing_offset: |cb|::OptU64 = |ep|::encoding_admission_lookup_block_offset_slice(@offset_entries[..], offset_count, 48u32);
+    let invalid_count: |cb|::OptU64 = |ep|::encoding_admission_lookup_block_offset_slice(@offset_entries[..], 49u64, 0u32);
+    require_ok(ep_hit.some && ep_hit.value == 752u64 && !missing_offset.some && !invalid_count.some);
 }
 
 machine fill_frame_locals_descending_ids(
