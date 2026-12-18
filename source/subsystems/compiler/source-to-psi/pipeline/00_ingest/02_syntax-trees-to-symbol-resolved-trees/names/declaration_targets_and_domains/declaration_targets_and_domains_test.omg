@@ -427,3 +427,192 @@ public machine test_wired_all_declaration_targets_and_domains_entrypoints()
     inp.top_builtin_or_data = 42u32;
     assert_equal_u32(|entry|::decl_targets_resolve_static_machine_argument(inp), 42u32);
 }
+
+machine dirty_sub_slots_loop(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        true -> {
+            slots[idx] = 8888u64 + ((idx % 17u64) * 13u64);
+            dirty_sub_slots_loop(slots, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine insert_sub_slices_reverse(
+    rows: @mutable [|domain_homes_and_static_namespaces|::GenericSubstitutionRow],
+    state: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState,
+    slots: @mutable [u64],
+    remaining: u64
+) -> |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState
+    requires remaining <= 160u64
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> state,
+        false -> {
+            let param_idx: u64 = remaining - 1u64;
+            let res: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |entry|::decl_targets_generic_substitution_insert_slices(
+                rows,
+                state,
+                slots,
+                param_idx * 3u64 + 7u64,
+                (param_idx + 100u64) as u32
+            );
+            assert_equal_u32(
+                match res.ok {
+                    true -> 1u32,
+                    false -> 0u32
+                },
+                1u32
+            );
+            insert_sub_slices_reverse(rows, res.state, slots, param_idx)
+        }
+    }
+}
+
+machine verify_sub_slices_loop(
+    rows: @[|domain_homes_and_static_namespaces|::GenericSubstitutionRow],
+    state: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState,
+    slots: @[u64],
+    idx: u64,
+    limit: u64
+)
+    requires limit <= 160u64 && idx <= limit
+    terminates by limit - idx
+    crashes? Trap
+{
+    transition idx == limit {
+        true -> {},
+        false -> {
+            let pid: u64 = idx * 3u64 + 7u64;
+            let expected: u32 = match idx == 120u64 {
+                true -> 7777u32,
+                false -> (idx + 100u64) as u32
+            };
+            assert_equal_u32(|entry|::decl_targets_generic_substitution_get_slices(rows, state, slots, pid), expected);
+            assert_equal_u32(
+                match |entry|::decl_targets_generic_substitution_contains_slices(rows, state, slots, pid + 1u64) {
+                    true -> 1u32,
+                    false -> 0u32
+                },
+                0u32
+            );
+            verify_sub_slices_loop(rows, state, slots, idx + 1u64, limit)
+        }
+    }
+}
+
+public machine test_generic_substitution_unbounded_160_slices()
+    satisfies Stage02DeclarationTargetsAndDomainsTests::run
+    crashes? Trap
+{
+    let init_state: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState = |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState {
+        row_count: 0u64,
+        using_open_slots: false
+    };
+
+    // 1. 160 entries (> legacy GENERIC_SUB_MAX_ROWS = 64) on dirty prime (197) slot table.
+    mutable rows_prime: [|domain_homes_and_static_namespaces|::GenericSubstitutionRow; 160] = zero_value::<[|domain_homes_and_static_namespaces|::GenericSubstitutionRow; 160]>();
+    mutable slots_prime: [u64; 197] = zero_value::<[u64; 197]>();
+    dirty_sub_slots_loop(@mutable slots_prime[..], 0u64);
+    let st_prime: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState = insert_sub_slices_reverse(
+        @mutable rows_prime[..],
+        init_state,
+        @mutable slots_prime[..],
+        160u64
+    );
+    assert_equal_u32(
+        match st_prime.row_count == 160u64 {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+    let upd_prime: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |entry|::decl_targets_generic_substitution_insert_slices(
+        @mutable rows_prime[..],
+        st_prime,
+        @mutable slots_prime[..],
+        120u64 * 3u64 + 7u64,
+        7777u32
+    );
+    assert_equal_u32(
+        match upd_prime.ok && st_prime.using_open_slots {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+    verify_sub_slices_loop(@rows_prime[..], upd_prime.state, @slots_prime[..], 0u64, 160u64);
+
+    // 2. 160 entries on dirty exact 100%-load (160) slot table: update succeeds, 161st distinct key fails closed.
+    mutable rows_exact: [|domain_homes_and_static_namespaces|::GenericSubstitutionRow; 160] = zero_value::<[|domain_homes_and_static_namespaces|::GenericSubstitutionRow; 160]>();
+    mutable slots_exact: [u64; 160] = zero_value::<[u64; 160]>();
+    dirty_sub_slots_loop(@mutable slots_exact[..], 0u64);
+    let st_exact: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState = insert_sub_slices_reverse(
+        @mutable rows_exact[..],
+        init_state,
+        @mutable slots_exact[..],
+        160u64
+    );
+    let upd_exact: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |entry|::decl_targets_generic_substitution_insert_slices(
+        @mutable rows_exact[..],
+        st_exact,
+        @mutable slots_exact[..],
+        120u64 * 3u64 + 7u64,
+        7777u32
+    );
+    assert_equal_u32(
+        match upd_exact.ok && upd_exact.state.row_count == 160u64 {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+    verify_sub_slices_loop(@rows_exact[..], upd_exact.state, @slots_exact[..], 0u64, 160u64);
+
+    let ovf_exact: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |entry|::decl_targets_generic_substitution_insert_slices(
+        @mutable rows_exact[..],
+        upd_exact.state,
+        @mutable slots_exact[..],
+        99999u64,
+        1u32
+    );
+    assert_equal_u32(
+        match !ovf_exact.ok && ovf_exact.state.row_count == 160u64 {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+
+    // 3. Fail-closed promotion when open-slot scratch is undersized (16 < 17).
+    mutable promo_rows: [|domain_homes_and_static_namespaces|::GenericSubstitutionRow; 20] = zero_value::<[|domain_homes_and_static_namespaces|::GenericSubstitutionRow; 20]>();
+    mutable promo_slots: [u64; 16] = zero_value::<[u64; 16]>();
+    let st_16: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState = insert_sub_slices_reverse(
+        @mutable promo_rows[..],
+        init_state,
+        @mutable promo_slots[..],
+        16u64
+    );
+    let promo_fail: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |entry|::decl_targets_generic_substitution_insert_slices(
+        @mutable promo_rows[..],
+        st_16,
+        @mutable promo_slots[..],
+        99999u64,
+        5u32
+    );
+    assert_equal_u32(
+        match !promo_fail.ok && promo_fail.state.row_count == 16u64 && !promo_fail.state.using_open_slots {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+}

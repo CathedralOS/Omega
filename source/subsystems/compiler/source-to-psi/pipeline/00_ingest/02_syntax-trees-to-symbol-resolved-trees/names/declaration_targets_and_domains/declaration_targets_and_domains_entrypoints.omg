@@ -28,6 +28,36 @@ public machine decl_targets_generic_substitution_contains(
     |dh|::generic_substitution_contains(table, parameter_id)
 }
 
+public machine decl_targets_generic_substitution_get_slices(
+    rows: @[|dh|::GenericSubstitutionRow],
+    state: |dh|::GenericSubstitutionSliceState,
+    slots: @[u64],
+    parameter_id: u64
+) -> u32 {
+    |dh|::generic_substitution_get_slices(rows, state, slots, parameter_id)
+}
+
+public machine decl_targets_generic_substitution_contains_slices(
+    rows: @[|dh|::GenericSubstitutionRow],
+    state: |dh|::GenericSubstitutionSliceState,
+    slots: @[u64],
+    parameter_id: u64
+) -> bool {
+    |dh|::generic_substitution_contains_slices(rows, state, slots, parameter_id)
+}
+
+public machine decl_targets_generic_substitution_insert_slices(
+    rows: @mutable [|dh|::GenericSubstitutionRow],
+    state: |dh|::GenericSubstitutionSliceState,
+    slots: @mutable [u64],
+    parameter_id: u64,
+    type_reference_id: u32
+) -> |dh|::GenericSubstitutionSliceInsertResult
+    ensures result.state.row_count <= rows.length || !result.ok
+{
+    |dh|::generic_substitution_insert_slices(rows, state, slots, parameter_id, type_reference_id)
+}
+
 public machine decl_targets_resolve_static_machine_argument(
     inp: |sabr|::StaticArgResolutionInputs
 ) -> u32 {
