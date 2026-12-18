@@ -54,3 +54,17 @@ public machine select_element_memberships(
 {
     |im|::select_element_memberships(carrier_shape, actual_element, requested_element, array_length, projected, out)
 }
+
+public machine select_element_memberships_with_scratch(
+    carrier_shape: u8,
+    actual_element: u64,
+    requested_element: u64,
+    array_length: u64,
+    projected: @[|im|::ProjectedQualRow],
+    out: @mutable [u64],
+    seen_words: @mutable [u64]
+) -> |im|::IncomingSelectResult
+    ensures result.qual_count <= out.length
+{
+    |im|::select_element_memberships_with_scratch(carrier_shape, actual_element, requested_element, array_length, projected, out, seen_words)
+}
