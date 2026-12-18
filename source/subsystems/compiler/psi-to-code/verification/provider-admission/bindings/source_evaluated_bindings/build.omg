@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_source_evaluated_bindings" };
-    _ = builder.tests.group::<|sebtest|::SourceEvaluatedBindingsTests::run>();
+    _ = builder.tests.group::<|sebtest|::SourceEvaluatedBindingsTests::run, |sebtest|::run_source_evaluated_bindings_test>();
 }

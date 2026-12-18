@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_policy_catalog" };
-    _ = builder.tests.group::<|pctest|::PolicyCatalogTests::run>();
+    _ = builder.tests.group::<|pctest|::PolicyCatalogTests::run, |pctest|::run_policy_catalog_test>();
 }

@@ -999,9 +999,9 @@ machine check_flat_carries_ids_loop(
                     match c.value_type == 0 {
                         true -> TA_ERR_ZERO_CARRY_TYPE,
                         _ ->
-                            match c.claim_start > claims.length || c.claim_count > claims.length - c.claim_start {
-                                true -> TA_ERR_CAPACITY_EXCEEDED,
-                                _ ->
+                            match c.claim_start <= claims.length && c.claim_count <= claims.length - c.claim_start {
+                                false -> TA_ERR_CAPACITY_EXCEEDED,
+                                true ->
                                     match claims_span_has_zero(claims, c.claim_start, 0, c.claim_count) {
                                         true -> TA_ERR_ZERO_CARRY_CLAIM,
                                         _ -> check_flat_carries_ids_loop(carries, carry_start, offset + 1, carry_count, claims)
@@ -1028,9 +1028,9 @@ machine check_flat_crossings_ids_loop(
     transition offset < crossing_count {
         true -> {
             let cr: FlatSuspensionCrossingRow = crossings[crossing_start + offset];
-            match cr.carry_start > carries.length || cr.carry_count > carries.length - cr.carry_start {
-                true -> TA_ERR_CAPACITY_EXCEEDED,
-                _ -> {
+            match cr.carry_start <= carries.length && cr.carry_count <= carries.length - cr.carry_start {
+                false -> TA_ERR_CAPACITY_EXCEEDED,
+                true -> {
                     let st: u64 = check_flat_carries_ids_loop(carries, cr.carry_start, 0, cr.carry_count, claims);
                     match st != TA_OK {
                         true -> st,
@@ -1385,9 +1385,9 @@ machine check_flat_carries_claims_only_loop(
     transition offset < carry_count {
         true -> {
             let c: FlatLiveCarryRow = carries[carry_start + offset];
-            match c.claim_start > claims.length || c.claim_count > claims.length - c.claim_start {
-                true -> TA_ERR_CAPACITY_EXCEEDED,
-                _ ->
+            match c.claim_start <= claims.length && c.claim_count <= claims.length - c.claim_start {
+                false -> TA_ERR_CAPACITY_EXCEEDED,
+                true ->
                     match !check_claims_span_unique_loop(claims, c.claim_start, 0, c.claim_count) {
                         true -> TA_ERR_DUPLICATE_LIVE_CLAIM,
                         _ -> check_flat_carries_claims_only_loop(carries, carry_start, offset + 1, carry_count, claims)
@@ -1412,9 +1412,9 @@ machine check_flat_carries_claims_indexed_loop(
     transition offset < carry_count {
         true -> {
             let c: FlatLiveCarryRow = carries[carry_start + offset];
-            match c.claim_start > claims.length || c.claim_count > claims.length - c.claim_start {
-                true -> TA_ERR_CAPACITY_EXCEEDED,
-                _ -> {
+            match c.claim_start <= claims.length && c.claim_count <= claims.length - c.claim_start {
+                false -> TA_ERR_CAPACITY_EXCEEDED,
+                true -> {
                     let st: u64 = check_claims_span_unique_indexed(claims, c.claim_start, c.claim_count, scratch);
                     match st != TA_OK {
                         true -> st,
@@ -1443,9 +1443,9 @@ machine check_flat_carries_unique_linear(
             match prefix_has_flat_place(carries, carry_start, carry_count, 0, offset, c.place) {
                 true -> TA_ERR_DUPLICATE_LIVE_PLACE,
                 _ ->
-                    match c.claim_start > claims.length || c.claim_count > claims.length - c.claim_start {
-                        true -> TA_ERR_CAPACITY_EXCEEDED,
-                        _ ->
+                    match c.claim_start <= claims.length && c.claim_count <= claims.length - c.claim_start {
+                        false -> TA_ERR_CAPACITY_EXCEEDED,
+                        true ->
                             match !check_claims_span_unique_loop(claims, c.claim_start, 0, c.claim_count) {
                                 true -> TA_ERR_DUPLICATE_LIVE_CLAIM,
                                 _ -> check_flat_carries_unique_linear(carries, carry_start, offset + 1, carry_count, claims)
@@ -1524,9 +1524,9 @@ machine check_flat_crossings_order_loop(
                     match has_prev && id < prev_id {
                         true -> TA_ERR_CROSSING_ORDER,
                         _ ->
-                            match cr.carry_start > carries.length || cr.carry_count > carries.length - cr.carry_start {
-                                true -> TA_ERR_CAPACITY_EXCEEDED,
-                                _ -> {
+                            match cr.carry_start <= carries.length && cr.carry_count <= carries.length - cr.carry_start {
+                                false -> TA_ERR_CAPACITY_EXCEEDED,
+                                true -> {
                                     let st: u64 = check_flat_carries_unique_loop(carries, cr.carry_start, 0, cr.carry_count, claims);
                                     match st != TA_OK {
                                         true -> st,
@@ -1565,9 +1565,9 @@ machine check_flat_crossings_order_indexed_loop(
                     match has_prev && id < prev_id {
                         true -> TA_ERR_CROSSING_ORDER,
                         _ ->
-                            match cr.carry_start > carries.length || cr.carry_count > carries.length - cr.carry_start {
-                                true -> TA_ERR_CAPACITY_EXCEEDED,
-                                _ -> {
+                            match cr.carry_start <= carries.length && cr.carry_count <= carries.length - cr.carry_start {
+                                false -> TA_ERR_CAPACITY_EXCEEDED,
+                                true -> {
                                     let st: u64 = check_flat_carries_unique_indexed(carries, cr.carry_start, cr.carry_count, claims, u64_scratch);
                                     match st != TA_OK {
                                         true -> st,

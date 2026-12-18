@@ -1221,9 +1221,9 @@ machine validate_operations_into(
                                             match !r_ok {
                                                 true -> VALIDATION_ERR_CALL_MISMATCH,
                                                 _ ->
-                                                    match op.receipt_count > MAX_RECEIPTS || cand.entry_claim_count > MAX_CLAIMS || cand.content_claim_count > MAX_CLAIMS {
-                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                        _ -> {
+                                                    match op.receipt_count <= MAX_RECEIPTS && cand.entry_claim_count <= MAX_CLAIMS && cand.content_claim_count <= MAX_CLAIMS {
+                                                        false -> VALIDATION_ERR_CALL_MISMATCH,
+                                                        true -> {
                                                             let receipts_n: u64 = op.receipt_count;
                                                             let claims_n: u64 = cand.entry_claim_count;
                                                             let cclaims_n: u64 = cand.content_claim_count;
@@ -1400,13 +1400,13 @@ public machine validate_installed_provider_calls_into(
                         },
                         _ -> {}
                     };
-                    match inst_n > inst.length || bdecl_n > bdecl.length || mach_n > mach.length {
-                        true -> CallValidationHeader {
+                    match inst_n <= inst.length && bdecl_n <= bdecl.length && mach_n <= mach.length {
+                        false -> CallValidationHeader {
                                 status: VALIDATION_ERR_CALL_MISMATCH,
                                 call_count: 0,
                                 empty_fast_path: false
                             },
-                        _ -> {
+                        true -> {
                             mutable emitted_calls: u64 = 0;
                             let st: u64 = validate_operations_into(
                                 ops,
@@ -2670,9 +2670,9 @@ machine csr_check_receipts_loop(
                                     match cc_local < cc_len {
                                         true -> {
                                             let cc: CsrContentEntryClaim = cclaims[cc_start + cc_local];
-                                            match req_p.count > proj_scratch.length || cc.proj_start > content_projs.length {
-                                                true -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
-                                                _ ->
+                                            match req_p.count <= proj_scratch.length && cc.proj_start <= content_projs.length {
+                                                false -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
+                                                true ->
                                                     match cc.proj_len > content_projs.length - cc.proj_start || req_p.count != cc.proj_len || !csr_projs_range_eq(
                                                             @proj_scratch[..],
                                                             content_projs,
@@ -2992,14 +2992,14 @@ machine csr_validate_ops_loop(
                                                                         _ -> VALIDATION_OK
                                                                     },
                                                                 _ ->
-                                                                    match op.receipt_start > receipts.length || cand.entry_claim_start > entry_claims.length
-                                                                            || cand.content_claim_start > content_claims.length || cand.entry_claim_len > claim_stamps.length {
-                                                                        true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                        _ ->
-                                                                            match op.receipt_len > receipts.length - op.receipt_start || cand.entry_claim_len > entry_claims.length - cand.entry_claim_start
-                                                                                    || cand.content_claim_len > content_claims.length - cand.content_claim_start {
-                                                                                true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                                _ ->
+                                                                    match op.receipt_start <= receipts.length && cand.entry_claim_start <= entry_claims.length
+                                                                            && cand.content_claim_start <= content_claims.length && cand.entry_claim_len <= claim_stamps.length {
+                                                                        false -> VALIDATION_ERR_CALL_MISMATCH,
+                                                                        true ->
+                                                                            match op.receipt_len <= receipts.length - op.receipt_start && cand.entry_claim_len <= entry_claims.length - cand.entry_claim_start
+                                                                                    && cand.content_claim_len <= content_claims.length - cand.content_claim_start {
+                                                                                false -> VALIDATION_ERR_CALL_MISMATCH,
+                                                                                true ->
                                                                                     match !csr_all_entry_claims_valid(
                                                                                             entry_claims,
                                                                                             cand.entry_claim_start,
@@ -3195,7 +3195,7 @@ public machine validate_installed_provider_calls_csr(
                     },
                 _ -> {
                     mutable inst_idx_n: u64 = 0;
-                    match !inst_direct {
+                    match !inst_direct && inst_raw <= inst_idx_scratch.length {
                         true -> {
                             fill_inst_index_loop(inst, inst_idx_scratch, 0, inst_raw);
                             heapsort_key_index(inst_idx_scratch, inst_raw);
@@ -3204,7 +3204,7 @@ public machine validate_installed_provider_calls_csr(
                         _ -> {}
                     };
                     mutable bdecl_idx_n: u64 = 0;
-                    match !bdecl_direct {
+                    match !bdecl_direct && bdecl_raw <= bdecl_idx_scratch.length {
                         true -> {
                             fill_csr_bdecl_index_loop(bdecl, bdecl_idx_scratch, 0, bdecl_raw);
                             heapsort_key_index(bdecl_idx_scratch, bdecl_raw);
@@ -3213,7 +3213,7 @@ public machine validate_installed_provider_calls_csr(
                         _ -> {}
                     };
                     mutable mach_idx_n: u64 = 0;
-                    match !mach_direct {
+                    match !mach_direct && mach_raw <= mach_idx_scratch.length {
                         true -> {
                             fill_csr_mach_index_loop(mach, mach_idx_scratch, 0, mach_raw);
                             heapsort_key_index(mach_idx_scratch, mach_raw);
@@ -3222,7 +3222,7 @@ public machine validate_installed_provider_calls_csr(
                         _ -> {}
                     };
                     mutable domains_idx_n: u64 = 0;
-                    match !domains_direct {
+                    match !domains_direct && domains_raw <= domains_idx_scratch.length {
                         true -> {
                             fill_domains_index_loop(domains, domains_idx_scratch, 0, domains_raw);
                             heapsort_key_index(domains_idx_scratch, domains_raw);

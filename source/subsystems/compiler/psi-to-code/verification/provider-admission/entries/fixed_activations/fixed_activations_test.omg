@@ -6,6 +6,15 @@ public trait FixedActivationsTests {
         reaches none;
 }
 
+public data FixedActivationsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_fixed_activations_test<const Test: FixedActivationsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

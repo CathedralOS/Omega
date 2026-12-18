@@ -6,6 +6,15 @@ public trait SourceImportsTests {
         reaches none;
 }
 
+public data SourceImportsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_source_imports_test<const Test: SourceImportsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

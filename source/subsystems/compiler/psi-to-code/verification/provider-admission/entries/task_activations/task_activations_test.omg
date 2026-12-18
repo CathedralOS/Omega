@@ -6,6 +6,15 @@ public trait TaskActivationsTests {
         reaches none;
 }
 
+public data TaskActivationsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_task_activations_test<const Test: TaskActivationsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

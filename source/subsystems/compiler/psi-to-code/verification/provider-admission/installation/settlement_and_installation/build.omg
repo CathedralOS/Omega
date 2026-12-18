@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_settlement_and_installation" };
-    _ = builder.tests.group::<|sitest|::SettlementAndInstallationTests::run>();
+    _ = builder.tests.group::<|sitest|::SettlementAndInstallationTests::run, |sitest|::run_settlement_and_installation_test>();
 }

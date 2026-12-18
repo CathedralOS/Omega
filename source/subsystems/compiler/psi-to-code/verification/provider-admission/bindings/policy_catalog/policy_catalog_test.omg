@@ -5,6 +5,14 @@ public trait PolicyCatalogTests {
         crashes? Trap;
 }
 
+public data PolicyCatalogTestFn = machine() crashes? Trap;
+
+public machine run_policy_catalog_test<const Test: PolicyCatalogTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

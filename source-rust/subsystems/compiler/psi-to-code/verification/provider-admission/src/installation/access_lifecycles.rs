@@ -744,12 +744,35 @@ fn find_block_operation(
     machine: &terminal_psi::TerminalMachine,
     position: DescriptorPosition,
 ) -> Option<&terminal_psi::Operation> {
-    machine
-        .blocks
+    let blocks = machine.blocks.as_slice();
+    let block = blocks
         .get(position.0.get() as usize)
         .filter(|block| block.id == position.0)
-        .or_else(|| machine.blocks.iter().find(|block| block.id == position.0))
-        .and_then(|block| block.operations.get(position.1 as usize))
+        .or_else(|| {
+            let slot = blocks.partition_point(|block| block.id < position.0);
+            blocks.get(slot).filter(|block| block.id == position.0)
+        })
+        .or_else(|| blocks.iter().find(|block| block.id == position.0))?;
+    block.operations.get(position.1 as usize)
+}
+
+fn find_descriptor_machine(
+    graph: &[DescriptorMachine],
+    caller: MachineId,
+) -> Option<&DescriptorMachine> {
+    let probe = caller.get().saturating_sub(1) as usize;
+    if let Some(entry) = graph.get(probe)
+        && entry.id == caller
+    {
+        return Some(entry);
+    }
+    let slot = graph.partition_point(|entry| entry.id < caller);
+    if let Some(entry) = graph.get(slot)
+        && entry.id == caller
+    {
+        return Some(entry);
+    }
+    graph.iter().find(|entry| entry.id == caller)
 }
 
 fn bind_profile(
@@ -774,10 +797,8 @@ fn bind_profile(
         return Err("lifecycle lost its complete supply-role roster");
     }
     let caller = machine.id;
-    let graph_machine = graph
-        .iter()
-        .find(|entry| entry.id == caller)
-        .ok_or("produced payload machine is absent")?;
+    let graph_machine =
+        find_descriptor_machine(graph, caller).ok_or("produced payload machine is absent")?;
     let storage_access = if plan.operation == TerminalAccessLifecycleOperation::View {
         module
             .boundary_machine(plan.boundary)

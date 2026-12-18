@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_source_imports" };
-    _ = builder.tests.group::<|sitest|::SourceImportsTests::run>();
+    _ = builder.tests.group::<|sitest|::SourceImportsTests::run, |sitest|::run_source_imports_test>();
 }
