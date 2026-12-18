@@ -1060,3 +1060,97 @@ public machine test_unbounded_residence_and_decomposition_csr_slices()
         }
     }
 }
+
+public machine test_region_tree_and_meet_unbounded_slices()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+{
+    mutable mine_h: |reg|::RegionHeader = |reg|::region_header_new(true);
+    mutable mine_children: [|reg|::ChildSlot; 40] = zero_value::<[|reg|::ChildSlot; 40]>();
+    assert_true(|reg|::region_available_root_header(mine_h));
+    assert_true(|reg|::region_tag_available_root_header(mine_h));
+
+    // Vacate 24 distinct children (> 8-child legacy RegionFlat cap).
+    set_child_range(@mutable mine_h, @mutable mine_children[..], 0u64, 24u64, false);
+    assert_true(mine_h.child_len == 24u64 && mine_h.unavailable_children == 24u64);
+    assert_true(!|reg|::region_available_root_header(mine_h));
+    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 0u64));
+    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 23u64));
+    assert_true(|reg|::region_available_child_slice(mine_h, @mine_children[..], 24u64));
+
+    // Prune the first 12 back to base availability (`true`).
+    set_child_range(@mutable mine_h, @mutable mine_children[..], 0u64, 12u64, true);
+    assert_true(mine_h.child_len == 12u64 && mine_h.unavailable_children == 12u64);
+    assert_true(|reg|::region_available_child_slice(mine_h, @mine_children[..], 0u64));
+    assert_true(|reg|::region_available_child_slice(mine_h, @mine_children[..], 11u64));
+    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 12u64));
+    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 23u64));
+
+    // Intersect with another region holding 16 disjoint vacancies (100..116, also > 8).
+    mutable other_h: |reg|::RegionHeader = |reg|::region_header_new(true);
+    mutable other_children: [|reg|::ChildSlot; 20] = zero_value::<[|reg|::ChildSlot; 20]>();
+    set_child_range(@mutable other_h, @mutable other_children[..], 100u64, 16u64, false);
+    assert_true(other_h.child_len == 16u64);
+
+    assert_true(|reg|::region_intersection_slice(@mutable mine_h, @mutable mine_children[..], other_h, @other_children[..]) == |reg|::REGION_OK);
+    assert_true(mine_h.child_len == 28u64 && mine_h.unavailable_children == 28u64);
+    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 12u64));
+    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 100u64));
+    assert_true(!|reg|::region_available_child_slice(mine_h, @mine_children[..], 115u64));
+    assert_true(|reg|::region_available_child_slice(mine_h, @mine_children[..], 999u64));
+
+    // Initializing aggregate beyond 8 children promotes once all 12 vacancies are restored.
+    mutable init_h: |reg|::RegionHeader = |reg|::region_header_new_initializing();
+    mutable init_children: [|reg|::ChildSlot; 16] = zero_value::<[|reg|::ChildSlot; 16]>();
+    set_child_range(@mutable init_h, @mutable init_children[..], 50u64, 12u64, false);
+    assert_true(init_h.mode == 1u64 && (!init_h.whole) && init_h.child_len == 12u64);
+    set_child_range(@mutable init_h, @mutable init_children[..], 50u64, 12u64, true);
+    assert_true(init_h.mode == 0u64 && init_h.whole && init_h.child_len == 0u64);
+
+    // Partition count beyond the legacy 1000 cap, and fail-closed overflow at u64::MAX.
+    mutable part_h: |reg|::RegionHeader = |reg|::region_header_new(true);
+    part_h.partition_count = 1500u64;
+    assert_true(|reg|::region_partition_root_slice(@mutable part_h) == |reg|::REGION_OK);
+    assert_true(part_h.mode == 2u64 && part_h.partition_count == 1501u64 && (!part_h.whole));
+
+    mutable part_max: |reg|::RegionHeader = |reg|::region_header_new(true);
+    part_max.partition_count = 18446744073709551615u64;
+    assert_true(|reg|::region_partition_root_slice(@mutable part_max) == |reg|::REGION_ERR_PARTITION_OVERFLOW);
+    assert_true(part_max.mode == 0u64);
+
+    // Fail-closed capacity on full child slice and undersized intersection target.
+    mutable tiny_h: |reg|::RegionHeader = |reg|::region_header_new(true);
+    mutable tiny_children: [|reg|::ChildSlot; 4] = zero_value::<[|reg|::ChildSlot; 4]>();
+    set_child_range(@mutable tiny_h, @mutable tiny_children[..], 1u64, 4u64, false);
+    assert_true(|reg|::region_set_child_slice(@mutable tiny_h, @mutable tiny_children[..], 99u64, false) == |reg|::REGION_ERR_CAPACITY);
+    assert_true(tiny_h.child_len == 4u64);
+    assert_true(|reg|::region_intersection_slice(@mutable tiny_h, @mutable tiny_children[..], other_h, @other_children[..]) == |reg|::REGION_ERR_CAPACITY);
+
+    // Fail-closed corrupt header length (> backing slice length).
+    mutable bad_h: |reg|::RegionHeader = tiny_h;
+    bad_h.child_len = 9u64;
+    assert_true(!|reg|::region_available_child_slice(bad_h, @tiny_children[..], 1u64));
+    assert_true(|reg|::region_set_child_slice(@mutable bad_h, @mutable tiny_children[..], 1u64, false) == |reg|::REGION_ERR_CORRUPT_LEN);
+    assert_true(|reg|::region_intersection_slice(@mutable bad_h, @mutable tiny_children[..], other_h, @other_children[..]) == |reg|::REGION_ERR_CORRUPT_LEN);
+
+    machine set_child_range(
+        h: @mutable |reg|::RegionHeader,
+        children: @mutable [|reg|::ChildSlot],
+        base_seg: u64,
+        count: u64,
+        available: bool
+    )
+        crashes? Trap
+        requires base_seg <= 1000000u64 && count <= 1000u64
+        terminates by count
+    {
+        match count == 0u64 {
+            true -> {},
+            false -> {
+                let next: u64 = count - 1u64;
+                assert_true(|reg|::region_set_child_slice(h, children, base_seg + next, available) == |reg|::REGION_OK);
+                set_child_range(h, children, base_seg, next, available)
+            }
+        }
+    }
+}
