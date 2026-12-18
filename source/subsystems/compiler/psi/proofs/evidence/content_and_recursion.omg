@@ -215,32 +215,33 @@ machine map_projections_loop(
 machine sift_down_projs(
     projs: @mutable [ContentClaimProjection],
     root: u64,
-    heap_len: u64,
-    fuel: u64
+    heap_len: u64
 )
     requires heap_len <= projs.length && root < heap_len
     reaches none
-    terminates by fuel
+    terminates by heap_len - root
 {
-    match fuel > 0u64 && root <= 4611686018427387903u64 {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         true -> {
-            let left: u64 = root + root + 1u64;
-            match left < heap_len {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let largest: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let largest: u64 = match right < heap_len && claim_projection_cmp(projs[left], projs[right]) < 0i8 {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match claim_projection_cmp(projs[left], projs[right]) < 0i8 {
                         true -> right,
                         false -> left
-                    };
-                    match claim_projection_cmp(projs[root], projs[largest]) < 0i8 {
-                        true -> {
-                            let tmp: ContentClaimProjection = projs[root];
-                            projs[root] = projs[largest];
-                            projs[largest] = tmp;
-                            sift_down_projs(projs, largest, heap_len, fuel - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left
+            };
+            match largest > root && heap_len - largest < heap_len - root && claim_projection_cmp(projs[root], projs[largest]) < 0i8 {
+                true -> {
+                    let tmp: ContentClaimProjection = projs[root];
+                    projs[root] = projs[largest];
+                    projs[largest] = tmp;
+                    sift_down_projs(projs, largest, heap_len)
                 },
                 false -> {}
             }
@@ -262,7 +263,7 @@ machine heapify_projs(
         true -> {},
         false -> {
             let root: u64 = remaining - 1u64;
-            sift_down_projs(projs, root, len, 64u64);
+            sift_down_projs(projs, root, len);
             heapify_projs(projs, len, root)
         }
     }
@@ -283,7 +284,7 @@ machine drain_heap_projs(
             let tmp: ContentClaimProjection = projs[0u64];
             projs[0u64] = projs[last];
             projs[last] = tmp;
-            sift_down_projs(projs, 0u64, last, 64u64);
+            sift_down_projs(projs, 0u64, last);
             drain_heap_projs(projs, last)
         }
     }
@@ -329,32 +330,33 @@ machine map_addrs_loop(
 machine sift_down_addrs(
     addrs: @mutable [ContentBackingAddressTransport],
     root: u64,
-    heap_len: u64,
-    fuel: u64
+    heap_len: u64
 )
     requires heap_len <= addrs.length && root < heap_len
     reaches none
-    terminates by fuel
+    terminates by heap_len - root
 {
-    match fuel > 0u64 && root <= 4611686018427387903u64 {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         true -> {
-            let left: u64 = root + root + 1u64;
-            match left < heap_len {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let largest: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let largest: u64 = match right < heap_len && address_transport_cmp(addrs[left], addrs[right]) < 0i8 {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match address_transport_cmp(addrs[left], addrs[right]) < 0i8 {
                         true -> right,
                         false -> left
-                    };
-                    match address_transport_cmp(addrs[root], addrs[largest]) < 0i8 {
-                        true -> {
-                            let tmp: ContentBackingAddressTransport = addrs[root];
-                            addrs[root] = addrs[largest];
-                            addrs[largest] = tmp;
-                            sift_down_addrs(addrs, largest, heap_len, fuel - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left
+            };
+            match largest > root && heap_len - largest < heap_len - root && address_transport_cmp(addrs[root], addrs[largest]) < 0i8 {
+                true -> {
+                    let tmp: ContentBackingAddressTransport = addrs[root];
+                    addrs[root] = addrs[largest];
+                    addrs[largest] = tmp;
+                    sift_down_addrs(addrs, largest, heap_len)
                 },
                 false -> {}
             }
@@ -376,7 +378,7 @@ machine heapify_addrs(
         true -> {},
         false -> {
             let root: u64 = remaining - 1u64;
-            sift_down_addrs(addrs, root, len, 64u64);
+            sift_down_addrs(addrs, root, len);
             heapify_addrs(addrs, len, root)
         }
     }
@@ -397,7 +399,7 @@ machine drain_heap_addrs(
             let tmp: ContentBackingAddressTransport = addrs[0u64];
             addrs[0u64] = addrs[last];
             addrs[last] = tmp;
-            sift_down_addrs(addrs, 0u64, last, 64u64);
+            sift_down_addrs(addrs, 0u64, last);
             drain_heap_addrs(addrs, last)
         }
     }
