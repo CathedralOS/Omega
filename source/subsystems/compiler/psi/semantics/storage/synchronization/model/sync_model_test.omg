@@ -970,3 +970,164 @@ public machine test_enabled_signal_bitset_tiers()
         }
     }
 }
+
+public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_closed()
+    satisfies SyncModelTests::run
+    crashes? Trap
+{
+    // 16 extra words cover dense IDs [64, 1088), well past legacy 576 cap; 61 prime sparse slots filled to 100% load.
+    mutable meta: |sm|::EnabledSignalSliceMeta = |sm|::enabled_signals_slice_meta_init();
+    mutable extra_words: [u64; 16];
+    mutable sparse_slots: [u64; 61];
+    mutable sparse_occupied: [bool; 61];
+
+    let dense_ids: [u64; 6] = [0u64, 63u64, 64u64, 576u64, 900u64, 1087u64];
+    insert_dense(@mutable meta, @mutable extra_words[..], @mutable sparse_slots[..], @mutable sparse_occupied[..], @dense_ids[..], 0u64);
+    require_true(meta.sparse_count == 0u64);
+    verify_dense(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], @dense_ids[..], 0u64);
+    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 577u64));
+    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 1086u64));
+    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 1088u64));
+
+    // Fill all 61 prime sparse slots to 100% load (60 patterned IDs + U64_MAX).
+    insert_sparse_range(@mutable meta, @mutable extra_words[..], @mutable sparse_slots[..], @mutable sparse_occupied[..], 0u64, 60u64);
+    require_true(|sm|::enabled_signals_insert_slices(
+        @mutable meta,
+        @mutable extra_words[..],
+        @mutable sparse_slots[..],
+        @mutable sparse_occupied[..],
+        |sm|::U64_MAX
+    ));
+    require_true(|sm|::enabled_signals_insert_slices(
+        @mutable meta,
+        @mutable extra_words[..],
+        @mutable sparse_slots[..],
+        @mutable sparse_occupied[..],
+        |sm|::U64_MAX
+    ));
+    require_true(meta.sparse_count == 61u64);
+    verify_sparse_range(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 0u64, 60u64);
+    require_true(|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], |sm|::U64_MAX));
+
+    // At 100% sparse load: miss lookup terminates cleanly, existing re-insert succeeds, new sparse insert fails closed.
+    let overflow_id: u64 = 999999u64;
+    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], overflow_id));
+    require_true(!|sm|::enabled_signals_insert_slices(
+        @mutable meta,
+        @mutable extra_words[..],
+        @mutable sparse_slots[..],
+        @mutable sparse_occupied[..],
+        overflow_id
+    ));
+    require_true(meta.sparse_count == 61u64);
+    require_true(|sm|::enabled_signals_insert_slices(@mutable meta, @mutable extra_words[..], @mutable sparse_slots[..], @mutable sparse_occupied[..], 1088u64));
+
+    // Empty sparse slices allow dense signals but fail closed on sparse signals.
+    mutable empty_meta: |sm|::EnabledSignalSliceMeta = |sm|::enabled_signals_slice_meta_init();
+    mutable empty_extra: [u64; 1];
+    mutable empty_slots: [u64; 0] = [];
+    mutable empty_occ: [bool; 0] = [];
+    require_true(|sm|::enabled_signals_insert_slices(@mutable empty_meta, @mutable empty_extra[..], @mutable empty_slots[..], @mutable empty_occ[..], 127u64));
+    require_true(|sm|::enabled_signals_contains_slices(@empty_meta, @empty_extra[..], @empty_slots[..], @empty_occ[..], 127u64));
+    require_true(!|sm|::enabled_signals_insert_slices(@mutable empty_meta, @mutable empty_extra[..], @mutable empty_slots[..], @mutable empty_occ[..], 128u64));
+    require_true(!|sm|::enabled_signals_contains_slices(@empty_meta, @empty_extra[..], @empty_slots[..], @empty_occ[..], 128u64));
+
+    // Mismatched sparse slice lengths fail closed for both lookup and insert.
+    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..60u64], 0u64));
+    require_true(!|sm|::enabled_signals_insert_slices(
+        @mutable meta,
+        @mutable extra_words[..],
+        @mutable sparse_slots[..],
+        @mutable sparse_occupied[..60u64],
+        2u64
+    ));
+
+    machine insert_dense(
+        m: @mutable |sm|::EnabledSignalSliceMeta,
+        ew: @mutable [u64],
+        ss: @mutable [u64],
+        so: @mutable [bool],
+        ids: @[u64],
+        idx: u64
+    )
+        requires idx <= ids.length
+        terminates by ids.length - idx
+        crashes? Trap
+    {
+        match idx < ids.length {
+            false -> {},
+            true -> {
+                let sid: u64 = ids[idx];
+                require_true(!|sm|::enabled_signals_contains_slices(m, @ew[..], @ss[..], @so[..], sid));
+                require_true(|sm|::enabled_signals_insert_slices(m, ew, ss, so, sid));
+                insert_dense(m, ew, ss, so, ids, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_dense(
+        m: @|sm|::EnabledSignalSliceMeta,
+        ew: @[u64],
+        ss: @[u64],
+        so: @[bool],
+        ids: @[u64],
+        idx: u64
+    )
+        requires idx <= ids.length
+        terminates by ids.length - idx
+        crashes? Trap
+    {
+        match idx < ids.length {
+            false -> {},
+            true -> {
+                require_true(|sm|::enabled_signals_contains_slices(m, ew, ss, so, ids[idx]));
+                verify_dense(m, ew, ss, so, ids, idx + 1u64)
+            }
+        }
+    }
+
+    machine insert_sparse_range(
+        m: @mutable |sm|::EnabledSignalSliceMeta,
+        ew: @mutable [u64],
+        ss: @mutable [u64],
+        so: @mutable [bool],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 60u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        match step < limit {
+            false -> {},
+            true -> {
+                let sid: u64 = 1088u64 + step * 17u64;
+                require_true(|sm|::enabled_signals_insert_slices(m, ew, ss, so, sid));
+                require_true(|sm|::enabled_signals_insert_slices(m, ew, ss, so, sid));
+                insert_sparse_range(m, ew, ss, so, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine verify_sparse_range(
+        m: @|sm|::EnabledSignalSliceMeta,
+        ew: @[u64],
+        ss: @[u64],
+        so: @[bool],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 60u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        match step < limit {
+            false -> {},
+            true -> {
+                let sid: u64 = 1088u64 + step * 17u64;
+                require_true(|sm|::enabled_signals_contains_slices(m, ew, ss, so, sid));
+                verify_sparse_range(m, ew, ss, so, step + 1u64, limit)
+            }
+        }
+    }
+}
