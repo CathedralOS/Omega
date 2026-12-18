@@ -1074,6 +1074,83 @@ pub(crate) fn lower_machine_contracts(
     Ok(())
 }
 
+pub(crate) fn format_scalar_carrier_name(scalar_type: ScalarType) -> String {
+    match scalar_type {
+        ScalarType::Boolean => "bool".to_owned(),
+        ScalarType::Integer(int_type) => {
+            let prefix = match int_type.sign() {
+                IntegerSign::Signed => "i",
+                IntegerSign::Unsigned => "u",
+            };
+            match int_type.carrier() {
+                semantic_vocabulary::IntegerCarrier::Address => "address".to_owned(),
+                semantic_vocabulary::IntegerCarrier::Fixed
+                | semantic_vocabulary::IntegerCarrier::Unbounded => match int_type.bits() {
+                    Some(bits) => format!("{prefix}{bits}"),
+                    None => prefix.to_owned(),
+                },
+            }
+        }
+        ScalarType::IeeeFloat(format) => match format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => "f32".to_owned(),
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => "f64".to_owned(),
+        },
+        ScalarType::Callable(_) => "callable".to_owned(),
+    }
+}
+
+pub(crate) fn format_domain_membership_statement(
+    syntax: &syntax_trees::SyntaxTrees,
+    domain_def: Option<&DomainDefinition>,
+    carrier_label: Option<&str>,
+    fallback_name: &str,
+    const_arguments: &[String],
+) -> String {
+    let Some(definition) = domain_def else {
+        return format!("domain `{fallback_name}`");
+    };
+    let domain_name = definition.name.as_str(syntax);
+    let qualified_name = match carrier_label {
+        Some(carrier) if !domain_name.contains("::") => format!("{carrier}::{domain_name}"),
+        _ => domain_name.to_owned(),
+    };
+    let facts = syntax.items.proof_facts(definition.facts);
+    if facts.is_empty() {
+        return format!("domain `{qualified_name}`");
+    }
+    let const_param_names: Vec<String> = syntax
+        .items
+        .type_parameters(definition.type_parameters)
+        .iter()
+        .map(|param| param.name.as_str(syntax).to_owned())
+        .collect();
+    let rendered_facts: Vec<String> = facts
+        .iter()
+        .map(|fact| {
+            let clause_text =
+                clause_text_from_proof_fact(syntax, &const_param_names, &[], &[], false, fact);
+            let mut rendered = String::new();
+            for piece in &clause_text.pieces {
+                match piece {
+                    crate::Piece::Text(text) => rendered.push_str(text),
+                    crate::Piece::Formal(position) => {
+                        if let Some(arg) = const_arguments.get(*position) {
+                            rendered.push_str(arg);
+                        } else if let Some(param_name) = const_param_names.get(*position) {
+                            rendered.push_str(param_name);
+                        }
+                    }
+                }
+            }
+            rendered
+        })
+        .collect();
+    format!(
+        "domain `{qualified_name}` requires `{}`",
+        rendered_facts.join(", ")
+    )
+}
+
 fn clause_text_from_proof_fact(
     syntax: &syntax_trees::SyntaxTrees,
     formal_names: &[String],

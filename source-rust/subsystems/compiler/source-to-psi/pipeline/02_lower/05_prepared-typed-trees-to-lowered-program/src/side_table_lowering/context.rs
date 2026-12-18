@@ -2865,8 +2865,12 @@ impl<'a> SideTableContext<'a> {
             .type_reference_type(definition.target_type)
             .ok_or_else(invalid)?;
         let subject_row = self.typed.type_pool.row(subject).ok_or_else(invalid)?;
+        let effective_carrier = match self.records.get(carrier).map(|record| &record.shape) {
+            Some(StorageShape::Reference { referent, .. }) => *referent,
+            _ => carrier,
+        };
         if subject_row.kind != TypeKind::Data
-            || self.record_for_symbol(subject_row.data_first) != Some(carrier)
+            || self.record_for_symbol(subject_row.data_first) != Some(effective_carrier)
         {
             return Err(invalid());
         }

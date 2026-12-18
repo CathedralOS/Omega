@@ -1288,6 +1288,13 @@ impl Qualifications {
                         establishment_routes: None,
                         access_policy: None,
                     });
+                    self.domain_sources.push(DomainSource {
+                        application: DomainInstance {
+                            declaration: symbols::SymbolHandle::invalid(),
+                            identity: semantic_vocabulary::SemanticDomainId(0),
+                        },
+                        label: format!("`{identity}`"),
+                    });
                     self.policies.push((carrier, policy, id));
                     id
                 }

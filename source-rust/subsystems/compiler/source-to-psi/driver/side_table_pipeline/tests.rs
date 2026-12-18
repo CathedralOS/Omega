@@ -1136,7 +1136,7 @@ fn access_policy_contract_refusals() {
         ),
         (
             "shared_qualification_erasure/invalid_local",
-            "shared requalification must preserve",
+            "not one of the domain's establishment routes",
         ),
         (
             "structural_issuer_forwarding/invalid_local",
@@ -6402,4 +6402,51 @@ public machine main() -> u64 {
             .contains("requires contract for call emit from Impl::run")),
         "expected qualified conformance member name in rejection, got: {errors:?}"
     );
+}
+
+#[test]
+fn simd_scoped_selected_package_and_shared_erasure_diagnostics() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    for (case, fragments) in [
+        (
+            "simd_lane_bounds/invalid",
+            &["packed operation immediate out of range"][..],
+        ),
+        (
+            "scoped_scalar_initializer/invalid_local",
+            &[
+                "cannot prove the value of this cast is in the domain it adds",
+                "domain `u64::BelowIndex` requires `self < 4`",
+            ][..],
+        ),
+        (
+            "selected_scalar_initializer/invalid_local",
+            &[
+                "cannot prove the value of this cast is in the domain it adds",
+                "domain `i32::Selected` requires `self == 1 || self == 38`",
+            ][..],
+        ),
+        (
+            "some_package_lifetime/invalid",
+            &["conflicting generic arguments"][..],
+        ),
+        (
+            "shared_qualification_erasure/invalid_local",
+            &[
+                "this cast adds `Ticket::Other` in a machine that is not one of the domain's establishment routes",
+            ][..],
+        ),
+    ] {
+        let path = format!("samples/spec/language/{case}/main.omg");
+        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
+            panic!("{case} published without proof");
+        };
+        for fragment in fragments {
+            assert!(
+                errors.iter().any(|error| error.message.contains(fragment)),
+                "{case} expected fragment `{fragment}`, got {errors:?}"
+            );
+        }
+    }
 }
