@@ -646,6 +646,154 @@ public machine test_entry_receipt_and_application_custody(
     require_ok(|er|::check_entry_receipt_request(@bufs.attached.entry_receipt, @root_name[..], @mutable bufs.receipt) == |er|::ENTRY_ERR_NOT_PORTABLE);
 }
 
+machine fill_callback_roots(
+    callbacks: @mutable [|er|::TerminalAdmissionRoot],
+    callback_index: u64
+)
+    requires callback_index <= callbacks.length
+    terminates by callbacks.length - callback_index
+{
+    transition callback_index < callbacks.length {
+        false -> {},
+        true -> {
+            callbacks[callback_index] = |er|::TerminalAdmissionRoot {
+                ok: true,
+                error_code: |er|::ENTRY_OK,
+                machine_id: 1000u64 +% callback_index
+            };
+            fill_callback_roots(callbacks, callback_index + 1u64)
+        }
+    }
+}
+
+machine verify_callback_roots(
+    attached_roots: @[|er|::TerminalAdmissionRoot],
+    callback_index: u64,
+    callback_count: u64
+)
+    requires attached_roots.length >= 1u64 && callback_count <= attached_roots.length - 1u64 && callback_index <= callback_count
+    terminates by callback_count - callback_index
+    crashes? Trap
+{
+    transition callback_index < callback_count {
+        false -> {},
+        true -> {
+            let root: |er|::TerminalAdmissionRoot = attached_roots[1u64 + callback_index];
+            require_ok(root.ok && root.error_code == |er|::ENTRY_OK && root.machine_id == 1000u64 +% callback_index);
+            verify_callback_roots(attached_roots, callback_index + 1u64, callback_count)
+        }
+    }
+}
+
+public machine test_entry_receipt_unbounded_roots_slice(
+    bufs: @mutable CodecTestBufs
+)
+    satisfies CodecTests::run
+    crashes? Trap
+{
+    let semantic_id: |cm|::TerminalPsiIdentity = sample_psi_id(291u16, 9u8);
+    let signature_id: [u8; 32] = sample_digest(9u8);
+    let portable_meta: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(
+        semantic_id,
+        |cm|::InvocationCodeScope { has_scope: false, owner_token: 0u64 },
+        0u64,
+        0u64
+    );
+    let unit_entry: |er|::EntryMachineDesc = |er|::EntryMachineDesc {
+        resolved_count: 1u64,
+        machine_id: 21u64,
+        is_unit_result: true,
+        is_structural_result: false,
+        is_uefi_physical_image: false,
+        has_source_decl: true,
+        source_decl_id: 7u32
+    };
+    let adapter_entry: |er|::EntryMachineDesc = |er|::EntryMachineDesc {
+        resolved_count: 1u64,
+        machine_id: 22u64,
+        is_unit_result: false,
+        is_structural_result: true,
+        is_uefi_physical_image: true,
+        has_source_decl: true,
+        source_decl_id: 8u32
+    };
+    let custody_with_adapter: |er|::TerminalApplicationCustody = |er|::custody_prepare(true, unit_entry, true, signature_id, true, true, adapter_entry);
+    let custody_receipt_only: |er|::TerminalApplicationCustody = |er|::custody_prepare(true, unit_entry, true, signature_id, false, false, adapter_entry);
+
+    // 70 callbacks + 1 entry + 1 physical adapter = 72 roots (> legacy 64-root cap).
+    mutable callbacks: [|er|::TerminalAdmissionRoot; 70];
+    fill_callback_roots(@mutable callbacks[..], 0u64);
+    mutable roots_storage: [|er|::TerminalAdmissionRoot; 72];
+    mutable summary: |er|::AttachedApplicationRootsSummary;
+
+    // Negative twin: legacy fixed-64 wrapper refuses 70 callbacks.
+    let legacy_status: u8 = |er|::attach_application_roots(
+        @custody_with_adapter,
+        @portable_meta,
+        true,
+        |er|::ENTRY_OK,
+        @portable_meta,
+        @callbacks[..],
+        @mutable bufs.attached
+    );
+    require_ok(legacy_status == |er|::ENTRY_ERR_ROOT_CAPACITY && bufs.attached.root_count == 0u64);
+
+    // Negative twins: undersized slice (71 slots for 72 roots) and zero-length slice fail closed.
+    let undersized_status: u8 = |er|::attach_application_roots_into(
+        @custody_with_adapter,
+        @portable_meta,
+        true,
+        |er|::ENTRY_OK,
+        @portable_meta,
+        @callbacks[..],
+        @mutable roots_storage[0u64..71u64],
+        @mutable summary
+    );
+    require_ok(undersized_status == |er|::ENTRY_ERR_ROOT_CAPACITY && summary.status == |er|::ENTRY_ERR_ROOT_CAPACITY && summary.root_count == 0u64);
+
+    let zero_slice_status: u8 = |er|::attach_application_roots_into(
+        @custody_with_adapter,
+        @portable_meta,
+        true,
+        |er|::ENTRY_OK,
+        @portable_meta,
+        @callbacks[0u64..0u64],
+        @mutable roots_storage[0u64..0u64],
+        @mutable summary
+    );
+    require_ok(zero_slice_status == |er|::ENTRY_ERR_ROOT_CAPACITY && summary.root_count == 0u64);
+
+    // Positive run: receipt-only custody (has_composition = false) succeeds even with zero-length root slice.
+    let receipt_only_status: u8 = |er|::attach_application_roots_into(
+        @custody_receipt_only,
+        @portable_meta,
+        true,
+        |er|::ENTRY_OK,
+        @portable_meta,
+        @callbacks[..],
+        @mutable roots_storage[0u64..0u64],
+        @mutable summary
+    );
+    require_ok(receipt_only_status == |er|::ENTRY_OK && summary.root_count == 0u64 && summary.entry_receipt.present);
+
+    // Positive run: 72 roots attach cleanly beyond the legacy 64-root ceiling.
+    let status: u8 = |er|::attach_application_roots_into(
+        @custody_with_adapter,
+        @portable_meta,
+        true,
+        |er|::ENTRY_OK,
+        @portable_meta,
+        @callbacks[..],
+        @mutable roots_storage[..],
+        @mutable summary
+    );
+    require_ok(status == |er|::ENTRY_OK && summary.status == |er|::ENTRY_OK && summary.root_count == 72u64);
+    require_ok(roots_storage[0u64].ok && roots_storage[0u64].machine_id == 21u64);
+    verify_callback_roots(@roots_storage[..], 0u64, 70u64);
+    require_ok(roots_storage[71u64].ok && roots_storage[71u64].machine_id == 22u64);
+    require_ok(summary.entry_receipt.present && summary.entry_receipt.artifact_ok);
+}
+
 public machine test_inspection_reads_independent_records(
     bufs: @mutable CodecTestBufs
 )
