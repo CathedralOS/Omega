@@ -164,7 +164,7 @@ machine empty_lists(
 // until the body reader can bind the predicates to every incoming call.
 public data CallableHeader {
     case OtherShape;
-    case Checked(entry_requires: bool, local_terminates: bool);
+    case Checked(entry_requires: bool, local_terminates: bool, services: u64);
 }
 
 public machine callable_header(
@@ -252,8 +252,53 @@ machine evaluation(
     transition {
         !display_name(bytes, name, expected, supplies_body) -> CallableHeader::OtherShape,
         !matching_custody(bytes, pos, package) -> CallableHeader::OtherShape,
-        // No services, suspension or blocking. Check local termination against the body.
-        !count_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> CallableHeader::OtherShape,
+        _ -> {
+            let start: u64 = pos.offset;
+            mutable names: [|prefix|::IdentitySlot; 128];
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            transition {
+                !count.ok || (count.value != 0 && !supplies_body) || count.value as u64 > names.length -> CallableHeader::OtherShape,
+                !service_names(bytes, pos, @mutable names[..count.value as u64], 0) -> CallableHeader::OtherShape,
+                _ -> evaluation_flags(bytes, pos, start)
+            }
+        }
+    }
+}
+
+// Only machine declarations may carry evaluation reach. The catalog
+// holds up to 128 services. Validate framing before saving the list.
+machine service_names(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    names: @mutable [|prefix|::IdentitySlot],
+    index: u64
+) -> bool
+    requires index <= names.length
+    terminates by names.length - index
+{
+    transition index == names.length {
+        true -> true,
+        false -> {
+            mutable reader: |record|::WireReader = |record|::WireReader { offset: pos.offset };
+            let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable reader, bytes);
+            pos.offset = reader.offset;
+            names[index] = |prefix|::IdentitySlot { start: name.start, end: name.start +| name.len };
+            transition name.status == |error|::CODEC_OK && name.len != 0 {
+                true -> service_names(bytes, pos, names, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine evaluation_flags(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    start: u64
+) -> CallableHeader {
+    transition {
+        // No suspension or blocking. Check local termination against the body.
+        !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> CallableHeader::OtherShape,
         _ -> {
             let local: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
             let entry: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
@@ -264,7 +309,8 @@ machine evaluation(
                 !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
                 _ -> CallableHeader::Checked {
                         entry_requires: entry.value == 1,
-                        local_terminates: local.value == 1
+                        local_terminates: local.value == 1,
+                        services: start
                     }
             }
         }
@@ -481,6 +527,7 @@ public data GraphMachine [copy] {
     decl: ScalarDeclarationLayout;
     callable: u32;
     entry_requires: bool;
+    evaluation_services: u64;
     owns_obligations: bool;
     first_call: u64;
     call_count: u64;
@@ -643,9 +690,9 @@ public machine bind_program_graph(
             false,
         root == 0 && !selected_seals(@all, count, evidence, checked, 0) -> false,
         root != 0 && !select_closure(graph, root, evidence, checked) -> false,
-        counts.concrete_reach_count > tables.concrete_reach.length -> false,
+        counts.service_count > tables.services.length || counts.concrete_reach_count > tables.concrete_reach.length -> false,
         !installed_services(@tables.concrete_reach[..counts.concrete_reach_count], @tables.boundary_machines[..counts.boundary_machine_count], 0) -> false,
-        _ -> bind_machines(bytes, tables, graph, root, @tables.concrete_reach[..counts.concrete_reach_count], 0)
+        _ -> bind_machines(bytes, tables, identities, counts.service_count, graph, root, @tables.concrete_reach[..counts.concrete_reach_count], 0)
     }
 }
 
@@ -1016,11 +1063,12 @@ machine headers(
                 identity >= names.length || identity > 4294967295u64 -> false,
                 _ ->
                     match callable_header(bytes, p, (row_index + 1) as u32, identity as u32, row_index < graph.count, names[identity]) {
-                        CallableHeader::Checked { entry_requires, local_terminates } -> {
+                        CallableHeader::Checked { entry_requires, local_terminates, services } -> {
                             match row_index < graph.count && row_index < graph.rows.length {
                                 true -> {
                                     graph.rows[row_index].decl.local_terminates = local_terminates;
                                     graph.rows[row_index].entry_requires = entry_requires;
+                                    graph.rows[row_index].evaluation_services = services;
                                     graph.has_entry_requirements = graph.has_entry_requirements || entry_requires;
                                 },
                                 false -> {}
@@ -1449,9 +1497,104 @@ machine closed_reach(
     }
 }
 
+public machine service_identity(
+    tables: @|catalog|::ModuleCatalogTables,
+    id: u64,
+    left: u64
+) -> u32
+    terminates by left
+{
+    transition {
+        left == 0 || left > tables.services.length -> 0,
+        tables.services[left - 1].service_id == id -> tables.services[left - 1].identity,
+        _ -> service_identity(tables, id, left - 1)
+    }
+}
+
+// The Rust writer can omit evaluation names. When present, the names
+// must describe the same closed reach as the checked machine envelope.
+// Neither spelling grants authority to call another service.
+public machine evaluation_reach(
+    bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    identities: @[|prefix|::IdentitySlot],
+    service_count: u64,
+    start: u64,
+    envelope: |ccat|::EnvelopeSummary
+) -> bool {
+    mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: start };
+    mutable ids: |cursor|::Cursor = |cursor|::Cursor { offset: envelope.service_reach_start };
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable p);
+    let length: u64 = count.value as u64;
+    mutable names: [|prefix|::IdentitySlot; 128];
+    transition {
+        !count.ok -> false,
+        length == 0 -> true,
+        service_count > tables.services.length || length > names.length || length != envelope.service_reach_count || !count_is(bytes, @mutable ids, count.value) ->
+            false,
+        !service_names(bytes, @mutable p, @mutable names[..length], 0) -> false,
+        _ -> matches(bytes, tables, identities, service_count, @mutable names[..length], @mutable ids, length)
+    }
+
+    // Headers sort by text, envelopes by numeric service ID. Consume each
+    // name once so a duplicate cannot stand in for a missing service.
+    machine matches(
+        bytes: @[u8],
+        tables: @|catalog|::ModuleCatalogTables,
+        identities: @[|prefix|::IdentitySlot],
+        service_count: u64,
+        names: @mutable [|prefix|::IdentitySlot],
+        ids: @mutable |cursor|::Cursor,
+        left: u64
+    ) -> bool
+        requires left <= names.length
+        terminates by left
+    {
+        transition left == 0 {
+            true -> true,
+            false -> {
+                let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, ids);
+                let key: u64 = service_identity(tables, id.value, service_count) as u64;
+                transition {
+                    !id.ok || key == 0 || key >= identities.length -> false,
+                    _ -> {
+                        let slot: u64 = find(bytes, @names[..left], identities[key], 0);
+                        transition slot < left {
+                            false -> false,
+                            true -> {
+                                names[slot] = names[left - 1];
+                                matches(bytes, tables, identities, service_count, names, ids, left - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find(
+        bytes: @[u8],
+        names: @[|prefix|::IdentitySlot],
+        key: |prefix|::IdentitySlot,
+        index: u64
+    ) -> u64
+        requires index <= names.length
+        terminates by names.length - index
+    {
+        transition {
+            index == names.length -> index,
+            key.start < key.end && key.end <= bytes.length && key.end - key.start == names[index].end -| names[index].start && same(bytes, key.start, names[index].start, key.end - key.start) ->
+                index,
+            _ -> find(bytes, names, key, index + 1)
+        }
+    }
+}
+
 machine bind_machines(
     bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
+    identities: @[|prefix|::IdentitySlot],
+    service_count: u64,
     graph: @mutable ScalarGraph,
     root: u64,
     roots: @[u64],
@@ -1483,6 +1626,7 @@ machine bind_machines(
                         row.decl.machine != tables.machines[slot].body.machine_id || start >= end || end > bytes.length -> false,
                         !envelope.present || envelope.owner_id != row.decl.machine || !closed_reach(bytes, roots, owner == root, envelope.envelope) || envelope.envelope.invocation_count != 0 || envelope.envelope.suspends || envelope.envelope.blocks || envelope.envelope.termination_premise_count != 0 ->
                             false,
+                        !evaluation_reach(bytes, tables, identities, service_count, row.evaluation_services, envelope.envelope) -> false,
                         behavior.machine_id != row.decl.machine || behavior.operation_count < row.call_count -> false,
                         row.first_call > graph.sites.length || row.call_count > graph.sites.length - row.first_call -> false,
                         behavior.end > bytes.length -> false,
@@ -1501,7 +1645,7 @@ machine bind_machines(
                             graph.rows[index].decl.machine_start = start;
                             graph.rows[index].decl.envelope_terminates = envelope.envelope.terminates;
                             graph.rows[index].decl.machine_end = end;
-                            bind_machines(bytes, tables, graph, root, roots, index + 1)
+                            bind_machines(bytes, tables, identities, service_count, graph, root, roots, index + 1)
                         }
                     }
                 }

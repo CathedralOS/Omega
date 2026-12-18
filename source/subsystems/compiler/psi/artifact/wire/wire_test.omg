@@ -751,7 +751,7 @@ machine matches_header(
 ) -> bool {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 5 };
     match |scalar_scope|::callable_header(record, @mutable pos, 1, 2, supplies_body, |prefix|::IdentitySlot { start: 4, end: 5 }) {
-        |scalar_scope|::CallableHeader::Checked { entry_requires, local_terminates } ->
+        |scalar_scope|::CallableHeader::Checked { entry_requires, local_terminates,.. } ->
             pos.offset == record.length && entry_requires == requires_entry && local_terminates == terminates_locally,
         _ -> false
     }
@@ -778,6 +778,21 @@ public machine test_toolchain_callable_header()
     row[38] = 1;
     row[43] = 1;
     require_true(machine_header_matches(@row[..], false, true));
+    // A hosted machine may name its evaluation services before the flags.
+    mutable named: [u8; 53];
+    require_true(|bytes|::write_bytes(@mutable named[..], 0, @row[..32]).ok);
+    named[28] = 1;
+    named[32] = 1;
+    named[36] = 120;
+    require_true(|bytes|::write_bytes(@mutable named[..], 37, @row[32..]).ok);
+    require_true(machine_header_matches(@named[..], false, true));
+    named[16] = 0;
+    require_true(!matches_header(@named[..], false, false, true));
+    named[16] = 1;
+    named[32] = 0;
+    require_true(!machine_header_matches(@named[..], false, true));
+    named[32] = 255;
+    require_true(!machine_header_matches(@named[..], false, true));
     require_true(!machine_header_matches(@row[0..47], false, true));
     row[34] = 0;
     require_true(machine_header_matches(@row[..], false, false));
@@ -799,6 +814,42 @@ public machine test_toolchain_callable_header()
     row[14] = 0;
     row[26] = 121;
     require_true(!machine_header_matches(@row[..], false, true));
+}
+
+public machine test_evaluation_services_follow_identity_across_different_orders()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+{
+    // Text order A, B. Service IDs 1, 2 name B, A respectively.
+    mutable bytes: [u8; 36];
+    bytes[0] = 65;
+    bytes[1] = 66;
+    bytes[2] = 2;
+    bytes[6] = 1;
+    bytes[10] = 65;
+    bytes[11] = 1;
+    bytes[15] = 66;
+    bytes[16] = 2;
+    bytes[20] = 1;
+    bytes[28] = 2;
+    mutable tables: |catalog|::ModuleCatalogTables;
+    tables.services[0].service_id = 1;
+    tables.services[0].identity = 2;
+    tables.services[1].service_id = 2;
+    tables.services[1].identity = 1;
+    mutable names: [|prefix|::IdentitySlot; 3];
+    names[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
+    names[2] = |prefix|::IdentitySlot { start: 1, end: 2 };
+    let reach: |ccat|::EnvelopeSummary = |ccat|::EnvelopeSummary { service_reach_start: 16, service_reach_count: 2, .. };
+    require_true(|scalar_scope|::evaluation_reach(@bytes[..], @tables, @names[..], 2, 2, reach));
+    bytes[15] = 65;
+    require_true(!|scalar_scope|::evaluation_reach(@bytes[..], @tables, @names[..], 2, 2, reach));
+    bytes[15] = 67;
+    require_true(!|scalar_scope|::evaluation_reach(@bytes[..], @tables, @names[..], 2, 2, reach));
+    bytes[2] = 1;
+    require_true(!|scalar_scope|::evaluation_reach(@bytes[..], @tables, @names[..], 2, 2, reach));
+    bytes[2] = 0;
+    require_true(|scalar_scope|::evaluation_reach(@bytes[..], @tables, @names[..], 2, 2, reach));
 }
 
 public machine test_package_callable_header()
