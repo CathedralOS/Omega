@@ -505,3 +505,166 @@ public machine test_unbounded_fences_over_64_nodes()
     ));
     require_true(verify_all_fenced(@out_fences[..], 80u64, |fn_|::FENCE_UNKNOWN_ACCESS, 0u64));
 }
+
+machine init_liveness_chain(
+    uses_masks: @mutable [u64],
+    def_masks: @mutable [u64],
+    succ_offsets: @mutable [u64],
+    succ_targets: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count >= 1u64
+        && count <= 1000u64
+        && count <= uses_masks.length
+        && count <= def_masks.length
+        && count + 1u64 <= succ_offsets.length
+        && count <= succ_targets.length
+        && idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {
+            succ_offsets[count] = count - 1u64;
+        },
+        false -> {
+            uses_masks[idx] = match idx + 1u64 == count {
+                true -> 5u64,
+                false -> 0u64
+            };
+            def_masks[idx] = match idx == 40u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            succ_offsets[idx] = idx;
+            match idx + 1u64 < count {
+                true -> {
+                    succ_targets[idx] = idx + 1u64;
+                },
+                false -> {}
+            };
+            init_liveness_chain(uses_masks, def_masks, succ_offsets, succ_targets, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_wide_perm_catalog(
+    types: @mutable [|pm|::TypePermDesc],
+    children: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count >= 1u64 && count <= 80u64 && count <= types.length && 320u64 <= children.length && idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let is_leaf: bool = idx + 1u64 == count;
+            let child_start: u64 = idx * 4u64;
+            match is_leaf {
+                true -> {
+                    types[idx] = |pm|::TypePermDesc {
+                        id: idx + 1u64,
+                        shape: |pm|::SHAPE_OTHER,
+                        multiplicity: |pm|::MULT_AFFINE,
+                        is_copyable: false,
+                        has_nominal_cleanup: true,
+                        nominal_cleanup_valid: true,
+                        owns_linear_claim: false,
+                        no_code_affine_cleanup: false,
+                        descriptor_cleanup: false,
+                        has_literal_array_len: false,
+                        array_element: 0u64,
+                        has_erased_field: false,
+                        child_start: 0u64,
+                        child_len: 0u64
+                    };
+                },
+                false -> {
+                    let next_id: u64 = idx + 2u64;
+                    children[child_start] = next_id;
+                    children[child_start + 1u64] = next_id;
+                    children[child_start + 2u64] = next_id;
+                    children[child_start + 3u64] = next_id;
+                    types[idx] = |pm|::TypePermDesc {
+                        id: idx + 1u64,
+                        shape: |pm|::SHAPE_RECORD_SUM_MIXED,
+                        multiplicity: |pm|::MULT_AFFINE,
+                        is_copyable: false,
+                        has_nominal_cleanup: false,
+                        nominal_cleanup_valid: false,
+                        owns_linear_claim: false,
+                        no_code_affine_cleanup: false,
+                        descriptor_cleanup: false,
+                        has_literal_array_len: false,
+                        array_element: 0u64,
+                        has_erased_field: false,
+                        child_start: child_start,
+                        child_len: 4u64
+                    };
+                }
+            };
+            init_wide_perm_catalog(types, children, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_liveness_and_permissions_unbounded_above_64()
+    satisfies PlainAffineTests::run
+    crashes? Trap
+{
+    // 1. 80-block CSR backward liveness chain (> 64 MAX_BLOCKS cap):
+    // block 79 uses bits {0, 2} (mask 5), block 40 kills bit 0 (mask 1).
+    mutable uses_masks: [u64; 80];
+    mutable def_masks: [u64; 80];
+    mutable succ_offsets: [u64; 81];
+    mutable succ_targets: [u64; 80];
+    mutable live_out: [u64; 80];
+    init_liveness_chain(@mutable uses_masks[..], @mutable def_masks[..], @mutable succ_offsets[..], @mutable succ_targets[..], 80u64, 0u64);
+    require_true(|pae|::pa_compute_live_entries_csr(
+        80u64,
+        @uses_masks[..],
+        @def_masks[..],
+        @succ_offsets[..],
+        @succ_targets[0u64..79u64],
+        @mutable live_out[..]
+    ));
+    require_true(live_out[0u64] == 4u64 && live_out[40u64] == 4u64 && live_out[41u64] == 5u64 && live_out[79u64] == 5u64);
+
+    // Negative twin: out-of-range successor target fails closed.
+    succ_targets[10u64] = 80u64;
+    require_true(!|pae|::pa_compute_live_entries_csr(
+        80u64,
+        @uses_masks[..],
+        @def_masks[..],
+        @succ_offsets[..],
+        @succ_targets[0u64..79u64],
+        @mutable live_out[..]
+    ));
+    // Negative twin: undersized succ_offsets fails closed.
+    succ_targets[10u64] = 11u64;
+    require_true(!|pae|::pa_compute_live_entries_csr(
+        80u64,
+        @uses_masks[..],
+        @def_masks[..],
+        @succ_offsets[0u64..80u64],
+        @succ_targets[0u64..79u64],
+        @mutable live_out[..]
+    ));
+
+    // 2. 80-type catalog with 316 child slots (> 64 MAX_TYPES and > 256 children caps).
+    mutable types: [|pm|::TypePermDesc; 80];
+    mutable children: [u64; 320];
+    mutable rows_scratch: [u32; 80];
+    init_wide_perm_catalog(@mutable types[..], @mutable children[..], 80u64, 0u64);
+    require_true(|pae|::pa_validate_type_permissions_unbounded(@types[..], 80u64, @children[0u64..316u64]) == |pm|::PERM_OK);
+    require_true(|pae|::pa_prepare_disposition_with_scratch(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[..]) == |pm|::DISP_TRUE);
+
+    // Negative twin: undersized rows_scratch (< 80) fails closed to DISP_UNSET.
+    require_true(|pae|::pa_prepare_disposition_with_scratch(@types[..], 80u64, @children[0u64..316u64], 1u64, @mutable rows_scratch[0u64..64u64]) == |pm|::DISP_UNSET);
+
+    // Negative twin: copyable parent at slot 78 containing non-copyable leaf 79 fails closed.
+    types[78u64].is_copyable = true;
+    require_true(|pae|::pa_validate_type_permissions_unbounded(@types[..], 80u64, @children[0u64..316u64]) == |pm|::PERM_ERR_ERASES_OBLIGATION);
+}

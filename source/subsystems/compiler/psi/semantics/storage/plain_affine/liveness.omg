@@ -145,3 +145,180 @@ public machine borrowed_address_is_live(
             }
     }
 }
+
+/// Unbounded flat-CSR backward block-transfer liveness fixed-point lifting the
+/// 64-block `MAX_BLOCKS` bitmask cap:
+/// `live[b] = uses[b] | (union_{s in succs[b]} live[s] & ~defs[b])`.
+/// Sweeps blocks in reverse order for fast DAG convergence and fails closed
+/// (`false`) if any slice is undersized, `succ_offsets` is non-monotone or
+/// exceeds `succ_targets.length`, or any successor target is >= `block_count`.
+public machine compute_live_entries_csr(
+    block_count: u64,
+    uses_masks: @[u64],
+    def_masks: @[u64],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    live_out: @mutable [u64]
+) -> bool {
+    match block_count > 1000000u64 || block_count > uses_masks.length || block_count > def_masks.length || block_count > live_out.length || block_count + 1u64 > succ_offsets.length {
+        true -> false,
+        false ->
+            match !validate_csr(block_count, succ_offsets, succ_targets, 0u64) {
+                true -> false,
+                false -> {
+                    zero_live_csr(block_count, live_out, 0u64);
+                    rounds_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, block_count + 1u64)
+                }
+            }
+    }
+
+    machine validate_span(
+        block_count: u64,
+        succ_targets: @[u64],
+        cursor: u64,
+        end_pos: u64
+    ) -> bool
+        requires cursor <= end_pos && end_pos <= succ_targets.length
+        terminates by end_pos - cursor
+    {
+        transition cursor < end_pos {
+            false -> true,
+            true ->
+                match succ_targets[cursor] < block_count {
+                    false -> false,
+                    true -> validate_span(block_count, succ_targets, cursor + 1u64, end_pos)
+                }
+        }
+    }
+
+    machine validate_csr(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        b: u64
+    ) -> bool
+        requires block_count <= 1000000u64 && block_count + 1u64 <= succ_offsets.length && b <= block_count
+        terminates by block_count - b
+    {
+        transition b < block_count {
+            false -> true,
+            true -> {
+                let start: u64 = succ_offsets[b];
+                let end_pos: u64 = succ_offsets[b + 1u64];
+                match start <= end_pos && end_pos <= succ_targets.length {
+                    false -> false,
+                    true ->
+                        match validate_span(block_count, succ_targets, start, end_pos) {
+                            false -> false,
+                            true -> validate_csr(block_count, succ_offsets, succ_targets, b + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine zero_live_csr(
+        block_count: u64,
+        live_out: @mutable [u64],
+        i: u64
+    )
+        requires block_count <= live_out.length && i <= block_count
+        terminates by block_count - i
+    {
+        transition i < block_count {
+            true -> {
+                live_out[i] = 0u64;
+                zero_live_csr(block_count, live_out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine union_succs_csr(
+        block_count: u64,
+        succ_targets: @[u64],
+        live_out: @[u64],
+        cursor: u64,
+        end_pos: u64,
+        acc: u64
+    ) -> u64
+        requires block_count <= live_out.length && cursor <= end_pos && end_pos <= succ_targets.length
+        terminates by end_pos - cursor
+    {
+        transition cursor < end_pos {
+            false -> acc,
+            true -> {
+                let target: u64 = succ_targets[cursor];
+                let next_acc: u64 = match target < block_count {
+                    true -> acc | live_out[target],
+                    false -> acc
+                };
+                union_succs_csr(block_count, succ_targets, live_out, cursor + 1u64, end_pos, next_acc)
+            }
+        }
+    }
+
+    machine sweep_reverse_csr(
+        block_count: u64,
+        uses_masks: @[u64],
+        def_masks: @[u64],
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        live_out: @mutable [u64],
+        remaining: u64,
+        changed: bool
+    ) -> bool
+        requires block_count <= 1000000u64
+            && block_count <= uses_masks.length
+            && block_count <= def_masks.length
+            && block_count + 1u64 <= succ_offsets.length
+            && block_count <= live_out.length
+            && remaining <= block_count
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> changed,
+            false -> {
+                let b: u64 = remaining - 1u64;
+                let start: u64 = succ_offsets[b];
+                let end_pos: u64 = succ_offsets[b + 1u64];
+                let out_union: u64 = match start <= end_pos && end_pos <= succ_targets.length {
+                    true -> union_succs_csr(block_count, succ_targets, @live_out[..], start, end_pos, 0u64),
+                    false -> 0u64
+                };
+                let before: u64 = (out_union & ~def_masks[b]) | uses_masks[b];
+                let did_change: bool = live_out[b] != before;
+                live_out[b] = before;
+                sweep_reverse_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, b, changed || did_change)
+            }
+        }
+    }
+
+    machine rounds_csr(
+        block_count: u64,
+        uses_masks: @[u64],
+        def_masks: @[u64],
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        live_out: @mutable [u64],
+        remaining_rounds: u64
+    ) -> bool
+        requires block_count <= 1000000u64
+            && block_count <= uses_masks.length
+            && block_count <= def_masks.length
+            && block_count + 1u64 <= succ_offsets.length
+            && block_count <= live_out.length
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds == 0u64 {
+            true -> false,
+            false -> {
+                let changed: bool = sweep_reverse_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, block_count, false);
+                match changed {
+                    false -> true,
+                    true -> rounds_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, remaining_rounds - 1u64)
+                }
+            }
+        }
+    }
+}
