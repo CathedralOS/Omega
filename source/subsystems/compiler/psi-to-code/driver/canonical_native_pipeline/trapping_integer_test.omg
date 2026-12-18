@@ -18,6 +18,8 @@ public data TrappingIntegerTestBufs {
     psiart_bytes: [u8; 16384];
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     image_output: [u8; 65536];
+    ids: [|semantic_prefix|::IdentitySlot; 8192];
+    inspection: |scalar_inspection|::InspectionWorkspace;
 }
 
 public data TrappingIntegerTestFn = machine(bufs: @mutable TrappingIntegerTestBufs) crashes? Trap;
@@ -202,20 +204,21 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
             _ -> false
         }
     );
-    require_ok(
-        match |scalar_inspection|::read_for_native_admission(
-                bytes,
-                |closed_module|::default_load_limits(),
-                "linux_x86_64",
-                @mutable bufs.bridge_workspace.parameters[..],
-                @mutable bufs.bridge_workspace.operations[..],
-                @mutable bufs.bridge_workspace.arguments[..]
-            ) {
-            |scalar_inspection|::Inspection::Program { summary } ->
-                summary.count == 1 && summary.machines[0].body.has_trapping_integer && !|scalar_body|::supports_scalar_output(@summary.machines[0].body),
-            _ -> false
-        }
+    let inspected_status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
+        bytes,
+        |closed_module|::default_load_limits(),
+        "linux_x86_64",
+        @mutable bufs.bridge_workspace.parameters[..],
+        @mutable bufs.bridge_workspace.operations[..],
+        @mutable bufs.bridge_workspace.arguments[..],
+        true,
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
     );
+    require_ok(inspected_status in |scalar_inspection|::InspectionStatus::Program);
+    require_ok(bufs.inspection.summary.count == 1);
+    require_ok(bufs.inspection.summary.machines[0].body.has_trapping_integer);
+    require_ok(!|scalar_body|::supports_scalar_output(@bufs.inspection.summary.machines[0].body));
     let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         bytes,
         |target_profile_mod|::PROFILE_LINUX_X64,

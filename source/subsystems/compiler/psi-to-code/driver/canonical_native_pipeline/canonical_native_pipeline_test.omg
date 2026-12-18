@@ -15,8 +15,12 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
+use canonical_native_pipeline_entrypoints.omg as entry;
 use psiart_to_canonical_native.omg as psiart_bridge;
 use value_types.omg;
+use zeroed_record_fields.omg as zrf;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 
 public data CanonicalNativeTestBufs {
     publish_input: |canonical_publish|::CanonicalPublishInput;
@@ -1478,4 +1482,51 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
         @bufs.publish_input.blocks.params[..0],
         @bufs.publish_input.ops[2..3]
     ));
+}
+
+public trait CanonicalNativeEntrypointsTests {
+    machine run(
+        bufs: @mutable CanonicalNativeTestBufs
+    )
+        crashes? Trap;
+}
+
+public machine test_canonical_native_pipeline_entrypoints(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativeEntrypointsTests::run
+    crashes? Trap
+{
+    // 1. canonical_native_pipeline: ABI lookup for Linux x64 vs unknown profile.
+    let linux_abi: u8 = |entry|::abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
+    let arm64_abi: u8 = |entry|::abi_for_profile(|target_profile_mod|::PROFILE_LINUX_ARM64);
+    require_ok(linux_abi != arm64_abi);
+
+    // 2. dense_values: mutable borrow passes by address (width 1); shared borrow preserves field count.
+    let mut_row: |inputs|::Input = |inputs|::Input { access: |selectors|::ACCESS_MUTABLE_BORROW, count: 4u64, .. };
+    let shared_row: |inputs|::Input = |inputs|::Input { access: |selectors|::ACCESS_SHARED_BORROW, count: 4u64, .. };
+    require_ok(|entry|::dense_value_by_address(mut_row) && |entry|::dense_value_width(mut_row) == 1u64);
+    require_ok(!|entry|::dense_value_by_address(shared_row) && |entry|::dense_value_width(shared_row) == 4u64);
+
+    // 3. psiart_to_canonical_native: empty bytes fail closed cleanly.
+    let empty_bytes: [u8; 0] = [];
+    let failed_res: |driver|::CanonicalNativeResult = |entry|::compile_psiart_v4(
+        @empty_bytes[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!failed_res.admitted);
+
+    // 4. value_types: zero wire id returns unknown type (tag 0).
+    mutable vtypes: |value_types|::ValueTypeTable;
+    require_ok(|entry|::value_type_get(@vtypes, 0u64).tag == 0u8);
+
+    // 5. zeroed_record_fields: valid binding passes; zero register fails closed.
+    mutable locals: |zrf|::LocalFields;
+    locals.layout.first[0u64] = 0u8;
+    locals.layout.fields[0u64] = |scalar_body|::unsigned_type(64u16);
+    locals.layout.fields[1u64] = |scalar_body|::unsigned_type(64u16);
+    require_ok(|entry|::bind_zeroed_record(@mutable locals, 1u64, 1u64, 2u64));
+    require_ok(!|entry|::bind_zeroed_record(@mutable locals, 2u64, 0u64, 2u64));
 }
