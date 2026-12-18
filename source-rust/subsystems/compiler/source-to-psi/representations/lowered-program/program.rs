@@ -601,6 +601,10 @@ pub enum LoweredBuildSelection {
         source_span: source_text::SourceSpan,
         service_path: String,
     },
+    EnableUnsafe {
+        source_span: source_text::SourceSpan,
+        atom: language_core::core_vocabulary::UnsafeAtom,
+    },
 }
 
 /// A named Build operand retains each authored component and the application

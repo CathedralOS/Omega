@@ -4019,3 +4019,54 @@ fn infers_const_array_extent_generic_parameter_from_fixed_array_argument() {
         typed.refusal_messages
     );
 }
+
+#[test]
+fn enforces_const_trait_type_arguments_on_machine_calls() {
+    let common = "
+        data FirstFrame [copy] { bits: u8; }
+        data SecondFrame [copy] { bits: u8; }
+        trait TryFrom<Source, Dest> {
+            machine try_from(source: Source) -> Dest;
+        }
+        ReadFirst satisfies TryFrom<FirstFrame, u8> {
+            machine try_from(source: FirstFrame) -> u8 { source.bits }
+        }
+        ReadSecond satisfies TryFrom<SecondFrame, u8> {
+            machine try_from(source: SecondFrame) -> u8 { source.bits }
+        }
+        machine observe<const Reader: TryFrom<FirstFrame, u8>>(source: FirstFrame) -> u8 {
+            Reader::try_from(source)
+        }
+    ";
+    let valid = format!(
+        "{common} machine main() -> u8 {{ observe::<ReadFirst>(FirstFrame {{ bits: 7u8 }}) }}"
+    );
+    let typed_valid = parse_resolve_and_type(&valid);
+    assert!(
+        typed_valid.typed.is_ok(),
+        "matching TryFrom<FirstFrame, u8> conformance must pass Stage 03, got {:?}",
+        typed_valid.typed.refusals()
+    );
+
+    let invalid = format!(
+        "{common} machine main() -> u8 {{ observe::<ReadSecond>(FirstFrame {{ bits: 7u8 }}) }}"
+    );
+    let typed_invalid = parse_resolve_and_type(&invalid);
+    assert!(
+        typed_invalid
+            .typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+        "mismatched TryFrom<SecondFrame, u8> conformance must refuse with ContractMismatch, got {:?}",
+        typed_invalid.typed.refusals()
+    );
+    assert!(
+        typed_invalid
+            .refusal_messages
+            .iter()
+            .any(|message| message.contains("TryFrom")),
+        "expected diagnostic naming TryFrom, got {:?}",
+        typed_invalid.refusal_messages
+    );
+}

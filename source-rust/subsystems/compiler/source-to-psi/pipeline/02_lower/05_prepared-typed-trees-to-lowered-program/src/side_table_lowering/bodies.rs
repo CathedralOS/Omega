@@ -180,6 +180,7 @@ pub(crate) fn lower_const_initializer_body(
         active_dispatch_case: None,
         assembly_target_requirement: Default::default(),
         skip_top_level_const_fold: true,
+        erased_context: false,
         block_floor: None,
     };
     let expr = lowerer.lower_expression(initializer)?;
@@ -552,6 +553,8 @@ pub(crate) struct SlotScope {
     borrowed_slots: Vec<Option<language_core::ReferenceAccess>>,
     homed_slots: Vec<bool>,
     mutable_slots: Vec<bool>,
+    erased_slots: Vec<bool>,
+    slot_lifetimes: Vec<Option<String>>,
     slot_domains: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
     markers: Vec<(usize, domain_indices::Marker)>,
     openings: Vec<(usize, crate::read::field_openings::FieldOpening)>,
@@ -575,6 +578,15 @@ impl SlotScope {
         self.homed_slots.resize(signature.parameters.len(), false);
         self.mutable_slots.clear();
         self.mutable_slots.resize(signature.parameters.len(), false);
+        self.erased_slots.clear();
+        self.erased_slots.resize(signature.parameters.len(), false);
+        for (position, erased) in self.erased_slots.iter_mut().enumerate() {
+            if signature.is_erased(position) {
+                *erased = true;
+            }
+        }
+        self.slot_lifetimes.clear();
+        self.slot_lifetimes.resize(signature.parameters.len(), None);
         self.slot_domains.clear();
         self.markers.clear();
         self.openings.clear();
@@ -616,9 +628,31 @@ impl SlotScope {
         self.borrowed_slots.push(None);
         self.homed_slots.push(false);
         self.mutable_slots.push(false);
+        self.erased_slots.push(false);
+        self.slot_lifetimes.push(None);
         self.slot_domains.push(None);
         self.bind_formal(slot, symbol_id, name);
         slot
+    }
+
+    pub(super) fn is_erased(&self, slot: usize) -> bool {
+        self.erased_slots.get(slot).copied().unwrap_or(false)
+    }
+
+    fn mark_erased(&mut self, slot: usize) {
+        if let Some(entry) = self.erased_slots.get_mut(slot) {
+            *entry = true;
+        }
+    }
+
+    fn set_lifetime(&mut self, slot: usize, lifetime: Option<String>) {
+        if let Some(entry) = self.slot_lifetimes.get_mut(slot) {
+            *entry = lifetime;
+        }
+    }
+
+    fn slot_lifetime(&self, slot: usize) -> Option<&str> {
+        self.slot_lifetimes.get(slot).and_then(Option::as_deref)
     }
 
     pub(super) fn slot_count(&self) -> usize {
@@ -732,6 +766,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     active_dispatch_case: Option<usize>,
     pub(super) assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     skip_top_level_const_fold: bool,
+    erased_context: bool,
     block_floor: Option<usize>,
 }
 
@@ -827,6 +862,10 @@ fn lower_single_machine(
         }
         let dom = context.semantic_domain_for_type_reference(param.type_reference);
         scratch.scope.set_domain(position, dom);
+        scratch.scope.set_lifetime(
+            position,
+            reference_lifetime_name(context.syntax, param.type_reference),
+        );
         let regions = context.implementation_regions(param.type_reference);
         if !regions.is_empty() {
             scratch
@@ -929,6 +968,7 @@ fn lower_single_machine(
         active_dispatch_case: None,
         assembly_target_requirement,
         skip_top_level_const_fold: false,
+        erased_context: false,
         block_floor: None,
     };
 
@@ -2246,6 +2286,119 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         arg_expr
     }
 
+    fn check_record_field_lifetime(
+        &self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        destination: syntax_trees::types::TypeReferenceHandle,
+        field_name: &str,
+        value: &Expression,
+    ) -> Checked<()> {
+        if !destination.is_valid() {
+            return Ok(());
+        }
+        let syntax = self.context.syntax;
+        let Some(machine_decl) = self.context.machine_decl(self.source) else {
+            return Ok(());
+        };
+        if machine_decl.lifetime_parameters.len() < 2 {
+            return Ok(());
+        }
+        let Some(supplied_slot) = (match &value.kind {
+            ExpressionKind::Slot(slot) => Some(*slot),
+            ExpressionKind::Borrow { place, .. } => match place.kind {
+                ExpressionKind::Slot(slot) => Some(slot),
+                _ => None,
+            },
+            _ => None,
+        }) else {
+            return Ok(());
+        };
+        let Some(actual_life) = self.scope.slot_lifetime(supplied_slot) else {
+            return Ok(());
+        };
+        let is_machine_lifetime = |candidate: &str| {
+            machine_decl
+                .lifetime_parameters
+                .iter()
+                .any(|param| param.as_str(syntax) == candidate)
+        };
+        if !is_machine_lifetime(actual_life) {
+            return Ok(());
+        }
+        let Some(owner_item) = self
+            .context
+            .record_metadata_for(record_id)
+            .and_then(|metadata| metadata.owner)
+            .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+        else {
+            return Ok(());
+        };
+        let syntax_trees::item::Item::Data(data_def) = syntax.items.item(owner_item) else {
+            return Ok(());
+        };
+        if data_def.lifetime_parameters.is_empty() {
+            return Ok(());
+        }
+        let dest_lifetimes: Vec<&str> = match syntax.type_references.type_reference(destination) {
+            syntax_trees::types::TypeReferenceNode::Generic {
+                lifetime_arguments, ..
+            } => lifetime_arguments
+                .iter()
+                .map(|ident| ident.as_str(syntax))
+                .collect(),
+            syntax_trees::types::TypeReferenceNode::StaticSelection(selection)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(selection) => selection
+                .application
+                .as_ref()
+                .map(|app| {
+                    app.lifetime_arguments
+                        .iter()
+                        .map(|ident| ident.as_str(syntax))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => return Ok(()),
+        };
+        if dest_lifetimes.len() != data_def.lifetime_parameters.len() {
+            return Ok(());
+        }
+        let declared_field_life =
+            syntax
+                .items
+                .data_members(data_def.members)
+                .iter()
+                .find_map(|member| {
+                    let syntax_trees::item::DataMember::Field(field) = member else {
+                        return None;
+                    };
+                    (field.name.as_str(syntax) == field_name)
+                        .then(|| reference_lifetime_name(syntax, field.type_reference))
+                        .flatten()
+                });
+        let Some(declared_field_life) = declared_field_life else {
+            return Ok(());
+        };
+        let Some(expected_life) = data_def
+            .lifetime_parameters
+            .iter()
+            .position(|param| param.as_str(syntax) == declared_field_life)
+            .and_then(|index| dest_lifetimes.get(index).copied())
+        else {
+            return Ok(());
+        };
+        if is_machine_lifetime(expected_life) && actual_life != expected_life {
+            return Err(crate::reject(
+                self.machine_id,
+                value.source,
+                format!(
+                    "this view is of the region of another lifetime of the machine than the field it initializes names: nothing relates two lifetimes of one machine while reading the body of `{}`",
+                    self.names.machine,
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     fn check_implementation_regions(
         &self,
         expression: &Expression,
@@ -2826,16 +2979,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     local.is_mutable,
                     local.initial_value,
                 )?;
+                let local_is_erased = local.relevance == language_core::BindingRelevance::Erased;
+                if local_is_erased {
+                    self.scope.mark_erased(slot);
+                }
+                self.scope.set_lifetime(
+                    slot,
+                    reference_lifetime_name(self.context.syntax, local.type_reference),
+                );
                 if local.initial_value.is_valid() {
-                    let mut init_expr = match indexed {
-                        Some(value) => value,
+                    let saved_erased_context = self.erased_context;
+                    if local_is_erased {
+                        self.erased_context = true;
+                    }
+                    let lowered_init = match indexed {
+                        Some(value) => Ok(value),
                         None => self.lower_expression_into(
                             local.initial_value,
                             local.type_reference,
                             Some(value_type),
                             true,
-                        )?,
+                        ),
                     };
+                    self.erased_context = saved_erased_context;
+                    let mut init_expr = lowered_init?;
                     if !local.type_reference.is_valid()
                         && let Some(actual) = init_expr.result
                         && !actual.qualification().domains.is_empty()
@@ -4624,6 +4791,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         if self.scope.markers.iter().any(|(bound, _)| *bound == slot) {
                             return Err(self.index_error());
                         }
+                        if !self.erased_context && self.scope.is_erased(slot) {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                source,
+                                "runtime use of an erased binding",
+                            ));
+                        }
                         let slot_type = self.scope.slots.get(slot).copied().or(result_type);
                         return Ok(Expression {
                             call_context: None,
@@ -4673,6 +4847,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if let Some(slot) = self.scope.lookup_name(ident_name) {
                         if self.scope.markers.iter().any(|(bound, _)| *bound == slot) {
                             return Err(self.index_error());
+                        }
+                        if !self.erased_context && self.scope.is_erased(slot) {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                source,
+                                "runtime use of an erased binding",
+                            ));
                         }
                         let slot_type = self.scope.slots.get(slot).copied().or(result_type);
                         return Ok(Expression {
@@ -6532,12 +6713,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .as_ref()
                         .and_then(|(parameters, _)| parameters.get(arg_pos))
                         .copied();
-                    let arg_expr = self.lower_expression_into(
-                        arg_handle,
-                        Default::default(),
-                        expected,
-                        false,
-                    )?;
+                    let arg_is_erased = match callee {
+                        CallTarget::Machine(target_id) => self
+                            .signatures
+                            .get(target_id)
+                            .is_some_and(|sig| sig.is_erased(arg_pos)),
+                        _ => false,
+                    };
+                    let saved_erased_context = self.erased_context;
+                    if arg_is_erased {
+                        self.erased_context = true;
+                    }
+                    let lowered_arg =
+                        self.lower_expression_into(arg_handle, Default::default(), expected, false);
+                    self.erased_context = saved_erased_context;
+                    let arg_expr = lowered_arg?;
                     if selected_constant && arg_expr.result != expected {
                         return Err(refuse(
                             self.machine_id,
@@ -7237,6 +7427,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                         }
                         let mut value = self.lower_expression(field.value)?;
+                        let target_dest = if literal.application_type.is_valid() {
+                            literal.application_type
+                        } else {
+                            destination
+                        };
+                        self.check_record_field_lifetime(
+                            record_id,
+                            target_dest,
+                            field_name,
+                            &value,
+                        )?;
                         if let Some(Some(expected_ty)) = record_field_types.get(field_index)
                             && !self.coerce_reference_field_value(&mut value, *expected_ty, source)
                             && value.result != Some(*expected_ty)
@@ -9267,7 +9468,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 written.value
             };
-            let mut value = self.lower_expression(handle)?;
+            let saved_erased_context = self.erased_context;
+            self.erased_context = true;
+            let lowered_witness = self.lower_expression(handle);
+            self.erased_context = saved_erased_context;
+            let mut value = lowered_witness?;
             self.coerce_literal_expression(handle, &mut value, expected);
             if value.result != Some(expected) {
                 return Err(invalid());
@@ -12044,6 +12249,22 @@ fn element_value_type_for_record(
             qualification,
             crate::body::Regions::NONE,
         )),
+    }
+}
+
+fn reference_lifetime_name(
+    syntax: &syntax_trees::SyntaxTrees,
+    reference: syntax_trees::types::TypeReferenceHandle,
+) -> Option<String> {
+    if !reference.is_valid() {
+        return None;
+    }
+    match syntax.type_references.type_reference(reference) {
+        syntax_trees::types::TypeReferenceNode::Reference {
+            lifetime: Some(life),
+            ..
+        } => Some(life.as_str(syntax).to_owned()),
+        _ => None,
     }
 }
 

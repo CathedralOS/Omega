@@ -406,6 +406,26 @@ fn extract_build_companions(
                                 decl_req,
                             )
                         }
+                        LoweredBuildSelection::EnableUnsafe { source_span, atom } => {
+                            if !matches!(method, Selection::Prepare | Selection::EnableUnsafe) {
+                                return Err(refuse(
+                                    "Build boundary disagrees with its designated Unsafe selection"
+                                        .into(),
+                                ));
+                            }
+                            crate::declaration_selection::BuildSelectionRequest::Service {
+                                source_span: *source_span,
+                                operation:
+                                    crate::declaration_selection::BuildServiceOperation::EnableUnsafe(
+                                        *atom,
+                                    ),
+                                requirement: crate::TerminalBuildProviderRequirement {
+                                    declaration: terminal_psi::NominalDeclarationIdentity::new(terminal_psi::TerminalIdentityIndex(0)),
+                                    application: terminal_psi::TerminalIdentityIndex(0),
+                                    boundaries: Vec::new(),
+                                },
+                            }
+                        }
                     };
                     let action = map_build_binding_operation(method).ok_or_else(|| {
                         refuse(format!(
