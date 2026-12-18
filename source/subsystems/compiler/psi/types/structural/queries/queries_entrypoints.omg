@@ -28,6 +28,48 @@ public machine sq_find_structural_type(
     |q|::find_structural_type(types, type_count, id)
 }
 
+public machine sq_structural_type_contains_reference_with_scratch(
+    types: @[|f|::StructuralTypeDecl],
+    types_len: u64,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    root: u64,
+    pending: @mutable [u64],
+    visited: @mutable [bool]
+) -> bool
+    requires types_len <= types.length
+{
+    |q|::structural_type_contains_reference_with_scratch(types, types_len, cases, fields, root, pending, visited)
+}
+
+public machine sq_structural_type_contains_concrete_reference_with_scratch(
+    types: @[|f|::StructuralTypeDecl],
+    types_len: u64,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    root: u64,
+    pending: @mutable [u64],
+    visited: @mutable [bool]
+) -> bool
+    requires types_len <= types.length
+{
+    |q|::structural_type_contains_concrete_reference_with_scratch(types, types_len, cases, fields, root, pending, visited)
+}
+
+public machine sq_structural_type_has_borrowed_storage_with_scratch(
+    types: @[|f|::StructuralTypeDecl],
+    types_len: u64,
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    root: u64,
+    pending: @mutable [u64],
+    visited: @mutable [bool]
+) -> bool
+    requires types_len <= types.length
+{
+    |q|::structural_type_has_borrowed_storage_with_scratch(types, types_len, cases, fields, root, pending, visited)
+}
+
 // 3. atomic_outcomes.omg
 public machine sq_atomic_once_result_is_plain(
     res: |ao|::AtomicOnceResultSummary,
