@@ -270,3 +270,66 @@ public machine test_wired_capture_policy_and_identity_entrypoints()
     ];
     assert_true(!|ep|::capture_policy_sort_tree_inventory(@mutable dup_entries[..], paths));
 }
+
+machine fill_frozen_entries_loop(
+    entries: @mutable [|lc|::FrozenEntry],
+    idx: u64
+)
+    requires entries.length <= 1024u64
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition (idx >= entries.length) {
+        true -> {},
+        false -> {
+            let is_dir: bool = idx % 4u64 == 0u64;
+            let kind: u64 = match is_dir {
+                true -> |lc|::NODE_DIRECTORY,
+                false -> |lc|::NODE_FILE
+            };
+            let byte_len: u64 = match is_dir {
+                true -> 0u64,
+                false -> 50u64
+            };
+            entries[idx] = |lc|::FrozenEntry {
+                path_key: (idx + 1u64) * 10u64,
+                node_kind: kind,
+                executable: idx % 2u64 == 1u64,
+                byte_len: byte_len
+            };
+            fill_frozen_entries_loop(entries, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_canonical_path_and_frozen_summary_48()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+{
+    // 84-byte path with backslashes, duplicate slashes, and leading/trailing slashes (> legacy 64-byte cap)
+    let raw: [u8; 84] = "//packages\\subsystems//package-manager\\source-acquisition//local\\capture/policy.omg/";
+    let expected: [u8; 79] = "packages/subsystems/package-manager/source-acquisition/local/capture/policy.omg";
+    mutable out: [u8; 80];
+    let ok_res: |lc|::CanonicalPathSliceResult = |lc|::canonical_relative_path_into(@raw[..], @mutable out[..]);
+    assert_true(ok_res.ok);
+    assert_true(ok_res.len == 79u64);
+    assert_true(ok_res.component_heap_allocs == 0u64);
+    assert_true(|views|::view_bytes_equal(@out[..], |views|::field_span_new(0u64, ok_res.len), @expected[..]));
+
+    // Undersized destination fails closed instead of truncating.
+    let small_res: |lc|::CanonicalPathSliceResult = |lc|::canonical_relative_path_into(@raw[..], @mutable out[0u64..78u64]);
+    assert_true(!small_res.ok && small_res.len == 0u64);
+
+    // 48 frozen entries (> legacy 4-entry cap): 12 dirs + 36 files * 50 bytes = 1800 bytes
+    mutable entries: [|lc|::FrozenEntry; 48];
+    fill_frozen_entries_loop(@mutable entries[..], 0u64);
+    let summary: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries_slice(@entries[..], 2000u64);
+    assert_true(summary.err == |lc|::ID_OK);
+    assert_true(summary.file_count == 36u64);
+    assert_true(summary.byte_count == 1800u64);
+    assert_true(summary.was_already_sorted);
+    assert_true(summary.skipped_symlink_pass);
+
+    let over_budget: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries_slice(@entries[..], 1799u64);
+    assert_true(over_budget.err == |lc|::ID_TOO_MANY_BYTES);
+}
