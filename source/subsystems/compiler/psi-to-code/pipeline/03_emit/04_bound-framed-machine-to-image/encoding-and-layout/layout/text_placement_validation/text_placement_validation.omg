@@ -493,3 +493,149 @@ public machine resolve_internal_call_target(
         false -> chase_trampoline_loop(trampolines, callee, callee, 0u64)
     }
 }
+
+// Dense SoA sortedness check over `@[u32]` trampoline source machine IDs.
+public machine trampoline_sources_sorted(
+    from_machines: @[u32]
+) -> bool {
+    transition from_machines.length <= 1u64 {
+        true -> true,
+        false -> scan_sorted(from_machines, 1u64)
+    }
+
+    machine scan_sorted(
+        ids: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> true,
+            true -> {
+                let prev: u32 = ids[idx - 1u64];
+                let curr: u32 = ids[idx];
+                match prev <= curr {
+                    false -> false,
+                    true -> scan_sorted(ids, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Dense SoA trampoline chain resolution mirroring `text_placement::direct_tail_call_trampolines`
+// and `resolve_trampoline_target`: O(1) empty fast path, O(log T) lower-bound binary
+// search per hop when `is_sorted`, and linear fallback when unsorted, returning `callee`
+// unchanged on cycles.
+public machine resolve_internal_call_target_soa(
+    from_machines: @[u32],
+    to_machines: @[u32],
+    callee: u32,
+    is_sorted: bool
+) -> u32
+    requires from_machines.length == to_machines.length
+{
+    match from_machines.length == 0u64 {
+        true -> callee,
+        false -> chase_soa(from_machines, to_machines, callee, callee, 0u64, is_sorted)
+    }
+
+    machine lower_bound_u32(
+        ids: @[u32],
+        target: u32,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires lo <= ids.length && len <= ids.length - lo
+        ensures result <= ids.length
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < ids.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match ids[mid] < target {
+                            true -> lower_bound_u32(ids, target, mid + 1u64, len - half - 1u64),
+                            false -> lower_bound_u32(ids, target, lo, half)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_linear_u32(
+        ids: @[u32],
+        target: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= ids.length
+        ensures result <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false -> ids.length,
+            true ->
+                match ids[idx] == target {
+                    true -> idx,
+                    false -> find_linear_u32(ids, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine find_edge_soa(
+        ids: @[u32],
+        target: u32,
+        sorted: bool
+    ) -> u64
+        ensures result <= ids.length
+    {
+        match sorted {
+            true -> {
+                let pos: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
+                match pos < ids.length {
+                    true ->
+                        match ids[pos] == target {
+                            true -> pos,
+                            false -> ids.length
+                        },
+                    false -> ids.length
+                }
+            },
+            false -> find_linear_u32(ids, target, 0u64)
+        }
+    }
+
+    machine chase_soa(
+        froms: @[u32],
+        tos: @[u32],
+        start: u32,
+        cur: u32,
+        hops: u64,
+        sorted: bool
+    ) -> u32
+        requires froms.length == tos.length && hops <= froms.length
+        terminates by froms.length - hops
+    {
+        let found: u64 = find_edge_soa(froms, cur, sorted);
+        transition found < froms.length {
+            false -> cur,
+            true ->
+                match hops < froms.length {
+                    false -> start,
+                    true -> {
+                        let nxt: u32 = tos[found];
+                        match nxt == start {
+                            true -> start,
+                            false -> chase_soa(froms, tos, start, nxt, hops + 1u64, sorted)
+                        }
+                    }
+                }
+        }
+    }
+}

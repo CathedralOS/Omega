@@ -132,7 +132,7 @@ fn check_placed_functions(
     let mut foreign = section.unresolved_normalized_foreign_calls.iter();
     let mut addresses = section.unresolved_image_addresses.iter();
     let trampolines = if tail_call_trampoline_bypass {
-        direct_tail_call_trampolines(fragments)
+        direct_tail_call_trampolines(fragments, offsets)
     } else {
         Vec::new()
     };

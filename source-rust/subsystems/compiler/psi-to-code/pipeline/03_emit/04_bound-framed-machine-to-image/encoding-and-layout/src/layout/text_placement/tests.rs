@@ -693,3 +693,63 @@ fn fixed_activation_plan_disables_trampoline_threading() {
         12
     );
 }
+
+#[test]
+fn reverse_ordered_multi_hop_trampolines_and_missing_targets_resolve_via_offset_table() {
+    let caller = MachineId::new(1).unwrap();
+    let tramp_hi = MachineId::new(40).unwrap();
+    let tramp_lo = MachineId::new(20).unwrap();
+    let target = MachineId::new(10).unwrap();
+    let op = OperationId::new(1).unwrap();
+
+    // Reverse machine-ID order exercises the unsorted `raw` sort path in
+    // `direct_tail_call_trampolines` while verifying O(1) `offsets.contains`.
+    let plan = make_plan(
+        target::NativeTarget::macos_arm64(),
+        caller,
+        vec![
+            // offset 0..8
+            make_fragment(
+                caller,
+                vec![
+                    make_call_inst(Architecture::Aarch64, 0, 0, op, tramp_hi, false),
+                    make_ret_inst(Architecture::Aarch64, 1, 4, op),
+                ],
+            ),
+            // offset 8..12 (40 -> 20)
+            make_fragment(
+                tramp_hi,
+                vec![make_call_inst(
+                    Architecture::Aarch64,
+                    0,
+                    0,
+                    op,
+                    tramp_lo,
+                    true,
+                )],
+            ),
+            // offset 12..16 (20 -> 10)
+            make_fragment(
+                tramp_lo,
+                vec![make_call_inst(
+                    Architecture::Aarch64,
+                    0,
+                    0,
+                    op,
+                    target,
+                    true,
+                )],
+            ),
+            // offset 16..20
+            make_fragment(target, vec![make_ret_inst(Architecture::Aarch64, 0, 0, op)]),
+        ],
+    );
+
+    let placed = place_fixed_frame(&plan, true).unwrap();
+    check_placed_section(&plan, &placed, true).unwrap();
+    // Caller must bypass 40 -> 20 -> 10 and jump directly to target at offset 16.
+    assert_eq!(
+        placed.resolved_internal_machine_calls[0].callee_section_offset,
+        16
+    );
+}

@@ -371,7 +371,20 @@ fn pure_tail_call_trampoline_target(
 /// `(caller, callee)` pairs.
 fn direct_tail_call_trampolines(
     fragments: &FunctionFragmentEmissionPlan,
+    offsets: &MachineOffsetTable,
 ) -> Vec<(MachineId, MachineId)> {
+    let mut raw = Vec::new();
+    for function in &fragments.functions {
+        if let Some(target) =
+            pure_tail_call_trampoline_target(fragments.target.architecture, function)
+            && offsets.contains(target)
+        {
+            raw.push((function.machine, target));
+        }
+    }
+    if raw.is_empty() {
+        return raw;
+    }
     let has_fixed_activation = fragments.instructions().any(|row| {
         row.normalized_foreign_call_fixup
             .as_ref()
@@ -383,25 +396,9 @@ fn direct_tail_call_trampolines(
     if has_fixed_activation {
         return Vec::new();
     }
-    let mut defined: Vec<MachineId> = fragments
-        .functions
-        .iter()
-        .map(|function| function.machine)
-        .collect();
-    defined.sort_unstable();
-    let mut raw = Vec::new();
-    for function in &fragments.functions {
-        if let Some(target) =
-            pure_tail_call_trampoline_target(fragments.target.architecture, function)
-            && defined.binary_search(&target).is_ok()
-        {
-            raw.push((function.machine, target));
-        }
+    if raw.len() > 1 && !raw.is_sorted_by_key(|&(machine, _)| machine) {
+        raw.sort_unstable_by_key(|&(machine, _)| machine);
     }
-    if raw.is_empty() {
-        return raw;
-    }
-    raw.sort_unstable_by_key(|&(machine, _)| machine);
     let mut resolved = Vec::with_capacity(raw.len());
     for &(start, first_target) in &raw {
         let mut current = first_target;
