@@ -34,6 +34,29 @@ public machine partial_affine_static_paths_overlap(
     |sv|::static_paths_overlap(segments, left, right)
 }
 
+public machine partial_affine_compare_path_slices(
+    segments: @[|pa|::PathSeg],
+    left: |pa|::PathSlice,
+    right: |pa|::PathSlice
+) -> i8
+    reaches none
+{
+    |sv|::compare_path_slices(segments, left, right)
+}
+
+public machine partial_affine_next_cleanup_field_slices(
+    fields: @[|pa|::RecordFieldDesc],
+    field_count: u64,
+    moved_words: @[u64],
+    has_regions: bool,
+    region_words: @[u64]
+) -> u64
+    requires field_count <= fields.length
+    reaches none
+{
+    |pa|::next_cleanup_field_slices(fields, field_count, moved_words, has_regions, region_words)
+}
+
 public machine partial_affine_record_field_residuals_slices(
     fields: @[|pa|::RecordFieldDesc],
     field_count: u64,
