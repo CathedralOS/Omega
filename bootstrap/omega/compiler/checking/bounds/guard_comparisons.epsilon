@@ -610,7 +610,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                  ((depth > 0) &&
                     (self.transitive_guard_ordered_depth(other, right, right_offset, strength, strict, scope, scope_truth, depth - 1, use_active, stable_only) == 1)))) ||
                 ((self.ordered_right_read(other, right, right_offset) == 1) &&
-                    (self.call_result_param_lower_place(subject, left, left_offset, (strength == 1) && (strict == 0)) == 1)) ||
+                    ((self.call_result_param_lower_place(subject, left, left_offset, (strength == 1) && (strict == 0)) == 1) ||
+                     ((depth > 0) && (self.guard_entry_prefix(subject, left, left_offset, strict, strength) == 1)))) ||
                 (self.ordered_diff_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict) == 1) ||
                 (self.ordered_sum_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict,
                     scope, scope_truth, depth, use_active, stable_only) == 1)
@@ -902,6 +903,25 @@ machine OmegaScalarCompiler::transitive_guard_interval(
              ((self.arm_query_state == self.value_states[u]) && (self.arm_query_before >= 0) &&
               (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before,
                 OmegaGuardGoal::Interval(self.place_roots[u], self.place_offsets[u], 0, ceiling)) == 1)));
+    }
+}
+
+// Given middle <[=] right in this arm, look for left <[=] middle at entry.
+machine OmegaScalarCompiler::guard_entry_prefix(
+    @mutable self, subject: i32, left: i32, left_offset: i32, strict: i32, strength: i32
+) -> i32 {
+    transition self.value_kinds[subject] {
+        OmegaCheckedValueKind::Place -> place(self.value_states[subject], self.place_roots[subject], self.place_offsets[subject])
+        _ -> 0
+    }
+    machine place(state: i32, middle: i32, offset: i32) {
+        transition (state >= 0) && (self.place_fields[subject] < 0) &&
+            (self.stable_order_formal(state, left, left_offset) == 1) &&
+            (self.stable_order_formal(state, middle, offset) == 1) &&
+            (self.ordered_right_read(subject, middle, offset) == 1) {
+            true -> self.entry_order_with_step(state, left, left_offset, middle, offset, strict, strength)
+            _ -> 0
+        }
     }
 }
 

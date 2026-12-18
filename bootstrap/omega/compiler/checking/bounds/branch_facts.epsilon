@@ -909,6 +909,19 @@ machine OmegaScalarCompiler::immutable_aggregate_parameter(@mutable self, root: 
         (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0);
 }
 
+// Only stable formal values can connect an entry order to a later guard.
+machine OmegaScalarCompiler::stable_order_formal(
+    @mutable self, state: i32, root: i32, offset: i32
+) -> i32 {
+    let first: i32 = self.state_first_parameter(state);
+    transition (root >= first) && (root < first + self.state_parameter_count(state)) {
+        true -> (self.immutable_slice_length_cell(state, root, offset, -1) == 1) ||
+            ((offset == 0) && (omega_unsigned_width(self.parameter_types[root]) > 0) &&
+             (self.immutable_integer_cell(state, root, self.parameter_types[root]) == 1))
+        _ -> 0
+    }
+}
+
 // A fixed-offset integer field inside an immutable owned parameter/local or an
 // immutable shared record reference cannot be written by calls, so guards and
 // bounds naming it stay valid across calls.

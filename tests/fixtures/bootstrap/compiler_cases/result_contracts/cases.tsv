@@ -19,3 +19,11 @@ empty-unsigned-interval	refuse	1
 saved-sum-floor	exit	42
 stale-sum-floor	refuse	2	0	ensures result > base
 stale-copy-ceiling	refuse	2	0	ensures result < limit
+length-upper	exit	42
+length-upper-weak	refuse	2	0	ensures result < limit
+length-equal	exit	42
+length-equal-weak	refuse	2	0	ensures result == limit
+guard-prefix	exit	42
+guard-prefix-weak	refuse	2	0	ensures result < limit
+conditional-index	exit	42
+conditional-index-weak	refuse	2	0	read(bytes, found, index)

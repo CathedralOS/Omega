@@ -19,6 +19,17 @@ data OmegaEntryOrderSearch {
     field: i32;
 }
 
+// Compose an entry path with one known comparison on either end.
+// A strict goal needs a strict step somewhere in the combined path.
+machine OmegaScalarCompiler::entry_order_with_step(
+    @mutable self, state: i32, left: i32, left_offset: i32, right: i32, right_offset: i32,
+    step_strict: i32, required: i32
+) -> i32 {
+    let need: i32 = (required == 1) && (step_strict == 0);
+    return ((need == 0) && (left == right) && (left_offset == right_offset)) ||
+        (self.entry_order_path(state, left, left_offset, right, right_offset, -1, need) == 1);
+}
+
 machine OmegaScalarCompiler::entry_order_path(
     @mutable self, state_index: i32, left: i32, left_offset: i32, right: i32, offset: i32, field: i32, strict: i32
 ) -> i32 {
