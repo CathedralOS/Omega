@@ -2,6 +2,7 @@ use {omega}/build/dependency.omg;
 use type_syntax_test.omg as type_tests;
 use declaration_context_test.omg as context;
 use expressions/inferred_call_types_test.omg as inferred;
+use side_table_fnv_lookups_test.omg as fnv_lookups_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -12,6 +13,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/expressions/operands/static_operand_binding" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/declarations" }));
@@ -45,4 +47,5 @@ machine build(
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::run>();
     _ = builder.tests.group::<|context|::DeclarationContextTests::run>();
     _ = builder.tests.group::<|inferred|::InferredArgumentTests::run>();
+    _ = builder.tests.group::<|fnv_lookups_test|::SideTableFnvLookupTests::run, |fnv_lookups_test|::with_fnv_lookup_bufs>();
 }

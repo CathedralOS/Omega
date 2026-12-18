@@ -1,0 +1,323 @@
+// Flat open-addressed 64-bit FNV-1a lookup tables for Stage 03 side-table indexing.
+//
+// Mirrors PR #21552 (`1917f2cb0bd`) Stage 03 (`side_table.rs`) hot lookup tables:
+// - `data_symbols_by_name` / `data_symbols_by_source_name`
+// - `data_field_by_name` / `data_field_by_position`
+// - `data_variant_by_name` / `data_variant_by_ordinal`
+// - `top_level_machine_by_name` / `top_level_machine_by_source_name` / `top_level_machine_by_symbol`
+// - `data_sources`, `type_aliases`, `trait_schema_by_symbol`, `domain_carrier_types`,
+//   `owner_lifetime_counts`, `data_variant_counts`
+//
+// All tables operate over caller-owned slice views (`{omega_arena}/tables/fnv_table.omg`)
+// with zero fixed hard caps and zero string key copying, borrowing name spans directly
+// from `ResolvedSyntaxSideTable::names.bytes`.
+
+use {omega_arena}/tables/fnv_table.omg as fnv;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+
+public const GLOBAL_SCOPE_ID: u32 = 0u32;
+
+public data SymbolTypeEntry [copy] {
+    found: bool;
+    symbol: u32;
+    type_id: u32;
+}
+
+public data OptionalU32Lookup [copy] {
+    found: bool;
+    value: u32;
+}
+
+public machine pack_symbol_and_type(
+    symbol: u32,
+    type_id: u32
+) -> u64 {
+    ((symbol as u64) << 32u64) | (type_id as u64)
+}
+
+public machine unpack_symbol_and_type(
+    lookup: |fnv|::FlatFnvLookup
+) -> SymbolTypeEntry {
+    match lookup.found {
+        false -> SymbolTypeEntry { found: false, symbol: 0u32, type_id: 0u32 },
+        true -> SymbolTypeEntry {
+                found: true,
+                symbol: ((lookup.value >> 32u64) & 4294967295u64) as u32,
+                type_id: (lookup.value & 4294967295u64) as u32
+            }
+    }
+}
+
+// Indexes all `KIND_DATA` declarations in `resolved` into a caller-owned `FlatFnvBytesEntry`
+// map borrowing name spans directly from `resolved.names.bytes`:
+// - `(parent_module, name)` records the module-local data symbol,
+// - `(GLOBAL_SCOPE_ID, name)` records the first global fallback symbol.
+// Returns `FNV_INSERT_OK` on success or a fail-closed `FNV_INSERT_*` code if buckets/entries are invalid or full.
+public machine index_resolved_data_symbols_by_name(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    header: @mutable |fnv|::FlatFnvMapHeader,
+    entries: @mutable [|fnv|::FlatFnvBytesEntry],
+    buckets: @mutable [u32]
+) -> u8 {
+    let raw_limit: u64 = resolved.symbol_count as u64;
+    let limit: u64 = match raw_limit <= |rside|::MAX_SYMBOLS {
+        true -> raw_limit,
+        false -> |rside|::MAX_SYMBOLS
+    };
+    transition buckets.length == 0u64 || !|fnv|::fnv_is_power_of_two(buckets.length) {
+        true -> |fnv|::FNV_INSERT_INVALID_BUCKETS,
+        false -> {
+            header.entry_count = 0u64;
+            |fnv|::fnv_clear_buckets(buckets);
+            scan(resolved, header, entries, buckets, 0u64, limit)
+        }
+    }
+
+    machine scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        header: @mutable |fnv|::FlatFnvMapHeader,
+        entries: @mutable [|fnv|::FlatFnvBytesEntry],
+        buckets: @mutable [u32],
+        symbol_index: u64,
+        limit: u64
+    ) -> u8
+        requires symbol_index <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - symbol_index
+    {
+        transition {
+            symbol_index >= limit -> |fnv|::FNV_INSERT_OK,
+            resolved.symbol_kind[symbol_index] != |rside|::KIND_DATA -> scan(resolved, header, entries, buckets, symbol_index + 1u64, limit),
+            _ -> {
+                let name_id: u32 = resolved.symbol_name[symbol_index];
+                transition name_id == 0u32 || name_id > resolved.names.count || (name_id as u64) > |rside|::MAX_NAMES {
+                    true -> scan(resolved, header, entries, buckets, symbol_index + 1u64, limit),
+                    false -> {
+                        let name_slot: u64 = (name_id - 1u32) as u64;
+                        let text_start: u64 = resolved.names.starts[name_slot] as u64;
+                        let text_len: u64 = resolved.names.lengths[name_slot] as u64;
+                        let data_symbol: u64 = symbol_index + 1u64;
+                        let parent_module: u32 = resolved.symbol_parent[symbol_index];
+                        let scoped_status: u8 = match parent_module != GLOBAL_SCOPE_ID {
+                            true ->
+                                |fnv|::flat_fnv_bytes_insert(
+                                    header,
+                                    entries,
+                                    buckets,
+                                    @resolved.names.bytes[..],
+                                    parent_module,
+                                    text_start,
+                                    text_len,
+                                    data_symbol
+                                ).status,
+                            false -> |fnv|::FNV_INSERT_OK
+                        };
+                        transition scoped_status != |fnv|::FNV_INSERT_OK {
+                            true -> scoped_status,
+                            false -> {
+                                let has_global: bool = match text_start <= resolved.names.bytes.length && text_len <= resolved.names.bytes.length - text_start {
+                                    true -> {
+                                        let text_end: u64 = text_start + text_len;
+                                        match text_start <= text_end && text_end <= resolved.names.bytes.length {
+                                            true ->
+                                                |fnv|::flat_fnv_bytes_contains_key(
+                                                    header,
+                                                    entries,
+                                                    buckets,
+                                                    @resolved.names.bytes[..],
+                                                    GLOBAL_SCOPE_ID,
+                                                    @resolved.names.bytes[text_start..text_end]
+                                                ),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> false
+                                };
+                                let global_status: u8 = match has_global {
+                                    true -> |fnv|::FNV_INSERT_OK,
+                                    false ->
+                                        |fnv|::flat_fnv_bytes_insert(
+                                            header,
+                                            entries,
+                                            buckets,
+                                            @resolved.names.bytes[..],
+                                            GLOBAL_SCOPE_ID,
+                                            text_start,
+                                            text_len,
+                                            data_symbol
+                                        ).status
+                                };
+                                transition global_status != |fnv|::FNV_INSERT_OK {
+                                    true -> global_status,
+                                    false -> scan(resolved, header, entries, buckets, symbol_index + 1u64, limit)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(1) lookup for a `KIND_DATA` symbol by name, preferring `resolved.active_module`
+// and falling back to `GLOBAL_SCOPE_ID` (semantic parity with `lookup_data_symbol_by_name`).
+public machine lookup_indexed_data_symbol_by_name(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    header: @|fnv|::FlatFnvMapHeader,
+    entries: @[|fnv|::FlatFnvBytesEntry],
+    buckets: @[u32],
+    target_name: @[u8]
+) -> u32 {
+    let active_hit: |fnv|::FlatFnvLookup = match resolved.active_module != GLOBAL_SCOPE_ID {
+        true -> |fnv|::flat_fnv_bytes_get(header, entries, buckets, @resolved.names.bytes[..], resolved.active_module, target_name),
+        false -> |fnv|::FlatFnvLookup { found: false, entry_index: 0u64, value: 0u64 }
+    };
+    transition active_hit.found && active_hit.value <= 4294967295u64 {
+        true -> active_hit.value as u32,
+        false -> {
+            let global_hit: |fnv|::FlatFnvLookup = |fnv|::flat_fnv_bytes_get(header, entries, buckets, @resolved.names.bytes[..], GLOBAL_SCOPE_ID, target_name);
+            match global_hit.found && global_hit.value <= 4294967295u64 {
+                true -> global_hit.value as u32,
+                false -> |rside|::SYMBOL_NONE
+            }
+        }
+    }
+}
+
+// `data_field_by_name`: `(data_symbol, field_name) -> (field_symbol, field_type)`.
+public machine insert_data_field_by_name(
+    header: @mutable |fnv|::FlatFnvMapHeader,
+    entries: @mutable [|fnv|::FlatFnvBytesEntry],
+    buckets: @mutable [u32],
+    text_pool: @[u8],
+    data_symbol: u32,
+    field_name_start: u64,
+    field_name_len: u64,
+    field_symbol: u32,
+    field_type: u32
+) -> |fnv|::FlatFnvInsertOutcome {
+    |fnv|::flat_fnv_bytes_insert(
+        header,
+        entries,
+        buckets,
+        text_pool,
+        data_symbol,
+        field_name_start,
+        field_name_len,
+        pack_symbol_and_type(field_symbol, field_type)
+    )
+}
+
+public machine lookup_data_field_by_name(
+    header: @|fnv|::FlatFnvMapHeader,
+    entries: @[|fnv|::FlatFnvBytesEntry],
+    buckets: @[u32],
+    text_pool: @[u8],
+    data_symbol: u32,
+    field_name: @[u8]
+) -> SymbolTypeEntry {
+    unpack_symbol_and_type(|fnv|::flat_fnv_bytes_get(header, entries, buckets, text_pool, data_symbol, field_name))
+}
+
+// `data_field_by_position`: `(data_symbol, field_position) -> (field_symbol, field_type)`.
+public machine insert_data_field_by_position(
+    header: @mutable |fnv|::FlatFnvMapHeader,
+    entries: @mutable [|fnv|::FlatFnvPairU32Entry],
+    buckets: @mutable [u32],
+    data_symbol: u32,
+    field_position: u32,
+    field_symbol: u32,
+    field_type: u32
+) -> |fnv|::FlatFnvInsertOutcome {
+    |fnv|::flat_fnv_pair_u32_insert(header, entries, buckets, data_symbol, field_position, pack_symbol_and_type(field_symbol, field_type))
+}
+
+public machine lookup_data_field_by_position(
+    header: @|fnv|::FlatFnvMapHeader,
+    entries: @[|fnv|::FlatFnvPairU32Entry],
+    buckets: @[u32],
+    data_symbol: u32,
+    field_position: u32
+) -> SymbolTypeEntry {
+    unpack_symbol_and_type(|fnv|::flat_fnv_pair_u32_get(header, entries, buckets, data_symbol, field_position))
+}
+
+// `data_variant_by_name` / `top_level_machine_by_name`: `(scope, name) -> index`.
+public machine insert_scoped_index_by_name(
+    header: @mutable |fnv|::FlatFnvMapHeader,
+    entries: @mutable [|fnv|::FlatFnvBytesEntry],
+    buckets: @mutable [u32],
+    text_pool: @[u8],
+    scope_id: u32,
+    name_start: u64,
+    name_len: u64,
+    target_index: u32
+) -> |fnv|::FlatFnvInsertOutcome {
+    |fnv|::flat_fnv_bytes_insert(header, entries, buckets, text_pool, scope_id, name_start, name_len, target_index as u64)
+}
+
+public machine lookup_scoped_index_by_name(
+    header: @|fnv|::FlatFnvMapHeader,
+    entries: @[|fnv|::FlatFnvBytesEntry],
+    buckets: @[u32],
+    text_pool: @[u8],
+    scope_id: u32,
+    name: @[u8]
+) -> OptionalU32Lookup {
+    let hit: |fnv|::FlatFnvLookup = |fnv|::flat_fnv_bytes_get(header, entries, buckets, text_pool, scope_id, name);
+    match hit.found && hit.value <= 4294967295u64 {
+        true -> OptionalU32Lookup { found: true, value: hit.value as u32 },
+        false -> OptionalU32Lookup { found: false, value: 0u32 }
+    }
+}
+
+// `data_variant_by_ordinal`: `(data_symbol, ordinal) -> variant_index`.
+public machine insert_data_variant_by_ordinal(
+    header: @mutable |fnv|::FlatFnvMapHeader,
+    entries: @mutable [|fnv|::FlatFnvPairU32Entry],
+    buckets: @mutable [u32],
+    data_symbol: u32,
+    ordinal: u32,
+    variant_index: u32
+) -> |fnv|::FlatFnvInsertOutcome {
+    |fnv|::flat_fnv_pair_u32_insert(header, entries, buckets, data_symbol, ordinal, variant_index as u64)
+}
+
+public machine lookup_data_variant_by_ordinal(
+    header: @|fnv|::FlatFnvMapHeader,
+    entries: @[|fnv|::FlatFnvPairU32Entry],
+    buckets: @[u32],
+    data_symbol: u32,
+    ordinal: u32
+) -> OptionalU32Lookup {
+    let hit: |fnv|::FlatFnvLookup = |fnv|::flat_fnv_pair_u32_get(header, entries, buckets, data_symbol, ordinal);
+    match hit.found && hit.value <= 4294967295u64 {
+        true -> OptionalU32Lookup { found: true, value: hit.value as u32 },
+        false -> OptionalU32Lookup { found: false, value: 0u32 }
+    }
+}
+
+// Symbol-keyed `u32 -> u32` lookup (`data_sources`, `type_aliases`, `trait_schema_by_symbol`,
+// `domain_carrier_types`, `owner_lifetime_counts`, `data_variant_counts`, `top_level_machine_by_symbol`).
+public machine insert_symbol_u32_mapping(
+    header: @mutable |fnv|::FlatFnvMapHeader,
+    entries: @mutable [|fnv|::FlatFnvU64Entry],
+    buckets: @mutable [u32],
+    symbol: u32,
+    mapped_value: u32
+) -> |fnv|::FlatFnvInsertOutcome {
+    |fnv|::flat_fnv_u64_insert(header, entries, buckets, symbol as u64, mapped_value as u64)
+}
+
+public machine lookup_symbol_u32_mapping(
+    header: @|fnv|::FlatFnvMapHeader,
+    entries: @[|fnv|::FlatFnvU64Entry],
+    buckets: @[u32],
+    symbol: u32
+) -> OptionalU32Lookup {
+    let hit: |fnv|::FlatFnvLookup = |fnv|::flat_fnv_u64_get(header, entries, buckets, symbol as u64);
+    match hit.found && hit.value <= 4294967295u64 {
+        true -> OptionalU32Lookup { found: true, value: hit.value as u32 },
+        false -> OptionalU32Lookup { found: false, value: 0u32 }
+    }
+}

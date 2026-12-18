@@ -1,0 +1,219 @@
+// Positive and negative twin tests for Stage 03 flat FNV-1a lookup tables
+// (`types/side_table_fnv_lookups.omg`), mirroring PR #21552 (`1917f2cb0bd`).
+
+use {omega_arena}/tables/fnv_table.omg as fnv;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use types/side_table_fnv_lookups.omg as lookups;
+
+public data SideTableFnvLookupTestBufs {
+    resolved: |rside|::ResolvedSyntaxSideTable;
+    bytes_entries: [|fnv|::FlatFnvBytesEntry; 32];
+    pair_entries: [|fnv|::FlatFnvPairU32Entry; 32];
+    u64_entries: [|fnv|::FlatFnvU64Entry; 32];
+    buckets_64: [u32; 64];
+    bad_buckets: [u32; 10];
+}
+
+public trait SideTableFnvLookupTests {
+    machine run(
+        bufs: @mutable SideTableFnvLookupTestBufs
+    )
+        crashes? Trap;
+}
+
+public data SideTableFnvLookupTestFn = machine(bufs: @mutable SideTableFnvLookupTestBufs) crashes? Trap;
+
+public machine with_fnv_lookup_bufs<const Test: SideTableFnvLookupTestFn>()
+    crashes? Trap
+{
+    mutable bufs: SideTableFnvLookupTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_indexed_data_symbols_prefer_active_module_and_fallback_globally(
+    bufs: @mutable SideTableFnvLookupTestBufs
+)
+    satisfies SideTableFnvLookupTests::run
+    crashes? Trap
+{
+    |rside|::init_side_table(@mutable bufs.resolved);
+    let mod_a: u32 = 10u32;
+    let mod_b: u32 = 20u32;
+
+    let name_layout: u32 = |rside|::intern_name(@mutable bufs.resolved.names, "CodeLayout");
+    let name_only_a: u32 = |rside|::intern_name(@mutable bufs.resolved.names, "Header");
+    let name_machine: u32 = |rside|::intern_name(@mutable bufs.resolved.names, "NotData");
+
+    // Symbol 1: KIND_DATA "CodeLayout" in mod_a.
+    // Symbol 2: KIND_DATA "CodeLayout" in mod_b.
+    // Symbol 3: KIND_DATA "Header" in mod_a.
+    // Symbol 4: KIND_MACHINE "NotData" in mod_b (must NOT be indexed as data).
+    let sym_layout_a: u32 = 1u32;
+    bufs.resolved.symbol_kind[0u64] = |rside|::KIND_DATA;
+    bufs.resolved.symbol_name[0u64] = name_layout;
+    bufs.resolved.symbol_parent[0u64] = mod_a;
+
+    let sym_layout_b: u32 = 2u32;
+    bufs.resolved.symbol_kind[1u64] = |rside|::KIND_DATA;
+    bufs.resolved.symbol_name[1u64] = name_layout;
+    bufs.resolved.symbol_parent[1u64] = mod_b;
+
+    let sym_header_a: u32 = 3u32;
+    bufs.resolved.symbol_kind[2u64] = |rside|::KIND_DATA;
+    bufs.resolved.symbol_name[2u64] = name_only_a;
+    bufs.resolved.symbol_parent[2u64] = mod_a;
+
+    bufs.resolved.symbol_kind[3u64] = |rside|::KIND_MACHINE;
+    bufs.resolved.symbol_name[3u64] = name_machine;
+    bufs.resolved.symbol_parent[3u64] = mod_b;
+    bufs.resolved.symbol_count = 4u32;
+
+    mutable header: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
+
+    // Negative twin: non-power-of-two bucket slice fails closed.
+    let bad_status: u8 = |lookups|::index_resolved_data_symbols_by_name(
+        @bufs.resolved,
+        @mutable header,
+        @mutable bufs.bytes_entries[..],
+        @mutable bufs.bad_buckets[..]
+    );
+    require_true(bad_status == |fnv|::FNV_INSERT_INVALID_BUCKETS);
+
+    // Positive: index into 64-bucket table.
+    let ok_status: u8 = |lookups|::index_resolved_data_symbols_by_name(
+        @bufs.resolved,
+        @mutable header,
+        @mutable bufs.bytes_entries[..],
+        @mutable bufs.buckets_64[..]
+    );
+    require_true(ok_status == |fnv|::FNV_INSERT_OK);
+
+    // Active module = mod_b: "CodeLayout" resolves to sym_layout_b; "Header" falls back to global sym_header_a.
+    bufs.resolved.active_module = mod_b;
+    require_true(|lookups|::lookup_indexed_data_symbol_by_name(@bufs.resolved, @header, @bufs.bytes_entries[..], @bufs.buckets_64[..], "CodeLayout") == sym_layout_b);
+    require_true(|lookups|::lookup_indexed_data_symbol_by_name(@bufs.resolved, @header, @bufs.bytes_entries[..], @bufs.buckets_64[..], "Header") == sym_header_a);
+
+    // Active module = mod_a: "CodeLayout" resolves to sym_layout_a.
+    bufs.resolved.active_module = mod_a;
+    require_true(|lookups|::lookup_indexed_data_symbol_by_name(@bufs.resolved, @header, @bufs.bytes_entries[..], @bufs.buckets_64[..], "CodeLayout") == sym_layout_a);
+
+    // Negative twin: machine symbol "NotData" and unknown symbol return SYMBOL_NONE.
+    require_true(|lookups|::lookup_indexed_data_symbol_by_name(@bufs.resolved, @header, @bufs.bytes_entries[..], @bufs.buckets_64[..], "NotData") == |rside|::SYMBOL_NONE);
+    require_true(|lookups|::lookup_indexed_data_symbol_by_name(@bufs.resolved, @header, @bufs.bytes_entries[..], @bufs.buckets_64[..], "Missing") == |rside|::SYMBOL_NONE);
+}
+
+public machine test_stage03_field_variant_and_symbol_fnv_lookups_twins(
+    bufs: @mutable SideTableFnvLookupTestBufs
+)
+    satisfies SideTableFnvLookupTests::run
+    crashes? Trap
+{
+    let text_pool: @[u8] = "widthheightSomeNone";
+
+    // 1. `data_field_by_name` (scoped by data_symbol) with zero string allocation.
+    mutable field_name_hdr: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
+    |fnv|::fnv_clear_buckets(@mutable bufs.buckets_64[..]);
+    let ins_w: |fnv|::FlatFnvInsertOutcome = |lookups|::insert_data_field_by_name(
+        @mutable field_name_hdr,
+        @mutable bufs.bytes_entries[..],
+        @mutable bufs.buckets_64[..],
+        text_pool,
+        100u32,
+        0u64,
+        5u64,
+        101u32,
+        8u32
+    );
+    let ins_h: |fnv|::FlatFnvInsertOutcome = |lookups|::insert_data_field_by_name(
+        @mutable field_name_hdr,
+        @mutable bufs.bytes_entries[..],
+        @mutable bufs.buckets_64[..],
+        text_pool,
+        100u32,
+        5u64,
+        6u64,
+        102u32,
+        7u32
+    );
+    require_true(ins_w.status == |fnv|::FNV_INSERT_OK && ins_h.status == |fnv|::FNV_INSERT_OK);
+
+    let got_w: |lookups|::SymbolTypeEntry = |lookups|::lookup_data_field_by_name(
+        @field_name_hdr,
+        @bufs.bytes_entries[..],
+        @bufs.buckets_64[..],
+        text_pool,
+        100u32,
+        "width"
+    );
+    require_true(got_w.found && got_w.symbol == 101u32 && got_w.type_id == 8u32);
+    // Negative twin: same field name on different data_symbol is not found.
+    require_true(!|lookups|::lookup_data_field_by_name(@field_name_hdr, @bufs.bytes_entries[..], @bufs.buckets_64[..], text_pool, 200u32, "width").found);
+
+    // 2. `data_field_by_position` and `data_variant_by_ordinal` (`FlatFnvPairU32Entry`).
+    mutable pair_hdr: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
+    |fnv|::fnv_clear_buckets(@mutable bufs.buckets_64[..]);
+    require_true(|lookups|::insert_data_field_by_position(
+        @mutable pair_hdr,
+        @mutable bufs.pair_entries[..],
+        @mutable bufs.buckets_64[..],
+        100u32,
+        0u32,
+        101u32,
+        8u32
+    ).status == |fnv|::FNV_INSERT_OK);
+    require_true(|lookups|::insert_data_variant_by_ordinal(@mutable pair_hdr, @mutable bufs.pair_entries[..], @mutable bufs.buckets_64[..], 300u32, 1u32, 4u32).status == |fnv|::FNV_INSERT_OK);
+    let pos0: |lookups|::SymbolTypeEntry = |lookups|::lookup_data_field_by_position(@pair_hdr, @bufs.pair_entries[..], @bufs.buckets_64[..], 100u32, 0u32);
+    require_true(pos0.found && pos0.symbol == 101u32 && pos0.type_id == 8u32);
+    let var1: |lookups|::OptionalU32Lookup = |lookups|::lookup_data_variant_by_ordinal(@pair_hdr, @bufs.pair_entries[..], @bufs.buckets_64[..], 300u32, 1u32);
+    require_true(var1.found && var1.value == 4u32);
+    require_true(!|lookups|::lookup_data_variant_by_ordinal(@pair_hdr, @bufs.pair_entries[..], @bufs.buckets_64[..], 300u32, 2u32).found);
+
+    // 3. Symbol-keyed `u32 -> u32` (`domain_carrier_types`, `owner_lifetime_counts`, `type_aliases`).
+    mutable sym_hdr: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
+    |fnv|::fnv_clear_buckets(@mutable bufs.buckets_64[..]);
+    require_true(|lookups|::insert_symbol_u32_mapping(@mutable sym_hdr, @mutable bufs.u64_entries[..], @mutable bufs.buckets_64[..], 500u32, 12u32).status == |fnv|::FNV_INSERT_OK);
+    let carrier: |lookups|::OptionalU32Lookup = |lookups|::lookup_symbol_u32_mapping(@sym_hdr, @bufs.u64_entries[..], @bufs.buckets_64[..], 500u32);
+    require_true(carrier.found && carrier.value == 12u32);
+    require_true(!|lookups|::lookup_symbol_u32_mapping(@sym_hdr, @bufs.u64_entries[..], @bufs.buckets_64[..], 501u32).found);
+
+    // 4. `data_variant_by_name` / `top_level_machine_by_name` via `insert_scoped_index_by_name`.
+    |fnv|::flat_fnv_bytes_clear(@mutable field_name_hdr, @mutable bufs.buckets_64[..]);
+    require_true(|lookups|::insert_scoped_index_by_name(
+        @mutable field_name_hdr,
+        @mutable bufs.bytes_entries[..],
+        @mutable bufs.buckets_64[..],
+        text_pool,
+        300u32,
+        11u64,
+        4u64,
+        0u32
+    ).status == |fnv|::FNV_INSERT_OK);
+    let var_some: |lookups|::OptionalU32Lookup = |lookups|::lookup_scoped_index_by_name(
+        @field_name_hdr,
+        @bufs.bytes_entries[..],
+        @bufs.buckets_64[..],
+        text_pool,
+        300u32,
+        "Some"
+    );
+    require_true(var_some.found && var_some.value == 0u32);
+    require_true(!|lookups|::lookup_scoped_index_by_name(@field_name_hdr, @bufs.bytes_entries[..], @bufs.buckets_64[..], text_pool, 300u32, "None").found);
+}

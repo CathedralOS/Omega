@@ -5,6 +5,8 @@
 // - single-publication `insert` rejecting undeclared or repeated binders
 // - `lookup` returning published `TypeReferenceHandle`
 
+use {omega_arena}/tables/fnv_table.omg as fnv;
+
 public const LT_OK: u8 = 0u8;
 public const LT_ERR_REPEATED_BINDER: u8 = 1u8;
 public const LT_ERR_UNDECLARED_BINDER: u8 = 2u8;
@@ -254,13 +256,7 @@ public data LocalTypeTable [copy] {
 public machine local_symbol_hash(
     symbol: SymbolKey
 ) -> u64 {
-    let arena_wide: u64 = symbol.arena_index as u64;
-    let generation_wide: u64 = symbol.generation as u64;
-    let step_0: u64 = arena_wide ^ (generation_wide << 17u64);
-    let step_1: u64 = step_0 ^ (step_0 >> 16u64);
-    let low_bits: u64 = step_1 & 4294967295u64;
-    let step_2: u64 = step_1 ^ (low_bits << 11u64);
-    step_2 ^ (step_2 >> 19u64)
+    |fnv|::fnv1a_hash_pair_u32(symbol.arena_index, symbol.generation)
 }
 
 public machine local_type_table_new(
