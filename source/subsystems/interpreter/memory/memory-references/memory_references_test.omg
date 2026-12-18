@@ -641,12 +641,12 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     assert_true(|mrefe|::mref_contains_sorted_qualification_slice(@quals[..], 24u64, @quals[21u64]));
     let dom_hit: |cap|::DomainLookupResult = |mrefe|::mref_lookup_structural_domain_slice(@domains[..], 24u64, 22u64);
     assert_true(dom_hit.found && dom_hit.index == 21u64);
-    assert_true(|cap|::domain_is_observable_for_shared_borrow_slice(@domains[..], 24u64, 22u64));
+    assert_true(|mrefe|::mref_domain_is_observable_for_shared_borrow_slice(@domains[..], 24u64, 22u64));
 
     mutable path12: [|cap|::PathSegmentEntry; 12];
     mutable elem_flags12: [bool; 12];
     fill_path_12_loop(@mutable path12[..], @mutable elem_flags12[..], 0u64);
-    let access_ok: |cap|::CarrierAccessResult = |cap|::storage_carrier_access_slice(
+    let access_ok: |cap|::CarrierAccessResult = |mrefe|::mref_storage_carrier_access_slice(
         221u64,
         500u64,
         @path12[..],
@@ -686,8 +686,8 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
         value: 42u64,
         range_end: 0u64
     };
-    assert_true(|cap|::resident_array_cell_matches_slice(99u64, @path12[0u64..10u64], 42u64, 99u64, @cell11[..], 99u64, @cell11[..]));
-    assert_true(!|cap|::resident_array_cell_matches_slice(99u64, @path12[0u64..10u64], 43u64, 99u64, @cell11[..], 99u64, @cell11[..]));
+    assert_true(|mrefe|::mref_resident_array_cell_matches_slice(99u64, @path12[0u64..10u64], 42u64, 99u64, @cell11[..], 99u64, @cell11[..]));
+    assert_true(!|mrefe|::mref_resident_array_cell_matches_slice(99u64, @path12[0u64..10u64], 43u64, 99u64, @cell11[..], 99u64, @cell11[..]));
 
     let contract_ok: |cap|::CaptureContractCheck = |mrefe|::mref_validate_captured_reference_contract_slice(
         |ob|::ACCESS_MUTABLE_BORROW,
@@ -746,10 +746,10 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     ref_priv.ram_home_kind = |pl|::RAM_HOME_PRIVATE_ENTRY;
     ref_priv.recipe_id = 614u64;
     ref_priv.allocation_identity = 7014u64;
-    assert_true(|pl|::validate_access_backing_slice(ref_priv, false, false, 0u64, false, true, @priv_entries[..], 16u64) == |pl|::PLACED_ERR_OK);
-    assert_true(|pl|::validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 9999u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_OK);
+    assert_true(|mrefe|::mref_validate_access_backing_slice(ref_priv, false, false, 0u64, false, true, @priv_entries[..], 16u64) == |pl|::PLACED_ERR_OK);
+    assert_true(|mrefe|::mref_validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 9999u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_OK);
     // Negative twin: duplicate allocation identity at slot 15 fails closed
-    assert_true(|pl|::validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 7015u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_MALFORMED);
+    assert_true(|mrefe|::mref_validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 7015u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_MALFORMED);
 
     mutable obs_buf: [u8; 64];
     let obs_ok: |pl|::PrivateEntryObservationSliceResult = |mrefe|::mref_observe_private_entry_ram_bytes_into(
@@ -777,7 +777,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     ref_disp.storage_kind = |pl|::ACCESS_STORAGE_RAM;
     ref_disp.access = |ob|::ACCESS_SHARED_BORROW;
     let proj_prefix: [|cap|::PathSegmentEntry; 1] = [|cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIELD, value: 1020u64, range_end: 0u64 }];
-    let proj_res: |pl|::ProjectPresentationResult = |pl|::project_access_presentation_slice(
+    let proj_res: |pl|::ProjectPresentationResult = |mrefe|::mref_project_access_presentation_slice(
         ref_disp,
         true,
         @slots[..],
@@ -789,6 +789,8 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
         true
     );
     assert_true(proj_res.ok && proj_res.updated.has_selected_field && proj_res.updated.selected_field == 20u32);
+    assert_true(|mrefe|::mref_find_ram_field_by_slot_slice(@ram_fields[..], 24u64, 0u64, 22u32) == 22u64);
+    assert_true(|mrefe|::mref_find_ram_field_by_slot_slice(@ram_fields[..], 24u64, 0u64, 99u32) == 24u64);
     let disp_res: |pl|::AccessBoundaryDispatchResult = |mrefe|::mref_dispatch_access_boundary_slice(
         @slots[..],
         24u64,
@@ -826,10 +828,10 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
 
     let bscan: |proj|::BoundaryScanResult = |mrefe|::mref_find_projection_boundary_slice(@path12[..], @elem_flags12[..], 12u64);
     assert_true(bscan.boundary_kind == |proj|::BOUNDARY_REFERENT && bscan.boundary_index == 9u64);
-    assert_true(|proj|::check_storage_projection_authority_slice(@path12[..], 12u64, |ob|::ACCESS_SHARED_BORROW, |ob|::ACCESS_MUTABLE_BORROW) == |proj|::PROJECTION_ERR_MALFORMED);
-    assert_true(|proj|::check_storage_projection_authority_slice(@path12[..], 9u64, |ob|::ACCESS_SHARED_BORROW, |ob|::ACCESS_MUTABLE_BORROW) == |proj|::PROJECTION_ERR_OK);
+    assert_true(|mrefe|::mref_check_storage_projection_authority_slice(@path12[..], 12u64, |ob|::ACCESS_SHARED_BORROW, |ob|::ACCESS_MUTABLE_BORROW) == |proj|::PROJECTION_ERR_MALFORMED);
+    assert_true(|mrefe|::mref_check_storage_projection_authority_slice(@path12[..], 9u64, |ob|::ACCESS_SHARED_BORROW, |ob|::ACCESS_MUTABLE_BORROW) == |proj|::PROJECTION_ERR_OK);
 
-    let pres_arg: |proj|::StructuralArgumentPresentation = |proj|::present_structural_argument_slice(
+    let pres_arg: |proj|::StructuralArgumentPresentation = |mrefe|::mref_present_structural_argument_slice(
         @path12[..],
         12u64,
         |ob|::ACCESS_SHARED_BORROW,
@@ -850,8 +852,8 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     );
     assert_true(pres_arg.ok && pres_arg.owned_prefix_length == 9u64);
     path12[11u64].kind = |cap|::PATH_SEGMENT_REPRESENTATION_VIEW;
-    assert_true(|proj|::activates_representation_aggregate_view_slice(false, @path12[..], 12u64));
-    assert_true(!|proj|::activates_representation_aggregate_view_slice(false, @path12[..], 11u64));
+    assert_true(|mrefe|::mref_activates_representation_aggregate_view_slice(false, @path12[..], 12u64));
+    assert_true(!|mrefe|::mref_activates_representation_aggregate_view_slice(false, @path12[..], 11u64));
 
     // 4. placed_scalar.omg: 24 RAM fields (> legacy 8 cap), slot 22 scalar read + negative twins
     mutable scalar_ref: |pl|::AccessReference = |pl|::empty_access_reference();

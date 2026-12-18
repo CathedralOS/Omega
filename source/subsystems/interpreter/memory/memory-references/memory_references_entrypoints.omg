@@ -373,3 +373,226 @@ public machine mref_plan_placed_scalar_execution_slice(
         incoming_satisfies_field
     )
 }
+
+public machine mref_domain_is_observable_for_shared_borrow_slice(
+    domains: @[|cap|::StructuralDomainRecord],
+    count: u64,
+    domain_identity: u64
+) -> bool
+    requires count <= domains.length
+{
+    |cap|::domain_is_observable_for_shared_borrow_slice(domains, count, domain_identity)
+}
+
+public machine mref_storage_carrier_access_slice(
+    place_id: u64,
+    structural_type: u64,
+    path: @[|cap|::PathSegmentEntry],
+    path_length: u64,
+    has_parameter: bool,
+    parameter_structural_type: u64,
+    parameter_multiplicity: u8,
+    parameter_access: u8,
+    has_producing_operation: bool,
+    producer_declared_type: u64,
+    producer_result_place_matches: bool,
+    producer_result_type: u64,
+    producer_result_multiplicity: u8,
+    frontier: @[|cap|::FrontierEntryRecord],
+    frontier_count: u64,
+    claims: @[|cap|::LiveClaimRecord],
+    claim_count: u64,
+    resident_storage_region_covered: bool
+) -> |cap|::CarrierAccessResult
+    requires path_length <= path.length
+    requires frontier_count <= frontier.length
+    requires claim_count <= claims.length
+{
+    |cap|::storage_carrier_access_slice(
+        place_id,
+        structural_type,
+        path,
+        path_length,
+        has_parameter,
+        parameter_structural_type,
+        parameter_multiplicity,
+        parameter_access,
+        has_producing_operation,
+        producer_declared_type,
+        producer_result_place_matches,
+        producer_result_type,
+        producer_result_multiplicity,
+        frontier,
+        frontier_count,
+        claims,
+        claim_count,
+        resident_storage_region_covered
+    )
+}
+
+public machine mref_resident_array_cell_matches_slice(
+    backing_identity: u64,
+    backing_path: @[|cap|::PathSegmentEntry],
+    element_index: u64,
+    cell_identity: u64,
+    cell_path: @[|cap|::PathSegmentEntry],
+    referent_identity: u64,
+    referent_path: @[|cap|::PathSegmentEntry]
+) -> bool {
+    |cap|::resident_array_cell_matches_slice(backing_identity, backing_path, element_index, cell_identity, cell_path, referent_identity, referent_path)
+}
+
+public machine mref_validate_access_backing_slice(
+    captured: |pl|::AccessReference,
+    provider_descriptor_matches: bool,
+    provider_descriptor_is_live: bool,
+    frame_machine_id: u64,
+    frame_allocation_matches: bool,
+    execution_result_is_none: bool,
+    private_entries: @[|pl|::PrivateEntryRecord],
+    private_entry_count: u64
+) -> u8
+    requires private_entry_count <= private_entries.length
+{
+    |pl|::validate_access_backing_slice(
+        captured,
+        provider_descriptor_matches,
+        provider_descriptor_is_live,
+        frame_machine_id,
+        frame_allocation_matches,
+        execution_result_is_none,
+        private_entries,
+        private_entry_count
+    )
+}
+
+public machine mref_validate_private_entry_ram_recipe_slice(
+    recipe_terminal_matches: bool,
+    recipe_machine_matches: bool,
+    establishment_found: bool,
+    referent_type: u64,
+    recipe_schema: u64,
+    referent_path_is_empty: bool,
+    referent_qualifications_empty: bool,
+    referent_identity: u64,
+    existing_entries: @[|pl|::PrivateEntryRecord],
+    existing_entry_count: u64,
+    all_fields_scalar_and_unique: bool
+) -> u8
+    requires existing_entry_count <= existing_entries.length
+{
+    |pl|::validate_private_entry_ram_recipe_slice(
+        recipe_terminal_matches,
+        recipe_machine_matches,
+        establishment_found,
+        referent_type,
+        recipe_schema,
+        referent_path_is_empty,
+        referent_qualifications_empty,
+        referent_identity,
+        existing_entries,
+        existing_entry_count,
+        all_fields_scalar_and_unique
+    )
+}
+
+public machine mref_project_access_presentation_slice(
+    captured: |pl|::AccessReference,
+    backing_valid: bool,
+    slots: @[|pl|::AccessViewPlanSlot],
+    slot_count: u64,
+    prefix: @[|cap|::PathSegmentEntry],
+    prefix_length: u64,
+    presentation_type: u64,
+    presentation_identity: u64,
+    resolved_tip_matches_presentation: bool
+) -> |pl|::ProjectPresentationResult
+    requires slot_count <= slots.length
+    requires prefix_length <= prefix.length
+{
+    |pl|::project_access_presentation_slice(
+        captured,
+        backing_valid,
+        slots,
+        slot_count,
+        prefix,
+        prefix_length,
+        presentation_type,
+        presentation_identity,
+        resolved_tip_matches_presentation
+    )
+}
+
+public machine mref_find_ram_field_by_slot_slice(
+    ram_fields: @[|pl|::AccessRamFieldRow],
+    ram_field_count: u64,
+    field_index: u64,
+    access_slot: u32
+) -> u64
+    requires ram_field_count <= ram_fields.length && field_index <= ram_field_count
+{
+    |pl|::find_ram_field_by_slot_slice(ram_fields, ram_field_count, field_index, access_slot)
+}
+
+public machine mref_present_structural_argument_slice(
+    path: @[|cap|::PathSegmentEntry],
+    path_length: u64,
+    argument_access: u8,
+    arrival_param_is_borrow: bool,
+    owned_claims_valid: bool,
+    expected_structural_type: u64,
+    projected_structural_type: u64,
+    tip_kind: u8,
+    tip_view_structural_type: u64,
+    tip_backing_structural_type: u64,
+    has_byte_region: bool,
+    has_placed: bool,
+    placed_backing_valid: bool,
+    placed_access: u8,
+    placed_presentation_matches: bool,
+    expected_is_element_view: bool,
+    borrowed_referent_matches: bool
+) -> |proj|::StructuralArgumentPresentation
+    requires path_length <= path.length
+{
+    |proj|::present_structural_argument_slice(
+        path,
+        path_length,
+        argument_access,
+        arrival_param_is_borrow,
+        owned_claims_valid,
+        expected_structural_type,
+        projected_structural_type,
+        tip_kind,
+        tip_view_structural_type,
+        tip_backing_structural_type,
+        has_byte_region,
+        has_placed,
+        placed_backing_valid,
+        placed_access,
+        placed_presentation_matches,
+        expected_is_element_view,
+        borrowed_referent_matches
+    )
+}
+
+public machine mref_check_storage_projection_authority_slice(
+    path: @[|cap|::PathSegmentEntry],
+    path_length: u64,
+    carrier_authority: u8,
+    requested_access: u8
+) -> u8
+    requires path_length <= path.length
+{
+    |proj|::check_storage_projection_authority_slice(path, path_length, carrier_authority, requested_access)
+}
+
+public machine mref_activates_representation_aggregate_view_slice(
+    has_existing_aggregate_view: bool,
+    path: @[|cap|::PathSegmentEntry],
+    prefix_length: u64
+) -> bool
+    requires prefix_length <= path.length
+{
+    |proj|::activates_representation_aggregate_view_slice(has_existing_aggregate_view, path, prefix_length)
+}
