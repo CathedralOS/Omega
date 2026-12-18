@@ -31,6 +31,66 @@ pub(crate) use encoding_admission::layout::geometry::{
 
 const NO_BLOCK: u32 = u32::MAX;
 
+enum BlockPositionLookup<'a> {
+    Dense(u32),
+    DirectSorted(&'a [EncodedLayoutBlock]),
+    SortedIndex(Vec<(selected_instructions::SelectedBlockId, u32)>),
+}
+
+impl<'a> BlockPositionLookup<'a> {
+    fn build(blocks: &'a [EncodedLayoutBlock]) -> Option<Self> {
+        let count_u32 = blocks.len() as u32;
+        let mut is_dense = true;
+        let mut is_strictly_sorted = true;
+        let mut prev_id = None;
+        for (position, block) in blocks.iter().enumerate() {
+            if block.id.0 as usize != position {
+                is_dense = false;
+            }
+            if let Some(prev) = prev_id
+                && block.id <= prev
+            {
+                is_strictly_sorted = false;
+            }
+            prev_id = Some(block.id);
+        }
+        if is_dense {
+            return Some(Self::Dense(count_u32));
+        }
+        if is_strictly_sorted {
+            return Some(Self::DirectSorted(blocks));
+        }
+        let mut positions: Vec<_> = blocks
+            .iter()
+            .enumerate()
+            .map(|(position, block)| (block.id, position as u32))
+            .collect();
+        positions.sort_unstable_by_key(|&(identity, _)| identity);
+        if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return None;
+        }
+        Some(Self::SortedIndex(positions))
+    }
+
+    #[inline]
+    fn get(&self, identity: selected_instructions::SelectedBlockId) -> Option<u32> {
+        match self {
+            Self::Dense(count_u32) => {
+                let idx = identity.0;
+                (idx < *count_u32).then_some(idx)
+            }
+            Self::DirectSorted(blocks) => blocks
+                .binary_search_by_key(&identity, |block| block.id)
+                .ok()
+                .map(|position| position as u32),
+            Self::SortedIndex(positions) => positions
+                .binary_search_by_key(&identity, |&(candidate, _)| candidate)
+                .ok()
+                .map(|position| positions[position].1),
+        }
+    }
+}
+
 pub(crate) fn derive_order(
     function: &EncodedLayoutFunction,
     policy: SelectedFunctionLayoutPolicy,
@@ -52,39 +112,8 @@ pub(crate) fn derive_order(
         }
         return Ok(vec![block]);
     }
-    let blocks_dense = function
-        .blocks
-        .iter()
-        .enumerate()
-        .all(|(position, block)| block.id.0 as usize == position);
-    let positions = (!blocks_dense).then(|| {
-        let mut positions: Vec<_> = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(position, block)| (block.id, position as u32))
-            .collect();
-        if !positions.is_sorted_by_key(|(identity, _)| *identity) {
-            positions.sort_unstable_by_key(|(identity, _)| *identity);
-        }
-        positions
-    });
-    if let Some(positions) = positions.as_deref()
-        && positions.windows(2).any(|pair| pair[0].0 == pair[1].0)
-    {
-        return Err(invalid());
-    }
-    let position_of = |identity: selected_instructions::SelectedBlockId| -> Option<u32> {
-        if let Some(positions) = positions.as_deref() {
-            positions
-                .binary_search_by_key(&identity, |(identity, _)| *identity)
-                .ok()
-                .map(|position| positions[position].1)
-        } else {
-            let idx = identity.0;
-            (idx < count_u32).then_some(idx)
-        }
-    };
+    let lookup = BlockPositionLookup::build(&function.blocks).ok_or_else(invalid)?;
+    let position_of = |identity: selected_instructions::SelectedBlockId| lookup.get(identity);
     let entry = position_of(function.entry_block).ok_or_else(invalid)?;
     if policy == SelectedFunctionLayoutPolicy::SingleEntryBlockV1 {
         return Err(invalid());
@@ -870,4 +899,62 @@ mod tests {
         crate::order_suite::projected_order(function, policy, super::derive_order)
     }
     crate::order_suite::order_suite!(derive_order);
+
+    #[test]
+    fn block_position_lookup_covers_dense_direct_sorted_unsorted_and_duplicates() {
+        use machine_code::layout_requirements::{
+            EncodedLayoutBlock, EncodedLayoutOperation, EncodedLayoutRow, EncodedLayoutTerminator,
+        };
+        use selected_instructions::{SelectedBlockId, SelectedInstructionId};
+
+        let make_block = |id: u32| EncodedLayoutBlock {
+            id: SelectedBlockId(id),
+            instructions: Vec::new(),
+            terminator: EncodedLayoutTerminator::Return {
+                instruction: EncodedLayoutRow {
+                    id: SelectedInstructionId(id),
+                    kind: EncodedLayoutOperation::Ordinary,
+                },
+            },
+        };
+
+        // 1. Dense 0..N uses zero-alloc Dense.
+        let dense: Vec<_> = (0..6).map(make_block).collect();
+        let dense_lookup = super::BlockPositionLookup::build(&dense).unwrap();
+        assert!(matches!(dense_lookup, super::BlockPositionLookup::Dense(6)));
+        for id in 0..6 {
+            assert_eq!(dense_lookup.get(SelectedBlockId(id)), Some(id));
+        }
+        assert_eq!(dense_lookup.get(SelectedBlockId(6)), None);
+
+        // 2. Sparse strictly sorted uses zero-alloc DirectSorted.
+        let sparse_sorted: Vec<_> = [0, 5, 12, 40, 99].into_iter().map(make_block).collect();
+        let sorted_lookup = super::BlockPositionLookup::build(&sparse_sorted).unwrap();
+        assert!(matches!(
+            sorted_lookup,
+            super::BlockPositionLookup::DirectSorted(_)
+        ));
+        assert_eq!(sorted_lookup.get(SelectedBlockId(0)), Some(0));
+        assert_eq!(sorted_lookup.get(SelectedBlockId(12)), Some(2));
+        assert_eq!(sorted_lookup.get(SelectedBlockId(99)), Some(4));
+        assert_eq!(sorted_lookup.get(SelectedBlockId(13)), None);
+
+        // 3. Unsorted uses SortedIndex.
+        let unsorted: Vec<_> = [30, 10, 40, 20].into_iter().map(make_block).collect();
+        let unsorted_lookup = super::BlockPositionLookup::build(&unsorted).unwrap();
+        assert!(matches!(
+            unsorted_lookup,
+            super::BlockPositionLookup::SortedIndex(_)
+        ));
+        assert_eq!(unsorted_lookup.get(SelectedBlockId(30)), Some(0));
+        assert_eq!(unsorted_lookup.get(SelectedBlockId(10)), Some(1));
+        assert_eq!(unsorted_lookup.get(SelectedBlockId(20)), Some(3));
+        assert_eq!(unsorted_lookup.get(SelectedBlockId(25)), None);
+
+        // 4. Duplicate block IDs (sorted or unsorted) are rejected.
+        let dup_sorted: Vec<_> = [0, 5, 5, 10].into_iter().map(make_block).collect();
+        assert!(super::BlockPositionLookup::build(&dup_sorted).is_none());
+        let dup_unsorted: Vec<_> = [10, 5, 10].into_iter().map(make_block).collect();
+        assert!(super::BlockPositionLookup::build(&dup_unsorted).is_none());
+    }
 }

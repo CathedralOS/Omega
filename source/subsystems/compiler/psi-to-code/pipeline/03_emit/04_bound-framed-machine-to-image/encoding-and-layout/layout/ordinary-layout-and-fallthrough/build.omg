@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "ordinary_layout_and_fallthrough" };
-    _ = builder.tests.group::<|test|::OrdinaryLayoutAndFallthroughTests::run>();
+    _ = builder.tests.group::<|test|::OrdinaryLayoutAndFallthroughTests::run, |test|::run_ordinary_layout_and_fallthrough_test>();
 }
