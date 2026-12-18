@@ -228,3 +228,78 @@ public machine test_wired_all_registered_tests_and_package_handoff_entrypoints()
     require_true(|ep|::selection_status(ok_sel, @selectors[..]) == |tests|::TEST_SELECT_OK);
     require_true(|ep|::selection_status(bad_sel, @selectors[..]) == |tests|::TEST_SELECT_INVALID_REGISTRATION);
 }
+
+public machine test_package_handoff_into_exceed_legacy_16_caps()
+    satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
+    crashes? Trap
+{
+    // 24 interpreter-applicable defaults (> MAX_HANDOFF_DEFAULTS = 16) with reverse record paths 523..500.
+    mutable incoming: [|handoff|::RetainedProviderEntry; 24];
+    fill_handoff_entries(@mutable incoming[..], 0u64);
+    mutable defaults_out: [|handoff|::RetainedProviderEntry; 24];
+    let ext_ok: |handoff|::HandoffCollectionOutcome = |handoff|::extend_interpreter_package_defaults_into(@incoming[..], @mutable defaults_out[..], 0u64);
+    require_true(ext_ok.status == |handoff|::HANDOFF_OK && ext_ok.count == 24u64);
+    require_true(defaults_out[0u64].selection_id == 100u64 && defaults_out[23u64].selection_id == 123u64);
+
+    // Undersized 23-slot slice and legacy fixed-16 wrapper both fail closed.
+    let ext_short: |handoff|::HandoffCollectionOutcome = |handoff|::extend_interpreter_package_defaults_into(
+        @incoming[..],
+        @mutable defaults_out[0u64..23u64],
+        0u64
+    );
+    require_true(ext_short.status == |handoff|::HANDOFF_CAPACITY_EXCEEDED && ext_short.count == 23u64);
+
+    // Collect 24 sorted unique required base source paths (> MAX_REQUIRED_PATHS = 16).
+    let sorted_build_paths: [u64; 1] = [10u64];
+    mutable req_paths_out: [u64; 24];
+    let paths_ok: |handoff|::HandoffCollectionOutcome = |handoff|::collect_required_handoff_source_paths_into(
+        @incoming[0u64..0u64],
+        @defaults_out[..],
+        @sorted_build_paths[..],
+        @mutable req_paths_out[..]
+    );
+    require_true(paths_ok.status == |handoff|::HANDOFF_OK && paths_ok.count == 24u64);
+    require_true(req_paths_out[0u64] == 500u64 && req_paths_out[23u64] == 523u64);
+
+    let paths_short: |handoff|::HandoffCollectionOutcome = |handoff|::collect_required_handoff_source_paths_into(
+        @incoming[0u64..0u64],
+        @defaults_out[..],
+        @sorted_build_paths[..],
+        @mutable req_paths_out[0u64..23u64]
+    );
+    require_true(paths_short.status == |handoff|::HANDOFF_CAPACITY_EXCEEDED && paths_short.count == 23u64);
+
+    mutable legacy_paths: |handoff|::RequiredSourcePathTable;
+    require_true(|handoff|::collect_required_handoff_source_paths(@incoming[0u64..0u64], @defaults_out[..], @sorted_build_paths[..], @mutable legacy_paths) == |handoff|::HANDOFF_CAPACITY_EXCEEDED);
+    require_true(legacy_paths.count == 16u64);
+
+    machine fill_handoff_entries(
+        dst: @mutable [|handoff|::RetainedProviderEntry],
+        idx: u64
+    )
+        reaches none
+        requires idx <= dst.length
+        requires dst.length == 24u64
+        terminates by dst.length - idx
+    {
+        match idx == dst.length {
+            true -> {},
+            false -> {
+                dst[idx] = |handoff|::RetainedProviderEntry {
+                    selection_id: 100u64 + idx,
+                    subject_path_id: 10u64,
+                    record_path_id: 523u64 - idx,
+                    application_path_id: 0u64,
+                    has_target: true,
+                    target_kind: |handoff|::TARGET_INTERPRETER,
+                    subject_stratum: |handoff|::STRATUM_BASE,
+                    record_stratum: |handoff|::STRATUM_BASE,
+                    has_application_anchor: false,
+                    application_source_present: false,
+                    application_stratum: |handoff|::STRATUM_BASE
+                };
+                fill_handoff_entries(dst, idx + 1u64)
+            }
+        }
+    }
+}

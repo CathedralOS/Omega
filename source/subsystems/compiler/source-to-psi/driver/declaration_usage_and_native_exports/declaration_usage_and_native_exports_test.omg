@@ -395,3 +395,65 @@ public machine test_wired_all_declaration_usage_and_native_exports_entrypoints()
     require_true(res_ok.status == |exports|::EXPORT_RESOLVE_MACHINE && res_ok.symbol_id == 42u64);
     require_true(res_miss.status == |exports|::EXPORT_RESOLVE_MISSING);
 }
+
+public machine test_declaration_usage_merge_and_count_into_exceed_legacy_32_cap()
+    satisfies CompilerDriverDeclarationUsageAndNativeExportsTests::run
+    crashes? Trap
+{
+    // 24 left rows (keys 0..23, all unused) + 24 right rows (keys 16..39, all used)
+    // -> 40 merged rows (> MAX_ADVISORY_ROWS = 32), with 16 unused (0..15) and 24 used (16..39).
+    mutable left_rows: [|usage|::UsageAdvisoryRow; 24];
+    mutable right_rows: [|usage|::UsageAdvisoryRow; 24];
+    fill_usage_rows(@mutable left_rows[..], 0u64, 0u64, false);
+    fill_usage_rows(@mutable right_rows[..], 0u64, 16u64, true);
+
+    mutable out_rows: [|usage|::UsageAdvisoryRow; 40];
+    let ok_outcome: |usage|::MergedUsageOutcome = |usage|::merge_sorted_usage_advisories_into(@left_rows[..], @right_rows[..], @mutable out_rows[..]);
+    require_true(!ok_outcome.overflowed && ok_outcome.count == 40u64);
+    require_true(out_rows[0u64].key.path_id == 0u64 && !out_rows[0u64].is_used);
+    require_true(out_rows[16u64].key.path_id == 16u64 && out_rows[16u64].is_used);
+    require_true(out_rows[39u64].key.path_id == 39u64 && out_rows[39u64].is_used);
+    require_true(|usage|::count_unused_warnings_in_slice(@out_rows[..], 40u64) == 16u64);
+
+    // Undersized 39-row slice and legacy fixed-32 wrapper both fail closed.
+    let short_outcome: |usage|::MergedUsageOutcome = |usage|::merge_sorted_usage_advisories_into(
+        @left_rows[..],
+        @right_rows[..],
+        @mutable out_rows[0u64..39u64]
+    );
+    require_true(short_outcome.overflowed && short_outcome.count == 39u64);
+
+    mutable legacy_table: |usage|::MergedUsageTable;
+    require_true(!|usage|::merge_sorted_usage_advisories(@left_rows[..], @right_rows[..], @mutable legacy_table));
+    require_true(legacy_table.overflowed && legacy_table.count == 32u64);
+
+    machine fill_usage_rows(
+        dst: @mutable [|usage|::UsageAdvisoryRow],
+        idx: u64,
+        base_path: u64,
+        is_used: bool
+    )
+        reaches none
+        requires idx <= dst.length
+        requires dst.length <= 24u64
+        requires base_path <= 100u64
+        terminates by dst.length - idx
+    {
+        match idx == dst.length {
+            true -> {},
+            false -> {
+                dst[idx] = |usage|::UsageAdvisoryRow {
+                    key: |usage|::AdvisoryIdentityKey {
+                        path_id: base_path + idx,
+                        byte_offset: base_path + idx,
+                        source_digest_id: 1u64
+                    },
+                    declaration_kind: |usage|::DECL_KIND_MACHINE,
+                    name_id: base_path + idx,
+                    is_used: is_used
+                };
+                fill_usage_rows(dst, idx + 1u64, base_path, is_used)
+            }
+        }
+    }
+}
