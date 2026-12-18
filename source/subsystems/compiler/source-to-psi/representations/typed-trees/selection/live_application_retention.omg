@@ -214,85 +214,79 @@ machine lr_supply_strictly_sorted(
 }
 
 machine lr_supply_sift_down(
-    arr: @mutable [SupplyPair],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    pairs: @mutable [SupplyPair],
+    root_index: u64,
+    heap_size: u64
 )
-    requires heap_len <= arr.length && root < heap_len
+    requires heap_size <= pairs.length && root_index < heap_size
     reaches none
-    terminates by fuel
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let rem_m1: u64 = (heap_len - root) - 1u64;
-            match root < rem_m1 {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let tail: u64 = rem_m1 - root;
-                    let left: u64 = heap_len - tail;
-                    let best: u64 = match tail > 1u64 {
-                        true -> {
-                            let right: u64 = heap_len - (tail - 1u64);
-                            match lr_supply_lt(arr[left], arr[right]) {
-                                true -> right,
-                                false -> left
-                            }
-                        },
-                        false -> left
-                    };
-                    match lr_supply_lt(arr[root], arr[best]) {
-                        true -> {
-                            let tmp: SupplyPair = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            lr_supply_sift_down(arr, best, heap_len, fuel - 1u64)
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match lr_supply_lt(pairs[left_child], pairs[right_child]) {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && lr_supply_lt(pairs[root_index], pairs[largest_child]) {
+                true -> {
+                    let saved_pair: SupplyPair = pairs[root_index];
+                    pairs[root_index] = pairs[largest_child];
+                    pairs[largest_child] = saved_pair;
+                    lr_supply_sift_down(pairs, largest_child, heap_size)
+                },
+                false -> {}
             }
         }
     }
 }
 
 machine lr_supply_build_heap(
-    arr: @mutable [SupplyPair],
-    count: u64,
+    pairs: @mutable [SupplyPair],
+    pair_count: u64,
     next_root: u64
 )
-    requires count <= arr.length && next_root <= count
+    requires pair_count <= pairs.length && next_root <= pair_count
     reaches none
     terminates by next_root
 {
     transition next_root > 0u64 {
         false -> {},
         true -> {
-            let root: u64 = next_root - 1u64;
-            lr_supply_sift_down(arr, root, count, 64u64);
-            lr_supply_build_heap(arr, count, root)
+            let root_index: u64 = next_root - 1u64;
+            lr_supply_sift_down(pairs, root_index, pair_count);
+            lr_supply_build_heap(pairs, pair_count, root_index)
         }
     }
 }
 
 machine lr_supply_drain_heap(
-    arr: @mutable [SupplyPair],
-    end: u64
+    pairs: @mutable [SupplyPair],
+    heap_size: u64
 )
-    requires end <= arr.length
+    requires heap_size <= pairs.length
     reaches none
-    terminates by end
+    terminates by heap_size
 {
-    transition end > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last: u64 = end - 1u64;
-            let tmp: SupplyPair = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            lr_supply_sift_down(arr, 0u64, last, 64u64);
-            lr_supply_drain_heap(arr, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_pair: SupplyPair = pairs[0u64];
+            pairs[0u64] = pairs[last_index];
+            pairs[last_index] = top_pair;
+            lr_supply_sift_down(pairs, 0u64, last_index);
+            lr_supply_drain_heap(pairs, last_index)
         }
     }
 }

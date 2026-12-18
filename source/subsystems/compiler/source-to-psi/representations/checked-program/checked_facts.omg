@@ -398,36 +398,37 @@ machine withheld_is_sorted(
 
 machine sift_down_withheld(
     withheld: @mutable [WithheldGuaranteeFact],
-    heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= withheld.length
-    requires root < heap_len
+    requires heap_size <= withheld.length
+    requires root_index < heap_size
     reaches none
-    terminates by steps_remaining
+    terminates by heap_size - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match withheld_less(withheld[left_child], withheld[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && withheld_less(withheld[root_index], withheld[largest_child]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_len && withheld_less(withheld[left], withheld[right]) {
-                        true -> right,
-                        false -> left
-                    };
-                    match withheld_less(withheld[root], withheld[best]) {
-                        false -> {},
-                        true -> {
-                            let tmp: WithheldGuaranteeFact = withheld[root];
-                            withheld[root] = withheld[best];
-                            withheld[best] = tmp;
-                            sift_down_withheld(withheld, heap_len, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_fact: WithheldGuaranteeFact = withheld[root_index];
+                    withheld[root_index] = withheld[largest_child];
+                    withheld[largest_child] = saved_fact;
+                    sift_down_withheld(withheld, heap_size, largest_child)
                 }
             }
         }
@@ -436,41 +437,41 @@ machine sift_down_withheld(
 
 machine build_withheld_heap_loop(
     withheld: @mutable [WithheldGuaranteeFact],
-    count: u64,
-    remaining: u64
+    fact_count: u64,
+    remaining_roots: u64
 )
-    requires count <= withheld.length
-    requires remaining <= count
+    requires fact_count <= withheld.length
+    requires remaining_roots <= fact_count
     reaches none
-    terminates by remaining
+    terminates by remaining_roots
 {
-    transition remaining == 0u64 {
+    transition remaining_roots == 0u64 {
         true -> {},
         false -> {
-            let node: u64 = remaining - 1u64;
-            sift_down_withheld(withheld, count, node, 64u64);
-            build_withheld_heap_loop(withheld, count, node)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_withheld(withheld, fact_count, node_index);
+            build_withheld_heap_loop(withheld, fact_count, node_index)
         }
     }
 }
 
 machine extract_withheld_heap_loop(
     withheld: @mutable [WithheldGuaranteeFact],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= withheld.length
+    requires heap_size <= withheld.length
     reaches none
-    terminates by heap_len
+    terminates by heap_size
 {
-    transition heap_len <= 1u64 {
+    transition heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
-            let top: WithheldGuaranteeFact = withheld[0u64];
-            withheld[0u64] = withheld[last];
-            withheld[last] = top;
-            sift_down_withheld(withheld, last, 0u64, 64u64);
-            extract_withheld_heap_loop(withheld, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_fact: WithheldGuaranteeFact = withheld[0u64];
+            withheld[0u64] = withheld[last_index];
+            withheld[last_index] = top_fact;
+            sift_down_withheld(withheld, last_index, 0u64);
+            extract_withheld_heap_loop(withheld, last_index)
         }
     }
 }
@@ -599,35 +600,43 @@ public machine contains_withheld_guarantee(
     reaches none
 {
     let target: WithheldGuaranteeFact = WithheldGuaranteeFact { machine_id: machine_id, obligation_id: obligation_id };
-    binary_search(withheld_guarantees, 0u64, withheld_guarantees.length, target, withheld_guarantees.length)
+    binary_search(withheld_guarantees, 0u64, withheld_guarantees.length, target)
 
     machine binary_search(
         rows: @[WithheldGuaranteeFact],
-        low: u64,
-        high: u64,
-        target: WithheldGuaranteeFact,
-        fuel: u64
+        low_index: u64,
+        high_index: u64,
+        target: WithheldGuaranteeFact
     ) -> bool
-        requires low <= high && high <= rows.length
+        requires low_index <= high_index && high_index <= rows.length
         reaches none
-        terminates by fuel
+        terminates by high_index - low_index
     {
-        transition low >= high || fuel == 0u64 {
-            true -> false,
-            false -> {
-                let span: u64 = high - low;
-                let half: u64 = span / 2u64;
-                match half < span {
+        transition low_index < high_index {
+            false -> false,
+            true -> {
+                let midpoint: u64 = low_index + (high_index - low_index) / 2u64;
+                transition midpoint >= low_index && midpoint < high_index {
                     false -> false,
                     true -> {
-                        let midpoint: u64 = low + half;
                         let entry: WithheldGuaranteeFact = rows[midpoint];
                         match withheld_equal(entry, target) {
                             true -> true,
                             false ->
                                 match withheld_less(entry, target) {
-                                    true -> binary_search(rows, midpoint + 1u64, high, target, fuel - 1u64),
-                                    false -> binary_search(rows, low, midpoint, target, fuel - 1u64)
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                            true -> binary_search(rows, next_low, high_index, target),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> {
+                                        transition midpoint - low_index < high_index - low_index {
+                                            true -> binary_search(rows, low_index, midpoint, target),
+                                            false -> false
+                                        }
+                                    }
                                 }
                         }
                     }

@@ -139,45 +139,36 @@ machine order_by_source_less(
 machine sift_down_by_source(
     pairs: @[SymbolPair],
     order: @mutable [u64],
-    heap_len: u64,
-    root: u64,
-    fuel: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= order.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= order.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let half_limit: u64 = 9223372036854775807u64;
-            match root < half_limit {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let left: u64 = (root * 2u64) + 1u64;
-                    match left < heap_len {
-                        false -> {},
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let best_child: u64 = match right < heap_len {
-                                true ->
-                                    match order_by_source_less(pairs, order[left], order[right]) {
-                                        true -> right,
-                                        false -> left
-                                    },
-                                false -> left
-                            };
-                            match order_by_source_less(pairs, order[root], order[best_child]) {
-                                true -> {
-                                    let saved: u64 = order[root];
-                                    order[root] = order[best_child];
-                                    order[best_child] = saved;
-                                    sift_down_by_source(pairs, order, heap_len, best_child, fuel - 1u64)
-                                },
-                                false -> {}
-                            }
-                        }
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match order_by_source_less(pairs, order[left_child], order[right_child]) {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && order_by_source_less(pairs, order[root_index], order[largest_child]) {
+                true -> {
+                    let saved_slot: u64 = order[root_index];
+                    order[root_index] = order[largest_child];
+                    order[largest_child] = saved_slot;
+                    sift_down_by_source(pairs, order, heap_size, largest_child)
+                },
+                false -> {}
             }
         }
     }
@@ -186,18 +177,18 @@ machine sift_down_by_source(
 machine build_heap_by_source(
     pairs: @[SymbolPair],
     order: @mutable [u64],
-    count: u64,
-    remaining: u64
+    order_count: u64,
+    remaining_roots: u64
 )
-    requires count <= order.length && remaining <= count
-    terminates by remaining
+    requires order_count <= order.length && remaining_roots <= order_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         false -> {},
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_by_source(pairs, order, count, node_index, 64u64);
-            build_heap_by_source(pairs, order, count, node_index)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_by_source(pairs, order, order_count, node_index);
+            build_heap_by_source(pairs, order, order_count, node_index)
         }
     }
 }
@@ -205,19 +196,19 @@ machine build_heap_by_source(
 machine drain_heap_by_source(
     pairs: @[SymbolPair],
     order: @mutable [u64],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= order.length
-    terminates by heap_len
+    requires heap_size <= order.length
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last_index: u64 = heap_len - 1u64;
-            let max_idx: u64 = order[0u64];
+            let last_index: u64 = heap_size - 1u64;
+            let max_slot: u64 = order[0u64];
             order[0u64] = order[last_index];
-            order[last_index] = max_idx;
-            sift_down_by_source(pairs, order, last_index, 0u64, 64u64);
+            order[last_index] = max_slot;
+            sift_down_by_source(pairs, order, last_index, 0u64);
             drain_heap_by_source(pairs, order, last_index)
         }
     }
@@ -225,45 +216,36 @@ machine drain_heap_by_source(
 
 machine sift_down_u64_asc(
     order: @mutable [u64],
-    heap_len: u64,
-    root: u64,
-    fuel: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= order.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= order.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let half_limit: u64 = 9223372036854775807u64;
-            match root < half_limit {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let left: u64 = (root * 2u64) + 1u64;
-                    match left < heap_len {
-                        false -> {},
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let best_child: u64 = match right < heap_len {
-                                true ->
-                                    match order[left] < order[right] {
-                                        true -> right,
-                                        false -> left
-                                    },
-                                false -> left
-                            };
-                            match order[root] < order[best_child] {
-                                true -> {
-                                    let saved: u64 = order[root];
-                                    order[root] = order[best_child];
-                                    order[best_child] = saved;
-                                    sift_down_u64_asc(order, heap_len, best_child, fuel - 1u64)
-                                },
-                                false -> {}
-                            }
-                        }
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match order[left_child] < order[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && order[root_index] < order[largest_child] {
+                true -> {
+                    let saved_value: u64 = order[root_index];
+                    order[root_index] = order[largest_child];
+                    order[largest_child] = saved_value;
+                    sift_down_u64_asc(order, heap_size, largest_child)
+                },
+                false -> {}
             }
         }
     }
@@ -271,37 +253,37 @@ machine sift_down_u64_asc(
 
 machine build_heap_u64_asc(
     order: @mutable [u64],
-    count: u64,
-    remaining: u64
+    order_count: u64,
+    remaining_roots: u64
 )
-    requires count <= order.length && remaining <= count
-    terminates by remaining
+    requires order_count <= order.length && remaining_roots <= order_count
+    terminates by remaining_roots
 {
-    transition remaining > 0u64 {
+    transition remaining_roots > 0u64 {
         false -> {},
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_u64_asc(order, count, node_index, 64u64);
-            build_heap_u64_asc(order, count, node_index)
+            let node_index: u64 = remaining_roots - 1u64;
+            sift_down_u64_asc(order, order_count, node_index);
+            build_heap_u64_asc(order, order_count, node_index)
         }
     }
 }
 
 machine drain_heap_u64_asc(
     order: @mutable [u64],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= order.length
-    terminates by heap_len
+    requires heap_size <= order.length
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last_index: u64 = heap_len - 1u64;
-            let max_val: u64 = order[0u64];
+            let last_index: u64 = heap_size - 1u64;
+            let max_value: u64 = order[0u64];
             order[0u64] = order[last_index];
-            order[last_index] = max_val;
-            sift_down_u64_asc(order, last_index, 0u64, 64u64);
+            order[last_index] = max_value;
+            sift_down_u64_asc(order, last_index, 0u64);
             drain_heap_u64_asc(order, last_index)
         }
     }

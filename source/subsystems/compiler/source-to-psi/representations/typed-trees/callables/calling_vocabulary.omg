@@ -103,45 +103,37 @@ machine cv_merge_pair(
 
 machine cv_sift_down(
     pairs: @mutable [CallingFilePair],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires heap_len <= pairs.length && root < heap_len
+    requires heap_size <= pairs.length && root_index < heap_size
     reaches none
-    terminates by fuel
+    terminates by heap_size - root_index
 {
-    transition fuel == 0u64 {
-        true -> {},
-        false -> {
-            transition root < 9223372036854775807u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let left: u64 = (root * 2u64) + 1u64;
-                    transition left < heap_len {
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let best_child: u64 = match right < heap_len {
-                                true ->
-                                    match pairs[left].source_id < pairs[right].source_id {
-                                        true -> right,
-                                        false -> left
-                                    },
-                                false -> left
-                            };
-                            transition best_child < heap_len && pairs[root].source_id < pairs[best_child].source_id {
-                                true -> {
-                                    let tmp: CallingFilePair = pairs[root];
-                                    pairs[root] = pairs[best_child];
-                                    pairs[best_child] = tmp;
-                                    cv_sift_down(pairs, best_child, heap_len, fuel - 1u64)
-                                },
-                                _ -> {}
-                            }
-                        },
-                        _ -> {}
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match pairs[left_child].source_id < pairs[right_child].source_id {
+                        true -> right_child,
+                        false -> left_child
                     }
                 },
-                _ -> {}
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && pairs[root_index].source_id < pairs[largest_child].source_id {
+                true -> {
+                    let saved_pair: CallingFilePair = pairs[root_index];
+                    pairs[root_index] = pairs[largest_child];
+                    pairs[largest_child] = saved_pair;
+                    cv_sift_down(pairs, largest_child, heap_size)
+                },
+                false -> {}
             }
         }
     }
@@ -149,40 +141,40 @@ machine cv_sift_down(
 
 machine cv_heapify(
     pairs: @mutable [CallingFilePair],
-    idx: u64,
-    len: u64
+    remaining_roots: u64,
+    pair_count: u64
 )
-    requires len <= pairs.length && idx <= len
+    requires pair_count <= pairs.length && remaining_roots <= pair_count
     reaches none
-    terminates by idx
+    terminates by remaining_roots
 {
-    transition idx == 0u64 {
+    transition remaining_roots == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = idx - 1u64;
-            cv_sift_down(pairs, root, len, 64u64);
-            cv_heapify(pairs, root, len)
+            let root_index: u64 = remaining_roots - 1u64;
+            cv_sift_down(pairs, root_index, pair_count);
+            cv_heapify(pairs, root_index, pair_count)
         }
     }
 }
 
 machine cv_drain_heap(
     pairs: @mutable [CallingFilePair],
-    end: u64
+    heap_size: u64
 )
-    requires end <= pairs.length
+    requires heap_size <= pairs.length
     reaches none
-    terminates by end
+    terminates by heap_size
 {
-    transition end <= 1u64 {
+    transition heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: CallingFilePair = pairs[0u64];
-            pairs[0u64] = pairs[last];
-            pairs[last] = top;
-            cv_sift_down(pairs, 0u64, last, 64u64);
-            cv_drain_heap(pairs, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_pair: CallingFilePair = pairs[0u64];
+            pairs[0u64] = pairs[last_index];
+            pairs[last_index] = top_pair;
+            cv_sift_down(pairs, 0u64, last_index);
+            cv_drain_heap(pairs, last_index)
         }
     }
 }
