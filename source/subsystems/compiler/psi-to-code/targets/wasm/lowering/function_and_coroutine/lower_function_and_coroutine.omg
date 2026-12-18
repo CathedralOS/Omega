@@ -62,6 +62,11 @@ public data WorkerDepNode [copy] {
     dep_ids: [u64; 4];
 }
 
+public data WorkerTopoSummary [copy] {
+    ok: bool;
+    ordered_count: u64;
+}
+
 public data WorkerTopoOrder [copy] {
     ok: bool;
     ordered_ids: [u64; 16];
@@ -159,37 +164,41 @@ public machine plan_function_meta_signature(
     }
 }
 
-public machine register_indirect_table_target(
-    registry: @mutable IndirectTableRegistry,
+public machine register_indirect_table_target_into(
+    machine_ids: @mutable [u64],
+    wasm_func_indices: @mutable [u64],
+    entry_count_ref: @mutable u64,
     machine_id: u64,
     wasm_func_index: u64
 ) -> u64
     reaches none
 {
-    let bounded_count: u64 = match registry.entry_count <= MAX_TABLE_SLOTS {
-        true -> registry.entry_count,
-        false -> MAX_TABLE_SLOTS
-    };
-    mutable found: bool = false;
-    mutable existing_slot: u64 = 0u64;
-    find_slot(registry, bounded_count, machine_id, 0u64, @mutable found, @mutable existing_slot);
-    match found {
-        true -> existing_slot,
-        false ->
-            match bounded_count < MAX_TABLE_SLOTS {
-                true -> {
-                    registry.machine_ids[bounded_count] = machine_id;
-                    registry.wasm_func_indices[bounded_count] = wasm_func_index;
-                    registry.entry_count = bounded_count + 1u64;
-                    // 1-based table slot (slot 0 is reserved null sentinel)
-                    bounded_count + 1u64
-                },
-                false -> 0u64
+    match machine_ids.length != wasm_func_indices.length || $entry_count_ref > machine_ids.length {
+        true -> 0u64,
+        false -> {
+            let current_count: u64 = $entry_count_ref;
+            mutable found: bool = false;
+            mutable existing_slot: u64 = 0u64;
+            find_slot(machine_ids[0u64..current_count], current_count, machine_id, 0u64, @mutable found, @mutable existing_slot);
+            match found {
+                true -> existing_slot,
+                false ->
+                    match current_count < machine_ids.length {
+                        true -> {
+                            machine_ids[current_count] = machine_id;
+                            wasm_func_indices[current_count] = wasm_func_index;
+                            $entry_count_ref = current_count + 1u64;
+                            // 1-based table slot (slot 0 is reserved null sentinel)
+                            current_count + 1u64
+                        },
+                        false -> 0u64
+                    }
             }
+        }
     }
 
     machine find_slot(
-        table: @IndirectTableRegistry,
+        ids: @[u64],
         count: u64,
         target_machine: u64,
         entry_index: u64,
@@ -197,7 +206,7 @@ public machine register_indirect_table_target(
         slot_out: @mutable u64
     )
         reaches none
-        requires count <= MAX_TABLE_SLOTS
+        requires count <= ids.length
         requires entry_index <= count
         terminates by count - entry_index
     {
@@ -207,15 +216,31 @@ public machine register_indirect_table_target(
                 $slot_out = 0u64;
             },
             true ->
-                match table.machine_ids[entry_index] == target_machine {
+                match ids[entry_index] == target_machine {
                     true -> {
                         $found_flag = true;
                         $slot_out = entry_index + 1u64;
                     },
-                    false -> find_slot(table, count, target_machine, entry_index + 1u64, found_flag, slot_out)
+                    false -> find_slot(ids, count, target_machine, entry_index + 1u64, found_flag, slot_out)
                 }
         }
     }
+}
+
+public machine register_indirect_table_target(
+    registry: @mutable IndirectTableRegistry,
+    machine_id: u64,
+    wasm_func_index: u64
+) -> u64
+    reaches none
+{
+    register_indirect_table_target_into(
+        @mutable registry.machine_ids[0u64..MAX_TABLE_SLOTS],
+        @mutable registry.wasm_func_indices[0u64..MAX_TABLE_SLOTS],
+        @mutable registry.entry_count,
+        machine_id,
+        wasm_func_index
+    )
 }
 
 public machine plan_coroutine_arg_result_layout(
@@ -391,6 +416,389 @@ public machine decide_atomic_result_adapt(
     }
 }
 
+public machine toposort_worker_machines_csr(
+    worker_ids: @[u64],
+    dep_starts: @[u64],
+    dep_counts: @[u64],
+    dep_ids: @[u64],
+    states_scratch: @mutable [u8],
+    stack_scratch: @mutable [WorkerVisitFrame],
+    out_ordered_ids: @mutable [u64],
+    out_summary: @mutable WorkerTopoSummary
+)
+    reaches none
+{
+    out_summary.ordered_count = 0u64;
+    let total_count: u64 = worker_ids.length;
+    match dep_starts.length != total_count || dep_counts.length != total_count || states_scratch.length < total_count || out_ordered_ids.length < total_count
+            || total_count > 1000000u64 {
+        true -> {
+            out_summary.ok = false;
+        },
+        false ->
+            match total_count == 0u64 {
+                true -> {
+                    out_summary.ok = true;
+                },
+                false -> {
+                    mutable total_dep_edges: u64 = 0u64;
+                    let valid_ranges: bool = validate_and_sum_deps(dep_starts, dep_counts, dep_ids.length, 0u64, @mutable total_dep_edges);
+                    match !valid_ranges || stack_scratch.length == 0u64 || total_dep_edges > 10000000u64 {
+                        true -> {
+                            out_summary.ok = false;
+                        },
+                        false -> {
+                            mutable stack_count: u64 = 0u64;
+                            out_summary.ok = true;
+                            init_states(states_scratch, total_count, 0u64);
+                            push_all_roots(total_count, total_count, stack_scratch, @mutable stack_count, out_summary);
+                            let max_steps: u64 = (2u64 * total_count) + total_dep_edges;
+                            step_postorder(
+                                worker_ids,
+                                dep_starts,
+                                dep_counts,
+                                dep_ids,
+                                total_count,
+                                states_scratch,
+                                stack_scratch,
+                                @mutable stack_count,
+                                out_ordered_ids,
+                                out_summary,
+                                max_steps
+                            );
+                            match !out_summary.ok || stack_count != 0u64 || out_summary.ordered_count != total_count {
+                                true -> {
+                                    out_summary.ok = false;
+                                    out_summary.ordered_count = 0u64;
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+    };
+
+    machine validate_and_sum_deps(
+        starts: @[u64],
+        counts: @[u64],
+        dep_pool_length: u64,
+        worker_index: u64,
+        edge_sum_ref: @mutable u64
+    ) -> bool
+        reaches none
+        requires starts.length == counts.length
+        requires worker_index <= starts.length
+        terminates by starts.length - worker_index
+    {
+        match worker_index < starts.length {
+            false -> true,
+            true -> {
+                let dep_start: u64 = starts[worker_index];
+                let dep_count: u64 = counts[worker_index];
+                match dep_start <= dep_pool_length && dep_count <= dep_pool_length - dep_start && $edge_sum_ref <= 10000000u64 && dep_count <= 10000000u64 - $edge_sum_ref {
+                    false -> false,
+                    true -> {
+                        $edge_sum_ref = $edge_sum_ref + dep_count;
+                        validate_and_sum_deps(starts, counts, dep_pool_length, worker_index + 1u64, edge_sum_ref)
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_states(
+        state_buf: @mutable [u8],
+        total_count: u64,
+        worker_index: u64
+    )
+        reaches none
+        requires total_count <= state_buf.length
+        requires worker_index <= total_count
+        terminates by total_count - worker_index
+    {
+        match worker_index < total_count {
+            false -> {},
+            true -> {
+                state_buf[worker_index] = 0u8;
+                init_states(state_buf, total_count, worker_index + 1u64)
+            }
+        }
+    }
+
+    machine push_frame(
+        frame: WorkerVisitFrame,
+        stack_buf: @mutable [WorkerVisitFrame],
+        count_ref: @mutable u64,
+        summary: @mutable WorkerTopoSummary
+    )
+        reaches none
+    {
+        let current_depth: u64 = $count_ref;
+        match current_depth < stack_buf.length {
+            true -> {
+                stack_buf[current_depth] = frame;
+                $count_ref = current_depth + 1u64;
+            },
+            false -> {
+                summary.ok = false;
+            }
+        }
+    }
+
+    machine push_all_roots(
+        total_count: u64,
+        remaining: u64,
+        stack_buf: @mutable [WorkerVisitFrame],
+        count_ref: @mutable u64,
+        summary: @mutable WorkerTopoSummary
+    )
+        reaches none
+        requires remaining <= total_count
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                push_frame(WorkerVisitFrame { is_finish: false, node_index: remaining - 1u64 }, stack_buf, count_ref, summary);
+                push_all_roots(total_count, remaining - 1u64, stack_buf, count_ref, summary)
+            }
+        }
+    }
+
+    machine find_worker_slot(
+        ids: @[u64],
+        total_count: u64,
+        target_id: u64,
+        worker_index: u64,
+        found_flag: @mutable bool,
+        slot_out: @mutable u64
+    )
+        reaches none
+        requires total_count <= ids.length
+        requires worker_index <= total_count
+        terminates by total_count - worker_index
+    {
+        match worker_index < total_count {
+            false -> {
+                $found_flag = false;
+                $slot_out = 0u64;
+            },
+            true ->
+                match ids[worker_index] == target_id {
+                    true -> {
+                        $found_flag = true;
+                        $slot_out = worker_index;
+                    },
+                    false -> find_worker_slot(ids, total_count, target_id, worker_index + 1u64, found_flag, slot_out)
+                }
+        }
+    }
+
+    machine read_dep_at(
+        deps: @[u64],
+        dep_start: u64,
+        dep_count: u64,
+        dep_index: u64
+    ) -> u64
+        reaches none
+        requires dep_start <= deps.length
+        requires dep_count <= deps.length - dep_start
+        requires dep_index < dep_count
+    {
+        deps[dep_start + dep_index]
+    }
+
+    machine push_children_reverse(
+        ids: @[u64],
+        total_count: u64,
+        state_buf: @[u8],
+        deps: @[u64],
+        dep_start: u64,
+        dep_count: u64,
+        step_index: u64,
+        stack_buf: @mutable [WorkerVisitFrame],
+        count_ref: @mutable u64,
+        summary: @mutable WorkerTopoSummary
+    )
+        reaches none
+        requires total_count <= ids.length
+        requires total_count <= state_buf.length
+        requires dep_start <= deps.length
+        requires dep_count <= deps.length - dep_start
+        requires step_index <= dep_count
+        terminates by dep_count - step_index
+    {
+        match step_index < dep_count {
+            false -> {},
+            true -> {
+                let dep_offset: u64 = (dep_count - 1u64) - step_index;
+                let dep_id: u64 = read_dep_at(deps, dep_start, dep_count, dep_offset);
+                mutable found: bool = false;
+                mutable dep_slot: u64 = 0u64;
+                find_worker_slot(ids, total_count, dep_id, 0u64, @mutable found, @mutable dep_slot);
+                match found && dep_slot < total_count {
+                    true ->
+                        match state_buf[dep_slot] == 1u8 {
+                            true -> {
+                                summary.ok = false;
+                            },
+                            false ->
+                                match state_buf[dep_slot] == 0u8 {
+                                    true -> {
+                                        push_frame(WorkerVisitFrame { is_finish: false, node_index: dep_slot }, stack_buf, count_ref, summary);
+                                    },
+                                    false -> {}
+                                }
+                        },
+                    false -> {}
+                };
+                push_children_reverse(ids, total_count, state_buf, deps, dep_start, dep_count, step_index + 1u64, stack_buf, count_ref, summary)
+            }
+        }
+    }
+
+    machine step_postorder(
+        ids: @[u64],
+        starts: @[u64],
+        counts: @[u64],
+        deps: @[u64],
+        total_count: u64,
+        state_buf: @mutable [u8],
+        stack_buf: @mutable [WorkerVisitFrame],
+        stack_count_ref: @mutable u64,
+        ordered_ids: @mutable [u64],
+        summary: @mutable WorkerTopoSummary,
+        remaining_steps: u64
+    )
+        reaches none
+        requires total_count <= ids.length
+        requires total_count <= starts.length
+        requires total_count <= counts.length
+        requires total_count <= state_buf.length
+        requires total_count <= ordered_ids.length
+        requires stack_buf.length > 0u64
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || $stack_count_ref == 0u64 || !summary.ok {
+            true -> {},
+            false -> {
+                let top_index: u64 = match $stack_count_ref <= stack_buf.length {
+                    true -> $stack_count_ref - 1u64,
+                    false -> stack_buf.length - 1u64
+                };
+                $stack_count_ref = top_index;
+                let frame: WorkerVisitFrame = stack_buf[top_index];
+                match frame.node_index < total_count {
+                    false ->
+                        step_postorder(
+                            ids,
+                            starts,
+                            counts,
+                            deps,
+                            total_count,
+                            state_buf,
+                            stack_buf,
+                            stack_count_ref,
+                            ordered_ids,
+                            summary,
+                            remaining_steps - 1u64
+                        ),
+                    true ->
+                        match frame.is_finish {
+                            true -> {
+                                match state_buf[frame.node_index] != 2u8 {
+                                    true -> {
+                                        state_buf[frame.node_index] = 2u8;
+                                        let write_index: u64 = summary.ordered_count;
+                                        match write_index < ordered_ids.length {
+                                            true -> {
+                                                ordered_ids[write_index] = ids[frame.node_index];
+                                                summary.ordered_count = write_index + 1u64;
+                                            },
+                                            false -> {
+                                                summary.ok = false;
+                                            }
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                step_postorder(
+                                    ids,
+                                    starts,
+                                    counts,
+                                    deps,
+                                    total_count,
+                                    state_buf,
+                                    stack_buf,
+                                    stack_count_ref,
+                                    ordered_ids,
+                                    summary,
+                                    remaining_steps - 1u64
+                                )
+                            },
+                            false ->
+                                match state_buf[frame.node_index] != 0u8 {
+                                    true ->
+                                        step_postorder(
+                                            ids,
+                                            starts,
+                                            counts,
+                                            deps,
+                                            total_count,
+                                            state_buf,
+                                            stack_buf,
+                                            stack_count_ref,
+                                            ordered_ids,
+                                            summary,
+                                            remaining_steps - 1u64
+                                        ),
+                                    false -> {
+                                        state_buf[frame.node_index] = 1u8;
+                                        push_frame(WorkerVisitFrame { is_finish: true, node_index: frame.node_index }, stack_buf, stack_count_ref, summary);
+                                        let dep_start: u64 = starts[frame.node_index];
+                                        let dep_count: u64 = counts[frame.node_index];
+                                        match dep_start <= deps.length && dep_count <= deps.length - dep_start {
+                                            false -> {
+                                                summary.ok = false;
+                                            },
+                                            true -> {
+                                                push_children_reverse(
+                                                    ids,
+                                                    total_count,
+                                                    @state_buf[..],
+                                                    deps,
+                                                    dep_start,
+                                                    dep_count,
+                                                    0u64,
+                                                    stack_buf,
+                                                    stack_count_ref,
+                                                    summary
+                                                );
+                                            }
+                                        };
+                                        step_postorder(
+                                            ids,
+                                            starts,
+                                            counts,
+                                            deps,
+                                            total_count,
+                                            state_buf,
+                                            stack_buf,
+                                            stack_count_ref,
+                                            ordered_ids,
+                                            summary,
+                                            remaining_steps - 1u64
+                                        )
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
 public machine toposort_worker_machines(
     nodes: @[WorkerDepNode],
     output: @mutable WorkerTopoOrder
@@ -403,241 +811,118 @@ public machine toposort_worker_machines(
             output.ok = false;
         },
         false -> {
-            let total: u64 = nodes.length;
+            let total_count: u64 = nodes.length;
+            mutable worker_ids: [u64; 16];
+            mutable dep_starts: [u64; 16];
+            mutable dep_counts: [u64; 16];
+            mutable dep_ids: [u64; 64];
+            mutable flat_dep_count: u64 = 0u64;
+            flatten_workers(
+                nodes,
+                0u64,
+                @mutable worker_ids[0u64..16u64],
+                @mutable dep_starts[0u64..16u64],
+                @mutable dep_counts[0u64..16u64],
+                @mutable dep_ids[0u64..64u64],
+                @mutable flat_dep_count
+            );
+            let dep_pool_used: u64 = match flat_dep_count <= 64u64 {
+                true -> flat_dep_count,
+                false -> 64u64
+            };
             mutable states: [u8; 16];
-            mutable stack: [WorkerVisitFrame; 64];
-            mutable stack_count: u64 = 0u64;
-            output.ok = true;
-            init_states(@mutable states[..], 0u64);
-            push_all_roots(total, total, @mutable stack[..], @mutable stack_count, output);
-            step_postorder(nodes, total, @mutable states[..], @mutable stack[..], @mutable stack_count, output, 128u64);
-            match !output.ok || stack_count != 0u64 || output.ordered_count != total {
-                true -> {
-                    output.ok = false;
-                    output.ordered_count = 0u64;
-                },
-                false -> {}
-            }
+            mutable stack: [WorkerVisitFrame; 96];
+            mutable summary: WorkerTopoSummary;
+            toposort_worker_machines_csr(
+                worker_ids[0u64..total_count],
+                dep_starts[0u64..total_count],
+                dep_counts[0u64..total_count],
+                dep_ids[0u64..dep_pool_used],
+                @mutable states[0u64..16u64],
+                @mutable stack[0u64..96u64],
+                @mutable output.ordered_ids[0u64..MAX_WORKER_NODES],
+                @mutable summary
+            );
+            output.ok = summary.ok;
+            output.ordered_count = summary.ordered_count;
         }
     };
 
     machine validate_worker_deps(
         rows: @[WorkerDepNode],
-        cursor: u64
+        worker_index: u64
     ) -> bool
         reaches none
-        requires cursor <= rows.length
-        terminates by rows.length - cursor
+        requires worker_index <= rows.length
+        terminates by rows.length - worker_index
     {
-        match cursor < rows.length {
+        match worker_index < rows.length {
             false -> true,
             true ->
-                match rows[cursor].dep_count <= 4u64 {
+                match rows[worker_index].dep_count <= 4u64 {
                     false -> false,
-                    true -> validate_worker_deps(rows, cursor + 1u64)
+                    true -> validate_worker_deps(rows, worker_index + 1u64)
                 }
         }
     }
 
-    machine init_states(
-        buf: @mutable [u8],
-        cursor: u64
+    machine copy_worker_deps(
+        source_deps: @[u64],
+        dep_count: u64,
+        dep_index: u64,
+        dest_deps: @mutable [u64],
+        write_cursor_ref: @mutable u64
     )
         reaches none
-        requires cursor <= buf.length
-        terminates by buf.length - cursor
+        requires dep_count <= source_deps.length
+        requires dep_index <= dep_count
+        terminates by dep_count - dep_index
     {
-        match cursor < buf.length {
+        match dep_index < dep_count {
             false -> {},
             true -> {
-                buf[cursor] = 0u8;
-                init_states(buf, cursor + 1u64)
-            }
-        }
-    }
-
-    machine push_frame(
-        frame: WorkerVisitFrame,
-        stack_buf: @mutable [WorkerVisitFrame],
-        count_ref: @mutable u64,
-        result: @mutable WorkerTopoOrder
-    )
-        reaches none
-    {
-        let current: u64 = $count_ref;
-        match current < stack_buf.length {
-            true -> {
-                stack_buf[current] = frame;
-                $count_ref = current + 1u64;
-            },
-            false -> {
-                result.ok = false;
-            }
-        }
-    }
-
-    machine push_all_roots(
-        total_count: u64,
-        remaining: u64,
-        stack_buf: @mutable [WorkerVisitFrame],
-        count_ref: @mutable u64,
-        result: @mutable WorkerTopoOrder
-    )
-        reaches none
-        requires remaining <= total_count
-        terminates by remaining
-    {
-        match remaining == 0u64 {
-            true -> {},
-            false -> {
-                push_frame(WorkerVisitFrame { is_finish: false, node_index: remaining - 1u64 }, stack_buf, count_ref, result);
-                push_all_roots(total_count, remaining - 1u64, stack_buf, count_ref, result)
-            }
-        }
-    }
-
-    machine find_worker_slot(
-        rows: @[WorkerDepNode],
-        count: u64,
-        target_id: u64,
-        cursor: u64,
-        found_flag: @mutable bool,
-        slot_out: @mutable u64
-    )
-        reaches none
-        requires count <= rows.length
-        requires count <= MAX_WORKER_NODES
-        requires cursor <= count
-        terminates by count - cursor
-    {
-        match cursor < count {
-            false -> {
-                $found_flag = false;
-                $slot_out = 0u64;
-            },
-            true ->
-                match rows[cursor].worker_id == target_id {
+                let write_index: u64 = $write_cursor_ref;
+                match write_index < dest_deps.length {
                     true -> {
-                        $found_flag = true;
-                        $slot_out = cursor;
+                        dest_deps[write_index] = source_deps[dep_index];
+                        $write_cursor_ref = write_index + 1u64;
                     },
-                    false -> find_worker_slot(rows, count, target_id, cursor + 1u64, found_flag, slot_out)
-                }
-        }
-    }
-
-    machine push_children_reverse(
-        rows: @[WorkerDepNode],
-        count: u64,
-        state_buf: @[u8],
-        dep_ids: @[u64],
-        remaining: u64,
-        stack_buf: @mutable [WorkerVisitFrame],
-        count_ref: @mutable u64,
-        result: @mutable WorkerTopoOrder
-    )
-        reaches none
-        requires count <= rows.length
-        requires count <= MAX_WORKER_NODES
-        requires count <= state_buf.length
-        requires remaining <= dep_ids.length
-        terminates by remaining
-    {
-        match remaining == 0u64 {
-            true -> {},
-            false -> {
-                mutable found: bool = false;
-                mutable dep_slot: u64 = 0u64;
-                find_worker_slot(rows, count, dep_ids[remaining - 1u64], 0u64, @mutable found, @mutable dep_slot);
-                match found && dep_slot < count {
-                    true ->
-                        match state_buf[dep_slot] == 1u8 {
-                            true -> {
-                                result.ok = false;
-                            },
-                            false ->
-                                match state_buf[dep_slot] == 0u8 {
-                                    true -> {
-                                        push_frame(WorkerVisitFrame { is_finish: false, node_index: dep_slot }, stack_buf, count_ref, result);
-                                    },
-                                    false -> {}
-                                }
-                        },
                     false -> {}
                 };
-                push_children_reverse(rows, count, state_buf, dep_ids, remaining - 1u64, stack_buf, count_ref, result)
+                copy_worker_deps(source_deps, dep_count, dep_index + 1u64, dest_deps, write_cursor_ref)
             }
         }
     }
 
-    machine step_postorder(
+    machine flatten_workers(
         rows: @[WorkerDepNode],
-        count: u64,
-        state_buf: @mutable [u8],
-        stack_buf: @mutable [WorkerVisitFrame],
-        stack_count_ref: @mutable u64,
-        result: @mutable WorkerTopoOrder,
-        remaining_steps: u64
+        worker_index: u64,
+        out_ids: @mutable [u64],
+        out_starts: @mutable [u64],
+        out_counts: @mutable [u64],
+        out_deps: @mutable [u64],
+        write_cursor_ref: @mutable u64
     )
         reaches none
-        requires count <= rows.length
-        requires count <= MAX_WORKER_NODES
-        requires count <= state_buf.length
-        requires stack_buf.length > 0u64
-        terminates by remaining_steps
+        requires rows.length <= out_ids.length
+        requires rows.length <= out_starts.length
+        requires rows.length <= out_counts.length
+        requires worker_index <= rows.length
+        terminates by rows.length - worker_index
     {
-        match remaining_steps == 0u64 || $stack_count_ref == 0u64 || !result.ok {
-            true -> {},
-            false -> {
-                let top_index: u64 = match $stack_count_ref <= stack_buf.length {
-                    true -> $stack_count_ref - 1u64,
-                    false -> stack_buf.length - 1u64
+        match worker_index < rows.length {
+            false -> {},
+            true -> {
+                let row: WorkerDepNode = rows[worker_index];
+                let bounded_deps: u64 = match row.dep_count <= 4u64 {
+                    true -> row.dep_count,
+                    false -> 4u64
                 };
-                $stack_count_ref = top_index;
-                let frame: WorkerVisitFrame = stack_buf[top_index];
-                match frame.node_index < count {
-                    false -> step_postorder(rows, count, state_buf, stack_buf, stack_count_ref, result, remaining_steps - 1u64),
-                    true ->
-                        match frame.is_finish {
-                            true -> {
-                                match state_buf[frame.node_index] != 2u8 {
-                                    true -> {
-                                        state_buf[frame.node_index] = 2u8;
-                                        let write_index: u64 = result.ordered_count;
-                                        match write_index < MAX_WORKER_NODES {
-                                            true -> {
-                                                result.ordered_ids[write_index] = rows[frame.node_index].worker_id;
-                                                result.ordered_count = write_index + 1u64;
-                                            },
-                                            false -> {
-                                                result.ok = false;
-                                            }
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                                step_postorder(rows, count, state_buf, stack_buf, stack_count_ref, result, remaining_steps - 1u64)
-                            },
-                            false ->
-                                match state_buf[frame.node_index] != 0u8 {
-                                    true -> step_postorder(rows, count, state_buf, stack_buf, stack_count_ref, result, remaining_steps - 1u64),
-                                    false -> {
-                                        state_buf[frame.node_index] = 1u8;
-                                        push_frame(WorkerVisitFrame { is_finish: true, node_index: frame.node_index }, stack_buf, stack_count_ref, result);
-                                        let node: WorkerDepNode = rows[frame.node_index];
-                                        match node.dep_count <= 4u64 {
-                                            false -> {
-                                                result.ok = false;
-                                            },
-                                            true -> {
-                                                push_children_reverse(rows, count, @state_buf[..], @node.dep_ids[..], node.dep_count, stack_buf, stack_count_ref, result);
-                                            }
-                                        };
-                                        step_postorder(rows, count, state_buf, stack_buf, stack_count_ref, result, remaining_steps - 1u64)
-                                    }
-                                }
-                        }
-                }
+                out_ids[worker_index] = row.worker_id;
+                out_starts[worker_index] = $write_cursor_ref;
+                out_counts[worker_index] = bounded_deps;
+                copy_worker_deps(@row.dep_ids[..], bounded_deps, 0u64, out_deps, write_cursor_ref);
+                flatten_workers(rows, worker_index + 1u64, out_ids, out_starts, out_counts, out_deps, write_cursor_ref)
             }
         }
     }

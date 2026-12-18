@@ -139,3 +139,209 @@ public machine test_atomic_geometry_and_worker_toposort()
     |lower_mod|::toposort_worker_machines(bad_dep_worker[0u64..1u64], @mutable order);
     require_true(!order.ok && order.ordered_count == 0u64);
 }
+
+public machine test_indirect_table_registration_into_exceeds_legacy_cap()
+    satisfies BackendWasmLowerFunctionAndCoroutineTests::run
+    crashes? Trap
+{
+    mutable machine_ids: [u64; 24];
+    mutable wasm_func_indices: [u64; 24];
+    mutable entry_count: u64 = 0u64;
+    register_24_targets(0u64, @mutable machine_ids[0u64..24u64], @mutable wasm_func_indices[0u64..24u64], @mutable entry_count);
+    require_true(entry_count == 24u64);
+    require_true(machine_ids[23u64] == 123u64 && wasm_func_indices[23u64] == 223u64);
+
+    // Duplicate registration returns the existing 1-based slot without growing entry_count.
+    let dup_slot: u64 = |lower_mod|::register_indirect_table_target_into(
+        @mutable machine_ids[0u64..24u64],
+        @mutable wasm_func_indices[0u64..24u64],
+        @mutable entry_count,
+        120u64,
+        999u64
+    );
+    require_true(dup_slot == 21u64 && entry_count == 24u64);
+
+    // Negative twin 1: full table returns 0 sentinel.
+    let overflow_slot: u64 = |lower_mod|::register_indirect_table_target_into(
+        @mutable machine_ids[0u64..24u64],
+        @mutable wasm_func_indices[0u64..24u64],
+        @mutable entry_count,
+        999u64,
+        1u64
+    );
+    require_true(overflow_slot == 0u64 && entry_count == 24u64);
+
+    // Negative twin 2: mismatched slice lengths fail closed with 0 sentinel.
+    mutable small_count: u64 = 0u64;
+    let mismatched_slot: u64 = |lower_mod|::register_indirect_table_target_into(
+        @mutable machine_ids[0u64..24u64],
+        @mutable wasm_func_indices[0u64..23u64],
+        @mutable small_count,
+        7u64,
+        1u64
+    );
+    require_true(mismatched_slot == 0u64 && small_count == 0u64);
+
+    machine register_24_targets(
+        target_index: u64,
+        ids: @mutable [u64],
+        func_indices: @mutable [u64],
+        count_ref: @mutable u64
+    )
+        crashes? Trap
+        requires target_index <= 24u64
+        terminates by 24u64 - target_index
+    {
+        match target_index < 24u64 {
+            false -> {},
+            true -> {
+                let assigned_slot: u64 = |lower_mod|::register_indirect_table_target_into(
+                    ids,
+                    func_indices,
+                    count_ref,
+                    100u64 + target_index,
+                    200u64 + target_index
+                );
+                require_true(assigned_slot == target_index + 1u64);
+                register_24_targets(target_index + 1u64, ids, func_indices, count_ref)
+            }
+        }
+    }
+}
+
+public machine test_worker_toposort_csr_exceeds_legacy_caps_and_step_fuel()
+    satisfies BackendWasmLowerFunctionAndCoroutineTests::run
+    crashes? Trap
+{
+    // 48 workers: worker 1 depends on 6 workers [2, 10, 20, 30, 40, 48] (>4 deps),
+    // workers 2..47 depend on (worker_id + 1), worker 48 has 0 deps.
+    // Total DFS frame pops = 2*48 + 52 = 148 (>128 legacy hardcoded step fuel and >16 workers).
+    mutable worker_ids: [u64; 48];
+    mutable dep_starts: [u64; 48];
+    mutable dep_counts: [u64; 48];
+    mutable dep_ids: [u64; 52];
+
+    worker_ids[0u64] = 1u64;
+    dep_starts[0u64] = 0u64;
+    dep_counts[0u64] = 6u64;
+    dep_ids[0u64] = 2u64;
+    dep_ids[1u64] = 10u64;
+    dep_ids[2u64] = 20u64;
+    dep_ids[3u64] = 30u64;
+    dep_ids[4u64] = 40u64;
+    dep_ids[5u64] = 48u64;
+
+    fill_worker_chain(1u64, @mutable worker_ids[0u64..48u64], @mutable dep_starts[0u64..48u64], @mutable dep_counts[0u64..48u64], @mutable dep_ids[0u64..52u64]);
+
+    mutable states_scratch: [u8; 48];
+    mutable stack_scratch: [|lower_mod|::WorkerVisitFrame; 160];
+    mutable out_ordered: [u64; 48];
+    mutable summary: |lower_mod|::WorkerTopoSummary;
+
+    |lower_mod|::toposort_worker_machines_csr(
+        worker_ids[0u64..48u64],
+        dep_starts[0u64..48u64],
+        dep_counts[0u64..48u64],
+        dep_ids[0u64..52u64],
+        @mutable states_scratch[0u64..48u64],
+        @mutable stack_scratch[0u64..160u64],
+        @mutable out_ordered[0u64..48u64],
+        @mutable summary
+    );
+    require_true(summary.ok && summary.ordered_count == 48u64);
+    require_true(out_ordered[0u64] == 48u64 && out_ordered[46u64] == 2u64 && out_ordered[47u64] == 1u64);
+
+    // Negative twin 1: undersized output slice fails closed.
+    |lower_mod|::toposort_worker_machines_csr(
+        worker_ids[0u64..48u64],
+        dep_starts[0u64..48u64],
+        dep_counts[0u64..48u64],
+        dep_ids[0u64..52u64],
+        @mutable states_scratch[0u64..48u64],
+        @mutable stack_scratch[0u64..160u64],
+        @mutable out_ordered[0u64..47u64],
+        @mutable summary
+    );
+    require_true(!summary.ok && summary.ordered_count == 0u64);
+
+    // Negative twin 2: undersized stack scratch fails closed.
+    |lower_mod|::toposort_worker_machines_csr(
+        worker_ids[0u64..48u64],
+        dep_starts[0u64..48u64],
+        dep_counts[0u64..48u64],
+        dep_ids[0u64..52u64],
+        @mutable states_scratch[0u64..48u64],
+        @mutable stack_scratch[0u64..8u64],
+        @mutable out_ordered[0u64..48u64],
+        @mutable summary
+    );
+    require_true(!summary.ok && summary.ordered_count == 0u64);
+
+    // Negative twin 3: out-of-range CSR dependency slice fails closed.
+    dep_counts[0u64] = 53u64;
+    |lower_mod|::toposort_worker_machines_csr(
+        worker_ids[0u64..48u64],
+        dep_starts[0u64..48u64],
+        dep_counts[0u64..48u64],
+        dep_ids[0u64..52u64],
+        @mutable states_scratch[0u64..48u64],
+        @mutable stack_scratch[0u64..160u64],
+        @mutable out_ordered[0u64..48u64],
+        @mutable summary
+    );
+    require_true(!summary.ok && summary.ordered_count == 0u64);
+
+    // Negative twin 4: cycle in CSR graph fails closed.
+    let cycle_ids: [u64; 2] = [10u64, 20u64];
+    let cycle_starts: [u64; 2] = [0u64, 1u64];
+    let cycle_counts: [u64; 2] = [1u64, 1u64];
+    let cycle_deps: [u64; 2] = [20u64, 10u64];
+    |lower_mod|::toposort_worker_machines_csr(
+        cycle_ids[0u64..2u64],
+        cycle_starts[0u64..2u64],
+        cycle_counts[0u64..2u64],
+        cycle_deps[0u64..2u64],
+        @mutable states_scratch[0u64..2u64],
+        @mutable stack_scratch[0u64..16u64],
+        @mutable out_ordered[0u64..2u64],
+        @mutable summary
+    );
+    require_true(!summary.ok && summary.ordered_count == 0u64);
+
+    machine fill_worker_chain(
+        worker_index: u64,
+        ids: @mutable [u64],
+        starts: @mutable [u64],
+        counts: @mutable [u64],
+        deps: @mutable [u64]
+    )
+        reaches none
+        requires ids.length == 48u64
+        requires starts.length == 48u64
+        requires counts.length == 48u64
+        requires deps.length == 52u64
+        requires worker_index >= 1u64 && worker_index <= 48u64
+        terminates by 48u64 - worker_index
+    {
+        match worker_index < 48u64 {
+            false -> {},
+            true -> {
+                let worker_id: u64 = worker_index + 1u64;
+                ids[worker_index] = worker_id;
+                match worker_index < 47u64 {
+                    true -> {
+                        let dep_pos: u64 = 5u64 + worker_index;
+                        starts[worker_index] = dep_pos;
+                        counts[worker_index] = 1u64;
+                        deps[dep_pos] = worker_id + 1u64;
+                    },
+                    false -> {
+                        starts[worker_index] = 0u64;
+                        counts[worker_index] = 0u64;
+                    }
+                };
+                fill_worker_chain(worker_index + 1u64, ids, starts, counts, deps)
+            }
+        }
+    }
+}
