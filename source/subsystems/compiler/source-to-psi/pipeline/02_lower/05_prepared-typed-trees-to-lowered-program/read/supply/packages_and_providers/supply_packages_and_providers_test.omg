@@ -695,16 +695,7 @@ public machine test_unbounded_conformance_method_bodies_heapsort_and_capacity()
     assert_true(res_small.status == |entrypoints|::err_method_bodies_capacity() && res_small.count == 0u64);
 
     // Legacy 8-slot wrapper also fails closed on >8 receipts instead of dropping them.
-    let res_legacy_ov: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(
-        true,
-        false,
-        zero,
-        false,
-        required,
-        supplied,
-        @receipts[..],
-        20u64
-    );
+    let res_legacy_ov: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(true, false, zero, false, required, supplied, @receipts[..], 20u64);
     assert_true(res_legacy_ov.status == |entrypoints|::err_method_bodies_capacity() && res_legacy_ov.count == 0u64);
 
     // Negative twin: duplicate header at receipt 19 (> legacy 8-entry cap) is caught.
@@ -724,3 +715,164 @@ public machine test_unbounded_conformance_method_bodies_heapsort_and_capacity()
     assert_true(res_dup.status == |pm|::err_duplicate_method_body() && res_dup.count == 0u64);
 }
 
+public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
+    satisfies Stage05SupplyPackagesAndProvidersTests::run
+    crashes? Trap
+{
+    // 1. RequirementTable slices: insert 96 distinct keys (> legacy 64-entry cap), exercising 16 -> 64 -> 128 -> 256 growth.
+    mutable req_state: |pkg|::RequirementTableSliceState = |entrypoints|::requirement_table_slice_empty();
+    mutable req_entries: [|pkg|::RequirementTableEntry; 96] = zero_value::<[|pkg|::RequirementTableEntry; 96]>();
+    mutable req_slots: [u32; 256] = zero_value::<[u32; 256]>();
+    insert_96_reqs(@mutable req_state, @mutable req_entries[..], @mutable req_slots[..], 0u64, 96u64);
+    assert_true(req_state.entry_count == 96u64 && req_state.use_slots && req_state.active_slots == 256u64);
+
+    // Duplicate rejected, full entries fails closed without mutating state.
+    let dup_st: u8 = |entrypoints|::requirement_table_insert_unique_slices(
+        @mutable req_state,
+        @mutable req_entries[..],
+        @mutable req_slots[..],
+        |pkg|::sym_key(75u32, 3u32),
+        1u64,
+        2u64
+    );
+    assert_true(dup_st == |pkg|::REQ_SLICE_DUPLICATE && req_state.entry_count == 96u64);
+    let ov_st: u8 = |entrypoints|::requirement_table_insert_unique_slices(
+        @mutable req_state,
+        @mutable req_entries[..],
+        @mutable req_slots[..],
+        |pkg|::sym_key(999u32, 1u32),
+        1u64,
+        2u64
+    );
+    assert_true(ov_st == |pkg|::REQ_SLICE_OVERFLOW && req_state.entry_count == 96u64);
+
+    // Take all 96 entries and verify second take returns found == false.
+    take_96_reqs(@req_state, @mutable req_entries[..], @req_slots[..], 0u64, 96u64);
+    let taken_again: |pkg|::RequirementTakeResult = |entrypoints|::requirement_table_take_slices(
+        @req_state,
+        @mutable req_entries[..],
+        @req_slots[..],
+        |pkg|::sym_key(80u32, 3u32)
+    );
+    assert_true(!taken_again.found);
+
+    // Undersized slot slice fails closed on spill past 16 without mutating state.
+    mutable small_req_state: |pkg|::RequirementTableSliceState = |entrypoints|::requirement_table_slice_empty();
+    mutable small_req_entries: [|pkg|::RequirementTableEntry; 20] = zero_value::<[|pkg|::RequirementTableEntry; 20]>();
+    mutable tiny_slots: [u32; 16] = zero_value::<[u32; 16]>();
+    insert_96_reqs(@mutable small_req_state, @mutable small_req_entries[..], @mutable tiny_slots[..], 0u64, 16u64);
+    assert_true(small_req_state.entry_count == 16u64 && !small_req_state.use_slots);
+    let spill_fail: u8 = |entrypoints|::requirement_table_insert_unique_slices(
+        @mutable small_req_state,
+        @mutable small_req_entries[..],
+        @mutable tiny_slots[..],
+        |pkg|::sym_key(16u32, 3u32),
+        100u64,
+        200u64
+    );
+    assert_true(spill_fail == |pkg|::REQ_SLICE_OVERFLOW && small_req_state.entry_count == 16u64 && !small_req_state.use_slots);
+
+    // 2. VisitedHandleSet slices: insert 96 distinct handles (> legacy 64-entry cap), check membership & fail-closed overflow.
+    mutable vis_state: |pkg|::VisitedHandleSliceState = |entrypoints|::visited_handle_slice_empty();
+    mutable vis_entries: [|pkg|::SymbolKey; 96] = zero_value::<[|pkg|::SymbolKey; 96]>();
+    mutable vis_slots: [u32; 256] = zero_value::<[u32; 256]>();
+    insert_96_visited(@mutable vis_state, @mutable vis_entries[..], @mutable vis_slots[..], 0u64, 96u64);
+    assert_true(vis_state.entry_count == 96u64 && vis_state.use_slots && vis_state.active_slots == 256u64);
+    verify_96_visited(@vis_state, @vis_entries[..], @vis_slots[..], 0u64, 96u64);
+    assert_true(!|entrypoints|::visited_handle_set_contains_slices(@vis_state, @vis_entries[..], @vis_slots[..], |pkg|::sym_key(999u32, 9u32)));
+    assert_true(|entrypoints|::visited_handle_set_insert_slices(
+        @mutable vis_state,
+        @mutable vis_entries[..],
+        @mutable vis_slots[..],
+        |pkg|::sym_key(85u32, 7u32)
+    ) == |pkg|::REQ_SLICE_DUPLICATE);
+    assert_true(|entrypoints|::visited_handle_set_insert_slices(
+        @mutable vis_state,
+        @mutable vis_entries[..],
+        @mutable vis_slots[..],
+        |pkg|::sym_key(999u32, 7u32)
+    ) == |pkg|::REQ_SLICE_OVERFLOW);
+
+    machine insert_96_reqs(
+        st: @mutable |pkg|::RequirementTableSliceState,
+        entries: @mutable [|pkg|::RequirementTableEntry],
+        slots: @mutable [u32],
+        i: u64,
+        n: u64
+    )
+        requires n <= 96u64 && i <= n
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let rc: u8 = |entrypoints|::requirement_table_insert_unique_slices(st, entries, slots, |pkg|::sym_key(i as u32, 3u32), 1000u64 + i, 2000u64 + i);
+                assert_true(rc == |pkg|::REQ_SLICE_OK);
+                insert_96_reqs(st, entries, slots, i + 1u64, n)
+            }
+        }
+    }
+
+    machine take_96_reqs(
+        st: @|pkg|::RequirementTableSliceState,
+        entries: @mutable [|pkg|::RequirementTableEntry],
+        slots: @[u32],
+        i: u64,
+        n: u64
+    )
+        requires n <= 96u64 && i <= n
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let got: |pkg|::RequirementTakeResult = |entrypoints|::requirement_table_take_slices(st, entries, slots, |pkg|::sym_key(i as u32, 3u32));
+                assert_true(got.found && got.owner_trait_id == 1000u64 + i && got.signature_id == 2000u64 + i);
+                take_96_reqs(st, entries, slots, i + 1u64, n)
+            }
+        }
+    }
+
+    machine insert_96_visited(
+        st: @mutable |pkg|::VisitedHandleSliceState,
+        entries: @mutable [|pkg|::SymbolKey],
+        slots: @mutable [u32],
+        i: u64,
+        n: u64
+    )
+        requires n <= 96u64 && i <= n
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let rc: u8 = |entrypoints|::visited_handle_set_insert_slices(st, entries, slots, |pkg|::sym_key(i as u32, 7u32));
+                assert_true(rc == |pkg|::REQ_SLICE_OK);
+                insert_96_visited(st, entries, slots, i + 1u64, n)
+            }
+        }
+    }
+
+    machine verify_96_visited(
+        st: @|pkg|::VisitedHandleSliceState,
+        entries: @[|pkg|::SymbolKey],
+        slots: @[u32],
+        i: u64,
+        n: u64
+    )
+        requires n <= 96u64 && i <= n
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                assert_true(|entrypoints|::visited_handle_set_contains_slices(st, entries, slots, |pkg|::sym_key(i as u32, 7u32)));
+                verify_96_visited(st, entries, slots, i + 1u64, n)
+            }
+        }
+    }
+}
