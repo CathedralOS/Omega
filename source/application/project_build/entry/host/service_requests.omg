@@ -154,6 +154,9 @@ machine install_pair(
         |source|::Request::DescribeProductService { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
             transition {
+                // The Product currently retains the entry Build's import page.
+                // A helper's alias cannot be resolved against that page.
+                operand.source_span.source_id != 0 -> false,
                 name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
                 operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 -> false,

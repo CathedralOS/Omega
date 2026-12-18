@@ -366,12 +366,12 @@ fn review_retains_public_domains_traits_and_conformances() {
          }",
         false,
     );
-    // Public FixedLayout conformance and LayoutStorage with exact toolchain source identity.
+    // Public Layout conformance and LayoutStorage with exact toolchain source identity.
     review_signature(
         "use {omega}/language/core/memory/layout.omg;
          public domain u64::Delivered requires self >= 42u64 && self <= 42u64;
          public data Pair [copy] { lo: u64 in Delivered; hi: u64; }
-         public PairLayout satisfies |layout|::FixedLayout<Pair> {
+         public PairLayout satisfies |layout|::Layout<Pair> {
              machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
                  mutable entries: [|layout|::FieldEntry; 64];
                  entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 8 } };

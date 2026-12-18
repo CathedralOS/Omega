@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Maps exposed guest storage and machine addresses into a synthetic 32-bit address space and translates host byte reads and writes back into interpreter storage.
 
 use crate::boundary::effects::{TerminalEffectRejection, TerminalGuestMemory};
@@ -265,7 +266,7 @@ pub(crate) fn type_size_align(
             let (elem_size, elem_align) = type_size_align(types, *element, pointer_bytes);
             let count = match length {
                 ArrayExtent::Literal(n) => *n,
-                _ => 0,
+                ArrayExtent::Application(_) | ArrayExtent::Parameter { .. } => 0,
             };
             let stride = align_up_u64(elem_size, elem_align.max(1));
             (stride.saturating_mul(count), elem_align.max(1))
@@ -302,7 +303,10 @@ pub(crate) fn type_size_align(
         StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. } => {
             (pointer_bytes, pointer_bytes)
         }
-        _ => (0, 1),
+        StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::TypeParameter => (0, 1),
     }
 }
 
@@ -421,7 +425,11 @@ fn encode_scalar_bytes(
             let copy_len = len.min(8);
             out[..copy_len].copy_from_slice(&le[..copy_len]);
         }
-        _ => {}
+        TerminalScalarValue::Boolean(_)
+        | TerminalScalarValue::IeeeFloat(_)
+        | TerminalScalarValue::WideInteger { .. }
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::UndeterminedNaN(_) => {}
     }
     encoded
 }
@@ -922,7 +930,15 @@ impl TerminalExecution<'_> {
                 }
                 Ok(())
             }
-            _ => Ok(()),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::TypeParameter => Ok(()),
         }
     }
 
@@ -1116,7 +1132,15 @@ impl TerminalExecution<'_> {
                 }
                 Ok(())
             }
-            _ => Ok(()),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::TypeParameter => Ok(()),
         }
     }
 }

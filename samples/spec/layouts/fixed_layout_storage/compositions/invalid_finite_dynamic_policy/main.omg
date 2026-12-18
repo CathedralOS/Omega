@@ -2,7 +2,7 @@
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 data Payload [copy] { first: u64; value: u64; }
-Policy satisfies |layout|::FixedLayout<Payload> {
+Policy satisfies |layout|::Layout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };

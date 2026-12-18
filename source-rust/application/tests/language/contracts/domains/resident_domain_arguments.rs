@@ -710,7 +710,7 @@ public domain Word::Placed access WordAccess;
 public domain Word::Other access WordAccess;
 public data WordPlacement = Word in Word::Placed;
 
-public WordLayout satisfies |layout|::FixedLayout<Word> {
+public WordLayout satisfies |layout|::Layout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];

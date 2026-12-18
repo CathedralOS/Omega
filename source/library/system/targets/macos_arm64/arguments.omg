@@ -685,3 +685,248 @@ machine read_macos_argument(
         }
     }
 }
+
+public MacosArm64ProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader {
+    machine read_variable(
+        name: @[u8],
+        output: @mutable [u8]
+    ) -> |arguments|::EnvironmentRead
+        reaches |process|::ProcessArguments
+    {
+        transition name.length == 0 || contains_invalid_name_byte(name, 0) {
+            true -> |arguments|::EnvironmentRead::InvalidEncoding,
+            false -> read_macos_environment_variable(name, output)
+        }
+    }
+
+    machine read_executable_path(
+        output: @mutable [u8]
+    ) -> |arguments|::EnvironmentRead
+        reaches |process|::ProcessArguments
+    {
+        read_macos_executable_path(output)
+    }
+}
+
+machine contains_invalid_name_byte(
+    name: @[u8],
+    index: u64
+) -> bool
+    requires index <= name.length
+    terminates by name.length - index
+{
+    transition {
+        index == name.length -> false,
+        name[index] == 0 || name[index] == 61 -> true,
+        _ -> contains_invalid_name_byte(name, index + 1)
+    }
+}
+
+machine copy_environment_slice(
+    raw: @[u8; 65536],
+    output: @mutable [u8],
+    start: u64,
+    length: u64
+) -> |arguments|::EnvironmentRead
+    requires start <= 65536 && length <= 65536 && start + length <= 65536
+{
+    transition length <= output.length {
+        true -> copy_environment_bytes(raw, output, start, 0, length),
+        false -> |arguments|::EnvironmentRead::InsufficientStorage { required: length }
+    }
+
+    machine copy_environment_bytes(
+        raw: @[u8; 65536],
+        output: @mutable [u8],
+        start: u64,
+        written: u64,
+        length: u64
+    ) -> |arguments|::EnvironmentRead
+        requires start <= 65536 && length <= 65536 && start + length <= 65536 && written <= length && length <= output.length
+        terminates by length - written
+    {
+        transition written < length {
+            true -> {
+                output[written] = raw[start + written];
+                copy_environment_bytes(raw, output, start, written + 1, length)
+            },
+            false -> |arguments|::EnvironmentRead::Ok { length: length }
+        }
+    }
+}
+
+machine read_macos_executable_path(
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments
+{
+    let pid: i32 = MacosArm64CommandLineIo::getpid();
+    let mib: [i32; 3] = [1, 49, pid];
+    mutable raw: [u8; 65536];
+    mutable size: u64 = 65536;
+    let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    transition rc == 0 && size >= 4 && size < 65536 {
+        true -> measure_exec_path(@raw, output, 4, size - 4, 0),
+        false -> |arguments|::EnvironmentRead::Missing
+    }
+
+    machine measure_exec_path(
+        raw: @[u8; 65536],
+        output: @mutable [u8],
+        position: u64,
+        remaining: u64,
+        length: u64
+    ) -> |arguments|::EnvironmentRead
+        requires position >= 4 && position <= 65536 && remaining <= 65536 && position + remaining <= 65536 && length == position - 4
+        terminates by remaining
+    {
+        transition {
+            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            raw[position] == 0 && length == 0 -> |arguments|::EnvironmentRead::Missing,
+            raw[position] == 0 -> copy_environment_slice(raw, output, 4, length),
+            _ -> measure_exec_path(raw, output, position + 1, remaining - 1, length + 1)
+        }
+    }
+}
+
+machine read_macos_environment_variable(
+    name: @[u8],
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments
+{
+    let pid: i32 = MacosArm64CommandLineIo::getpid();
+    let mib: [i32; 3] = [1, 49, pid];
+    mutable raw: [u8; 65536];
+    mutable size: u64 = 65536;
+    let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    transition rc == 0 && size >= 4 && size < 65536 {
+        true -> parse_environment(@raw, name, output, size),
+        false -> |arguments|::EnvironmentRead::Missing
+    }
+
+    machine parse_environment(
+        raw: @[u8; 65536],
+        name: @[u8],
+        output: @mutable [u8],
+        size: u64
+    ) -> |arguments|::EnvironmentRead
+        requires size >= 4 && size < 65536
+    {
+        let b0: u64 = |numeric|::widen_u8_to_u64(raw[0]);
+        let b1: u64 = |numeric|::widen_u8_to_u64(raw[1]);
+        let b2: u64 = |numeric|::widen_u8_to_u64(raw[2]);
+        let b3: u64 = |numeric|::widen_u8_to_u64(raw[3]);
+        let argc: u64 = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
+        skip_exec(raw, name, output, 4, size - 4, argc)
+    }
+
+    machine skip_exec(
+        raw: @[u8; 65536],
+        name: @[u8],
+        output: @mutable [u8],
+        position: u64,
+        remaining: u64,
+        argc: u64
+    ) -> |arguments|::EnvironmentRead
+        requires position <= 65536 && remaining <= 65536 && position + remaining <= 65536
+        terminates by remaining
+    {
+        transition {
+            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            raw[position] == 0 -> skip_pad(raw, name, output, position + 1, remaining - 1, argc),
+            _ -> skip_exec(raw, name, output, position + 1, remaining - 1, argc)
+        }
+    }
+
+    machine skip_pad(
+        raw: @[u8; 65536],
+        name: @[u8],
+        output: @mutable [u8],
+        position: u64,
+        remaining: u64,
+        argc: u64
+    ) -> |arguments|::EnvironmentRead
+        requires position <= 65536 && remaining <= 65536 && position + remaining <= 65536
+        terminates by remaining
+    {
+        transition {
+            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            raw[position] == 0 -> skip_pad(raw, name, output, position + 1, remaining - 1, argc),
+            _ -> skip_arguments(raw, name, output, position, remaining, argc)
+        }
+    }
+
+    machine skip_arguments(
+        raw: @[u8; 65536],
+        name: @[u8],
+        output: @mutable [u8],
+        position: u64,
+        remaining: u64,
+        skips: u64
+    ) -> |arguments|::EnvironmentRead
+        requires position <= 65536 && remaining <= 65536 && position + remaining <= 65536
+        terminates by remaining
+    {
+        transition {
+            skips == 0 -> scan_environment(raw, name, output, position, remaining),
+            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            raw[position] == 0 -> skip_arguments(raw, name, output, position + 1, remaining - 1, skips - 1),
+            _ -> skip_arguments(raw, name, output, position + 1, remaining - 1, skips)
+        }
+    }
+
+    machine scan_environment(
+        raw: @[u8; 65536],
+        name: @[u8],
+        output: @mutable [u8],
+        position: u64,
+        remaining: u64
+    ) -> |arguments|::EnvironmentRead
+        requires position <= 65536 && remaining <= 65536 && position + remaining <= 65536
+        terminates by remaining
+    {
+        transition {
+            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            raw[position] == 0 -> |arguments|::EnvironmentRead::Missing,
+            _ -> measure_entry(raw, name, output, position, position + 1, remaining - 1, 1)
+        }
+    }
+
+    machine measure_entry(
+        raw: @[u8; 65536],
+        name: @[u8],
+        output: @mutable [u8],
+        start: u64,
+        position: u64,
+        remaining: u64,
+        entry_length: u64
+    ) -> |arguments|::EnvironmentRead
+        requires start <= position && position <= 65536 && remaining <= 65536 && position + remaining <= 65536 && entry_length == position - start
+        terminates by remaining
+    {
+        transition {
+            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            raw[position] == 0 && entry_length > name.length && raw[start + name.length] == 61 && name_matches(raw, start, name, 0) ->
+                copy_environment_slice(raw, output, start + name.length + 1, entry_length - name.length - 1),
+            raw[position] == 0 -> scan_environment(raw, name, output, position + 1, remaining - 1),
+            _ -> measure_entry(raw, name, output, start, position + 1, remaining - 1, entry_length + 1)
+        }
+    }
+
+    machine name_matches(
+        raw: @[u8; 65536],
+        start: u64,
+        name: @[u8],
+        index: u64
+    ) -> bool
+        requires start <= 65536 && name.length <= 65536 && start + name.length <= 65536 && index <= name.length
+        terminates by name.length - index
+    {
+        transition {
+            index == name.length -> true,
+            raw[start + index] != name[index] -> false,
+            _ -> name_matches(raw, start, name, index + 1)
+        }
+    }
+}

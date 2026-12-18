@@ -162,7 +162,7 @@ machine build(builder: @mutable BuildPlan) {
         (
             "",
             "|layout|::LayoutStorage<Packet, |c_layout|::CAbiPolicy<OtherPacket>>",
-            Some("does not supply the declared `FixedLayout` application of `LayoutStorage`"),
+            Some("does not supply the declared `Layout` application of `LayoutStorage`"),
         ),
     ] {
         let source = format!(

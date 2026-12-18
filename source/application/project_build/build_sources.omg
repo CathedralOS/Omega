@@ -1,3 +1,4 @@
+use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/package_closure.omg as packages;
 use {build_entry}/host/bundled_entry.omg as entered;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
@@ -175,31 +176,58 @@ public machine retain<'stage, 'library>(
         source.length == 0 || source.length > workspace.pool.length -> |batch|::BatchResult::InvalidSource,
         product && !|local_sources|::begin(logical_path, @mutable workspace.requests) -> |batch|::BatchResult::InvalidSource,
         !product && !scan_literals(source, parsed, 1, @mutable workspace.successors.reservations, 0) -> |batch|::BatchResult::PageCapacity,
-        !page_imports(source, @parsed.roots, 0, 1, origin, @workspace.packages, @mutable workspace.requests, 0) -> |batch|::BatchResult::InvalidSource,
+        has_packages(origin) && !|service_declarations|::reserve(@mutable workspace.packages, @mutable workspace.requests) ->
+            |batch|::BatchResult::InvalidSource,
         _ -> {
-            copy_into(@mutable workspace.pool[..], source, 0);
-            workspace.source_length = source.length;
-            workspace.captured.used = match product || workspace.requests.local_count == 0 {
-                true -> source.length,
-                false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable workspace.pool[..], source.length)
-            };
-            let result: |batch|::BatchResult = blocks? discover(origin, prefix, inventory, workspace, 0);
-            transition result {
-                |batch|::BatchResult::Complete { count } -> {
-                    transition blocks? capture_successors(logical_path, prefix, inventory, workspace, 0) {
-                        false -> |batch|::BatchResult::PageCapacity,
-                        true -> {
-                            workspace.retained = count;
-                            transition product && !prepare_product(origin, logical_path, workspace) {
-                                true -> |batch|::BatchResult::InvalidSource,
-                                false -> result
+            // Build can select a service even when Product code never names it.
+            let private_count: u64 = workspace.requests.local_count;
+            transition !page_imports(source, @parsed.roots, 0, 1, origin, @workspace.packages, @mutable workspace.requests, 0) {
+                true -> |batch|::BatchResult::InvalidSource,
+                false -> {
+                    copy_into(@mutable workspace.pool[..], source, 0);
+                    workspace.source_length = source.length;
+                    workspace.captured.used = match product || workspace.requests.local_count == 0 {
+                        true -> source.length,
+                        false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable workspace.pool[..], source.length)
+                    };
+                    let result: |batch|::BatchResult = blocks? discover(origin, prefix, inventory, workspace, 0);
+                    transition result {
+                        |batch|::BatchResult::Complete { count } -> {
+                            transition blocks? capture_successors(logical_path, prefix, inventory, workspace, 0) {
+                                false -> |batch|::BatchResult::PageCapacity,
+                                true -> {
+                                    workspace.retained = count;
+                                    transition product && !prepare_product(origin, logical_path, private_count, workspace) {
+                                        true -> |batch|::BatchResult::InvalidSource,
+                                        false -> result
+                                    }
+                                }
                             }
-                        }
+                        },
+                        _ -> result
                     }
-                },
-                _ -> result
+                }
             }
         }
+    }
+}
+
+// The issuer's parsed roots and source bytes are reused by the next
+// child. Retain the import of each newly returned service before then.
+public machine capture_services(
+    inputs: @Workspace,
+    roots: @|parser|::ParsedRootItems,
+    graph: @mutable |packages|::Closure,
+    first: u64
+) -> bool {
+    let length: u64 = inputs.source_length;
+    let count: u64 = roots.import_count;
+    let used: u64 = roots.used as u64;
+    transition {
+        first == graph.ceilings.count -> true,
+        length == 0 || length > inputs.pool.length || inputs.files[0].source.start != 0 || inputs.files[0].source.len != length -> false,
+        count > roots.imports.length || used > roots.members.length -> false,
+        _ -> |service_declarations|::capture(@inputs.pool[..length], @roots.imports[..count], @roots.members[..used], @mutable graph.ceilings, first)
     }
 }
 
@@ -279,7 +307,7 @@ public machine read<'stage, 'library>(
                                 true -> blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
                                 false ->
                                     match access {
-                                        Access::Application { registered, library } ->
+                                        Access::Application { registered, library,.. } ->
                                             registered && !frozen && blocks? |local|::read_member(graph, library, owner, name, pool, captured, slot),
                                         Access::Local -> false
                                     }
@@ -1198,6 +1226,7 @@ public machine parse_range(
 machine prepare_product<'stage, 'library>(
     origin: Origin<'stage, 'library>,
     logical_path: @[u8],
+    private_count: u64,
     workspace: @mutable Workspace
 ) -> bool
     crashes? Trap
@@ -1235,6 +1264,7 @@ machine prepare_product<'stage, 'library>(
                             |packages|::readable(graph) && graph.count <= graph.packages.length && |local_sources|::assemble_product(
                                 author.package_identity,
                                 @graph.packages[..graph.count],
+                                private_count,
                                 @workspace.requests,
                                 @mutable workspace.files[..],
                                 count,
@@ -1256,7 +1286,7 @@ machine prepare_product<'stage, 'library>(
                 _ -> |local_sources|::assemble(@workspace.requests, @mutable workspace.files[..], count, @mutable workspace.pool[..], used, @mutable prepared)
             };
             transition {
-                !assembled -> false,
+                !assembled || private_count >= count || prepared.roots.shared_count != 0 -> false,
                 !(parse_range(workspace, count, prepared.file_count, prepared.byte_count) in |batch|::BatchResult::Complete) -> false,
                 _ -> {
                     workspace.prepared = prepared;
@@ -1373,7 +1403,8 @@ public machine resolve_selected(
         units.has_alias || inputs.prepared.roots.shared_count != declarations || (declarations > 0 && units.source_ids[0] != 1) ->
             |resolver|::ModuleResult::InvalidPage { index: 1 },
         // A standalone file may import itself without another source page.
-        (count == 0 && import_count != 0 && !inputs.captured.product) || (count > 0 && import_count == 0) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
+        (count == 0 && import_count != 0 && !inputs.captured.product) || (count > 0 && import_count == 0 && (!inputs.captured.product || inputs.prepared.roots.private_count != count)) ->
+            |resolver|::ModuleResult::InvalidPage { index: 1 },
         declarations_only && (!inputs.files[0].has_package_identity || !|provenance|::package_key_is_valid(inputs.files[0].package_identity) || inputs.files[0].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || inputs.files[0].origin != |custody|::SOURCE_ORIGIN_USER || inputs.files[0].resolution_stratum != |custody|::STRATUM_BASE || (inputs.prepared.roots.deferred_bodies in |sources|::DeferredBodies::Imported) || inputs.prepared.roots.shared_count != 0 || inputs.prepared.roots.namespace_count != 0) ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
         declarations_only ->

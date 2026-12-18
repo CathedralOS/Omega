@@ -675,7 +675,7 @@ public data Metrics {
 public domain Metrics::Placed access MetricsAccess;
 public data MetricsStorage = |layout|::LayoutStorage<Metrics, MetricsLayout>;
 
-public MetricsLayout satisfies |layout|::FixedLayout<Metrics> {
+public MetricsLayout satisfies |layout|::Layout<Metrics> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];

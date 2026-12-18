@@ -2,7 +2,7 @@
 // Expected exit: 0
 use {omega}/language/core/memory/layout.omg;
 data Payload [copy] { value: u64; }
-PayloadLayout<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
+PayloadLayout<const Marker: u64> satisfies |layout|::Layout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -12,7 +12,7 @@ PayloadLayout<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
 }
 data Envelope<'view, T> [copy] { value: u8; pointer: @'view T; }
 data Readback<'held, T> [copy] { value: u64; pointer: @'held T; }
-EnvelopeLayout<'view, T> satisfies |layout|::FixedLayout<Envelope<'view, T> > {
+EnvelopeLayout<'view, T> satisfies |layout|::Layout<Envelope<'view, T> > {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };

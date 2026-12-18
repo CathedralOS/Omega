@@ -94,7 +94,7 @@ data OptNonNegI32 [copy] {
 }
 
 // Explicit ABI layout wrapper preserves its own layout contract.
-NonZeroCAbiPolicy satisfies |layout|::FixedLayout<NonZeroU32> {
+NonZeroCAbiPolicy satisfies |layout|::Layout<NonZeroU32> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         |c_layout|::CAbiPolicy::<NonZeroU32>::plan(schema, target)
     }

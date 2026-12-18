@@ -6,7 +6,7 @@ public data Reading [copy] {
     #3 case Temperature(#1 degrees: i8);
 }
 
-public ReadingLayout satisfies |layout|::FixedLayout<Reading> {
+public ReadingLayout satisfies |layout|::Layout<Reading> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.cases[0].key, representation: |layout|::FieldPlan::CaseTag { offset: 0, width: 8, value: 7 } };

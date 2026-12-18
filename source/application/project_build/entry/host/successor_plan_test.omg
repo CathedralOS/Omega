@@ -36,7 +36,8 @@ use {build_host_requests}/dependency_options.omg as options;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as codec;
 use {stage01_data_and_domain_declarations}/imports.omg;
-use {checked_program_to_psi}/production/boundary_identity.omg as identities;
+use product/service_declarations.omg as services;
+use {build_inputs_build_execution_inputs}/local_sources.omg as local;
 
 public trait SuccessorPlanTests {
     machine run(
@@ -303,6 +304,54 @@ public machine test_returned_package_tests_are_separate_from_product_requests(
     buffers.host.roots.issued = 2;
     buffers.host.roots.consumed = 2;
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+}
+
+public machine test_root_service_paths_survive_the_issuing_build(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 3;
+    buffers.host.roots.consumed = 3;
+    buffers.host.roots.committed = 1;
+    buffers.host.roots.descriptions = 2;
+    buffers.host.roots.service_count = 1;
+    buffers.host.roots.deferred_count = 1;
+    buffers.host.roots.option_count = 1;
+    buffers.host.roots.catalog.count = 1;
+    buffers.host.roots.catalog.services[0] = |options|::ServiceNode { identity_index: 3, .. };
+    buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 4 };
+    buffers.host.roots.service_bytes = 13;
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Read|t|::Time"));
+    buffers.host.dependencies[0].service_count = 1;
+    buffers.host.dependencies[0].deferred_count = 1;
+    buffers.host.service_ids[0] = 3;
+    buffers.host.deferred[0] = |paths|::PathSpan { offset: 4, len: 9 };
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    let saved: |ceilings|::Capture = |ceilings|::capture(@mutable buffers.packages.ceilings, @buffers.host);
+    match saved {
+        |ceilings|::Capture::Saved { batch as span } -> {
+            check(|ceilings|::bind(@mutable buffers.packages.ceilings, span, buffers.host.dependencies[0], 7));
+            check(buffers.packages.ceilings.bound == 2 && buffers.packages.ceilings.services[1].alias_offset == 7);
+            check(buffers.packages.ceilings.services[0].identity in |ceilings|::Identity::Reflected);
+            check(buffers.packages.ceilings.services[1].identity in |ceilings|::Identity::Deferred);
+            check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "xxxxxxxxxxxxx"));
+            check(|views|::view_bytes_equal(@buffers.packages.ceilings.names[..], buffers.packages.ceilings.services[1].name, "|t|::Time"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    buffers.host.roots.descriptions = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
     check(buffers.packages.requires_admission);
 }
 
@@ -1109,9 +1158,9 @@ public machine test_deferred_product_service_ceilings_resolve_canonically_and_fa
     let captured: |ceilings|::Capture = |ceilings|::capture(@mutable buffers.packages.ceilings, @buffers.host);
     match captured {
         |ceilings|::Capture::Saved { batch } -> {
-            check(batch.count == 0 && batch.deferred_count == 1 && buffers.packages.ceilings.deferred_count == 1);
+            check(batch.declared == 0 && batch.count == 1 && buffers.packages.ceilings.count == 1);
             check(|ceilings|::bind(@mutable buffers.packages.ceilings, batch, buffers.host.dependencies[0], 0));
-            check(buffers.packages.ceilings.bound == 1 && buffers.packages.ceilings.services[0].deferred);
+            check(buffers.packages.ceilings.bound == 1 && buffers.packages.ceilings.services[0].identity in |ceilings|::Identity::Deferred);
         },
         _ -> check(false)
     };
@@ -1144,21 +1193,18 @@ public machine test_deferred_product_service_ceilings_resolve_canonically_and_fa
         ..
     };
     mutable import_members: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 13, end: 22 } })];
-    // Negative 1: unannotated deferred ceiling fails closed during resolve_deferred_ceilings.
-    check(!|closure|::resolve_deferred_ceilings(@mutable buffers.packages));
-    check(buffers.packages.ceilings.deferred_count == 1);
-    // Positive 3: annotate + resolve rewrites `|time_host|::TimeHost` to exact canonical service identity.
-    check(|closure|::annotate_deferred_ceilings(@mutable buffers.packages.ceilings, src, 0, 1, @import_items[..], @import_members[..]));
-    check(|closure|::resolve_deferred_ceilings(@mutable buffers.packages));
-    check(buffers.packages.ceilings.deferred_count == 0 && !buffers.packages.ceilings.services[0].deferred);
-    mutable expected: [u8; 512];
-    let expected_len: u64 = |identities|::format_service_identity(@target_key.bytes, "time_host.omg::TimeHost", @mutable expected[..], 0);
-    match expected_len > 0 && expected_len <= expected.length {
-        true -> {
-            check(|views|::view_bytes_equal(@buffers.packages.ceilings.names[..], buffers.packages.ceilings.services[0].name, @expected[..expected_len]));
-        },
-        false -> check(false)
-    };
+    mutable files: |authored|::EntryImports;
+    check(|local|::begin("main.omg", @mutable files));
+    check(!|services|::reserve(@mutable buffers.packages, @mutable files));
+    check(|services|::capture(src, @import_items[..], @import_members[..], @mutable buffers.packages.ceilings, 0));
+    check(|services|::reserve(@mutable buffers.packages, @mutable files));
+    check(files.local_count == 1 && files.owners[0] == 1);
+    check(
+        match buffers.packages.ceilings.services[0].identity {
+            |ceilings|::Identity::Selected { page, member } -> page == 1 && |views|::view_bytes_equal(@buffers.packages.ceilings.names[..], member, "TimeHost"),
+            _ -> false
+        }
+    );
 }
 
 public machine test_deferred_product_service_ceilings_unimported_alias_fails_closed(
@@ -1176,8 +1222,7 @@ public machine test_deferred_product_service_ceilings_unimported_alias_fails_clo
     buffers.packages.ceilings.bound = 1;
     buffers.packages.ceilings.used = bad.next_pos;
     buffers.packages.ceilings.services[0].name = |views|::FieldSpan { offset: 0, length: 19 };
-    buffers.packages.ceilings.services[0].deferred = true;
-    buffers.packages.ceilings.deferred_count = 1;
+    buffers.packages.ceilings.services[0].identity = |ceilings|::Identity::Deferred;
     let src: @[u8] = "use {system}/time_host.omg;";
     mutable import_items: [|imports|::UseItem; 1];
     import_items[0] = |imports|::UseItem {
@@ -1188,7 +1233,6 @@ public machine test_deferred_product_service_ceilings_unimported_alias_fails_clo
         ..
     };
     mutable import_members: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 13, end: 22 } })];
-    check(!|closure|::annotate_deferred_ceilings(@mutable buffers.packages.ceilings, src, 0, 1, @import_items[..], @import_members[..]));
-    check(!|closure|::resolve_deferred_ceilings(@mutable buffers.packages));
-    check(buffers.packages.ceilings.deferred_count == 1);
+    check(!|services|::capture(src, @import_items[..], @import_members[..], @mutable buffers.packages.ceilings, 0));
+    check(buffers.packages.ceilings.services[0].identity in |ceilings|::Identity::Deferred);
 }

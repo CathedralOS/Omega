@@ -1,6 +1,6 @@
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {source_parser_token_input}/token_input.omg as input;
-use {stage01_machines_and_math_bindings}/clauses.omg;
+use {stage01_machines_and_math_bindings}/clauses/clauses.omg;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;

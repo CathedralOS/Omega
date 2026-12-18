@@ -1355,7 +1355,95 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
         transition path {
             OmegaResultFieldPath::Direct{field} -> field_leaf(row, field)
             OmegaResultFieldPath::Nested{outer, inner} -> nested_field_leaf(row, outer, inner)
+            _ -> param_field_const(row)
+        }
+    }
+    machine param_field_const(row: OmegaBinaryExpressionSyntax) {
+        transition (self.is_member_or_projection_expr(row.left) == 1) &&
+            (self.check_place(source, state_index, before, row.left, 0) == 1) {
+            true -> param_field_const_place(row, self.place_roots[row.left], self.place_offsets[row.left],
+                self.place_fields[row.left], self.place_types[row.left])
             _ -> 0
+        }
+    }
+    machine param_field_const_place(row: OmegaBinaryExpressionSyntax, root: i32, off: i32, fld: i32, kind: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
+            (self.place_indirect[row.left] == 1) && (fld >= 0) && (off >= 0) &&
+            (self.parameter_types[root] >= 500000) && (self.parameter_types[root] < 504096) &&
+            (omega_slice_element(self.parameter_types[root]) == 0) &&
+            (omega_unsigned_width(kind) > 0) &&
+            (self.resolve_exit_const_word(source, state_index, row.right, kind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) {
+            true -> param_field_const_op(row.operator, root, off, fld, self.literal_value)
+            _ -> 0
+        }
+    }
+    machine param_field_const_op(op: OmegaBinaryOperatorKind, root: i32, off: i32, fld: i32, val: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> param_field_const_scan(root, off, fld, 0, val, 0)
+            OmegaBinaryOperatorKind::Less -> param_field_const_below(root, off, fld, val)
+            OmegaBinaryOperatorKind::GreaterEqual -> param_field_const_scan(root, off, fld, val, -1, 0)
+            OmegaBinaryOperatorKind::Greater -> param_field_const_above(root, off, fld, val)
+            OmegaBinaryOperatorKind::Equal -> param_field_const_scan(root, off, fld, val, val, 0)
+            _ -> 0
+        }
+    }
+    machine param_field_const_below(root: i32, off: i32, fld: i32, val: i32) {
+        transition val > 0 {
+            true -> param_field_const_scan(root, off, fld, 0, val - 1, 0)
+            _ -> 0
+        }
+    }
+    machine param_field_const_above(root: i32, off: i32, fld: i32, val: i32) {
+        transition val < 2147483647 {
+            true -> param_field_const_scan(root, off, fld, val + 1, -1, 0)
+            _ -> 0
+        }
+    }
+    machine param_field_const_scan(root: i32, off: i32, fld: i32, min_req: i32, max_req: i32, idx: i32) {
+        transition idx < self.result_field_bound_count[target] {
+            true -> param_field_const_item(root, off, fld, min_req, max_req, idx,
+                self.result_field_bounds[self.result_field_bound_first[target] + idx])
+            _ -> 0
+        }
+    }
+    machine param_field_const_item(root: i32, off: i32, fld: i32, min_req: i32, max_req: i32,
+        idx: i32, b: OmegaResultFieldBound) {
+        transition (b.is_slice_len == 14) && (b.field == fld) && (b.outer_field == off) &&
+            (b.param_offset >= 0) && (b.param_offset < arg_count) &&
+            ((min_req <= 0) || ((b.strict >= 0) && (b.strict >= min_req))) &&
+            ((max_req < 0) || ((b.guard_value >= 0) && (b.guard_value <= max_req))) {
+            true -> param_field_const_arg(root, off, fld, min_req, max_req, idx,
+                self.parser.call_arguments[first_arg + b.param_offset])
+            _ -> param_field_const_scan(root, off, fld, min_req, max_req, idx + 1)
+        }
+    }
+    machine param_field_const_arg(root: i32, off: i32, fld: i32, min_req: i32, max_req: i32,
+        idx: i32, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference ->
+                param_field_const_fwd_ref(root, off, fld, min_req, max_req, idx, self.value_payloads[arg])
+            OmegaCheckedValueKind::Borrow ->
+                param_field_const_borrow(root, off, fld, min_req, max_req, idx, self.value_payloads[arg])
+            OmegaCheckedValueKind::Place ->
+                param_field_const_borrow(root, off, fld, min_req, max_req, idx, arg)
+            _ -> param_field_const_scan(root, off, fld, min_req, max_req, idx + 1)
+        }
+    }
+    machine param_field_const_fwd_ref(root: i32, off: i32, fld: i32, min_req: i32, max_req: i32,
+        idx: i32, slot: i32) {
+        transition slot == root {
+            true -> 1
+            _ -> param_field_const_scan(root, off, fld, min_req, max_req, idx + 1)
+        }
+    }
+    machine param_field_const_borrow(root: i32, off: i32, fld: i32, min_req: i32, max_req: i32,
+        idx: i32, place: i32) {
+        transition (self.place_roots[place] == root) && (self.place_offsets[place] == 0) &&
+            (self.place_fields[place] < 0) {
+            true -> 1
+            _ -> param_field_const_scan(root, off, fld, min_req, max_req, idx + 1)
         }
     }
     machine nested_field_leaf(row: OmegaBinaryExpressionSyntax, outer: i32, inner: i32) {

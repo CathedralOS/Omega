@@ -22,7 +22,7 @@
 // foreign-frame commitment updates).
 
 #![forbid(unsafe_code)]
-
+#![deny(clippy::wildcard_enum_match_arm)]
 use wire::fnv1a::Fnv1a;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

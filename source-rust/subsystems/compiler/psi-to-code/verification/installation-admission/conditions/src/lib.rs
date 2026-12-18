@@ -12,7 +12,7 @@
 // belongs to `installation-admission`.
 
 #![forbid(unsafe_code)]
-
+#![deny(clippy::wildcard_enum_match_arm)]
 mod environment;
 mod interrupt_stack;
 mod review;

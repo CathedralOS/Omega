@@ -62,7 +62,7 @@ data Failure [copy] {
     case InvalidTag;
 }
 
-OtherPolicy satisfies |layout|::FixedLayout<Pair> {
+OtherPolicy satisfies |layout|::Layout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         |c_layout|::CAbiPolicy::<Pair>::plan(schema, target)
     }

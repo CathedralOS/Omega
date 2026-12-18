@@ -609,7 +609,10 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                  ((strict == 1) && (strength == 0) && (self.ordered_right_read_plus_one(other, right, right_offset) == 1)) ||
                  (self.ordered_upper_difference(other, right, right_offset, (strength == 1) && (strict == 0)) == 1) ||
                  ((depth > 0) &&
-                    (self.transitive_guard_ordered_depth(other, right, right_offset, strength, strict, scope, scope_truth, depth - 1, use_active, stable_only) == 1)))) ||
+                    ((self.transitive_guard_ordered_depth(other, right, right_offset, strength, strict, scope, scope_truth, depth - 1, use_active, stable_only) == 1) ||
+                     ((strength == 1) && (strict == 0) &&
+                      (self.guard_pair_not_equal(subject, other, scope, scope_truth, stable_only) == 1) &&
+                      (self.transitive_guard_ordered_depth(other, right, right_offset, 1, 1, scope, scope_truth, depth - 1, use_active, stable_only) == 1)))))) ||
                 ((self.ordered_right_read(other, right, right_offset) == 1) &&
                     ((self.call_result_param_lower_place(subject, left, left_offset, (strength == 1) && (strict == 0)) == 1) ||
                      ((depth > 0) && (self.guard_entry_prefix(subject, left, left_offset, strict, strength) == 1)))) ||
@@ -648,7 +651,10 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                         ((self.same_unsigned_value(subject, index) == 1) ||
                          (self.same_scalar_place(subject, index) == 1) ||
                          (self.same_index_read(subject, index) == 1)) &&
-                        (self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                        ((self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1) ||
+                         ((strength == 1) && (strict == 0) &&
+                          (self.guard_pair_not_equal(subject, other, scope, scope_truth, stable_only) == 1) &&
+                          (self.transitive_guard_ordered(other, slice, 8, 1, 1, scope, scope_truth, use_active, stable_only) == 1)))) ||
                     ((depth > 0) &&
                         (self.slice_length_operand(other, slice) == 1) &&
                         (self.transitive_guard_lower_ordered(index, subject, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
@@ -923,6 +929,50 @@ machine OmegaScalarCompiler::guard_entry_prefix(
             true -> self.entry_order_with_step(state, left, left_offset, middle, offset, strict, strength)
             _ -> 0
         }
+    }
+}
+
+// Check whether `a != b` is established in the current scope or active guards
+// for two checked unsigned scalar places, upgrading `a <= b` to `a < b`.
+machine OmegaScalarCompiler::guard_pair_not_equal(
+    @mutable self, a: i32, b: i32, scope: i32, scope_truth: i32, stable_only: i32
+) -> i32 {
+    transition (a >= 0) && (b >= 0) {
+        true -> kind_a()
+        _ -> 0
+    }
+    machine kind_a() {
+        transition self.value_kinds[a] {
+            OmegaCheckedValueKind::Place -> kind_b()
+            _ -> 0
+        }
+    }
+    machine kind_b() {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::Place -> places()
+            _ -> 0
+        }
+    }
+    machine places() {
+        transition (self.place_roots[a] >= 0) && (self.place_roots[b] >= 0) &&
+            (self.place_fields[a] < 0) && (self.place_fields[b] < 0) &&
+            (self.place_indirect[a] == 0) && (self.place_indirect[b] == 0) &&
+            ((self.place_offsets[a] == 0) || (self.place_offsets[a] == 8)) &&
+            ((self.place_offsets[b] == 0) || (self.place_offsets[b] == 8)) &&
+            (omega_unsigned_width(self.place_types[a]) > 0) &&
+            (omega_unsigned_width(self.place_types[b]) > 0) {
+            true -> check()
+            _ -> 0
+        }
+    }
+    machine check() {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::CellsNotEqual(
+            self.place_roots[a], self.place_offsets[a],
+            self.place_roots[b], self.place_offsets[b]);
+        return ((scope >= 0) &&
+                (self.predicate_implies_in_scope(goal, scope, scope_truth, -1, 0, 0, 0, stable_only) == 1)) ||
+            (self.active_scope_goal(a, goal, stable_only) == 1) ||
+            (self.active_scope_goal(b, goal, stable_only) == 1);
     }
 }
 
@@ -2547,6 +2597,9 @@ machine OmegaScalarCompiler::transitive_guard_floor(
         transition self.stable_predicate(self.value_states[u], u) == 1 {
             true -> ((use_active == 1) && (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
                 (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1) ||
+                ((self.arm_query_state == self.value_states[u]) && (self.arm_query_before >= 0) &&
+                 (self.arm_query_before != self.value_befores[u]) &&
+                 (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, sub) == 1)) ||
                 (self.entry_place_floor(self.value_states[u], self.value_befores[u],
                     self.place_roots[u], self.place_offsets[u], self.place_fields[u], needed) == 1) ||
                 (self.unsigned_expr_floor(self.immutable_value_source(u), needed, 4) == 1)

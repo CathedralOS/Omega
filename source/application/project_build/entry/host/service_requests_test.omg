@@ -195,11 +195,13 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
     reference.subject.written.end = 28;
     publication.count = 2;
     publication.calls[0] = call(1, |source|::Request::PrepareProductService { occurrence: 9, operand: reference });
-    reference.source_span.source_id = 8;
+    // A matching pair from a helper must not borrow the entry's imports.
     publication.calls[1] = call(5, |source|::Request::DescribeProductService { occurrence: 9, operand: reference });
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
-    reference.source_span.source_id = 7;
+    reference.source_span.source_id = 0;
     publication.calls[1] = call(5, |source|::Request::DescribeProductService { occurrence: 9, operand: reference });
+    check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
+    publication.calls[0] = call(1, |source|::Request::PrepareProductService { occurrence: 9, operand: reference });
     publication.fingerprint[31] = 1;
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
     publication.fingerprint[31] = 0;

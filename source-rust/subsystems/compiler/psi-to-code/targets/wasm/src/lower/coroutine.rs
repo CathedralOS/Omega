@@ -30,8 +30,8 @@ use crate::wasm::lower::activation::{
 use crate::wasm::lower::imports_exports::WasmImportPlan;
 use crate::wasm::lower::scalar::scalar_to_val_type;
 use crate::wasm::lower::storage::{
-    FrameAllocator, emit_addr_add, emit_addr_const, emit_addr_load, emit_memory_copy_const_len,
-    emit_scalar_load, emit_write_sum_tag,
+    FrameAllocator, emit_addr_add, emit_addr_const, emit_addr_load, emit_addr_store,
+    emit_memory_copy_const_len, emit_scalar_load, emit_write_sum_tag,
 };
 use crate::wasm::memory::{MemoryArena, WasmLayouts, WasmTypeLayoutKind, align_up};
 
@@ -962,14 +962,14 @@ pub(super) fn lower_fixed_activation_boundary_call(
 
     let load_owner_ctrl_ptr =
         |ctx: &mut FnLowerCtx<'_>, sa: &StructuralArgument, out: &mut Vec<Instruction>| -> u32 {
-            let (slot_ptr, _) = super::ops_ext::resolve_sa_ptr(ctx, sa, out);
+            let (off, _, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
             let ctrl_ptr = ctx.alloc_local(addr_ty);
-            out.push(Instruction::LocalGet(slot_ptr));
-            emit_addr_load(0, is_memory64, out);
+            emit_addr_load(off, is_memory64, out);
             out.push(Instruction::LocalSet(ctrl_ptr));
             ctrl_ptr
         };
 
+    let worker_layouts = ctx.worker_layouts;
     match &fixed_call.action {
         FixedActivationAction::Prepare {
             worker,
@@ -977,7 +977,7 @@ pub(super) fn lower_fixed_activation_boundary_call(
             rejected,
             ..
         } => {
-            let layout = ctx.worker_layouts.get(worker).cloned().ok_or_else(|| {
+            let layout = worker_layouts.get(worker).ok_or_else(|| {
                 vec![Diagnostic::error(format!(
                     "FixedActivation::Prepare missing Wasm coroutine layout for worker {:?}",
                     worker
@@ -1068,7 +1068,7 @@ pub(super) fn lower_fixed_activation_boundary_call(
             parked,
             ..
         } => {
-            let layout = ctx.worker_layouts.get(worker).cloned().ok_or_else(|| {
+            let layout = worker_layouts.get(worker).ok_or_else(|| {
                 vec![Diagnostic::error(format!(
                     "FixedActivation::Step missing Wasm coroutine layout for worker {:?}",
                     worker
@@ -1081,13 +1081,10 @@ pub(super) fn lower_fixed_activation_boundary_call(
                     "FixedActivation::Step missing Wasm sret type",
                 )]
             })?;
-            let rc_loc = ctx.alloc_local(ValType::I32);
             out.push(Instruction::LocalGet(ctrl_ptr));
             out.push(Instruction::Call(layout.step_func_idx));
-            out.push(Instruction::LocalSet(rc_loc));
 
             emit_step_outcome_store(
-                rc_loc,
                 ctrl_ptr,
                 sret_ptr,
                 sret_tid,
@@ -1106,7 +1103,7 @@ pub(super) fn lower_fixed_activation_boundary_call(
             rejected,
             ..
         } => {
-            let layout = ctx.worker_layouts.get(worker).cloned().ok_or_else(|| {
+            let layout = worker_layouts.get(worker).ok_or_else(|| {
                 vec![Diagnostic::error(format!(
                     "FixedActivation::StepSplit missing Wasm coroutine layout for worker {:?}",
                     worker
@@ -1160,13 +1157,10 @@ pub(super) fn lower_fixed_activation_boundary_call(
                     align: 0,
                     offset: CORO_EXEC_LEN_OFFSET,
                 }));
-                let rc_loc = ctx.alloc_local(ValType::I32);
                 out.push(Instruction::LocalGet(ctrl_ptr));
                 out.push(Instruction::Call(layout.step_func_idx));
-                out.push(Instruction::LocalSet(rc_loc));
 
                 emit_step_outcome_store(
-                    rc_loc,
                     ctrl_ptr,
                     sret_ptr,
                     sret_tid,
@@ -1217,50 +1211,14 @@ pub(super) fn lower_fixed_activation_boundary_call(
 
             // Check: ctrl_ptr != 0 && outcome == PARKED && anchor == permit_anchor
             //        && lease_meta == expected_lease_meta && reply_type == expected_reply_type
-            out.push(Instruction::LocalGet(ctrl_ptr));
-            emit_addr_const(0, is_memory64, out);
-            out.push(if is_memory64 {
-                Instruction::I64Ne
-            } else {
-                Instruction::I32Ne
-            });
-            out.push(Instruction::If(BlockType::Val(ValType::I32)));
-            {
-                out.push(Instruction::LocalGet(ctrl_ptr));
-                out.push(Instruction::I32Load(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
-                out.push(Instruction::I32Const(OUTCOME_PARKED));
-                out.push(Instruction::I32Eq);
-                out.push(Instruction::LocalGet(ctrl_ptr));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: ANCHOR_OFFSET,
-                }));
-                out.push(Instruction::LocalGet(permit_anchor));
-                out.push(Instruction::I64Eq);
-                out.push(Instruction::I32And);
-                out.push(Instruction::LocalGet(ctrl_ptr));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: LEASE_LEN_OFFSET,
-                }));
-                out.push(Instruction::I64Const(expected_lease_meta as i64));
-                out.push(Instruction::I64Eq);
-                out.push(Instruction::I32And);
-                out.push(Instruction::LocalGet(ctrl_ptr));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: CORO_REPLY_TYPE_OFFSET,
-                }));
-                out.push(Instruction::I64Const(i64::from(reply_type.0)));
-                out.push(Instruction::I64Eq);
-                out.push(Instruction::I32And);
-            }
-            out.push(Instruction::Else);
-            out.push(Instruction::I32Const(0));
-            out.push(Instruction::End);
+            emit_open_lease_guard(
+                ctrl_ptr,
+                permit_anchor,
+                expected_lease_meta,
+                u64::from(reply_type.0),
+                is_memory64,
+                out,
+            );
 
             out.push(Instruction::If(BlockType::Empty));
             {
@@ -1286,12 +1244,10 @@ pub(super) fn lower_fixed_activation_boundary_call(
         FixedActivationAction::LeaseGet { .. } => {
             let lease_holder_ptr =
                 super::ops_ext::resolve_borrowed_target_ptr(ctx, &structural_arguments[0], out);
-            let ctrl_ptr = ctx.alloc_local(addr_ty);
+            let (sret_ptr, _, _) = alloc_zeroed_sret(ctx, out);
+            out.push(Instruction::LocalGet(sret_ptr));
             out.push(Instruction::LocalGet(lease_holder_ptr));
             emit_addr_load(0, is_memory64, out);
-            out.push(Instruction::LocalSet(ctrl_ptr));
-            let payload_ptr = ctx.alloc_local(addr_ty);
-            out.push(Instruction::LocalGet(ctrl_ptr));
             out.push(Instruction::I64Load(MemArg {
                 align: 0,
                 offset: LEASE_PTR_OFFSET,
@@ -1299,12 +1255,8 @@ pub(super) fn lower_fixed_activation_boundary_call(
             if !is_memory64 {
                 out.push(Instruction::I32WrapI64);
             }
-            out.push(Instruction::LocalSet(payload_ptr));
-            let (sret_ptr, _, _) = alloc_zeroed_sret(ctx, out);
-            emit_store_addr_field(
-                sret_ptr,
+            emit_addr_store(
                 u64::from(ctx.layouts.reference_layout.address_byte_offset),
-                payload_ptr,
                 is_memory64,
                 out,
             );
@@ -1347,58 +1299,14 @@ pub(super) fn lower_fixed_activation_boundary_call(
                     )]
                 })?;
 
-            out.push(Instruction::LocalGet(ctrl_ptr));
-            emit_addr_const(0, is_memory64, out);
-            out.push(if is_memory64 {
-                Instruction::I64Ne
-            } else {
-                Instruction::I32Ne
-            });
-            out.push(Instruction::If(BlockType::Val(ValType::I32)));
-            {
-                out.push(Instruction::LocalGet(ctrl_ptr));
-                out.push(Instruction::I32Load(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
-                out.push(Instruction::I32Const(OUTCOME_PARKED));
-                out.push(Instruction::I32Eq);
-                out.push(Instruction::LocalGet(ctrl_ptr));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: ANCHOR_OFFSET,
-                }));
-                out.push(Instruction::LocalGet(permit_anchor));
-                out.push(Instruction::I64Eq);
-                out.push(Instruction::I32And);
-                out.push(Instruction::LocalGet(ctrl_ptr));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: LEASE_LEN_OFFSET,
-                }));
-                out.push(Instruction::I64Const(0));
-                out.push(Instruction::I64Eq);
-                out.push(Instruction::I32And);
-                out.push(Instruction::LocalGet(ctrl_ptr));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: CORO_REPLY_TYPE_OFFSET,
-                }));
-                out.push(Instruction::I64Const(i64::from(reply_type.0)));
-                out.push(Instruction::I64Eq);
-                out.push(Instruction::I32And);
-                out.push(Instruction::LocalGet(ctrl_ptr));
-                out.push(Instruction::I64Load(MemArg {
-                    align: 0,
-                    offset: CORO_REPLY_BYTES_OFFSET,
-                }));
-                out.push(Instruction::I64Const(i64::from(*reply_bytes)));
-                out.push(Instruction::I64Eq);
-                out.push(Instruction::I32And);
-            }
-            out.push(Instruction::Else);
-            out.push(Instruction::I32Const(0));
-            out.push(Instruction::End);
+            emit_resume_guard(
+                ctrl_ptr,
+                permit_anchor,
+                u64::from(reply_type.0),
+                u64::from(*reply_bytes),
+                is_memory64,
+                out,
+            );
 
             out.push(Instruction::If(BlockType::Empty));
             {
@@ -1550,8 +1458,119 @@ fn wasm_sum_case_info(
     Some((case_layout.id, fields))
 }
 
+fn emit_open_lease_guard(
+    ctrl_ptr: u32,
+    permit_anchor: u32,
+    expected_lease_meta: u64,
+    expected_reply_type: u64,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
+    out.push(Instruction::LocalGet(ctrl_ptr));
+    if is_memory64 {
+        out.push(Instruction::I64Const(0));
+        out.push(Instruction::I64Ne);
+    }
+    out.push(Instruction::If(BlockType::Val(ValType::I32)));
+    {
+        out.push(Instruction::LocalGet(ctrl_ptr));
+        out.push(Instruction::I32Load(MemArg {
+            align: 0,
+            offset: OUTCOME_TAG_OFFSET,
+        }));
+        out.push(Instruction::I32Const(OUTCOME_PARKED));
+        out.push(Instruction::I32Eq);
+        out.push(Instruction::LocalGet(ctrl_ptr));
+        out.push(Instruction::I64Load(MemArg {
+            align: 0,
+            offset: ANCHOR_OFFSET,
+        }));
+        out.push(Instruction::LocalGet(permit_anchor));
+        out.push(Instruction::I64Eq);
+        out.push(Instruction::I32And);
+        out.push(Instruction::LocalGet(ctrl_ptr));
+        out.push(Instruction::I64Load(MemArg {
+            align: 0,
+            offset: LEASE_LEN_OFFSET,
+        }));
+        out.push(Instruction::I64Const(expected_lease_meta as i64));
+        out.push(Instruction::I64Eq);
+        out.push(Instruction::I32And);
+        out.push(Instruction::LocalGet(ctrl_ptr));
+        out.push(Instruction::I64Load(MemArg {
+            align: 0,
+            offset: CORO_REPLY_TYPE_OFFSET,
+        }));
+        out.push(Instruction::I64Const(expected_reply_type as i64));
+        out.push(Instruction::I64Eq);
+        out.push(Instruction::I32And);
+    }
+    out.push(Instruction::Else);
+    out.push(Instruction::I32Const(0));
+    out.push(Instruction::End);
+}
+
+fn emit_resume_guard(
+    ctrl_ptr: u32,
+    permit_anchor: u32,
+    expected_reply_type: u64,
+    expected_reply_bytes: u64,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
+    out.push(Instruction::LocalGet(ctrl_ptr));
+    if is_memory64 {
+        out.push(Instruction::I64Const(0));
+        out.push(Instruction::I64Ne);
+    }
+    out.push(Instruction::If(BlockType::Val(ValType::I32)));
+    {
+        out.push(Instruction::LocalGet(ctrl_ptr));
+        out.push(Instruction::I32Load(MemArg {
+            align: 0,
+            offset: OUTCOME_TAG_OFFSET,
+        }));
+        out.push(Instruction::I32Const(OUTCOME_PARKED));
+        out.push(Instruction::I32Eq);
+        out.push(Instruction::LocalGet(ctrl_ptr));
+        out.push(Instruction::I64Load(MemArg {
+            align: 0,
+            offset: ANCHOR_OFFSET,
+        }));
+        out.push(Instruction::LocalGet(permit_anchor));
+        out.push(Instruction::I64Eq);
+        out.push(Instruction::I32And);
+        out.push(Instruction::LocalGet(ctrl_ptr));
+        out.push(Instruction::I64Load(MemArg {
+            align: 0,
+            offset: LEASE_LEN_OFFSET,
+        }));
+        out.push(Instruction::I64Eqz);
+        out.push(Instruction::I32And);
+        out.push(Instruction::LocalGet(ctrl_ptr));
+        out.push(Instruction::I64Load(MemArg {
+            align: 0,
+            offset: CORO_REPLY_TYPE_OFFSET,
+        }));
+        out.push(Instruction::I64Const(expected_reply_type as i64));
+        out.push(Instruction::I64Eq);
+        out.push(Instruction::I32And);
+        out.push(Instruction::LocalGet(ctrl_ptr));
+        out.push(Instruction::I64Load(MemArg {
+            align: 0,
+            offset: CORO_REPLY_BYTES_OFFSET,
+        }));
+        out.push(Instruction::I64Const(expected_reply_bytes as i64));
+        out.push(Instruction::I64Eq);
+        out.push(Instruction::I32And);
+    }
+    out.push(Instruction::Else);
+    out.push(Instruction::I32Const(0));
+    out.push(Instruction::End);
+}
+
+#[allow(clippy::too_many_arguments)]
 fn emit_step_outcome_store(
-    rc_loc: u32,
     ctrl_ptr: u32,
     sret_ptr: u32,
     sret_tid: StructuralTypeId,
@@ -1574,8 +1593,8 @@ fn emit_step_outcome_store(
                 "FixedActivation::Step missing Wasm sum layout for Parked case",
             )]
         })?;
-    let addr_ty = ctx.addr_ty;
-    out.push(Instruction::LocalGet(rc_loc));
+    let ptr_sz = if is_memory64 { 8 } else { 4 };
+    // Consumes top-of-stack `step_func` outcome directly (`0 == OUTCOME_RETURNED`).
     out.push(Instruction::I32Eqz);
     out.push(Instruction::If(BlockType::Empty));
     {
@@ -1589,8 +1608,7 @@ fn emit_step_outcome_store(
             is_memory64,
             out,
         );
-        let ret_ptr = ctx.alloc_local(addr_ty);
-        let ret_len = ctx.alloc_local(addr_ty);
+        out.push(Instruction::LocalGet(sret_ptr));
         out.push(Instruction::LocalGet(ctrl_ptr));
         out.push(Instruction::I64Load(MemArg {
             align: 0,
@@ -1599,7 +1617,8 @@ fn emit_step_outcome_store(
         if !is_memory64 {
             out.push(Instruction::I32WrapI64);
         }
-        out.push(Instruction::LocalSet(ret_ptr));
+        emit_addr_store(ret_fields[1].0, is_memory64, out);
+        out.push(Instruction::LocalGet(sret_ptr));
         out.push(Instruction::LocalGet(ctrl_ptr));
         out.push(Instruction::I64Load(MemArg {
             align: 0,
@@ -1608,15 +1627,7 @@ fn emit_step_outcome_store(
         if !is_memory64 {
             out.push(Instruction::I32WrapI64);
         }
-        out.push(Instruction::LocalSet(ret_len));
-        emit_store_slice_field(
-            sret_ptr,
-            ret_fields[1].0,
-            ret_ptr,
-            ret_len,
-            is_memory64,
-            out,
-        );
+        emit_addr_store(ret_fields[1].0 + ptr_sz, is_memory64, out);
     }
     out.push(Instruction::Else);
     {
@@ -1655,5 +1666,23 @@ mod tests {
         let restore = build_local_restore_insns(0, 128, &locals);
         assert_eq!(restore.len(), 9);
         assert_eq!(restore[5], Instruction::LocalSet(3));
+    }
+
+    #[test]
+    fn open_lease_and_resume_guards_elide_wasm32_ne_zero_and_use_i64_eqz() {
+        let mut olg32 = Vec::new();
+        emit_open_lease_guard(0, 1, 7, 9, false, &mut olg32);
+        assert_eq!(olg32.len(), 24);
+        assert_eq!(olg32[1], Instruction::If(BlockType::Val(ValType::I32)));
+
+        let mut olg64 = Vec::new();
+        emit_open_lease_guard(0, 1, 7, 9, true, &mut olg64);
+        assert_eq!(olg64.len(), 26);
+        assert_eq!(olg64[2], Instruction::I64Ne);
+
+        let mut rg32 = Vec::new();
+        emit_resume_guard(0, 1, 9, 16, false, &mut rg32);
+        assert_eq!(rg32.len(), 28);
+        assert_eq!(rg32[13], Instruction::I64Eqz);
     }
 }

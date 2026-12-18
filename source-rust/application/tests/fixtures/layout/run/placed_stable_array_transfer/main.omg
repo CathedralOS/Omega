@@ -6,7 +6,7 @@ public data Value { numbers: [u64; 2]; }
 public domain Value::Placed access ValueAccess;
 public data ValueStorage = |layout|::LayoutStorage<Value, ValueLayout>;
 
-public ValueLayout satisfies |layout|::FixedLayout<Value> {
+public ValueLayout satisfies |layout|::Layout<Value> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];

@@ -263,7 +263,24 @@ pub(super) fn validate_encoded_effects(
                         .iter()
                         .all(|unit| constraint.implicit_uses.contains(unit)))
         }
-        _ => encoded.implicit_unit_uses == constraint.implicit_uses,
+        MachineEncodedControlEffect::CrashV1
+        | MachineEncodedControlEffect::FallThroughOrTrapV1
+        | MachineEncodedControlEffect::FallThroughOrStopV1
+        | MachineEncodedControlEffect::PrivilegedStopV1
+        | MachineEncodedControlEffect::HostedExitOrTrapV1
+        | MachineEncodedControlEffect::HostedWriteReturnOrTrapV1
+        | MachineEncodedControlEffect::AtomicRetryUntilCommitV1
+        | MachineEncodedControlEffect::FallThroughV1
+        | MachineEncodedControlEffect::DirectRelativeCallV1
+        | MachineEncodedControlEffect::DirectRelativeTailCallV1
+        | MachineEncodedControlEffect::IndirectTableCallOrTrapV1
+        | MachineEncodedControlEffect::IndirectExternalCallV1
+        | MachineEncodedControlEffect::SupervisorCallV1
+        | MachineEncodedControlEffect::ConditionalRelativeBranchV1
+        | MachineEncodedControlEffect::UnconditionalRelativeBranchV1
+        | MachineEncodedControlEffect::ReturnFromActivationStackV1 => {
+            encoded.implicit_unit_uses == constraint.implicit_uses
+        }
     };
     if !implicit_uses_match {
         return Err(());
@@ -854,30 +871,49 @@ pub(super) fn validate_encoded_effects(
     if declaration.barrier != expected_barrier {
         return Err(());
     }
-    let control_shape_matches = match declaration.semantic {
+    let is_conditional_branch_semantic = matches!(
+        declaration.semantic,
         MachineSemanticKind::ConditionalBranchNonZero
-        | MachineSemanticKind::ConditionalBranchZero
-        | MachineSemanticKind::BranchIfNonZeroI64
-        | MachineSemanticKind::BranchIfZeroI64
-        | MachineSemanticKind::ConditionalBranchU64LessThan
-        | MachineSemanticKind::ConditionalBranchI64LessThan
-        | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
-        | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual
-        | MachineSemanticKind::ConditionalBranchU64LessOrEqual
-        | MachineSemanticKind::ConditionalBranchU64GreaterThan => {
-            encoded.control == MachineEncodedControlEffect::ConditionalRelativeBranchV1
-        }
-        MachineSemanticKind::Jump => {
-            encoded.control == MachineEncodedControlEffect::UnconditionalRelativeBranchV1
-        }
+            | MachineSemanticKind::ConditionalBranchZero
+            | MachineSemanticKind::BranchIfNonZeroI64
+            | MachineSemanticKind::BranchIfZeroI64
+            | MachineSemanticKind::ConditionalBranchU64LessThan
+            | MachineSemanticKind::ConditionalBranchI64LessThan
+            | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
+            | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual
+            | MachineSemanticKind::ConditionalBranchU64LessOrEqual
+            | MachineSemanticKind::ConditionalBranchU64GreaterThan
+    );
+    let is_return_semantic = matches!(
+        declaration.semantic,
         MachineSemanticKind::ReturnScalar
-        | MachineSemanticKind::ReturnAggregate
-        | MachineSemanticKind::ReturnUnit => matches!(
-            encoded.control,
-            MachineEncodedControlEffect::ReturnFromActivationStackV1
-                | MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. }
-        ),
-        _ => true,
+            | MachineSemanticKind::ReturnAggregate
+            | MachineSemanticKind::ReturnUnit
+    );
+    let control_shape_matches = match encoded.control {
+        MachineEncodedControlEffect::ConditionalRelativeBranchV1 => is_conditional_branch_semantic,
+        MachineEncodedControlEffect::UnconditionalRelativeBranchV1 => {
+            declaration.semantic == MachineSemanticKind::Jump
+        }
+        MachineEncodedControlEffect::ReturnFromActivationStackV1
+        | MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. } => is_return_semantic,
+        MachineEncodedControlEffect::CrashV1
+        | MachineEncodedControlEffect::FallThroughOrTrapV1
+        | MachineEncodedControlEffect::FallThroughOrStopV1
+        | MachineEncodedControlEffect::PrivilegedStopV1
+        | MachineEncodedControlEffect::HostedExitOrTrapV1
+        | MachineEncodedControlEffect::HostedWriteReturnOrTrapV1
+        | MachineEncodedControlEffect::AtomicRetryUntilCommitV1
+        | MachineEncodedControlEffect::FallThroughV1
+        | MachineEncodedControlEffect::DirectRelativeCallV1
+        | MachineEncodedControlEffect::DirectRelativeTailCallV1
+        | MachineEncodedControlEffect::IndirectTableCallOrTrapV1
+        | MachineEncodedControlEffect::IndirectExternalCallV1
+        | MachineEncodedControlEffect::SupervisorCallV1 => {
+            !is_conditional_branch_semantic
+                && declaration.semantic != MachineSemanticKind::Jump
+                && !is_return_semantic
+        }
     };
     if !control_shape_matches {
         return Err(());
@@ -894,4 +930,59 @@ pub(super) fn validate_encoded_effects(
         return Err(());
     }
     validate_encoded_memory_and_stack(architecture, constraint, declaration, encoded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effects::catalog::{
+        MachineCallEffect, MachineCleanupEffect, MachineMemoryEffect, MachineTrapBehavior,
+    };
+    use register_model::{
+        RegisterConstraintId, RegisterConstraintKey, RegisterInstructionConstraint,
+    };
+
+    #[test]
+    fn rejects_non_branch_semantic_with_branch_encoded_control() {
+        let key = RegisterConstraintKey::instruction(0);
+        let constraint = RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+        };
+        let declaration = MachineEffectDeclaration {
+            semantic: MachineSemanticKind::WrappingAddI64,
+            constraint: key,
+            memory: MachineMemoryEffect::NoneV1,
+            trap: MachineTrapBehavior::NeverV1,
+            barrier: MachineBarrier::ControlFlow,
+            call: MachineCallEffect::NoneV1,
+            cleanup: MachineCleanupEffect::NoneV1,
+            alternatives: std::sync::Arc::from([]),
+        };
+        let encoded = MachineEncodedEffects {
+            external_operand_reads: Vec::new(),
+            external_operand_writes: Vec::new(),
+            implicit_unit_uses: Vec::new(),
+            implicit_unit_defs: Vec::new(),
+            implicit_unit_clobbers: Vec::new(),
+            memory: MachineEncodedMemoryEffect::NoneV1,
+            stack: MachineEncodedStackEffect::UnchangedV1,
+            trap: MachineEncodedTrapBehavior::NeverV1,
+            control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
+        };
+        assert!(
+            validate_encoded_effects(
+                target::Architecture::Aarch64,
+                &constraint,
+                &declaration,
+                MachineAlternativeApplicability::Always,
+                &encoded,
+            )
+            .is_err()
+        );
+    }
 }

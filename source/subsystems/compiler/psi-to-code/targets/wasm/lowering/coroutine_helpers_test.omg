@@ -104,4 +104,30 @@ public machine test_wasm_coro_park_header_and_nested_yield_resume(
     // 4. Nested coro resume reply copy (wasm32 wraps i64->i32) + reset OUTCOME_TAG = 13 ops.
     let r_rc: |am|::EmitStreamResult = |entry|::wasm_emit_nested_coro_resume_reply_copy(@mutable bufs.ops[..], 0u64, 0u32, 4u32, 112u64, 96u64, false);
     require_ok(r_rc.ok && r_rc.count == 13u64 && bufs.ops[8u64].kind == |am|::OP_I32_WRAP_I64 && bufs.ops[9u64].kind == |am|::OP_MEMORY_COPY && bufs.ops[12u64].mem_offset == |lact|::OUTCOME_TAG_OFFSET);
+
+    // 5. Boundary helpers: folded load_owner_ctrl_ptr (2 ops), direct retained slice store (10/8 ops), direct lease_get (6/5 ops).
+    let r_own: |am|::EmitStreamResult = |entry|::wasm_emit_load_owner_ctrl_ptr(@mutable bufs.ops[..], 0u64, 16u64, 3u32, true);
+    require_ok(r_own.ok && r_own.count == 2u64 && bufs.ops[0u64].kind == |am|::OP_I64_LOAD && bufs.ops[0u64].mem_offset == 16u64 && bufs.ops[1u64].kind == |am|::OP_LOCAL_SET);
+
+    let r_ret32: |am|::EmitStreamResult = |entry|::wasm_emit_store_retained_slice_direct(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 8u64, false);
+    require_ok(r_ret32.ok && r_ret32.count == 10u64 && bufs.ops[3u64].kind == |am|::OP_I32_WRAP_I64 && bufs.ops[9u64].mem_offset == 12u64);
+    let r_ret64: |am|::EmitStreamResult = |entry|::wasm_emit_store_retained_slice_direct(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 8u64, true);
+    require_ok(r_ret64.ok && r_ret64.count == 8u64 && bufs.ops[7u64].mem_offset == 16u64);
+
+    let r_lg32: |am|::EmitStreamResult = |entry|::wasm_emit_lease_get_direct(@mutable bufs.ops[..], 0u64, 2u32, 1u32, 0u64, false);
+    require_ok(r_lg32.ok && r_lg32.count == 6u64 && bufs.ops[4u64].kind == |am|::OP_I32_WRAP_I64 && bufs.ops[5u64].kind == |am|::OP_I32_STORE);
+    let r_lg64: |am|::EmitStreamResult = |entry|::wasm_emit_lease_get_direct(@mutable bufs.ops[..], 0u64, 2u32, 1u32, 0u64, true);
+    require_ok(r_lg64.ok && r_lg64.count == 5u64 && bufs.ops[4u64].kind == |am|::OP_I64_STORE);
+
+    // 6. OpenLease & Resume guards: wasm32 elides i32.const 0; i32.ne (24 / 28 ops); Resume uses i64.eqz for zero lease_meta.
+    let r_olg32: |am|::EmitStreamResult = |entry|::wasm_emit_open_lease_guard(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 7u64, 9u64, false);
+    require_ok(r_olg32.ok && r_olg32.count == 24u64 && bufs.ops[1u64].kind == |am|::OP_IF);
+    let r_olg64: |am|::EmitStreamResult = |entry|::wasm_emit_open_lease_guard(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 7u64, 9u64, true);
+    require_ok(r_olg64.ok && r_olg64.count == 26u64 && bufs.ops[2u64].kind == |am|::OP_I64_NE && bufs.ops[3u64].kind == |am|::OP_IF);
+
+    let r_rg32: |am|::EmitStreamResult = |entry|::wasm_emit_resume_guard(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 9u64, 16u64, false);
+    require_ok(r_rg32.ok && r_rg32.count == 28u64 && bufs.ops[13u64].kind == |am|::OP_I64_EQZ);
+
+    let r_ex32: |am|::EmitStreamResult = |entry|::wasm_emit_step_exec_buffer_stores(@mutable bufs.ops[..], 0u64, 0u32, 1u32, 2u32, false);
+    require_ok(r_ex32.ok && r_ex32.count == 8u64 && bufs.ops[7u64].mem_offset == |lact|::CORO_EXEC_LEN_OFFSET);
 }

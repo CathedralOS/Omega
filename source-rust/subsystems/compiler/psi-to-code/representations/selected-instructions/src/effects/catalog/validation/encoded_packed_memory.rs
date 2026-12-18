@@ -1,5 +1,6 @@
 // Hosted I/O, packed vector, byte-sequence, and encoded-scalar memory/stack/trap validation.
 
+#![deny(clippy::wildcard_enum_match_arm)]
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 
 use super::{
@@ -480,9 +481,12 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0]
             && {
-                let outs = match declaration.semantic {
-                    MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs => 3usize,
-                    _ => 4usize,
+                let outs = if declaration.semantic
+                    == MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
+                {
+                    3usize
+                } else {
+                    4usize
                 };
                 encoded.external_operand_writes.len() == outs
                     && encoded
@@ -572,9 +576,12 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && {
-                let total = match declaration.semantic {
-                    MachineSemanticKind::PackedInterleave3U8x16RegsToMem => 4usize,
-                    _ => 5usize,
+                let total = if declaration.semantic
+                    == MachineSemanticKind::PackedInterleave3U8x16RegsToMem
+                {
+                    4usize
+                } else {
+                    5usize
                 };
                 encoded.external_operand_reads.len() == total
                     && encoded

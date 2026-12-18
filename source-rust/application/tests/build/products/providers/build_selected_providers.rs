@@ -393,7 +393,7 @@ public data Cell {{ held: u64; }}
 public domain Cell::Placed access CellAccess;
 public data CellStorage = |layout|::LayoutStorage<Cell, CellLayout>;
 
-public CellLayout satisfies |layout|::FixedLayout<Cell> {{
+public CellLayout satisfies |layout|::Layout<Cell> {{
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {{
         mutable entries: [|layout|::FieldEntry; 64];
@@ -646,7 +646,7 @@ public NoFields satisfies |layout|::AccessPolicy {
         |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
     }
 }
-public WordLayout satisfies |layout|::FixedLayout<Word> {
+public WordLayout satisfies |layout|::Layout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let entries: [|layout|::FieldEntry; 64];
         |layout|::LayoutPlan { entries: entries, entry_count: 0, size_fixed: 0, size_is_dynamic: false, align: 1 }

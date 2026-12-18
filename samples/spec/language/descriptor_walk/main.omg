@@ -21,7 +21,7 @@ requires self.descriptor_size % 8 == 0
 data Main = |layout|::LayoutStorage<MapData, DescriptorMapLayout>;
 
 // Keep the buffer at byte zero and give it the alignment a Desc requires.
-DescriptorMapLayout satisfies |layout|::FixedLayout<MapData> {
+DescriptorMapLayout satisfies |layout|::Layout<MapData> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };

@@ -1,11 +1,21 @@
+// Entrypoint for `source/application/arguments`.
 // Start after the program name. Command parsers share the same cursor and output buffers.
-use arguments/compile.omg as build_args;
+//
+// Directory map:
+// - `commands/`: per-subcommand argument parsers (`analyze`, `compile`, `complexity`,
+//   `inspect`, `packages`, `rewrite`, `run`, `source`)
+// - `options/`: shared option/token policies and validation package (`options.omg`)
+// - root: shared argument cursor (`cursor.omg`), parsed request variants
+//   (`invocation.omg`), build input inventory (`build_inputs.omg`), and usage text
+//   (`usage.omg`)
+
+use arguments/commands/compile.omg as build_args;
 use arguments/cursor.omg;
-use arguments/inspect.omg;
+use arguments/commands/inspect.omg;
 use arguments/invocation.omg as request;
-use arguments/packages.omg;
-use arguments/run.omg;
-use arguments/source.omg;
+use arguments/commands/packages.omg;
+use arguments/commands/run.omg;
+use arguments/commands/source.omg;
 use arguments/build_inputs.omg as capture;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {cli_options}/compile.omg;

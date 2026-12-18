@@ -51,7 +51,7 @@ pub(super) fn is_plan(context: &SideTableContext<'_>, source: MachineSource) -> 
     let Item::Conformance(item) = context.syntax.items.item(conformance_item) else {
         return false;
     };
-    ["FixedLayout", "AccessPolicy"].iter().any(|name| {
+    ["Layout", "AccessPolicy"].iter().any(|name| {
         library_member(
             context,
             std::slice::from_ref(&item.trait_name),

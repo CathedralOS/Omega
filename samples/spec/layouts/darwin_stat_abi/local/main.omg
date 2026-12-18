@@ -11,7 +11,7 @@ public boundary trait StatExchange {
     machine extent() -> u64 reaches none;
     machine alignment() -> u64 reaches none;
 }
-OtherPolicy satisfies |layout|::FixedLayout<|macos_arm64_filesystem_abi|::DarwinStatRecord> {
+OtherPolicy satisfies |layout|::Layout<|macos_arm64_filesystem_abi|::DarwinStatRecord> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         |c_layout|::CAbiPolicy::<|macos_arm64_filesystem_abi|::DarwinStatRecord>::plan(schema, target)
     }

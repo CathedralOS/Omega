@@ -16,6 +16,7 @@
 // no proof-checking logic of its own; all authorization and stack-geometry
 // validation belongs to `installation-admission`.
 
+#![deny(clippy::wildcard_enum_match_arm)]
 use calling_conventions::{BoundaryEntryPlan, NativePlace, PrivateCallbackPlacements};
 use function_identity::MachineFunctionIdentity;
 use installation_conditions::InstalledInterruptStackRequirement;

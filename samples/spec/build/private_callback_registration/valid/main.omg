@@ -1,4 +1,4 @@
-// Fact: A `PrivateCallbackSlot` placed in a `FixedLayout` descriptor binds to a nominal machine declaring `satisfies` for the slot's boundary requirement.
+// Fact: A `PrivateCallbackSlot` placed in a `Layout` descriptor binds to a nominal machine declaring `satisfies` for the slot's boundary requirement.
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
 
@@ -17,7 +17,7 @@ public data PluginEntry [copy] {
 
 public InitSlot satisfies |layout|::PrivateCallbackSlot<PluginEntry, PluginEntryLayout, |reflect|::callable(PluginInit::init)> {}
 
-public PluginEntryLayout satisfies |layout|::FixedLayout<PluginEntry> {
+public PluginEntryLayout satisfies |layout|::Layout<PluginEntry> {
     machine plan(
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget

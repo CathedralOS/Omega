@@ -827,7 +827,7 @@ machine check_provider(
     let library: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let policy: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let owner: u32 = insert(product, "LayoutStorage", library, |symbols|::KIND_DATA, 0, 10);
-    let required: u32 = insert(product, "FixedLayout", library, |symbols|::KIND_TRAIT, 0, 25);
+    let required: u32 = insert(product, "Layout", library, |symbols|::KIND_TRAIT, 0, 25);
     let template: u32 = insert(product, "CLayout", policy, |symbols|::KIND_TYPE_ALIAS, 0, 10);
     let provider: u32 = insert(product, "CAbiPolicy", policy, |symbols|::KIND_CONFORMANCE, 0, 25);
     let alias: u32 = insert(product, "Stored", data_scope, |symbols|::KIND_TYPE_ALIAS, 1, 62);

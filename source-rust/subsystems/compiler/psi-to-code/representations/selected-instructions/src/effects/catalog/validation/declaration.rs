@@ -768,7 +768,7 @@ pub(super) fn validate_size_knowledge(
                 semantic,
             ));
         }
-        _ => {}
+        MachineSizeKnowledge::ExactBytes(_) | MachineSizeKnowledge::EncoderResolved { .. } => {}
     }
     Ok(())
 }

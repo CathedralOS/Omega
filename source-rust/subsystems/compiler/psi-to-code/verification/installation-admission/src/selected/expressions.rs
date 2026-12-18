@@ -380,7 +380,13 @@ impl<'a> Expressions<'a> {
                 | VirtualRegisterOrigin::BlockParameter { source_value, .. } => {
                     Expr::new(Word::Value(source_value))
                 }
-                _ => {
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. }
+                | VirtualRegisterOrigin::InstructionResult { .. } => {
                     return Err(Error::Mismatch(
                         "installation expression has no definition or admitted input",
                     ));
@@ -396,6 +402,8 @@ impl<'a> Expressions<'a> {
         row: &SelectedInstruction,
         register: VirtualRegisterId,
     ) -> Result<Expr, Error> {
+        // Fail-closed refusal of all unsupported SelectedInstructionKind variants.
+        #[allow(clippy::wildcard_enum_match_arm)]
         Ok(match &row.kind {
             Kind::MaterializeI64 { value } => Expr::constant(match value {
                 IntegerValue::Unsigned(value) => u64::try_from(*value)
@@ -578,11 +586,15 @@ impl<'a> Expressions<'a> {
                     .ok()
                     .and_then(|index| self.preceding[index].1)
                     .ok_or(Error::Mismatch("installation Boolean has no comparison"))?;
-                let kind = match row.kind {
-                    Kind::MaterializeBooleanEqual => Binary::Equal,
-                    Kind::MaterializeBooleanU64LessThan => Binary::Less,
-                    _ => Binary::AtMost,
+                let kind = if row.kind == Kind::MaterializeBooleanEqual {
+                    Binary::Equal
+                } else if row.kind == Kind::MaterializeBooleanU64LessThan {
+                    Binary::Less
+                } else {
+                    Binary::AtMost
                 };
+                // Fail-closed refusal of all non-comparison SelectedInstructionKind variants.
+                #[allow(clippy::wildcard_enum_match_arm)]
                 match &compare.kind {
                     Kind::TestShiftedI32 { shift_kind, shift }
                         if *shift < 32 && kind == Binary::Equal =>

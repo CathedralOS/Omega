@@ -1,3 +1,4 @@
+use host/dependency_ceilings.omg as ceilings;
 // Check the Product's dependency uses from its selected entry. Stage 06
 // has proved that each caller's published reach covers every target,
 // including stored callees and selected providers. Checking that row
@@ -46,10 +47,11 @@ public machine check(
     transition {
         !verdict.admitted || verdict.checked_machine_count != program.machine_count || (registered && !|packages|::readable(closure)) -> Result::Unresolved,
         entry == 0 || entry > count || count > walk.queue.length || length > verdict.calls.edges.length -> Result::Unresolved,
-        registered && (closure.ceilings.count > closure.ceilings.services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.deferred_count != 0 || closure.ceilings.used > closure.ceilings.names.length) ->
+        registered && (closure.ceilings.count > closure.ceilings.services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.used > closure.ceilings.names.length) ->
             Result::Unresolved,
         program.boundary_provider_selection_count > program.boundary_provider_selections.length || program.native_binding_count > program.native_bindings.length || program.requirement_count > program.requirement_members.length ->
             Result::Unresolved,
+        registered && !resolved_ceilings(closure, 0) -> Result::Unresolved,
         !registered && typed.boundary_count == 0 -> Result::Admitted,
         !index_calls(@verdict.calls.edges[..length], count, @mutable walk, length) -> Result::Unresolved,
         _ -> {
@@ -476,7 +478,7 @@ machine services(
                     let end: u64 = name.start +| name.len;
                     transition {
                         name.start >= end || end > scratch.name_pool.length -> Result::Unresolved,
-                        !permits(closure, alias_offset, @scratch.name_pool[name.start..end], 0) ->
+                        !permits(closure, alias_offset, symbol as u32, @scratch.name_pool[name.start..end], 0) ->
                             Result::Exceeded {
                                 edge: edge,
                                 service: symbol as u32,
@@ -491,9 +493,35 @@ machine services(
     }
 }
 
+// Unused requirements also need a declaration. An unresolved path
+// cannot stand in for a canonical service name.
+machine resolved_ceilings(
+    closure: @|packages|::Closure,
+    index: u64
+) -> bool
+    requires index <= closure.ceilings.count
+    terminates by closure.ceilings.count - index
+{
+    transition {
+        index == closure.ceilings.count -> true,
+        index >= closure.ceilings.services.length || !closure.ceilings.services[index].bound -> false,
+        _ ->
+            match closure.ceilings.services[index].identity {
+                |ceilings|::Identity::Reflected -> resolved_ceilings(closure, index + 1),
+                |ceilings|::Identity::Resolved { symbol } ->
+                    match symbol != 0 {
+                        true -> resolved_ceilings(closure, index + 1),
+                        false -> false
+                    },
+                _ -> false
+            }
+    }
+}
+
 machine permits(
     closure: @|packages|::Closure,
     offset: u64,
+    owner: u32,
     service: @[u8],
     index: u64
 ) -> bool
@@ -502,8 +530,17 @@ machine permits(
 {
     transition {
         index == closure.ceilings.count || index >= closure.ceilings.services.length -> false,
-        closure.ceilings.services[index].bound && closure.ceilings.services[index].alias_offset == offset && |views|::view_bytes_equal(@closure.ceilings.names[..], closure.ceilings.services[index].name, service) ->
-            true,
-        _ -> permits(closure, offset, service, index + 1)
+        _ -> {
+            let row: |ceilings|::Service = closure.ceilings.services[index];
+            let same: bool = match row.identity {
+                |ceilings|::Identity::Reflected -> |views|::view_bytes_equal(@closure.ceilings.names[..], row.name, service),
+                |ceilings|::Identity::Resolved { symbol } -> symbol == owner,
+                _ -> false
+            };
+            match row.alias_offset == offset && same {
+                true -> true,
+                false -> permits(closure, offset, owner, service, index + 1)
+            }
+        }
     }
 }

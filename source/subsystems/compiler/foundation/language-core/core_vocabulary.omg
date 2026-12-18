@@ -632,7 +632,7 @@ public machine core_vocabulary_classify_bundled(
             transition {
                 bytes_eq(declaration, "PrivateCallbackSlot") -> found_cv(CV_PRIVATE_CALLBACK_SLOT, 0u8),
                 bytes_eq(declaration, "AccessCustody") -> found_cv(CV_ACCESS_CUSTODY, 0u8),
-                bytes_eq(declaration, "FixedLayout::plan") -> found_cv(CV_FIXED_LAYOUT_PLAN, 0u8),
+                bytes_eq(declaration, "Layout::plan") -> found_cv(CV_FIXED_LAYOUT_PLAN, 0u8),
                 bytes_eq(declaration, "AccessPolicy") -> found_cv(CV_ACCESS_POLICY, 0u8),
                 bytes_eq(declaration, "AccessPolicy::plan") -> found_cv(CV_ACCESS_POLICY_PLAN, 0u8),
                 bytes_eq(declaration, "AccessPlan") -> found_cv(CV_ACCESS_PLAN, 0u8),
@@ -934,7 +934,7 @@ public machine core_vocabulary_declaration_name(
         20u8 -> "OpaqueRepresentation",
         21u8 -> "PrivateCallbackSlot",
         22u8 -> "AccessCustody",
-        23u8 -> "FixedLayout::plan",
+        23u8 -> "Layout::plan",
         24u8 -> "MachineControl",
         25u8 -> "PortIo",
         26u8 -> "InterruptControl",

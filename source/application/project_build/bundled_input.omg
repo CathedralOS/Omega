@@ -150,7 +150,7 @@ machine collect_range(
         first > end || end > count -> Result::InvalidRequest,
         count == 0 -> Result::Empty,
         !all_bundled(@host.dependencies[first..end], 0) -> Result::OtherSource,
-        profile != |targets|::PROFILE_LINUX_X64 && profile != |targets|::PROFILE_LINUX_ARM64 && profile != |targets|::PROFILE_WINDOWS_X64 && profile != |targets|::PROFILE_WINDOWS_ARM64 ->
+        profile != |targets|::PROFILE_LINUX_X64 && profile != |targets|::PROFILE_LINUX_ARM64 && profile != |targets|::PROFILE_WINDOWS_X64 && profile != |targets|::PROFILE_WINDOWS_ARM64 && profile != |targets|::PROFILE_MACOS_X64 && profile != |targets|::PROFILE_MACOS_ARM64 ->
             Result::UnsupportedHost,
         _ -> {
             match workspace.opened {

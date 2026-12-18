@@ -6,7 +6,7 @@ use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_declarations}/traits_and_conformances.omg as traits;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_parameters_and_properties}/callable.omg;
-use {stage01_machines_and_math_bindings}/facts.omg;
+use {stage01_machines_and_math_bindings}/clauses/facts.omg;
 use {stage01_data_and_domain_declarations}/domain_and_import_rules.omg as rules;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_types_and_cast_entries}/arguments/arguments.omg as args;

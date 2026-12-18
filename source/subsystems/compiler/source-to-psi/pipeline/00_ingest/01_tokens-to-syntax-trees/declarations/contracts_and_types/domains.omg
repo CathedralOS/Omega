@@ -1,6 +1,6 @@
 // declarations/domains.rs. A named target ends before the first ::.
 // Its own arguments and the domain indices belong to separate spans.
-use {stage01_machines_and_math_bindings}/facts.omg;
+use {stage01_machines_and_math_bindings}/clauses/facts.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
 use {omega_source}/source.omg as src;
 use {source_parser_token_input}/token_input.omg as input;

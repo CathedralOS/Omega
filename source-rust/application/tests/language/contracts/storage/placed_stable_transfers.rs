@@ -158,7 +158,7 @@ public data Value { number: Token; }
 public domain Value::Placed access ValueAccess;
 public data ValueStorage = |layout|::LayoutStorage<Value, ValueLayout>;
 
-public ValueLayout satisfies |layout|::FixedLayout<Value> {
+public ValueLayout satisfies |layout|::Layout<Value> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
@@ -271,7 +271,7 @@ public data Pair { first: Token; second: Token; }
 public domain Pair::Placed access PairAccess;
 public data PairStorage = |layout|::LayoutStorage<Pair, PairLayout>;
 
-public PairLayout satisfies |layout|::FixedLayout<Pair> {
+public PairLayout satisfies |layout|::Layout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
@@ -368,7 +368,7 @@ public data Pair { tokens: [Token; 2]; }
 public domain Pair::Placed access PairAccess;
 public data PairStorage = |layout|::LayoutStorage<Pair, PairLayout>;
 
-public PairLayout satisfies |layout|::FixedLayout<Pair> {
+public PairLayout satisfies |layout|::Layout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];

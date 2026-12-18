@@ -325,7 +325,14 @@ impl BoundaryValueLayout {
                     float_member_size = Some(shape.byte_size);
                     float_members += 1;
                 }
-                _ => float_members = usize::MAX,
+                ValueClass::Float
+                | ValueClass::Integer
+                | ValueClass::IntegerAggregate
+                | ValueClass::Vector128
+                | ValueClass::BorrowedReference
+                | ValueClass::BorrowedScalarReference
+                | ValueClass::HomogeneousFloatAggregate { .. }
+                | ValueClass::SystemVAggregate { .. } => float_members = usize::MAX,
             }
         }
         if let Some(storage) = storage {
@@ -636,15 +643,25 @@ impl<'module> TerminalBoundaryRecipes<'module> {
                 Some(scalar) => self.scalar(scalar)?,
                 None => match &field.field_type {
                     StructuralFieldType::Structural(child) => self.value(*child)?,
-                    kind if kind.scalar_type().is_some() => self.scalar(
-                        kind.scalar_type()
+                    StructuralFieldType::Scalar(_)
+                    | StructuralFieldType::Atomic(_)
+                    | StructuralFieldType::AtomicBoundedInteger(_)
+                    | StructuralFieldType::BoundedInteger(_)
+                    | StructuralFieldType::RefinedScalar(_)
+                    | StructuralFieldType::IeeeFloat(_) => self.scalar(
+                        field
+                            .field_type
+                            .scalar_type()
                             .ok_or("boundary scalar field lost its carrier")?,
                     )?,
-                    kind if kind.byte_sequence_carrier().is_some() => self
+                    StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. } => self
                         .recipes
                         .values
                         .insert(BoundaryValueRecipe::Reference { descriptor: true }),
-                    _ => return Err("boundary field has no executable storage recipe".into()),
+                    StructuralFieldType::Erased { .. } => {
+                        return Err("boundary field has no executable storage recipe".into());
+                    }
                 },
             };
             if storage

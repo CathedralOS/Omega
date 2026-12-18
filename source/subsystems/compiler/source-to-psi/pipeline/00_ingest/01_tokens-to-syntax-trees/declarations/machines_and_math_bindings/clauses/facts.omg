@@ -1,6 +1,6 @@
 // contracts/facts.rs::parse_fact_list. The enclosing declaration owns
 // the terminator. Use the same boundary for lookahead and consumption.
-use ranking.omg;
+use clauses/ranking.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
 use {stage01_data_and_domain_declarations}/domain_and_import_rules.omg as rules;
 use {compiler_foundation}/numerics/arithmetic.omg;

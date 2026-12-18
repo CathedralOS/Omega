@@ -13,7 +13,7 @@ public data Registers {
 public domain Registers::Placed access RegisterAccess;
 public data RegisterStorage = |layout|::LayoutStorage<Registers, RegisterLayout>;
 
-public RegisterLayout satisfies |layout|::FixedLayout<Registers> {
+public RegisterLayout satisfies |layout|::Layout<Registers> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];

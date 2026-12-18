@@ -394,7 +394,20 @@ impl TerminalExecution<'_> {
                 .map_err(|error| error.in_reference_formation("frame byte array projection"))?;
             let child_count = match types.declaration(&element)?.shape {
                 terminal_psi::StructuralTypeShape::PrimitiveScalar(_) => 1,
-                _ => types.scalar_array_leaf_shape(element).ok_or(malformed())?.1,
+                terminal_psi::StructuralTypeShape::Opaque
+                | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                | terminal_psi::StructuralTypeShape::Reference { .. }
+                | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                | terminal_psi::StructuralTypeShape::ElementView { .. }
+                | terminal_psi::StructuralTypeShape::Record { .. }
+                | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                | terminal_psi::StructuralTypeShape::Sum { .. }
+                | terminal_psi::StructuralTypeShape::Mixed { .. }
+                | terminal_psi::StructuralTypeShape::TargetSum { .. }
+                | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                | terminal_psi::StructuralTypeShape::TypeParameter => {
+                    types.scalar_array_leaf_shape(element).ok_or(malformed())?.1
+                }
             };
             offset = offset
                 .checked_add(
