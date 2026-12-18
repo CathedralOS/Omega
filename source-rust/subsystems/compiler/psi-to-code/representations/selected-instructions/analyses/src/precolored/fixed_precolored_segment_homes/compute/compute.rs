@@ -1,3 +1,6 @@
+// Orchestrates root validation, per-function segment-home derivation, and
+// work-budget accounting for `FixedPrecoloredSegmentHomePlan`.
+
 mod conflicts;
 
 mod functions;

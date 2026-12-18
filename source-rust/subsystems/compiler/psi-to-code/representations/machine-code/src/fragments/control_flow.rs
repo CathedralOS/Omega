@@ -1,3 +1,5 @@
+// Semantic control-flow provenance and branch-evidence aliases attached to function-fragment instructions.
+
 use super::*;
 
 pub type FunctionFragmentBranchEvidence = ResolvedBranchEvidence;

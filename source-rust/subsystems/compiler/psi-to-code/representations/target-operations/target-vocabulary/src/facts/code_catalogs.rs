@@ -1,8 +1,5 @@
-//! Callable and implementation contracts retained by native publication.
-//!
-//! These are the existing semantic records, not executable bodies. Their
-//! canonical wire bytes are prepared once by the wire owner and shared with
-//! the records, so artifact writing cannot introduce a second catalog format.
+// Sealed callable catalogs (`NativeCodeCatalogs`) sharing semantic records and their
+// canonical publication wire bytes behind an `Arc`.
 
 use std::sync::Arc;
 
@@ -13,6 +10,7 @@ pub struct NativeCodeCatalogs(Arc<CatalogRows>);
 
 impl PartialEq for NativeCodeCatalogs {
     fn eq(&self, other: &Self) -> bool {
+        // Short-circuit shared clones first, then reject unequal wire bytes before walking trees.
         Arc::ptr_eq(&self.0, &other.0)
             || (self.0.callable_bytes == other.0.callable_bytes
                 && self.0.callables == other.0.callables)

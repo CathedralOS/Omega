@@ -1,3 +1,5 @@
+// Unit tests for IEEE float and integer comparison occurrence roster validation.
+
 use super::{
     TerminalIeeeFloatComparisonOccurrenceProposal as FloatOccurrence,
     TerminalIntegerComparisonOccurrenceProposal as IntegerOccurrence,

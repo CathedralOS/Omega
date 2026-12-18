@@ -1,3 +1,5 @@
+// Randomized differential tests verifying both the interval-tree and full-block-bitset interference paths against a pairwise reference.
+
 use super::*;
 use selected_instructions::{LiveRangePoint, VirtualRegisterId};
 

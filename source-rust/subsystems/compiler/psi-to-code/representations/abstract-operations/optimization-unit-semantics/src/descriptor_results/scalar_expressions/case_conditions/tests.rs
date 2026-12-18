@@ -1,3 +1,5 @@
+// Tests case-condition retention across forwarded/negated branches, runtime-indexed dispatches, and intervening mutations.
+
 use abstract_operations::{
     AbstractBlock, AbstractFunction, AbstractFunctionResult, AbstractOperation as Operation,
     AbstractParameter, AbstractResult, AbstractStructuralCallResult, AbstractSuccessor,

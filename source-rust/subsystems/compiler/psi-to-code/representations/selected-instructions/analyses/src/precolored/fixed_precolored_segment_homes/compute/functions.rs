@@ -1,3 +1,6 @@
+// Drives per-function domain construction, conflict indexing, and deterministic
+// home placement across a plan's function list.
+
 use register_model::ValidatedPhysicalRegisterModel;
 
 use crate::FixedPrecoloredSegmentHomeError;

@@ -1,3 +1,5 @@
+// Recovers the underlying `StructuralObservation` register for a case-payload value, unwrapping an edge-transfer `SignExtendI{8,16,32}` normalization when present.
+
 use super::FunctionIndex;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{

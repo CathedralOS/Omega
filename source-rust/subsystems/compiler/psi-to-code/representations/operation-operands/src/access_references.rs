@@ -1,8 +1,4 @@
-// We describe the backing storage interpreted by a native placed descriptor.
-// A resident owner lends its allocation rather than the bytes of its Extent
-// record, and a successful `View` boundary already holds the backing pointer
-// (`BorrowedExtent`) so address derivation never emits a second load from an
-// Extent record.
+// Describes the backing storage interpreted by a native placed descriptor (`OrdinaryRam`, `Resident`, or `BorrowedExtent`).
 
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{AccessRamCorrespondence, ResidentReferenceSource, StructuralTypeShape};
@@ -10,8 +6,8 @@ use terminal_psi::{AccessRamCorrespondence, ResidentReferenceSource, StructuralT
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccessReferenceBacking {
     OrdinaryRam(AccessRamCorrespondence),
-    Resident(ResidentReferenceBacking),
-    BorrowedExtent(BorrowedExtentBacking), // Produced only by the successful leaf of a checked View boundary.
+    Resident(ResidentReferenceBacking), // Lends the resident owner's allocation via its `base` field rather than the Extent record's own bytes.
+    BorrowedExtent(BorrowedExtentBacking), // Produced only by the successful leaf of a checked View boundary; already holds the backing pointer so `address_source` returns `None`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

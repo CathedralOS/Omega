@@ -1,7 +1,9 @@
+// Closed 8-element domain of scalar accessor read/write widths (1, 2, 4, 8 bytes) and their machine-effect payloads.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AccessorScalarForm {
     pub write: bool,
-    pub bytes: u8,
+    pub bytes: u8, // Must be 1, 2, 4, or 8; other widths fail closed to ordinal 255 / `None`.
 }
 impl AccessorScalarForm {
     pub const COUNT: usize = 8;
@@ -39,6 +41,7 @@ impl AccessorScalarForm {
             bytes: 8,
         },
     ];
+    // @Volatile: must remain unique across all machine-effect family tags in `selected-instructions`.
     pub const FAMILY_TAG: u8 = 246;
     pub const fn ordinal(self) -> u8 {
         let width = match self.bytes {

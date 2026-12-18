@@ -1,3 +1,5 @@
+// Role: implements `RetainedTerminalArtifact::project` and `project_with_cohort_entries`, executing all Stage 01 provider, callback, entry-table, and root-admission joins.
+
 use super::{
     TerminalNativeBodyProposal, TerminalNativeBoundaryApplications, TerminalNativeOccurrences,
     TerminalNativeProviders, TerminalNativeRealizationProposal,
@@ -384,6 +386,9 @@ fn project_terminal_native_body(
         })?;
     let mut installed_interrupts = Vec::with_capacity(installed_placements.len());
     for (ordinal, placement) in installed_placements.into_iter().enumerate() {
+        // Offset installed-interrupt placement indices past ordinary callback
+        // placements so `MachineFunctionIdentity::callback_thunk` stays unique
+        // across both tables.
         let placement_index = callback_placements
             .len()
             .checked_add(ordinal)

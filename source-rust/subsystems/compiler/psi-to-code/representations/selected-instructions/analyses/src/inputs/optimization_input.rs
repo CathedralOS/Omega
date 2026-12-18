@@ -1,5 +1,4 @@
-//! Selected program bundled with the custody, register environment, selections
-//! and budgets under which selected-instruction analyses run.
+// Bundles a `SelectedProgram` with the custody core, register environment, selections, budget, and rewrite history under which analyses run.
 
 use optimization_core::{OptimizationSelections, OptimizationWorkBudget};
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -18,7 +17,7 @@ pub struct SelectedOptimizationInput {
     pub register_environment: ValidatedTargetRegisterEnvironment,
     pub selections: OptimizationSelections,
     pub budget_per_pass: OptimizationWorkBudget,
-    pub record: SelectedOptimizationRecord,
+    pub record: SelectedOptimizationRecord, // Empty for instruction selection's own output; grows as selected-instruction rewrites commit.
 }
 
 impl SelectedOptimizationInput {

@@ -1,11 +1,7 @@
-/*
-We maintain verifier-admitted proof custody for an optimization unit:
-`AcceptedObligationFact`, `RuntimeEvidenceCatalog`, and the
-one-time attachment routines that bind verified Terminal module context and
-accepted obligation facts into `PsiOptimizationUnit`. Equal propositions at
-distinct source sites keep distinct positional owners so optimizer rewrites
-cannot treat site-specific proof authority as interchangeable.
-*/
+// We manage verifier-admitted proof custody (`RuntimeEvidenceCatalog`,
+// `AcceptedObligationFact`) and the one-time attachment and validation
+// routines that bind verified Terminal module context into a
+// `PsiOptimizationUnit`.
 
 use terminal_psi::{
     CheckedMachineDeclaration, EvidenceContractLane, EvidenceTermDeclaration, ProofOutputCall,
@@ -14,7 +10,7 @@ use terminal_psi::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeEvidenceCatalog {
-    psi: TerminalPsiIdentity,
+    psi: TerminalPsiIdentity, // Verified module identity this catalog was extracted from; must match `unit.psi`.
     declarations: Vec<(MachineId, Option<CheckedMachineDeclaration>)>,
     callables: terminal_psi::TerminalCallableCatalog,
     proposition_declarations: Vec<terminal_psi::PropositionDeclaration>,
@@ -22,7 +18,7 @@ pub struct RuntimeEvidenceCatalog {
     terms: Vec<EvidenceTermDeclaration>,
     lanes: Vec<EvidenceContractLane>,
     calls: Vec<ProofOutputCall>,
-    owned_cleanups: Vec<SourceOwnedCleanupInvocation>,
+    owned_cleanups: Vec<SourceOwnedCleanupInvocation>, // Strictly sorted by `(machine, edge, action_ordinal)` for binary search.
 }
 
 /// Checked cleanup requirements belong to one exact source action and subject.
@@ -293,11 +289,11 @@ impl From<PsiProvenance> for AcceptedObligationOwner {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptedObligationFact {
-    pub identity: AcceptedObligationFactIdentity,
+    pub identity: AcceptedObligationFactIdentity, // Canonical digest of all fields below; verified by `has_canonical_identity`.
     pub psi: TerminalPsiIdentity,
     pub proof_bundle_fingerprint: [u8; 32],
     pub machine: MachineId,
-    pub owner: AcceptedObligationOwner,
+    pub owner: AcceptedObligationOwner, // Distinct positional owner so equal propositions at different sites are never interchangeable.
     pub obligation: ObligationId,
     pub proposition: Vec<u8>,
     pub scalar_receiving: Option<SourceCheckedScalarReceiving>,
@@ -379,6 +375,9 @@ pub(crate) fn accepted_obligation_fact_identity(
 ) -> AcceptedObligationFactIdentity {
     const FACT_DOMAIN: &[u8] = b"omega.psi-accepted-obligation-fact.v2\0";
     const SCALAR_RECEIVING_DOMAIN: &[u8] = b"source-checked-scalar-receiving.v1\0";
+    // @Volatile: Must match the exact byte count streamed into `encoder` below
+    // (domain + 32 fingerprint + 2 marker + 32 bundle + 8 machine + 1 owner tag
+    // + 8 owner id + 8 obligation + 8 proposition length).
     const FACT_FIXED_LEN: u64 = FACT_DOMAIN.len() as u64 + 32 + 2 + 32 + 8 + 1 + 8 + 8 + 8;
 
     let receiving_bytes = scalar_receiving.map(super::identity::scalar_receiving_identity_bytes);

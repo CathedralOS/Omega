@@ -1,3 +1,6 @@
+// We encode a `PsiOptimizationUnit` and its `AbstractFunction` slice into
+// canonical bytes or a domain-separated digest via `CanonicalBytes`.
+
 use super::carrier_encoding::{
     encode_abstract_result, encode_access, encode_ids, encode_multiplicity, encode_optional,
     encode_scalar_type, encode_structural_parameter, encode_structural_path_segment,
@@ -12,6 +15,8 @@ use super::{
     PsiOptimizationUnit, StructuralResultDeclaration,
 };
 
+// @Volatile: Bump the `.vN` suffix whenever `encode_unit` or any sub-encoder
+// changes field order, tags, or included inputs so cached receipts never collide.
 const UNIT_IDENTITY_DOMAIN: &[u8] = b"omega.psi-optimization-unit-content.v64\0";
 pub fn recompute_psi_optimization_unit_identity(
     unit: &PsiOptimizationUnit,
@@ -92,8 +97,8 @@ fn encode_unit(bytes: &mut CanonicalBytes, unit: &PsiOptimizationUnit) {
 }
 
 pub(super) enum CanonicalBytes {
-    Digest(wire::digest_encoder::DomainDigestEncoder),
-    Collect(Vec<u8>),
+    Digest(wire::digest_encoder::DomainDigestEncoder), // Streams directly into a 32-byte domain digest without intermediate allocation.
+    Collect(Vec<u8>), // Materializes raw bytes for nested identity fields and unit tests.
 }
 
 impl CanonicalBytes {

@@ -1,14 +1,17 @@
-/*
-Unplaced function fragments (`FunctionFragmentEmissionPlan`, `FunctionFragment`), block/instruction
-spans (`FunctionFragmentBlockSpan`, `FunctionFragmentInstructionSpan`), and function-relative
-control/fixup records.
+// Unplaced function fragments (`FunctionFragmentEmissionPlan`, `FunctionFragment`),
+// block/instruction spans, and function-relative control and fixup records.
+//
+// Each `FunctionFragment` holds the emitted bytes of one machine function in
+// function-relative coordinates before whole-text-section concatenation, along
+// with its block and instruction spans (`functions`), resolved intra-function
+// branch evidence and semantic successor provenance (`control_flow`), and
+// unresolved internal-machine, normalized-foreign, and image-address fixups
+// (`fixups`). Submodules `origins` and `placed_body` carry pre-placement
+// attribution/relocation obligations and post-placement framed readback.
 
-Each `FunctionFragment` holds the emitted bytes of one machine function in function-relative
-coordinates before whole-text-section concatenation, along with its block/instruction spans,
-resolved intra-function branch evidence (`FunctionFragmentBranchEvidence`), semantic successor
-provenance (`FunctionFragmentControlProvenance`), and unresolved internal-machine, normalized-foreign,
-and image-address fixups.
-*/
+// Fragments stay in function-relative coordinates and leave cross-function calls,
+// foreign imports, and image addresses unresolved; section-relative concatenation
+// and internal call patching belong to `layout::text_section`.
 
 pub mod origins;
 pub mod placed_body;
@@ -40,6 +43,7 @@ pub struct FunctionFragmentEmissionPlan {
 
 impl FunctionFragmentEmissionPlan {
     pub fn function(&self, machine: MachineId) -> Option<&FunctionFragment> {
+        // :DenseMachineLookup
         if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
             && let Some(function) = self.functions.get(index)
             && function.machine == machine

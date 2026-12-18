@@ -1,3 +1,5 @@
+// Resolves byte offsets and access envelopes for scalar, mixed-common, and sum-case field reads and stores.
+
 use super::*;
 
 pub fn field_store_geometry(
@@ -243,6 +245,9 @@ pub(super) fn scalar_field_geometry(
     None
 }
 
+// Borrowed slice/view roots store a descriptor rather than the inline elements,
+// so their `shape(root)` byte size bounds the descriptor and cannot check an
+// offset inside the pointed-to backing storage.
 pub(super) fn scalar_access_within_storage(
     root: StructuralTypeId,
     offset: u32,

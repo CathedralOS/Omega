@@ -1,3 +1,5 @@
+// Function-relative internal-machine, normalized-foreign, and callback-address fixup records for unplaced fragments.
+
 use super::*;
 
 pub type FunctionFragmentInternalMachineFixupKind = SelectedFormInternalMachineFixupKind;
@@ -12,9 +14,9 @@ pub struct FunctionFragmentInternalMachineFixup {
     pub kind: FunctionFragmentInternalMachineFixupKind,
     pub state: FunctionFragmentInternalMachineFixupState,
     pub callee: MachineId,
-    pub opcode_function_offset: u64,
+    pub opcode_function_offset: u64, // Function-relative byte offsets; shifted to section coordinates during placement.
     pub patch_function_offset: u64,
-    pub reference_function_offset: u64,
+    pub reference_function_offset: u64, // Address from which relative displacement is measured (next instruction on x86-64, opcode on AArch64).
     pub patch_byte_width: u8,
     pub addend: i64,
 }

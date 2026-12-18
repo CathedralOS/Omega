@@ -8,36 +8,33 @@
 //! ```
 #![forbid(unsafe_code)]
 
-/*
-Target-legal execution plans consumed by native instruction selection.
+// Target-legal execution plans consumed by native instruction selection.
+//
+// After `target-operations` resolves calling policies, boundary bindings, and
+// structural storage shapes, legalization lowers abstract operations into
+// target-legal scalar and Unit instruction graphs (`LegalizedOperationPlan`).
+// Each `LegalizedScalarFunction` carries its evaluated `CallPlan`, explicit
+// scalar and structural parameter contracts, ordered basic blocks of
+// target-legal instructions (`LegalizedScalarInstruction`), and explicit
+// control-flow terminators (`LegalizedScalarTerminator`). Once preparation
+// populates `execution` and verifies root identity and invariant-parameter
+// ordering, `PreparedExecutionPlan::seal` pairs the plan with a
+// `PreparationReceipt` for downstream instruction selection.
 
-After target operations (`target-operations`) resolve calling policies, boundary bindings, and
-structural storage shapes, legalization lowers abstract operations into target-legal scalar and
-Unit instruction graphs (`LegalizedOperationPlan`). Each `LegalizedScalarFunction` carries its
-evaluated `CallPlan`, explicit scalar and structural parameter contracts, ordered basic blocks of
-target-legal instructions (`LegalizedScalarInstruction`), and explicit control-flow terminators
-(`LegalizedScalarTerminator`) while retaining the exact semantic provenance, work settlements,
-effect links, and ownership events required for independent stage verification.
-*/
+// Why we retain both semantic contracts and concrete target placements:
+// instruction selection and register allocation need concrete ABI placements,
+// resolved byte offsets, and explicit runtime index strides, whereas
+// independent stage verification must check that every target operation still
+// honors its Terminal Psi source contract and accepted obligation facts.
+// Carrying `LegalizedStructuralContract`, `NativeCallOrigin`, and
+// `AcceptedObligationFactIdentity` alongside the instruction graph lets
+// downstream verifiers audit the stage boundary without re-running legalization.
 
-/*
-Why legalized operations retain both semantic contracts and target placements:
-Instruction selection and register allocation need concrete ABI placements, resolved byte offsets,
-and explicit runtime index strides, whereas independent legalization replay and access-roster
-verification must check that every target operation still honors its Terminal Psi source contract
-and accepted obligation facts. Keeping the semantic contract (`LegalizedStructuralContract`,
-`NativeCallOrigin`, `AcceptedObligationFactIdentity`) alongside the
-target-legal instruction graph lets downstream verifiers audit the stage boundary without
-re-running the legalization solver.
-*/
-
-/*
-Start with `LegalizedOperationPlan`, then follow its function graphs through
-`control_flow`, its call contracts through `calls`, and exact integer
-arithmetic via `LegalizedExactIntegerOperator`. Function ABI, structural
-inputs, native geometry and interrupt geometry have their own modules, and
-`validation` checks call and instruction shapes.
-*/
+// Module map: start with `LegalizedOperationPlan` and `PreparedExecutionPlan`
+// here, then follow function graphs in `control_flow`, call contracts in
+// `calls`, function ABIs in `function_abi`, structural layout inputs in
+// `structural_inputs`, and target/interrupt geometry in `native_geometry` and
+// `installed_interrupt_geometry`.
 
 use optimization_core::{OptimizationUnitIdentity, OptimizationValidatorIdentity};
 use semantic_vocabulary::{MachineId, ValueId, WorkScheduleIdentity};
@@ -127,6 +124,7 @@ impl LegalizedOperationPlan {
     /// The function selection starts from, with the calling plan its callers
     /// and the entry bridge must follow.
     pub fn entry_function(&self) -> Option<&LegalizedScalarFunction> {
+        // Fast-path 1-based dense `MachineId` indexing before binary/linear search.
         let probe = self.entry.get().saturating_sub(1) as usize;
         if let Some(function) = self.scalar_functions.get(probe)
             && function.machine == self.entry

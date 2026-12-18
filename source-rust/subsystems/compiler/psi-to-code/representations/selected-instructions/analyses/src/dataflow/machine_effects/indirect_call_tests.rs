@@ -1,3 +1,5 @@
+// Unit tests for indirect-call and suspension-crossing machine effects, operand validation, and forged-receipt rejection.
+
 use std::sync::Arc;
 
 use register_environment::{

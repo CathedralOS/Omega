@@ -1,3 +1,6 @@
+// Header-branch normalization, Stage-03 non-aliasing/disjointness proofs,
+// memory-place resolution, and disjoint-array-field range checks.
+
 use super::*;
 
 /// Normalize the branch to an unsigned index < exclusive limit test. A
@@ -155,6 +158,7 @@ pub(super) fn resolve_memory_place(
     if let Some(access) = place_index.access(function, inst_id) {
         return Some(access.place);
     }
+    // Cap forwarding hops at 8 so a cyclic copy chain terminates fail-closed.
     let mut cur = base.root_vreg();
     for _ in 0..8 {
         if let Some(vreg) = function.virtual_register(cur) {
@@ -311,6 +315,8 @@ pub(super) fn disjoint_array_fields(
     let Some(bytes) = end.checked_mul(u64::from(width)) else {
         return false;
     };
+    // Both `[low, low + bytes)` and `[high, high + bytes)` must stay within
+    // `u64` and be separated by at least `bytes` so no iteration overlaps.
     let low = u64::from(load.byte_offset.min(store.byte_offset));
     let high = u64::from(load.byte_offset.max(store.byte_offset));
     if high.checked_add(bytes).is_none() || high - low < bytes {

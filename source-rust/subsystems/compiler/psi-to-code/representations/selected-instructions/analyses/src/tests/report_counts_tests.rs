@@ -1,3 +1,5 @@
+// Regression tests verifying carried receipt counts match fresh live-range and legality projections.
+
 use register_homes::{
     AllocationLegalityPlan, AllocatorAvailabilityIdentity, FunctionAllocationLegality,
     VirtualLegalitySpan, VirtualRegisterAllocationLegality,

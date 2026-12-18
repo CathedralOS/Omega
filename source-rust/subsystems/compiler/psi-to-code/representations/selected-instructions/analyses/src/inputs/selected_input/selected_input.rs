@@ -1,4 +1,18 @@
-//! Views and sealed validation markers over a selected program.
+// Read-only views (`SelectedProgramView`, `SelectedProgramRef`,
+// `OwnedSelectedProgram`) and the sealed `ValidatedSelectedAnalysis` marker
+// over a `SelectedInstructionPlan`.
+//
+// Analyses accept any `SelectedProgramView` so they can run uniformly over
+// `SelectedProgram`, a borrowed `SelectedProgramRef`, or a retained
+// `OwnedSelectedProgram`. Downstream stages that must never accept an
+// unvalidated `SelectedInstructionPlan` bound on `ValidatedSelectedAnalysis`,
+// which is sealed via `validated_selected_support::Sealed` and only implemented
+// for instruction selection's output and rewrite results admitted through
+// `validated_selected_analysis!`.
+
+// Scope boundary: this module only exposes view adapters and the sealed
+// admission trait; actual plan validation happens in the producing stages and
+// analysis modules.
 
 use optimization_core::OptimizationUnitIdentity;
 use selected_instructions::{CurrentSelectedProgram, SelectedInstructionPlan, SelectedProgram};
@@ -72,9 +86,9 @@ impl SelectedProgramView for SelectedProgram {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnedSelectedProgram {
-    plan: std::sync::Arc<SelectedInstructionPlan>,
+    plan: std::sync::Arc<SelectedInstructionPlan>, // Shared immutable plan retained via `Arc::clone`.
     optimization_unit: OptimizationUnitIdentity,
-    work_schedule: WorkScheduleIdentity,
+    work_schedule: WorkScheduleIdentity, // Must match `plan.work_schedule`.
 }
 
 impl OwnedSelectedProgram {

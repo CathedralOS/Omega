@@ -1,3 +1,18 @@
+// Entry point for building a `LiveRangePlan` from validated liveness and selected instructions.
+//
+// Each function is compiled independently: `compute_function` pairs a `SelectedFunction`,
+// its `FunctionLiveness`, and its `FunctionAbiContract` to derive block point domains
+// (`fragments`), virtual-register intervals and occurrences (`function`, `fragments`),
+// architectural-unit intervals (`architectural_units`), early-clobber and tied-operand
+// constraints (`constraints`), copy affinities and consecutive-register tuples
+// (`copy_affinities`), edge register transfers (`edge_transfers`), and the virtual
+// interference graph (`interference`). When `worker_budget` grants more than one worker
+// and at least two functions are present, we compute functions in parallel; otherwise we
+// stay sequential to avoid thread-pool overhead on single-function units.
+//
+// `from_flow` and `scalar` provide sibling fast paths that construct live ranges directly
+// from compact dataflow state without materializing full `FunctionLiveness` first.
+
 mod architectural_units;
 mod constraints;
 mod copy_affinities;

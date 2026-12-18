@@ -1,9 +1,5 @@
-//! The calling contract native forms retain for each function.
-//!
-//! Image emission publishes each function's ABI with the object, and the
-//! hosted entry bridge checks the entry's calling plan against it. Stage 02
-//! decides that contract while it lowers. Each later form carries the same
-//! record without depending on the earlier program that produced it.
+// Per-function ABI contracts (`LegalizedFunctionAbi`) decided during Stage 02 lowering and
+// carried unchanged into object emission and hosted entry verification.
 
 use crate::{
     MixedStructuralScalarFunctionAbi, ScalarAbiValue, ScalarFunctionAbi, TargetStructuralParameter,

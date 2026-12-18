@@ -1,31 +1,26 @@
 #![forbid(unsafe_code)]
 
-/*
-We own the shared admission check (`admit`), unresolved relocation fixup carrier
-(`Fixup`), and validated template record (`Template`) for `NormalizedForeignCall`
-selected instructions across x86-64 and AArch64. When a backend encodes or
-validates an unresolved normalized foreign call, we verify that the target is
-supported, the physical register model identity is canonical, the instruction
-kind's `{boundary, ordinal}` matches the retained record and names a symbolic
-import, the evaluated register operand views and accesses match the roster row,
-and the single admitted alternative carries the exact declared machine effects.
-*/
+// We own the shared admission check (`admit`), unresolved relocation fixup carrier
+// (`Fixup`), and validated template record (`Template`) for `NormalizedForeignCall`
+// selected instructions across x86-64 and AArch64. When a backend encodes or
+// validates an unresolved normalized foreign call, we verify that the target is
+// supported, the physical register model identity is canonical, the instruction
+// kind's `{boundary, ordinal}` matches the retained record and names a symbolic
+// import (or a callback-free fixed activation matching `provider_execution`), the
+// evaluated register operand views and accesses match the roster row, and the
+// single admitted alternative carries the exact declared machine effects.
 
-/*
-We centralize normalized-foreign-call template admission and carriers here so
-that x86-64 and AArch64 cannot diverge in how they authenticate foreign-call
-records, operand views, or effect footprints before emitting architecture-
-specific call sequences and callback materialization groups. Only the terminal
-call bytes, callback destination encodings, and relocation fixup kinds remain
-with the individual instruction-set crates.
-*/
+// Scope boundary: we centralize normalized-foreign-call template admission and
+// carriers here so x86-64 and AArch64 cannot diverge in how they authenticate
+// foreign-call records, operand views, or effect footprints before emitting
+// architecture-specific call sequences and callback materialization groups. Only
+// the terminal call bytes, callback destination encodings, and relocation fixup
+// kinds remain with the individual instruction-set crates.
 
-/*
-`isa-aarch64` and `isa-x86_64` instantiate `Fixup` and `Template` with their
-architecture-specific fixup kind, state, and callback destination types, and
-call `admit` from their `selected_form_encoding` foreign-call encoders and
-validators.
-*/
+// Provenance: `isa-aarch64` and `isa-x86_64` instantiate `Fixup` and `Template`
+// with their architecture-specific fixup kind, state, and callback destination
+// types, and call `admit` from their `selected_form_encoding` foreign-call
+// encoders and validators.
 
 use register_model::{
     PhysicalRegisterModelIdentity, RegisterInstructionConstraint, RegisterOperandAccess,

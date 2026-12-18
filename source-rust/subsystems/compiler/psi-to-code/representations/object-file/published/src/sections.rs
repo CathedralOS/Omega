@@ -1,6 +1,4 @@
-//! Section, pool, and symbol-location records assembled by stage 14 for one
-//! placed body. All offsets are object-relative; stage 15 rebases them during
-//! image composition.
+// Object-relative section, pool, and symbol-location records assembled for a placed body before stage 15 rebasing.
 
 use crate::foreign_calls::{ForeignCallPlacementError, ObjectForeignCall};
 use machine_code::PlacedImageAddress;
@@ -143,11 +141,11 @@ pub fn declare_image_residence_symbol(
 pub struct FunctionObjectSections {
     pub object: ObjectPlan,
     pub relocations: RelocationPlan,
-    pub text_bytes: Vec<u8>,
-    pub data_bytes: Vec<u8>,
+    pub text_bytes: Vec<u8>, // Object-relative executable code bytes; rebased by stage 15.
+    pub data_bytes: Vec<u8>, // Object-relative read-only/data bytes (descriptors, layouts); rebased by stage 15.
     pub functions: Vec<ObjectFunctionLocation>,
     pub foreign_calls: Vec<ObjectForeignCall>,
-    pub retained_entry_storage: ObjectSymbolHandle,
+    pub retained_entry_storage: ObjectSymbolHandle, // Undefined image-residence symbol resolved during image composition.
     pub byte_literal_pool: Option<ObjectByteLiteralPool>,
     pub code_descriptor_pool: Option<ObjectCodeDescriptorPool>,
     pub native_code_layout_pool: Option<NativeCodeLayoutPool>,

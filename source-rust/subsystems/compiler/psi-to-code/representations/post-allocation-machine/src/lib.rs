@@ -1,17 +1,32 @@
+// Anchor for the post-allocation physical machine representation that sits
+// between register home assignment and concrete machine-code encoding.
+//
+// Once register allocation assigns every virtual register a physical register
+// home or frame spill slot, each selected instruction resolves to its unique
+// applicable `MachineAlternative` and materializes explicit physical
+// register-unit footprints (`storage_units`, `read_units`, `write_units`, and
+// implicit/total unit uses, defs, and clobbers) plus symbolic
+// `PhysicalAddressOperation` payloads resolved once a frame layout is known.
+// `PostAllocationMachinePlan` stores that resolved machine program without a
+// content hash: later stages share it via `Arc` (or weak
+// `PostAllocationMachinePlanHandle` when they need identity without keeping
+// instruction rows alive) and compare pointer-first, then structurally.
+// `PostAllocationMachineProgram` wraps the plan with its shared immutable
+// selected-function contracts, register environment, callee-saved requirements,
+// allocation publication facts, phase receipt, and a settled 32-byte root
+// identity (`omega.physical-machine-program.v5\0`).
+//
+// Scope boundary: this crate owns the post-allocation physical representation,
+// adapter operation effect summaries (`adapters`), and integrity/replay
+// validation (`program_validation`). It does not assign concrete frame offsets,
+// emit machine bytes, or retain earlier pre-selection program graphs.
+//
+// Provenance: integrity and replay tests live in `program_validation.rs`,
+// adapter effect tests in `adapters.rs`, identity-encoding tests in
+// `program.rs`, and the synthetic fixture in `test_support.rs` (behind
+// `feature = "test-support"`).
+
 #![forbid(unsafe_code)]
-
-/*
-We define the physical instruction representation (`PostAllocationMachinePlan`)
-that stands between register home assignment and concrete machine-code encoding.
-
-Once register allocation has assigned every virtual register a physical register
-home or frame spill slot, instruction selection must resolve each selected
-instruction to its unique applicable `MachineAlternative` and materialize
-explicit physical register-unit footprints (`storage_units`, `read_units`,
-`write_units`, `implicit_unit_uses`, `implicit_unit_defs`, and `implicit_unit_clobbers`).
-We store that post-allocation machine program. Later stages share the plan
-through an `Arc` and compare it directly; the plan carries no content hash.
-*/
 
 pub(crate) use ::wire::digest_encoder;
 
@@ -81,6 +96,7 @@ impl PostAllocationMachinePlan {
         &self,
         machine: semantic_vocabulary::MachineId,
     ) -> Option<&PostAllocationMachineFunction> {
+        // Machine IDs are 1-based and dense in the common case; probe directly before scanning.
         let probe = machine.get().saturating_sub(1) as usize;
         if let Some(function) = self.functions.get(probe)
             && function.machine == machine

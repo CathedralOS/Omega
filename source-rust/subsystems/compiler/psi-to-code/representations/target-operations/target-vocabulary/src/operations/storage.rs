@@ -1,5 +1,4 @@
-// Durable scalar and structural home requirements, primitive store sources, and ABI parameter locations.
-// Home requirements express semantic storage obligations (defining operation or block parameter declaration plus exact aggregate or sum layout) before register allocation assigns physical residences.
+// Durable scalar and structural storage-home requirements, accessor transfers, and ABI scalar parameter locations before physical residence assignment.
 
 use crate::{TargetStructuralArgumentSource, TargetUnitScalarArgumentSource};
 use calling_conventions::MachineRegister;
@@ -52,6 +51,7 @@ impl TargetStructuralHomeLayout {
             declaration.shape,
             terminal_psi::sum_or_mixed_shape_pattern!()
         );
+        // Sum vs. aggregate layout kinds must match the declaration, not just byte size.
         match (self, is_sum) {
             (Self::Sum(layout), true) => {
                 let expected = geometry.sum_layout(ty).ok()?;

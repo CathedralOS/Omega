@@ -1,4 +1,5 @@
-//! The memory part of a selected instruction's encoded effects.
+// Compact byte-encoded memory effect vocabulary (`MachineEncodedMemoryEffect`) for catalog alternatives.
+
 use super::catalog::MachineIdentityBytes;
 use crate::AtomicForm;
 use register_model::RegisterViewId;
@@ -38,7 +39,9 @@ impl Field for AtomicForm {
     }
 }
 
-// Explicit Rust discriminants make a duplicate tag a compilation error.
+// @Volatile: Explicit `#[repr(u8)]` discriminants are hashed directly into the
+// catalog identity and pinned by `effects/catalog/identity/tests.rs` and the
+// local unit test below. Never renumber or reuse retired tag 8.
 macro_rules! memory_effects {
     ($($tag:literal => $effect:ident $( { $($field:ident: $ty:ty),+ $(,)? } )?),+ $(,)?) => {
         #[repr(u8)]

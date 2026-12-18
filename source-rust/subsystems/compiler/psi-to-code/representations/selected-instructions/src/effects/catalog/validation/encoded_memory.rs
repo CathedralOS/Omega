@@ -1,4 +1,4 @@
-//! Memory, stack, and trap consistency validation for encoded machine-effect alternatives.
+// Memory, stack, and trap consistency validation for encoded machine-effect alternatives.
 
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 

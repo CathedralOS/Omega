@@ -1,23 +1,4 @@
-//! Integer policy forms shared by prepared and physical instructions.
-
-/*
-Why saturating and trapping forms carry their result carrier explicitly:
-Scalar transport keeps narrow 8/16/32-bit carriers sign- or zero-normalized in 64-bit general
-registers. Realization therefore computes the exact 64-bit result of normalized narrow operands
-(or reads the 64-bit overflow/carry condition or high product half on 64-bit carriers) and clamps
-or traps against the bounds named by `SaturatingCarrier`. Naming the carrier inside the operation
-form prevents a narrow operation from silently clamping or trapping against a different width's
-bounds while register-level checks still pass.
-
-Why a `TrappingForm` is a single instruction with an inline architectural trap:
-A Terminal `TrappingInteger` operation is its own `Trap` crash site: it produces the exact result
-or crashes when a `numerics::integer_policy` predicate holds (overflow, zero divisor, signed
-`MIN / -1` or `MIN % -1`, shift count outside `0..width`, or unrepresentable conversion). Because
-Terminal target control nodes are basic blocks and edges, expanding a trapping arithmetic op into
-a compare, conditional branch, and separate `Crash` block would fabricate a control edge with no
-Terminal identity. Keeping each `TrappingForm` as one instruction that branches over an inline
-architectural trap (`brk #0` / `ud2`) preserves a 1-to-1 control-flow correspondence.
-*/
+// Fixed-width integer policy forms (saturating carriers and inline-trapping operations) shared by prepared and physical instructions.
 
 use semantic_vocabulary::{
     ClosedIntegerType, ClosedScalarType, IntegerCarrier, IntegerSign, IntegerType,
@@ -42,6 +23,10 @@ pub fn wide_fixed_integer(scalar: impl TryInto<ClosedScalarType>) -> Option<Clos
     (integer.carrier() == IntegerCarrier::Fixed && integer.bits() > 64).then_some(integer)
 }
 
+// Scalar transport keeps narrow 8/16/32-bit carriers sign- or zero-normalized in 64-bit
+// general registers. Realization computes the exact 64-bit result (or inspects 64-bit
+// overflow/carry/high-product state) and clamps or traps against the bounds named here,
+// preventing a narrow op from silently using another width's bounds while register checks pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SaturatingCarrier {
     I8,
@@ -121,6 +106,7 @@ impl SaturatingCarrier {
         self.bits() < 64
     }
 
+    // Narrow signed minimums are sign-extended to 64 bits to match normalized register transport.
     pub const fn minimum_bits(self) -> u64 {
         match self {
             Self::I8 => i8::MIN as i64 as u64,
@@ -206,6 +192,11 @@ impl TrappingOperation {
     }
 }
 
+// A Terminal `TrappingInteger` op is its own `Trap` crash site (overflow, zero divisor,
+// signed `MIN / -1` or `MIN % -1`, out-of-range shift count, or unrepresentable conversion).
+// Expanding it into a compare, conditional branch, and separate `Crash` block would fabricate
+// a control edge with no Terminal identity, so we keep each form as one instruction that
+// branches over an inline architectural trap (`brk #0` / `ud2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TrappingForm {
     pub operation: TrappingOperation,

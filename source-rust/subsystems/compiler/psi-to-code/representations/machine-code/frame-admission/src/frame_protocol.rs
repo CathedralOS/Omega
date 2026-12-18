@@ -1,4 +1,5 @@
-//! Choose the frame protocol supported by the admitted target.
+// Selects the target frame-protocol codec and defines admission errors for frame-byte validation.
+
 use register_environment::{FrameAbiPreservationConvention, frame_abi_preservation_convention};
 use target::NativeTarget;
 
@@ -28,6 +29,9 @@ diagnostics::failed_display!(
 
 impl std::error::Error for TargetFrameProtocolEncodingError {}
 
+// Maps a target's frame-preservation ABI to the ISA codec that knows how to
+// reconstruct canonical prologue/epilogue bytes from submitted frame geometry.
+// Returns `None` for targets without a supported frame preservation convention.
 pub const fn frame_protocol_codec(target: NativeTarget) -> Option<FrameProtocolCodec> {
     match frame_abi_preservation_convention(target) {
         Some(

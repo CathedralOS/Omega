@@ -1,7 +1,4 @@
-// Which storage a structural path selects: the endpoint type it reaches, a
-// window over a collection, or a byte field of a carrier. Stage 01's semantic
-// checker and instruction selection both ask this of structural declarations,
-// so the question lives with the declarations' vocabulary.
+// Role: resolves structural projection paths to endpoint types, fixed collection windows, or inline byte/scalar fields.
 
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{
@@ -289,17 +286,17 @@ mod tests {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StructuralStorageProjection {
-    Endpoint(StructuralTypeId),
+    Endpoint(StructuralTypeId), // Path lands on a declared structural type carrier.
     CollectionWindow {
-        backing: StructuralTypeId,
-        offset: u64,
-        length: u64,
+        backing: StructuralTypeId, // Underlying collection carrier that owns the slice.
+        offset: u64,               // Element offset of the fixed window within `backing`.
+        length: u64,               // Element count of the fixed window.
     },
     ByteField {
-        carrier: ByteSequenceCarrier,
-        predicates: ByteSequencePredicateSet,
+        carrier: ByteSequenceCarrier, // Inline byte-sequence carrier when no standalone type declaration exists.
+        predicates: ByteSequencePredicateSet, // Retained predicates on the byte field.
     },
-    ScalarField(semantic_vocabulary::ScalarType),
+    ScalarField(semantic_vocabulary::ScalarType), // Inline scalar field without a standalone structural carrier.
 }
 
 impl StructuralStorageProjection {
@@ -454,6 +451,8 @@ pub fn resolve_path<'types>(
     let mut current = declaration(structural_type)?;
     let mut payload_fields = None;
     for (ordinal, segment) in path.iter().enumerate() {
+        // A mid-path `FixedRange` is only valid as the immediate input to a
+        // `RepresentationView`; terminal windows are handled by `structural_storage_projection`.
         if let StructuralPathSegment::FixedRange { start, end } = segment {
             let terminal_psi::StructuralTypeShape::FixedArray {
                 length: terminal_psi::ArrayExtent::Literal(length),
@@ -543,5 +542,7 @@ pub fn resolve_path<'types>(
             current = declaration(structural_type)?;
         }
     }
+    // A `Case` segment must be followed by a `Field` segment; leaving `payload_fields`
+    // unconsumed means the path stopped on a variant tag instead of a storage endpoint.
     payload_fields.is_none().then_some(structural_type)
 }

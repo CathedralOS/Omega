@@ -1,3 +1,5 @@
+// Tests owned cleanup invocation ownership and decomposition observations in reconstructed reference catalog graphs.
+
 use super::*;
 use abstract_operations::{
     AbstractBlock, AbstractFunction, AbstractFunctionResult, AbstractSuccessor,

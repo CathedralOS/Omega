@@ -1,5 +1,6 @@
-//! Settled authority, target and identity data needed after physical encoding.
-//! Executable physical instructions are absent; audits receive originals separately.
+// Settled authority, target, and identity context carried past physical encoding;
+// executable physical instructions are intentionally absent here and passed separately to audits.
+
 use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedProgramContext {

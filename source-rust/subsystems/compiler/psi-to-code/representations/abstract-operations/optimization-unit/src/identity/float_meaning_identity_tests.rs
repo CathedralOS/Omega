@@ -1,3 +1,6 @@
+// We verify that float-meaning clause identity encoding preserves source
+// operands, contract commitments, operand order, and integer inputs.
+
 use numerics::float_semantics::{
     FloatSemanticOperation,
     FloatSemanticValueKind::{Format, Meaning},

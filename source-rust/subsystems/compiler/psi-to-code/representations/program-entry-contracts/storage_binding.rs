@@ -1,8 +1,4 @@
-/*
-We bind the selected target-owned `ProgramStorageEntry::enter` slot to its
-normalized boundary schema and optional physical arrival contract, defining the
-root roles and diagnostics shared across program-entry planning.
-*/
+// Support module binding a target ProgramStorageEntry slot to its service schema and optional physical arrival contract.
 
 use crate::ProgramEntryPhysicalContractPlan;
 

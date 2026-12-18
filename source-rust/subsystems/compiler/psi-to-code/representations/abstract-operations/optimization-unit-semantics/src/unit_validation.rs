@@ -1,10 +1,12 @@
-/*
-The structural queries the descriptor and reference graphs need: which places an
-operation reads (`operation_place_inputs`), the declared source of a structural
-place and the access it grants (`structural_source_contract`), and how a
-structural path resolves. Whole-unit validation used to live here as well; it
-served only the native abstract-operations optimizer.
-*/
+// We expose the structural queries that descriptor and reference flow graphs
+// need over a `PsiOptimizationFunction`: which places an operation reads
+// (`function_structure::operation_place_inputs`), the declared source type and
+// access of a structural place (`operation_contracts::structural_source_contract`),
+// and how a structural path resolves to a type or borrowed storage projection
+// (`structural_catalog`).
+
+// Scope boundary: whole-unit validation used to live in this module for the
+// retired native abstract-operations optimizer and is intentionally excluded.
 
 pub(crate) mod function_structure;
 pub(crate) mod operation_contracts;

@@ -1,3 +1,6 @@
+// Pre-computes and charges the deterministic `OptimizationWorkUsage` for
+// recovery classification against the caller's work budget.
+
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 
 use crate::work_accounting::Work;

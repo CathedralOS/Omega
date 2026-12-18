@@ -1,4 +1,4 @@
-// The formal a structural call argument binds to.
+// Structural call formal descriptors and canonical call-target identities (`Machine` or indirect `Callable`).
 
 use semantic_vocabulary::{MachineId, ScalarType, StructuralDomainId, StructuralTypeId, ValueId};
 use terminal_psi::{
@@ -73,6 +73,7 @@ impl AbstractCallTarget {
         }
     }
 
+    // Tag byte `0` = direct machine, `2` = indirect callable (tag `1` is reserved/retired).
     pub fn canonical_bytes(self) -> Vec<u8> {
         match self {
             Self::Machine(machine) => {

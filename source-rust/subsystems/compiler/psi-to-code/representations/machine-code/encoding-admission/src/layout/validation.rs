@@ -1,7 +1,6 @@
+// Support module validating function-relative layouts by re-deriving canonical block order, recomputing byte spans and AArch64 branch widening, and decoding every row against the physical model.
+
 use machine_code::layout_requirements::*;
-/*
-We validate retained function-relative layouts when explicitly requested, not on the producer's ordinary construction path. We verify root identities, re-derive canonical block order, recompute byte spans including AArch64 branch widening, and check row bytes, fixups and decoded branch footprints against the pre-layout store and physical register model.
-*/
 
 use machine_code::{
     DeferredControlEncodingReason, ResolvedMachineLayout, SelectedFormEncodedRowStore,

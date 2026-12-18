@@ -1,8 +1,8 @@
-//! Original Psi calls below the effective call-site owner.
-//!
-//! Both sides of an inline can already contain expansions. Share the two
-//! existing paths so each surviving call adds one node, even in a long chain
-//! of wrappers. Paths compare in execution order, independent of grouping.
+// Persistent binary-tree call path recording original Psi calls below an effective call-site owner.
+//
+// Both sides of an inline can already hold expansions, so we share the two
+// existing subtrees and allocate one `Expansion` node per surviving call.
+// Paths compare in execution (in-order) sequence regardless of tree shape.
 use semantic_vocabulary::{MachineId, OperationId};
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ struct Expansion {
     prefix: InlineCallPath,
     machine: MachineId,
     operation: OperationId,
-    len: u32,
+    len: u32, // Saturates at `u32::MAX`; `iter()` treats `u32::MAX` as an unknown upper bound.
     suffix: InlineCallPath,
 }
 

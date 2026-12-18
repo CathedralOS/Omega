@@ -1,3 +1,5 @@
+// Tests verifying structural type, place, parameter, path, and field identity encodings across access ceilings, multiplicity, and refinements.
+
 use super::{
     BindingRelevance, StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
     StructuralMultiplicity, StructuralParameterDeclaration, StructuralPathSegment,

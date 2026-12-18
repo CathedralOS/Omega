@@ -1,3 +1,5 @@
+// Collects every structural `PlaceId` accessed by an `AbstractOperation` and its attached cleanup rosters.
+
 use abstract_operations::AbstractOperation as O;
 
 use semantic_vocabulary::PlaceId;
@@ -193,6 +195,7 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
     }
 }
 
+// Includes both direct operation place accesses and places named by edge cleanup rosters.
 pub(crate) fn operation_place_inputs(operation: &O) -> Vec<PlaceId> {
     let mut inputs = operation_place_accesses(operation);
     for (_, actions) in operation.cleanup_rosters() {

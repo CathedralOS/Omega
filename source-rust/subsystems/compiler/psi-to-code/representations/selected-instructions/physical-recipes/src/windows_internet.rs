@@ -1,4 +1,4 @@
-//! Branches and effects for the selected Windows helper exports.
+// Auxiliary Windows internet helper-export recipes (`make_address`, `local_address`) and branch steps.
 use calling_conventions::StateEffectsEvidence;
 use post_allocation_machine::adapters::AdapterOperation;
 pub type WindowsInternetProgram<Origin> = crate::PhysicalRecipe<Origin, WindowsInternetExports>;

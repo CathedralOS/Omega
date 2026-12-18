@@ -1,12 +1,4 @@
-/*
-  Ordered function storage shared across selected-instruction rewrites.
-
-  A spill or split rewrite modifies a single function; retaining replay history
-  must not copy every unrelated function body in the plan. Functions live in
-  shared `Arc<SelectedFunction>` entries grouped into shared pages. Every
-  mutable route detaches only the page and function it edits, so clones share
-  unmodified pages and equality short-circuits on shared storage.
-*/
+// Paged copy-on-write function table (`SelectedFunctions`) sharing unmodified 64-function `Arc` pages across rewrites.
 
 use semantic_vocabulary::MachineId;
 use std::fmt;
@@ -33,8 +25,8 @@ impl FunctionPage {
 
 #[derive(Clone, Default)]
 pub struct SelectedFunctions {
-    pages: Vec<Arc<FunctionPage>>,
-    len: usize,
+    pages: Vec<Arc<FunctionPage>>, // All pages except possibly the last hold exactly `FUNCTION_PAGE_SIZE` entries.
+    len: usize,                    // Exact total function count across all pages.
 }
 
 impl PartialEq for SelectedFunctions {
@@ -194,6 +186,8 @@ impl SelectedFunctions {
     }
 
     pub fn function(&self, machine: MachineId) -> Option<&SelectedFunction> {
+        // Machine IDs are 1-based and usually stored at `id - 1`; probe that
+        // slot in O(1) before scanning the full table.
         let probe = machine.get().saturating_sub(1) as usize;
         if let Some(function) = self.entry(probe)
             && function.machine == machine

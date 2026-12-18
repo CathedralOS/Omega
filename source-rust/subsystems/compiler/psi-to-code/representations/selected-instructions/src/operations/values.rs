@@ -1,8 +1,4 @@
-/*
-  Virtual registers, origin provenance (`VirtualRegisterOrigin`), and
-  instruction operand constraints (`SelectedOperand`) prior to physical
-  register assignment.
-*/
+// Virtual registers, origin provenance (`VirtualRegisterOrigin`), and instruction operand constraints (`SelectedOperand`) prior to physical register assignment.
 
 use crate::{SelectedBlockId, SelectedInstructionId, VirtualRegisterId};
 use operation_evidence::provenance::ValueDefinitionSite;
@@ -131,6 +127,7 @@ impl VirtualRegisterOrigin {
         }
     }
 
+    // @Volatile: tag bytes (0..=10) feed content-identity digests; keep unique and stable across variants.
     pub fn encode_identity(&self, bytes: &mut Vec<u8>) {
         match *self {
             VirtualRegisterOrigin::ActivationOwner => bytes.push(10),

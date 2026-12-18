@@ -1,4 +1,4 @@
-//! Private callback and installed-interrupt entry roots admitted for this program.
+// Support module collecting private callback, worker, and installed-interrupt entry roots for `AdmittedLoweringFacts`.
 use super::AdmittedLoweringFacts;
 use terminal_semantics::callable_values::{CallableInvocationRoot, CallableInvocationRoots};
 

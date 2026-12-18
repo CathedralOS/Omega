@@ -36,6 +36,15 @@
 //!    traps, atomics, barriers, work settlements, or loop-carried values other
 //!    than the unit-stride induction variable and a proved modular sum.
 
+// Scope boundary: this pass only vectorizes single-header counted loops whose
+// body is a linear chain (or one proved invariant scaling diamond in
+// `PromotedConversions`). Outer loops, strided/gather-scatter accesses, calls,
+// traps, and unproved aliasing are left untouched so the original scalar loop
+// remains the sole semantic authority.
+//
+// Provenance: unit and fixture suites live in `tests.rs`,
+// `narrow_integer_tests.rs`, and `reduction/tests.rs`.
+
 use register_model::{PreparedRegisterConstraintCatalog, RegisterClassId, RegisterConstraintKey};
 use selected_instructions::{
     FrameStorageSlotId, IeeeFloatArithmeticOperation, LocalStorageSlotId, SelectedBlock,
@@ -148,6 +157,10 @@ pub fn vectorize_scalar_loops(
             || matches!(kind, SelectedInstructionKind::SelectI64 { .. })
             || matches!(unit_stride_load_bytes(kind, true), Some(1 | 2))
     };
+    // Fast pre-scan before touching CFG or memory-place tables: maps require an
+    // exclusive structural output parameter, and read-only reductions require at
+    // least one `WrappingAddI64` (plus a promoted trigger when running
+    // `PromotedConversions`). Functions that have neither exit in one linear pass.
     // NEON and x86-64 implement read-only reductions. All maps need an
     // exclusive output, including those exposed after promotion.
     let mut checked_promoted = false;

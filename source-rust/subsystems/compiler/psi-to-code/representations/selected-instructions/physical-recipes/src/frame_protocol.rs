@@ -1,4 +1,4 @@
-//! Physical function frames and the selected target-specific prologue and epilogue recipes.
+// Physical function frame recipes, target prologue/epilogue plans, and pre-encoding body carriers.
 use frame_admission::frame_layout::ValidatedTargetFrameLayout;
 use machine_code::{TargetFrameLayoutPlan, TargetFrameProtocolEncodingPolicy};
 use post_allocation_machine::PostAllocationMachineProgram;
@@ -30,6 +30,8 @@ pub enum FrameRecipe {
 }
 
 impl<Origin> PlannedTargetFrameProtocols<Origin> {
+    // Fast-paths dense 1-based `MachineId` indexing (`id - 1`), falls back to binary search
+    // on sorted slices longer than 4, and linearly scans small or unsorted function lists.
     pub fn function_effects(
         &self,
         machine: semantic_vocabulary::MachineId,

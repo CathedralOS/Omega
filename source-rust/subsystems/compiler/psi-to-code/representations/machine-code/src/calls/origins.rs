@@ -1,5 +1,4 @@
-//! Call provenance carried from physical planning. These rows contain call
-//! contracts and exact instruction coordinates, not a function control graph.
+// Call provenance contracts and exact instruction coordinates carried from physical planning without a control graph.
 
 use selected_instructions::{SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::{EdgeId, MachineId, OperationId};
@@ -8,11 +7,12 @@ use semantic_vocabulary::{EdgeId, MachineId, OperationId};
 pub struct PhysicalCallOrigins {
     pub psi: terminal_psi::TerminalPsiIdentity,
     pub target: target::NativeTarget,
-    pub physical_identity: [u8; 32],
-    pub functions: Vec<PhysicalFunctionCallOrigins>,
+    pub physical_identity: [u8; 32], // Binds these call origins to one physical plan digest.
+    pub functions: Vec<PhysicalFunctionCallOrigins>, // Expected unique by `machine`; duplicates cause `function()` to fail closed.
 }
 
 impl PhysicalCallOrigins {
+    // Rejects duplicate `MachineId` rows instead of silently returning the first match.
     pub fn function(&self, machine: MachineId) -> Option<&PhysicalFunctionCallOrigins> {
         let mut rows = self.functions.iter().filter(|row| row.machine == machine);
         let row = rows.next()?;

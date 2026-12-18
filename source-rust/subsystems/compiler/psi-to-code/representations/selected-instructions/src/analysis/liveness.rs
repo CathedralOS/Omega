@@ -1,11 +1,4 @@
-/*
-  Durable selected-instruction liveness facts (`LivenessPlan`,
-  `FunctionLiveness`, `BlockLiveness`, `InstructionLiveness`).
-
-  Each `FunctionLiveness` row is shared across runtime-spill recovery steps via
-  `Arc<FunctionLiveness>`, so rewriting a single function recomputes only that
-  function's liveness.
-*/
+// Pre-allocation per-function, per-block, and per-instruction liveness facts shared across spill-recovery steps via `Arc`.
 
 use crate::{SelectedBlockId, SelectedInstructionId, VirtualRegisterId};
 use arena::{Arena, HandleSpan};
@@ -48,7 +41,7 @@ impl Eq for LivenessPlan {}
 pub struct FunctionLiveness {
     pub machine: MachineId,
     pub entry_definitions: Vec<EntryDefinition>,
-    pub operand_positions: Arena<OperandPosition>,
+    pub operand_positions: Arena<OperandPosition>, // Flat backing arena indexed by `InstructionLiveness::operands` spans.
     pub blocks: Vec<BlockLiveness>,
 }
 

@@ -1,9 +1,18 @@
-/*
-  Shared instruction-construction, block-edge, operand-probe, and work-budget
-  primitives (`build_instruction`, `insert_block_with_terminator`,
-  `operand_uses_register`) used by selected-instruction optimizations and
-  register-pressure recovery rewrites.
-*/
+// Shared instruction-construction, block-edge, operand-probe, and work-budget primitives for
+// selected-instruction optimizations and register-pressure recovery rewrites. Every pass in
+// this layer builds on the same checked step counters (`rewrite_scan`, `cone_propagation`,
+// `constant_fold_steps`), pure-copy shape checks (`integer_copy_row`, `carrier_pair`),
+// single-use probes (`register_occurs_once`), boundary-settlement index shifts, and the
+// `receipt!`/`sealed!` plan-sealing macros.
+//
+// `PreAllocationPolicy` packs the ten pre-allocation rewrite toggles into a single `u32`
+// bitmask so callers can compose policies with `union`/`contains` and hash or serialize
+// `canonical_bits()` directly.
+//
+// Scope boundary: this module provides target-independent building blocks only
+// (`RegisterAllocationRuleTargetApplicability::TargetIndependent`). Pass execution, fixpoint
+// loops, and target-specific legality checks live in the calling optimization and recovery
+// crates.
 
 pub mod block_edges;
 pub mod operand_probes;
@@ -62,6 +71,9 @@ pub fn charge_steps<E>(
     Ok(())
 }
 
+// We require a pure two-operand `Use -> Def` integer copy row with no implicit registers,
+// clobbers, fixed views, tied operands, or early clobbers; otherwise a rewrite inserting or
+// folding a copy could introduce hidden register pressure or side effects.
 pub fn integer_copy_row<E>(
     environment: &ValidatedTargetRegisterEnvironment,
     value_class: RegisterClassId,
@@ -100,6 +112,8 @@ pub fn declares_pair(
         && second.access == second_access
 }
 
+// Matches a clean two-operand instruction (`Use` at 0, `second_access` at 1) free of
+// implicit registers, clobbers, fixed views, tied operands, or early clobbers.
 pub fn carrier_pair(
     instruction: &SelectedInstruction,
     second_access: RegisterOperandAccess,
@@ -123,12 +137,13 @@ pub fn carrier_pair(
     Some((first, second))
 }
 
+// Worst-case work-budget components for backward/forward cone dataflow over a function's CFG.
 pub struct ConePropagation {
-    pub function_scan: usize,
-    pub edge_count: usize,
-    pub elements: usize,
-    pub per_unit_base: usize,
-    pub walk_setup_base: usize,
+    pub function_scan: usize, // Linear pass over all instructions plus one step per block.
+    pub edge_count: usize,    // Total intra-function CFG edges across all terminators.
+    pub elements: usize,      // Lattice elements: one `last_event` site per block plus `Unknown`.
+    pub per_unit_base: usize, // Worst-case worklist pops and successor-edge propagations per tracked unit.
+    pub walk_setup_base: usize, // One-time graph setup cost shared across all tracked units.
 }
 
 pub fn cone_propagation<E>(
@@ -237,6 +252,9 @@ pub fn instruction(
     }
 }
 
+// Checks that `register` appears exactly once across every body instruction, terminator,
+// structural binding, case dispatch, and value transport, short-circuiting as soon as a
+// second occurrence is seen.
 pub fn register_occurs_once(
     function: &selected_instructions::SelectedFunction,
     register: selected_instructions::VirtualRegisterId,
@@ -321,6 +339,9 @@ pub fn register_occurs_once(
     occurrences == 1
 }
 
+// When a rewrite deletes body instruction `removed` in `block`, settlements positioned
+// strictly after `removed` shift down by one while settlements at or before `removed` stay
+// anchored at their original index.
 pub fn shifted_boundary_settlements<E>(
     function: &selected_instructions::SelectedFunction,
     block: selected_instructions::SelectedBlockId,
@@ -382,7 +403,7 @@ pub fn constant_fold_steps<E>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PreAllocationPolicy {
-    enabled: u32,
+    enabled: u32, // Bitmask of enabled pre-allocation rewrites; bit positions are part of `canonical_bits()`.
 }
 
 impl PreAllocationPolicy {

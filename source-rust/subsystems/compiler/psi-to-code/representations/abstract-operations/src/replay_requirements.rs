@@ -1,4 +1,5 @@
-//! Classify the source obligations whose current physical evidence must survive.
+// We classify whether an operation sequence contains structural, atomic,
+// privilege, or owned-cleanup obligations that require graph storage replay.
 
 use crate::{AbstractOperation, AbstractStructuralCallResult};
 

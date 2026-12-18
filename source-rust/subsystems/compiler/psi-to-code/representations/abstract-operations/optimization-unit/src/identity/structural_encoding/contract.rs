@@ -1,3 +1,7 @@
+// We encode crash causes, crash route buckets, evidence interface identities,
+// and outcome-specific call evidence into `CanonicalBytes` for
+// `structural_encoding`.
+
 use super::super::carrier_encoding::{encode_ids, encode_optional, encode_structural_path_segment};
 use super::super::proposition_encoding::encode_proposition;
 use super::super::{

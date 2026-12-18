@@ -1,27 +1,32 @@
 #![forbid(unsafe_code)]
 
-/*
-Target lowering (native stage 04) reads the abstract program through
-`PsiOptimizationUnit`: the plan's blocks and operations plus the scalar
-definitions and uses, control-flow edges, work settlements, effect links and
-ownership events derived from them once. `OptimizedAbstractProgram` pairs that
-unit with the unchanged `AbstractOperationPlan` and the three identities later
-stages bind to (`OptimizedAbstractProgram::unoptimized` in `unoptimized`).
+// Target lowering (native stage 04) reads the abstract program through
+// `PsiOptimizationUnit`: the plan's blocks and operations plus the scalar
+// definitions and uses, control-flow edges, work settlements, effect links,
+// and ownership events we derive from them once during construction. Each
+// unit carries two kinds of data:
+//
+// 1. The executable graph and its derived dataflow (`functions`,
+//    `root_service_reach`), sealed under an `OptimizationUnitIdentity`.
+// 2. Custody attached once from the verified Terminal module
+//    (`structural_types`, `structural_domains`, `services`,
+//    `accepted_obligation_facts`, `runtime_evidence`).
+//
+// `OptimizedAbstractProgram` pairs that unit with the unchanged
+// `AbstractOperationPlan` and the selections and per-pass budget that later
+// stages bind to (`OptimizedAbstractProgram::unoptimized` in `unoptimized`).
 
-The unit carries two kinds of data:
-1. The executable graph and its derived dataflow (`functions`,
-   `root_service_reach`), sealed under an `OptimizationUnitIdentity`.
-2. Custody attached once from the verified Terminal module (`structural_types`,
-   `structural_domains`, `services`, `accepted_obligation_facts`,
-   `runtime_evidence`).
+// This crate owns the read-only unit representation and its canonical
+// identity, not abstract-operation rewriting. Target lowering consumes the
+// unit as constructed; we do not mutate the function graph here outside the
+// one-time module-context attachment in `proof`.
 
-`reconstruct_psi_optimization_unit_seed` in `construction` seeds the unit and
-`proof` attaches the module context and accepted obligation facts. The sibling
-`optimization-unit-semantics` crate answers descriptor, reference and
-callable-value queries over it. The native abstract-operations optimizer that
-rewrote units, with its rewrite candidates, ledger, ownership frontiers and
-pre-physical manifest, is available in Git history.
-*/
+// `reconstruct_psi_optimization_unit_seed` in `construction` seeds the unit
+// and `proof` attaches the verified module context and accepted obligation
+// facts. The sibling `optimization-unit-semantics` crate answers descriptor,
+// reference, and callable-value queries over it. The archived native
+// abstract-operations optimizer (with its rewrite candidates, ledger,
+// ownership frontiers, and pre-physical manifest) lives in Git history.
 
 use std::sync::Arc;
 
@@ -80,13 +85,15 @@ pub use unoptimized::UnoptimizedAbstractProgramError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PsiOptimizationUnit {
-    pub identity: OptimizationUnitIdentity,
+    // Sealed identities and Stage 02 lowering inputs:
+    pub identity: OptimizationUnitIdentity, // Recomputed whenever module context or accepted facts are attached.
     pub psi: TerminalPsiIdentity,
     pub work_schedule: WorkScheduleIdentity,
-    lowering_target: Option<String>,
-    scope_provider_closure: Option<[u8; 32]>,
-    scalar_values_digest: Option<[u8; 32]>,
+    lowering_target: Option<String>, // Target triple string when constructed with target-specific lowering inputs.
+    scope_provider_closure: Option<[u8; 32]>, // Digest of the selected provider closure when native scope narrowing ran.
+    scalar_values_digest: Option<[u8; 32]>, // Digest of admitted scalar values when target lowering narrows them.
     pub entry: MachineId,
+    // Module custody attached from the verified Terminal module:
     pub structural_types: abstract_operations::StructuralTypeCatalog, // Retained after the full Terminal module is discarded.
     pub structural_domains: Arc<[StructuralDomainDeclaration]>, // Empty on bare lowering seeds; attached before rewrites run.
     pub services: Arc<[ServiceDeclaration]>, // Complete boundary-service hierarchy for call reach and effect replay.
@@ -94,10 +101,11 @@ pub struct PsiOptimizationUnit {
     pub boundary_machines: Vec<BoundaryMachineDeclaration>,
     pub provider_candidates: Vec<ProviderCandidateConformance>,
     pub callables: terminal_psi::TerminalCallableCatalog,
-    pub accepted_obligation_facts: Vec<AcceptedObligationFact>,
+    pub accepted_obligation_facts: Vec<AcceptedObligationFact>, // Sorted strictly by `(machine, owner, obligation)` once attached.
     pub identities: terminal_psi::TerminalIdentityTable, // Sealed module table that every `TerminalIdentityIndex` resolves against.
     pub runtime_evidence: Option<Arc<RuntimeEvidenceCatalog>>, // Present on all verified units; `None` only on bare seeds.
-    pub functions: OptimizationFunctions,
+    // Executable graph:
+    pub functions: OptimizationFunctions, // Sorted by `MachineId`; dense 1-based fast path with binary-search fallback.
 }
 
 /// The function graph and the digest of the plan that produced it travel together.
@@ -105,8 +113,8 @@ pub struct PsiOptimizationUnit {
 /// copied declarations after construction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OptimizationFunctions {
-    rows: Vec<PsiOptimizationFunction>,
-    digest: [u8; 32],
+    rows: Vec<PsiOptimizationFunction>, // Ordered by ascending `MachineId`.
+    digest: [u8; 32], // One-time digest of the source `AbstractFunction` slice; reused when recomputing unit identity.
 }
 
 impl std::ops::Deref for OptimizationFunctions {

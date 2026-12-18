@@ -1,11 +1,20 @@
-/*
-  Deterministic physical view assignment for fixed/precolored source-segment
-  domains (`assign_fixed_precolored_segment_homes`,
-  `ValidatedFixedPrecoloredSegmentHomes`).
-
-  Assigns one deterministic physical register view to each authenticated
-  source-segment domain while checking interference and conflict boundaries.
-*/
+// Deterministic physical register-view assignment for fixed/precolored
+// source-segment domains (`assign_fixed_precolored_segment_homes`,
+// `ValidatedFixedPrecoloredSegmentHomes`). For each function, we:
+// 1. Group source segments into allocation `Domain`s (`domains::build`),
+//    stitching `IncomingSourceEdgeV1` connectors across blocks by intersecting
+//    their sorted candidate sets and opening new domains at range starts and
+//    incompatible fixed-use boundaries.
+// 2. Index domain interference and physical register-footprint overlaps
+//    (`conflicts::build`).
+// 3. Assign one physical `RegisterViewId` per domain (`placement::assign`) in
+//    most-constrained-first order, using lookahead forced-assignment
+//    propagation and clique-bound checks to avoid stranding neighbors, and
+//    breaking ties by copy-affinity coalescing (`AffinityAdjacency`).
+//
+// This module only chooses physical views for already-partitioned segment
+// domains and fails closed with `SegmentPressure` when no viable view remains.
+// It does not split ranges, insert copies, or spill values.
 
 #[path = "compute/compute.rs"]
 mod compute;
@@ -59,10 +68,12 @@ pub fn assign_fixed_precolored_segment_homes(
 
 validated_plan_carrier!(ValidatedFixedPrecoloredSegmentHomes: FixedPrecoloredSegmentHomePlan);
 
+// Compressed sparse row (CSR) adjacency list of copy-affinity edges between
+// domains. Each undirected `(lower, upper)` edge is stored under both endpoints.
 #[derive(Default)]
 pub(super) struct AffinityAdjacency {
-    offsets: Vec<usize>,
-    edges: Vec<(usize, usize)>,
+    offsets: Vec<usize>, // Empty when no edges exist; otherwise `domains.len() + 1` CSR offsets.
+    edges: Vec<(usize, usize)>, // Undirected `(lower_domain, upper_domain)` pairs indexed by `offsets`.
 }
 
 impl AffinityAdjacency {

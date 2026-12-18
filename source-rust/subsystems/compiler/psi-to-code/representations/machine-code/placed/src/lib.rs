@@ -1,5 +1,19 @@
-//! Issued placed text sections and retained frame applications produced by
-//! stage 12 for object publication and independent replay verification.
+// Issued placed text sections, placement evidence, and retained frame applications.
+//
+// Stage 12 (`selected-form-encoding-to-resolved-layout`) mints `PlacedFunctionText`,
+// `PlacedBodyEvidence`, and `RetainedFrameApplication` using the private
+// `PlacementIssuer` capability token. Downstream object publication consumes
+// `PlacedFunctionText` to emit text sections and fixed-activation wrappers, while
+// independent verifiers query `PlacedBodyEvidence::check_installed_branches` to
+// confirm that final object bytes match the branch encodings decoded after frame
+// insertion. `PlacedFunctionText` transports `Arc<Contracts>` generically so
+// placement never inspects earlier semantic facts.
+
+// These types hold settled placement outputs and readback verification records
+// only. They retain no compiler stage, original instruction graph, or producer
+// capability — the `compile_fail` doc-tests below lock that boundary so callers
+// cannot recover the working layout or peek inside semantic contracts.
+
 #![forbid(unsafe_code)]
 
 #[path = "../issuer/src/lib.rs"]
@@ -29,11 +43,11 @@ use std::sync::Arc;
 #[derive(Debug)]
 #[must_use = "placed fixed-frame text owns its exact placement custody"]
 pub struct PlacedFunctionText<Contracts> {
-    contracts: Arc<Contracts>,
-    encoded: machine_code::program_context::BoundEncodingSubject,
-    body: Arc<PlacedBodyEvidence>,
-    text_section: Arc<RelocationFreeTextSectionPlacement>,
-    native_layouts: Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError>,
+    contracts: Arc<Contracts>, // Opaque semantic contracts transported through placement unread.
+    encoded: machine_code::program_context::BoundEncodingSubject, // Encoding and frame identity preserved by this placement.
+    body: Arc<PlacedBodyEvidence>, // Readback code, bindings, and optional installed-branch checks.
+    text_section: Arc<RelocationFreeTextSectionPlacement>, // Settled relocation-free `.text` placement.
+    native_layouts: Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError>, // Deferred error so missing realizations fail on layout query.
     fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
     selections: OptimizationSelectionIdentity,
 }
@@ -116,11 +130,12 @@ impl<Contracts> PlacedFunctionText<Contracts> {
 pub struct PlacedBodyEvidence {
     pub bindings: machine_code::import_code::EncodedBodyBindings,
     code: Arc<machine_code::placed_body::NativeBodyReadback>,
-    installed_branches: Option<Box<[InstalledFunctionBranches]>>,
+    installed_branches: Option<Box<[InstalledFunctionBranches]>>, // Sorted by `MachineId`; `None` when branch readback was not requested.
 }
 
 impl PartialEq for PlacedBodyEvidence {
     fn eq(&self, other: &Self) -> bool {
+        // Check cheap presence flag and `Arc::ptr_eq` before deep-comparing the readback body.
         self.installed_branches.is_some() == other.installed_branches.is_some()
             && self.bindings == other.bindings
             && (Arc::ptr_eq(&self.code, &other.code) || self.code == other.code)
@@ -160,6 +175,8 @@ impl PlacedBodyEvidence {
             .installed_branches
             .as_deref()
             .ok_or("installed branch checks were not requested for this body")?;
+        // `MachineId` values are 1-based and usually dense, so try direct indexing
+        // before falling back to binary search for sparse rosters.
         let probe = machine.get().saturating_sub(1) as usize;
         let index = if functions
             .get(probe)
@@ -183,9 +200,9 @@ impl PlacedBodyEvidence {
 #[derive(Debug)]
 #[must_use = "frame-applied fragments retain both selected-fragment and target-protocol custody"]
 pub struct RetainedFrameApplication {
-    layout: OptimizedMachineLayout,
+    layout: OptimizedMachineLayout, // Relaxed machine layout retained for audit/replay only.
     exits: WholeFunctionExitContract,
-    unframed: FunctionFragmentEmissionPlan,
+    unframed: FunctionFragmentEmissionPlan, // Pre-frame fragments paired against the framed readback.
     placed_body: Arc<PlacedBodyEvidence>,
 }
 

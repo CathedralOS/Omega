@@ -1,18 +1,20 @@
+// Splits structural paths at reference and borrowed-view crossings into ordered pointer-dereference slots and final region offsets.
+
 use super::*;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct PointerSlot {
-    pub byte_offset: u32,
-    pub indices: std::ops::Range<usize>,
-    pub scalar_descriptor: bool,
+    pub byte_offset: u32, // Offset of the pointer/descriptor within the current storage region.
+    pub indices: std::ops::Range<usize>, // Slice of `elements` consumed to reach this pointer slot.
+    pub scalar_descriptor: bool, // True when the slot stores a `ScalarReferenceLayout` descriptor rather than a plain 8-byte pointer.
 }
 
 pub struct ReferenceSourceGeometry<Endpoint = StructuralTypeId> {
-    pub region_root: StructuralTypeId,
+    pub region_root: StructuralTypeId, // Type of the storage region after the last pointer dereference.
     pub uses_borrowed_backing: bool,
-    pub readable: bool,
+    pub readable: bool, // False if any crossed `Reference` only grants `WriteOnlyBorrow`.
     pub selected: Endpoint,
-    pub byte_offset: u32,
+    pub byte_offset: u32, // Byte offset within `region_root`.
     pub pointer_slots: Vec<PointerSlot>,
     pub elements: Vec<RuntimeElement>,
 }
@@ -314,14 +316,17 @@ pub(super) fn reference_geometry<Endpoint>(
 }
 
 pub(super) struct StorageProjectionRegions {
-    pub(super) root: StructuralTypeId,
-    pub(super) segment_start: usize,
+    pub(super) root: StructuralTypeId, // Region type after the last pointer/view crossing.
+    pub(super) segment_start: usize,   // First path segment index inside `root`.
     pub(super) elements: Vec<RuntimeElement>,
     pub(super) pointer_slots: Vec<PointerSlot>,
     pub(super) readable: bool,
     pub(super) uses_borrowed_backing: bool,
 }
 
+// Walks `path` and records a `PointerSlot` at every `Referent` or borrowed
+// slice/byte-view index crossing, leaving `segment_start..` for the caller's
+// endpoint projection inside the final storage region.
 pub(super) fn storage_projection_regions(
     mut root: StructuralTypeId,
     path: &[StructuralPathSegment],

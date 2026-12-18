@@ -1,12 +1,4 @@
-/*
-We deterministically project an `AbstractOperationPlan` into a bare
-`PsiOptimizationUnit` seed and its per-function `PsiOptimizationFunction` graphs.
-We check that machine and block IDs are strictly increasing, preserve the explicit
-block ownership, and extract each node's scalar definitions,
-operand uses, control-flow successor edges, provenance sites, and ownership
-events in a single pass. This seed carries no admission authority until verified
-Terminal module catalogs and frontier facts are attached.
-*/
+// Deterministically projects an `AbstractOperationPlan` into a bare `PsiOptimizationUnit` seed and its per-function `PsiOptimizationFunction` graphs without attaching admission authority.
 
 use super::{
     AbstractFunction, AbstractOperation, AbstractOperationPlan, Arc, BlockId, EffectLink,
@@ -65,6 +57,7 @@ pub fn reconstruct_psi_optimization_unit_with_inputs(
         .iter()
         .map(reconstruct_psi_optimization_function_seed)
         .collect::<Result<Vec<_>, _>>()?;
+    // Placeholder identity replaced immediately below once all unit fields are populated.
     let mut unit = PsiOptimizationUnit {
         identity: OptimizationUnitIdentity::from_canonical_bytes(b"pending canonical content"),
         psi: plan.psi,
@@ -156,6 +149,8 @@ pub fn reconstruct_psi_optimization_function_seed(
         .chain(function.entry_claims.iter().map(|claim| claim.input))
         .chain(function.result.structural().map(|result| result.place))
         .collect::<Vec<_>>();
+    // Assign strictly sequential effect tokens across blocks and nodes in
+    // linear order so each node's output token feeds the next node's input.
     let mut effect_token = 0u64;
     for entry in &function.blocks {
         for parameter in &entry.structural_parameters {

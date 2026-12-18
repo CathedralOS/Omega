@@ -1,13 +1,7 @@
-/*
-Argument planning needs public formals even when code is selected at runtime.
-Named machines, table slots and machine values expose them through
-`AbstractCallSignature`; indirect calls never borrow a body's private signature
-or invent a machine declaration. Structural formals and results use the same
-view across these targets.
-
-Access-view inputs stay separate from ordinary structural parameters so
-pointer-shaped `Access<P, T>` views are never mistaken for owned backing.
-*/
+// We represent direct, boundary, and indirect callable signatures and results
+// (`AbstractCallSignature`, `AbstractBoundaryResult`,
+// `AbstractStructuralCallResult`), plus argument-to-formal projection via
+// `call_source`.
 
 use crate::{AbstractFunction, AbstractResult};
 use semantic_vocabulary::{ScalarType, StructuralDomainId, StructuralTypeId};
@@ -98,8 +92,8 @@ impl<'declaration> From<&'declaration ResultDeclaration> for StructuralCallResul
 
 #[derive(Clone, Copy)]
 pub enum AbstractCallSignature<'declaration> {
-    Machine(&'declaration AbstractFunction),
-    Callable(&'declaration terminal_psi::TerminalCallableContract),
+    Machine(&'declaration AbstractFunction), // Direct call to a named machine in the plan.
+    Callable(&'declaration terminal_psi::TerminalCallableContract), // Indirect call; uses the public contract rather than borrowing a private body signature.
 }
 
 impl<'declaration> AbstractCallSignature<'declaration> {

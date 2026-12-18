@@ -1,7 +1,6 @@
-//! A placeholder frame plan for unit tests whose records must point at a frame
-//! plan but never read its preservation rows. It shares the placeholder
-//! machine plan's homes and manifest, so it matches no plan a compilation
-//! produces.
+// Placeholder machine, frame, and encoding handles for unit tests that need
+// structurally valid upstream pointers without reading their rows.
+
 use std::sync::Arc;
 
 use register_homes::{AllocatedCalleeSavedRequirementPlan, AllocatedCalleeSavedRequirementPolicy};

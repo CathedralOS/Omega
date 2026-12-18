@@ -1,5 +1,5 @@
-// Terminal Psi provenance, call-site ownership, and the program entry origin.
-// Ordinary calls belong to Terminal operations, nominal cleanup calls retain their ownership edge and action ordinal, external completions own their terminal edge, and static-interrupt installation helpers keep the source operation alongside their distinct `Validate` or `Work` role.
+// Terminal Psi provenance (`TerminalPsiProvenance`), disjoint call-site ownership
+// (`CallSiteOwner`), and program-entry origin records.
 
 use semantic_vocabulary::{EdgeId, InvocationSite, OperationId};
 

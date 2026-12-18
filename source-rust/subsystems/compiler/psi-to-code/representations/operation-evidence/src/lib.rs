@@ -1,5 +1,18 @@
-//! Source coordinates, charged work, and ownership facts carried through native lowering.
-//! Each row records what was established at an operation, block or control-flow edge.
+// Semantic provenance, work-settlement, ownership, provider-call, and proved
+// value-range / fact-transport evidence carried through native lowering.
+//
+// Once Stage 03 certifies a `TerminalModule`, native admission distills the
+// facts that later stages need without re-reading source or the full checked
+// module: operation/edge provenance and ownership events (`provenance`),
+// boundary-completion claim sources (`completion_claims`), admitted provider
+// call records (`provider_calls`), immutable SSA entry intervals and parameter
+// orderings (`value_ranges`), and opt-in `Arc`-backed provenance/boundary
+// accounting tables (`fact_transport`).
+//
+// Scope boundary: this crate owns target-neutral evidence records and their
+// sound interval/order transfer functions only. It does not import
+// `selected-instructions` or `aegraph` types (physical carriers are represented
+// as tagged `u32` handles in `fact_transport`).
 
 #![forbid(unsafe_code)]
 

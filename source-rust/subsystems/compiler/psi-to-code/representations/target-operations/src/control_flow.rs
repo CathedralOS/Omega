@@ -1,8 +1,5 @@
-/*
-Target-lowered functions preserve explicit basic-block control graphs, block-parameter telescopes, and result-bearing exit terminators alongside their evaluated ABI calling plans. We define `TargetFunction`, `TargetControlGraph`, `TargetControlBlock`, and `TargetControlTerminator` in one module.
-
-Keeping the function container and its control graph together makes clear how function-level ABI declarations (`scalar_abi`, `mixed_structural_scalar_abi`, `call_plan`) bind to entry block parameters and return/invocation terminators.
-*/
+// Function containers, basic-block control graphs, block-parameter telescopes, and exit
+// terminators for target-lowered functions.
 
 use crate::TargetCasePointerSlot;
 use crate::{
@@ -43,9 +40,9 @@ pub struct TargetStructuralContract {
 pub struct TargetControlGraph {
     pub structural_types: structural_storage::structural_type_catalog::StructuralTypeCatalog,
     pub call_plan: CallPlan,
-    pub scalar_parameters: Vec<ScalarAbiValue>,
-    pub parameters: Vec<TargetStructuralParameter>,
-    pub entry: BlockId,
+    pub scalar_parameters: Vec<ScalarAbiValue>, // Entry ABI scalars bound before block-local values.
+    pub parameters: Vec<TargetStructuralParameter>, // Entry structural parameters matching `call_plan` placements.
+    pub entry: BlockId,                             // Must match one block in `blocks`.
     pub blocks: Vec<TargetControlBlock>,
 }
 

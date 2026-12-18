@@ -1,3 +1,7 @@
+// We test that structural field inline carriers, nominal cleanup selections,
+// declared multiplicity, and owned cleanup coordinates produce distinct
+// canonical encodings.
+
 use super::*;
 use semantic_vocabulary::{MachineId, PlaceId, StructuralTypeId};
 use terminal_psi::{

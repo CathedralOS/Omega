@@ -1,5 +1,6 @@
-//! Checks which require source operands run during encoding. Layout retains
-//! their return, trap and effect obligations alongside the encoded rows.
+// Per-instruction return, trap, and effect obligations extracted during encoding
+// so whole-function exit checking does not need source operands.
+
 use crate::{WholeFunctionReturnValueEvidence, layout_requirements::EncodedAlternativeDeclaration};
 use register_model::RegisterUnitId;
 use selected_instructions::{
@@ -136,6 +137,7 @@ impl ExitInstructionEncoding {
 
 impl EncodedExitRequirements {
     pub fn function(&self, machine: MachineId) -> Option<&ExitFunctionRequirements> {
+        // :DenseMachineLookup
         if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
             && let Some(function) = self.functions.get(index)
             && function.machine == machine
@@ -177,7 +179,7 @@ pub struct ExitSpecialSourceRequirements {
 pub struct ExitSourceRequirements {
     pub id: SelectedInstructionId,
     pub non_return: Result<NonReturnRequirements, WholeFunctionExitContractError>,
-    pub special: Option<Box<ExitSpecialSourceRequirements>>,
+    pub special: Option<Box<ExitSpecialSourceRequirements>>, // Boxed so ordinary non-terminating instructions stay compact.
 }
 impl ExitSourceRequirements {
     pub fn comparison_branch(&self) -> Option<MachineAlternativeFamily> {

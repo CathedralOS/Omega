@@ -1,9 +1,24 @@
-/*
-  Target machine-effect catalog declarations (`MachineEffectCatalog`,
-  `PreparedMachineEffectCatalog`), semantic kind inventory
-  (`MachineSemanticKind`), alternative families (`MachineAlternativeFamily`),
-  and constraint-key ordering.
-*/
+// Target machine-effect catalog declarations (`MachineEffectCatalog`,
+// `PreparedMachineEffectCatalog`), semantic kind inventory
+// (`MachineSemanticKind`), alternative families (`MachineAlternativeFamily`),
+// and catalog admission (`validate_machine_effect_catalog`).
+//
+// Each `MachineEffectDeclaration` pairs one `MachineSemanticKind` with its
+// target `RegisterConstraintKey`, its declared barrier/memory/trap/call/cleanup
+// surface, and one or more `MachineAlternative` encodings. `MachineSemanticKind::ALL`
+// concatenates fixed variants, carrier families, and dynamic form tables
+// (`TrappingForm`, `AtomicForm`, `IeeeFloatArithmeticForm`,
+// `FloatResultPolicyForm`, `AccessorScalarForm`) into a single compile-time
+// sorted array so catalog rosters and identity hashes stay canonical without
+// runtime sorting.
+
+// Trusted compiler-owned ISA builders obtain a process-cached
+// `Arc<PreparedMachineEffectCatalog>` via `canonical_machine_effect_catalog`,
+// avoiding redundant catalog construction and hashing per compile. Separately
+// supplied or untrusted catalogs must enter through
+// `validate_isa_machine_effect_catalog`, which runs `validate_machine_effect_catalog`
+// (roster, duplicate-key, and per-declaration admission checks) and compares the
+// result against the canonical target catalog.
 
 mod constraint_keys;
 mod identity;
@@ -2562,13 +2577,13 @@ pub struct MachineAlternative {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineEffectDeclaration {
     pub semantic: MachineSemanticKind,
-    pub constraint: RegisterConstraintKey,
+    pub constraint: RegisterConstraintKey, // Must exist in the catalog's `PreparedRegisterConstraintCatalog`.
     pub memory: MachineMemoryEffect,
     pub trap: MachineTrapBehavior,
     pub barrier: MachineBarrier,
     pub call: MachineCallEffect,
     pub cleanup: MachineCleanupEffect,
-    pub alternatives: std::sync::Arc<[std::sync::Arc<MachineAlternative>]>,
+    pub alternatives: std::sync::Arc<[std::sync::Arc<MachineAlternative>]>, // Non-empty, strictly sorted by `key`, all sharing `MachineAlternativeFamily::from(semantic)`.
 }
 
 impl MachineEffectDeclaration {
@@ -2714,9 +2729,9 @@ impl MachineEffectDeclaration {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineEffectCatalog {
     pub target: NativeTarget,
-    pub register_constraints: RegisterConstraintCatalogIdentity,
+    pub register_constraints: RegisterConstraintCatalogIdentity, // Must match the `PreparedRegisterConstraintCatalog` passed to validation.
     pub selected_keys: SelectedConstraintKeys,
-    pub declarations: Vec<MachineEffectDeclaration>,
+    pub declarations: Vec<MachineEffectDeclaration>, // Sorted by `semantic` and matching `selected_keys.declaration_keys()` 1:1.
 }
 
 impl MachineEffectCatalog {

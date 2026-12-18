@@ -1,3 +1,5 @@
+// Support module projecting per-function control-flow graphs and instruction alternative declarations (`EncodedLayoutRequirements`) for branch-layout admission.
+
 use machine_code::layout_requirements::*;
 use post_allocation_machine::PostAllocationMachineProgram;
 use selected_instructions::{SelectedInstructionKind as Kind, SelectedTerminator as Term};

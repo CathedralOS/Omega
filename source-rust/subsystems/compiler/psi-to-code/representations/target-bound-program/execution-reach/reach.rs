@@ -1,4 +1,14 @@
 //! Machines, boundary calls and callback occurrences reached from one selected native entry.
+
+// We store the exact set of machines, boundary machines, and callback
+// occurrences reachable from a single native entry. `ExecutionReach::new`
+// sorts `machines` and `boundaries` by ID; membership queries first probe the
+// 1-based dense index (`id - 1`) in O(1) so contiguous ID tables avoid binary
+// search entirely, then fall back to `binary_search` for sparse reaches.
+
+// This crate is a pure data carrier for reachability results; it does not
+// traverse Psi graphs or validate provider bindings.
+
 #![forbid(unsafe_code)]
 
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
@@ -7,9 +17,9 @@ use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
 /// callback registrations after the checked target selection has been released.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionReach {
-    machines: Vec<MachineId>,
-    boundaries: Vec<BoundaryMachineId>,
-    callbacks: Vec<ReachedCallback>,
+    machines: Vec<MachineId>, // Sorted ascending for O(1) dense-index probe + O(log n) binary search.
+    boundaries: Vec<BoundaryMachineId>, // Sorted ascending for O(1) dense-index probe + O(log n) binary search.
+    callbacks: Vec<ReachedCallback>,    // Reached callback occurrences in traversal order.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +51,8 @@ impl ExecutionReach {
         &self.machines
     }
 
+    // IDs are 1-based (`NonZeroU64`), so when a reach is dense from 1..=N,
+    // slot `id - 1` holds `id` directly and skips the log2(N) binary search.
     #[inline]
     pub fn contains_machine(&self, machine: MachineId) -> bool {
         if let Some(direct) = usize::try_from(machine.get() - 1).ok()

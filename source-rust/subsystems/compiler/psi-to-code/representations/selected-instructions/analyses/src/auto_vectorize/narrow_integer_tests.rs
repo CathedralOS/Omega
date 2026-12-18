@@ -1,3 +1,6 @@
+// Unit tests for narrow (`u8` / `i16`) elementwise map vectorization, shared
+// scalar broadcasts, and runtime byte-loop cutoff lowering.
+
 use super::tests::{
     TestLoopKind, build_loop_fixture, packed_body, set_uniform_operand, stored_operation,
 };

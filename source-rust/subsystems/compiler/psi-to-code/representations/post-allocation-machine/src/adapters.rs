@@ -1,4 +1,4 @@
-//! Physical adapter operations and their declared register/state effects.
+// Support module defining physical adapter operations and deriving their register and machine-state effects.
 
 use calling_conventions::MachineRegister;
 use target::Architecture;
@@ -308,6 +308,8 @@ impl AdapterOperation {
             Op::FrameAddress { register, offset } => {
                 e.stack(architecture, false);
                 e.write(register);
+                // AArch64 `ADD` immediate encodes only a 12-bit value (optionally shifted by 12);
+                // any offset outside a single `ADD` emits a follow-up that reads `register` back.
                 if architecture == Architecture::Aarch64
                     && ((offset >> 12) > 4095 || (offset >= 4096 && offset & 4095 != 0))
                 {

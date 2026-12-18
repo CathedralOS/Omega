@@ -1,3 +1,5 @@
+// Unit tests for NEON saturating-narrow store vectorization: exact signed clamp bounds, disjoint word loads, and invariant pre-saturation scaling.
+
 use super::*;
 
 fn saturating_loop_fixture(

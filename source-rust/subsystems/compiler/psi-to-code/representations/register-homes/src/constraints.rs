@@ -1,14 +1,4 @@
-/*
-We define allocation candidate policies and exact precoloring/legality
-constraints on physical register homes (`AllocatorAvailabilityPlan`,
-`AllocationLegalityPlan`, `FixedPrecoloredIntervalPlan`, and
-`FixedPrecoloredSplitRequirementPlan`).
-
-These records capture analysis facts and candidate domains prior to home
-assignment. Incompatible fixed views remain explicit transition or split
-requirements rather than being silently reconciled, and allocator availability
-policies restrict only unconstrained candidates.
-*/
+// Support module defining allocator availability policies, virtual-register legality spans, and fixed-precolored interval/split plans.
 
 use std::sync::Arc;
 
@@ -50,6 +40,7 @@ pub struct RegisterClassAvailability {
     pub unconstrained_views: Vec<RegisterViewId>, // Sorted allocatable views for this class
 }
 
+// @Volatile: domain tag and byte framing are pinned byte-for-byte in `constraints/tests.rs`.
 pub fn allocator_availability_identity(
     plan: &AllocatorAvailabilityPlan,
 ) -> AllocatorAvailabilityIdentity {

@@ -1,3 +1,5 @@
+// Source-guard test ensuring native boundary records use interned identity indices instead of raw `String` identity fields.
+
 use std::{fs, path::Path};
 
 #[test]

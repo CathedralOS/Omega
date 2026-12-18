@@ -1,48 +1,43 @@
 #![forbid(unsafe_code)]
 
-/*
-  Pre-allocation target-selected instruction representation (`SelectedInstructionPlan`),
-  target machine-effect catalogs (`MachineEffectCatalog`), and pre-allocation
-  analysis facts (`LivenessPlan`, `LiveRangePlan`, `PreAllocationMachineEffectPlan`).
+// Pre-allocation target-selected instruction representation (`SelectedInstructionPlan`),
+// target machine-effect catalogs (`MachineEffectCatalog`), and pre-allocation
+// analysis facts (`LivenessPlan`, `LiveRangePlan`, `PreAllocationMachineEffectPlan`).
+//
+// We represent the program after target instruction selection and before
+// physical register home assignment. `program` owns the copy-on-write function
+// and basic-block rosters (`SelectedFunctions`, `SelectedBlocks`), successor
+// edges, edge-transport bindings, provenance, and value ranges; `operations`
+// owns `VirtualRegister` declarations, `SelectedOperand` register-constraint
+// uses, executable `SelectedInstructionKind` forms, atomic forms, and ordinary,
+// dynamic, and normalized foreign ABI call contracts; `analysis` owns target
+// register-constraint key inventories, compaction, linear-time structural
+// invariant verification, reusable scratch tables, liveness, and live-range /
+// interference facts; and `effects` owns machine-effect catalogs and
+// per-instruction pre-allocation effect plans.
 
-  We represent the program after target instruction selection and before
-  physical register home assignment. `control_flow`, `functions`, and `blocks`
-  own the copy-on-write function and basic-block rosters alongside their
-  successor edges and edge-transport bindings; `values` owns `VirtualRegister`
-  declarations and `SelectedOperand` register-constraint uses; `instructions`
-  and `atomic` own the executable `SelectedInstructionKind` forms; `calls`
-  retains ordinary, dynamic, and normalized foreign ABI call contracts and
-  frame storage slots; `constraints` and `effects` describe target register
-  restrictions, machine-effect catalogs, and per-instruction effect plans; and
-  `liveness` and `live_ranges` hold pre-allocation dataflow and interference
-  facts with their canonical SHA-256 identities.
-*/
+// Target instruction selection fixes concrete machine instruction kinds,
+// register classes, fixed ABI register views, tied use-def operands, and
+// implicit architectural unit clobbers while leaving values in virtual
+// registers. That lets pre-allocation rewrites and register-pressure recovery
+// (spilling, live-range splitting, rematerialization, and copy coalescing)
+// transform the program before physical home assignment. Because pressure
+// recovery evaluates and validates one candidate rewrite per step,
+// `SelectedFunctions` and `SelectedBlocks` keep functions and blocks in
+// copy-on-write `Arc` entries that preserve their mechanical bitset lookups
+// across clones, detaching and invalidating only the function and blocks a
+// rewrite mutates. We deliberately do not hash a `SelectedInstructionPlan`:
+// stages that need to name the plan they read share its `Arc` (or hold a weak
+// `SelectedInstructionPlanHandle`) and compare pointer identity first.
 
-/*
-  Target instruction selection fixes the concrete machine instruction kinds,
-  register classes, fixed ABI register views, tied use-def operands, and
-  implicit architectural unit clobbers that a target requires, while keeping
-  values in virtual registers so pre-allocation rewrites and register-pressure
-  recovery (spilling, live-range splitting, rematerialization, and copy
-  coalescing) can transform the program before physical home assignment. Because
-  register-pressure recovery evaluates and validates one candidate rewrite per
-  step, `SelectedFunctions` and `SelectedBlocks` store functions and blocks in
-  copy-on-write `Arc` entries that retain their mechanical bitset lookups
-  across clones, detaching and invalidating only the function and blocks a
-  rewrite mutates. No stage hashes a selected plan: a stage that must name the
-  plan it read shares its `Arc<SelectedInstructionPlan>` and compares it.
-*/
-
-/*
-  Produced by `05_target-operations-to-selected-instructions` from
-  `LegalizedOperationPlan` and transformed in place by
-  `02_selected-instructions-to-selected-instructions` (using independent
-  validators in `selected-instruction-analyses`). Consumed by
-  `03_selected-instructions-to-bound-framed-machine` to assign physical register and
-  spill-slot homes (`RegisterHomePlan`). `StagedOptimizedCustodyCore`
-  bundles the nine upstream pipeline-custody identities that selection,
-  selected optimization, and register allocation carry across stage receipts.
-*/
+// Produced by `05_target-operations-to-selected-instructions` from
+// `LegalizedOperationPlan` and transformed in place by
+// `02_selected-instructions-to-selected-instructions` (checked by independent
+// validators in `selected-instruction-analyses`). Consumed by
+// `03_selected-instructions-to-bound-framed-machine` to assign physical
+// register and spill-slot homes (`RegisterHomePlan`). `StagedOptimizedCustodyCore`
+// carries the eight upstream pipeline-custody identities that selection,
+// selected optimization, and register allocation thread across stage receipts.
 
 pub(crate) use ::wire::codec_bytes;
 
@@ -148,11 +143,11 @@ use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedInstructionPlan {
-    pub contracts: std::sync::Arc<SelectedProgramContracts>,
+    pub contracts: std::sync::Arc<SelectedProgramContracts>, // Shared across CoW plan clones until program-level contracts change.
     pub psi: TerminalPsiIdentity,
     pub work_schedule: WorkScheduleIdentity,
     pub target: NativeTarget,
-    pub entry: MachineId,
+    pub entry: MachineId, // Must name a function present in `functions`.
     pub functions: SelectedFunctions,
 }
 

@@ -1,10 +1,19 @@
-//! Scalar reads and storage extents used by the selected machines and boundaries.
+// Scalar application demand across the emitted machines and boundaries of a native scope.
+//
+// `ScalarDemand` collects the deduplicated set of `ScalarApplicationId`s that
+// must be resolved before target lowering:
+// 1. Storage-extent scalar applications required by structural types used in
+//    in-scope machines and boundaries (computed in `storage.rs`).
+// 2. Direct `OperationKind::ReadScalarApplication` reads inside in-scope
+//    machines.
+// 3. `ScalarApplication::Evaluate` entries whose target machine is in scope
+//    and which appear as a subject in `scalar_applications.conditions`.
 use native_execution_reach::ExecutionReach;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_psi::{OperationKind, TerminalModule};
 
 pub(super) struct ScalarDemand<'scope> {
-    pub(super) emitted: Option<&'scope ExecutionReach>,
+    pub(super) emitted: Option<&'scope ExecutionReach>, // `None` includes every machine and boundary in the module.
     pub(super) execution_owners: &'scope [runtime_abi::ExecutionOwnerHome],
     pub(super) owned_sequence_bounds: &'scope [(semantic_vocabulary::StructuralTypeId, u64)],
 }

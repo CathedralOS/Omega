@@ -1,4 +1,4 @@
-//! Check redirects against the original blocks and independently decode their final bytes.
+// Support module validating x86_64 jump-threading transitions by resolving trampoline chains independently and decoding each redirected branch's bytes.
 use machine_code::layout::relaxation_policy::OptimizedX86BranchRelaxationError as Error;
 use machine_code::{
     EncodedControlIndex, ResolvedBranchEvidence, ResolvedMachineLayout, ResolvedSelectedFormRow,

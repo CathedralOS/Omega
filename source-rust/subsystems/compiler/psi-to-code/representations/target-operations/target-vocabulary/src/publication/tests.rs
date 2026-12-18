@@ -1,3 +1,5 @@
+// Tests for `NativePublicationFacts` sealing, `Arc` payload sharing, digest commitment, and ordering/alignment rejections.
+
 use super::*;
 
 fn function() -> NativeFunctionPublication {

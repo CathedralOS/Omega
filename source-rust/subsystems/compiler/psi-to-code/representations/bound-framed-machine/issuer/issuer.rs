@@ -1,5 +1,6 @@
-//! Stage 09's installation binding holds this capability while it binds a body or entry.
-//! Consumers depend on the bound representation, which never returns the capability.
+// We define the zero-sized `BindingIssuer` capability and `BINDER` token that stage 09
+// (installation binding) holds while constructing `BoundFunctionBody` and `BoundEntry` records.
+// Consumers depend only on the bound representation crate, which never hands the token back.
 #![forbid(unsafe_code)]
 
 pub struct BindingIssuer(());

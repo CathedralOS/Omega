@@ -1,3 +1,5 @@
+// Provenance record of completed selected-instruction rewrite phases and applied transformations.
+
 use register_homes::PostAllocationSelectedTransformation;
 use selected_instructions::SelectedInstructionPlanHandle;
 
@@ -8,9 +10,9 @@ use selected_instructions::SelectedInstructionPlanHandle;
 /// Instruction selection's output carries the empty record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectedOptimizationRecord {
-    pub selected_lowering_output: Option<SelectedInstructionPlanHandle>,
-    pub pre_allocation_output: Option<SelectedInstructionPlanHandle>,
-    pub transformations: Vec<PostAllocationSelectedTransformation>,
+    pub selected_lowering_output: Option<SelectedInstructionPlanHandle>, // Snapshot after selected-lowering phase, if run.
+    pub pre_allocation_output: Option<SelectedInstructionPlanHandle>, // Snapshot after pre-allocation rewrite phase, if run.
+    pub transformations: Vec<PostAllocationSelectedTransformation>, // Ordered audit log of applied transformations.
 }
 
 impl SelectedOptimizationRecord {

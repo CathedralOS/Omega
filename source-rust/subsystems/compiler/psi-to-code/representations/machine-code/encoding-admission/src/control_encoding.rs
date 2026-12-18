@@ -1,4 +1,4 @@
-//! Independently decode the carried legal branch alternatives.
+// Support module independently decoding carried deferred branch/jump alternatives (`baseline`, AArch64 `widened`, x86_64 `shortened`) against ISA decoders without regenerating bytes.
 
 use crate::OptimizedSelectedFormEncodingError as Error;
 use machine_code::{BranchDisplacementField as Field, EncodedControlAlternatives};
@@ -44,6 +44,8 @@ pub(crate) fn validate(
         .chain(forms.shortened.iter().map(|row| (2, row)))
     {
         let mut key = machine.alternative.key;
+        // x86_64 rel8 short forms for comparison branches use alternative variant 1; zero/nonzero
+        // branches use dedicated short validators with their original variant.
         if form == 2
             && !matches!(
                 kind,

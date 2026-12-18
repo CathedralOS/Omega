@@ -1,7 +1,4 @@
-/*
-  Canonical SHA-256 identity encoding (`machine_effect_catalog_identity`) for
-  `MachineEffectCatalog`, alternative keys, and encoded machine effects.
-*/
+// Canonical BLAKE3 identity encoding (`machine_effect_catalog_identity`) and pinned family/semantic tags for `MachineEffectCatalog`.
 
 use crate::{
     MachineAlternativeApplicability, MachineAlternativeFamily, MachineBarrier,
@@ -52,6 +49,9 @@ pub fn machine_effect_catalog_identity(
     hasher.update(b"omega.terminal-machine-effect-catalog.v44\0");
     hasher.update(&catalog.target.identity_bytes());
     hasher.update(&catalog.register_constraints.bytes());
+    // Hash explicit presence bits before the flattened `selected_keys` list so
+    // moving a key between two optional slots changes the digest even when the
+    // flattened list of present keys is unchanged.
     let key_presence: [u8; 37] = [
         u8::from(catalog.selected_keys.port_write.is_some()),
         u8::from(catalog.selected_keys.privileged_crash.is_some()),
@@ -426,6 +426,9 @@ fn encode_units<Sink: MachineIdentityBytes + ?Sized>(bytes: &mut Sink, units: &[
     }
 }
 
+// @Volatile: Numeric tags are part of the canonical catalog identity encoding
+// and are pinned by `identity/tests.rs` (`PINNED_ALTERNATIVE_FAMILY_TAGS`).
+// Never renumber or reuse a tag without bumping the catalog domain tag.
 #[rustfmt::skip]
 macro_rules! effect_tag_arms {
     ($enum:ident, $value:expr) => {

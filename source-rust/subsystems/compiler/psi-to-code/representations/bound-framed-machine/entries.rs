@@ -1,4 +1,4 @@
-//! Bound entry recipes carry the selected instructions and the context encoding must preserve.
+// Support module defining the capability-gated `BoundEntry` wrapper and entry aliases for bound adapters, hosted/physical/callable/private entries, and fixed-activation calls.
 use crate::issuer::BindingIssuer;
 use function_identity::MachineFunctionIdentity;
 use physical_recipes::{

@@ -1,3 +1,6 @@
+// Validates shared input roots and policy, checks work-budget usage, and
+// collects per-function recovery classifications into `RecoveryClassificationPlan`.
+
 mod function_classification;
 mod immediate_eligibility;
 mod work_usage;

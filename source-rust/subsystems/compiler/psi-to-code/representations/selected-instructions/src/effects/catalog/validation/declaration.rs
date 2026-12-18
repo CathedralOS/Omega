@@ -1,4 +1,4 @@
-//! Declaration-level barrier, memory, trap, call, and encoded-size checks for catalog entries.
+// Declaration-level barrier, memory, trap, call, and encoded-size checks for catalog entries.
 
 use register_model::RegisterConstraintFamily::Call;
 use register_model::RegisterInstructionConstraint;
@@ -64,6 +64,9 @@ pub(super) fn validate_declaration_header(
             semantic,
         ));
     }
+    // These sequences spill/save state onto temporary stack slots during
+    // emission (e.g. MXCSR save/restore for x86_64 directed rounding, AArch64
+    // sysctl probe buffer) and therefore must declare `TemporaryStackStorageV1`.
     let temporary_stack = (architecture == target::Architecture::Aarch64
         && semantic == MachineSemanticKind::CpuFeatureProbe)
         || architecture == target::Architecture::X86_64

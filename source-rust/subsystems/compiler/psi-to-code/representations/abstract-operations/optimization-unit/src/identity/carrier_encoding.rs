@@ -1,3 +1,5 @@
+// Encodes scalar types, integer carriers, structural arguments, access modes, and window roots into canonical identity bytes.
+
 use super::{
     CanonicalBytes, IntegerSign, IntegerType, IntegerValue, NumericId, ScalarType,
     StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralParameterDeclaration,
@@ -51,6 +53,8 @@ pub(super) fn encode_scalar_type(bytes: &mut CanonicalBytes, scalar_type: Scalar
     )
 }
 
+// @Volatile: integer carrier/sign tag bytes (1..=6) are part of the canonical
+// `PsiOptimizationUnit` digest; changing them invalidates cached unit identities.
 pub(super) fn encode_integer_type(bytes: &mut CanonicalBytes, integer_type: IntegerType) {
     use semantic_vocabulary::IntegerCarrier;
     bytes.u8(match (integer_type.carrier(), integer_type.sign()) {
@@ -124,6 +128,8 @@ pub(super) fn encode_structural_path_segment(
     );
 }
 
+// @Volatile: `None` encodes as 0 while `Some(_)` uses `encode_access`'s 1..=4
+// tags, keeping optional and non-optional access encodings disjoint.
 pub(super) fn encode_optional_access(bytes: &mut CanonicalBytes, access: Option<StructuralAccess>) {
     match access {
         Some(access) => encode_access(bytes, access),

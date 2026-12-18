@@ -1,3 +1,6 @@
+// Computes legal candidate view sets at each early-clobber definition site for
+// a virtual register.
+
 use std::sync::Arc;
 
 use register_model::{RegisterClass, RegisterViewId};
@@ -28,6 +31,9 @@ pub fn compute(
             });
         }
         let fixed = fixed_views::for_early_clobber(function_index, register, early)?;
+        // Pass `is_write = true` because an early-clobber def writes its
+        // destination before inputs finish reading, so write-only units on the
+        // view must also be conflict-free at `early.early_point`.
         let candidates = views.candidates_at(
             function_index,
             register,

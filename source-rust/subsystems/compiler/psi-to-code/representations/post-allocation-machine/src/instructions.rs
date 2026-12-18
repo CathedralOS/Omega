@@ -1,6 +1,4 @@
-// We define `PostAllocationMachineInstruction`, the `MachineAlternativeChoiceRule`
-// legality rule, and symbolic `PhysicalAddressOperation` memory/frame addressing
-// payloads resolved once a concrete frame layout is supplied.
+// Support module defining post-allocation machine instructions, alternative choice rules, and symbolic physical address operations.
 
 use crate::PhysicalOperandFootprint;
 use register_model::RegisterUnitList;
@@ -17,10 +15,12 @@ pub struct PostAllocationMachineInstruction {
     pub instruction: SelectedInstructionId,
     pub alternative: Arc<MachineAlternative>,
     pub operands: Box<[PhysicalOperandFootprint]>,
-    pub address: Option<Box<PhysicalAddressOperation>>,
+    pub address: Option<Box<PhysicalAddressOperation>>, // Boxed so non-memory instructions pay one pointer.
+    // Implicit register-unit effects declared by the chosen `MachineAlternative` alone.
     pub implicit_unit_uses: RegisterUnitList,
     pub implicit_unit_defs: RegisterUnitList,
     pub implicit_unit_clobbers: RegisterUnitList,
+    // Total register-unit effects combining explicit operand footprints with the implicit sets above.
     pub unit_uses: RegisterUnitList,
     pub unit_defs: RegisterUnitList,
     pub unit_clobbers: RegisterUnitList,
@@ -45,6 +45,7 @@ impl PartialEq for PostAllocationMachineInstruction {
 
 impl PostAllocationMachineInstruction {
     pub fn operand_footprint(&self, operand: u16) -> Option<&PhysicalOperandFootprint> {
+        // Operands are normally stored in dense index order; probe directly before scanning.
         if let Some(row) = self.operands.get(usize::from(operand))
             && row.operand == operand
         {

@@ -1,32 +1,4 @@
-/*
-We resolve symbolic frame and pointer addresses on post-allocation machine
-instructions against the retained `TargetFrameLayoutPlan`, and we check
-submitted `ResolvedPhysicalAddress` equations during independent replay
-(`:FrameAddressEquations`).
-
-`validate_frame_root` first verifies that a missing frame plan is permitted
-only when no function declares outgoing arguments or local storage slots, and
-that a present frame plan matches the post-allocation machine plan's roots,
-outgoing ABI area bounds, aligned non-overlapping local storage placements,
-sorted stable-address-loan roster, and callee-save slot bounds.
-
-During production, `resolve` derives the signed post-prologue byte displacement
-and required frame alignment for an instruction's `PhysicalAddressOperation`:
-- Activation-local addresses (`FrameAddress` / `Store64`) resolve against the
-  placed local or outgoing slot, subtracting `red_zone_resident_bytes` so slots
-  in the red zone surface as negative offsets below the unadjusted stack
-  pointer, and enforcing `check_address_loan` (materializing a non-spill local
-  address requires a recorded stable-address loan, whereas a private spill
-  reload must stay unrostered).
-- Incoming stack parameters resolve above the committed frame extent plus any
-  caller-activation return address.
-- Hosted runtime windows (`SaveFloatingControl`, `RestoreFloatingControl`,
-  `HostedWriteByteI32`) enforce exact boundary slot class, width, and alignment
-  contracts (`hosted_window_displacement`).
-
-During replay, `validate_address` checks the frame-space equation directly
-without invoking `resolve`.
-*/
+// Support module resolving symbolic frame/pointer addresses against `TargetFrameLayoutPlan` and checking submitted `ResolvedPhysicalAddress` equations during replay.
 
 use crate::OptimizedSelectedFormEncodingError as Error;
 use machine_code::{FunctionTargetFrameLayout, ResolvedPhysicalAddress, TargetFrameLayoutPlan};
@@ -394,6 +366,8 @@ fn committed_extent(geometry: &FunctionTargetFrameLayout) -> Result<u64, Error> 
         .ok_or(Error::ArtifactMismatch)
 }
 
+// Subtract `red_zone_resident_bytes` so slots living in the red zone surface as negative
+// displacements below the unadjusted stack pointer.
 fn frame_displacement(
     geometry: &FunctionTargetFrameLayout,
     frame_offset_bytes: u64,
@@ -447,6 +421,8 @@ fn validate_hosted_window(
     Ok(())
 }
 
+// Materializing a non-spill local address requires a recorded stable-address loan; private
+// spill slots must stay absent from the loan roster.
 fn check_address_loan(
     geometry: &FunctionTargetFrameLayout,
     slot: LocalStorageSlotId,

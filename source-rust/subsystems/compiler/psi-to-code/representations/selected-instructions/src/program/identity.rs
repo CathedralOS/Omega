@@ -1,8 +1,4 @@
-/*
-  Dense integer identifiers (`VirtualRegisterId`, `SelectedBlockId`,
-  `SelectedInstructionId`) and the SHA-256 content-identity newtype macro the
-  machine-effect catalog identity uses.
-*/
+// Dense u32 IDs (`VirtualRegisterId`, `SelectedBlockId`, `SelectedInstructionId`) and the internal `sha256_identity!` newtype macro.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VirtualRegisterId(pub u32);

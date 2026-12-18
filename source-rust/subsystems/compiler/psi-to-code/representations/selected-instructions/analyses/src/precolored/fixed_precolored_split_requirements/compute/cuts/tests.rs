@@ -1,3 +1,6 @@
+// Unit tests verifying that `CutIndex::require_transition` accepts a unique
+// matching source view and rejects missing or ambiguous matches.
+
 use super::*;
 
 #[test]

@@ -1,8 +1,4 @@
-/*
-The descriptor, reference and callable-value queries refuse a unit they cannot
-answer for with `OptimizationUnitValidationError`, naming the operation by its
-`OperationSite` where one applies.
-*/
+// Defines `OptimizationUnitValidationError` and `OperationSite` for failing closed when a unit cannot answer a semantic query.
 
 use semantic_vocabulary::{BlockId, MachineId, OperationId, StructuralTypeId, ValueId};
 

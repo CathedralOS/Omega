@@ -1,3 +1,6 @@
+// Core data model for vectorizable loops: element domains, binary ops, base
+// pointer sources, expression DAG nodes, loop candidates, and ISA/pass enums.
+
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,10 +267,10 @@ pub(super) enum WordShift {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct NarrowStore {
-    pub(super) source: BasePointerSource,
-    pub(super) source_displacement: u32,
-    pub(super) source_offset: Option<VirtualRegisterId>,
-    pub(super) conversion: NarrowConversion,
+    pub(super) source: BasePointerSource, // 32-bit word input stream being narrowed.
+    pub(super) source_displacement: u32, // Proven byte displacement from the source parameter root.
+    pub(super) source_offset: Option<VirtualRegisterId>, // Optional loop-invariant element offset added to `iv` on the source load.
+    pub(super) conversion: NarrowConversion, // Wrapping (with optional masked shift) or saturating clamp/scale.
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -297,17 +300,17 @@ pub(super) enum LoopOutput {
 
 pub(super) struct VectorizableLoop {
     pub(super) header_block: SelectedBlockId,
-    pub(super) latch: SelectedBlockId,
+    pub(super) latch: SelectedBlockId, // Final block in the loop chain whose terminator jumps back to `header_block`.
     pub(super) header_src_block: semantic_vocabulary::BlockId,
-    pub(super) owner_op: OperationId,
-    pub(super) iv: VirtualRegisterId,
-    pub(super) limit: LoopLimit,
-    pub(super) domain: ElementDomain,
-    pub(super) output: LoopOutput,
-    pub(super) dag: Vec<VecDagNode>,
-    pub(super) root: usize,
-    pub(super) narrow: Option<NarrowStore>,
-    pub(super) widening: bool,
+    pub(super) owner_op: OperationId, // Source operation id attached to synthesized vector blocks.
+    pub(super) iv: VirtualRegisterId, // Unit-stride induction variable tested by the header branch.
+    pub(super) limit: LoopLimit,      // Exclusive upper bound on `iv`.
+    pub(super) domain: ElementDomain, // Lane type and element width of the vector loop.
+    pub(super) output: LoopOutput, // Either a single disjoint destination store or a modular reduction.
+    pub(super) dag: Vec<VecDagNode>, // Topologically ordered pure element computation DAG.
+    pub(super) root: usize,        // Index into `dag` producing the stored or reduced lane value.
+    pub(super) narrow: Option<NarrowStore>, // Present for 32-bit-to-16/8-bit narrowing stores.
+    pub(super) widening: bool,     // True when loads are narrower than the destination store width.
 }
 
 impl VectorizableLoop {

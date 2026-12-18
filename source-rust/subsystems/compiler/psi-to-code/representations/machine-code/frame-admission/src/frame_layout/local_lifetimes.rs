@@ -1,4 +1,4 @@
-//! Backward byte-range liveness for directly accessed physical frame homes.
+// Support module computing backward byte-range liveness for directly accessed local frame homes and coloring disjoint homes onto shared backing slots.
 use machine_code::frame_demands::NO_LOCAL_OVERLAY;
 use post_allocation_machine::PostAllocationMachineFunction;
 use selected_instructions::{
@@ -14,11 +14,11 @@ const BLOCK_LIVE_OUT: u8 = 1 << 3;
 
 #[derive(Clone, Copy)]
 struct Access {
-    block: u32,
-    point: u32,
-    start: u32,
-    end: u32,
-    write: bool,
+    block: u32,  // Dense block index in function order.
+    point: u32,  // Instruction index within `block`.
+    start: u32,  // Inclusive byte offset within the local slot.
+    end: u32,    // Exclusive byte offset within the local slot.
+    write: bool, // True for stores; false for loads.
 }
 
 #[derive(Default)]
@@ -27,7 +27,7 @@ struct Lifetime {
     // Inclusive instruction ranges in block order. A store occupies its
     // instruction even if nobody reads the value.
     occupied: Vec<(u32, u32)>,
-    pinned: bool,
+    pinned: bool, // When true, this home cannot be overlaid and keeps private storage.
 }
 
 #[derive(Default)]

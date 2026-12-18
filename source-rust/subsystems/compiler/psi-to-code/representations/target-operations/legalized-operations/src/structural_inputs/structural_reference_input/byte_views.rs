@@ -1,3 +1,5 @@
+// Computes native byte offsets, descriptor slots, and capacity checks for byte-sequence views and fields.
+
 use super::*;
 
 pub fn borrowed_byte_view_presentation(
@@ -49,6 +51,8 @@ pub fn fixed_byte_array_view(
         return None;
     }
     let root = shape(source.structural_type, declarations)?;
+    // A root `BoundedView` stores an 8-byte pointer rather than the inline
+    // backing array, so bounds-check the pointer word rather than `backing_length`.
     let stored_extent = if argument.path.is_empty()
         && matches!(
             terminal_psi::find_structural_type(declarations, source.structural_type)?.shape,
@@ -83,7 +87,7 @@ pub fn fixed_element_array_view(
 }
 
 pub struct BoundedByteViewGeometry {
-    pub offset: u32,
+    pub offset: u32, // Byte offset of the `BoundedOwned` header (8-byte length + payload) from the root.
     pub capacity: u64,
     pub elements: Vec<RuntimeElement>,
 }
@@ -234,9 +238,9 @@ fn bounded_byte_field_borrow(
 }
 
 pub struct ProjectedByteField {
-    pub length_offset: u32,
-    pub descriptor_offset: Option<u32>,
-    pub capacity: Option<u64>,
+    pub length_offset: u32, // Offset of the 8-byte length word (+0 for `BoundedOwned`, +8 for borrowed `(ptr, len)` views).
+    pub descriptor_offset: Option<u32>, // `Some(offset)` when a 16-byte `(ptr, len)` descriptor is stored at `offset`.
+    pub capacity: Option<u64>,          // `Some(cap)` only for `BoundedOwned` fields.
     pub elements: Vec<RuntimeElement>,
     pub pointer_slots: Vec<PointerSlot>,
 }

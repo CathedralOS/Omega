@@ -4,6 +4,24 @@
 //! before any `AbstractOperationPlan` or Stage 02 lowering exists. Keeping these
 //! records beside `target-bound-program` lets Stage 01, product publication, and
 //! runtime publication consume them without linking `verified-optimization-input`.
+
+// We assemble the four Stage 01 proposal subsystems behind one re-export
+// surface:
+// - `native_proposal`: binds a retained canonical Terminal artifact, root
+//   nomination, provider plans, boundary applications, and settled callback
+//   occurrences into `TerminalNativeRealizationProposal`.
+// - `callback_settlement`: joins callback applications and installed interrupt
+//   registrations to their calling-application telescopes and outbound
+//   registrar imports.
+// - `component_inputs`: validates and admits native component imports and
+//   selected component export calls.
+// - `settlement`: records boundary-application settlements carried forward
+//   into Stage 02.
+
+// This crate validates and retains Stage 01 proposal records only; it does not
+// construct `AbstractOperationPlan`s, select machine instructions, or emit
+// native objects.
+
 #![forbid(unsafe_code)]
 
 pub mod callback_settlement;

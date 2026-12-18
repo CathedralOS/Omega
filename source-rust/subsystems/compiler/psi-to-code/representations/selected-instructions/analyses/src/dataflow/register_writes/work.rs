@@ -1,3 +1,5 @@
+// Converts `DirectTraversal` step counters into a checked `OptimizationWorkUsage` receipt for budget accounting.
+
 use optimization_core::OptimizationWorkUsage;
 
 use super::{

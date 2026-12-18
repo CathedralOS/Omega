@@ -3,6 +3,11 @@
 //! one exclusive output, while a sum may only read memory. In either case
 //! the existing counted-loop emitter owns the entire scalar fallback.
 
+// Submodule layout: `expression` symbolically tracks inputs, integer extensions,
+// subtractions, and selects to distinguish ordered vs. wrapped absolute
+// differences; `accumulate` plans the horizontal reduction and `BYTE_BATCH`
+// cutoff that keeps 16-bit NEON `UADALP` lanes from overflowing.
+
 use super::*;
 use selected_instructions::{
     PackedDifferenceOp, SelectedInstructionKind as Kind, SelectedValueTransport,
@@ -121,14 +126,14 @@ fn plain_edge(edge: &SelectedSuccessor) -> bool {
 struct Body<'a> {
     function: &'a SelectedFunction,
     places: &'a MemoryPlaceIndex,
-    preheader: Option<&'a SelectedBlock>,
-    zero: Option<VirtualRegisterId>,
-    index: VirtualRegisterId,
-    values: VregTable<Value>,
-    reads: Vec<VecDagNode>,
-    lane: Extension,
-    comparison: Option<(Value, Value)>,
-    store: Option<(LoopOutput, Difference)>,
+    preheader: Option<&'a SelectedBlock>, // Unique non-loop predecessor, used to resolve hoisted zero constants.
+    zero: Option<VirtualRegisterId>, // Single hoisted zero register, if any; must remain invariant across the loop.
+    index: VirtualRegisterId,        // Loop induction variable from the header branch.
+    values: VregTable<Value>, // Symbolic expression for each register defined inside the loop body.
+    reads: Vec<VecDagNode>,   // At most two unit-stride input loads (`side` 0 and 1).
+    lane: Extension,          // Common element width/signedness established by the first load.
+    comparison: Option<(Value, Value)>, // Flags from the immediately preceding compare; consumed on every instruction.
+    store: Option<(LoopOutput, Difference)>, // Single destination store, if this is a map rather than a reduction.
 }
 
 impl Body<'_> {

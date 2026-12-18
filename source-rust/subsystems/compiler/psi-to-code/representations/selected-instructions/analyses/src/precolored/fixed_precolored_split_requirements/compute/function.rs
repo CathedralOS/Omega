@@ -1,3 +1,6 @@
+// Slices each function's sorted fixed-precolored intervals by virtual register
+// and invokes `partition::register` across the function's registers.
+
 use super::super::early_clobber_uses;
 
 use selected_instructions::VirtualRegisterId;
@@ -34,6 +37,9 @@ pub(super) fn derive(
         return Err(FixedPrecoloredSplitRequirementError::FunctionMismatch { function });
     }
 
+    // Both `ranges.virtual_registers` and `fixed.intervals` are sorted by
+    // `VirtualRegisterId`, so a single forward cursor slices each register's
+    // intervals and catches any out-of-order or trailing entries.
     let mut fixed_offset = 0;
     let mut registers = Vec::with_capacity(ranges.virtual_registers.len());
     for (range, legal) in ranges

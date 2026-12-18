@@ -1,3 +1,5 @@
+// Error taxonomy for callee-saved register-write requirement derivation and budget enforcement.
+
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use register_model::RegisterViewId;
 use selected_instructions::VirtualRegisterId;

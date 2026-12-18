@@ -1,3 +1,18 @@
+// We admit cross-artifact native component imports and verify that a
+// receiving artifact's `Independent` provider selections match its supplied
+// `ComponentImport` roster 1:1 before suppressing local checked adapters.
+// `ComponentImport::admit` validates the selected `ProviderPlan` against a
+// `VerifiedComponent` (`selected_exports`), checks that every exported
+// candidate maps to a unique receiving boundary with an identical calling ABI,
+// and records `AdmittedComponentProvider` entries. `ComponentImport::native_call`
+// then joins producer and receiver `BoundaryCallingApplication`s (checking
+// exact equality, no dispatch-only formals, and recomputed commitment) into an
+// `AdmittedNativeComponentCall`.
+
+// This module verifies cross-artifact component import/export contracts and
+// filters local adapters; it does not link component binaries or lower call
+// instructions.
+
 mod selected_exports;
 
 use crate::RetainedTerminalArtifact;
@@ -9,10 +24,10 @@ use terminal_psi::ProviderCandidateConformance;
 
 #[derive(Debug)]
 pub struct AdmittedNativeComponentCall<'input> {
-    selected: psi_provider_selections::AdmittedComponentProvider,
-    component: &'input VerifiedComponent,
-    application: &'input BoundaryCallingApplication,
-    plan_digest: build_providers::plans::ProviderPlanDigest,
+    selected: psi_provider_selections::AdmittedComponentProvider, // Authenticated cross-artifact provider export selection.
+    component: &'input VerifiedComponent, // Verified supplying component owning `selected`.
+    application: &'input BoundaryCallingApplication, // Calling application verified identical on both producer and receiver.
+    plan_digest: build_providers::plans::ProviderPlanDigest, // Digest of the `ProviderPlan` that selected this component.
 }
 
 impl<'input> AdmittedNativeComponentCall<'input> {
@@ -43,10 +58,10 @@ impl<'input> AdmittedNativeComponentCall<'input> {
 /// coordinates belong to their respective artifacts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComponentImport {
-    receiver: terminal_psi::TerminalPsiIdentity,
-    plan: build_providers::plans::ProviderPlanDigest,
-    component: Arc<VerifiedComponent>,
-    calls: Vec<psi_provider_selections::AdmittedComponentProvider>,
+    receiver: terminal_psi::TerminalPsiIdentity, // Receiving artifact identity; prevents reusing an import across receivers.
+    plan: build_providers::plans::ProviderPlanDigest, // Digest of the selected `ProviderPlan` discharged by this import.
+    component: Arc<VerifiedComponent>,                // Verified supplying component artifact.
+    calls: Vec<psi_provider_selections::AdmittedComponentProvider>, // Admitted export calls in the plan's candidate order.
 }
 
 impl ComponentImport {

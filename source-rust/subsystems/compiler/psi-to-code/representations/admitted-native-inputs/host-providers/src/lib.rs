@@ -1,4 +1,16 @@
-//! Receiving-host provider inputs for one authorized portable artifact and target.
+// We represent the receiving host's provider bindings, package permissions, and accepted
+// semantic bindings for one authorized portable Psi artifact and target profile.
+//
+// `InstalledPackageProviders` holds reusable host-side grants before any program arrives.
+// `for_program` stamps them with an authorized artifact's manifest identity into a
+// `TargetProviderInstallation` that may outlive the producing compiler. Before native lowering
+// can read those grants, `attach` checks both the target profile and the exact manifest
+// identity—not just semantic Psi identity, so changing even a debug map invalidates the
+// installation—yielding `ProviderExecutionOrigins`.
+//
+// Scope boundary: this crate only binds and checks host-supplied provider grants against an
+// artifact's manifest identity and target profile. Logical provider reach closure and
+// callback/interrupt admission live in `provider-demand` and downstream admission stages.
 #![forbid(unsafe_code)]
 pub use build_providers::acceptance::{
     AcceptedSemanticBinding, AcceptedSemanticBindingRole, ServiceTerminalAuthorityPermission,
@@ -72,7 +84,7 @@ impl InstalledPackageProviders {
 /// artifact. A receiver checks the manifest and target before using its grants.
 #[derive(Clone)]
 pub struct TargetProviderInstallation {
-    artifact: terminal_codec::TerminalArtifactIdentity,
+    artifact: terminal_codec::TerminalArtifactIdentity, // Full manifest identity (not just semantic Psi identity), so metadata changes invalidate attachment.
     profile: target::TargetProfile,
     inputs: ProviderInstallationInputs,
 }

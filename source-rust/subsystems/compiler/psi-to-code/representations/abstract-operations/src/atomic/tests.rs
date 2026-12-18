@@ -1,3 +1,6 @@
+// We test carrier path overlap, scalar-only alias classification, happens-before
+// residency-edge verification, and publication-sequence synchronization rules.
+
 use super::*;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralCaseId,

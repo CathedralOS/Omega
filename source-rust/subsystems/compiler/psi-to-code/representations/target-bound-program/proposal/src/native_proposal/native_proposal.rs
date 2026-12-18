@@ -1,8 +1,17 @@
-/*
-  Preparing native code must not drop selected providers, callbacks or the
-  program entry. Publish this proposal only after their canonical joins pass;
-  scope preparation then borrows the complete immutable result.
-*/
+// We publish the immutable Stage 01 native realization proposal
+// (`TerminalNativeRealizationProposal`) paired with its authorized artifact
+// (`RetainedTerminalArtifact`). Construction lives in `proposal.rs`
+// (`RetainedTerminalArtifact::project` / `project_with_cohort_entries`), which
+// closes checked provider specializations, binds direct boundary leaves and
+// local adapters, settles foreign and installed callback placements and
+// registrar imports, validates callback thunk joins, and admits the root
+// `NativeScopeSource` before returning. Downstream scope preparation and
+// Stage 02 lowering then borrow the settled proposal without re-running joins.
+
+// This module owns Stage 01 proposal projection and scoped boundary-application
+// settlement; it does not run reachability traversal or construct
+// `AbstractOperationPlan`s.
+
 use diagnostics::Diagnostic;
 use provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal;
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,19 +49,19 @@ pub(crate) struct TerminalNativeBodyProposal {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalNativeRealizationProposal {
-    imports: Vec<crate::ComponentImport>,
-    application: target::NativeApplicationMetadata,
-    scope_source: std::sync::Arc<target_bound_program::NativeScopeSource>,
+    imports: Vec<crate::ComponentImport>, // Admitted independent component imports verified against `scope_source`.
+    application: target::NativeApplicationMetadata, // Target application metadata (including foreign shared-library exports).
+    scope_source: std::sync::Arc<target_bound_program::NativeScopeSource>, // Admitted root, provider closure, and callback inputs shared by all entry scopes.
     post_terminal_optimizations:
-        optimization_selections::PostTerminalOptimizationSelectionProjection,
-    providers: TerminalNativeProviders,
-    occurrences: TerminalNativeOccurrences,
-    boundary_applications: TerminalNativeBoundaryApplications,
+        optimization_selections::PostTerminalOptimizationSelectionProjection, // Selected post-Terminal optimization flags.
+    providers: TerminalNativeProviders, // Closed provider plans, native bindings, direct leaves, and x86 feature/FMA selections.
+    occurrences: TerminalNativeOccurrences, // Settled callback occurrences, installed interrupt entries, and callback arguments.
+    boundary_applications: TerminalNativeBoundaryApplications, // Retained calling applications for boundary settlement.
     package_terminal_authority_permissions:
-        Vec<build_providers::acceptance::ServiceTerminalAuthorityPermission>,
-    package_terminal_authority_permission_identities: terminal_psi::TerminalIdentityTable,
-    behavior_exclusions: native_behavior_exclusions::BehaviorExclusions,
-    target_provider: target_provider_admission::TerminalTargetProviderProposal,
+        Vec<build_providers::acceptance::ServiceTerminalAuthorityPermission>, // Sorted by `(service_schema, requirement_identity)` at projection time.
+    package_terminal_authority_permission_identities: terminal_psi::TerminalIdentityTable, // Identity table backing `package_terminal_authority_permissions`.
+    behavior_exclusions: native_behavior_exclusions::BehaviorExclusions, // Authored behavior exclusions resolved against the Terminal module.
+    target_provider: target_provider_admission::TerminalTargetProviderProposal, // Target-level provider proposal carried forward to emission.
 }
 
 impl TerminalNativeRealizationProposal {
@@ -161,8 +170,8 @@ pub use proposal::{NativeRootNomination, TerminalNativeProposalRequest};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct RetainedTerminalArtifact {
-    artifact: psi_authorization::AdmittedTerminalArtifact,
-    native_realization_proposal: TerminalNativeRealizationProposal,
+    artifact: psi_authorization::AdmittedTerminalArtifact, // Authorized canonical Terminal artifact.
+    native_realization_proposal: TerminalNativeRealizationProposal, // Complete Stage 01 proposal projected from `artifact`.
 }
 
 impl RetainedTerminalArtifact {

@@ -1,3 +1,5 @@
+// Validation receipts and per-function summary counts for liveness, live-range, and allocation-legality analyses.
+
 use optimization_core::OptimizationUnitIdentity;
 use register_homes::AllocatorAvailabilityIdentity;
 use register_model::{
@@ -91,12 +93,15 @@ impl AllocatorAvailabilityValidationReceipt {
     }
 }
 
+// Per-function totals cached alongside `LiveRangeFacts` so incremental reanalysis can
+// recompute receipt aggregates without rescanning unchanged functions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveRangeFunctionCounts {
     pub virtual_register_count: usize,
     pub virtual_fragment_count: usize,
 }
 
+// Per-function totals cached alongside `AllocationLegalityFacts` for incremental receipt projection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LegalityFunctionCounts {
     pub virtual_register_count: usize,

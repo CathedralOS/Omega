@@ -1,8 +1,14 @@
-//! The admitted instruction-selection handoff to selected optimization.
-//! Selected optimization owns liveness, live-range and allocation-legality preparation;
-//! this representation carries only the selected program, body facts, register environment,
-//! optimization settings and custody core produced by stage 05.
 #![forbid(unsafe_code)]
+
+// Admitted instruction-selection handoff (`SelectedInstructionBody`) from stage 05 into
+// selected optimization. `SelectedInstructionBody::new` requires `SelectionIssuer` and
+// bundles the selected program, `NativeBodyFacts`, custody core, validated target register
+// environment, optimization selections, and per-pass work budget so later stages cannot
+// fabricate a stage 05 output from bare `SelectedInstructionParts`.
+//
+// Scope boundary: this handoff carries no liveness, live-range, or allocation-legality
+// results. Selected optimization owns computing those analyses and sealing them into
+// `SelectedFacts` / `SelectedBody`.
 
 #[path = "../issuer/src/lib.rs"]
 pub mod issuer;

@@ -1,6 +1,5 @@
-//! A placeholder machine plan for unit tests whose records must point at a
-//! plan but never read its rows. Its roots are fixed placeholder bytes, so it
-//! matches no plan a compilation produces.
+// Support module building a synthetic placeholder `PostAllocationMachinePlan` for unit tests that never read its rows.
+
 use std::sync::Arc;
 
 use register_homes::{

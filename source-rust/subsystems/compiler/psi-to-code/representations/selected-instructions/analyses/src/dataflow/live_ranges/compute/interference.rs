@@ -1,3 +1,5 @@
+// Computes pairwise virtual-register `VirtualInterferences` from per-block live-range fragments using full-block bitsets and augmented interval trees.
+
 #[cfg(test)]
 use super::LiveRangeFragment;
 use super::{
@@ -6,10 +8,10 @@ use super::{
 
 #[derive(Clone, Copy)]
 struct Interval {
-    start: u32,
-    end: u32,
-    row: u32,
-    max_end: u32,
+    start: u32,   // Inclusive fragment start point within its block.
+    end: u32,     // Exclusive fragment end point (`start < end`).
+    row: u32,     // Index into `rows: &[VirtualLiveRange]`.
+    max_end: u32, // Subtree maximum `end` filled by `prepare` for implicit binary-tree pruning.
 }
 
 const _: () = assert!(std::mem::size_of::<Interval>() == 16);
@@ -154,6 +156,9 @@ pub(super) fn interference_with_domains(
         .windows(2)
         .all(|pair| pair[0].virtual_register < pair[1].virtual_register);
 
+    // Fast path when block IDs are dense (< 65536) and block domains are known: partition each
+    // block's fragments into full-block live ranges (OR'd via word-parallel bitsets) and partial
+    // fragments (linear-scanned up to `LINEAR_SCAN_LIMIT` or queried via an interval tree).
     if max_block_id < 65536 && !block_domains.is_empty() {
         let num_slots = max_block_id + 1;
         let word_count = rows.len().div_ceil(64);

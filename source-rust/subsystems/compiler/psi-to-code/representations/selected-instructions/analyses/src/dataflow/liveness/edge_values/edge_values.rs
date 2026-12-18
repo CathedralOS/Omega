@@ -1,3 +1,24 @@
+// Edge-value transport validation and incoming-argument resolution for
+// selected-CFG liveness (`validate_transports`, `incoming_argument`,
+// `has_edge_use`, `FunctionIndex`).
+//
+// When a selected block transfers control to a successor, block-parameter
+// registers at the destination are fed either by ordinary `edge.bindings` or
+// by `edge.structural_case.payloads` (which must trace back to a
+// `StructuralObservation` through `case_payload`). Before backward liveness
+// propagates registers across an edge, we validate that every operation block,
+// trap/invoke terminator, successor role, destination origin, binding, and
+// structural case payload agrees with the function's provenance and register
+// table.
+
+// Scope boundary: this module validates edge-transport shape and resolves a
+// destination block parameter to its incoming argument register on one edge.
+// Fixed-point liveness iteration and instruction-level def/use transfer live
+// in `dataflow::liveness::compute`.
+
+// Provenance: unit tests for operation-block lineage, traps, and borrowed
+// structural-case pointers live in `edge_values/tests.rs`.
+
 use super::LivenessError;
 
 #[cfg(test)]
@@ -11,10 +32,10 @@ mod case_payload;
 
 pub(crate) struct FunctionIndex<'function> {
     function: &'function SelectedFunction,
-    ids_are_positions: bool,
-    parameters: Vec<(SelectedBlockId, usize)>,
+    ids_are_positions: bool, // Gates O(1) direct indexing into `virtual_registers` and `blocks`; false forces None so non-dense functions fail closed.
+    parameters: Vec<(SelectedBlockId, usize)>, // Sorted by `(block, register_position)` for binary-searched per-block parameter lookup.
     instructions:
-        std::sync::OnceLock<Vec<(selected_instructions::SelectedInstructionId, usize, usize)>>,
+        std::sync::OnceLock<Vec<(selected_instructions::SelectedInstructionId, usize, usize)>>, // Built lazily because only structural-case payload observation checks need instruction-ID lookup.
 }
 
 impl<'function> FunctionIndex<'function> {
@@ -169,8 +190,8 @@ pub(crate) fn validate_transports(
     }
     let index = FunctionIndex::new(function);
     // Operation blocks and invoke terminators each look up one function-wide
-    // row; sort those rows once instead of rescanning them per block.
-    // Provenance keeps Terminal Psi order, so sort a copy.
+    // row; we sort copies once on first use instead of rescanning per block,
+    // leaving `function.provenance.operations` in Terminal Psi order.
     let mut provenance_operations: Option<Vec<_>> = None;
     let mut calls_by_instruction: Option<Vec<_>> = None;
     for block in &function.blocks {

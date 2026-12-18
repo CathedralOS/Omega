@@ -1,8 +1,19 @@
-//! Share demanded native layouts across the queries in one lowering operation.
-//!
-//! The semantic catalogs remain unchanged. A prepared input borrows its product
-//! and this invocation's scratch, so projection helpers cannot accidentally
-//! discard preparation by accepting only a slice of declarations.
+// Prepared native layout resolvers and lazily indexed function inputs shared across lowering queries.
+//
+// `NativeGeometry` pairs a physical `calling_conventions::terminal_layout::NativeGeometry`
+// with the selected target's `TargetCarrierLayout` so storage-view queries
+// (alignment limits, storage regions, byte-window recasts) resolve against
+// concrete target carriers without re-deriving layouts on each call.
+// `NativeGeometries` deduplicates identical `(declarations, StorageLayoutInputs)`
+// pairs across a plan's functions by slice pointer/length identity, preparing
+// each distinct catalog once. `NativeInput` / `NativeFunction` bundle a
+// legalized function with its prepared `NativeGeometry` and a lazily built
+// `PlaceId`-sorted index of structural-result producers.
+
+// Scope boundary: `NativeGeometry` consumes closed native declarations only.
+// Unresolved scalar extents and deferred target-layout realizations return
+// explicit `StorageGeometryError` refusals rather than falling back to
+// earlier-stage publications.
 
 use arena::NonDenseIdentities;
 use calling_conventions::terminal_layout::{
@@ -152,7 +163,7 @@ fn unresolved_extent(application: ScalarApplicationId) -> Result<u64, StorageGeo
 /// once, while still accepting separately retained catalogs in received plans.
 /// Slice identity is only a scratch-sharing key; layout lookup uses semantic IDs.
 pub struct NativeGeometries<'a> {
-    catalogs: Vec<NativeGeometry<'a>>,
+    catalogs: Vec<NativeGeometry<'a>>, // Sorted and deduplicated by `Self::key` (slice pointer/length + x86 vector flag).
 }
 
 impl crate::LegalizedScalarFunction {
@@ -203,6 +214,9 @@ impl<'a> NativeGeometries<'a> {
         })
     }
 
+    // Key catalogs by borrowed slice pointer/length so functions sharing one
+    // declaration buffer reuse one `NativeGeometry`; layout lookups inside
+    // each geometry still use semantic `StructuralTypeId`s.
     fn key(
         rows: &[StructuralTypeDeclaration],
         inputs: StorageLayoutInputs<'_>,
@@ -265,13 +279,13 @@ pub fn exact_cast_has_native_carriers(
 pub struct NativeInput<'a, T> {
     source: &'a T,
     geometry: &'a NativeGeometry<'a>,
-    structural_results: std::sync::OnceLock<Vec<StructuralProducer>>,
+    structural_results: std::sync::OnceLock<Vec<StructuralProducer>>, // Lazily populated and sorted by `place` on first `structural_result_instructions` call.
 }
 
 struct StructuralProducer {
     place: semantic_vocabulary::PlaceId,
-    block: usize,
-    position: usize,
+    block: usize,    // Index into `source.blocks`.
+    position: usize, // Index into `source.blocks[block].instructions`.
 }
 
 impl<'a, T> NativeInput<'a, T> {

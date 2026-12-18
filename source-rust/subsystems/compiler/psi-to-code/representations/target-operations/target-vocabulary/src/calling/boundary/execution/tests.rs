@@ -1,3 +1,5 @@
+// Regression tests pinning the append-only ordinal assignments of `IeeeFloatArithmeticOperation`.
+
 use super::{
     IeeeFloatArithmeticOperation as Operation, IeeeFloatIntegerCarrier as Carrier,
     IeeeFloatToIntegerDomain as Domain,

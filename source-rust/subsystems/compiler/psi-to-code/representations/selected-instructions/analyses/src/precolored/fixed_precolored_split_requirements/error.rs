@@ -1,3 +1,6 @@
+// Defines `FixedPrecoloredSplitRequirementError` for root/topology mismatches,
+// unauthenticated domain breaks, and segment identity overflows.
+
 use crate::WorkDefect;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

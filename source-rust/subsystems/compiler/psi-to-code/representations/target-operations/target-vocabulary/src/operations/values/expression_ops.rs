@@ -1,3 +1,5 @@
+// Iterative heap-backed `PartialEq`, `Eq`, `Clone`, and `Drop` for `TargetByteView`, `TargetBooleanExpression`, and `TargetIntegerExpression` so deeply nested trees cannot overflow the call stack.
+
 use super::{TargetBooleanExpression, TargetByteView, TargetIntegerExpression};
 use operation_operands::integer_arithmetic::{
     IntegerArithmetic, IntegerShiftDirection, IntegerShiftPolicy,
@@ -29,6 +31,7 @@ impl PartialEq for TargetIntegerExpression {
 
 impl Clone for TargetByteView {
     fn clone(&self) -> Self {
+        // :LeafFastPath — leaf variants skip allocating a heap work stack.
         if let Some(leaf) = try_clone_leaf_byte_view(self) {
             return leaf;
         }
@@ -40,6 +43,7 @@ impl Clone for TargetByteView {
 
 impl Clone for TargetBooleanExpression {
     fn clone(&self) -> Self {
+        // :LeafFastPath
         if let Some(leaf) = try_clone_leaf_boolean(self) {
             return leaf;
         }
@@ -51,6 +55,7 @@ impl Clone for TargetBooleanExpression {
 
 impl Clone for TargetIntegerExpression {
     fn clone(&self) -> Self {
+        // :LeafFastPath
         if let Some(leaf) = try_clone_leaf_integer(self) {
             return leaf;
         }
@@ -60,6 +65,8 @@ impl Clone for TargetIntegerExpression {
     }
 }
 
+// Leaf dummies let `push_integer`/`push_boolean` detach owned subtrees with
+// `mem::replace` so Rust's automatic field-drop hits a leaf and never recurses.
 fn dummy_integer() -> TargetIntegerExpression {
     TargetIntegerExpression::Immediate {
         source_value: ValueId::new(1).expect("nonzero value id"),
@@ -122,6 +129,7 @@ fn push_boolean(expr: &mut TargetBooleanExpression, stack: &mut Vec<DropWork>) {
 
 impl Drop for TargetByteView {
     fn drop(&mut self) {
+        // :LeafFastPath
         if is_leaf_byte_view(self) {
             return;
         }
@@ -133,6 +141,7 @@ impl Drop for TargetByteView {
 
 impl Drop for TargetBooleanExpression {
     fn drop(&mut self) {
+        // :LeafFastPath
         if is_leaf_boolean(self) {
             return;
         }
@@ -144,6 +153,7 @@ impl Drop for TargetBooleanExpression {
 
 impl Drop for TargetIntegerExpression {
     fn drop(&mut self) {
+        // :LeafFastPath
         if is_leaf_integer(self) {
             return;
         }
@@ -241,6 +251,7 @@ enum EqWork<'a> {
     ByteView(&'a TargetByteView, &'a TargetByteView),
 }
 
+// Iterative structural equality; pushes right before left so LIFO visits left first.
 fn trees_equal(initial: EqWork<'_>) -> bool {
     let mut stack = Vec::new();
     let mut current = Some(initial);
@@ -1295,6 +1306,9 @@ fn try_clone_leaf_integer(expr: &TargetIntegerExpression) -> Option<TargetIntege
     }
 }
 
+// Post-order iterative clone: pushes `Build(frame)` before children and pushes
+// children right-before-left so `built` receives left then right, letting `Build`
+// pop right then left to reconstruct each parent node.
 fn run_clone<'a>(mut work: Vec<CloneWork<'a>>, built: &mut CloneBuffers) {
     while let Some(task) = work.pop() {
         match task {

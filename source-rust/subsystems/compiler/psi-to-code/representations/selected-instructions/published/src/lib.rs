@@ -1,6 +1,12 @@
-//! The completed selected-program handoff to register allocation.
-//! Shared analyses consume only its facts, without body publication metadata.
 #![forbid(unsafe_code)]
+
+// Completed selected-program handoff (`SelectedBody`) from selected optimization into
+// register allocation. `SelectedBody::new` requires `SelectedBodyIssuer` and binds
+// `Arc<physical_program::NativeBodyFacts>` together with issuer-sealed `SelectedFacts`, so
+// downstream stages cannot forge an allocation input from bare `SelectedFactsParts`.
+//
+// Scope boundary: shared analyses that do not need body-publication metadata consume
+// `SelectedFacts` directly from `selected-analysis-facts` rather than depending on this crate.
 pub use selected_analysis_facts::issuer;
 pub use selected_analysis_facts::{SelectedFacts, SelectedFactsParts};
 use std::sync::Arc;

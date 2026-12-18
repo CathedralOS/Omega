@@ -1,3 +1,5 @@
+// Operand and two-operand copy-instruction builders from register-constraint rows.
+
 use selected_instructions::{SelectedInstruction, SelectedOperand, VirtualRegisterId};
 
 pub fn selected_operand(
@@ -15,6 +17,8 @@ pub fn selected_operand(
     }
 }
 
+// Builds a two-operand copy-shaped instruction by zipping `[value, output]` onto `copy`'s
+// operand constraints and preserving its implicit uses, implicit defs, and clobbers verbatim.
 pub fn copy_shaped(
     id: selected_instructions::SelectedInstructionId,
     kind: selected_instructions::SelectedInstructionKind,

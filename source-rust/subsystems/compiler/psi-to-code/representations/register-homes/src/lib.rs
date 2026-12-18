@@ -1,27 +1,37 @@
+// Anchor for target-bound register-allocation representations: legality
+// constraints, physical register homes, pressure recovery records, ABI
+// preservation requirements, and post-allocation manifests.
+//
+// We keep every allocation-boundary record independent of any allocating
+// algorithm so producers and validators share one vocabulary:
+// - `constraints` owns allocator availability (`AllocatorAvailabilityPlan`),
+//   virtual-register legality (`AllocationLegalityPlan`), fixed precolored
+//   point intervals (`FixedPrecoloredIntervalPlan`), and fixed-precolored
+//   split requirements (`FixedPrecoloredSplitRequirementPlan`), keeping
+//   incompatible fixed views explicit instead of silently reconciling them.
+// - `RegisterHomePlan` (plus weak `RegisterHomePlanHandle`, which names a plan
+//   without pinning its per-function tables alive) and
+//   `FixedPrecoloredSegmentHomePlan` own per-function physical-view
+//   assignments.
+// - `AllocatedCalleeSavedRequirementPlan` records allocation-visible ABI
+//   preservation requirements and modification witnesses without choosing stack
+//   frames or save/restore instructions.
+// - `recovery`, `pressure_rematerialization`, and `literal_fold` own spill
+//   choices, recovery classifications, `FixedViewCopyPlan` rewrites,
+//   rematerialization plans, and literal-fold records.
+// - `post_allocation_manifest` and `publication` carry the structural manifest
+//   and settled selections forward without hashing the underlying plan graphs.
+//
+// Scope boundary: this crate defines the data structures, structural equality,
+// and lookup helpers at the allocation boundary. It does not run register
+// allocation, lay out stack frames, or emit save/restore machine instructions.
+//
+// Provenance: unit tests live inline in `lib.rs` and in `constraints/tests.rs`,
+// `post_allocation_manifest/tests.rs`, and `recovery/tests.rs`; `compile_fail`
+// doc-tests on `AllocatedCalleeSavedRequirements` pin the removal of legacy
+// forwarding submodules.
+
 #![forbid(unsafe_code)]
-
-/*
-We represent physical register homes, allocation-legality constraints,
-recovery records, and post-allocation optimization manifests as target-bound
-data structures independent of any allocating algorithm.
-
-In our representation:
-- `constraints` owns allocator availability (`AllocatorAvailabilityPlan`),
-  virtual-register allocation legality (`AllocationLegalityPlan`), fixed
-  precolored point intervals (`FixedPrecoloredIntervalPlan`), and fixed
-  precolored split requirements (`FixedPrecoloredSplitRequirementPlan`).
-- `RegisterHomePlan` and `FixedPrecoloredSegmentHomePlan` own per-function
-  physical-view assignments (`VirtualRegisterHome` and
-  `FixedPrecoloredSourceSegmentHome`).
-- `AllocatedCalleeSavedRequirementPlan` records allocation-visible ABI
-  preservation requirements and modification witnesses
-  (`CalleeSavedModificationWitness`) without choosing stack frames or save/restore
-  instructions.
-- `recovery` owns pressure-recovery classifications, spill choices, and
-  `FixedViewCopyPlan` rewrite records.
-- `post_allocation_manifest` owns the structured report
-  (`PostAllocationOptimizationManifest`) at the physical-home boundary.
-*/
 
 pub(crate) use ::wire::digest_encoder;
 
@@ -163,6 +173,7 @@ impl PartialEq for RegisterHomePlan {
 
 impl RegisterHomePlan {
     pub fn function(&self, machine: MachineId) -> Option<&FunctionRegisterHomes> {
+        // Machine IDs are 1-based and dense in the common case; probe directly before scanning.
         if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
             && let Some(function) = self.functions.get(index)
             && function.machine == machine

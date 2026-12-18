@@ -1,3 +1,5 @@
+// Seals a `LiveRangePlan` into `ValidatedLiveRanges`, reusing cached `FunctionCounts` for carried functions to emit `LiveRangeValidationReceipt`.
+
 use super::{FunctionCounts, count_function};
 
 use crate::{LiveRangeValidationReceipt, ValidatedLiveRanges};

@@ -1,12 +1,28 @@
-//! Structural storage geometry, projection, and access queries for legalized operations.
-//!
-//! - [`reference_geometry`]: pointer slots, reference formation, and descriptor source geometry.
-//! - [`primitive_geometry`]: atomic/primitive read & store geometry and storage shapes.
-//! - [`collection_views`]: projected collection and view-region geometry.
-//! - [`byte_views`]: bounded/borrowed byte-view presentations and projected byte fields.
-//! - [`scalar_codecs`]: scalar storage codecs, authored bit fragments, and sum/case layouts.
-//! - [`projections`]: static and runtime structural path projections.
-//! - [`field_access`]: record, mixed-common, case, and element-leaf field read/store geometry.
+// Structural storage geometry, path projection, and access-envelope queries over `NativeGeometry`.
+//
+// Given a prepared `NativeGeometry` and a `StructuralPathSegment` path, this
+// module resolves the concrete byte offsets, pointer-dereference slots,
+// runtime index strides, and storage codecs needed by both target legalization
+// and instruction selection:
+// - `reference_geometry`: splits paths at `Referent` and borrowed-view
+//   crossings into `PointerSlot`s and final region offsets.
+// - `projections`: walks records, sums, arrays, and references to compute
+//   static/runtime offsets and `RuntimeElement` strides.
+// - `primitive_geometry`: resolves primitive scalar and atomic-cell reads,
+//   stores, and storage shapes.
+// - `field_access`: resolves record, mixed-common, sum-case, and element-leaf
+//   field reads and stores.
+// - `collection_views` & `byte_views`: resolve slice/collection views,
+//   representation-recast scaling, and bounded/borrowed byte fields.
+// - `scalar_codecs`: resolves `ScalarStorageCodec`, authored bit fragments,
+//   and conventional sum layouts.
+//
+// Shared primitives live here: `RuntimeElement` matching, alignment rounding,
+// `stack_pointer_offset`, and `runtime_span_within_storage` bounds checks.
+
+// Scope boundary: every query here is a pure lookup over already-admitted
+// `NativeGeometry` layouts; it refuses unresolved or out-of-bounds paths by
+// returning `None` rather than synthesizing layouts or emitting diagnostics.
 
 use crate::native_geometry::NativeGeometry;
 use calling_conventions::{IndirectPointerLocation, ValueLocation, ValuePlacement, ValueShape};
@@ -132,8 +148,8 @@ pub fn scalar_shape(scalar: impl Into<ScalarType>) -> Option<ValueShape> {
 pub struct RuntimeElement {
     pub index: semantic_vocabulary::ValueId,
     pub obligation: semantic_vocabulary::ObligationId,
-    pub stride: u32,
-    pub extent: Option<u64>,
+    pub stride: u32,         // Byte stride per element.
+    pub extent: Option<u64>, // Static upper bound on element count, if known.
 }
 
 pub fn runtime_indices_match(
@@ -154,6 +170,9 @@ enum RuntimeReach {
     Last(u64),
 }
 
+// Computes the maximum byte offset reachable across all runtime index
+// dimensions. A zero-extent dimension makes the access unreachable, so
+// `RuntimeReach::Empty` trivially passes storage-bounds checks.
 fn runtime_reach(elements: &[RuntimeElement]) -> Option<RuntimeReach> {
     if elements.iter().any(|element| element.extent == Some(0)) {
         return Some(RuntimeReach::Empty);

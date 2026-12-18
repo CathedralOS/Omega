@@ -1,24 +1,4 @@
-/*
-  Additive zero-copy `ValueRange` side-table over frozen, Stage-03-checked
-  `TerminalMachine` contracts.
-
-  Stage 03 (`06_lowered-program-to-checked-program`) proves integer intervals
-  from `requires` / `ensures` clauses and narrow scalar types, then publishes a
-  certified `TerminalModule`. Native admission extracts closed integer intervals
-  and direct order relations between immutable entry parameters. It shares
-  the `Arc`-backed `ProvedValueRanges` table through `AbstractOperationPlan`,
-  `TargetOperationPlan`, `LegalizedOperationPlan`, and `SelectedProgramContracts`.
-
-  Soundness (Invariant-Window Rule):
-  - Only facts proved for immutable SSA `ValueId`s at their definition site are
-    recorded (entry parameters from proved `MachineContract::requires` and
-    `source_checked_requires`; scalar return values from proved
-    `MachineContract::ensures`).
-  - Mutable storage places and struct type invariants are never attached here,
-    so no range can leak across an invariant restoration window or store.
-  - Branch-local facts are not recorded here; every entry dominates the entire
-    definition-to-use lifetime of its SSA `ValueId`.
-*/
+// Closed integer interval arithmetic, 3-bit value-order algebra, and `Arc`-backed `ProvedValueRanges` side-tables extracted from checked `TerminalMachine` contracts.
 
 use semantic_vocabulary::{
     IntegerMathLiteral, IntegerMathTerm, IntegerSign, IntegerValue, MachineId, Proposition,
@@ -30,7 +10,7 @@ use terminal_psi::{TerminalMachine, TerminalMachineResult};
 /// Closed integer interval `[min, max]` proved for one immutable SSA value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ValueRange {
-    pub min: i128,
+    pub min: i128, // Must satisfy `min <= max`; `ValueRange::new` rejects empty intervals.
     pub max: i128,
 }
 
@@ -708,7 +688,7 @@ impl MachineValueRanges {
 /// Possible mathematical orderings of two fixed integer values. A path
 /// restricts this set by intersection. Alternative paths combine by union.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ValueOrder(u8);
+pub struct ValueOrder(u8); // 3-bit mask: bit 0 = `<`, bit 1 = `==`, bit 2 = `>`; `0` means contradictory premises.
 
 impl ValueOrder {
     pub const LESS: Self = Self(1);
@@ -832,10 +812,15 @@ pub struct SealedIndexOrder {
 }
 
 /// Immutable shared ranges and order facts. Site facts never seed entry.
+// Soundness (invariant-window rule): only facts proved for immutable SSA
+// `ValueId`s at their definition site (`requires` / `source_checked_requires`
+// for entry parameters; `ensures` for scalar returns) live in `machines`.
+// Mutable storage places, struct invariants, and branch-local facts are never
+// stored here so ranges cannot leak across restoration windows or stores.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProvedValueRanges {
-    machines: Arc<[MachineFacts]>,
-    index_orders: Arc<[SealedIndexOrder]>,
+    machines: Arc<[MachineFacts]>, // Sorted by `MachineId` for binary search.
+    index_orders: Arc<[SealedIndexOrder]>, // Sorted by `Ord` so per-machine slices partition cleanly.
     /// Opt-in additive native fact-transport side-table (`None` allocates 0 heap bytes).
     fact_transport: Option<Arc<crate::fact_transport::NativeFactTransportTable>>,
 }

@@ -1,4 +1,5 @@
-//! Join a hosted receiver's sealed semantic entry and private RAM to its physical ABI.
+// Support module validating hosted receiver entry arguments, physical ABI contracts, and private entry RAM custody.
+
 use crate::issuer::ProgramEntryContractIssuer;
 use crate::{ProgramEntryPhysicalContractPlan, SelectedProgramEntrySignature};
 use diagnostics::Diagnostic;
@@ -339,6 +340,7 @@ pub fn validate_entry_arguments(
                         1 => IndirectPointerLocation::Register(MachineRegister::X86Rdx),
                         2 => IndirectPointerLocation::Register(MachineRegister::X86R8),
                         3 => IndirectPointerLocation::Register(MachineRegister::X86R9),
+                        // Microsoft x64 reserves 32 bytes of home/shadow space before the 5th argument.
                         4 => IndirectPointerLocation::Stack {
                             stack_byte_offset: 32,
                             alignment: 8,

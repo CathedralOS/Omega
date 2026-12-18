@@ -1,23 +1,21 @@
 #![forbid(unsafe_code)]
 
-/*
-Abstract operations describe the executable program consumed by Omega's optimizer
-and target lowering. Terminal Psi is the portable semantic product, in memory as
-well as on the wire; serializing it is not what creates this boundary.
+// We define `AbstractOperationPlan` and the target-neutral executable
+// vocabulary consumed by Omega's optimization unit and target lowering.
+// Lowering from Terminal Psi extracts the admitted execution closure, erases
+// mathematical arguments, normalizes scalar operations, and makes runtime
+// storage and affine cleanup explicit. Blocks own their operation sequences
+// and edge transfers so downstream stages derive SSA definitions, uses,
+// effects, and facts directly from these blocks rather than rebuilding another
+// partition of a flat instruction stream.
 
-Lowering extracts the admitted execution closure, erases mathematical arguments,
-normalizes scalar operations and makes runtime storage and cleanup explicit.
-Blocks own their operation sequences and edge transfers. The optimizer derives
-SSA definitions, uses, effects and rewrite facts from these same blocks rather
-than reconstructing another partition of a flat instruction stream.
-
-The operation vocabulary remains target-neutral. Native admission can already
-close layout and lifecycle choices and select the execution closure; physical
-ABI placements, register classes and instruction encodings belong to later forms.
-Retained contracts and semantic identities preserve the relationship with the
-authorized Psi product; neither copied evidence nor these data records grant
-execution authority.
-*/
+// Terminal Psi is the portable semantic product in memory as well as on the
+// wire; serializing it is not what creates this boundary. This crate stays
+// target-neutral even when native admission has already closed layout and
+// lifecycle choices: physical ABI placements, register classes, and
+// instruction encodings belong to later stages. Retained contracts and
+// semantic identities preserve the link to the authorized Psi product, and
+// neither copied evidence nor these data records grant execution authority.
 
 use semantic_vocabulary::{BoundaryMachineId, MachineId, StructuralTypeId};
 use terminal_psi::{
@@ -27,15 +25,15 @@ use terminal_psi::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbstractOperationPlan {
-    pub psi: TerminalPsiIdentity,
+    pub psi: TerminalPsiIdentity, // Authorized Terminal Psi product this plan was lowered from.
     pub entry: MachineId,
     pub structural_types: StructuralTypeCatalog, // Structural declarations and admitted layout/lifecycle relationships retained for ABI planning.
     pub boundary_machines: Vec<BoundaryMachineDeclaration>, // Exact bodyless boundary declarations available to Unit operations.
     pub provider_candidates: Vec<ProviderCandidateConformance>, // Verifier-approved checked provider catalog.
     pub callables: terminal_psi::TerminalCallableCatalog,
     pub identities: terminal_psi::TerminalIdentityTable, // Sealed identity table every `TerminalIdentityIndex` on this plan resolves against.
-    pub functions: Vec<AbstractFunction>,
-    pub proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
+    pub functions: Vec<AbstractFunction>, // Dense 1-based `MachineId` lookup fast path with linear fallback.
+    pub proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges, // Source-proved scalar ranges carried forward for lowering.
 }
 
 impl AbstractOperationPlan {

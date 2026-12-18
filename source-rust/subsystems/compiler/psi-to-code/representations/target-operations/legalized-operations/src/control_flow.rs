@@ -1,4 +1,11 @@
-//! Prepared scalar control graphs use shared arithmetic and operand records.
+// Legalized scalar control-flow graphs and structural case-branch successors.
+//
+// This module re-exports the legalized CFG IR (`LegalizedScalarFunction`,
+// blocks, instructions, terminators, and value bindings) from `scalar_graph`
+// alongside shared arithmetic/payload records from `target_vocabulary`. It
+// also defines `LegalizedStructuralCaseSuccessor`, which carries the case tag,
+// extracted scalar payloads, structural bindings, affine cleanup actions, and
+// work settlements for one arm of a `StructuralCase` terminator.
 
 mod scalar_graph;
 pub use scalar_graph::{
@@ -24,7 +31,7 @@ pub struct LegalizedStructuralCaseSuccessor {
     pub edge: EdgeId,
     pub target: BlockId,
     pub case: StructuralCaseId,
-    pub case_tag: u64,
+    pub case_tag: u64, // Discriminant value matched to select this arm.
     pub payloads: Vec<LegalizedStructuralCasePayload>,
     pub structural_bindings: Vec<LegalizedStructuralBinding>,
     pub cleanup_actions: Vec<terminal_psi::TerminalAffineCleanupAction>,

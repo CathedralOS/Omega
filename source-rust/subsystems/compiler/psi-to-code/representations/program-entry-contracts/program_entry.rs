@@ -1,4 +1,26 @@
-//! The selected ProgramEntry declaration, target arrival contract and storage binding.
+// Anchor for program-entry contracts: the selected `ProgramEntry` signature,
+// target physical arrival plan, storage-entry schema binding, and hosted
+// receiver admission.
+//
+// `entry_signature` captures a source-independent declaration and `Extent`
+// layout, hashing interned identity text (never frontend arena ordinals) into
+// a durable `ProgramEntrySignatureIdentity`. `physical_contract` pairs the
+// target slot with its interned physical arrival types and `BoundaryEntryPlan`,
+// `storage_binding` links a `ProgramStorageEntry::enter` slot to its service
+// schema, and `hosted_receiver` checks that a hosted receiver's semantic entry,
+// legalized ABI, and private entry RAM recipes agree with the target profile.
+// `AdmittedPhysicalEntry` and `hosted_receiver::AdmittedHostedReceiver` seal
+// those validated records behind `issuer::ProgramEntryContractIssuer`, a
+// capability token held only by `target-bound-program`.
+//
+// Scope boundary: this crate validates and seals entry contract records and
+// hosted receiver argument placement; it does not emit entry trampolines or
+// allocate private entry RAM.
+//
+// Provenance: unit tests live inline in `entry_signature.rs`,
+// `physical_contract.rs`, and `storage_binding.rs`, and `compile_fail`
+// doc-tests on `AdmittedPhysicalEntry` pin the issuer capability boundary.
+
 #![forbid(unsafe_code)]
 
 #[path = "issuer/src/lib.rs"]

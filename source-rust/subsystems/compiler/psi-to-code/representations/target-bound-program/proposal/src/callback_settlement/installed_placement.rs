@@ -1,3 +1,5 @@
+// Role: settles `NativeCallbackPlacement`s for installed interrupt registrations and verifies the unique timer destination slot commitment.
+
 use application_identity::callback_declarations::PrivateCallbackSlotSelection;
 use calling_conventions::{BoundaryCallingApplication, NativePlace};
 use provider_correspondence::callbacks::NativeCallbackPlacement;

@@ -1,3 +1,5 @@
+// Unit tests for `conventional_float_class_layout` derivation and malformed-declaration rejection.
+
 use super::conventional_float_class_layout;
 use calling_conventions::ValueShape;
 use semantic_vocabulary::{ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId};

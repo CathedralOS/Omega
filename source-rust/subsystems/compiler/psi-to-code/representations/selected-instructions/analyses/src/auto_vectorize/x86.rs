@@ -1,6 +1,4 @@
-//! Choose a legal register width before changing the CFG. The index stays in
-//! elements, so one SIB scale per access covers both sides of a narrowing map.
-//! A 256-bit result always has a 256-bit scalar type, including spill slots.
+// Plans x86-64 SSE/AVX2 register width and instruction mappings for a `VectorizableLoop` and schedules destructive two-address SSE operands.
 
 use super::*;
 use selected_instructions::{

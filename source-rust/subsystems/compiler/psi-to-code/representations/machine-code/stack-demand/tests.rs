@@ -1,3 +1,5 @@
+// Unit tests for physical stack demand composition, fail-closed error cases, hosted propagation, and deep DFS.
+
 use super::*;
 use semantic_vocabulary::{MachineId, OperationId};
 use target::NativeTarget;

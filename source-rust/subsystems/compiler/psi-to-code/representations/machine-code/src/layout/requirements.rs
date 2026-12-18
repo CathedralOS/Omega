@@ -1,6 +1,6 @@
-//! Control and relocation obligations of an encoded program. These records
-//! contain no source operands or virtual-register definitions. Their control rows
-//! describe the encoded blocks whose bytes layout places.
+// Control-flow, alternative-size, and relocation obligations extracted during encoding
+// so layout can place blocks without inspecting source operands or virtual-register defs.
+
 use selected_instructions::{
     MachineAlternativeKey, MachineEncodedEffects, MachineSizeKnowledge, SelectedBlockId,
     SelectedImageAddressReference, SelectedInstructionId,
@@ -23,6 +23,7 @@ pub struct EncodedLayoutFunction {
 }
 impl EncodedLayoutFunction {
     pub fn block(&self, id: SelectedBlockId) -> Option<&EncodedLayoutBlock> {
+        // Fast path when blocks are stored in dense 0-based `SelectedBlockId` order.
         if let Some(block) = self.blocks.get(id.0 as usize)
             && block.id == id
         {

@@ -1,16 +1,12 @@
-/*
-  Keep the program's entry call tied to the exact artifact and provider that
-  established it. Checked entry settlement records the crossed boundary, target
-  machine and provider plan; realization reads them from the verified input.
-*/
+// Role: retains the settled program-entry boundary call, target machine, and provider plan digest for downstream native realization.
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProgramEntryCall {
-    boundary: BoundaryMachineId,
-    entry: psi_publication_records::CheckedProgramEntryTerminalReceipt,
-    callee: MachineId,
-    provider_plan: semantic_vocabulary::provider_identity::ProviderPlanDigest,
+    boundary: BoundaryMachineId, // Boundary crossed by the program entry call.
+    entry: psi_publication_records::CheckedProgramEntryTerminalReceipt, // Checked entry receipt carrying the source signature identity.
+    callee: MachineId, // Concrete target machine invoked across `boundary`.
+    provider_plan: semantic_vocabulary::provider_identity::ProviderPlanDigest, // Digest of the provider plan that settled this call.
 }
 
 impl SelectedProgramEntryCall {

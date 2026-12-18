@@ -1,4 +1,4 @@
-//! Source correspondence is checked before the instruction graph is retired.
+// Support module projecting source-correspondence and control-flow provenance (`FragmentOrigins`) before the instruction graph is retired.
 use machine_code::fragment_origins::*;
 use machine_code::{
     FunctionFragmentConditionalBranchPredicate, FunctionFragmentControlProvenance,

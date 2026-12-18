@@ -1,12 +1,20 @@
-/*
-  Native `ProgramEntry` settlement and independent replay
-  (`validate_native_program_entry_settlement`,
-  `ValidatedNativeProgramEntrySettlement`).
+// We validate and seal a native `ProgramEntry` settlement against its
+// canonical Terminal artifact, checked entry receipt, and target profile.
+// `validate_native_program_entry_settlement` checks target ownership, paired
+// semantic/physical calling plans (`calling_plans`), source signature and
+// machine identity, closed artifact seal, optional `PhysicalProgramEntry`
+// adapter custody (`physical_adapter`), target-context entry selection,
+// unique machine multiplicity, and empty erased invocation inputs.
+//
+// Once sealed in `ValidatedNativeProgramEntrySettlement`, callers can issue
+// `AdmittedHostedReceiver` (for hosted targets) or `AdmittedPhysicalEntry`
+// (for UEFI physical adapters or direct `UefiPhysicalImage` entries), and
+// `semantic_call::bind_selected_program_entry_call` resolves the selected
+// `ProgramStorageEntry` boundary call when present.
 
-  Pairs the selected source entry declaration with its evaluated calling
-  contracts, replays the canonical Terminal artifact and target machine
-  selections, and seals owned entry custody.
-*/
+// This module verifies entry contracts and seals custody records; it does not
+// emit entry stubs, allocate private entry RAM, or run provider selection.
+
 mod calling_plans;
 mod model;
 mod physical_adapter;

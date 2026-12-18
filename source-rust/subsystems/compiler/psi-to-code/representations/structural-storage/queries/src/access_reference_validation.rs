@@ -1,11 +1,4 @@
-/*
-We validate the consistency of retained native access-reference backings and
-derive borrowed-view formations from compiler-owned lifecycle declarations.
-When a structural carrier is bound to an ordinary RAM, resident, or borrowed-
-extent plan, we verify that its source type, schema, view carrier, storage
-correspondence, and owner base/length fields match the authenticated plan
-without granting provider admission, active loans, or concrete addresses.
-*/
+// Role: validates retained `AccessReferenceBacking` plans and derives borrowed-view formations from view lifecycle declarations.
 
 use operation_operands::access_references::AccessReferenceBacking;
 use semantic_vocabulary::StructuralTypeId;
@@ -87,6 +80,7 @@ pub fn borrowed_view_formation(
         .access_lifecycles()
         .iter()
         .find(|plan| plan.boundary == declaration.id)?;
+    // Vacant and resident roles belong to owning/resident lifecycles, not pure borrowed views.
     if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::View
         || plan.storage.vacant.is_some()
         || plan.storage.resident.is_some()

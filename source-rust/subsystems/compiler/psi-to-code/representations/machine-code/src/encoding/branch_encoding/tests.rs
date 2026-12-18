@@ -1,3 +1,5 @@
+// Unit tests for branch displacement range checks, patching, and malformed-template refusal.
+
 use super::*;
 use selected_instructions::{MachineAlternativeFamily, MachineEncodedEffects};
 

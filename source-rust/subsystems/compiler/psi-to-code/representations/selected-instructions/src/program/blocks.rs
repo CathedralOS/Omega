@@ -1,15 +1,4 @@
-/*
-  Ordered selected basic-block storage sharing immutable block contents and
-  lazy mechanical lookup summaries.
-
-  Register-pressure recovery edits only a few blocks of one function; cloning
-  that function must not duplicate every instruction and operand vector in
-  unrelated blocks. `SelectedBlocks` stores a vector of shared `Arc<BlockEntry>`
-  rows where each entry retains its `SelectedBlock` alongside its lazy
-  mechanical bitset lookup (`BlockLookup`) and frame slot event summary
-  (`BlockSlotSummary`). Every mutable route detaches the entry and clears its
-  lazy derivations before handing out `&mut SelectedBlock`.
-*/
+// Copy-on-write basic-block storage (`SelectedBlocks`) pairing each `SelectedBlock` with lazy `OnceLock` bitset lookups and slot-event summaries.
 
 use crate::CopyAffinity;
 use crate::SelectedInstructionKind::Load64;
@@ -42,8 +31,8 @@ impl Eq for SelectedBlocks {}
 
 pub struct BlockEntry {
     block: SelectedBlock,
-    lookup: OnceLock<BlockLookup>,
-    slot_summary: OnceLock<BlockSlotSummary>,
+    lookup: OnceLock<BlockLookup>, // Cleared on every mutable detach; never shared across mutated clones.
+    slot_summary: OnceLock<BlockSlotSummary>, // Cleared on every mutable detach.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,8 +66,8 @@ struct SparseBitSet(Vec<(u32, u64)>);
 /// `finish()`.
 #[derive(Default)]
 struct BitSetBuilder {
-    dense: Vec<u64>,
-    overflow_words: Vec<(u32, u64)>,
+    dense: Vec<u64>, // Direct-indexed bitset words for `word < MAX_DENSE_WORDS` (IDs `0..65_536`).
+    overflow_words: Vec<(u32, u64)>, // Open-addressed table for `word >= MAX_DENSE_WORDS`; `word == 0` marks empty.
     overflow_occupied: usize,
 }
 
@@ -370,6 +359,8 @@ struct BlockLookup {
     has_malformed_copy: bool,
 }
 
+// Detaching a shared `BlockEntry` via `Arc::make_mut` must start with empty
+// `OnceLock`s so mutations to the detached block never observe stale caches.
 impl Clone for BlockEntry {
     fn clone(&self) -> Self {
         Self {
@@ -908,6 +899,8 @@ impl fmt::Debug for BlockEntry {
     }
 }
 
+// Every mutable block accessor routes through `detach` so even uniquely owned
+// entries drop their lazy lookup and slot summaries before mutation.
 fn detach(entry: &mut Arc<BlockEntry>) -> &mut SelectedBlock {
     let entry = Arc::make_mut(entry);
     entry.lookup.take();

@@ -1,6 +1,5 @@
 // We verify that a quotient copy or representative call adaptation is licensed
-// by the retained `TerminalQuotientCatalog`. These checks preserve source
-// admission across optimization and lowering without re-proving theorem truth.
+// by the retained `TerminalQuotientCatalog` without re-proving theorem truth.
 
 use crate::{AbstractOperation, AbstractStructuralCallResult, StructuralTypeCatalog};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralTypeId};

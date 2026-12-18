@@ -1,10 +1,12 @@
+// Settles Terminal boundary-application demands against retained native bindings and selected provider plans.
+
 use diagnostics::Diagnostic;
 
 pub struct BoundaryApplicationSettlement<'input> {
     pub selected_provider_plans: &'input build_providers::selections::SelectedProviderPlanFacts,
     pub selected_provider_provenance:
         Vec<provider_admission::CompilerIntrinsicPlanProvenance<'input>>,
-    pub calling_applications: Vec<calling_conventions::BoundaryCallingApplication>,
+    pub calling_applications: Vec<calling_conventions::BoundaryCallingApplication>, // Unique per calling ABI identity when native bindings are present.
 }
 
 impl BoundaryApplicationSettlement<'_> {
@@ -54,6 +56,8 @@ pub fn settle(
         )
         .collect::<Vec<_>>();
     let module = artifact.semantic_module();
+    // When no native bindings were admitted, every demand goes straight to
+    // provider correspondence without splitting the demand list.
     let native_realizations = if native_bindings.rows.is_empty() {
         let provider_realizations = provider_correspondence::select_boundary_applications(
             &provenance,
@@ -89,6 +93,9 @@ pub fn settle(
                 provider_demands.push(demand.clone());
                 continue;
             };
+            // Native bindings supply a concrete ABI realization directly, so
+            // any unapplied type/value arguments mean the demand was not fully
+            // specialized before settlement.
             if !matches!(
                 demand.application(),
                 terminal_psi::BoundaryApplication::Empty

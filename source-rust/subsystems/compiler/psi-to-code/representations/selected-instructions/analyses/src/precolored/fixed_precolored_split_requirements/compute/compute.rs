@@ -1,3 +1,6 @@
+// Validates shared plan roots, dispatches per-function split-requirement
+// derivation, and seals work-budget usage into `FixedPrecoloredSplitRequirementPlan`.
+
 mod cuts;
 mod function;
 mod partition;

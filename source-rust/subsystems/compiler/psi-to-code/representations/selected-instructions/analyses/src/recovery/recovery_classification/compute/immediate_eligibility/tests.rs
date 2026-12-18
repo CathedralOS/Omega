@@ -1,3 +1,6 @@
+// Unit test verifying that `is_fixed_unsigned_u64` accepts only concrete
+// unsigned 64-bit non-address integer types.
+
 use super::is_fixed_unsigned_u64;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, MachineId, ScalarType, ValueId, WidthParameter,

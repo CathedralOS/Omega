@@ -1,3 +1,5 @@
+// Unit tests for `derive_early_clobbers` and `derive_tied_pairs`, covering cross-instruction ties, missing tie targets, and repeated input reads.
+
 use super::*;
 use arena::{Arena, HandleSpan};
 use register_model::RegisterClassId;

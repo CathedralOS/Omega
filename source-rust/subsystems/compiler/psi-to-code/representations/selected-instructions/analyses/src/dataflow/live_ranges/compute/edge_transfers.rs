@@ -1,3 +1,5 @@
+// Derives `EdgeRegisterTransfer` rows pairing each live-in block parameter with its incoming argument across CFG successor edges.
+
 use crate::LiveRangeError;
 use selected_instructions::{EdgeRegisterTransfer, FunctionLiveness};
 use selected_instructions::{SelectedFunction, terminator_successors};

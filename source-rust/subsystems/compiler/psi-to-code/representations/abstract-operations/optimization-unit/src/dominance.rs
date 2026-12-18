@@ -1,13 +1,24 @@
-//! Keep exact dominator membership without copying a tree of block IDs for
-//! every block. Every declared block participates, including unreachable ones;
-//! the equations retain the original greatest fixed point.
+// We compute exact dominator sets for a function's block graph using packed
+// 64-bit bitsets over a sorted block roster (`blocks`). The solver builds an
+// outgoing CSR adjacency table from incoming edges, orders blocks in iterative
+// reverse postorder (starting from `entry_position` when present, then any
+// disconnected roots), and runs a dirty-worklist greatest fixed point. When
+// `block_count <= 64` (`word_count == 1`), a specialized scalar `u64` loop
+// avoids scratch-buffer allocations and slice copies on every node update.
+
+// Scope boundary: every declared block participates, including unreachable
+// blocks and graphs whose entry is absent, matching the original greatest-
+// fixed-point equations without imposing reachability or inventing a root.
+
+// Exhaustive small-graph equivalence checks and 63/64/65/192/8192-block
+// word-boundary tests live in `dominance/tests.rs`.
 
 use semantic_vocabulary::BlockId;
 
 pub struct DominatorSets {
-    blocks: Vec<BlockId>,
-    word_count: usize,
-    rows: Vec<u64>,
+    blocks: Vec<BlockId>, // Sorted strictly ascending; bit position `p` corresponds to `blocks[p]`.
+    word_count: usize, // `blocks.len().div_ceil(64)`; stride of each block's bitset row in `rows`.
+    rows: Vec<u64>, // Flat `blocks.len() * word_count` bit matrix; unused high bits in the tail word are masked to 0.
 }
 
 fn find_block_position(blocks: &[BlockId], block: BlockId) -> Option<usize> {
@@ -59,7 +70,7 @@ impl std::fmt::Debug for DominatorSet<'_> {
 }
 
 struct AdjacencyCsr {
-    offsets: Vec<u32>,
+    offsets: Vec<u32>, // Length `block_count + 1`; node `n`'s successors live in `targets[offsets[n]..offsets[n + 1]]`.
     targets: Vec<u32>,
 }
 
@@ -115,6 +126,8 @@ pub(super) fn solve(
     let outgoing = AdjacencyCsr::from_incoming(block_count, inc_offsets, inc_sources);
     let order = reverse_postorder(&outgoing, block_count, entry_position);
     let mut rows = vec![u64::MAX; block_count * word_count];
+    // Clear unused high bits in the final word so unused bit positions never
+    // appear set when inspecting raw rows or comparing word slices.
     if !block_count.is_multiple_of(64) {
         let last_mask = (1u64 << (block_count % 64)) - 1;
         for position in 0..block_count {

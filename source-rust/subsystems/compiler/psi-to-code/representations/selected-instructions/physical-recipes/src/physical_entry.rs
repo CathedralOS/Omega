@@ -1,4 +1,4 @@
-//! Checked stack-switch instructions and their physical-entry requirements.
+// Physical-entry program recipes pairing stack-switch plans with arrival-stack and CPU requirements.
 use crate::{
     PhysicalRecipe,
     physical_stack_switch::{PhysicalIncomingStackRequirement, StackSwitchPlan},
@@ -48,9 +48,9 @@ pub struct PlannedRequirements<Contract> {
     pub adapter: semantic_vocabulary::MachineId,
     pub contract: Contract,
     pub stack: PhysicalEntryStackRequirement,
-    pub stack_bytes: u64,
-    pub alignment: u64,
-    pub minimum_stack_bytes: u64,
+    pub stack_bytes: u64, // Planned private stack allocation size in bytes.
+    pub alignment: u64,   // Required stack base alignment in bytes.
+    pub minimum_stack_bytes: u64, // Minimum stack bytes required for safe arrival and execution.
     pub installed_scopes: Vec<(
         semantic_vocabulary::MachineId,
         semantic_vocabulary::OperationId,

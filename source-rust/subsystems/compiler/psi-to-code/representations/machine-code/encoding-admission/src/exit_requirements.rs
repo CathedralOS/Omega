@@ -1,3 +1,5 @@
+// Support module projecting per-function return, trap, process-exit, and non-return effect requirements from a `PostAllocationMachineProgram` and its `SelectedFormEncoding`.
+
 use machine_code::exit_requirements::*;
 use machine_code::{
     SelectedFormEncodedRowStore, SelectedFormEncoding, SelectedFormEncodingRow,

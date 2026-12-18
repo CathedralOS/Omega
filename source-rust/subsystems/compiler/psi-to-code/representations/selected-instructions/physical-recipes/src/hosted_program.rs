@@ -1,4 +1,4 @@
-//! A hosted entry's chosen instructions, import stubs and matching custody.
+// Hosted entry recipe bundle pairing entry operations, import stubs, and stack/BSS backing geometry.
 
 use crate::{PhysicalRecipe, hosted_entry::HostedEntryProgram, imports::PhysicalImportProgram};
 
@@ -22,8 +22,8 @@ impl<Origin, Context> HostedProgram<Origin, Context> {
 /// supplies the BSS origin when it places the continuation, stack and receivers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostedStackLayout {
-    pub stack_byte_count: u64,
-    pub private_ram: Vec<PrivateRamExtent>,
+    pub stack_byte_count: u64, // Total owned stack reservation in bytes.
+    pub private_ram: Vec<PrivateRamExtent>, // Contiguous BSS extents for private RAM and observation headers.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

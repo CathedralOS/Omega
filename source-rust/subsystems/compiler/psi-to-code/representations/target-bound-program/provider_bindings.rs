@@ -1,3 +1,5 @@
+// Scoped provider bindings and checked-adapter rows retained from selected Build provider plans for a native entry.
+
 use crate::builtins::SelectedCompilerBuiltin;
 
 /// Provider rows selected for the reachable boundaries of one native entry.
@@ -21,8 +23,8 @@ pub struct SelectedProviderAdapter {
 /// Adapter rows derived from one selected provider closure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProviderAdapters {
-    selection: build_providers::selections::SelectedProviderClosureDigest,
-    rows: std::sync::Arc<[SelectedProviderAdapter]>,
+    selection: build_providers::selections::SelectedProviderClosureDigest, // Preserved even after `without_imports` or `with_direct_checked_adapters` adjusts `rows`.
+    rows: std::sync::Arc<[SelectedProviderAdapter]>, // Shared across clones; replaced with a fresh `Arc` only when rows change.
 }
 
 impl SelectedProviderAdapters {
@@ -44,6 +46,8 @@ impl SelectedProviderAdapters {
         if imported.is_empty() || self.rows.is_empty() {
             return self;
         }
+        // Avoid allocating a sorted scratch buffer for tiny import lists; switch
+        // to binary search once `imported` has more than 4 digests.
         let sorted_imported: Option<Vec<[u8; 32]>> =
             if imported.len() > 4 && !imported.is_sorted_by_key(|digest| *digest.as_bytes()) {
                 let mut digests: Vec<[u8; 32]> =

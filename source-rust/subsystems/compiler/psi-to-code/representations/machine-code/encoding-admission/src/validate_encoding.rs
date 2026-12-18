@@ -1,9 +1,15 @@
-//! Validate current machine encodings and replay explicitly retained originals.
-//!
-//! Frame equations and contract projections are shared with the producer, as
-//! before this split. Byte validation uses the independent ISA decoders; call
-//! template comparison retains its existing shared-recipe limitation. No
-//! producer stage or callback is an input to these checks.
+// We validate current `SelectedFormEncoding` artifacts and independently replay explicitly
+// retained originals for audit. `validate_current_selected_form_encoding` checks encoded bytes
+// against the current instruction, physical, and frame columns;
+// `validate_optimized_layout_independent_selected_form_encoding` additionally replays the
+// original allocation inputs, recomputes `EncodedProgramContext`, `layout_requirements`, and
+// `exit_requirements`, and verifies they match the carried artifact.
+//
+// Scope boundary: frame equations (`frame_address`) and contract projections
+// (`layout_requirements`, `exit_requirements`, `fragment_origins`) are shared with the producer,
+// while instruction byte validation (`validation`, `control_encoding`) decodes through the
+// independent ISA decoders (`isa_x86_64`, `isa_aarch64`). No producer stage or callback is an
+// input to these checks. Call template comparison retains its existing shared-recipe limitation.
 
 #![forbid(unsafe_code)]
 mod control_encoding;

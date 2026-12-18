@@ -1,3 +1,6 @@
+// Unit tests verifying target-specific register reservation enforcement across
+// both default and explicit-allowlist allocator availability policies.
+
 use super::{AllocatorAvailabilityError, materialize_allocator_availability};
 use register_environment::baseline_target_register_environment;
 use register_homes::AllocatorAvailabilityPolicy;

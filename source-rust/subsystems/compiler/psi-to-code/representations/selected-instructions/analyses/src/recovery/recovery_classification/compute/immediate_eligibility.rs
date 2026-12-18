@@ -1,3 +1,7 @@
+// Checks whether a selected spill victim is a single-block fixed unsigned
+// 64-bit `MaterializeI64` value with clean provenance and at least one flexible
+// future use eligible for rematerialization.
+
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedInstruction, SelectedInstructionKind, VirtualRegisterId, VirtualRegisterOrigin,
@@ -54,6 +58,9 @@ pub(super) fn classify(
         return no_recovery(NoAdmittedRecoveryReason::FutureFixedUse);
     }
     let defining = unique_definition(function, selected, victim.id, defining_id)?;
+    // Reject proof-bearing arithmetic definitions explicitly so we never
+    // rematerialize an operation that carries proof obligations instead of a
+    // pure constant.
     match defining.kind {
         SelectedInstructionKind::ExactAddI64 { .. }
         | SelectedInstructionKind::ExactAddI64Immediate { .. }
@@ -107,6 +114,9 @@ pub(super) fn classify(
     )
 }
 
+// Scans every block and instruction (including terminators) to fail closed
+// with `VictimMismatch` if `victim` has multiple definitions or does not match
+// the instruction recorded in `victim.origin`.
 fn unique_definition(
     function: usize,
     selected: &selected_instructions::SelectedFunction,

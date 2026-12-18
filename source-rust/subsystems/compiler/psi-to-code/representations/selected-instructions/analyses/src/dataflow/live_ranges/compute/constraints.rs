@@ -1,3 +1,5 @@
+// Derives `EarlyClobberConstraint` and `DistinctUseDefTie` tables from operand positions while rejecting unsupported early-clobber/tie combinations.
+
 use super::{
     DistinctUseDefTie, EarlyClobberConstraint, EarlyClobberUse, LiveRangeError,
     RegisterOperandAccess, after_point, before_point,
@@ -7,6 +9,7 @@ pub(crate) fn derive_early_clobbers(
     function: usize,
     liveness: &selected_instructions::FunctionLiveness,
 ) -> Result<Vec<EarlyClobberConstraint>, LiveRangeError> {
+    // Most functions have no early-clobber operands; one flat scan over the arena avoids per-block traversal.
     if !liveness
         .operand_positions
         .storage_slice()
@@ -168,6 +171,7 @@ pub(crate) fn derive_tied_pairs(
     function: usize,
     liveness: &selected_instructions::FunctionLiveness,
 ) -> Result<Vec<DistinctUseDefTie>, LiveRangeError> {
+    // Most functions have no tied operands; short-circuit before scanning blocks.
     if !liveness
         .operand_positions
         .storage_slice()

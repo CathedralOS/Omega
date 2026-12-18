@@ -1,3 +1,7 @@
+// Authoritative catalog mapping `AllocationRecovery` optimization flags to
+// their recovery procedures, allocator-availability requirements, and
+// composition rules.
+
 //! Catalog of allocation-recovery rules and their register-availability policies.
 
 use optimization_core::{
@@ -143,6 +147,10 @@ pub fn selected_allocation_recovery(
                 selected,
             ))?;
         let next = *entry.payload();
+        // Only `RuntimeSearch` flags compose (by bitwise OR); `FixedViewCopies`
+        // and `PressureRematerialization` own dedicated availability and
+        // rewriting contracts, so combining them with any other rule fails
+        // closed with `UnsupportedComposition`.
         match &mut plan {
             None => plan = Some(next),
             Some(current) => {

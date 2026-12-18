@@ -1,4 +1,4 @@
-//! Function resource bounds carried from physical planning.
+// Per-function temporary stack bounds and physical port-write records carried from physical planning.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FunctionTemporaryStack {

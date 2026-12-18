@@ -1,3 +1,7 @@
+// We verify that `for_each_runtime_index` and `for_each_runtime_index_mut`
+// visit structural path indices in matching operand order without disturbing
+// separate operation-level bounds obligations.
+
 use super::AbstractOperation;
 use crate::{AbstractResult, AbstractStructuralBinding, AbstractStructuralCaseSuccessor};
 use semantic_vocabulary::{

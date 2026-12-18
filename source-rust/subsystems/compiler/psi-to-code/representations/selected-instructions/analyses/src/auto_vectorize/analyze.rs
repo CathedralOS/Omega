@@ -1,3 +1,7 @@
+// Recognizes canonical counted scalar loops at a candidate header block,
+// symbolically lifts the body into a pure `VecDagNode` DAG, and verifies
+// Stage-03 disjointness, bounds, and purity before emitting `VectorizableLoop`.
+
 use super::*;
 
 pub(super) fn analyze_loop_at_header(

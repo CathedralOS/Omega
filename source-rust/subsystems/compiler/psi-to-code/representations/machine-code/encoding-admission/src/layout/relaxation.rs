@@ -1,4 +1,4 @@
-//! Check layout optimization records against their independently retained inputs.
+// Support module validating x86_64 branch-relaxation records and orchestrating chained layout-optimization replay (`jump_threading`, `relaxation`, `x86_fallthrough`).
 use machine_code::ResolvedMachineLayout;
 use machine_code::layout::evidence::X86BranchRelaxationPolicy;
 use machine_code::layout::evidence::relaxation_identity::{

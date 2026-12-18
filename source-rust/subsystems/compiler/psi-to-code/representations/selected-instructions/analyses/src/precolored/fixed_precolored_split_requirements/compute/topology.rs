@@ -1,12 +1,15 @@
+// Verifies that a virtual register's live-range fragments, legality spans, and
+// edge connectors form a contiguous, topologically ordered tree.
+
 use crate::FixedPrecoloredSplitRequirementError;
 use register_homes::{VirtualLegalitySpan, VirtualRegisterAllocationLegality};
 use selected_instructions::{
     LiveRangeEdgeConnector, LiveRangeFragment, SelectedBlockId, VirtualLiveRange,
 };
 
-const ADMITTED_INLINE_BITS: usize = 256;
-const ADMITTED_OVERFLOW_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
+const ADMITTED_INLINE_BITS: usize = 256; // Block IDs `0..256` live in the inline bitset without heap allocation.
+const ADMITTED_OVERFLOW_INLINE_LIMIT: usize = 16; // Linear scan threshold for overflow block IDs before hashing.
+const EMPTY_SLOT: u32 = u32::MAX; // Sentinel for unoccupied open-addressing slots.
 
 #[inline]
 fn hash_block_id(block: SelectedBlockId) -> u64 {
@@ -15,9 +18,9 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 
 #[derive(Default)]
 struct AdmittedBlockSet {
-    inline_words: [u64; 4],
-    overflow_entries: Vec<SelectedBlockId>,
-    overflow_slots: Option<Box<[u32]>>,
+    inline_words: [u64; 4], // Inline bitset for block IDs `< ADMITTED_INLINE_BITS`.
+    overflow_entries: Vec<SelectedBlockId>, // High block IDs `>= ADMITTED_INLINE_BITS`.
+    overflow_slots: Option<Box<[u32]>>, // Open-addressed hash table over `overflow_entries`, allocated past `ADMITTED_OVERFLOW_INLINE_LIMIT`.
 }
 
 impl AdmittedBlockSet {
@@ -131,6 +134,8 @@ pub(super) fn tree<'a>(
         .iter()
         .map(|connector| (connector.target, Some(*connector)))
         .collect();
+    // Reject blocks with multiple incoming connectors (merge nodes) so the
+    // fragment graph is restricted to a forest/tree.
     if connectors.len() > 1 {
         connectors.sort_unstable_by_key(|&(target, _)| target);
         if connectors.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -180,6 +185,8 @@ pub(super) fn tree<'a>(
             .binary_search_by_key(&fragment.block, |&(target, _)| target)
             .ok()
             .and_then(|pos| connectors[pos].1.take());
+        // Every incoming connector must come from a block already admitted
+        // earlier in `range.fragments`, rejecting back-edges and out-of-order trees.
         match incoming {
             Some(connector) if admitted.contains(connector.source) => {
                 inputs.push(FragmentInput {

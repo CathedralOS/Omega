@@ -1,3 +1,5 @@
+// Checks whether a structural call argument's storage is closed against retaining loans across an unknown callee.
+
 use super::storage_regions::{EstablishedLoanFreedom, storage_cannot_retain_loan};
 use crate::StructuralTypes;
 use crate::unit_validation::structural_catalog::resolve_structural_path;
@@ -14,6 +16,10 @@ pub(crate) fn argument_storage_is_closed(
     let Some(selected) = resolve_structural_path(types, source, path) else {
         return false;
     };
+    // A borrowed whole-place byte sequence holds raw bytes, and an element view
+    // exposes only its element storage; neither can retain an arbitrary loan
+    // outside what the element type itself allows, even though the view wrapper
+    // is itself a borrowed carrier.
     if path.is_empty() && access != StructuralAccess::Owned {
         match types
             .declaration(selected)

@@ -1,4 +1,5 @@
-//! Read-only native wrapper issued for one authenticated core activation call.
+// Read-only native wrapper and split-stack switch stub records issued for authenticated fixed-activation calls.
+
 use semantic_vocabulary::MachineId;
 use target_vocabulary::NormalizedForeignCallBinding;
 
@@ -9,8 +10,8 @@ pub struct EncodedSplitSwitchStub {
     pub caller: MachineId,
     pub callee: MachineId,
     pub bytes: Vec<u8>,
-    pub direct_jump: usize,
-    pub switched_call: usize,
+    pub direct_jump: usize, // Byte offset of the direct-path jump relocation within `bytes`.
+    pub switched_call: usize, // Byte offset of the switched-stack call relocation within `bytes`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,9 +20,10 @@ pub struct EncodedFixedActivationCall<Origin> {
     frame: std::sync::Arc<crate::TargetFrameLayoutPlan>,
     binding: NormalizedForeignCallBinding,
     bytes: Vec<u8>,
-    worker_call: Option<(usize, MachineId)>,
+    worker_call: Option<(usize, MachineId)>, // `(rel32_offset, worker_machine)` when the wrapper calls a regular worker.
     split_switch_stubs: Vec<EncodedSplitSwitchStub>,
     caller_stack_bytes: u64,
+    // `fn(Origin) -> Origin` keeps `Origin` invariant without owning a value or imposing `Send`/`Sync`/drop bounds.
     origin: std::marker::PhantomData<fn(Origin) -> Origin>,
 }
 

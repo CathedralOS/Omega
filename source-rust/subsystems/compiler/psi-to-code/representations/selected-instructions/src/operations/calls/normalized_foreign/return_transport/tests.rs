@@ -1,3 +1,5 @@
+// Unit tests for normalized foreign-call return transport, floating-control envelopes, and private spill reloads.
+
 use super::*;
 use crate::{
     FrameStorageSlotId, SelectedBlockId, SelectedInstructionId, SelectedOperand, VirtualRegister,

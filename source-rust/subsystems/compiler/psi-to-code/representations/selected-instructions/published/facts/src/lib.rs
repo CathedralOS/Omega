@@ -1,5 +1,17 @@
-//! Issued selected-program facts, independent of body publication metadata.
 #![forbid(unsafe_code)]
+
+// Issuer-sealed analysis facts produced by selected optimization (`SelectedFacts`,
+// `SelectedFactsParts`). After liveness, live-range, and optional allocation-legality
+// analyses finish, the producer bundles the selected program, custody core, target register
+// environment, optimization settings, rewrite history, and validated analysis receipts into
+// `SelectedFacts::new(issuer, parts)`. Because `SelectedBodyIssuer` has a private field,
+// consumers can read (`parts()`) or take ownership (`into_parts()`), but cannot construct a
+// replacement `SelectedFacts` from unverified parts.
+//
+// Scope boundary: this crate intentionally excludes `physical_program::NativeBodyFacts`
+// publication metadata so shared analysis crates can consume `SelectedFacts` without
+// coupling to body publication. `selected-body` pairs `SelectedFacts` with `NativeBodyFacts`
+// for the register-allocation handoff.
 
 #[path = "../../issuer/src/lib.rs"]
 pub mod issuer;

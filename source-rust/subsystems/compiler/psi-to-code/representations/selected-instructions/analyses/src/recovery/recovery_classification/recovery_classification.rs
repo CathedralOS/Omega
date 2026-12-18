@@ -1,11 +1,19 @@
-/*
-  Register-pressure recovery eligibility classification
-  (`classify_pressure_recovery`, `ValidatedRecoveryClassifications`).
-
-  Classifies spill-victim candidates across functions for immediate
-  rematerialization or frame-slot spill eligibility under bounded work
-  accounting.
-*/
+// Register-pressure recovery eligibility classification
+// (`classify_pressure_recovery`, `ValidatedRecoveryClassifications`). Given a
+// `SelectedProgramView` along with its `ValidatedLiveRanges`,
+// `ValidatedAllocationLegality`, and `ValidatedSpillChoices`, we validate
+// shared roots and work-budget usage up front (`work_usage::required`), then
+// inspect each function's selected spill victim (`function_classification` and
+// `immediate_eligibility`) to classify it as either an
+// `ImmediateU64RematerializationCandidate` (single-block fixed unsigned 64-bit
+// `MaterializeI64` with clean provenance and at least one flexible future use)
+// or `NoAdmittedRecovery` with the specific refusal reason, sealing the plan
+// with `RecoveryClassificationValidationReceipt`.
+//
+// This module only classifies whether an already-chosen spill victim qualifies
+// for immediate `u64` rematerialization under
+// `SelectedVictimImmediateU64EligibilityV1`. It does not choose spill victims,
+// insert rematerialization instructions, or allocate frame spill slots.
 
 use crate::SelectedProgramView;
 use crate::ValidatedAllocationLegality;

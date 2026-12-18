@@ -1,24 +1,18 @@
 #![forbid(unsafe_code)]
 
-/*
-Each native compilation target needs a concrete operation-level representation that joins portable
-Terminal Psi semantics to target ABI placements, calling plans, and admitted boundary realizations
-before instruction selection. We expose `TargetOperationPlan` and its subordinate call,
-control-flow, boundary, operation, value, storage, and provenance vocabularies as the canonical
-target-operations representation.
-*/
+// `TargetOperationPlan` is the target-lowered operation IR between Terminal Psi admission and
+// instruction selection. Each plan pairs a portable `TerminalPsiIdentity` and `NativeTarget` with
+// per-function control graphs whose calls, boundary settlements, and structural homes already carry
+// evaluated ABI placements, calling plans, and admitted provider bindings. Downstream legalization,
+// home assignment, and instruction selection consume these joined facts directly instead of
+// re-running provider admission or re-deriving structural layouts. Subordinate modules split the
+// vocabulary by responsibility: `control_flow` owns function and block graphs, `operations` owns
+// ordered nonterminal instructions, and `target_vocabulary` (re-exported here) supplies `calls`,
+// `boundary`, `provenance`, `storage`, and `values`.
 
-/*
-Joining target ABI facts to semantic operation and value identities at the plan root ensures that
-legalization, register home assignment, and instruction selection can verify boundary and call
-contracts without re-running provider admission or structural layout derivation.
-*/
-
-/*
-Subordinate modules own call contracts (`calls`), block control graphs (`control_flow`), terminal
-provenance (`provenance`), boundary realizations (`boundary`), ordered unit operations
-(`operations`), value expressions (`values`), and durable home requirements (`storage`).
-*/
+// Scope boundary: a `TargetOperationPlan` commits to ABI geometry, calling plans, and admitted
+// boundary realizations, but it does not assign physical registers, stack frame offsets, or
+// machine instructions; those belong to legalization and instruction selection.
 
 use semantic_vocabulary::MachineId;
 use target::NativeTarget;
@@ -41,6 +35,8 @@ pub struct TargetOperationPlan {
 
 impl TargetOperationPlan {
     pub fn function(&self, machine: MachineId) -> Option<&TargetFunction> {
+        // MachineIds are 1-based and dense in the common case, so probe `machine - 1` first
+        // before falling back to binary search (when sorted) or a linear scan.
         let probe = machine.get().saturating_sub(1) as usize;
         if let Some(function) = self.functions.get(probe)
             && function.machine == machine

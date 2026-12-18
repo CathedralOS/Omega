@@ -1,10 +1,4 @@
-/*
-We define the closed object target policy matrix (`object_target_policy`),
-mapping each `(architecture, object_format)` pair to its canonical
-process-entry spelling, section names, and text-section alignment. Every pair
-has a row; `(Aarch64, Coff)` serves `windows_arm64`. The match is exhaustive,
-so a new architecture or object format must declare its own row.
-*/
+// Exhaustive `(architecture, object_format)` policy table mapping each target to its entry symbol, section names, and text alignment.
 
 use target::{Architecture, NativeTarget, ObjectFormat};
 
@@ -14,7 +8,7 @@ pub struct ObjectTargetPolicy {
     pub text_section_name: &'static str,
     pub data_section_name: &'static str,
     pub bss_section_name: &'static str,
-    pub text_section_alignment: u64,
+    pub text_section_alignment: u64, // Minimum alignment in bytes required for the text section.
 }
 
 const fn row(

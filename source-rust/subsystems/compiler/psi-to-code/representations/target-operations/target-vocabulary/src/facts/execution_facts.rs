@@ -1,8 +1,5 @@
-//! Callable reach and preparation roots used after the working program is gone.
-//!
-//! Preparation supplies the actual fixed-point results and each independent
-//! entry's result. Native consumers share those records and their canonical
-//! bytes; none of them reopens the analysis graph or invents an empty target set.
+// Sealed callable-reach summaries and preparation roots (`NativeExecutionFacts`) shared across
+// native stages with a domain-separated content identity.
 
 use std::sync::Arc;
 
@@ -54,9 +51,9 @@ pub struct NativeExecutionFacts {
 struct ExecutionRows {
     roots: NativeExecutionRoots,
     main: Arc<ReachableCallableInvocations>,
-    entries: Vec<(MachineId, Arc<ReachableCallableInvocations>)>,
+    entries: Vec<(MachineId, Arc<ReachableCallableInvocations>)>, // Strictly sorted by `MachineId`; matches `main.roots` minus `roots.entry`.
     main_bytes: Vec<u8>,
-    entry_byte_offsets: Vec<usize>,
+    entry_byte_offsets: Vec<usize>, // Length `entries.len() + 1`; prefix-sum slices into `entry_bytes`.
     entry_bytes: Vec<u8>,
 }
 
@@ -221,6 +218,8 @@ fn validate_summary(
     Ok(())
 }
 
+// @Volatile: byte layout is hashed directly into `NativeExecutionFacts::identity` under
+// `NATIVE_EXECUTION_FACTS_DOMAIN`; keep `encoded_len` and `encode` in lockstep.
 fn encoded_len(rows: &ExecutionRows) -> usize {
     let entries_bytes = rows.entries.len() * (8 + 8) + rows.entry_bytes.len();
     NATIVE_EXECUTION_FACTS_DOMAIN.len()

@@ -1,3 +1,5 @@
+// Function, block, and instruction span records for unplaced machine fragments.
+
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +21,7 @@ impl FunctionFragment {
         &self,
         instruction: SelectedInstructionId,
     ) -> Option<&FunctionFragmentInstructionSpan> {
+        // Fast path for single-block functions where instruction IDs are dense 0-based indices.
         if self.blocks.len() == 1
             && let Some(span) = self.blocks[0].instructions.get(instruction.0 as usize)
             && span.instruction == instruction

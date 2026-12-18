@@ -1,3 +1,5 @@
+// Domain-separated digest encoders for x86 branch-relaxation revisions and full relaxation artifacts.
+
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use target::NativeTarget;
 
@@ -9,6 +11,7 @@ use super::{
     X86BranchRelaxationIdentity, X86BranchRelaxationPolicy, X86BranchRelaxationRevisionIdentity,
 };
 
+// @Volatile: Bump schema versions whenever any hashed field or discriminant encoding changes.
 const RELAXATION_SCHEMA: &[u8] = b"omega.terminal.x86-branch-relaxation.v12";
 const REVISION_SCHEMA: &[u8] = b"omega.terminal.x86-branch-relaxation-revision.v6";
 

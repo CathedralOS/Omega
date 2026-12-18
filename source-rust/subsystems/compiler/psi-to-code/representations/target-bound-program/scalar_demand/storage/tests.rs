@@ -1,3 +1,5 @@
+// Unit tests for checked-borrow projection trimming and non-inline borrow transport in `storage`.
+
 use super::*;
 use semantic_vocabulary::StructuralTypeId;
 

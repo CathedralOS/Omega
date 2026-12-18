@@ -1,3 +1,5 @@
+// Linear-scan pressure simulation that selects the first spill victim per function.
+
 use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use register_model::{
     PreparedRegisterConstraintCatalog, RegisterView, RegisterViewId,
@@ -19,9 +21,9 @@ use selected_instructions::{LiveRangePoint, VirtualInterference, VirtualInterfer
 struct ActiveHome {
     register: VirtualRegisterId,
     class: register_model::RegisterClassId,
-    start: LiveRangePoint,
-    end: LiveRangePoint,
-    view: RegisterViewId,
+    start: LiveRangePoint, // Inclusive start of the single-block live interval.
+    end: LiveRangePoint,   // Exclusive end; active set stays sorted by `(end, register)`.
+    view: RegisterViewId,  // Physical register view currently held by `register`.
 }
 
 pub(crate) fn compute_terminal_spill_choices(
@@ -118,6 +120,11 @@ fn validate_roots(
     Ok(())
 }
 
+// Simulates greedy linear-scan placement in `(start, virtual_register)` order and stops at
+// the first pressure point where no physical view is free. At that point we verify that the
+// incoming register and every active resident live in a single contiguous fragment of the
+// same block, test which residents would free a legal view for the incoming register if
+// evicted, and pick the contender with the largest `(exclusive_end, virtual_register)`.
 fn compute_function(
     function_index: usize,
     legality: &register_homes::FunctionAllocationLegality,
@@ -313,6 +320,9 @@ fn compute_function(
     })
 }
 
+// Fails closed if a pressure-involved register crosses blocks, carries edge connectors, or
+// splits into multiple fragments, because `SingleBlockFarthestEndThenHighestVregV1` only
+// models single-block contiguous intervals.
 fn validate_local_shape(
     function: usize,
     register: VirtualRegisterId,
@@ -352,6 +362,8 @@ fn interval_bounds(
     Ok((first.start, last.end))
 }
 
+// Intersects candidate views across every live span and early-clobber point so any chosen
+// physical view remains legal across the entire interval without mid-range register moves.
 fn common_candidates(
     function: usize,
     register: &register_homes::VirtualRegisterAllocationLegality,

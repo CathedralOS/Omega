@@ -1,3 +1,5 @@
+// Rewrites a verified `VectorizableLoop` into guarded single-vector blocks, preheader setup, and an optional handoff to `unroll::GroupLoop`.
+
 use super::*;
 
 pub(super) fn alloc_inst(next_id: &mut u32) -> SelectedInstructionId {

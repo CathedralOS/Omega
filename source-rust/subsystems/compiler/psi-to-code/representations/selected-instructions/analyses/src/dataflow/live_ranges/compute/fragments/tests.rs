@@ -1,3 +1,5 @@
+// Exhaustive bitmask tests verifying incremental `append_point` matches `fragments_from_points` and catches `PointOverflow`.
+
 use super::{LiveRangePoint, SelectedBlockId};
 
 #[test]

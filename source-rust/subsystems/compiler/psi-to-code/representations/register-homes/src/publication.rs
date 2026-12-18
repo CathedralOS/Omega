@@ -1,9 +1,4 @@
-//! Allocation publishes its settled decisions without retaining its program.
-//!
-//! These records are part of the current physical form: publication needs the
-//! exact allocation manifest and build selections, not the allocator's graphs.
-//! Retention grants no authority; an independent validator compares the whole
-//! record with the original allocation.
+// Support module retaining settled allocation manifest, optimization selections, and work budget for publication.
 
 use std::sync::Arc;
 

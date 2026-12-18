@@ -1,3 +1,5 @@
+// Unit tests for `NativeExecutionFacts` sealing, root binding, and flat entry-slab encoding.
+
 use super::*;
 
 pub(super) fn roots(entry: MachineId) -> NativeExecutionRoots {

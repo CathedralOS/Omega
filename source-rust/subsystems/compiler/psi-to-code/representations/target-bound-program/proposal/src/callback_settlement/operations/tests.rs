@@ -1,3 +1,5 @@
+// Role: verifies that `CallbackTerminalOperations` keys lookups by `(MachineId, OperationId)` and rejects missing or duplicate registrar sites.
+
 use super::*;
 use terminal_psi::{OperationKind, OperationResult};
 

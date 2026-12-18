@@ -1,4 +1,4 @@
-//! Hosted I/O, packed vector, byte-sequence, and encoded-scalar memory/stack/trap validation.
+// Hosted I/O, packed vector, byte-sequence, and encoded-scalar memory/stack/trap validation.
 
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 

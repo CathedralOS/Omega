@@ -1,11 +1,4 @@
-/*
-We define the control-flow, SSA value, effect-sequencing, logical-work, and
-cyclic-component carriers that make up a `PsiOptimizationFunction`. Every block
-and node retains its exact source provenance (`PsiProvenance`), logical work
-settlements (`WorkSettlement`), and ownership events (`OwnershipEvent`) alongside
-the canonical identity encoding for `ValueDefinitionSite` and the unsigned
-countdown ranking proof evidence used by loop analyses.
-*/
+// Defines the CFG, SSA value, effect-link, work-settlement, and ownership-event carriers that form a `PsiOptimizationFunction`.
 
 use super::MachineId;
 use super::{
@@ -23,7 +16,7 @@ use semantic_vocabulary::StructuralPlaceKind;
 pub struct ValueUse {
     pub value: ValueId,
     pub block: BlockId,
-    pub node: u32,
+    pub node: u32, // Zero-based index within `block.nodes`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +155,9 @@ impl PsiOptimizationFunction {
         self.block_index(block).map(|index| &mut self.blocks[index])
     }
 
+    // Probe `id - 1` first for the common dense 1-based place numbering before
+    // falling back to a linear scan (unlike `blocks`, `structural_places` is not
+    // required to be sorted by `PlaceId`).
     pub fn structural_place(&self, place: PlaceId) -> Option<&StructuralPlaceDeclaration> {
         if let Some(index) = (place.get() as usize).checked_sub(1)
             && let Some(row) = self.structural_places.get(index)
@@ -172,6 +168,8 @@ impl PsiOptimizationFunction {
         self.structural_places.iter().find(|row| row.id == place)
     }
 
+    // Probe `id - 1` first for dense 1-based block IDs; `blocks` is guaranteed
+    // strictly sorted by `BlockId`, so sparse IDs fall back to binary search.
     pub fn block_index(&self, id: BlockId) -> Option<usize> {
         if let Some(index) = (id.get() as usize).checked_sub(1)
             && self.blocks.get(index).is_some_and(|row| row.id == id)
@@ -201,6 +199,9 @@ impl PsiOptimizationFunction {
             .flat_map(|block| &block.structural_parameters)
     }
 
+    // Returns the unique function or non-entry block structural parameter
+    // backing `place`, failing closed on duplicate declarations or mismatched
+    // parameter positions.
     pub fn arrival_parameter(&self, place: PlaceId) -> Option<&StructuralParameterDeclaration> {
         let mut declarations = self.structural_places.iter().filter(|row| row.id == place);
         let declaration = declarations.next()?;

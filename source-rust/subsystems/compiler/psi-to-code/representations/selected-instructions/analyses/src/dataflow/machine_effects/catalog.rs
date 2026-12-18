@@ -1,3 +1,5 @@
+// Dispatches target architectures to their canonical ISA-owned `PreparedMachineEffectCatalog`.
+
 use std::sync::Arc;
 
 use register_model::PreparedRegisterConstraintCatalog;

@@ -1,3 +1,5 @@
+// Support tests verifying allocator-availability digest framing and literal-fold policy bitmasks.
+
 use super::{
     AllocatorAvailabilityPlan, AllocatorAvailabilityPolicy, RegisterClassAvailability,
     allocator_availability_identity,

@@ -1,15 +1,14 @@
-/*
-  Structural, ordinary, dynamic, and normalized foreign call contracts, ABI
-  constraint instantiation, and frame storage slot identities.
-
-  `ordinary` defines `SelectedCallContract`, `SelectedLocalStorageSlot`,
-  `SelectedOutgoingArgumentSlot`, `SelectedMemoryAccess`, and
-  `SelectedBoundarySettlement`; `normalized_foreign` and its `return_transport`
-  queries bind evaluated foreign boundary-entry plans and result normalization;
-  `dynamic` instantiates the dispatch selector register on dynamic calls; and
-  `constraints` instantiates physical call operand constraints from retained
-  evaluated placements.
-*/
+// Structural, ordinary, dynamic, tail, and normalized foreign call contracts,
+// ABI constraint instantiation, and frame storage slot identities.
+//
+// `ordinary` defines `SelectedCallContract`, `SelectedLocalStorageSlot`,
+// `SelectedOutgoingArgumentSlot`, `SelectedMemoryAccess`, and
+// `SelectedBoundarySettlement`; `normalized_foreign` binds evaluated foreign
+// boundary-entry plans and result normalization; `constraints` instantiates
+// physical call operand constraints from retained evaluated placements;
+// `private_inputs` orders internal extra inputs ahead of results; `dynamic`
+// instantiates the dispatch selector register on dynamic calls; `tail_call`
+// models tail-call contracts; and `inline_path` tracks inlined call provenance.
 
 pub mod constraints;
 pub mod inline_path;

@@ -1,3 +1,6 @@
+// Partitions each virtual register's tree-ordered fragments into contiguous
+// source segments with non-empty candidate domains and authenticated fixed-use cuts.
+
 use register_model::RegisterViewId;
 
 use crate::FixedPrecoloredSplitRequirementError;
@@ -12,8 +15,8 @@ use selected_instructions::{LiveRangeFragment, LiveRangePoint, SelectedBlockId, 
 use super::{cuts::CutIndex, topology};
 use crate::work_accounting::{Work, WorkDefect, count};
 
-const BLOCK_CLOSING_INLINE_LIMIT: usize = 16;
-const EMPTY_SLOT: u32 = u32::MAX;
+const BLOCK_CLOSING_INLINE_LIMIT: usize = 16; // Linear scan threshold before allocating an open-addressed hash table.
+const EMPTY_SLOT: u32 = u32::MAX; // Sentinel for unoccupied open-addressing slots.
 
 #[inline]
 fn hash_block_id(block: SelectedBlockId) -> u64 {
@@ -21,9 +24,9 @@ fn hash_block_id(block: SelectedBlockId) -> u64 {
 }
 
 struct BlockClosingTable {
-    entries: Vec<(SelectedBlockId, u32, u32)>,
-    views: Vec<RegisterViewId>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(SelectedBlockId, u32, u32)>, // Dense `(block, views_start, views_end)` index into `views`.
+    views: Vec<RegisterViewId>, // Flattened closing candidate-view slices for admitted blocks.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressing index into `entries`, allocated past `BLOCK_CLOSING_INLINE_LIMIT`.
 }
 
 impl BlockClosingTable {

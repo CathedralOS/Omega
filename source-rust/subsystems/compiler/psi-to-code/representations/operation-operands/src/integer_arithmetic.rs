@@ -1,23 +1,4 @@
-/*
-We represent fixed-width integer arithmetic and shift operations as an explicit
-(overflow policy, operator, obligation) tuple rather than a cross-product of
-nineteen operation variants.
-
-Terminal Psi names every admitted policy-and-operator pair as a separate
-operation (`WrappingIntegerAdd`, `ExactIntegerDivide`, ...). Mirroring that
-cross product across `AbstractOperation` and `TargetIntegerExpression` forced
-consumers to repeat fifteen to nineteen arms that differed only in which pair
-they named. Keeping the policy and operator as data lets consumers branch only
-where the policy or operator changes behavior.
-
-The admitted pairs do not share one uniform obligation shape: add, subtract, and
-multiply carry a verifier-discharged range obligation only under `Exact`; divide
-and remainder carry a nonzero-divisor obligation under every policy; shifts
-exist only as `Wrapping` and `Exact`, and only `Exact` carries one. We keep the
-fields of `IntegerArithmetic` private so `IntegerArithmetic::new` refuses any
-pair whose obligation is missing or extraneous, and we embed the shift
-obligation inside `IntegerShiftPolicy::Exact`.
-*/
+// Factored fixed-width integer arithmetic and shift operands pairing overflow policy, operator, and required verifier obligations.
 
 use semantic_vocabulary::{IntegerType, IntegerValue, ObligationId};
 
@@ -43,6 +24,8 @@ impl IntegerArithmeticOperator {
     }
 }
 
+// Keep fields private so `IntegerArithmetic::new` enforces that `obligation`
+// is `Some` iff `policy == Exact` or `operator` is `Divide`/`Remainder`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IntegerArithmetic {
     policy: IntegerOverflowPolicy,

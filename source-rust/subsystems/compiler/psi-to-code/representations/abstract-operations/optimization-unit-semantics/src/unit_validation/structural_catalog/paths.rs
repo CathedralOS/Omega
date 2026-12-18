@@ -1,3 +1,5 @@
+// Resolves a `StructuralPathSegment` sequence against `StructuralTypes` into its canonical leaf `StructuralTypeId`.
+
 use crate::StructuralTypes;
 use semantic_vocabulary::StructuralTypeId;
 

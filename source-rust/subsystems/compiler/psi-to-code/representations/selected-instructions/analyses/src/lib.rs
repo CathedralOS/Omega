@@ -1,3 +1,22 @@
+// This crate is the shared pre-allocation analysis layer over
+// `SelectedInstructionPlan`. Both stage 06 (selected-to-selected optimization)
+// and stage 07 (selected-to-bound-framed-machine lowering) depend on these
+// analyses without linking each other. Each analysis wraps its output in a
+// `Validated*` carrier (and optional receipt) produced from validated inputs,
+// organized into five internal domains: `inputs` (program views, handoff across
+// `SelectedBody`, work accounting), `dataflow` (liveness, live ranges, machine
+// effects, register writes, tied registers), `admission` (allocator
+// availability and allocation legality), `precolored` (fixed-register
+// intervals, split requirements, and segment homes), and `recovery` (pressure
+// classification, spill choice, rewriting, and incremental per-function
+// reanalysis).
+//
+// Wire serialization helpers live in the separate `wire` crate and are
+// intentionally kept out of this public surface (enforced by the `compile_fail`
+// doc-tests below). This crate computes and validates pre-allocation facts and
+// rewrite inputs; it does not emit target machine code or own downstream framed
+// representations.
+
 //! Shared pre-allocation dataflow, live-range, machine-effect, and allocation
 //! legality analyses over `SelectedInstructionPlan`.
 //!

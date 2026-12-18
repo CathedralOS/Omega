@@ -1,4 +1,5 @@
-//! Derive the offsets of the selected target installation records.
+// Derives and validates x86-64 byte extents, strides, field offsets, and case tags for installed interrupt operands.
+
 use crate::structural_inputs::structural_reference_input as geometry;
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralTypeId};
 use terminal_psi::{
@@ -9,15 +10,15 @@ fn failure(reason: &'static str) -> &'static str {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstalledInterruptOperandLayout {
-    pub table_bytes: u32,
-    pub gdt_bytes: u32,
-    pub stack_stride: u32,
-    pub stack_words: u32,
-    pub stack_ist: u32,
-    pub arrival_stride: u32,
-    pub arrival_vector: u32,
-    pub arrival_frame: u32,
-    pub frame_bytes: u32,
+    pub table_bytes: u32, // IDT byte size: nonzero multiple of 16, at most 4096 (256 x 16-byte gates).
+    pub gdt_bytes: u32,   // GDT byte size: 16..=65536, multiple of 8-byte descriptors.
+    pub stack_stride: u32, // Aligned stride of one stack-lease row in bytes.
+    pub stack_words: u32, // Byte offset of the exclusive 64-bit word view inside a stack-lease row.
+    pub stack_ist: u32,   // Byte offset of the 8-bit IST index inside a stack-lease row.
+    pub arrival_stride: u32, // Aligned stride of one arrival-table row in bytes.
+    pub arrival_vector: u32, // Byte offset of the 16-bit vector field inside an arrival row.
+    pub arrival_frame: u32, // Byte offset of the frame-sum discriminant tag inside an arrival row.
+    pub frame_bytes: u32, // Discriminant tag width in bytes; must match `runtime_abi::CASE_TAG_BYTE_SIZE`.
     pub no_error_tag: u64,
     pub error_tag: u64,
     pub opaque_fatal_tag: u64,
@@ -69,6 +70,9 @@ impl InstalledInterruptOperandLayout {
             .ok_or_else(|| failure("GDT has no selected storage layout"))?;
         let task = geometry::shape(types[2], declarations)
             .ok_or_else(|| failure("TSS has no selected storage layout"))?;
+        // Architectural x86-64 limits: 16-byte IDT entries (up to 256 vectors =
+        // 4096 B), 8-byte GDT entries (at least null + 1 descriptor, up to 64 KiB),
+        // and the fixed 104-byte 64-bit TSS.
         if table.byte_size == 0
             || table.byte_size > 4096
             || table.byte_size % 16 != 0

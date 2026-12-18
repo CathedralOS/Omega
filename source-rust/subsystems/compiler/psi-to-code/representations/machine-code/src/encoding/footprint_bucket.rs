@@ -1,15 +1,10 @@
-/*
-Interning buckets for decoded footprints (`omega.selected-form-decoded-footprint.storage.v1`).
-
-`SharedFootprints` keys equal footprints to one shared row through this digest so cloned
-encodings share immutable footprints. The digest is a storage key only; no check compares it,
-and the encoding itself carries no content hash.
-*/
+// Domain-separated FNV-1a storage keys used by `SharedFootprints` to bucket equal decoded footprints for interning.
 
 use super::SelectedFormDecodedFootprint;
 use crate::encode_units;
 use crate::identity_encoding::encode_views;
 
+// Storage key only; no verification check compares this digest, and the encoding carries no content hash.
 struct FootprintHasher(wire::fnv1a::Fnv1a);
 
 impl FootprintHasher {
@@ -31,6 +26,8 @@ impl selected_instructions::MachineIdentityBytes for FootprintHasher {
     }
 }
 
+// @Volatile: `footprint_bucket` and `footprint_bucket_parts` must feed the exact same
+// fields in the exact same order so `intern` and `intern_parts` land in the same bucket.
 pub(super) fn footprint_bucket(footprint: &SelectedFormDecodedFootprint) -> u64 {
     let mut hasher = FootprintHasher::new();
     encode_views(&mut hasher, &footprint.register_reads);

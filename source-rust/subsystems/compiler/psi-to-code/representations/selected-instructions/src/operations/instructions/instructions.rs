@@ -1,13 +1,25 @@
-/*
-  Executable selected instruction forms (`SelectedInstruction`,
-  `SelectedInstructionKind`) and closed domain form families (`AccessorScalarForm`,
-  `FloatResultPolicyForm`, `IeeeFloatArithmeticForm`, `PackedByteWidth`).
+// Selected instruction vocabulary (`SelectedInstruction`, `SelectedInstructionKind`),
+// closed form families (`AccessorScalarForm`, `FloatResultPolicyForm`,
+// `IeeeFloatArithmeticForm`, `PackedByteWidth`), and canonical AArch64 immediate
+// materialization recipes.
+//
+// Each `SelectedInstruction` binds a dense `SelectedInstructionId`, a
+// `SelectedInstructionKind`, a `RegisterConstraintKey`, explicit virtual-register
+// `SelectedOperand` rows, implicit physical unit uses/defs/clobbers, and
+// copy-on-write `SelectedInstructionProvenance`. The AArch64 scalar-float,
+// logical-immediate, and 64-bit constant materialization helpers live here so
+// instruction selection and the AArch64 encoder agree on exact word counts and
+// encodings without duplicating bit-mask search logic.
 
-  Each `SelectedInstruction` binds a dense `SelectedInstructionId`, a
-  `SelectedInstructionKind`, a `RegisterConstraintKey`, explicit virtual-register
-  `SelectedOperand` rows, implicit physical unit uses/defs/clobbers, and
-  `SelectedInstructionProvenance`.
-*/
+// Scope boundary: this module owns the instruction representation, pattern
+// macros, and exhaustive static classifiers (`effect_introspection`,
+// `slot_introspection`). Physical register assignment, frame layout, and target
+// byte emission belong to downstream allocator and encoder crates.
+
+// Provenance: exhaustive effect and frame-slot introspection live in
+// `effect_introspection.rs` and `slot_introspection.rs`, both of which enforce
+// `#![deny(clippy::wildcard_enum_match_arm)]`. Exhaustive ARMv8-A logical
+// immediate round-trip tests live at the bottom of this file.
 
 mod effect_introspection;
 mod slot_introspection;
@@ -157,8 +169,8 @@ impl IntegerWordExtension {
 pub struct SelectedInstruction {
     pub id: SelectedInstructionId,
     pub kind: SelectedInstructionKind,
-    pub constraint: RegisterConstraintKey,
-    pub operands: Vec<SelectedOperand>,
+    pub constraint: RegisterConstraintKey, // Key into the target's register-constraint catalog row.
+    pub operands: Vec<SelectedOperand>,    // Ordered by dense `operand` index `0..operands.len()`.
     pub implicit_uses: Vec<RegisterUnitId>,
     pub implicit_defs: Vec<RegisterUnitId>,
     pub clobbers: Vec<RegisterUnitId>,
@@ -449,12 +461,12 @@ pub enum SelectedInstructionKind {
     ScalarFloatCompareReg {
         form: crate::IeeeFloatArithmeticForm,
     },
-    /// Compare two scalar IEEE-754 floats in `VECTOR128` registers and set
-    /// architectural condition flags directly (`fcmp d_lhs, d_rhs` / `fcmp s_lhs, s_rhs`)
-    /// for a fused conditional branch terminator.
     /// Copy a 64-bit scalar IEEE-754 floating-point register (`FLOAT64` -> `FLOAT64`),
     /// eliding to 0 bytes when source and destination receive the same physical register.
     CopyFloat64,
+    /// Compare two scalar IEEE-754 floats in `VECTOR128` registers and set
+    /// architectural condition flags directly (`fcmp d_lhs, d_rhs` / `fcmp s_lhs, s_rhs`)
+    /// for a fused conditional branch terminator.
     ScalarFloatCompareFlags {
         format: semantic_vocabulary::IeeeFloatFormat,
     },
@@ -2230,18 +2242,18 @@ pub const fn aarch64_logical_immediate_encoding(mut val: u64) -> Option<u32> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Aarch64Materialization {
     Wide {
-        inverted: bool,
-        words: u8,
+        inverted: bool, // `true` starts with `MOVN`, `false` starts with `MOVZ`.
+        words: u8,      // Total 32-bit instructions emitted (`1..=4`).
     },
     Logical {
-        field: u32,
-        is_32_bit: bool,
-        patches: u8,
+        field: u32,      // 13-bit `(N << 12) | (immr << 6) | imms` ORR-immediate encoding.
+        is_32_bit: bool, // `true` emits `ORR Wd, WZR, #imm` (zeroing bits 63..32).
+        patches: u8,     // Bitmask (bits 0..4) of 16-bit halfwords patched with `MOVK Xd`.
     },
     Invert32 {
-        immediate: u16,
-        halfword: u8,
-        patches: u8,
+        immediate: u16, // Inverted 16-bit immediate for `MOVN Wd, #imm, lsl #(halfword * 16)`.
+        halfword: u8,   // Halfword index `0` or `1` inside the low 32 bits.
+        patches: u8,    // Bitmask (bits 0..4) of 16-bit halfwords patched with `MOVK Xd`.
     },
 }
 

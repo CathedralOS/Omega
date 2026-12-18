@@ -1,3 +1,6 @@
+// Defines `FixedPrecoloredSegmentHomeError` for input validation, domain
+// construction, view compatibility, and segment-pressure failures.
+
 use crate::WorkDefect;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

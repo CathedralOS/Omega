@@ -1,3 +1,12 @@
+// We encode structural declarations and custody records—places, types,
+// fields, byte-sequence carriers, operation results, content conservation and
+// transformations, provider candidates, affine cleanups, and scalar
+// restrictions—into `CanonicalBytes` for `OptimizationUnitIdentity`.
+
+// Crash-route and call-evidence encoders live in `contract.rs`, and
+// sensitivity tests covering inline carriers, nominal cleanups, multiplicity,
+// and owned cleanup invocations live in `tests.rs`.
+
 use super::carrier_encoding::{
     encode_access, encode_ids, encode_integer_type, encode_integer_value, encode_multiplicity,
     encode_optional, encode_optional_access, encode_scalar_type, encode_structural_path_segment,

@@ -1,4 +1,14 @@
-//! Project current Abstract/optimization operations into the shared code-value query.
+// We project a `PsiOptimizationUnit`'s current Abstract operations and its
+// reconstructed reference-flow graph into `terminal_semantics::callable_values`'s
+// `CallableValueProgram`. For each function we classify every scalar parameter,
+// block parameter, and node definition (constructed descriptor, opened stored
+// callable, invocation result, or stored callable), record package record-field
+// and opened-call sites, project primary and owned-cleanup invocations, and
+// finish by refining local package arguments from collected reference-field
+// initializers.
+
+// Tests live in `callable_values/tests.rs` and exercise the production
+// optimized projection from actual entry roots without eligible-code rosters.
 
 use std::borrow::Cow;
 
@@ -216,6 +226,9 @@ fn project<'a, 'f>(
                         O::SelectMachine { descriptor, .. } => {
                             CallableDefinition::Constructed(*descriptor)
                         }
+                        // An opened read narrows a public stored callable contract to a concrete
+                        // result contract; verify the storage flow still reports that exact public
+                        // contract so rewrites cannot silently widen or drop it.
                         O::PrimitiveScalarRead { storage_scalar, .. }
                             if *storage_scalar != result.scalar_type =>
                         {
@@ -317,6 +330,8 @@ fn project<'a, 'f>(
             (!reference_fields.is_empty()).then_some((function.machine, reference_fields));
         Ok(((function.machine, body), initializers))
     };
+    // Fan out per-function projection only when both the worker budget and
+    // function count justify parallel dispatch overhead.
     let projected = if worker_budget::current_workers() > 1 && functions.len() >= 2 {
         use worker_budget::prelude::*;
         functions

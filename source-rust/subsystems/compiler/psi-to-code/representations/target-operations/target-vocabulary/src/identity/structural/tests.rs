@@ -1,3 +1,5 @@
+// Tests verifying that structural cleanup and reference-result identity encodings distinguish owned subtrees and custody metadata.
+
 use super::*;
 use semantic_vocabulary::{MachineId, PlaceId, StructuralTypeId};
 use terminal_psi::{

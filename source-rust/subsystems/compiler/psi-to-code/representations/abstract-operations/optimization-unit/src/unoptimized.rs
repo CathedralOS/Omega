@@ -1,16 +1,7 @@
-/*
-Target lowering receives the abstract program Stage 02 lowered, unchanged: the
-receiving native lowerer does not rerun Psi passes
-(`wiki/spec/terminal-psi/product.md#optimization-ordering`), and no optimization
-runs on abstract operations. `OptimizedAbstractProgram::unoptimized` pairs the
-plan with its unit, the build's selections and the per-pass budget.
-
-Later stages compare those inputs directly: the unit identity, which already
-digests the Terminal program and its work schedule, the selection identity and
-the budget. The archived native optimizer, which issued separate optimization,
-projection and manifest identities from a rule set, decision log and
-transformation ledger, is available in Git history.
-*/
+// We implement `OptimizedAbstractProgram::unoptimized`, pairing the unchanged
+// Stage 02 `AbstractOperationPlan` with its `PsiOptimizationUnit`, selections,
+// and budget while refusing unconsumed Psi-phase selections
+// (`wiki/spec/terminal-psi/product.md#optimization-ordering`).
 
 use std::sync::Arc;
 

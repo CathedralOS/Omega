@@ -1,3 +1,5 @@
+// Derives per-instruction `InstructionMachineEffects`, maps `SelectedInstructionKind` to `MachineSemanticKind`, and classifies transparent encoding alternatives.
+
 use crate::SelectedProgramView;
 use register_model::{
     PreparedRegisterConstraintCatalog, TargetRegisterEnvironmentConstraintKeys,
@@ -41,6 +43,9 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
         return Err(MachineEffectError::RegisterEnvironmentMismatch);
     }
     validate_catalog_roots(source.target, constraints, selected_keys, catalog)?;
+    // Collapse duplicate `(semantic, constraint)` keys to `None` in place so
+    // `exact_declaration` distinguishes ambiguous catalog rows from missing
+    // ones with a single binary search and no side table.
     let declarations_by_key = {
         let mut entries: Vec<_> = catalog
             .catalog()
@@ -103,6 +108,8 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
                 blocks,
             })
         };
+    // Only fan out across workers when there are at least two functions to
+    // split; single-function plans stay inline without rayon dispatch overhead.
     let functions = if worker_budget::current_workers() > 1 && source.functions.len() >= 2 {
         use worker_budget::prelude::*;
         (0..source.functions.len())
@@ -216,6 +223,9 @@ fn check_operand_field<T: Eq + std::fmt::Debug>(
     }
 }
 
+// Borrows `function.calls` directly when already sorted by instruction ID so
+// ordinary well-ordered functions pay zero allocation; sorts pointers only on
+// out-of-order inputs and rejects duplicate call contracts up front.
 enum SortedCalls<'a> {
     Borrowed(&'a [selected_instructions::SelectedCallContract]),
     Sorted(Vec<&'a selected_instructions::SelectedCallContract>),
@@ -267,6 +277,9 @@ impl<'a> SortedCalls<'a> {
     }
 }
 
+// Same zero-allocation sorted-slice fast path for normalized foreign calls,
+// checking both the instruction's ordinal index and neighbor uniqueness so a
+// forged duplicate instruction ID cannot slip past ordinal lookup.
 enum ForeignCallIndex<'a> {
     Borrowed(&'a [selected_instructions::SelectedNormalizedForeignCall]),
     SortedIds(Vec<selected_instructions::SelectedInstructionId>),

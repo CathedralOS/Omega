@@ -1,3 +1,7 @@
+// Resolves fixed-register constraints at live points and early-clobber sites,
+// detects pinned execution-owner registers, and enumerates cross-view entry
+// transitions.
+
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::SelectedBlockId;
 
@@ -7,10 +11,13 @@ use selected_instructions::{
     EarlyClobberConstraint, LiveRangePoint, VirtualFixedConstraintSite, VirtualLiveRange,
 };
 
+// Collects fixed views matching a single site; if two distinct views collide,
+// we retain the highest view id so the `IllegalFixedView` error is deterministic
+// regardless of constraint order.
 #[derive(Default, Clone, Copy)]
 struct FixedViewAccumulator {
-    first: Option<RegisterViewId>,
-    ambiguous_max: Option<RegisterViewId>,
+    first: Option<RegisterViewId>, // First fixed view observed at this site.
+    ambiguous_max: Option<RegisterViewId>, // Set only when a second, distinct view collides; holds the max view id.
 }
 
 impl FixedViewAccumulator {
@@ -117,6 +124,9 @@ pub(super) fn at_live_point(
     fixed.finish(function_index, register)
 }
 
+// When a virtual register is pinned to more than one distinct view across its
+// live range, emit every `(from_view, to_site, to_view)` transition into a fixed
+// `Use` site so the allocator knows which cross-view copies may be required.
 pub(super) fn entry_transitions(register: &VirtualLiveRange) -> Vec<EntryFixedViewTransition> {
     if register.fixed_constraints.len() < 2 {
         return Vec::new();

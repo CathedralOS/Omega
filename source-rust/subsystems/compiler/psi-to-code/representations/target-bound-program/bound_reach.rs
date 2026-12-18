@@ -1,4 +1,22 @@
 //! Reach, storage geometry and scalar inputs bound to one native entry.
+
+// We bind one selected native entry's reachable machines, boundaries, and
+// callbacks (`ExecutionReach`) to a single canonical artifact and target
+// profile. `TargetBoundReach::bind` derives the closed owned-sequence bounds,
+// boundary-application demands, admitted target layouts (inherited via `Arc`
+// from the deployment parent for private entries), activation owner homes, and
+// per-entry scalar application demand in one pass.
+//
+// Around `TargetBoundReach`, this crate layers `NativeScopeSource` /
+// `NativeScopeBinding` / `NativeExecutionScope` (keeping provider selections,
+// local adapters, callbacks, and assembly call plans tied to one artifact),
+// `ScopedProviderSelection`, and the stage-01-issued `PreparedNativeExecution`
+// and `BoundNativeCallable` records gated by `issuer::TargetBindingIssuer`.
+
+// This crate validates and retains target-bound reach and provider custody; it
+// does not run reachability traversal itself, select native instructions, or
+// emit object files.
+
 #![forbid(unsafe_code)]
 
 #[path = "issuer/src/lib.rs"]
@@ -37,19 +55,19 @@ use terminal_semantics::closed_owned_sequence_bounds;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetBoundReach {
-    target_context: TerminalTargetContext,
-    entry: MachineId,
-    emitted: Arc<ExecutionReach>,
-    layouts: Arc<AdmittedTargetLayouts>,
-    scalar_applications: Arc<[ScalarApplicationId]>,
-    owned_sequence_bounds: Vec<(semantic_vocabulary::StructuralTypeId, u64)>,
-    execution_owners: Vec<runtime_abi::ExecutionOwnerHome>,
+    target_context: TerminalTargetContext, // Artifact + target identity pair that all layouts and demands are checked against.
+    entry: MachineId,                      // Selected entry machine; guaranteed to be in `emitted`.
+    emitted: Arc<ExecutionReach>, // Sorted reachable machines, boundaries, and callbacks for this entry.
+    layouts: Arc<AdmittedTargetLayouts>, // Admitted target geometry; shared with the parent deployment for private entries.
+    scalar_applications: Arc<[ScalarApplicationId]>, // Scalar applications demanded by `emitted` under `layouts`.
+    owned_sequence_bounds: Vec<(semantic_vocabulary::StructuralTypeId, u64)>, // Closed-roster byte bounds derived from `emitted`.
+    execution_owners: Vec<runtime_abi::ExecutionOwnerHome>, // Deduplicated, type-sorted owner homes for activation boundaries.
     steps: Vec<(
         BoundaryMachineId,
         terminal_semantics::calls::owned_activation::StepShape,
-    )>,
-    demands: terminal_psi::TerminalBoundaryApplicationDemands,
-    selected_candidate_positions: Vec<usize>,
+    )>, // Sorted by `BoundaryMachineId` so `step()` can binary-search.
+    demands: terminal_psi::TerminalBoundaryApplicationDemands, // Boundary-application demands scoped to `emitted.machines()`.
+    selected_candidate_positions: Vec<usize>, // Sorted indices into `module.interfaces.provider_candidates`; binary-searched by `contains_candidate_position`.
 }
 
 impl TargetBoundReach {

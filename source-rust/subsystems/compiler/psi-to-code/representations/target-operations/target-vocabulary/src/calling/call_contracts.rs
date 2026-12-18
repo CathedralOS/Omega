@@ -1,10 +1,5 @@
-// Structural contracts and boundary settlements carried unchanged by native forms.
-//
-// `LegalizedStructuralContract` pairs a function's semantic structural signature, place table,
-// entry claims, and service ceiling with its target-evaluated `TargetStructuralParameter`
-// placements (`LegalizedCallUnitParameter`). `LegalizedBoundarySettlement` records a
-// claim-completion-only boundary settlement alongside its admitted provider execution, work
-// settlements, effect link, and ownership events.
+// Structural call contracts (`LegalizedStructuralContract`, `LegalizedCallUnitParameter`) and
+// claim-completion-only boundary settlements carried unchanged across native forms.
 
 use crate::ClaimCompletionOnlyRealization;
 use crate::ProviderExecutionBinding;
@@ -36,6 +31,7 @@ impl LegalizedStructuralContract {
         &self,
         place: semantic_vocabulary::PlaceId,
     ) -> Option<&StructuralPlaceDeclaration> {
+        // PlaceIds are 1-based and usually dense, so probe `id - 1` before binary search or scan.
         if let Some(place_index) = usize::try_from(place.get())
             .ok()
             .and_then(|value| value.checked_sub(1))

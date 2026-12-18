@@ -1,4 +1,14 @@
-//! Independent validation of current function-relative layouts.
+// We independently validate function-relative machine layouts (`ResolvedMachineLayout`) and
+// layout-optimization transitions (`jump_threading`, `relaxation`, `x86_fallthrough`).
+// `validate_current_resolved_layout` checks a layout that retains original successors (allowing
+// x86_64 rel8 conditional relaxation only when `X86RelaxConditionalBranchesToRel8` is enabled),
+// `validate_baseline_resolved_layout` requires near branch forms, and
+// `validate_optimized_resolved_selected_form_layout` replays explicitly retained allocation
+// inputs alongside recomputed `layout_requirements`.
+//
+// Scope boundary: this module checks function-relative block ordering, branch displacements,
+// and intra-function layout optimizations. Inter-function call resolution and image-level
+// relocations belong to downstream stages.
 
 pub mod geometry;
 pub mod jump_threading;

@@ -3,9 +3,14 @@
 //! lane is 65,280. The next step could overflow, so long byte sums return
 //! to the entry guard after each batch. Word lanes wrap like the scalar sum.
 
+// Plans horizontal accumulation for absolute-difference reductions and emits
+// the per-batch cutoff calculation for byte-width sums.
+
 use super::*;
 use selected_instructions::SelectI64Condition;
 
+// Maximum byte elements processed in one `UADALP` batch before folding into
+// 32-bit accumulators: `floor(65535 / (2 * 255)) * 16 = 128 * 16 = 2048`.
 pub(in super::super) const BYTE_BATCH: u64 = (u16::MAX as u64 / (2 * u8::MAX as u64)) * 16;
 
 pub(super) fn plan(

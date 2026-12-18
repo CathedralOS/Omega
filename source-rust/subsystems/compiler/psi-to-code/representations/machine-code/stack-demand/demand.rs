@@ -1,5 +1,4 @@
-//! Stack composition over physical facts. No instruction bytes, object layout,
-//! or earlier executable representation is needed to measure a call graph.
+// Iterative DFS call-graph stack composition, hosted-obligation propagation, and `StackDemand` construction.
 
 use function_identity::MachineFunctionIdentity;
 use semantic_vocabulary::MachineId;
@@ -43,10 +42,10 @@ enum VisitState {
 }
 
 struct DfsFrame {
-    index: usize,
-    next_call: usize,
-    peak: u64,
-    peak_callee: Option<usize>,
+    index: usize,               // Index into `FunctionOrder`, not `MachineId`.
+    next_call: usize, // Cursor into `function.calls` so we resume after returning from a callee.
+    peak: u64,        // Best known stack ceiling in bytes for this function so far.
+    peak_callee: Option<usize>, // Internal callee that achieved `peak`; cleared when a foreign call wins.
 }
 
 struct Composition {
@@ -83,6 +82,8 @@ pub fn derive_cohort_physical_stack_demand(
     derive_physical_stack_demand_unchecked_entry(program, entry, private_demands)
 }
 
+// Avoid allocating and sorting a pointer table when the input slice is already
+// ordered by `MachineId`, which is the common case from upstream lowering.
 enum FunctionOrder<'a> {
     Direct(&'a [PhysicalStackFunction]),
     Sorted(Vec<&'a PhysicalStackFunction>),
@@ -157,6 +158,7 @@ fn derive_physical_stack_demand_unchecked_entry(
         compiler_imports: Vec::new(),
         hosted_instruction: false,
     };
+    // Linear scan beats building a sorted index for small callback tables (<= 8 entries).
     let private_index: Option<Vec<([u8; function_identity::ENCODED_LEN], usize)>> =
         if private_demands.len() > 8 {
             let mut index: Vec<([u8; function_identity::ENCODED_LEN], usize)> = private_demands
@@ -295,6 +297,8 @@ fn push_unvisited(
     Ok(())
 }
 
+// Iterative post-order DFS avoids overflowing the compiler host stack on deep
+// call chains (tested at 1,500+ frames) while memoizing diamond subgraphs in `VisitState::Done`.
 fn visit_iterative(
     root: usize,
     functions: &FunctionOrder<'_>,
@@ -426,17 +430,17 @@ pub struct StackDemand {
     psi: TerminalPsiIdentity,
     target: NativeTarget,
     entry: MachineId,
-    ceiling_bytes: u64,
-    stack_alignment: u32,
-    contributing_machines: Vec<MachineId>,
+    ceiling_bytes: u64, // Known checked/admitted ceiling in bytes; exposed as `ceiling_bytes()` only when `!requires_host_stack()`.
+    stack_alignment: u32, // Minimum required stack alignment in bytes (defaults to 16).
+    contributing_machines: Vec<MachineId>, // Every machine reachable from `entry` during composition.
     admitted_contribution_report_identities:
         Vec<provider_stack_contribution::AdmittedStackContributionReportId>,
     admitted_contribution_commitments:
         Vec<provider_stack_contribution::SameStackContributionCommitment>,
-    hosted_native_bindings: Vec<[u8; 32]>,
-    compiler_imports: Vec<target_vocabulary::CompilerImport>,
-    hosted_instruction: bool,
-    peak_path: Vec<MachineId>,
+    hosted_native_bindings: Vec<[u8; 32]>, // Receipts for unbounded hosted frames that propagate to callers.
+    compiler_imports: Vec<target_vocabulary::CompilerImport>, // Non-transferable host imports; suppress `same_stack_supply()`.
+    hosted_instruction: bool, // True when any reachable function executes a hosted instruction.
+    peak_path: Vec<MachineId>, // Internal call chain from `entry` achieving `ceiling_bytes`.
     private_demands: Vec<(function_identity::MachineFunctionIdentity, StackDemand)>,
 }
 

@@ -1,14 +1,19 @@
-/*
-  Indivisible native atomic access forms, widths, operations, and operand roles.
+// Indivisible native atomic access forms (`AtomicForm`), widths (`AtomicWidth`),
+// operations (`AtomicOperation`), and operand-role counts.
+//
+// Width and operation determine the machine form: all 40 narrow combinations
+// (`AtomicOperation::ALL x AtomicWidth::ALL`, 8..=64 bits) are indexed densely
+// by `ordinal()`, followed by the single 128-bit `WIDE_COMPARE_EXCHANGE` form
+// at ordinal 40 (`COUNT - 1`). Signedness is not part of `AtomicForm`; sign
+// extension is handled as scalar transport after observing the raw low-width
+// resident bits.
 
-  The baseline forms provide sequentially consistent machine ordering; weaker
-  source requests may use that stronger realization while source ordering
-  remains bound by legalization and selection replay. Width and operation
-  determine the machine form (`AtomicForm`), while signedness is a scalar
-  transport concern handled after observing the raw low-width resident bits.
-  A target must admit the matching constraint and checked encoding before an
-  `AtomicForm` can be selected.
-*/
+// Baseline native atomic forms provide sequentially consistent ordering; weaker
+// legal source orderings may lower to that stronger realization while illegal
+// source orderings are rejected up front by `AtomicForm::from_access`. This
+// module defines the target-neutral form vocabulary and tag mapping; each
+// target backend still has to admit the matching constraint and checked
+// encoding before an `AtomicForm` can be selected.
 
 use semantic_vocabulary::IntegerType;
 use terminal_psi::{AtomicAccessEvent, AtomicReadModifyWrite};
@@ -23,6 +28,8 @@ pub enum AtomicWidth {
 }
 
 impl AtomicWidth {
+    // Excludes `Bits128`: only `CompareExchange` has a 128-bit wide form, which
+    // `AtomicForm::ALL` appends as a single trailing entry (`WIDE_COMPARE_EXCHANGE`).
     pub const ALL: [Self; 4] = [Self::Bits8, Self::Bits16, Self::Bits32, Self::Bits64];
 
     pub const fn bytes(self) -> u8 {
@@ -132,6 +139,8 @@ impl Ord for AtomicForm {
 }
 
 impl AtomicForm {
+    // @Volatile: Family tags are hashed into `MachineEffectCatalogIdentity` and
+    // pinned by `effects/catalog/identity/tests.rs` (`atomic_family_tags_and_encoded_widths_are_pinned`).
     pub const ONCE_FAMILY_TAG: u8 = 240;
     pub const WIDE_COMPARE_EXCHANGE_TAG: u8 = 246;
     pub const WIDE_COMPARE_EXCHANGE: Self = Self {

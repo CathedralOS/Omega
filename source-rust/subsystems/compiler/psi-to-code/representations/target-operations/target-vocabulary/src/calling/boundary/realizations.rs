@@ -1,7 +1,4 @@
-// Target boundary implementations and normalized foreign/system-call bindings.
-// `NormalizedForeignCallBinding` pairs a `BoundaryEntryPlan` with its mechanism (`Import`,
-// `Component`, `SystemCall`, or `Table`), keeping dispatch-only table pointers out of the wire ABI
-// plan while exposing `operand_placements` in source order.
+// Target boundary realizations and normalized foreign, component, table, and system-call bindings.
 
 use crate::{TargetStructuralArgument, TargetUnitScalarCallArgument};
 use calling_conventions::BoundaryEntryPlan;
@@ -432,6 +429,8 @@ impl NormalizedForeignCallBinding {
         }
     }
 
+    // Dispatch-only table pointers are not passed to the callee, so we synthesize a scratch
+    // register (or Wasm stack slot) at `table_operand` rather than polluting `boundary_entry_plan`.
     pub fn operand_placements(&self) -> ForeignCallOperands<'_> {
         use calling_conventions::{MachineRegister, ValueLocation, ValuePlacement, ValueShape};
         let dispatch = match &self.mechanism {

@@ -1,5 +1,4 @@
-//! Physical obligations for foreign-call publication. Instruction IDs identify
-//! spans that encoding must publish; these records contain no executable graph.
+// Pre-encoding physical obligations for normalized foreign-call publication, keyed by instruction IDs rather than an executable graph.
 
 use selected_instructions::{
     SelectedBlockId, SelectedInstructionId, SelectedNormalizedForeignCall,
@@ -10,7 +9,7 @@ use semantic_vocabulary::MachineId;
 pub struct PhysicalForeignCallPlans {
     pub psi: terminal_psi::TerminalPsiIdentity,
     pub target: target::NativeTarget,
-    pub physical_identity: [u8; 32],
+    pub physical_identity: [u8; 32], // Binds these foreign-call obligations to one physical plan digest.
     pub calls: Vec<PhysicalForeignCallPlan>,
 }
 
@@ -27,7 +26,7 @@ pub struct PhysicalForeignCallPlan {
     pub arguments: Vec<ForeignScalarArgumentPlan>,
     pub result: Option<ForeignScalarResultPlan>,
     pub floating_control: Option<ForeignFloatingControlPlan>,
-    pub spans: Vec<InstructionSpanObligation>,
+    pub spans: Vec<InstructionSpanObligation>, // Ordering and contiguity constraints that emitted spans must satisfy.
 }
 
 /// All listed instructions must have unique, contiguous emitted spans, in this
@@ -62,7 +61,7 @@ pub struct ForeignScalarResultPlan {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ForeignFloatingControlPlan {
-    pub saved_slot_byte_offset: u32,
+    pub saved_slot_byte_offset: u32, // Stack-frame byte offset reserved for the saved MXCSR/FPCR value.
     pub save: SelectedInstructionId,
     pub restore: SelectedInstructionId,
 }

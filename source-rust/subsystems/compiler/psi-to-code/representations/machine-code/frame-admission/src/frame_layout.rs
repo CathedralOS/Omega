@@ -1,6 +1,17 @@
-//! Check callee-save storage by keyed reconstruction and frame geometry by
-//! equations over explicit demands. Checked records keep private seals; the
-//! physical planner owns slot ordering and frame construction.
+// We admit and seal non-authoritative callee-save storage plans
+// (`ValidatedNonAuthoritativeCalleeSaveStorage`) and target frame layouts
+// (`ValidatedTargetFrameLayout`). Callee-save storage is checked by keyed reconstruction
+// against the target's `ValidatedPreservationStorageCatalog` and optimization work budget;
+// target frame layouts are checked by alignment, overlap, red-zone, stack-probe, and unwind
+// equations over `MachineFrameDemands` (including local slot overlays from `local_lifetimes`
+// and high-end alignment-gap reuse via `LocalFramePadding`).
+//
+// Scope boundary: this module checks frame equations and seals validated plans; slot ordering
+// and physical frame construction belong to the frame planner. On ordinary builds where the
+// planner just derived the plan from the same roots, `seal_admitted_callee_save_storage` and
+// `seal_derived_target_frame_layout` seal without re-running the identical derivation; audit
+// paths that retain stage inputs call `validate_non_authoritative_callee_save_storage` and
+// `validate_target_frame_demands` instead.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -32,7 +43,7 @@ use register_model::{RegisterUnitId, ValidatedPreservationStorageCatalog};
 use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId, MachineAlternativeFamily};
 use target::{Architecture, NativeTarget, ObjectFormat};
 
-pub const MAX_FRAME_BYTES: u64 = i32::MAX as u64;
+pub const MAX_FRAME_BYTES: u64 = i32::MAX as u64; // Largest byte extent addressable by a non-negative signed 32-bit displacement.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TargetFrameLayoutError {
@@ -1316,8 +1327,8 @@ pub const fn top_aligned_preservation_offset(
 /// bytes and therefore neither creates nor consumes a gap.
 #[derive(Default)]
 pub struct LocalFramePadding {
-    start: u64,
-    end: u64,
+    start: u64, // Inclusive low byte offset of the latest alignment gap.
+    end: u64,   // Exclusive high byte offset; decremented as slots claim the suffix.
 }
 
 impl LocalFramePadding {

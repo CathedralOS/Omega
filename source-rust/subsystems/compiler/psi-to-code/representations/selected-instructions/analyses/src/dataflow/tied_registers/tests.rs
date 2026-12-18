@@ -1,3 +1,5 @@
+// Unit tests verifying directed tie checks and per-component early-definition counts in `TiedRegisters`.
+
 use super::*;
 
 #[test]

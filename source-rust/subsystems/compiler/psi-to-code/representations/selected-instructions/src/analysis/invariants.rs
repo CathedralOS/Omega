@@ -1,21 +1,6 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
-/*
-  Always-on O(N) structural invariant verifier for `SelectedFunction` and
-  `SelectedInstructionPlan`.
-
-  Verifies in linear time:
-  1. Every referenced `FrameStorageSlotId` (`Local` / `Outgoing`) and dedicated
-     `LocalStorageSlotId` (via exhaustive `SelectedInstructionKind::slot_ref`)
-     exists in the function's declared `local_storage_slots` or
-     `outgoing_arguments`.
-  2. Every `VirtualRegisterOrigin` that names an instruction or block resolves
-     to an existing instruction or block in the function (catching dangling
-     origins after instruction elision or rewrite passes).
-  3. Every virtual register operand and edge transport references a declared
-     virtual register, and every virtual register use is backed by a valid
-     definition (entry-defined origin, instruction def, or edge parameter).
-*/
+// Linear-time structural invariant verifier for `SelectedFunction` and `SelectedInstructionPlan`.
 
 use semantic_vocabulary::MachineId;
 
@@ -97,14 +82,14 @@ impl std::error::Error for SelectedFunctionInvariantError {}
 /// avoid per-function heap allocations and hashing.
 #[derive(Debug, Default)]
 pub struct SelectedInvariantScratch {
-    local_slots: SortedScratchSet<LocalStorageSlotId>,
-    outgoing_slots: SortedScratchSet<OutgoingArgumentSlotId>,
-    live_blocks: StampSet,
-    live_insts: StampSet,
-    declared_vregs: StampSet,
-    defined_vregs: StampSet,
-    referenced_vregs: StampSet,
-    deferred_reads: Vec<u32>,
+    local_slots: SortedScratchSet<LocalStorageSlotId>, // Populated only when a function has > 8 local slots; smaller lists scan linearly.
+    outgoing_slots: SortedScratchSet<OutgoingArgumentSlotId>, // Populated only when a function has > 8 outgoing slots.
+    live_blocks: StampSet, // Populated only when `!function.ids_are_positions()`.
+    live_insts: StampSet,  // Populated lazily if instruction IDs stop being contiguous `0..N`.
+    declared_vregs: StampSet, // Populated only when `!function.ids_are_positions()`.
+    defined_vregs: StampSet, // Entry-defined registers plus every instruction/edge def seen in Pass 1.
+    referenced_vregs: StampSet, // Registers named by any instruction operand or edge transport.
+    deferred_reads: Vec<u32>, // Registers read in Pass 1 before a def was seen (e.g. non-RPO block order); rechecked after Pass 2 so valid functions skip cold Pass 3.
 }
 
 impl SelectedInvariantScratch {

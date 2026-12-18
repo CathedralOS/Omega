@@ -1,11 +1,5 @@
-// Structural boundary settlements, call origins, completion custody, ownership rosters, and
-// structural result declarations in canonical legalized-operation identities.
-//
-// `encode_boundary_settlement`, `encode_provider_execution`, and `encode_call_source` bind
-// provider conformance and completion claim/receipt rosters.
-// `encode_ownership_roster` and `encode_cleanup_action` serialize ownership events and affine
-// cleanup actions. `encode_operation_result` and `encode_result` bind operation-level and
-// function-level structural result declarations, including reference result sources and leaf paths.
+// Canonical identity byte encoders for boundary settlements, call origins, completion custody,
+// ownership rosters, cleanup actions, and structural result declarations.
 
 use super::structural_types::{
     encode_access, encode_claim_transfers, encode_entry_claim, encode_multiplicity,

@@ -1,4 +1,23 @@
-//! Physical stack extents and call edges retained after register allocation.
+// Physical stack extents and call edges retained after register allocation,
+// together with whole-program stack demand composition.
+//
+// We capture each machine function's local stack frame extent, internal call
+// edges (with the caller bytes live at the call site), and foreign call edges
+// right after register allocation—before instruction bytes or object layout
+// exist. `derive_physical_stack_demand` and `derive_cohort_physical_stack_demand`
+// then walk the call graph iteratively from an entry machine to compute the
+// worst-case stack ceiling, peak call path, contributing machines, and any
+// hosted-stack obligations that cannot be bounded statically.
+//
+// Scope boundary: this module only composes pre-measured physical frame extents
+// and call-site live bytes. It does not inspect encoded instruction bytes,
+// compute object layout, or resolve indirect call targets—callers must supply
+// a `PhysicalStackProgram` whose indirect calls were already resolved for the
+// target entry (or shared cohort).
+//
+// Provenance: unit tests for call-graph composition, hosted propagation,
+// callback accounting, and deep iterative DFS live in `tests.rs`.
+
 use function_identity::MachineFunctionIdentity;
 use semantic_vocabulary::MachineId;
 use target::NativeTarget;
@@ -7,39 +26,39 @@ use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalStackExtent {
-    Finite(u64),
+    Finite(u64), // Proven upper bound on this function's local frame in bytes.
     /// The encoded instruction's local frame is known, but it calls a host
     /// routine whose frames require a loader stack.
     HostedInstruction {
-        known_bytes: u64,
+        known_bytes: u64, // Counted toward `known_stack_bytes`, while forcing `requires_host_stack`.
     },
-    Conflicting,
-    Unaccounted,
+    Conflicting, // Multiple incompatible frame measurements were observed; fails closed.
+    Unaccounted, // Missing frame measurement; fails closed rather than assuming zero.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysicalStackCall {
     pub target: MachineId,
     pub owner: CallSiteOwner,
-    pub caller_live_bytes: u32,
+    pub caller_live_bytes: u32, // Caller frame bytes live on the stack at this call site.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ForeignStackExtent {
     /// The wrapper runs on the caller's stack. Its selected worker uses its own backing.
     FixedActivation {
-        caller_bytes: Option<u64>,
+        caller_bytes: Option<u64>, // None fails closed as `UnaccountedTerminalStack`.
     },
-    None,
-    Admitted(provider_stack_contribution::AdmittedSameStackContribution),
+    None, // Syscalls or mechanisms that consume no caller-stack frames beyond `caller_live_bytes`.
+    Admitted(provider_stack_contribution::AdmittedSameStackContribution), // Bounded provider contribution (may still carry hosted frames).
     Hosted {
-        receipt: Option<[u8; 32]>,
+        receipt: Option<[u8; 32]>, // Missing receipt fails closed as `InvalidPrivateFunctionIdentity`.
     },
     NativeBinding {
         bytes: std::num::NonZeroU64,
         commitment: provider_stack_contribution::SameStackContributionCommitment,
     },
-    CompilerImport(target_vocabulary::CompilerImport),
+    CompilerImport(target_vocabulary::CompilerImport), // Unbounded host import without a transferable receipt; target must match `program.target`.
 }
 
 impl ForeignStackExtent {

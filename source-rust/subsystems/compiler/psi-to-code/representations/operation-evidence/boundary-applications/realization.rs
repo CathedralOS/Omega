@@ -1,10 +1,4 @@
-/*
-We represent the closed role-specific semantic realizations (`NongenericCheckedBody`,
-`SpecializedCheckedBody`, and `ExactCompilerIntrinsic`) paired with each
-source-free Terminal boundary demand. We require non-zero selected-plan and
-contract/specialization commitments at construction and enforce one-to-one
-operation alignment against `TerminalBoundaryApplicationDemands`.
-*/
+// Closed role-specific boundary realizations and one-to-one operation alignment against `TerminalBoundaryApplicationDemands`.
 
 use semantic_vocabulary::OperationId;
 use terminal_psi::{NominalDeclarationIdentity, TerminalBoundaryApplicationDemands};
@@ -83,7 +77,7 @@ impl BoundaryApplicationRealization {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundaryApplicationRealizationCompanion {
     terminal_operation: OperationId,
-    selected_plan_digest: Option<[u8; 32]>,
+    selected_plan_digest: Option<[u8; 32]>, // `Some(non-zero)` for provider-planned roles; `None` strictly for `NativeBinding`.
     realization: BoundaryApplicationRealization,
 }
 

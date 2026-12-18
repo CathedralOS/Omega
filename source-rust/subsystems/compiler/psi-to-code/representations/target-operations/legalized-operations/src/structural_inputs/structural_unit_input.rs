@@ -1,3 +1,5 @@
+// Verifies that a function's structural parameter contracts match its evaluated `CallPlan` and locates owned indirect-copy pointers.
+
 use crate::structural_inputs::structural_reference_input::{parameter_shape, stored_value_shape};
 use calling_conventions::{CallPlan, IndirectPointerLocation, ValueLocation, ValuePlacement};
 use terminal_psi::StructuralAccess;
@@ -24,6 +26,7 @@ pub fn accepts_graph(
     parameters: &[Parameter<'_>],
     structural_types: &crate::native_geometry::NativeGeometry<'_>,
 ) -> bool {
+    // Structural parameters always follow scalar parameters in `call_plan.parameters`.
     let Some(scalar_count) = call_plan.parameters.len().checked_sub(parameters.len()) else {
         return false;
     };
@@ -82,6 +85,9 @@ pub fn accepts_graph(
     .is_ok_and(|expected| expected == *call_plan)
 }
 
+// Returns the indirect pointer location only for owned, non-empty,
+// integer-class values passed via a caller-allocated copy slot whose size and
+// alignment match the parameter's ABI shape.
 pub fn owned_indirect_pointer(
     parameter: &terminal_psi::StructuralParameterDeclaration,
     placement: &ValuePlacement,

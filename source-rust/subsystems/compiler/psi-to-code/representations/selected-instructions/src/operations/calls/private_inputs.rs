@@ -1,9 +1,13 @@
+// Helpers for threading private call inputs (such as the execution-owner pointer) through call constraints and effects.
+
 use crate::MachineEncodedEffects;
 use register_model::{
     RegisterInstructionConstraint, RegisterOperandAccess, RegisterOperandConstraint, RegisterView,
     ValidatedPhysicalRegisterModel,
 };
 
+// Pick the callee-saved register reserved for the execution-owner pointer on
+// each hosted architecture (`x19` on AArch64, `r12` on x86-64).
 pub fn execution_owner(physical: &ValidatedPhysicalRegisterModel) -> Option<&RegisterView> {
     let name = match physical.model().architecture {
         target::Architecture::Aarch64 => "x19",
@@ -68,6 +72,8 @@ pub fn ordinary_operands<'a>(
     Some((Cow::Owned(remaining), Cow::Owned(ordinary)))
 }
 
+// Append a fixed-view `Use` operand at the end of the existing input prefix,
+// shifting `tied_to` indices and renumbering all operands to stay dense.
 pub fn add(
     base: &RegisterInstructionConstraint,
     view: &RegisterView,

@@ -1,17 +1,5 @@
-/*
-Section-relative machine text placement, internal call resolution evidence, and
-unresolved foreign import and image address coordinates.
-
-We represent one relocation-free, section-relative concatenation of validated
-function fragments (`RelocationFreeTextSectionPlacement`). Functions remain in
-their validated fragment order (`TextSectionPlacementPolicy`), with section
-offsets recorded on every placed function (`PlacedFunctionFragment`), block
-(`PlacedBlockSpan`), and instruction span (`PlacedInstructionSpan`). Internal
-machine calls are resolved in-section (`PlacedInternalMachineCallResolution`),
-while normalized foreign calls (`PlacedNormalizedForeignCallResolution`) and
-byte-literal image addresses (`PlacedImageAddress`) retain their unresolved
-object-relocation coordinates for object construction.
-*/
+// Section-relative text-section concatenation of validated function fragments,
+// with internal calls resolved in-section and foreign/image relocations retained for object emission.
 
 use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::{MachineId, WorkScheduleIdentity};
@@ -51,6 +39,7 @@ pub struct RelocationFreeTextSectionPlacement {
 
 impl RelocationFreeTextSectionPlacement {
     pub fn function(&self, machine: MachineId) -> Option<&PlacedFunctionFragment> {
+        // :DenseMachineLookup
         if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
             && let Some(function) = self.functions.get(index)
             && function.machine == machine

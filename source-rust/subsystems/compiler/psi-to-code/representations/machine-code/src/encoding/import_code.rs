@@ -1,6 +1,5 @@
-//! Import bodies have already been encoded. Container placement may fill only
-//! their declared operands; it cannot request another body from the encoder.
-//! Each body is keyed by the exact normalized locator of the import it calls.
+// Pre-encoded import call stubs and operand patch sites keyed by normalized import locator.
+// Container placement may only patch declared operands; it never asks the encoder for new bodies.
 
 use std::sync::Arc;
 use target::{NativeTarget, NormalizedImportLocator};
@@ -66,6 +65,7 @@ impl EncodedImportProgram {
     }
 
     pub fn body(&self, identity: &NormalizedImportLocator) -> Option<&EncodedImportBody> {
+        // Fail closed on duplicate entries for the same locator rather than picking one arbitrarily.
         let mut matches = self
             .imports
             .iter()
@@ -93,6 +93,8 @@ impl EncodedImportProgram {
             }
             return Ok(());
         }
+        // Validate every candidate (including intra-`other` duplicates) before mutating
+        // `self` so a conflict leaves the receiver completely untouched.
         let mut to_append: Vec<usize> = Vec::new();
         for (index, entry) in other.imports.iter().enumerate() {
             if let Some(existing) = self

@@ -1,10 +1,19 @@
-/*
-  Durable selected-instruction live-range facts (`LiveRangePlan`,
-  `FunctionLiveRanges`, `VirtualLiveRange`, `ArchitecturalUnitLiveRange`) and
-  compressed virtual interference tables (`VirtualInterferences`). A plan names
-  the program it describes through the shared `selected` plan; its liveness is
-  a function of that program alone, so it records no separate liveness name.
-*/
+// Pre-allocation live-range facts (`LiveRangePlan`, `FunctionLiveRanges`,
+// `VirtualLiveRange`, `ArchitecturalUnitLiveRange`) and compressed virtual
+// interference tables (`VirtualInterferences`).
+//
+// We assign every block a contiguous `BlockPointDomain` of `LiveRangePoint`
+// coordinates so virtual-register fragments, architectural-unit actions,
+// tied use-def pairs, and early-clobber constraints all speak the same dense
+// point space. Each function's live-range record is wrapped in `Arc` so
+// pressure-recovery rewrites only recompute the function they mutate, while
+// `interference` stores symmetric virtual-register interference pairs in a
+// run-compressed table (`interference.rs`) instead of a flat pair array.
+
+// A `LiveRangePlan` binds directly to the shared `Arc<SelectedInstructionPlan>`
+// it describes and records no separate liveness identity: liveness is a pure
+// function of the selected plan, so pointer-or-structural agreement on
+// `selected` already settles whether live ranges match the current program.
 
 mod interference;
 pub use interference::VirtualInterferences;
@@ -80,8 +89,8 @@ pub struct CopyAffinity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ConsecutiveRegisterTuple {
-    pub count: u8,
-    pub registers: [VirtualRegisterId; 4],
+    pub count: u8, // Number of active leading entries in `registers` (`<= 4`).
+    pub registers: [VirtualRegisterId; 4], // Must be allocated to consecutive physical registers.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -205,6 +214,6 @@ pub enum ArchitecturalUnitActionKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct VirtualInterference {
-    pub lower: VirtualRegisterId,
-    pub higher: VirtualRegisterId,
+    pub lower: VirtualRegisterId, // Canonicalized so `lower < higher` in sorted interference tables.
+    pub higher: VirtualRegisterId, // Always strictly greater than `lower` once canonicalized.
 }

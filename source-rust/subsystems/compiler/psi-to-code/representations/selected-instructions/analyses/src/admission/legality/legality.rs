@@ -1,15 +1,23 @@
-/*
-  Staged allocation-legality custody entrances (`stage_optimized_allocation_legality`,
-  `admit_optimized_allocation_legality`, `StagedOptimizedAllocationLegality`,
-  `StagedOptimizedAllocationLegalityCustodyReceipt`).
+// Staged allocation-legality custody entrances (`stage_optimized_allocation_legality`,
+// `admit_optimized_allocation_legality`, `StagedOptimizedAllocationLegality`,
+// `StagedOptimizedAllocationLegalityCustodyReceipt`).
+//
+// `stage_optimized_allocation_legality` chains `StagedOptimizedLiveRanges`
+// through one explicit `AllocatorAvailabilityRequirement`, materializes the
+// matching `ValidatedAllocatorAvailability`, and computes `ValidatedAllocationLegality`
+// sealed under a combined custody receipt. `admit_optimized_allocation_legality`
+// stages a legality a rewrite already validated for the same program instead of
+// recomputing it, accepting the analysis only when its receipt names those exact
+// live ranges, register environment, and allocator availability.
+//
+// `for_availability` and `for_availability_for_recovery` let a later consumer
+// switch to a different `AllocatorAvailabilityRequirement` without letting an
+// earlier rewrite's narrower policy leak into allocation: if the materialized
+// availability identity matches we return `self` untouched; otherwise we
+// re-derive legality from the unchanged `ranges`.
 
-  `stage_optimized_allocation_legality` chains `StagedOptimizedLiveRanges`
-  through one explicit `AllocatorAvailabilityRequirement` and computes the
-  legality analysis. `admit_optimized_allocation_legality` stages a legality a
-  rewrite already validated for the same program instead of computing it
-  again; it accepts the analysis only when its receipt names those exact live
-  ranges, register environment and allocator availability.
-*/
+// Custody staging checks identities and routes recovery; it does not perform
+// register allocation or rewrite instructions when `NoCandidateViews` occurs.
 
 mod compute;
 mod custody;
@@ -121,10 +129,10 @@ pub enum PreparedAllocationLegality {
 
 #[derive(Debug)]
 pub struct StagedOptimizedAllocationLegality {
-    ranges: StagedOptimizedLiveRanges,
-    availability: ValidatedAllocatorAvailability,
-    legality: ValidatedAllocationLegality,
-    custody: StagedOptimizedAllocationLegalityCustodyReceipt,
+    ranges: StagedOptimizedLiveRanges, // Upstream staged live ranges this legality was derived from.
+    availability: ValidatedAllocatorAvailability, // Materialized physical-view policy active for `legality`.
+    legality: ValidatedAllocationLegality, // Validated per-point candidate spans matching `ranges` and `availability`.
+    custody: StagedOptimizedAllocationLegalityCustodyReceipt, // Combined receipt binding `ranges.custody()` and `availability`.
 }
 
 impl StagedOptimizedAllocationLegality {
@@ -192,8 +200,8 @@ impl StagedOptimizedAllocationLegality {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StagedOptimizedAllocationLegalityCustodyReceipt {
-    core: StagedOptimizedCustodyCore,
-    allocator_availability: AllocatorAvailabilityIdentity,
+    core: StagedOptimizedCustodyCore, // Upstream program, selection, and live-range custody identity.
+    allocator_availability: AllocatorAvailabilityIdentity, // Content-addressed identity of the materialized availability plan.
 }
 
 impl StagedOptimizedAllocationLegalityCustodyReceipt {

@@ -1,9 +1,12 @@
+// Compact dense bitset (`VregSet`), flat vreg table (`VregTable`), and
+// inline-16-to-open-addressed map (`SmallMap`) used during loop analysis.
+
 use super::*;
 
 /// Dense packed bitset indexed by `VirtualRegisterId`.
 pub(super) struct VregSet {
-    words: Vec<u64>,
-    len: usize,
+    words: Vec<u64>, // 64 vregs per word; bits at `index >= len` are ignored.
+    len: usize,      // Exclusive upper bound on valid `VirtualRegisterId` indices.
 }
 
 impl VregSet {
@@ -82,8 +85,8 @@ pub(super) fn hash_small_map_key<K: std::hash::Hash>(key: &K) -> u64 {
 
 /// Inline-16-to-open-addressed associative table for non-dense keys.
 pub(super) struct SmallMap<K, V> {
-    pub(super) entries: Vec<(u64, K, V)>,
-    pub(super) slots: Option<Box<[u32]>>,
+    pub(super) entries: Vec<(u64, K, V)>, // `(precomputed_hash, key, value)`; scanned linearly while `slots` is `None`.
+    pub(super) slots: Option<Box<[u32]>>, // Power-of-two linear-probing index into `entries` once `entries.len() > 16`; `EMPTY_SLOT` marks empty buckets, kept at <= 50% load.
 }
 
 impl<K: Eq + std::hash::Hash, V> SmallMap<K, V> {

@@ -1,4 +1,4 @@
-//! Provenance and semantic obligations carried out of native planning.
+// Provenance rows, descriptor/local/call facts, and RAM obligations carried out of native planning for publication.
 use optimization_core::{OptimizationSelectionIdentity, OptimizationUnitIdentity};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralTypeId};
 
@@ -60,6 +60,7 @@ pub struct PrimitiveLocalFact {
 }
 
 impl EmissionFunctionFacts {
+    // Returns `None` if more than one row claims the same place so ambiguous locals fail closed.
     pub fn primitive_local(&self, place: PlaceId) -> Option<&PrimitiveLocalFact> {
         let mut matching = self
             .primitive_locals

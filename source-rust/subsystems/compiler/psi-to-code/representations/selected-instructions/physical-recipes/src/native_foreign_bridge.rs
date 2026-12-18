@@ -1,4 +1,4 @@
-//! The call request and operations selected for a foreign adapter.
+// Outbound foreign-call adapter recipes, bundled import plans, and encoded bridge metadata.
 use post_allocation_machine::adapters::AdapterInstructions;
 pub type NativeForeignBridgePlan<Origin> = crate::PhysicalRecipe<Origin, NativeForeignInstructions>;
 pub use calling_conventions::NativeForeignBridgeRequest;
@@ -9,7 +9,7 @@ pub struct ForeignAdapterParts<Bridge, Imports> {
     pub bridge: Bridge,
     pub imports: Imports,
     pub locator: target::NormalizedForeignLocator,
-    pub application: [u8; 32],
+    pub application: [u8; 32], // Digest binding this adapter bundle to its owning application.
 }
 
 pub type ForeignAdapterPlan<Origin> = crate::PhysicalRecipe<

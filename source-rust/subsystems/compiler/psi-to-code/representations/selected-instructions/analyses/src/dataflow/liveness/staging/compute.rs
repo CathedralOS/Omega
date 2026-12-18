@@ -1,3 +1,5 @@
+// Thin adapter that runs `analyze_liveness` for `liveness::staging` and maps errors into `OptimizedLivenessCustodyError`.
+
 use crate::{ValidatedLiveness, analyze_liveness};
 
 use crate::SelectedOptimizationInput;

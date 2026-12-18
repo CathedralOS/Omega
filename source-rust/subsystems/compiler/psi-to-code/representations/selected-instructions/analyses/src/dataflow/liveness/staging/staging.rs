@@ -1,3 +1,17 @@
+// Custody staging for selected-instruction liveness (`stage_optimized_liveness`,
+// `admit_optimized_liveness`, `StagedOptimizedLiveness`).
+//
+// Pairs a `SelectedOptimizationInput` with its `ValidatedLiveness` and stamps a
+// `StagedOptimizedLivenessCustodyReceipt` from the input's custody core. Callers
+// either compute liveness on demand (`stage_optimized_liveness`) or admit a
+// `ValidatedLiveness` that a rewrite pass already produced
+// (`admit_optimized_liveness`), which verifies that the liveness plan names the
+// exact selected program before sealing custody.
+
+// Scope boundary: this module only manages custody and program-identity pairing
+// around `ValidatedLiveness`. Liveness computation itself lives in
+// `dataflow::liveness::compute`.
+
 mod compute;
 
 use crate::SelectedOptimizationInput;
@@ -18,6 +32,8 @@ pub fn admit_optimized_liveness(
     selected: SelectedOptimizationInput,
     liveness: ValidatedLiveness,
 ) -> Result<StagedOptimizedLiveness, OptimizedLivenessCustodyError> {
+    // Pointer equality handles the common rewrite-handoff path in O(1); we fall
+    // back to structural comparison only when the caller cloned the plan `Arc`.
     if !std::sync::Arc::ptr_eq(&liveness.plan().selected, &selected.program.plan)
         && *liveness.plan().selected != *selected.program.plan
     {
@@ -50,8 +66,8 @@ pub fn stage_optimized_liveness(
 #[derive(Debug)]
 pub struct StagedOptimizedLiveness {
     selected: SelectedOptimizationInput,
-    liveness: ValidatedLiveness,
-    custody: StagedOptimizedLivenessCustodyReceipt,
+    liveness: ValidatedLiveness, // Guaranteed to analyze `selected.program.plan`.
+    custody: StagedOptimizedLivenessCustodyReceipt, // Derived from `selected.custody` at admission or staging time.
 }
 
 impl StagedOptimizedLiveness {

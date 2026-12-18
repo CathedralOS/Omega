@@ -1,3 +1,7 @@
+// We verify that `recompute_psi_optimization_unit_identity` commits the
+// Terminal program fingerprint, boundary roster, independent plan operations,
+// lowering inputs, provider candidates, accepted facts, and module attachment.
+
 use crate::{
     PsiOptimizationUnit, RuntimeEvidenceCatalog, recompute_psi_optimization_unit_identity,
 };

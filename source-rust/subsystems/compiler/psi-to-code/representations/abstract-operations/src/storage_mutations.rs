@@ -1,8 +1,6 @@
 // We enumerate the direct writes and exclusive storage loans of an
-// `AbstractOperation` so ownership replay and atomic coherence consume a single
-// borrowed mutation inventory. A field ID remains attached to its carrier path
-// until the consumer resolves record geometry so sibling fields are not
-// falsely frozen.
+// `AbstractOperation` through a single non-allocating visitor for ownership
+// replay and atomic coherence.
 
 use crate::AbstractOperation;
 use semantic_vocabulary::{PlaceId, StructuralFieldId};
@@ -11,7 +9,7 @@ use terminal_psi::{StructuralPathSegment, exclusive_borrow_pair_pattern};
 pub struct StorageMutation<'a> {
     pub place: PlaceId,
     pub path: &'a [StructuralPathSegment],
-    pub field: Option<StructuralFieldId>,
+    pub field: Option<StructuralFieldId>, // Kept separate from `path` until the consumer resolves record geometry so sibling fields are not falsely frozen.
 }
 
 impl AbstractOperation {

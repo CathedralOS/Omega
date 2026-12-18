@@ -1,3 +1,5 @@
+// Row-relative unresolved call and callback fixups emitted during layout-independent selected-form encoding.
+
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,9 +20,9 @@ pub struct SelectedFormInternalMachineFixup {
     pub kind: SelectedFormInternalMachineFixupKind,
     pub state: SelectedFormInternalMachineFixupState,
     pub callee: MachineId,
-    pub opcode_row_offset: u16,
-    pub patch_row_offset: u16,
-    pub reference_row_offset: u16,
+    pub opcode_row_offset: u16, // Byte offset of the call/jump opcode from the start of its encoding row.
+    pub patch_row_offset: u16, // Byte offset of the displacement field to patch, relative to the row start.
+    pub reference_row_offset: u16, // Byte offset of the PC reference point (next instruction on x86, instruction itself on AArch64).
     pub patch_byte_width: u8,
     pub addend: i64,
 }
@@ -40,18 +42,18 @@ pub enum SelectedFormNormalizedForeignCallFixupState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedFormCallbackMaterializationEncoding {
     X86_64Relative32 {
-        patch_row_offset: u16,
+        patch_row_offset: u16, // Row-relative byte offset of the 32-bit displacement field.
     },
     Aarch64PageAddress {
-        page_patch_row_offset: u16,
-        page_offset_patch_row_offset: u16,
+        page_patch_row_offset: u16, // Row-relative byte offset of the `adrp` instruction.
+        page_offset_patch_row_offset: u16, // Row-relative byte offset of the paired `add` instruction.
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedFormCallbackMaterialization {
     pub destination: crate::CallbackAddressDestination,
-    pub code_row_offset: u16,
+    pub code_row_offset: u16, // Byte offset of the callback materialization sequence within the call row.
     pub code_byte_count: u16,
     pub encoding: SelectedFormCallbackMaterializationEncoding,
 }
@@ -62,9 +64,9 @@ pub struct SelectedFormNormalizedForeignCallFixup {
     pub state: SelectedFormNormalizedForeignCallFixupState,
     pub boundary: BoundaryMachineId,
     pub ordinal: u32,
-    pub opcode_row_offset: u16,
-    pub patch_row_offset: u16,
-    pub reference_row_offset: u16,
+    pub opcode_row_offset: u16, // Row-relative byte offset of the call opcode.
+    pub patch_row_offset: u16,  // Row-relative byte offset of the displacement field to patch.
+    pub reference_row_offset: u16, // Row-relative byte offset of the PC reference point.
     pub patch_byte_width: u8,
     pub addend: i64,
     pub callbacks: Vec<SelectedFormCallbackMaterialization>,

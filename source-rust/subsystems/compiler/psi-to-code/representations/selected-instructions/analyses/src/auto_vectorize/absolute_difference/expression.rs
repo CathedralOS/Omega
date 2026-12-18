@@ -3,6 +3,9 @@
 //! the sign of a narrowed difference instead needs SUB followed by ABS.
 //! For example, MAX - MIN wraps to -1 at the original signed width.
 
+// Symbolic expression lattice for recognizing ordered and wrapped absolute
+// differences across integer extensions, subtractions, negations, and selects.
+
 use super::*;
 use selected_instructions::SelectI64Condition as Condition;
 
@@ -54,16 +57,16 @@ impl Extension {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Value {
-    Invariant(VirtualRegisterId),
-    Index,
-    Next,
+    Invariant(VirtualRegisterId), // Loop-invariant register (potential reduction seed).
+    Index,                        // Induction variable `i`.
+    Next,                         // `i + 1`.
     Zero,
     One,
-    Input(usize, Extension),
-    Delta(usize, Extension, Extension),
-    Negated(usize, Extension, Extension),
-    Magnitude(Difference, Extension),
-    Sum(VirtualRegisterId, Difference, Extension, Option<Extension>),
+    Input(usize, Extension), // Loaded element `side` (0 or 1) with its effective extension.
+    Delta(usize, Extension, Extension), // `input[side] - input[1 - side]` with `(input_ext, result_ext)`.
+    Negated(usize, Extension, Extension), // `0 - Delta` at a narrowed signed width; must be re-extended before `select` accepts it.
+    Magnitude(Difference, Extension), // Proved `|a - b|` with its difference form and result extension.
+    Sum(VirtualRegisterId, Difference, Extension, Option<Extension>), // `seed + magnitude`, with optional 32-bit normalizing extension.
 }
 
 impl Value {

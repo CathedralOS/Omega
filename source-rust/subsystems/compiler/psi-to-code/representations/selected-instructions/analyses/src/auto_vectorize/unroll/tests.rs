@@ -1,3 +1,5 @@
+// Unit tests for `unroll`'s register-budget cost model, group-width selection, and AArch64/x86 group-loop emission.
+
 use super::super::tests::{TestLoopKind, build_loop_fixture};
 use super::*;
 use selected_instructions::{

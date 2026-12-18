@@ -1,3 +1,5 @@
+// Resolves the structural type, multiplicity, and access granted by a place's defining parameter or operation.
+
 use abstract_operations::AbstractOperation as O;
 
 use abstract_operations::element_view_or_byte_subslice_pattern;
@@ -10,7 +12,7 @@ use terminal_psi::StructuralAccess;
 pub(crate) struct StructuralSourceContract {
     pub(crate) structural_type: StructuralTypeId,
     pub(crate) multiplicity: terminal_psi::StructuralMultiplicity,
-    pub(crate) access: StructuralAccess,
+    pub(crate) access: StructuralAccess, // Maximum access level this source can legally supply.
 }
 
 pub(crate) fn structural_source_contract(
@@ -85,6 +87,9 @@ pub(crate) fn structural_operation_result_contract(
     })
 }
 
+// Walks backward through chained view/subslice operations to verify that the
+// originating place supplies the requested access. Bounding the loop by
+// `caller.structural_places.len()` guarantees termination on cyclic graphs.
 fn view_access(caller: &PsiOptimizationFunction, operation: &O) -> Option<StructuralAccess> {
     use semantic_vocabulary::StructuralPlaceKind;
     use terminal_psi::{StructuralAccess as Access, StructuralMultiplicity as Multiplicity};

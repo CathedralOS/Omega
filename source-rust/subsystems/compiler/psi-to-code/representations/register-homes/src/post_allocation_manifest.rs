@@ -1,9 +1,4 @@
-/*
-We define the in-process post-allocation optimization manifest
-(`PostAllocationOptimizationManifest`) and its append-only selected-transformation
-ledger (`PostAllocationSelectedTransformation`). Later stages share the manifest
-and compare it structurally; nothing hashes it.
-*/
+// Support module defining the in-process post-allocation optimization manifest and its ordered transformation ledger.
 
 use optimization_core::{
     OptimizationSelectionIdentity, OptimizationUnitIdentity, OptimizationWorkBudget,

@@ -1,3 +1,5 @@
+// Unit tests verifying `SelectedInstructionProvenance` work-settlement custody, uniqueness, and nonzero-unit checks.
+
 use super::{EdgeId, OperationId, PsiProvenance, SelectedInstructionProvenance, WorkSettlement};
 
 #[test]

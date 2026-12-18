@@ -1,11 +1,25 @@
-/*
-  Exact physical-view allocation legality analysis (`analyze_allocation_legality`,
-  `ValidatedAllocationLegality`, `AllocationLegalityValidationReceipt`).
+// Exact physical-view allocation legality analysis (`analyze_allocation_legality`,
+// `ValidatedAllocationLegality`, `AllocationLegalityValidationReceipt`).
+//
+// Given validated live ranges and a materialized `ValidatedAllocatorAvailability`,
+// we compute for every virtual register:
+//   1. A list of maximal constant-candidate spans (`VirtualLegalitySpan`) covering
+//      each live-range fragment, splitting at every architectural-unit boundary,
+//      fixed-register constraint site, and extra-write-unit occurrence, then
+//      coalescing adjacent sub-spans whose legal candidate set is identical.
+//   2. Per-site candidate sets for early-clobber definitions, checked with write
+//      units active at the early point.
+//   3. Entry fixed-view transitions whenever a virtual register is pinned to more
+//      than one distinct physical view across its live range.
+//
+// `validate::admit` then tallies covered live points, candidate pairings, virtual
+// registers, and entry transitions with checked arithmetic and seals the plan
+// inside `ValidatedAllocationLegality` alongside its validation receipt.
 
-  Compresses physical register view availability across each virtual live-range
-  fragment into constant candidate spans while retaining every fixed-view,
-  early-clobber, tied-operand, and architectural-unit constraint boundary.
-*/
+// This module only determines which physical views are legal at each point; it
+// does not choose assignments, insert copies, or recover from an empty candidate
+// set. Callers that want to widen availability or rewrite on `NoCandidateViews`
+// route through `admission::legality::stage_optimized_allocation_legality_for_recovery`.
 
 use crate::{ValidatedAllocatorAvailability, ValidatedLiveRanges};
 use register_model::{
@@ -52,6 +66,8 @@ shared_plan_carrier!(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AllocationLegalityError {
+    /// Upstream live ranges, availability, register environment, or reservation
+    /// profiles disagree on target or identity.
     RootMismatch,
     UnknownClass {
         function: usize,
@@ -63,6 +79,9 @@ pub enum AllocationLegalityError {
         register: u32,
         view: u16,
     },
+    /// Either two conflicting fixed views were pinned at the same site (reporting
+    /// the highest view id deterministically) or the fixed view conflicts with a
+    /// reserved or active architectural unit.
     IllegalFixedView {
         function: usize,
         register: u32,
@@ -74,6 +93,7 @@ pub enum AllocationLegalityError {
         block: u32,
         point: u32,
     },
+    /// Aggregate live-point or candidate-pairing counts overflowed `usize`.
     PointOverflow {
         function: usize,
     },

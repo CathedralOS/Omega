@@ -1,3 +1,5 @@
+// Summarizes and reconciles access-reference result slots from descriptor origins into captured backings or incoming arguments.
+
 use abstract_operations::AbstractOperation;
 use semantic_vocabulary::{MachineId, OperationId, StructuralTypeId};
 use terminal_psi::{
@@ -16,7 +18,7 @@ pub enum Source {
 #[derive(Debug)]
 pub struct ResultSlot {
     pub path: Vec<StructuralPathSegment>,
-    pub sources: Vec<Option<Source>>,
+    pub sources: Vec<Option<Source>>, // `None` marks an unresolved or invalid origin so `derive` fails closed instead of ignoring it.
 }
 
 pub fn summarize<'operation>(
@@ -143,6 +145,9 @@ pub fn summarize<'operation>(
                     DescriptorStoredOrigin::Empty => Some(None),
                     _ => None,
                 })
+                // Drop `Empty` origins (`Some(None)`) because they contribute no backing,
+                // but preserve unrecognized/malformed origins (`None`) as `Some(None)` so
+                // `derive` sees an incomplete slot and refuses to guess.
                 .filter_map(|source| match source {
                     Some(None) => None,
                     Some(Some(source)) => Some(Some(source)),
@@ -213,6 +218,8 @@ pub fn agree<Interpretation: PartialEq>(
     selected
 }
 
+// Fail closed whenever the private derivation found conflicting interpretations
+// or disagrees with the public contract.
 pub fn reconcile<Interpretation: PartialEq>(
     public: Option<Interpretation>,
     private: Option<Result<Interpretation, ConflictingInterpretations>>,

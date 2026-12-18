@@ -1,13 +1,4 @@
-/*
-  Reusable per-plan / per-worker scratch collections for `psi-to-code`
-  verifiers and passes.
-
-  Allocating fresh `HashSet`/`HashMap`/`Vec` containers inside per-function
-  loops (`for function in &plan.functions`) creates avoidable heap churn and
-  SipHash overhead on every native compile. These types stay allocated across
-  functions in a plan or Rayon worker and reset in O(1) (generation stamp bump)
-  or by clearing reusable `Vec` capacity.
-*/
+// Reusable generation-stamped and sorted scratch collections for per-function `psi-to-code` verifiers and passes.
 
 /// Hash mixer for sparse overflow `u32` IDs (`id >= MAX_DENSE_LEN > 0`).
 #[inline]
@@ -28,10 +19,10 @@ fn mix_overflow_key(id: u32) -> usize {
 /// synthetic or uncompacted large IDs stay O(1) without oversized allocations.
 #[derive(Debug, Clone)]
 pub struct StampSet {
-    stamps: Vec<u32>,
-    generation: u32,
-    overflow_keys: Vec<u32>,
-    overflow_occupied: usize,
+    stamps: Vec<u32>, // Indexed by `id < MAX_DENSE_LEN`; entry is present iff `stamps[id] == generation`.
+    generation: u32, // Never `0` (reserved for empty slots); wraps back to `1` after zeroing `stamps`.
+    overflow_keys: Vec<u32>, // Power-of-two open-addressed table for `id >= MAX_DENSE_LEN`; `0` is empty sentinel.
+    overflow_occupied: usize, // Live count in `overflow_keys`; triggers 2x growth above 75% load.
 }
 
 impl Default for StampSet {
@@ -124,6 +115,7 @@ impl StampSet {
                 true
             }
         } else {
+            // Maintain <= 75% load factor using integer multiply to avoid division/floats.
             if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
                 self.grow_overflow();
             }
@@ -179,12 +171,12 @@ impl StampSet {
 /// with backward-shift deletion.
 #[derive(Debug, Clone)]
 pub struct StampMap<V> {
-    stamps: Vec<u32>,
-    values: Vec<Option<V>>,
-    generation: u32,
-    overflow_keys: Vec<u32>,
-    overflow_values: Vec<Option<V>>,
-    overflow_occupied: usize,
+    stamps: Vec<u32>, // Parallel to `values`; entry is present iff `stamps[id] == generation`.
+    values: Vec<Option<V>>, // SoA value storage so failed lookups touch only the 4-byte `stamps` cache lines.
+    generation: u32, // Never `0`; wraps back to `1` after zeroing `stamps` and clearing `values`.
+    overflow_keys: Vec<u32>, // Power-of-two open-addressed table for `id >= MAX_DENSE_LEN`; `0` is empty sentinel.
+    overflow_values: Vec<Option<V>>, // Parallel to `overflow_keys`.
+    overflow_occupied: usize, // Live count in `overflow_keys`; triggers 2x growth above 75% load.
 }
 
 impl<V> Default for StampMap<V> {
@@ -313,6 +305,7 @@ impl<V> StampMap<V> {
                 None
             }
         } else {
+            // Maintain <= 75% load factor using integer multiply to avoid division/floats.
             if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
                 self.grow_overflow();
             }
@@ -384,6 +377,7 @@ impl<V> StampMap<V> {
             }
             self.values[idx].as_mut().expect("stamped slot initialized")
         } else {
+            // Maintain <= 75% load factor using integer multiply to avoid division/floats.
             if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
                 self.grow_overflow();
             }
@@ -427,6 +421,8 @@ impl<V> StampMap<V> {
             self.overflow_occupied -= 1;
             let mut hole_index = slot_index;
             let mut probe_index = (hole_index + 1) & mask;
+            // Backward-shift deletion: pull subsequent entries in the probe
+            // cluster closer to their home slot so we need no tombstones.
             loop {
                 let moved_key = self.overflow_keys[probe_index];
                 if moved_key == 0 {

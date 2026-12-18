@@ -1,3 +1,5 @@
+// Constraint and machine-effect instantiation for sibling tail calls from unit-call catalog rows.
+
 use crate::{
     MachineAlternativeFamily, MachineAlternativeKey, MachineEffectDeclaration,
     MachineEncodedControlEffect, MachineEncodedMemoryEffect, MachineEncodedStackEffect,
@@ -47,8 +49,8 @@ pub fn instantiate_declaration(
 ) -> Option<MachineEffectDeclaration> {
     let mut declaration = base.clone();
     let byte_count = match physical.model().architecture {
-        target::Architecture::Aarch64 => 4,
-        target::Architecture::X86_64 => 5,
+        target::Architecture::Aarch64 => 4, // Single `b <rel26>` instruction.
+        target::Architecture::X86_64 => 5,  // Single `jmp <rel32>` instruction.
         target::Architecture::Riscv64
         | target::Architecture::Alpha
         | target::Architecture::Wasm32

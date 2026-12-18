@@ -1,3 +1,5 @@
+// Binds Terminal IEEE float and integer comparisons in the execution scope to settled compiler-intrinsic provider plans.
+
 use super::comparison_occurrences::{
     TerminalIeeeFloatComparisonOccurrenceProposal, TerminalIntegerComparisonOccurrenceProposal,
 };
@@ -9,8 +11,8 @@ use native_intrinsics::{
 use semantic_vocabulary::{IeeeFloatComparisonOperation, IeeeFloatFormat};
 
 pub struct SelectedComparisonOccurrences {
-    pub ieee_float: Vec<TerminalIeeeFloatComparisonOccurrenceProposal>,
-    pub integer: Vec<TerminalIntegerComparisonOccurrenceProposal>,
+    pub ieee_float: Vec<TerminalIeeeFloatComparisonOccurrenceProposal>, // Must cover every `IeeeFloatCompare` in `execution_machines`.
+    pub integer: Vec<TerminalIntegerComparisonOccurrenceProposal>, // Only integer comparisons backed by an explicit boundary realization; builtins may be omitted.
 }
 
 pub fn settle_comparison_occurrences(
@@ -58,6 +60,9 @@ pub fn settle_comparison_occurrences(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
                 ]
             };
+            // Every IEEE float comparison requires a settled provider plan,
+            // whereas integer comparisons may fall back to builtin lowering
+            // when no boundary realization row is present.
             let Ok(row_index) = realizations
                 .binary_search_by_key(&operation.id.get(), |row| row.terminal_operation().get())
             else {

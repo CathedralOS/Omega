@@ -1,3 +1,5 @@
+// Pinned tag-uniqueness and byte-level identity-encoding tests for `MachineEffectCatalog`.
+
 use super::{
     MachineAlternativeApplicability, MachineAlternativeFamily, MachineBarrier,
     MachineEffectCatalog, MachineEncodedControlEffect, MachineEncodedEffects,

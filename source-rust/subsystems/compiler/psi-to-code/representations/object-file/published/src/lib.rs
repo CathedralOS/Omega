@@ -1,3 +1,17 @@
+// Published object representations crossing the boundary from stage 14
+// (`object-file`) to stage 15 (`image-emission` and `native-artifact`).
+//
+// Stage 14 assembles linkable body sections (`sections`), entry/bridge/adapter
+// objects (`entries`), placed foreign-call custody records (`foreign_calls`),
+// and optional audit-replay containers (`publication`). Every issued wrapper
+// requires an `issuer::ObjectPublisher` token at construction so stage 15 can
+// trust that object-relative offsets, relocations, and body evidence were
+// produced together rather than pieced together downstream.
+//
+// Scope boundary: this crate owns the issued data structures and foreign-call
+// span placement checks only. All offsets stored here remain object-relative;
+// rebasing them into final image addresses belongs to stage 15.
+
 //! Linkable body objects, entry/bridge objects, and optional replay containers
 //! issued by stage 14 (`object-file`) and consumed by stage 15 (`image-emission`
 //! and `native-artifact`).

@@ -1,3 +1,6 @@
+// Block-instruction and successor-edge query helpers used by recovery rewrites
+// to locate instructions and detect virtual-register mentions across transports.
+
 pub use selected_instructions::terminator_successors;
 
 use selected_instructions::{
