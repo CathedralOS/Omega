@@ -462,7 +462,16 @@ machine prepare_snapshot(
                         |inventory|::Admission::Refused -> false
                     };
                     let reported: bool = match ok && request.report_arg_index != 0 {
-                        true -> blocks? |report|::write(request.report_arg_index, rows, windows),
+                        true ->
+                            blocks? |report|::write(
+                                request.report_arg_index,
+                                entry,
+                                rows,
+                                @batch.project.portable.manifest[..],
+                                request.floor_only,
+                                request.verify,
+                                windows
+                            ),
                         false -> ok
                     };
                     blocks? |output|::release(rows, 0);

@@ -45,6 +45,7 @@ public data VerifyRefusal [copy] {
     case PublicationReceiptInvalid;
     case PublicationMetadataInvalid;
     case MachineProvenanceInvalid;
+    case SemanticPillarsFailed(pillar: u8, code: u32, substage: u8);
 }
 
 public data VerifiedArtifactSummary [copy] {
@@ -113,6 +114,7 @@ public const REFUSAL_PROOF_NODE: u8 = 35u8;
 public const REFUSAL_PUBLICATION_RECEIPT: u8 = 36u8;
 public const REFUSAL_PUBLICATION_METADATA: u8 = 37u8;
 public const REFUSAL_MACHINE_PROVENANCE: u8 = 38u8;
+public const REFUSAL_SEMANTIC_PILLARS: u8 = 39u8;
 
 public machine refusal_code(
     reason: VerifyRefusal
@@ -155,6 +157,7 @@ public machine refusal_code(
         VerifyRefusal::ProofNodeVerificationFailed -> REFUSAL_PROOF_NODE,
         VerifyRefusal::PublicationReceiptInvalid -> REFUSAL_PUBLICATION_RECEIPT,
         VerifyRefusal::PublicationMetadataInvalid -> REFUSAL_PUBLICATION_METADATA,
-        VerifyRefusal::MachineProvenanceInvalid -> REFUSAL_MACHINE_PROVENANCE
+        VerifyRefusal::MachineProvenanceInvalid -> REFUSAL_MACHINE_PROVENANCE,
+        VerifyRefusal::SemanticPillarsFailed { .. } -> REFUSAL_SEMANTIC_PILLARS
     }
 }

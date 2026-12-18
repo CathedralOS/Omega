@@ -333,10 +333,6 @@ public machine finish_build_arguments(
         options.check_only && !options.bare -> BuildDecision::Refused { reason: BuildRefusal::CheckOnly },
         options.bare && !options.check_only && !options.input.saved && options.psi.path_index == 0 ->
             BuildDecision::Refused { reason: BuildRefusal::RequiresBuild },
-        // Native publication has reportable evidence. Other products
-        // need their own observations before accepting this option.
-        options.report_arg_index != 0 && (options.check_only || options.psi.path_index != 0) -> BuildDecision::Unavailable,
-        options.check_only && (options.floor_only || options.verify) -> BuildDecision::Unavailable,
         options.input.saved && !options.bare -> BuildDecision::Refused { reason: BuildRefusal::SavedSource },
         _ ->
             BuildDecision::Build {
@@ -353,6 +349,8 @@ public machine finish_build_arguments(
                     directory_arg_index: options.directory_arg_index,
                     report_arg_index: options.report_arg_index,
                     offline: options.offline,
+                    floor_only: options.floor_only,
+                    verify: options.verify,
                     tests: options.tests || options.compare_tests,
                     compare_tests: options.compare_tests,
                     verbose: options.verbose
@@ -372,6 +370,8 @@ public data ProjectBuildRequest [copy] {
     directory_arg_index: u64;
     report_arg_index: u64;
     offline: bool;
+    floor_only: bool;
+    verify: bool;
     tests: bool;
     compare_tests: bool;
     verbose: bool;

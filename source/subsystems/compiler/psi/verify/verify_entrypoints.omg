@@ -6,6 +6,12 @@ use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_publication_records}/checked_program_entry.omg;
 use {psi_publication_records}/published_entry.omg;
 use {psi_proof_evidence}/proof_evidence.omg;
+use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
+use {psi_callables_packages_and_content_verifier}/callables_verifier.omg as cpc_callables;
+use {psi_callables_packages_and_content_verifier}/packages_and_supply_verifier.omg as cpc_packages;
+use {psi_callables_packages_and_content_verifier}/membership_and_content_verifier.omg as cpc_content;
+use {psi_callables_packages_and_content_verifier}/refusals.omg as cpc_refusals;
+use {psi_ownership_and_sync_verifier}/ownership_and_sync_verifier.omg as osv;
 
 // refusals.omg
 
@@ -61,6 +67,41 @@ public machine verify_machine_control_graph(
     requires block_count <= successor_masks.length
 {
     |ver|::verify_machine_control_graph(sorted_block_ids, entry_block_id, successor_masks, block_count, machine_id)
+}
+
+public machine verify_semantic_pillars(
+    dataflow_request: @|dcv|::DataflowCellsSpinRequest,
+    callable_bundle: @|cpc_callables|::CallableVerificationBundle,
+    package_bundle: @|cpc_packages|::PackageAndSupplyVerificationBundle,
+    content_bundle: @|cpc_content|::MembershipAndContentVerificationBundle,
+    callable_scratch: @mutable |cpc_refusals|::VerifierScratch,
+    ownership_bundle: @mutable |osv|::OwnershipAndSyncBundle
+) -> |ref|::AspectVerifyOutcome {
+    |ver|::verify_semantic_pillars(dataflow_request, callable_bundle, package_bundle, content_bundle, callable_scratch, ownership_bundle)
+}
+
+public machine verify_psiart_v4_module_with_semantics(
+    artifact_bytes: @[u8],
+    policy: @|ver|::PsiVerifyPolicy,
+    workspace: @mutable |ver|::PsiVerifyWorkspace,
+    dataflow_request: @|dcv|::DataflowCellsSpinRequest,
+    callable_bundle: @|cpc_callables|::CallableVerificationBundle,
+    package_bundle: @|cpc_packages|::PackageAndSupplyVerificationBundle,
+    content_bundle: @|cpc_content|::MembershipAndContentVerificationBundle,
+    callable_scratch: @mutable |cpc_refusals|::VerifierScratch,
+    ownership_bundle: @mutable |osv|::OwnershipAndSyncBundle
+) -> |ref|::ArtifactVerifyOutcome {
+    |ver|::verify_psiart_v4_module_with_semantics(
+        artifact_bytes,
+        policy,
+        workspace,
+        dataflow_request,
+        callable_bundle,
+        package_bundle,
+        content_bundle,
+        callable_scratch,
+        ownership_bundle
+    )
 }
 
 // aspects.omg

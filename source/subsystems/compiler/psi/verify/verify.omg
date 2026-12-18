@@ -18,6 +18,13 @@ use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_program_identity}/identity.omg as program_identity;
+use {psi_semantics}/psi_semantics_verifiers.omg as semantic_pillars;
+use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
+use {psi_callables_packages_and_content_verifier}/callables_verifier.omg as cpc_callables;
+use {psi_callables_packages_and_content_verifier}/packages_and_supply_verifier.omg as cpc_packages;
+use {psi_callables_packages_and_content_verifier}/membership_and_content_verifier.omg as cpc_content;
+use {psi_callables_packages_and_content_verifier}/refusals.omg as cpc_refusals;
+use {psi_ownership_and_sync_verifier}/ownership_and_sync_verifier.omg as osv;
 use {control_graph}/control_graph.omg;
 use refusals.omg;
 
@@ -753,6 +760,61 @@ public machine verify_machine_control_graph(
         true -> |refusals|::AspectVerifyOutcome::Admitted,
         false -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::ControlGraphInvalid { code: status, machine_id: machine_id }
+            }
+    }
+}
+
+// Fail-closed trust-boundary gate routing the three canonical `psi/semantics/`
+// verifier pillars (84 semantic subpackages: descriptor dataflow/private
+// cells/spin, callables/packages/content, and affine ownership/lock-order/sync)
+// into the live `psi_verify` verification surface.
+public machine verify_semantic_pillars(
+    dataflow_request: @|dcv|::DataflowCellsSpinRequest,
+    callable_bundle: @|cpc_callables|::CallableVerificationBundle,
+    package_bundle: @|cpc_packages|::PackageAndSupplyVerificationBundle,
+    content_bundle: @|cpc_content|::MembershipAndContentVerificationBundle,
+    callable_scratch: @mutable |cpc_refusals|::VerifierScratch,
+    ownership_bundle: @mutable |osv|::OwnershipAndSyncBundle
+) -> |refusals|::AspectVerifyOutcome {
+    let verdict: |semantic_pillars|::PsiSemanticPillarsVerdict = |semantic_pillars|::verify_all_psi_semantic_pillars(
+        dataflow_request,
+        callable_bundle,
+        package_bundle,
+        content_bundle,
+        callable_scratch,
+        ownership_bundle
+    );
+    transition verdict.admitted {
+        true -> |refusals|::AspectVerifyOutcome::Admitted,
+        false ->
+            |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::SemanticPillarsFailed {
+                    pillar: verdict.failing_pillar,
+                    code: verdict.refusal_code,
+                    substage: verdict.dataflow_substage
+                }
+            }
+    }
+}
+
+// Combined module + semantic-pillars trust-boundary verifier.
+public machine verify_psiart_v4_module_with_semantics(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    workspace: @mutable PsiVerifyWorkspace,
+    dataflow_request: @|dcv|::DataflowCellsSpinRequest,
+    callable_bundle: @|cpc_callables|::CallableVerificationBundle,
+    package_bundle: @|cpc_packages|::PackageAndSupplyVerificationBundle,
+    content_bundle: @|cpc_content|::MembershipAndContentVerificationBundle,
+    callable_scratch: @mutable |cpc_refusals|::VerifierScratch,
+    ownership_bundle: @mutable |osv|::OwnershipAndSyncBundle
+) -> |refusals|::ArtifactVerifyOutcome {
+    match verify_psiart_v4_module(artifact_bytes, policy, workspace) {
+        |refusals|::ArtifactVerifyOutcome::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason },
+        |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
+            match verify_semantic_pillars(dataflow_request, callable_bundle, package_bundle, content_bundle, callable_scratch, ownership_bundle) {
+                |refusals|::AspectVerifyOutcome::Admitted -> |refusals|::ArtifactVerifyOutcome::Verified { summary: summary },
+                |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason }
             }
     }
 }

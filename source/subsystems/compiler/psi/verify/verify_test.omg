@@ -27,6 +27,12 @@ use {psi_publication_records}/checked_program_entry.omg;
 use {psi_publication_records}/published_entry.omg;
 use {psi_publication_records}/machine_provenance.omg;
 use {control_graph}/control_graph.omg;
+use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
+use {psi_callables_packages_and_content_verifier}/callables_verifier.omg as cpc_callables;
+use {psi_callables_packages_and_content_verifier}/packages_and_supply_verifier.omg as cpc_packages;
+use {psi_callables_packages_and_content_verifier}/membership_and_content_verifier.omg as cpc_content;
+use {psi_callables_packages_and_content_verifier}/refusals.omg as cpc_refusals;
+use {psi_ownership_and_sync_verifier}/ownership_and_sync_verifier.omg as osv;
 use refusals.omg;
 use aspects.omg;
 use verify.omg;
@@ -1712,4 +1718,38 @@ public machine test_wired_all_verify_entrypoints(
         0u64
     );
     require_true(aspect_refusal_code(aspect_res) != 0u8);
+
+    // verify.omg semantic-pillars gate through facade (fail-closed zeroed request)
+    let zero_df: |dcv|::DataflowCellsSpinRequest = |dcv|::DataflowCellsSpinRequest { .. };
+    let zero_call: |cpc_callables|::CallableVerificationBundle = |cpc_callables|::CallableVerificationBundle { .. };
+    let zero_pkg: |cpc_packages|::PackageAndSupplyVerificationBundle = |cpc_packages|::PackageAndSupplyVerificationBundle { .. };
+    let zero_content: |cpc_content|::MembershipAndContentVerificationBundle = |cpc_content|::MembershipAndContentVerificationBundle { .. };
+    mutable zero_scratch: |cpc_refusals|::VerifierScratch = |cpc_refusals|::VerifierScratch { .. };
+    mutable zero_own: |osv|::OwnershipAndSyncBundle = |osv|::OwnershipAndSyncBundle { .. };
+    let sem_res: |refusals|::AspectVerifyOutcome = |ep|::verify_semantic_pillars(
+        @zero_df,
+        @zero_call,
+        @zero_pkg,
+        @zero_content,
+        @mutable zero_scratch,
+        @mutable zero_own
+    );
+    require_true(aspect_refusal_code(sem_res) == |refusals|::REFUSAL_SEMANTIC_PILLARS);
+
+    let mod_sem_res: |refusals|::ArtifactVerifyOutcome = |ep|::verify_psiart_v4_module_with_semantics(
+        @empty_artifact[..],
+        @host_policy,
+        @mutable buffers.workspace,
+        @zero_df,
+        @zero_call,
+        @zero_pkg,
+        @zero_content,
+        @mutable zero_scratch,
+        @mutable zero_own
+    );
+    let mod_sem_refused: bool = match mod_sem_res {
+        |refusals|::ArtifactVerifyOutcome::Verified { .. } -> false,
+        |refusals|::ArtifactVerifyOutcome::Refused { .. } -> true
+    };
+    require_true(mod_sem_refused);
 }

@@ -264,20 +264,32 @@ public machine test_bare_source_checks_select_no_product()
     };
     options.bare = true;
     match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::Check && request.root_arg_index == 4),
+        |pb|::BuildDecision::Build { request } ->
+            assert_true(request.mode in |pb|::ProjectBuildModeKind::Check && request.root_arg_index == 4 && !request.floor_only && !request.verify),
         _ -> assert_true(false)
     };
     options.verify = true;
-    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Unavailable);
+    options.floor_only = true;
+    options.report_arg_index = 6;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Build { request } -> {
+            assert_true(request.mode in |pb|::ProjectBuildModeKind::Check);
+            assert_true(request.verify && request.floor_only && request.report_arg_index == 6);
+        },
+        _ -> assert_true(false)
+    };
     options.verify = false;
+    options.floor_only = false;
+    options.report_arg_index = 0;
     options.check_only = false;
     match |pb|::finish_build_arguments(@options) {
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::RequiresBuild),
         _ -> assert_true(false)
     };
     options.psi.path_index = 2;
+    options.report_arg_index = 7;
     match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::EmitPsi),
+        |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::EmitPsi && request.report_arg_index == 7),
         _ -> assert_true(false)
     }
 }
