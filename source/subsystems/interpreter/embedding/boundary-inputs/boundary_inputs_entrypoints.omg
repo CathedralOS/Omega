@@ -79,3 +79,115 @@ public machine bi_verify_contents_paths_strictly_sorted(
 {
     |sc|::verify_contents_paths_strictly_sorted(paths, count, segs)
 }
+
+public machine bi_init_byte_array_prefix_cursor_into(
+    leaves: @[|sc|::ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[|sc|::ContentsPathSegment],
+    sorted_indices: @mutable [u64]
+) -> |sc|::ByteArrayPrefixCursorHeader
+    requires leaf_count <= leaves.length
+    ensures result.count <= sorted_indices.length
+    ensures result.cursor == 0u64
+{
+    |sc|::init_byte_array_prefix_cursor_into(leaves, leaf_count, leaf_segs, sorted_indices)
+}
+
+public machine bi_advance_byte_array_prefix_cursor_slice(
+    hdr: @mutable |sc|::ByteArrayPrefixCursorHeader,
+    sorted_indices: @[u64],
+    leaves: @[|sc|::ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[|sc|::ContentsPathSegment],
+    query_segs: @[|sc|::ContentsPathSegment],
+    query_span: |sc|::ContentsPathSpan
+) -> bool
+    requires leaf_count <= leaves.length
+    requires hdr.count <= sorted_indices.length
+    requires hdr.cursor <= hdr.count
+    ensures hdr.count <= sorted_indices.length
+    ensures hdr.cursor <= hdr.count
+{
+    |sc|::advance_byte_array_prefix_cursor_slice(hdr, sorted_indices, leaves, leaf_count, leaf_segs, query_segs, query_span)
+}
+
+public machine bi_type_contents_requires_contents_with_scratch(
+    known_words: @mutable [u64],
+    requiring_words: @mutable [u64],
+    visited_words: @mutable [u64],
+    pending: @mutable [u64],
+    decls: @[|sfbc|::ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[|sfbc|::ScalarReqFieldDecl],
+    root_type_id: u64,
+    step_budget: u64
+) -> bool
+    requires known_words.length == requiring_words.length
+    requires known_words.length == visited_words.length
+    requires decl_count <= decls.length
+{
+    |sfbc|::type_contents_requires_contents_with_scratch(
+        known_words,
+        requiring_words,
+        visited_words,
+        pending,
+        decls,
+        decl_count,
+        fields,
+        root_type_id,
+        step_budget
+    )
+}
+
+public machine bi_validate_entry_scalar_fields_with_scratch(
+    known_words: @mutable [u64],
+    requiring_words: @mutable [u64],
+    visited_words: @mutable [u64],
+    pending: @mutable [u64],
+    req_step_budget: u64,
+    stack: @mutable [|sfbc|::ValVisitFrame],
+    active: @mutable [u64],
+    path_stack: @mutable [|sfbc|::ScalarFieldPathSegment],
+    val_step_budget: u64,
+    decls: @[|sfbc|::ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[|sfbc|::ScalarReqFieldDecl],
+    params: @[|sfbc|::ScalarEntryParameterRoot],
+    param_count: u64,
+    root_segs: @[|sfbc|::ScalarFieldPathSegment],
+    zero_initialized_args: @[u32],
+    zero_init_count: u64,
+    evidence: @[|sfbc|::ScalarEvidenceEntry],
+    evidence_count: u64,
+    evidence_segs: @[|sfbc|::ScalarFieldPathSegment]
+) -> |sfbc|::ScalarFieldValidateResult
+    requires known_words.length == requiring_words.length
+    requires known_words.length == visited_words.length
+    requires decl_count <= decls.length
+    requires param_count <= params.length
+    requires zero_init_count <= zero_initialized_args.length
+    requires evidence_count <= evidence.length
+{
+    |sfbc|::validate_entry_scalar_fields_with_scratch(
+        known_words,
+        requiring_words,
+        visited_words,
+        pending,
+        req_step_budget,
+        stack,
+        active,
+        path_stack,
+        val_step_budget,
+        decls,
+        decl_count,
+        fields,
+        params,
+        param_count,
+        root_segs,
+        zero_initialized_args,
+        zero_init_count,
+        evidence,
+        evidence_count,
+        evidence_segs
+    )
+}

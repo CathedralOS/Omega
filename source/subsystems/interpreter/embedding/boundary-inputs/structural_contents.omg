@@ -101,6 +101,12 @@ public data ByteArrayPrefixCursor [copy] {
     overflowed: bool;
 }
 
+public data ByteArrayPrefixCursorHeader [copy] {
+    count: u64;
+    cursor: u64;
+    overflowed: bool;
+}
+
 public data LeafStageDispatch [copy] {
     status: u8;
     action: u8;
@@ -474,63 +480,120 @@ machine is_index_list_sorted_by_path(
     }
 }
 
-machine insert_index_down_by_path(
+machine index_gt_by_path(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    left_idx: u64,
+    right_idx: u64
+) -> bool
+    requires leaf_count <= leaves.length
+    reaches none
+{
+    match left_idx < leaf_count && right_idx < leaf_count {
+        false -> left_idx > right_idx,
+        true -> {
+            let cmp: i8 = compare_contents_paths(leaf_segs, leaves[left_idx].path, leaf_segs, leaves[right_idx].path);
+            match cmp != 0i8 {
+                true -> cmp > 0i8,
+                false -> left_idx > right_idx
+            }
+        }
+    }
+}
+
+machine sift_down_index_by_path(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
     leaf_segs: @[ContentsPathSegment],
     indices: @mutable [u64],
-    pos: u64
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
     requires leaf_count <= leaves.length
-    requires pos < indices.length
-    terminates by pos
+    requires heap_len <= indices.length
+    requires root < heap_len
+    terminates by steps_remaining
     reaches none
 {
-    transition pos > 0u64 {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
         false -> {},
         true -> {
-            let prev_idx: u64 = indices[pos - 1u64];
-            let curr_idx: u64 = indices[pos];
-            transition prev_idx < leaf_count && curr_idx < leaf_count && compare_contents_paths(
-                    leaf_segs,
-                    leaves[prev_idx].path,
-                    leaf_segs,
-                    leaves[curr_idx].path
-                ) > 0i8 {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len {
                 false -> {},
                 true -> {
-                    indices[pos] = prev_idx;
-                    indices[pos - 1u64] = curr_idx;
-                    insert_index_down_by_path(leaves, leaf_count, leaf_segs, indices, pos - 1u64)
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_len && index_gt_by_path(leaves, leaf_count, leaf_segs, indices[right], indices[left]) {
+                        true -> right,
+                        false -> left
+                    };
+                    match index_gt_by_path(leaves, leaf_count, leaf_segs, indices[best], indices[root]) {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = indices[root];
+                            indices[root] = indices[best];
+                            indices[best] = tmp;
+                            sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_indices_by_path_loop(
+machine build_index_heap_loop(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
     leaf_segs: @[ContentsPathSegment],
     indices: @mutable [u64],
     count: u64,
-    pos: u64
+    remaining: u64
 )
     requires leaf_count <= leaves.length
     requires count <= indices.length
-    requires pos >= 1u64 && pos <= count
-    terminates by count - pos
+    requires remaining <= count
+    terminates by remaining
     reaches none
 {
-    transition pos < count {
-        false -> {},
-        true -> {
-            insert_index_down_by_path(leaves, leaf_count, leaf_segs, indices, pos);
-            sort_indices_by_path_loop(leaves, leaf_count, leaf_segs, indices, count, pos + 1u64)
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let node: u64 = remaining - 1u64;
+            sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, count, node, 64u64);
+            build_index_heap_loop(leaves, leaf_count, leaf_segs, indices, count, node)
         }
     }
 }
 
+machine extract_index_heap_loop(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    indices: @mutable [u64],
+    heap_len: u64
+)
+    requires leaf_count <= leaves.length
+    requires heap_len <= indices.length
+    terminates by heap_len
+    reaches none
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = indices[0u64];
+            indices[0u64] = indices[last];
+            indices[last] = top;
+            sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, last, 0u64, 64u64);
+            extract_index_heap_loop(leaves, leaf_count, leaf_segs, indices, last)
+        }
+    }
+}
+
+// O(N) already-sorted fast path with O(N log N) in-place heapsort fallback.
 machine sort_indices_if_needed(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
@@ -548,7 +611,8 @@ machine sort_indices_if_needed(
             match is_index_list_sorted_by_path(leaves, leaf_count, leaf_segs, @indices[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    sort_indices_by_path_loop(leaves, leaf_count, leaf_segs, indices, count, 1u64);
+                    build_index_heap_loop(leaves, leaf_count, leaf_segs, indices, count, count / 2u64);
+                    extract_index_heap_loop(leaves, leaf_count, leaf_segs, indices, count)
                 }
             }
     }
@@ -603,39 +667,54 @@ public machine order_visible_contents_leaves(
     visible_count
 }
 
-// Mirrors `byte_array_prefix_cursor` (`contents.rs:74-95`).
-machine collect_byte_array_indices(
+// Mirrors `byte_array_prefix_cursor` (`contents.rs:74-95`) over unbounded caller slices.
+machine collect_byte_array_indices_slice(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
     index: u64,
     written: u64,
-    cursor_state: @mutable ByteArrayPrefixCursor
-) -> u64
+    sorted_indices: @mutable [u64],
+    overflowed: bool
+) -> ByteArrayPrefixCursorHeader
     requires leaf_count <= leaves.length
     requires index <= leaf_count
-    requires written <= BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
-    ensures result <= BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
+    requires written <= sorted_indices.length
+    ensures result.count <= sorted_indices.length
+    ensures result.cursor == 0u64
     terminates by leaf_count - index
     reaches none
 {
     match index < leaf_count {
-        false -> written,
+        false -> ByteArrayPrefixCursorHeader { count: written, cursor: 0u64, overflowed: overflowed },
         true ->
             match leaves[index].kind == CONTENTS_LEAF_BYTE_ARRAY {
-                false -> collect_byte_array_indices(leaves, leaf_count, index + 1u64, written, cursor_state),
+                false -> collect_byte_array_indices_slice(leaves, leaf_count, index + 1u64, written, sorted_indices, overflowed),
                 true ->
-                    match written < BYTE_ARRAY_PREFIX_CURSOR_CAPACITY {
-                        false -> {
-                            cursor_state.overflowed = true;
-                            written
-                        },
+                    match written < sorted_indices.length {
+                        false -> ByteArrayPrefixCursorHeader { count: written, cursor: 0u64, overflowed: true },
                         true -> {
-                            cursor_state.sorted_indices[written] = index;
-                            collect_byte_array_indices(leaves, leaf_count, index + 1u64, written + 1u64, cursor_state)
+                            sorted_indices[written] = index;
+                            collect_byte_array_indices_slice(leaves, leaf_count, index + 1u64, written + 1u64, sorted_indices, overflowed)
                         }
                     }
             }
     }
+}
+
+public machine init_byte_array_prefix_cursor_into(
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    sorted_indices: @mutable [u64]
+) -> ByteArrayPrefixCursorHeader
+    requires leaf_count <= leaves.length
+    ensures result.count <= sorted_indices.length
+    ensures result.cursor == 0u64
+    reaches none
+{
+    let hdr: ByteArrayPrefixCursorHeader = collect_byte_array_indices_slice(leaves, leaf_count, 0u64, 0u64, sorted_indices, false);
+    sort_indices_if_needed(leaves, leaf_count, leaf_segs, sorted_indices, hdr.count);
+    hdr
 }
 
 public machine init_byte_array_prefix_cursor(
@@ -649,51 +728,94 @@ public machine init_byte_array_prefix_cursor(
     reaches none
 {
     mutable state: ByteArrayPrefixCursor = zero_value::<ByteArrayPrefixCursor>();
-    let collected: u64 = collect_byte_array_indices(leaves, leaf_count, 0u64, 0u64, @mutable state);
-    state.count = collected;
-    state.cursor = 0u64;
-    sort_indices_if_needed(leaves, leaf_count, leaf_segs, @mutable state.sorted_indices[..], collected);
+    let hdr: ByteArrayPrefixCursorHeader = init_byte_array_prefix_cursor_into(leaves, leaf_count, leaf_segs, @mutable state.sorted_indices[..]);
+    state.count = hdr.count;
+    state.cursor = hdr.cursor;
+    state.overflowed = hdr.overflowed;
     state
 }
 
-machine advance_byte_array_cursor_loop(
-    state: @mutable ByteArrayPrefixCursor,
+machine advance_byte_array_cursor_slice_loop(
+    cursor_pos: u64,
+    count: u64,
+    sorted_indices: @[u64],
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
     leaf_segs: @[ContentsPathSegment],
     query_segs: @[ContentsPathSegment],
     query_span: ContentsPathSpan,
     remaining: u64
-) -> bool
+) -> ByteArrayPrefixCursorHeader
     requires leaf_count <= leaves.length
-    requires state.count <= BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
-    requires state.cursor <= state.count
+    requires count <= sorted_indices.length
+    requires cursor_pos <= count
+    ensures result.cursor <= count
     terminates by remaining
     reaches none
 {
-    match state.cursor < state.count && remaining > 0u64 {
-        false -> false,
+    match cursor_pos < count && remaining > 0u64 {
+        false -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_pos, overflowed: false },
         true -> {
-            let leaf_index: u64 = state.sorted_indices[state.cursor];
+            let leaf_index: u64 = sorted_indices[cursor_pos];
             match leaf_index < leaf_count {
-                false -> false,
+                false -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_pos, overflowed: false },
                 true -> {
                     let array_path: ContentsPathSpan = leaves[leaf_index].path;
                     match contents_path_starts_with(query_segs, query_span, leaf_segs, array_path) {
-                        true -> true,
+                        true -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_pos, overflowed: true },
                         false ->
                             match compare_contents_paths(leaf_segs, array_path, query_segs, query_span) > 0i8 {
-                                true -> false,
-                                false -> {
-                                    state.cursor = state.cursor + 1u64;
-                                    advance_byte_array_cursor_loop(state, leaves, leaf_count, leaf_segs, query_segs, query_span, remaining - 1u64)
-                                }
+                                true -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_pos, overflowed: false },
+                                false ->
+                                    advance_byte_array_cursor_slice_loop(
+                                        cursor_pos + 1u64,
+                                        count,
+                                        sorted_indices,
+                                        leaves,
+                                        leaf_count,
+                                        leaf_segs,
+                                        query_segs,
+                                        query_span,
+                                        remaining - 1u64
+                                    )
                             }
                     }
                 }
             }
         }
     }
+}
+
+public machine advance_byte_array_prefix_cursor_slice(
+    hdr: @mutable ByteArrayPrefixCursorHeader,
+    sorted_indices: @[u64],
+    leaves: @[ContentsLeafDescriptor],
+    leaf_count: u64,
+    leaf_segs: @[ContentsPathSegment],
+    query_segs: @[ContentsPathSegment],
+    query_span: ContentsPathSpan
+) -> bool
+    requires leaf_count <= leaves.length
+    requires hdr.count <= sorted_indices.length
+    requires hdr.cursor <= hdr.count
+    ensures hdr.count <= sorted_indices.length
+    ensures hdr.cursor <= hdr.count
+    reaches none
+{
+    let remaining: u64 = hdr.count - hdr.cursor;
+    let stepped: ByteArrayPrefixCursorHeader = advance_byte_array_cursor_slice_loop(
+        hdr.cursor,
+        hdr.count,
+        sorted_indices,
+        leaves,
+        leaf_count,
+        leaf_segs,
+        query_segs,
+        query_span,
+        remaining
+    );
+    hdr.cursor = stepped.cursor;
+    stepped.overflowed
 }
 
 public machine advance_byte_array_prefix_cursor(
@@ -709,8 +831,14 @@ public machine advance_byte_array_prefix_cursor(
     requires state.cursor <= state.count
     reaches none
 {
-    let remaining: u64 = state.count - state.cursor;
-    advance_byte_array_cursor_loop(state, leaves, leaf_count, leaf_segs, query_segs, query_span, remaining)
+    mutable hdr: ByteArrayPrefixCursorHeader = ByteArrayPrefixCursorHeader {
+        count: state.count,
+        cursor: state.cursor,
+        overflowed: state.overflowed
+    };
+    let hit: bool = advance_byte_array_prefix_cursor_slice(@mutable hdr, @state.sorted_indices[..], leaves, leaf_count, leaf_segs, query_segs, query_span);
+    state.cursor = hdr.cursor;
+    hit
 }
 
 // Mirrors `stage_structural_contents` admission checks (`contents.rs:271-334`).
