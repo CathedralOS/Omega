@@ -22,6 +22,9 @@ public const STACK_DOMAIN_INTERRUPTED: u8 = 0u8;
 public const STACK_DOMAIN_DEDICATED: u8 = 1u8;
 public const STACK_DOMAIN_PROVIDER_SELECTED: u8 = 2u8;
 
+public const MAX_ARRIVAL_ENTRIES: u64 = 1048576u64;
+public const MAX_SIMULTANEOUS_PLACEMENTS: u64 = 16777216u64;
+
 public data ArrivalEntryInput [copy] {
     placement_index: u64;
     vector: u16;
@@ -804,9 +807,9 @@ public machine compute_simultaneous_placements_csr(
     sim_offsets: @mutable [u32],
     sim_placements: @mutable [u64]
 ) -> u32
-    requires entries.length <= 256u64
+    requires entries.length <= MAX_ARRIVAL_ENTRIES
     requires entries.length + 1u64 <= sim_offsets.length
-    requires sim_placements.length <= 1000000u64
+    requires sim_placements.length <= MAX_SIMULTANEOUS_PLACEMENTS
 {
     let sorted_ok: bool = check_placements_strictly_sorted(entries, 0u64);
     transition !sorted_ok {
@@ -862,7 +865,7 @@ public machine compute_simultaneous_placements_csr(
         entries: @[ArrivalEntryInput],
         idx: u64
     ) -> bool
-        requires entries.length <= 256u64 && idx <= entries.length
+        requires entries.length <= MAX_ARRIVAL_ENTRIES && idx <= entries.length
         terminates by entries.length - idx
     {
         transition idx + 1u64 >= entries.length {
@@ -909,7 +912,7 @@ public machine compute_simultaneous_placements_csr(
     ) -> u64
         requires scan_idx <= entries.length
         requires write_cursor <= sim_placements.length
-        requires sim_placements.length <= 1000000u64
+        requires sim_placements.length <= MAX_SIMULTANEOUS_PLACEMENTS
         terminates by entries.length - scan_idx
     {
         transition scan_idx >= entries.length {
@@ -944,11 +947,11 @@ public machine compute_simultaneous_placements_csr(
         sim_offsets: @mutable [u32],
         sim_placements: @mutable [u64]
     ) -> u32
-        requires entries.length <= 256u64
+        requires entries.length <= MAX_ARRIVAL_ENTRIES
         requires entries.length + 1u64 <= sim_offsets.length
         requires idx <= entries.length
         requires write_cursor <= sim_placements.length
-        requires sim_placements.length <= 1000000u64
+        requires sim_placements.length <= MAX_SIMULTANEOUS_PLACEMENTS
         terminates by entries.length - idx
     {
         transition idx >= entries.length {

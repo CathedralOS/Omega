@@ -967,3 +967,92 @@ public machine test_admit_planned_guards_heapsort_and_bsearch_80(
     );
     require_true(short_out.status == |grd|::GUARD_ERR_SURVIVING_PLACEMENTS_DIFFER);
 }
+
+machine init_300_arrival_entries_loop(
+    entries: @mutable [|arr|::ArrivalEntryInput],
+    idx: u64
+)
+    requires entries.length == 300u64 && idx <= 300u64
+    terminates by 300u64 - idx
+{
+    transition idx < 300u64 {
+        false -> {},
+        true -> {
+            let is_nmi: bool = idx == 2u64;
+            let is_mc: bool = idx == 18u64;
+            let has_ded: bool = is_nmi || is_mc || ((idx % 3u64) == 0u64);
+            let vec: u16 = match is_nmi {
+                true -> 2u16,
+                false ->
+                    match is_mc {
+                        true -> 18u16,
+                        false -> (100u64 + idx) as u16
+                    }
+            };
+            let dom: u16 = match is_nmi {
+                true -> 1u16,
+                false ->
+                    match is_mc {
+                        true -> 2u16,
+                        false -> 3u16
+                    }
+            };
+            entries[idx] = |arr|::ArrivalEntryInput {
+                placement_index: idx * 10u64 + 5u64,
+                vector: vec,
+                has_dedicated_domain: has_ded,
+                domain_class: dom,
+                bytes: 4096u64,
+                alignment: 16u32
+            };
+            init_300_arrival_entries_loop(entries, idx + 1u64)
+        }
+    }
+}
+
+public machine test_simultaneous_placements_csr_above_256_entries(
+    bufs: @mutable InstallationAdmissionBufs
+)
+    satisfies InstallationAdmissionTests::run
+    crashes? Trap
+{
+    // 300 entries (> old 256 cap):
+    // - idx 2 (NMI, placement 25) and idx 18 (MC, placement 185) are dedicated with distinct classes 1, 2
+    // - idx % 3 == 0 (100 entries, including idx 18 -> 99 non-NMI/MC dedicated entries with class 3)
+    // Total dedicated = 101:
+    // - NMI row (idx 2): 100 other dedicated entries
+    // - MC row (idx 18): 100 other dedicated entries
+    // - Each of 99 other dedicated rows: 2 entries ([25, 185]) -> 198 entries
+    // Total CSR entries = 100 + 100 + 198 = 398.
+    mutable entries: [|arr|::ArrivalEntryInput; 300];
+    init_300_arrival_entries_loop(@mutable entries[..], 0u64);
+    mutable sim_offsets: [u32; 301];
+    mutable sim_placements: [u64; 400];
+
+    let st: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
+    require_true(st == |arr|::ARRIVAL_OK);
+    require_true(sim_offsets[0u64] == 0u32 && sim_offsets[300u64] == 398u32);
+    // Row 0 (dedicated, non-NMI/MC) has [25, 185].
+    require_true(sim_offsets[1u64] == 2u32);
+    require_true(sim_placements[0u64] == 25u64 && sim_placements[1u64] == 185u64);
+    // Row 2 (NMI) has 100 entries; row 18 (MC) has 100 entries; row 297 (dedicated) has 2 entries.
+    require_true(sim_offsets[2u64] == 2u32 && sim_offsets[3u64] == 102u32);
+    require_true(sim_offsets[18u64] == 112u32 && sim_offsets[19u64] == 212u32);
+    require_true(sim_offsets[297u64] == 396u32 && sim_offsets[298u64] == 398u32);
+
+    // Negative twin 1: undersized sim_placements buffer fails closed with ARRIVAL_ERR_CAPACITY.
+    mutable small_placements: [u64; 397];
+    let st_cap: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable small_placements[..]);
+    require_true(st_cap == |arr|::ARRIVAL_ERR_CAPACITY);
+
+    // Negative twin 2: domain class collision with NMI on entry 297 fails closed with ARRIVAL_ERR_RELOAD_DEDICATED_TOP.
+    entries[297u64].domain_class = 1u16;
+    let st_col: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
+    require_true(st_col == |arr|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
+
+    // Negative twin 3: unsorted placement_index at entry 299 fails closed with ARRIVAL_ERR_LOST_ROSTER.
+    entries[297u64].domain_class = 3u16;
+    entries[299u64].placement_index = entries[298u64].placement_index;
+    let st_ord: u32 = |iae|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
+    require_true(st_ord == |arr|::ARRIVAL_ERR_LOST_ROSTER);
+}
