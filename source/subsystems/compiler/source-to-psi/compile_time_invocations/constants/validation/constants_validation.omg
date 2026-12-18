@@ -301,43 +301,37 @@ machine syms_sorted_asc_loop(
 }
 
 machine sift_down_syms(
-    buf: @mutable [SymbolKey],
-    root: u64,
-    end: u64
-) -> u64
-    requires end <= buf.length
-    requires root <= end
-    terminates by end - root
+    symbols: @mutable [SymbolKey],
+    root_index: u64,
+    heap_size: u64
+)
+    requires heap_size <= symbols.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
-        false -> root,
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end && root < end && left < 18446744073709551615u64 {
-                false -> root,
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_after_left: u64 = match sym_lt(buf[root], buf[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match sym_lt(buf[best_after_left], buf[right]) {
-                                true -> right,
-                                false -> best_after_left
-                            },
-                        false -> best_after_left
-                    };
-                    match best > root && best < end && end - best < end - root {
-                        true -> {
-                            let tmp: SymbolKey = buf[root];
-                            buf[root] = buf[best];
-                            buf[best] = tmp;
-                            sift_down_syms(buf, best, end)
-                        },
-                        false -> root
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match sym_lt(symbols[left_child], symbols[right_child]) {
+                        true -> right_child,
+                        false -> left_child
                     }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && sym_lt(symbols[root_index], symbols[largest_child]) {
+                false -> {},
+                true -> {
+                    let saved_symbol: SymbolKey = symbols[root_index];
+                    symbols[root_index] = symbols[largest_child];
+                    symbols[largest_child] = saved_symbol;
+                    sift_down_syms(symbols, largest_child, heap_size)
                 }
             }
         }
@@ -345,40 +339,40 @@ machine sift_down_syms(
 }
 
 machine heapify_syms(
-    buf: @mutable [SymbolKey],
-    remaining: u64,
-    count: u64
-) -> u64
-    requires count <= buf.length
-    requires remaining <= count
-    terminates by remaining
+    symbols: @mutable [SymbolKey],
+    remaining_roots: u64,
+    symbol_count: u64
+)
+    requires symbol_count <= symbols.length
+    requires remaining_roots <= symbol_count
+    terminates by remaining_roots
 {
-    match remaining == 0u64 {
-        true -> count,
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-            let root: u64 = remaining - 1u64;
-            let _: u64 = sift_down_syms(buf, root, count);
-            heapify_syms(buf, root, count)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_syms(symbols, root_index, symbol_count);
+            heapify_syms(symbols, root_index, symbol_count)
         }
     }
 }
 
 machine drain_heap_syms(
-    buf: @mutable [SymbolKey],
-    end: u64
-) -> u64
-    requires end <= buf.length
-    terminates by end
+    symbols: @mutable [SymbolKey],
+    heap_size: u64
+)
+    requires heap_size <= symbols.length
+    terminates by heap_size
 {
-    match end <= 1u64 {
-        true -> end,
+    match heap_size <= 1u64 {
+        true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: SymbolKey = buf[0u64];
-            buf[0u64] = buf[last];
-            buf[last] = top;
-            let _: u64 = sift_down_syms(buf, 0u64, last);
-            drain_heap_syms(buf, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_symbol: SymbolKey = symbols[0u64];
+            symbols[0u64] = symbols[last_index];
+            symbols[last_index] = top_symbol;
+            sift_down_syms(symbols, 0u64, last_index);
+            drain_heap_syms(symbols, last_index)
         }
     }
 }
@@ -424,8 +418,8 @@ machine sort_and_dedup_syms(
             match syms_sorted_asc_loop(@buf[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    let _: u64 = heapify_syms(buf, count / 2u64, count);
-                    let _: u64 = drain_heap_syms(buf, count);
+                    heapify_syms(buf, count / 2u64, count);
+                    drain_heap_syms(buf, count);
                 }
             };
             dedup_sorted_syms_loop(buf, count, 1u64, 1u64)
@@ -473,42 +467,36 @@ machine slots_sorted_asc_loop(
 
 machine sift_down_slots(
     slots: @mutable [ReceiptSlot],
-    root: u64,
-    end: u64
-) -> u64
-    requires end <= slots.length
-    requires root <= end
-    terminates by end - root
+    root_index: u64,
+    heap_size: u64
+)
+    requires heap_size <= slots.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
-        false -> root,
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end && root < end && left < 18446744073709551615u64 {
-                false -> root,
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_after_left: u64 = match receipt_slot_lt(slots[root], slots[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match receipt_slot_lt(slots[best_after_left], slots[right]) {
-                                true -> right,
-                                false -> best_after_left
-                            },
-                        false -> best_after_left
-                    };
-                    match best > root && best < end && end - best < end - root {
-                        true -> {
-                            let tmp: ReceiptSlot = slots[root];
-                            slots[root] = slots[best];
-                            slots[best] = tmp;
-                            sift_down_slots(slots, best, end)
-                        },
-                        false -> root
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match receipt_slot_lt(slots[left_child], slots[right_child]) {
+                        true -> right_child,
+                        false -> left_child
                     }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && receipt_slot_lt(slots[root_index], slots[largest_child]) {
+                false -> {},
+                true -> {
+                    let saved_slot: ReceiptSlot = slots[root_index];
+                    slots[root_index] = slots[largest_child];
+                    slots[largest_child] = saved_slot;
+                    sift_down_slots(slots, largest_child, heap_size)
                 }
             }
         }
@@ -517,39 +505,39 @@ machine sift_down_slots(
 
 machine heapify_slots(
     slots: @mutable [ReceiptSlot],
-    remaining: u64,
-    count: u64
-) -> u64
-    requires count <= slots.length
-    requires remaining <= count
-    terminates by remaining
+    remaining_roots: u64,
+    slot_count: u64
+)
+    requires slot_count <= slots.length
+    requires remaining_roots <= slot_count
+    terminates by remaining_roots
 {
-    match remaining == 0u64 {
-        true -> count,
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-            let root: u64 = remaining - 1u64;
-            let _: u64 = sift_down_slots(slots, root, count);
-            heapify_slots(slots, root, count)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_slots(slots, root_index, slot_count);
+            heapify_slots(slots, root_index, slot_count)
         }
     }
 }
 
 machine drain_heap_slots(
     slots: @mutable [ReceiptSlot],
-    end: u64
-) -> u64
-    requires end <= slots.length
-    terminates by end
+    heap_size: u64
+)
+    requires heap_size <= slots.length
+    terminates by heap_size
 {
-    match end <= 1u64 {
-        true -> end,
+    match heap_size <= 1u64 {
+        true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: ReceiptSlot = slots[0u64];
-            slots[0u64] = slots[last];
-            slots[last] = top;
-            let _: u64 = sift_down_slots(slots, 0u64, last);
-            drain_heap_slots(slots, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_slot: ReceiptSlot = slots[0u64];
+            slots[0u64] = slots[last_index];
+            slots[last_index] = top_slot;
+            sift_down_slots(slots, 0u64, last_index);
+            drain_heap_slots(slots, last_index)
         }
     }
 }
@@ -566,8 +554,8 @@ machine sort_receipt_slots_heapsort(
             match slots_sorted_asc_loop(@slots[..], count, 1u64) {
                 true -> count,
                 false -> {
-                    let _: u64 = heapify_slots(slots, count / 2u64, count);
-                    let _: u64 = drain_heap_slots(slots, count);
+                    heapify_slots(slots, count / 2u64, count);
+                    drain_heap_slots(slots, count);
                     count
                 }
             }
@@ -1361,7 +1349,13 @@ machine enqueue_provider_calls(
                                 false -> push_conformance_realizations_loop(conformances, sel.provider_symbol, sel.head_symbol, 0u64, calls, c2_out.calls_len),
                                 true -> {
                                     let p_pos: u64 = lower_bound_conformance_row(conformances, sel.provider_symbol, 0u64, conformances.length);
-                                    let p_out: PushCallsOutcome = push_conformance_run_sorted_loop(conformances, sel.provider_symbol, p_pos, calls, c2_out.calls_len);
+                                    let p_out: PushCallsOutcome = push_conformance_run_sorted_loop(
+                                        conformances,
+                                        sel.provider_symbol,
+                                        p_pos,
+                                        calls,
+                                        c2_out.calls_len
+                                    );
                                     match !p_out.ok || sym_eq(sel.head_symbol, sel.provider_symbol) {
                                         true -> p_out,
                                         false -> {

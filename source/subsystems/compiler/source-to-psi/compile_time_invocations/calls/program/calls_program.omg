@@ -217,44 +217,37 @@ machine supplies_are_sorted(
 
 machine sift_down_supplies(
     supplies: @mutable [SupplyRow],
-    heap_count: u64,
-    root_index: u64,
-    steps_remaining: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_count <= supplies.length
-    requires root_index < heap_count
+    requires heap_size <= supplies.length
+    requires root_index < heap_size
     reaches none
-    terminates by steps_remaining
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < supplies.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match supply_lt(supplies[left_child], supplies[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && supply_lt(supplies[root_index], supplies[largest_child]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match supply_lt(supplies[root_index], supplies[left_child]) {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_count && right_child < supplies.length {
-                        true ->
-                            match supply_lt(supplies[largest_with_left], supplies[right_child]) {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: SupplyRow = supplies[root_index];
-                            supplies[root_index] = supplies[largest_index];
-                            supplies[largest_index] = saved_root;
-                            sift_down_supplies(supplies, heap_count, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: SupplyRow = supplies[root_index];
+                    supplies[root_index] = supplies[largest_child];
+                    supplies[largest_child] = saved_root;
+                    sift_down_supplies(supplies, heap_size, largest_child)
                 }
             }
         }
@@ -263,11 +256,11 @@ machine sift_down_supplies(
 
 machine build_supplies_heap(
     supplies: @mutable [SupplyRow],
-    heap_count: u64,
+    heap_size: u64,
     next_root: u64
 )
-    requires heap_count <= supplies.length
-    requires next_root <= heap_count
+    requires heap_size <= supplies.length
+    requires next_root <= heap_size
     reaches none
     terminates by next_root
 {
@@ -275,28 +268,28 @@ machine build_supplies_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_supplies(supplies, heap_count, root_index, 64u64);
-            build_supplies_heap(supplies, heap_count, root_index)
+            sift_down_supplies(supplies, heap_size, root_index);
+            build_supplies_heap(supplies, heap_size, root_index)
         }
     }
 }
 
 machine extract_supplies_heap(
     supplies: @mutable [SupplyRow],
-    heap_count: u64
+    heap_size: u64
 )
-    requires heap_count <= supplies.length
+    requires heap_size <= supplies.length
     reaches none
-    terminates by heap_count
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_supply: SupplyRow = supplies[0u64];
             supplies[0u64] = supplies[last_index];
             supplies[last_index] = top_supply;
-            sift_down_supplies(supplies, last_index, 0u64, 64u64);
+            sift_down_supplies(supplies, last_index, 0u64);
             extract_supplies_heap(supplies, last_index)
         }
     }
