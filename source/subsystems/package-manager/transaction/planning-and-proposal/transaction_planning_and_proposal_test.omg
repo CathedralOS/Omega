@@ -2,7 +2,7 @@
 
 use command_lifecycle.omg as cl;
 use transaction_planning_and_proposal.omg as tp;
-use planning_and_proposal_entrypoints.omg as ep;
+use planning_and_proposal.omg as ep;
 
 public data Bufs {
     root_edges: [|tp|::RootDepEdge; 4];

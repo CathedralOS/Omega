@@ -1,7 +1,10 @@
-// Unified package entrypoint for `package-manager/facade`:
-// wires git/workspace commitments, source-closure subject facades,
-// top-level package-manager limits/transactions, and source acquisition
-// behind one surface.
+// Package entry point for `package-manager/facade`.
+//
+// Directory map:
+// - `package_manager_facade.omg`     — top-level package-manager limits and transaction facade
+// - `git_recorded_and_workspace.omg` — git recorded/workspace commitment facade
+// - `graph_subject_facade.omg`       — source-closure subject graph facade
+// - `source_acquisition_facade.omg`  — source acquisition facade
 
 use git_recorded_and_workspace.omg as grw;
 use graph_subject_facade.omg as gsf;

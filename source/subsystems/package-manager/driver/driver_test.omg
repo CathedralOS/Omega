@@ -16,7 +16,7 @@ use driver/planning/source_policy.omg;
 use driver/staged_entry.omg as staged;
 use driver/transactions/transaction_driver.omg as tx_driver;
 use driver/review/upgrade_compare.omg;
-use package_manager_entrypoints.omg as pm_ep;
+use package_manager.omg as pm_ep;
 use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg as cache_locks;
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;

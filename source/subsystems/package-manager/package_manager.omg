@@ -1,5 +1,15 @@
-// Canonical package entrypoints wiring package_manager_envelope and all
-// package-manager driver modules through one package boundary.
+// Package entry point for `omega_package_manager` (`source/subsystems/package-manager`).
+//
+// Directory map:
+// - `package_manager_envelope.omg` — top-level package-manager envelope and subsystem wiring
+// - `driver/`                      — command planning, review admission, and transaction driver
+// - `facade/`                      — composed package-manager facade
+// - `dependencies/`                — dependency catalog, declarations, subjects, and pins
+// - `lockfile/`                    — lockfile compilation, decisions, acceptance, and text framing
+// - `project/`                     — project bundled-build-store and staged handoff
+// - `review/`                      — audit, build session, compare, and evidence packages
+// - `source-acquisition/`          — git/local source acquisition and snapshots
+// - `transaction/`                 — transaction planning, proposal, grants, and review state
 
 use package_manager_envelope.omg as env;
 use driver/driver.omg as drv;

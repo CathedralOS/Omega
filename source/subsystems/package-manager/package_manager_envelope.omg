@@ -111,7 +111,7 @@ use {package_manager_review_inspect}/inspect.omg as pm_w_insp;
 use {source_acquisition_selection}/acquisition_entrypoints.omg as pm_w_acq;
 use {package_manager_captured_tree_and_snapshot}/snapshot_metadata_and_custody.omg as pm_w_smc;
 use {package_manager_git_tree_objects}/git_tree_projection.omg as pm_w_gtp;
-use {package_manager_transaction_primitives}/transaction_entrypoints.omg as pm_w_tx;
+use {package_manager_transaction_primitives}/transaction.omg as pm_w_tx;
 
 public const PM_SUB_ENVELOPE_OK: u64 = 0u64;
 public const PM_ENVELOPE_ERR_DISABLED: u64 = 1u64;

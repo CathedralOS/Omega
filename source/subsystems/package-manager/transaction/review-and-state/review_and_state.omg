@@ -1,6 +1,10 @@
-// Unified package entrypoint for `package-manager/transaction/review-and-state`:
-// wires change-decision rendering, publication journal codecs, source-review
-// rendering, and review/diff budgeting behind one surface.
+// Package entry point for `package-manager/transaction/review-and-state`.
+//
+// Directory map:
+// - `change_decisions_render.omg`      — change decision rendering
+// - `publication_journal.omg`          — publication journal codecs
+// - `source_review_render.omg`         — source review document rendering
+// - `transaction_review_and_state.omg` — review and diff budgeting state
 
 use change_decisions_render.omg as cdr;
 use publication_journal.omg as pjournal;
