@@ -2996,52 +2996,52 @@ public machine proves_normal_bound(
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
     params: @[ScalarValue],
-    ops: @[ScalarOperation]
+    ops: @[ScalarOperation],
+    arguments: @[u64]
 ) -> bool {
     transition {
         !body.result_bound.present -> true,
         body.block_count == 0 || body.first_block >= table.rows.length || body.block_count > table.rows.length - body.first_block -> false,
         body.result.id != body.parameter_count +| 1 || body.parameter_count > params.length || body.operation_count > ops.length -> false,
         parameter_type(params, body.parameter_count, body.result.id).tag != 0 -> false,
-        _ ->
-            returns(
-                bytes,
-                body,
-                @table.rows[body.first_block..body.first_block + body.block_count],
-                @params[..body.parameter_count],
-                @ops[..body.operation_count],
-                0,
-                false
-            )
+        _ -> returns(bytes, body, table, arguments, @params[..body.parameter_count], @ops[..body.operation_count], 0, false)
     }
 
     machine returns(
         bytes: @[u8],
         body: @ScalarBodyResult,
-        rows: @[ScalarBlock],
+        table: @ScalarBlocks,
+        arguments: @[u64],
         params: @[ScalarValue],
         ops: @[ScalarOperation],
         slot: u64,
         witnessed: bool
     ) -> bool
-        requires slot <= rows.length
-        terminates by rows.length - slot
+        requires body.first_block <= table.rows.length && body.block_count <= table.rows.length - body.first_block && slot <= body.block_count
+        terminates by body.block_count - slot
     {
-        transition slot == rows.length {
+        transition slot == body.block_count {
             true -> witnessed,
             false -> {
-                let row: ScalarBlock = rows[slot];
+                let block: u64 = body.first_block + slot;
+                let row: ScalarBlock = table.rows[block];
                 transition row.exit {
                     ScalarExit::Return { value,.. } -> {
-                        let actual: |ranges|::ScalarInterval = operand_range(bytes, body.requirements, params, ops, value);
+                        let incoming: |ranges|::ScalarInterval = operand_range(bytes, body.requirements, params, ops, value);
                         let required: |ranges|::ScalarInterval = body.result_bound.range;
+                        // A guard belongs to this return edge. Never store the
+                        // refined range on an SSA value shared by other exits.
+                        let actual: |ranges|::ScalarInterval = match incoming.lo < required.lo || incoming.hi > required.hi {
+                            true -> guarded_range(table, body, ops, arguments, block, value, incoming),
+                            false -> incoming
+                        };
                         transition {
                             value == 0 || value == body.result.id || !actual.valid || !same_type(actual.ty, required.ty) -> false,
                             actual.lo > actual.hi || actual.lo < required.lo || actual.hi > required.hi -> false,
-                            _ -> returns(bytes, body, rows, params, ops, slot + 1, true)
+                            _ -> returns(bytes, body, table, arguments, params, ops, slot + 1, true)
                         }
                     },
-                    _ -> returns(bytes, body, rows, params, ops, slot + 1, witnessed)
+                    _ -> returns(bytes, body, table, arguments, params, ops, slot + 1, witnessed)
                 }
             }
         }
@@ -4838,7 +4838,7 @@ public machine read_for_target(
     match body.ok && body.result_bound.present && body.parameter_count <= parameters.length && body.operation_count <= operations.length {
         true -> {
             standalone_ranges(bytes, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], 0);
-            body.ok = proves_normal_bound(bytes, @body, table, parameters, operations);
+            body.ok = proves_normal_bound(bytes, @body, table, parameters, operations, arguments);
         },
         false -> {}
     };
