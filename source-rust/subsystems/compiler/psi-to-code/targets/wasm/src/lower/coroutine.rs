@@ -159,38 +159,36 @@ pub(super) fn lower_worker_coroutine(
         .map(|(i, b)| (b.block, CfgBlockId(i)))
         .collect();
 
-    let mut cfg_blocks: Vec<CfgBlock<Vec<Instruction>>> = Vec::new();
-    let mut extra_cfg_blocks: Vec<CfgBlock<Vec<Instruction>>> = Vec::new();
+    let mut cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::with_capacity(func.blocks.len());
+    let mut extra_cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::new();
     let mut next_cfg_id = func.blocks.len();
-    let mut block_param_locals_vec: Vec<Vec<(u32, ValType)>> =
-        Vec::with_capacity(func.blocks.len());
+    let mut block_param_locals =
+        super::function::BlockParamLocals::with_block_capacity(func.blocks.len());
     let mut block_borrowed_places =
         super::function::BlockBorrowedPlaces::with_block_capacity(func.blocks.len());
     for blk in &func.blocks {
-        let mut p_locals =
-            Vec::with_capacity(blk.parameters.len() + blk.structural_parameters.len());
         for bp in &blk.parameters {
             let vt = scalar_to_val_type(bp.scalar_type, is_memory64);
             let loc = ctx.bind_value(bp.value, vt);
             ctx.value_scalars.insert(bp.value, bp.scalar_type);
-            p_locals.push((loc, vt));
+            block_param_locals.push_local(loc, vt);
         }
         for sp in &blk.structural_parameters {
             ctx.place_types.or_insert(sp.place, sp.structural_type);
             if sp.access != terminal_psi::StructuralAccess::Owned {
                 let ptr_loc = ctx.alloc_local(addr_ty);
                 ctx.place_ptr_locals.insert(sp.place, ptr_loc);
-                p_locals.push((ptr_loc, addr_ty));
+                block_param_locals.push_local(ptr_loc, addr_ty);
                 block_borrowed_places.push_place(sp.place);
             }
         }
-        block_param_locals_vec.push(p_locals);
+        block_param_locals.finish_block();
         block_borrowed_places.finish_block();
     }
 
-    for (blk, p_locals) in func.blocks.iter().zip(block_param_locals_vec) {
+    for (blk_idx, blk) in func.blocks.iter().enumerate() {
         let mut cur_id = block_idx_map[&blk.block];
-        let mut cur_params = p_locals;
+        let mut cur_params = block_param_locals.for_block_vec(blk_idx);
         let mut cur_insns = Vec::new();
         let mut term_opt = None;
 
@@ -311,11 +309,11 @@ pub(super) fn lower_worker_coroutine(
                 cfg_blocks.push(CfgBlock {
                     id: cur_id,
                     param_locals: std::mem::take(&mut cur_params),
-                    ops: vec![std::mem::take(&mut cur_insns), Vec::new()],
-                    terminator: CfgTerminator::Terminal(vec![vec![
+                    ops: std::mem::take(&mut cur_insns),
+                    terminator: CfgTerminator::Terminal(vec![
                         Instruction::I32Const(OUTCOME_PARKED),
                         Instruction::Return,
-                    ]]),
+                    ]),
                 });
                 let resume_id = CfgBlockId(next_cfg_id);
                 next_cfg_id += 1;
@@ -510,7 +508,7 @@ pub(super) fn lower_worker_coroutine(
                 cfg_blocks.push(CfgBlock {
                     id: cur_id,
                     param_locals: std::mem::take(&mut cur_params),
-                    ops: vec![std::mem::take(&mut cur_insns)],
+                    ops: std::mem::take(&mut cur_insns),
                     terminator: CfgTerminator::Goto(CfgEdge {
                         target: loop_id,
                         arg_locals: Vec::new(),
@@ -530,9 +528,9 @@ pub(super) fn lower_worker_coroutine(
                 cfg_blocks.push(CfgBlock {
                     id: loop_id,
                     param_locals: Vec::new(),
-                    ops: vec![loop_ops],
+                    ops: loop_ops,
                     terminator: CfgTerminator::Branch {
-                        cond_ops: vec![vec![Instruction::LocalGet(cond_loc)]],
+                        cond_ops: vec![Instruction::LocalGet(cond_loc)],
                         then_edge: CfgEdge {
                             target: done_id,
                             arg_locals: Vec::new(),
@@ -578,11 +576,11 @@ pub(super) fn lower_worker_coroutine(
                 cfg_blocks.push(CfgBlock {
                     id: park_yield_id,
                     param_locals: Vec::new(),
-                    ops: vec![yield_ops, Vec::new()],
-                    terminator: CfgTerminator::Terminal(vec![vec![
+                    ops: yield_ops,
+                    terminator: CfgTerminator::Terminal(vec![
                         Instruction::I32Const(OUTCOME_PARKED),
                         Instruction::Return,
-                    ]]),
+                    ]),
                 });
 
                 let mut resume_ops = Vec::new();
@@ -617,7 +615,7 @@ pub(super) fn lower_worker_coroutine(
                 cfg_blocks.push(CfgBlock {
                     id: resume_id,
                     param_locals: Vec::new(),
-                    ops: vec![resume_ops],
+                    ops: resume_ops,
                     terminator: CfgTerminator::Goto(CfgEdge {
                         target: loop_id,
                         arg_locals: Vec::new(),
@@ -668,12 +666,12 @@ pub(super) fn lower_worker_coroutine(
                 super::ops::lower_operation(op, &mut ctx, &mut cur_insns)?;
             }
         }
-        let terminator = term_opt
-            .unwrap_or_else(|| CfgTerminator::Terminal(vec![vec![Instruction::Unreachable]]));
+        let terminator =
+            term_opt.unwrap_or_else(|| CfgTerminator::Terminal(vec![Instruction::Unreachable]));
         cfg_blocks.push(CfgBlock {
             id: cur_id,
             param_locals: cur_params,
-            ops: vec![cur_insns],
+            ops: cur_insns,
             terminator,
         });
     }
@@ -687,15 +685,11 @@ pub(super) fn lower_worker_coroutine(
     let frame_offset = align_up(locals_offset + u64::from(total_extra) * 8, 16);
     let total_retained_bytes = align_up(frame_offset + frame_size, 16);
 
-    // Patch spill instructions into each `Park` / `ParkLease` / nested yield block (`ops[1]`).
+    // Append spill instructions to each `Park` / `ParkLease` / nested yield block.
     let spill_insns = build_local_spill_insns(ctrl_ptr_local, locals_offset, &ctx.extra_locals);
     for spill_id in &coro_info.spill_sites {
         if let Some(blk) = cfg_blocks.iter_mut().find(|b| b.id == *spill_id) {
-            if blk.ops.len() >= 2 {
-                blk.ops[1] = spill_insns.clone();
-            } else {
-                blk.ops.push(spill_insns.clone());
-            }
+            blk.ops.extend_from_slice(&spill_insns);
         }
     }
 
@@ -738,7 +732,7 @@ pub(super) fn lower_worker_coroutine(
     cfg_blocks.push(CfgBlock {
         id: init_id,
         param_locals: Vec::new(),
-        ops: vec![init_ops],
+        ops: init_ops,
         terminator: CfgTerminator::Goto(CfgEdge {
             target: orig_entry_cfg_id,
             arg_locals: Vec::new(),
@@ -764,7 +758,7 @@ pub(super) fn lower_worker_coroutine(
             id: trap_id,
             param_locals: Vec::new(),
             ops: Vec::new(),
-            terminator: CfgTerminator::Terminal(vec![vec![Instruction::Unreachable]]),
+            terminator: CfgTerminator::Terminal(vec![Instruction::Unreachable]),
         });
         trap_id
     } else {
@@ -774,7 +768,7 @@ pub(super) fn lower_worker_coroutine(
             id: trap_id,
             param_locals: Vec::new(),
             ops: Vec::new(),
-            terminator: CfgTerminator::Terminal(vec![vec![Instruction::Unreachable]]),
+            terminator: CfgTerminator::Terminal(vec![Instruction::Unreachable]),
         });
         let restore_id = CfgBlockId(next_cfg_id);
         let restore_ops =
@@ -795,15 +789,15 @@ pub(super) fn lower_worker_coroutine(
         cfg_blocks.push(CfgBlock {
             id: restore_id,
             param_locals: Vec::new(),
-            ops: vec![restore_ops],
+            ops: restore_ops,
             terminator: CfgTerminator::Switch {
-                scrutinee_ops: vec![vec![
+                scrutinee_ops: vec![
                     Instruction::LocalGet(ctrl_ptr_local),
                     Instruction::I32Load(MemArg {
                         align: 0,
                         offset: STATE_TAG_OFFSET,
                     }),
-                ]],
+                ],
                 cases: switch_cases,
                 default_edge: CfgEdge {
                     target: trap_id,
@@ -817,9 +811,9 @@ pub(super) fn lower_worker_coroutine(
     cfg_blocks.push(CfgBlock {
         id: dispatch_id,
         param_locals: Vec::new(),
-        ops: vec![dispatch_ops],
+        ops: dispatch_ops,
         terminator: CfgTerminator::Branch {
-            cond_ops: vec![vec![Instruction::LocalGet(state_cond_loc)]],
+            cond_ops: vec![Instruction::LocalGet(state_cond_loc)],
             then_edge: CfgEdge {
                 target: init_id,
                 arg_locals: Vec::new(),
@@ -845,11 +839,7 @@ pub(super) fn lower_worker_coroutine(
             ctx.extra_locals.push(vt);
             loc
         },
-        &mut |chunks, out| {
-            for chunk in chunks {
-                out.extend(chunk.iter().cloned());
-            }
-        },
+        &mut |ops, out| out.extend_from_slice(ops),
         &mut final_body,
     );
     if !matches!(

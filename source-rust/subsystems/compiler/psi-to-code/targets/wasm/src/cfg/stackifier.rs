@@ -120,10 +120,6 @@ pub fn structure_cfg<Op: Clone>(
 ) -> StructuredFunctionCfg<Op> {
     let by_id: FlatIdMap<CfgBlockId, usize> =
         blocks.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
-    let block_params: FlatIdMap<CfgBlockId, Vec<(u32, ValType)>> = blocks
-        .iter()
-        .map(|b| (b.id, b.param_locals.clone()))
-        .collect();
 
     // 1. Collect reachable blocks from entry_id.
     let reachable = compute_reachable(blocks, &by_id, entry_id);
@@ -131,16 +127,8 @@ pub fn structure_cfg<Op: Clone>(
     let sccs = compute_tarjan_sccs(blocks, &by_id, &reachable);
     // 3. A multi-entry SCC can use dispatch immediately. Inner loops
     //    still need their own entry check during backedge discovery.
-    let mut dispatch = || {
-        build_dispatch_fallback(
-            blocks,
-            &by_id,
-            entry_id,
-            &reachable,
-            &block_params,
-            alloc_local,
-        )
-    };
+    let mut dispatch =
+        || build_dispatch_fallback(blocks, &by_id, entry_id, &reachable, alloc_local);
     if check_any_scc_irreducible(blocks, &by_id, &reachable, &sccs) {
         return dispatch();
     }
@@ -152,7 +140,7 @@ pub fn structure_cfg<Op: Clone>(
             strategy: StructuringStrategy::Stackifier,
             root: StructuredNode::Seq(Vec::new()),
             block_state_ids: FlatIdMap::new(),
-            block_params,
+            block_params: FlatIdMap::new(),
         };
     }
 
@@ -382,8 +370,9 @@ pub fn structure_cfg<Op: Clone>(
         }
 
         let resolve_edge = |edge: &CfgEdge| -> (Vec<(u32, ValType)>, Vec<u32>, Option<CfgLabelId>) {
-            let dst = block_params.get(&edge.target).cloned().unwrap_or_default();
-            let raw_target_pos = rpo_pos_by_idx[by_id[&edge.target]];
+            let target_idx = by_id[&edge.target];
+            let dst = blocks[target_idx].param_locals.clone();
+            let raw_target_pos = rpo_pos_by_idx[target_idx];
             assert_ne!(
                 raw_target_pos, NO_INDEX,
                 "reachable edge target must have RPO pos"
@@ -499,7 +488,7 @@ pub fn structure_cfg<Op: Clone>(
         strategy: StructuringStrategy::Stackifier,
         root: StructuredNode::Seq(root_nodes),
         block_state_ids: FlatIdMap::new(),
-        block_params,
+        block_params: FlatIdMap::new(),
     }
 }
 
@@ -508,7 +497,6 @@ fn build_dispatch_fallback<Op: Clone>(
     by_id: &FlatIdMap<CfgBlockId, usize>,
     entry_id: CfgBlockId,
     reachable: &[bool],
-    block_params: &FlatIdMap<CfgBlockId, Vec<(u32, ValType)>>,
     alloc_local: &mut impl FnMut(ValType) -> u32,
 ) -> StructuredFunctionCfg<Op> {
     let dispatch_local = alloc_local(ValType::I32);
@@ -529,8 +517,12 @@ fn build_dispatch_fallback<Op: Clone>(
     }
 
     let mut arms = Vec::with_capacity(ordered_ids.len());
+    let mut block_params = FlatIdMap::new();
     for (idx, &id) in ordered_ids.iter().enumerate() {
         let blk = &blocks[by_id[&id]];
+        if !blk.param_locals.is_empty() {
+            block_params.insert(id, blk.param_locals.clone());
+        }
         arms.push(DispatchArm {
             state_id: idx as u32,
             ops: blk.ops.clone(),
@@ -545,7 +537,7 @@ fn build_dispatch_fallback<Op: Clone>(
             blocks: arms,
         },
         block_state_ids: state_ids,
-        block_params: block_params.clone(),
+        block_params,
     }
 }
 
