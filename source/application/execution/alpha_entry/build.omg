@@ -8,6 +8,12 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "alpha_entry" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/driver/canonical_native_pipeline" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/targets/target" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),

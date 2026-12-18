@@ -956,7 +956,7 @@ machine translate_machines(
             let bad_params: bool = (out_input.target_arch != |abstract_ir|::TARGET_ARCH_WASM && machine_summary.id == entry_machine_id && arity != 0)
                 || arity > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS || fields > machine_summary.body.layout.fields.length;
             let unsupported_alpha: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && machine_summary.id == entry_machine_id
-                && !|scalar_body|::same_type(machine_summary.body.result.scalar_type, |scalar_body|::unit_result_type());
+                && (machine_summary.body.record_result.reference || machine_summary.body.record_result.count != 0 || machine_summary.body.result.scalar_type.width > 64u8);
             let record: |inputs|::RecordResult = machine_summary.body.record_result;
             mutable result_fields: |abstract_calls|::RecordFields;
             let register_target: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64

@@ -13,15 +13,16 @@ pub fn target_cpu_feature_policies(
 ) -> Result<Option<TargetCpuFeaturePolicies>, String> {
     let baseline = target_profile_baseline_features(profile);
     let mut explicit_features = Vec::with_capacity(overrides.len());
-    let mut policies = baseline.map(|baseline| match baseline {
-        TargetBaselineFeatures::X86_64(features) => TargetCpuFeaturePolicies::X86_64 {
+    let mut policies = Some(match baseline {
+        Some(TargetBaselineFeatures::X86_64(features)) => TargetCpuFeaturePolicies::X86_64 {
             guaranteed: features,
             disabled: X86FeatureSet::EMPTY,
         },
-        TargetBaselineFeatures::Aarch64(features) => TargetCpuFeaturePolicies::Aarch64 {
+        Some(TargetBaselineFeatures::Aarch64(features)) => TargetCpuFeaturePolicies::Aarch64 {
             guaranteed: features,
             disabled: Aarch64FeatureSet::EMPTY,
         },
+        None => TargetCpuFeaturePolicies::None,
     });
     for &(feature, policy) in overrides {
         if explicit_features.contains(&feature) {
@@ -91,7 +92,7 @@ pub fn target_cpu_feature_policies(
                 .find(|&feature| guaranteed.contains(feature))
                 .map(Aarch64TargetFeature::name)
         }
-        None => None,
+        Some(TargetCpuFeaturePolicies::None) | None => None,
     };
     if let Some(feature) = conflict {
         return Err(format!(
@@ -235,5 +236,22 @@ mod tests {
         )
         .unwrap_err();
         assert!(refusal.contains("different architecture"));
+    }
+
+    #[test]
+    fn non_x86_non_arm_targets_rule_out_x86_and_arm_features() {
+        let policies =
+            target_cpu_feature_policies(TargetProfile::AlphaBootstrap, X86FeatureSet::EMPTY, &[])
+                .unwrap()
+                .unwrap();
+        assert_eq!(policies, TargetCpuFeaturePolicies::None);
+        assert_eq!(
+            policies.policy(CpuFeature::X86_64(X86TargetFeature::Sse2)),
+            None
+        );
+        assert_eq!(
+            policies.policy(CpuFeature::Aarch64(Aarch64TargetFeature::Neon)),
+            None
+        );
     }
 }
