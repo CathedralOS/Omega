@@ -2966,6 +2966,14 @@ public machine test_dispatch_arrival()
     require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
     proof[57] = 3;
     require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    // A separately established reference adds one loan before the
+    // arrival. Reusing the arrival ID for that loan is invalid.
+    mixed.reference_obligation_count = 1;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    proof[57] = 4;
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    mixed.reference_obligation_count = 0;
+    proof[57] = 3;
     mixed.last_call_obligation = 3;
     require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
     proof[57] = 1;
