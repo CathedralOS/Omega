@@ -40,6 +40,7 @@ use tests/fixtures/entry/program.omg as entry_fixture;
 use publication/calling_policy_requests.omg as policies;
 use codec_entrypoints.omg as codec_ep;
 use publication/program_interfaces.omg as interfaces;
+use publication/provider_selections.omg as providers;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
 
@@ -10891,6 +10892,257 @@ public machine test_calling_policy_requests_unbounded_slices(
             true -> {
                 out_sigs[idx] = abis[idx % 8u64].id;
                 fill_signatures(out_sigs, abis, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_program_interfaces_unbounded_slices(
+    _bufs: @mutable CodecTestBufs
+)
+    satisfies CodecTests::run
+    crashes? Trap
+{
+    // Build 140 schemas (> legacy 128 cap), 140 schema keys (> 128 cap),
+    // and 80 entry contracts (> legacy 64 cap) with distinct target names.
+    // Pool layout:
+    //   [0..54):   SharedSurface bytes (App / Entry)
+    //   [54..57):  "App"
+    //   [57..62):  "Entry"
+    //   [62..78):  "Policy::run(cb)" (15 bytes) + "m" (1 byte)
+    //   [78..318): 80 distinct 3-byte target names "t00".."t79"
+    let surface_bytes: [u8; 54] = "\x02\0\0\0\x02\0\0\0\x03\0\0\0App\x05\0\0\0Entry\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let hdr_tail: [u8; 24] = "AppEntryPolicy::run(cb)m";
+    mutable pool: [u8; 318];
+    copy_prefix(@mutable pool[..], @surface_bytes[..], 0u64, 0u64);
+    copy_prefix(@mutable pool[..], @hdr_tail[..], 54u64, 0u64);
+    fill_target_names(@mutable pool[..], 0u64);
+
+    let surface_span: |ssw|::ByteSpan = |ssw|::ByteSpan { start: 0u64, len: 54u64 };
+    let app_span: |ssw|::ByteSpan = |ssw|::ByteSpan { start: 54u64, len: 3u64 };
+    let decl_span: |ssw|::ByteSpan = |ssw|::ByteSpan { start: 57u64, len: 5u64 };
+    let pdecl_span: |ssw|::ByteSpan = |ssw|::ByteSpan { start: 62u64, len: 15u64 };
+    let pcal_span: |ssw|::ByteSpan = |ssw|::ByteSpan { start: 74u64, len: 2u64 };
+    let pmach_span: |ssw|::ByteSpan = |ssw|::ByteSpan { start: 77u64, len: 1u64 };
+    let tc_custody: |publication|::DeclarationCustody = |publication|::DeclarationCustody { kind: |publication|::CUSTODY_TOOLCHAIN_CONTRACT, .. };
+
+    mutable schemas: [|interfaces|::ServiceSchema; 140];
+    mutable schema_keys: [|interfaces|::SchemaKey; 140];
+    fill_140_schemas(@mutable schemas[..], @mutable schema_keys[..], surface_span, app_span, decl_span, pdecl_span, pcal_span, pmach_span, tc_custody, 0u64);
+
+    // Negative twin 1: duplicate schema key rejected past index 128.
+    require_ok(!|interfaces|::insert_schema_key_slice(@mutable schema_keys[..], 139u64, |interfaces|::SchemaKey { declaration: 1u32, application: 1u32 }));
+
+    mutable entries: [|interfaces|::EntryContract; 80];
+    mutable sigs: [u64; 160];
+    let src_digest: [u8; 32] = sample_digest(77u8);
+    fill_80_entries(@mutable entries[..], @mutable sigs[..], src_digest, 0u64);
+
+    // Exercise unbounded policy helpers past index 64 (at index 79).
+    require_ok(|interfaces|::valid_policy_slice(@schemas[..], @entries[..], @sigs[..], pool.length, 79u64));
+    require_ok(|interfaces|::validate_programs_slice(@entries[..], 400u64));
+    require_ok(|interfaces|::policy_entry_slice(@entries[..], entries[79u64].policy.selected) == 79u64);
+    require_ok(|interfaces|::policy_entry_slice(@entries[..], 9999u64) == 80u64);
+    require_ok(|interfaces|::policy_member_slice(@entries[..], entries[79u64].policy.end));
+    require_ok(!|interfaces|::policy_member_slice(@entries[..], 9999u64));
+
+    let empty_providers: [|providers|::Selection; 0] = [];
+    let empty_pkeys: [|ssw|::ProviderSelectionCore; 0] = [];
+    mutable surface_names: [|ssw|::ByteSpan; 16];
+    mutable surface_indices: [u32; 64];
+    mutable out: [u8; 32768];
+    let ok_res: |bytes|::WriteResult = |codec_ep|::write_program_interfaces_slice(
+        @mutable out[..],
+        0u64,
+        @pool[..],
+        @schemas[..],
+        @schema_keys[..],
+        @entries[..],
+        @empty_providers[..],
+        @empty_pkeys[..],
+        @mutable surface_names[..],
+        @mutable surface_indices[..],
+        400u64
+    );
+    require_ok(ok_res.ok && ok_res.next_pos > 10000u64 && ok_res.next_pos <= out.length);
+
+    // Negative twin 2: duplicate entry target name across index 0 and index 79 fails closed.
+    let saved_tgt: |ssw|::ByteSpan = entries[79u64].target;
+    entries[79u64].target = entries[0u64].target;
+    let dup_tgt: |bytes|::WriteResult = |interfaces|::write_slice(
+        @mutable out[..],
+        0u64,
+        @pool[..],
+        @schemas[..],
+        @schema_keys[..],
+        @entries[..],
+        @empty_providers[..],
+        @empty_pkeys[..],
+        @mutable surface_names[..],
+        @mutable surface_indices[..],
+        400u64
+    );
+    require_ok(!dup_tgt.ok && dup_tgt.next_pos == 0u64);
+    entries[79u64].target = saved_tgt;
+
+    // Negative twin 3: schema_keys length mismatch fails closed.
+    let bad_keys: |bytes|::WriteResult = |interfaces|::write_slice(
+        @mutable out[..],
+        0u64,
+        @pool[..],
+        @schemas[..],
+        @schema_keys[0u64..139u64],
+        @entries[..],
+        @empty_providers[..],
+        @empty_pkeys[..],
+        @mutable surface_names[..],
+        @mutable surface_indices[..],
+        400u64
+    );
+    require_ok(!bad_keys.ok && bad_keys.next_pos == 0u64);
+
+    // Negative twin 4: undersized caller surface_names scratch fails closed.
+    let bad_scratch: |bytes|::WriteResult = |interfaces|::write_slice(
+        @mutable out[..],
+        0u64,
+        @pool[..],
+        @schemas[..],
+        @schema_keys[..],
+        @entries[..],
+        @empty_providers[..],
+        @empty_pkeys[..],
+        @mutable surface_names[0u64..0u64],
+        @mutable surface_indices[..],
+        400u64
+    );
+    require_ok(!bad_scratch.ok && bad_scratch.next_pos == 0u64);
+
+    // Negative twin 5: undersized output buffer fails closed.
+    let bad_out: |bytes|::WriteResult = |interfaces|::write_slice(
+        @mutable out[0u64..512u64],
+        0u64,
+        @pool[..],
+        @schemas[..],
+        @schema_keys[..],
+        @entries[..],
+        @empty_providers[..],
+        @empty_pkeys[..],
+        @mutable surface_names[..],
+        @mutable surface_indices[..],
+        400u64
+    );
+    require_ok(!bad_out.ok && bad_out.next_pos == 0u64);
+
+    machine copy_prefix(
+        dst: @mutable [u8],
+        src: @[u8],
+        base: u64,
+        idx: u64
+    )
+        requires base <= dst.length && src.length <= dst.length - base && idx <= src.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            false -> {},
+            true -> {
+                dst[base + idx] = src[idx];
+                copy_prefix(dst, src, base, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_target_names(
+        dst: @mutable [u8],
+        idx: u64
+    )
+        requires dst.length == 318u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                let off: u64 = 78u64 + idx * 3u64;
+                dst[off] = 116u8; // 't'
+                dst[off + 1u64] = (48u64 + idx / 10u64) as u8;
+                dst[off + 2u64] = (48u64 + idx % 10u64) as u8;
+                fill_target_names(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_140_schemas(
+        out_schemas: @mutable [|interfaces|::ServiceSchema],
+        out_keys: @mutable [|interfaces|::SchemaKey],
+        surface_span: |ssw|::ByteSpan,
+        app_span: |ssw|::ByteSpan,
+        decl_span: |ssw|::ByteSpan,
+        pdecl_span: |ssw|::ByteSpan,
+        pcal_span: |ssw|::ByteSpan,
+        pmach_span: |ssw|::ByteSpan,
+        custody: |publication|::DeclarationCustody,
+        idx: u64
+    )
+        requires out_schemas.length == 140u64 && out_keys.length == 140u64 && idx <= 140u64
+        terminates by 140u64 - idx
+        crashes? Trap
+    {
+        transition idx < 140u64 {
+            false -> {},
+            true -> {
+                let sig_a: u64 = idx * 2u64 + 100u64;
+                let sig_b: u64 = sig_a + 1u64;
+                out_schemas[idx] = |interfaces|::ServiceSchema {
+                    entry_signatures: |entry_signatures|::Pair {
+                        first: |entry_signatures|::Signature { id: sig_a, .. },
+                        second: |entry_signatures|::Signature { id: sig_b, .. }
+                    },
+                    policy_machine: pmach_span,
+                    policy_entry: pmach_span,
+                    policy_declaration: pdecl_span,
+                    policy_callable: pcal_span,
+                    declaration: decl_span,
+                    application: app_span,
+                    surface: surface_span,
+                    custody: custody
+                };
+                require_ok(|interfaces|::insert_schema_key_slice(
+                    out_keys,
+                    idx,
+                    |interfaces|::SchemaKey {
+                        declaration: (idx + 1u64) as u32,
+                        application: (idx + 1u64) as u32
+                    }
+                ));
+                fill_140_schemas(out_schemas, out_keys, surface_span, app_span, decl_span, pdecl_span, pcal_span, pmach_span, custody, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_80_entries(
+        out_entries: @mutable [|interfaces|::EntryContract],
+        out_sigs: @mutable [u64],
+        src_digest: [u8; 32],
+        idx: u64
+    )
+        requires out_entries.length == 80u64 && out_sigs.length == 160u64 && idx <= 80u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            false -> {},
+            true -> {
+                let s_idx: u64 = 60u64 + idx;
+                let base_id: u64 = 100u64 + idx * 3u64;
+                out_entries[idx] = |interfaces|::EntryContract {
+                    target: |ssw|::ByteSpan { start: 78u64 + idx * 3u64, len: 3u64 },
+                    machine_id: idx + 1u64,
+                    schema_index: s_idx,
+                    policy: |interfaces|::PolicyProgram { base: base_id, selected: base_id + 1u64, end: base_id + 2u64 },
+                    physical_source_digest: src_digest
+                };
+                let sig_a: u64 = s_idx * 2u64 + 100u64;
+                out_sigs[idx * 2u64] = sig_a;
+                out_sigs[idx * 2u64 + 1u64] = sig_a + 1u64;
+                fill_80_entries(out_entries, out_sigs, src_digest, idx + 1u64)
             }
         }
     }

@@ -7,6 +7,8 @@ use measured_index_evidence.omg as measured;
 use subslice_evidence.omg as suffix;
 use publication/canonical_publish.omg as publish;
 use publication/calling_policy_requests.omg as policies;
+use publication/program_interfaces.omg as interfaces;
+use publication/provider_selections.omg as providers;
 use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -155,4 +157,21 @@ public machine write_calling_policy_requests_slice(
         instance_keys,
         machine_count
     )
+}
+
+// 6. publication/program_interfaces.omg
+public machine write_program_interfaces_slice(
+    output: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    schemas: @[|interfaces|::ServiceSchema],
+    schema_keys: @[|interfaces|::SchemaKey],
+    entries: @[|interfaces|::EntryContract],
+    providers: @[|providers|::Selection],
+    provider_keys: @[|ssw|::ProviderSelectionCore],
+    surface_names: @mutable [|ssw|::ByteSpan],
+    surface_indices: @mutable [u32],
+    machines: u64
+) -> |bytes|::WriteResult {
+    |interfaces|::write_slice(output, offset, text, schemas, schema_keys, entries, providers, provider_keys, surface_names, surface_indices, machines)
 }
