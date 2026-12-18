@@ -3,7 +3,6 @@
 // `filesystem_and_bindings_dispatch`, `network_and_files`,
 // `program_installation`, `program_result`, and `service_catalog`).
 
-use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as hr_wire;
 use {build_host_requests}/dependency_options.omg as hr_options;
 use binding_tickets.omg as hr_bt;
 use file_result.omg as hr_fr;
@@ -60,17 +59,6 @@ public machine hr_service_catalog_identity(
     service: u64
 ) -> u32 {
     |hr_sc|::identity(catalog, service)
-}
-
-public machine hr_service_catalog_load_into(
-    rows: @[|hr_wire|::ServiceDeclarationRow],
-    parents: @[u64],
-    identity_count: u64,
-    dst_ids: @mutable [u64],
-    dst_services: @mutable [|hr_options|::ServiceNode],
-    dst_parents: @mutable [u64]
-) -> bool {
-    |hr_sc|::load_into(rows, parents, identity_count, dst_ids, dst_services, dst_parents)
 }
 
 public machine hr_service_catalog_identity_slices(
