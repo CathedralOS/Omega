@@ -22,3 +22,4 @@ mod package_opaque_review;
 mod package_provider_review;
 mod package_root_isolation;
 mod package_service_audits;
+mod package_signature_retention;

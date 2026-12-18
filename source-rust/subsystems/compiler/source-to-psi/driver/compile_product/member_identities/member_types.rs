@@ -6,12 +6,16 @@ use crate::source_inputs::SourceMap;
 use application_identity::type_identity::{
     compiler_type_identity,
     encoding::{atom, bare, compound},
-    vocabulary::{ArrayLengthForm, ConstraintForm, IndexForm, Label, RegionForm, TypeForm},
+    schema_region,
+    vocabulary::{
+        ArrayLengthForm, CallableForm, ConstraintForm, IndexForm, Label, RegionForm, TypeForm,
+    },
 };
 use language_core::sealed_intrinsics::{SealedIntrinsic, SealedIntrinsicCatalog};
 use language_core::{DataSupplyMode, ReferenceAccess};
 use source_admission::SourceOrigin;
 use source_provenance::DependencyScope;
+use std::cell::{Cell, RefCell};
 use symbol_resolved_trees::side_table::SymbolId;
 use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
 use syntax_trees::item::{
@@ -38,6 +42,8 @@ pub(super) fn member_type(
         files,
         qualification,
         exact_toolchain,
+        lifetimes: RefCell::new(Vec::new()),
+        in_callable: Cell::new(false),
     }
     .reference(reference, 0)
 }
@@ -47,9 +53,93 @@ struct Encoder<'program> {
     files: &'program SourceMap,
     qualification: Qualification,
     exact_toolchain: bool,
+    lifetimes: RefCell<Vec<String>>,
+    in_callable: Cell<bool>,
 }
 
 impl Encoder<'_> {
+    fn region_ordinal(&self, name: &str) -> usize {
+        let mut lifetimes = self.lifetimes.borrow_mut();
+        if let Some(position) = lifetimes.iter().position(|existing| existing == name) {
+            position
+        } else {
+            let position = lifetimes.len();
+            lifetimes.push(name.to_owned());
+            position
+        }
+    }
+
+    fn fresh_region_ordinal(&self) -> usize {
+        let mut lifetimes = self.lifetimes.borrow_mut();
+        let position = lifetimes.len();
+        lifetimes.push(format!("#elided:{position}"));
+        position
+    }
+
+    fn callable_signature(
+        &self,
+        signature_handle: syntax_trees::item::StateSignatureHandle,
+        depth: usize,
+    ) -> Result<String, String> {
+        if depth > 32 {
+            return Err("member type exceeds the supported substitution depth".into());
+        }
+        let previous = self.in_callable.replace(true);
+        let result = (|| {
+            let syntax = &self.program.ast;
+            let signature = syntax.items.state_signature(signature_handle);
+            let mut children = Vec::new();
+            children.push(atom(Label::Kind, "machine"));
+            if !signature.lifetime_parameters.is_empty() {
+                children.push(compound(
+                    CallableForm::Atom,
+                    [
+                        atom(Label::Kind, "lifetimes"),
+                        atom(
+                            Label::Encoding,
+                            &signature.lifetime_parameters.len().to_string(),
+                        ),
+                    ],
+                ));
+            }
+            let type_params = syntax.items.type_parameters(signature.type_parameters);
+            if !type_params.is_empty() {
+                children.push(compound(
+                    CallableForm::Atom,
+                    [
+                        atom(Label::Kind, "type-parameters"),
+                        atom(Label::Encoding, &type_params.len().to_string()),
+                    ],
+                ));
+            }
+            for &param_handle in syntax.items.state_parameters(signature.parameters) {
+                let param = syntax.items.state_parameter(param_handle);
+                let encoded = self.reference(param.type_reference, depth + 1)?;
+                let kind = match (param.is_const, param.is_mutable) {
+                    (true, _) => "const-param",
+                    (false, true) => "mut-param",
+                    (false, false) => "param",
+                };
+                children.push(compound(
+                    CallableForm::Type,
+                    [atom(Label::Kind, kind), encoded],
+                ));
+            }
+            if signature.return_type.is_valid() {
+                let encoded = self.reference(signature.return_type, depth + 1)?;
+                children.push(compound(
+                    CallableForm::Type,
+                    [atom(Label::Kind, "return"), encoded],
+                ));
+            }
+            Ok(compound(
+                TypeForm::Callable,
+                [compound(CallableForm::Record, children)],
+            ))
+        })();
+        self.in_callable.set(previous);
+        result
+    }
     fn declaration(&self, symbol: SymbolId) -> Result<&Item, String> {
         let program = self.program;
         let mut matches = program.ast.roots.items.iter().copied().filter(|&handle| {
@@ -75,7 +165,7 @@ impl Encoder<'_> {
             TypeReferenceNode::Reference {
                 referee,
                 access,
-                lifetime: None,
+                lifetime,
             } => {
                 let form = match access {
                     ReferenceAccess::Shared => TypeForm::Reference,
@@ -83,12 +173,22 @@ impl Encoder<'_> {
                     ReferenceAccess::WriteOnly => TypeForm::WriteOnlyReference,
                 };
                 let referent = self.reference(*referee, depth + 1)?;
-                Ok(match self.qualification {
-                    Qualification::Ordinary => compound(form, [referent]),
-                    Qualification::PackageQualified => {
-                        compound(form, [referent, bare(RegionForm::Elided)])
+                match lifetime {
+                    None if self.in_callable.get() => {
+                        let ordinal = self.fresh_region_ordinal();
+                        Ok(compound(form, [referent, schema_region(ordinal)]))
                     }
-                })
+                    None => Ok(match self.qualification {
+                        Qualification::Ordinary => compound(form, [referent]),
+                        Qualification::PackageQualified => {
+                            compound(form, [referent, bare(RegionForm::Elided)])
+                        }
+                    }),
+                    Some(name) => {
+                        let ordinal = self.region_ordinal(name.as_str(&program.ast));
+                        Ok(compound(form, [referent, schema_region(ordinal)]))
+                    }
+                }
             }
             TypeReferenceNode::Constrained { .. } => {
                 let mut base = reference;
@@ -185,14 +285,129 @@ impl Encoder<'_> {
                     std::iter::once(carrier).chain(domains),
                 ))
             }
-            TypeReferenceNode::Unit
-            | TypeReferenceNode::Named(_)
-            | TypeReferenceNode::Generic { .. } => {
+            TypeReferenceNode::Unit => self.closed(carrier, false, depth),
+            TypeReferenceNode::Named(name) => {
+                if let Some(symbol) = program
+                    .resolved
+                    .type_symbol(&program.dense_index, reference)
+                    && let Ok(Item::TypeAlias(alias)) = self.declaration(symbol)
+                    && alias.type_parameters.is_empty()
+                    && alias.lifetime_parameters.is_empty()
+                {
+                    return self.reference(alias.expansion, depth + 1);
+                }
+                if program
+                    .typed
+                    .type_pool
+                    .row(carrier)
+                    .is_some_and(|row| row.kind == TypeKind::GenericParam)
+                {
+                    return Ok(compound(
+                        TypeForm::Named,
+                        [atom(Label::Name, name.as_str(&program.ast))],
+                    ));
+                }
                 self.check_arguments(reference, depth)?;
                 self.closed(carrier, false, depth)
             }
-            // A literal extent is the whole array identity; the element keeps
-            // its own occurrence (qualifiers, domains) through recursion.
+            TypeReferenceNode::Generic {
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                if let Some(symbol) = program
+                    .resolved
+                    .type_symbol(&program.dense_index, reference)
+                {
+                    match self.declaration(symbol) {
+                        Ok(Item::TypeAlias(alias))
+                            if (alias.type_parameters.is_empty()
+                                || matches!(
+                                    types.type_reference(alias.expansion),
+                                    TypeReferenceNode::Callable { .. }
+                                ))
+                                && alias.lifetime_parameters.len() == lifetime_arguments.len() =>
+                        {
+                            for lt in lifetime_arguments {
+                                let _ = self.region_ordinal(lt.as_str(&program.ast));
+                            }
+                            return self.reference(alias.expansion, depth + 1);
+                        }
+                        Ok(Item::Data(data)) if data.generic_instance.is_none() => {
+                            let data_params =
+                                program.ast.items.type_parameters(data.type_parameters);
+                            let arg_handles = types.type_reference_handles(*arguments);
+                            if arg_handles.len() == data_params.len()
+                                && (lifetime_arguments.is_empty()
+                                    || lifetime_arguments.len() == data.lifetime_parameters.len())
+                            {
+                                let nominal = super::nominal_name(
+                                    self.files,
+                                    data.name.source_span(),
+                                    data.name.as_str(&program.ast),
+                                    self.exact_toolchain,
+                                )?;
+                                let pool = &program.typed.type_pool;
+                                let carrier_args = pool
+                                    .row(carrier)
+                                    .filter(|row| row.kind == TypeKind::GenericInstance)
+                                    .map(|row| {
+                                        pool.arguments_slice(row.data_second, row.data_third)
+                                    });
+                                let mut parts = Vec::with_capacity(
+                                    1 + lifetime_arguments.len() + arg_handles.len(),
+                                );
+                                parts.push(atom(Label::Name, &nominal));
+                                for lt in lifetime_arguments {
+                                    let ordinal = self.region_ordinal(lt.as_str(&program.ast));
+                                    parts.push(schema_region(ordinal));
+                                }
+                                for (idx, (param, &arg_handle)) in
+                                    data_params.iter().zip(arg_handles).enumerate()
+                                {
+                                    let encoded = match param.kind {
+                                        TypeParameterKind::Type => {
+                                            self.reference(arg_handle, depth + 1)?
+                                        }
+                                        TypeParameterKind::Const { .. } => {
+                                            let arg_id = carrier_args
+                                                .and_then(|slice| slice.get(idx))
+                                                .copied()
+                                                .and_then(TypeId::new)
+                                                .ok_or("member type lost a const argument")?;
+                                            self.closed(arg_id, true, depth + 1)?
+                                        }
+                                        _ => {
+                                            return Err(
+                                                "member type requires an unsupported argument kind"
+                                                    .into(),
+                                            );
+                                        }
+                                    };
+                                    parts.push(encoded);
+                                }
+                                return Ok(if parts.len() == 1 {
+                                    compound(TypeForm::Named, parts)
+                                } else {
+                                    compound(TypeForm::Generic, parts)
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                self.check_arguments(reference, depth)?;
+                self.closed(carrier, false, depth)
+            }
+            TypeReferenceNode::Slice { element_type } => Ok(compound(
+                TypeForm::Slice,
+                [self.reference(*element_type, depth + 1)?],
+            )),
+            TypeReferenceNode::Callable { signature } => {
+                self.callable_signature(*signature, depth + 1)
+            }
+            // A literal or const-parameter extent preserves the whole array identity;
+            // the element keeps its own occurrence (qualifiers, domains) through recursion.
             TypeReferenceNode::FixedArray {
                 element_type,
                 length: FixedArrayLength::Literal(length),
@@ -201,6 +416,16 @@ impl Encoder<'_> {
                 [
                     self.reference(*element_type, depth + 1)?,
                     atom(ArrayLengthForm::Literal, &length.to_string()),
+                ],
+            )),
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length: FixedArrayLength::ConstParameter(name),
+            } => Ok(compound(
+                TypeForm::Array,
+                [
+                    self.reference(*element_type, depth + 1)?,
+                    atom(ArrayLengthForm::ConstParameter, name.as_str(&program.ast)),
                 ],
             )),
             _ => Err("member type needs an unsupported region or type application".into()),
@@ -216,19 +441,24 @@ impl Encoder<'_> {
         let program = self.program;
         let types = &program.ast.type_references;
         match types.type_reference(reference) {
-            TypeReferenceNode::Unit | TypeReferenceNode::Named(_) => {}
-            TypeReferenceNode::Generic {
-                lifetime_arguments,
-                arguments,
-                ..
-            } if lifetime_arguments.is_empty() => {
+            TypeReferenceNode::Unit
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Callable { .. } => {}
+            TypeReferenceNode::Generic { arguments, .. } => {
                 for &argument in types.type_reference_handles(*arguments) {
                     self.check_arguments(argument, depth + 1)?;
                 }
             }
+            TypeReferenceNode::Slice { element_type } => {
+                self.check_arguments(*element_type, depth + 1)?;
+            }
             TypeReferenceNode::FixedArray {
                 element_type,
-                length: FixedArrayLength::Literal(_),
+                length:
+                    FixedArrayLength::Literal(_)
+                    | FixedArrayLength::ConstParameter(_)
+                    | FixedArrayLength::Expression(_),
             } => self.check_arguments(*element_type, depth + 1)?,
             _ => return Err("member type needs a richer argument identity".into()),
         }
@@ -237,9 +467,6 @@ impl Encoder<'_> {
             .type_symbol(&program.dense_index, reference)
             && let Ok(Item::TypeAlias(alias)) = self.declaration(symbol)
         {
-            if !alias.lifetime_parameters.is_empty() {
-                return Err("member type alias needs a region application".into());
-            }
             self.check_arguments(alias.expansion, depth + 1)?;
         }
         Ok(())
@@ -313,9 +540,45 @@ impl Encoder<'_> {
         }
         let pool = &self.program.typed.type_pool;
         let row = pool.row(carrier).ok_or("member type lost its carrier")?;
+        if index && row.kind == TypeKind::ConstInteger {
+            let bits = u64::from(row.data_second) | (u64::from(row.data_third) << 32);
+            let signed = TypeId::new(row.data_first)
+                .and_then(|id| pool.row(id))
+                .is_some_and(|carrier_row| {
+                    carrier_row.kind == TypeKind::Int && carrier_row.data_first == 1
+                });
+            let text = if signed {
+                (bits as i64).to_string()
+            } else {
+                bits.to_string()
+            };
+            return Ok(atom(IndexForm::Integer, &text));
+        }
         if !index {
             if carrier == TypeId::UNIT {
                 return Ok(bare(TypeForm::Unit));
+            }
+            if row.kind == TypeKind::Slice {
+                let element =
+                    TypeId::new(row.data_first).ok_or("member type lost slice element")?;
+                return Ok(compound(
+                    TypeForm::Slice,
+                    [self.closed(element, false, depth + 1)?],
+                ));
+            }
+            if row.kind == TypeKind::Array
+                && let typed_trees::side_table::FixedArrayExtent::Literal(length) =
+                    pool.array_extent(carrier)
+            {
+                let element =
+                    TypeId::new(row.data_first).ok_or("member type lost array element")?;
+                return Ok(compound(
+                    TypeForm::Array,
+                    [
+                        self.closed(element, false, depth + 1)?,
+                        atom(ArrayLengthForm::Literal, &length.to_string()),
+                    ],
+                ));
             }
             let primitive = match carrier {
                 TypeId::BOOL => Some("bool".to_owned()),
@@ -350,19 +613,14 @@ impl Encoder<'_> {
         };
         let symbol = SymbolId::new(row.data_first).ok_or("member type lost its nominal owner")?;
         let (name, parameters) = match self.declaration(symbol)? {
-            Item::Data(data)
-                if !index
-                    && data.lifetime_parameters.is_empty()
-                    && data.generic_instance.is_none() =>
-            {
+            Item::Data(data) if !index && data.generic_instance.is_none() => {
                 (&data.name, data.type_parameters)
             }
             Item::Conformance(implementation)
                 if index
                     && implementation.lifetime_parameters.is_empty()
                     && (self.positional_implementation(implementation)
-                        || (implementation.type_parameters.is_empty()
-                            && implementation.trait_lifetime_arguments.is_empty()
+                        || (implementation.trait_lifetime_arguments.is_empty()
                             && !implementation.members.is_empty()
                             && self
                                 .program
@@ -372,6 +630,18 @@ impl Encoder<'_> {
                                 .iter()
                                 .all(|member| {
                                     matches!(member, ConformanceMember::Machine(_))
+                                })
+                            && self
+                                .program
+                                .ast
+                                .items
+                                .type_parameters(implementation.type_parameters)
+                                .iter()
+                                .all(|parameter| {
+                                    matches!(
+                                        parameter.kind,
+                                        TypeParameterKind::Type | TypeParameterKind::Const { .. }
+                                    )
                                 }))) =>
             {
                 (
