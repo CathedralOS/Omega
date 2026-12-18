@@ -428,7 +428,8 @@ pub(crate) mod tests {
                 SuspendedCallResult::Structural {
                     result: result.clone(),
                     claim_origin: ResultClaimOrigin::CalleeReturn,
-                    expected_reference_backings: Vec::new(),
+                    expected_reference_backings:
+                        crate::storage::reference::ReferenceBackingRows::default(),
                     preserved_projected_qualifications: Vec::new(),
                     opened_owner: None,
                     profile_completion: None,

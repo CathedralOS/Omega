@@ -17,266 +17,267 @@ impl TerminalExecution<'_> {
             terminal_psi::TerminalAccessViewInput,
             crate::boundary::structural_inputs::access_views::AccessViewOccurrence,
         >,
-    ) -> Result<Vec<Vec<ReferenceBacking>>, TerminalInterpretError> {
-        signature
-            .reference_sources
-            .iter()
-            .map(|origin| {
-                if origin.sources.is_empty() {
+    ) -> Result<ReferenceBackingRows, TerminalInterpretError> {
+        if signature.reference_sources.is_empty() {
+            return Ok(ReferenceBackingRows::default());
+        }
+        let mut rows = ReferenceBackingRows::with_row_capacity(signature.reference_sources.len());
+        for origin in &signature.reference_sources {
+            if origin.sources.is_empty() {
+                return Err(malformed());
+            }
+            let leaf_type = resolve_structural_path_type(
+                &self.structural_types(),
+                signature.structural_type,
+                &origin.path,
+            )?;
+            let (referent_type, access) = self.reference_contract(leaf_type)?;
+            let row_start = rows.begin_row();
+            for source in &origin.sources {
+                let result_access = source.access();
+                let Some(source) = source.parameter() else {
+                    continue;
+                };
+                let parameter = parameters
+                    .iter()
+                    .find(|parameter| parameter.place == source.place)
+                    .ok_or(malformed())?;
+                if !access_covers(parameter.access, source.access)
+                    || !access_covers(result_access, access)
+                {
                     return Err(malformed());
                 }
-                let leaf_type = resolve_structural_path_type(
-                    &self.structural_types(),
-                    signature.structural_type,
-                    &origin.path,
-                )?;
-                let (referent_type, access) = self.reference_contract(leaf_type)?;
-                let mut backings = Vec::with_capacity(origin.sources.len());
-                for source in &origin.sources {
-                    let result_access = source.access();
-                    let Some(source) = source.parameter() else {
-                        continue;
-                    };
-                    let parameter = parameters
-                        .iter()
-                        .find(|parameter| parameter.place == source.place)
-                        .ok_or(malformed())?;
-                    if !access_covers(parameter.access, source.access)
-                        || !access_covers(result_access, access)
-                    {
-                        return Err(malformed());
-                    }
-                    let owner = arguments.get(&parameter.place).ok_or(malformed())?;
-                    let binding = terminal_semantics::bind_reference_origin(
-                        self.structural_types(),
-                        owner.structural_type,
-                        source,
-                    )
-                    .map_err(TerminalInterpretError::UnsupportedSemanticVariant)?;
-                    // The source checker and saved-Psi receiver verify this header against
-                    // the body. Capture the physical input it names before entering the call.
-                    let exact =
-                        binding.extent == semantic_vocabulary::ReferenceOriginExtent::Projected;
-                    let is_hidden = |root, path: &[StructuralPathSegment]| {
-                        terminal_semantics::packages::hidden_reference_referent(
-                            &self.program.catalogs,
-                            root,
-                            path,
-                        ) == Some(referent_type)
-                    };
-                    let hidden_result = exact && is_hidden(signature.structural_type, &origin.path);
-                    let concrete_input = exact && binding.endpoint != referent_type;
-                    if concrete_input && !hidden_result {
-                        return Err(malformed());
-                    }
-                    let path = binding.source.path.as_slice();
-                    let package_endpoint = if hidden_result
-                        && binding.suffix.is_empty()
-                        && let Some((StructuralPathSegment::Referent, field_path)) =
-                            path.split_last()
-                        && is_hidden(owner.structural_type, field_path)
-                    {
-                        Some(referent_type)
-                    } else {
-                        None
-                    };
-                    let (backing, view, placed) = match aggregate_backings.get(&parameter.place) {
-                        Some(backing) => (&backing.value, backing.region, backing.placed.clone()),
-                        None => (owner, None, None),
-                    };
-                    let Some(projected) = self.resolve_reference_view_path_with_leaf_type(
-                        backing,
+                let owner = arguments.get(&parameter.place).ok_or(malformed())?;
+                let binding = terminal_semantics::bind_reference_origin(
+                    self.structural_types(),
+                    owner.structural_type,
+                    source,
+                )
+                .map_err(TerminalInterpretError::UnsupportedSemanticVariant)?;
+                // The source checker and saved-Psi receiver verify this header against
+                // the body. Capture the physical input it names before entering the call.
+                let exact = binding.extent == semantic_vocabulary::ReferenceOriginExtent::Projected;
+                let is_hidden = |root, path: &[StructuralPathSegment]| {
+                    terminal_semantics::packages::hidden_reference_referent(
+                        &self.program.catalogs,
+                        root,
                         path,
-                        Some(source.access),
-                        None,
-                        terminal_psi::StructuralFieldType::canonical_leaf_type,
-                        view,
-                        placed.or_else(|| {
-                            access_occurrences
-                                .values()
-                                .find(|occurrence| {
-                                    occurrence.view.opaque_identity == owner.opaque_identity
-                                        && occurrence.view.path == owner.path
-                                })
-                                .and_then(|occurrence| occurrence.ram.clone())
-                        }),
-                        array_loans.get(&parameter.place).cloned(),
-                        package_endpoint,
-                    )?
-                    else {
-                        continue;
-                    };
-                    let view = match projected.view_tip {
-                        Some(AggregateViewTip::Aggregate { view, .. }) => Some(view),
-                        _ => None,
-                    };
-                    let mut placed = projected.placed;
-                    if let Some(ram) = &mut placed {
-                        self.validate_access_backing(ram)?;
-                        if !access_covers(ram.access, access) {
-                            return Err(malformed());
-                        }
-                        ram.access = access;
-                    }
-                    let logical = projected.value;
-                    if binding.extent == semantic_vocabulary::ReferenceOriginExtent::WithinRegion
-                        && parameter.access == StructuralAccess::Owned
-                        && !self.reference_referents.is_empty()
-                    {
-                        let mut found_resident = false;
-                        let start = StructuralRuntimePlace {
-                            opaque_identity: logical.opaque_identity,
-                            path: logical.path.clone(),
-                        };
-                        for (_, referent) in
-                            self.reference_referents.as_map().range(start..).take_while(
-                                |(key, _)| {
-                                    key.opaque_identity == logical.opaque_identity
-                                        && key.path.starts_with(&logical.path)
-                                },
-                            )
-                        {
-                            found_resident = true;
-                            backings.push(ReferenceBacking {
-                                package_referent: None,
-                                byte_binding: None,
-                                element_view: None,
-                                array_loan: referent.collection_loan.clone(),
-                                placed: referent.placed.clone(),
-                                value: referent.view.clone(),
-                                aggregate_view: referent.aggregate_view,
-                                primitive_storage: referent
-                                    .primitive_loan
-                                    .as_ref()
-                                    .map(|loan| loan.storage.clone()),
-                                suffix: Vec::new(),
-                                extent: binding.extent,
-                                access: source.access,
-                            });
-                        }
-                        if found_resident {
-                            continue;
-                        }
-                    }
-                    let presentation =
-                        view.map_or(logical.structural_type, |view| view.structural_type);
-                    // The admitted source mapping names a particular input and
-                    // path. Retain that concrete type alongside the captured
-                    // address so return validation compares the actual lender.
-                    let package_referent = if concrete_input {
-                        Some(binding.endpoint)
-                    } else {
-                        package_endpoint.map(|_| presentation)
-                    };
-                    let referent_type = package_referent.unwrap_or(referent_type);
-                    let endpoint = terminal_semantics::reference_origin_type(
-                        self.structural_types(),
-                        presentation,
-                        binding.suffix,
-                    );
-                    if endpoint.is_none()
-                        || (binding.extent == semantic_vocabulary::ReferenceOriginExtent::Projected
-                            && endpoint != Some(referent_type))
-                    {
+                    ) == Some(referent_type)
+                };
+                let hidden_result = exact && is_hidden(signature.structural_type, &origin.path);
+                let concrete_input = exact && binding.endpoint != referent_type;
+                if concrete_input && !hidden_result {
+                    return Err(malformed());
+                }
+                let path = binding.source.path.as_slice();
+                let package_endpoint = if hidden_result
+                    && binding.suffix.is_empty()
+                    && let Some((StructuralPathSegment::Referent, field_path)) = path.split_last()
+                    && is_hidden(owner.structural_type, field_path)
+                {
+                    Some(referent_type)
+                } else {
+                    None
+                };
+                let (backing, view, placed) = match aggregate_backings.get(&parameter.place) {
+                    Some(backing) => (&backing.value, backing.region, backing.placed.clone()),
+                    None => (owner, None, None),
+                };
+                let Some(projected) = self.resolve_reference_view_path_with_leaf_type(
+                    backing,
+                    path,
+                    Some(source.access),
+                    None,
+                    terminal_psi::StructuralFieldType::canonical_leaf_type,
+                    view,
+                    placed.or_else(|| {
+                        access_occurrences
+                            .values()
+                            .find(|occurrence| {
+                                occurrence.view.opaque_identity == owner.opaque_identity
+                                    && occurrence.view.path == owner.path
+                            })
+                            .and_then(|occurrence| occurrence.ram.clone())
+                    }),
+                    array_loans.get(&parameter.place).cloned(),
+                    package_endpoint,
+                )?
+                else {
+                    continue;
+                };
+                let view = match projected.view_tip {
+                    Some(AggregateViewTip::Aggregate { view, .. }) => Some(view),
+                    _ => None,
+                };
+                let mut placed = projected.placed;
+                if let Some(ram) = &mut placed {
+                    self.validate_access_backing(ram)?;
+                    if !access_covers(ram.access, access) {
                         return Err(malformed());
                     }
-                    if placed.is_some()
-                        && (!binding.suffix.is_empty()
-                            || binding.extent
-                                != semantic_vocabulary::ReferenceOriginExtent::Projected
-                            || endpoint != Some(referent_type))
+                    ram.access = access;
+                }
+                let logical = projected.value;
+                if binding.extent == semantic_vocabulary::ReferenceOriginExtent::WithinRegion
+                    && parameter.access == StructuralAccess::Owned
+                    && !self.reference_referents.is_empty()
+                {
+                    let mut found_resident = false;
+                    let start = StructuralRuntimePlace {
+                        opaque_identity: logical.opaque_identity,
+                        path: logical.path.clone(),
+                    };
+                    for (_, referent) in self
+                        .reference_referents
+                        .as_map()
+                        .range(start..)
+                        .take_while(|(key, _)| {
+                            key.opaque_identity == logical.opaque_identity
+                                && key.path.starts_with(&logical.path)
+                        })
                     {
-                        return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                            "placed return requires exact whole-view origin",
-                        ));
+                        found_resident = true;
+                        rows.push_item(ReferenceBacking {
+                            package_referent: None,
+                            byte_binding: None,
+                            element_view: None,
+                            array_loan: referent.collection_loan.clone(),
+                            placed: referent.placed.clone(),
+                            value: referent.view.clone(),
+                            aggregate_view: referent.aggregate_view,
+                            primitive_storage: referent
+                                .primitive_loan
+                                .as_ref()
+                                .map(|loan| loan.storage.clone()),
+                            suffix: Vec::new(),
+                            extent: binding.extent,
+                            access: source.access,
+                        });
                     }
-                    let primitive_storage = projected.primitive_storage.or_else(|| {
-                        path.is_empty()
-                            .then(|| {
-                                primitive_loans
-                                    .get(&parameter.place)
-                                    .map(|loan| loan.storage.clone())
-                            })
-                            .flatten()
-                    });
-                    let expected = placed.as_ref().map_or(logical, |ram| ram.source.clone());
-                    let array_loan = projected.array_loan.or_else(|| {
-                        path.is_empty()
-                            .then(|| array_loans.get(&parameter.place).cloned())
-                            .flatten()
-                    });
-                    let byte_binding = if self
-                        .structural_types()
-                        .get(&expected.structural_type)
-                        .is_some_and(|declaration| {
-                            declaration.shape.is_borrowed_byte_carrier()
-                                || declaration.shape.is_bounded_owned_byte_sequence()
-                        }) {
-                        let binding = match byte_bindings
-                            .get(&parameter.place)
-                            .filter(|_| path.is_empty())
-                        {
-                            Some(binding) => binding.clone(),
-                            None => self.retained_byte_descriptor_binding(
+                    if found_resident {
+                        continue;
+                    }
+                }
+                let presentation =
+                    view.map_or(logical.structural_type, |view| view.structural_type);
+                // The admitted source mapping names a particular input and
+                // path. Retain that concrete type alongside the captured
+                // address so return validation compares the actual lender.
+                let package_referent = if concrete_input {
+                    Some(binding.endpoint)
+                } else {
+                    package_endpoint.map(|_| presentation)
+                };
+                let referent_type = package_referent.unwrap_or(referent_type);
+                let endpoint = terminal_semantics::reference_origin_type(
+                    self.structural_types(),
+                    presentation,
+                    binding.suffix,
+                );
+                if endpoint.is_none()
+                    || (binding.extent == semantic_vocabulary::ReferenceOriginExtent::Projected
+                        && endpoint != Some(referent_type))
+                {
+                    return Err(malformed());
+                }
+                if placed.is_some()
+                    && (!binding.suffix.is_empty()
+                        || binding.extent != semantic_vocabulary::ReferenceOriginExtent::Projected
+                        || endpoint != Some(referent_type))
+                {
+                    return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                        "placed return requires exact whole-view origin",
+                    ));
+                }
+                let primitive_storage = projected.primitive_storage.or_else(|| {
+                    path.is_empty()
+                        .then(|| {
+                            primitive_loans
+                                .get(&parameter.place)
+                                .map(|loan| loan.storage.clone())
+                        })
+                        .flatten()
+                });
+                let expected = placed.as_ref().map_or(logical, |ram| ram.source.clone());
+                let array_loan = projected.array_loan.or_else(|| {
+                    path.is_empty()
+                        .then(|| array_loans.get(&parameter.place).cloned())
+                        .flatten()
+                });
+                let byte_binding = if self
+                    .structural_types()
+                    .get(&expected.structural_type)
+                    .is_some_and(|declaration| {
+                        declaration.shape.is_borrowed_byte_carrier()
+                            || declaration.shape.is_bounded_owned_byte_sequence()
+                    }) {
+                    let binding = match byte_bindings
+                        .get(&parameter.place)
+                        .filter(|_| path.is_empty())
+                    {
+                        Some(binding) => binding.clone(),
+                        None => self
+                            .retained_byte_descriptor_binding(
                                 &StructuralArgument {
                                     place: parameter.place,
                                     path: path.to_vec(),
                                     access: source.access,
                                 },
                                 &expected,
-                            )?.ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
+                            )?
+                            .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
                                 "returned byte reference source has no retained descriptor binding",
                             ))?,
+                    };
+                    if !access_covers(binding.access(), source.access) {
+                        return Err(malformed());
+                    }
+                    self.byte_descriptor_length(&binding, &expected)?;
+                    Some(binding)
+                } else {
+                    None
+                };
+                rows.push_item(ReferenceBacking {
+                    package_referent,
+                    byte_binding,
+                    element_view: if (!binding.suffix.is_empty()
+                        || binding.extent
+                            == semantic_vocabulary::ReferenceOriginExtent::WithinRegion)
+                        && matches!(
+                            self.structural_types()
+                                .get(&expected.structural_type)
+                                .map(|declaration| &declaration.shape),
+                            Some(StructuralTypeShape::ElementView { .. })
+                        ) {
+                        let view = match array_loan.as_ref() {
+                            Some(view) => view,
+                            None => self.element_view_at_resolved_home(&expected)?,
                         };
-                        if !access_covers(binding.access(), source.access) {
-                            return Err(malformed());
+                        if !view.matches_descriptor_home(&expected)
+                            || !access_covers(view.access(), source.access)
+                            || !access_covers(view.access(), access)
+                        {
+                            return Err(malformed().in_argument_preparation(
+                                "capture exact element-view return backing",
+                            ));
                         }
-                        self.byte_descriptor_length(&binding, &expected)?;
-                        Some(binding)
+                        Some(view.clone())
                     } else {
                         None
-                    };
-                    backings.push(ReferenceBacking {
-                        package_referent,
-                        byte_binding,
-                        element_view: if (!binding.suffix.is_empty()
-                            || binding.extent
-                                == semantic_vocabulary::ReferenceOriginExtent::WithinRegion)
-                            && matches!(
-                                self.structural_types()
-                                    .get(&expected.structural_type)
-                                    .map(|declaration| &declaration.shape),
-                                Some(StructuralTypeShape::ElementView { .. })
-                            ) {
-                            let view = match array_loan.as_ref() {
-                                Some(view) => view,
-                                None => self.element_view_at_resolved_home(&expected)?,
-                            };
-                            if !view.matches_descriptor_home(&expected)
-                                || !access_covers(view.access(), source.access)
-                                || !access_covers(view.access(), access)
-                            {
-                                return Err(malformed().in_argument_preparation(
-                                    "capture exact element-view return backing",
-                                ));
-                            }
-                            Some(view.clone())
-                        } else {
-                            None
-                        },
-                        array_loan,
-                        placed,
-                        value: expected,
-                        aggregate_view: view,
-                        primitive_storage,
-                        suffix: binding.suffix.to_vec(),
-                        extent: binding.extent,
-                        access: source.access,
-                    });
-                }
-                Ok(backings)
-            })
-            .collect()
+                    },
+                    array_loan,
+                    placed,
+                    value: expected,
+                    aggregate_view: view,
+                    primitive_storage,
+                    suffix: binding.suffix.to_vec(),
+                    extent: binding.extent,
+                    access: source.access,
+                });
+            }
+            rows.finish_row(row_start);
+        }
+        Ok(rows)
     }
 
     pub(crate) fn validate_reference_return(
@@ -330,7 +331,7 @@ impl TerminalExecution<'_> {
                         },
                     ..
                 }),
-            ) => expected_reference_backings.as_slice(),
+            ) => expected_reference_backings,
             (None, Some(_)) => return Err(malformed()),
             (None, None) => {
                 &self
@@ -342,7 +343,7 @@ impl TerminalExecution<'_> {
                     .rows
             }
         };
-        if expected_reference_backings.len() != signature.reference_sources.len() {
+        if expected_reference_backings.row_count() != signature.reference_sources.len() {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
                 "returned reference source roster differs from the captured call",
             ));
@@ -370,7 +371,7 @@ impl TerminalExecution<'_> {
                 &origin.path,
             )?;
             let (referent_type, access) = self.reference_contract(leaf_type)?;
-            let expected = &expected_reference_backings[ordinal];
+            let expected = expected_reference_backings.row(ordinal);
             let descriptor =
                 project_structural_value(&self.structural_types(), carrier, &origin.path)?;
             let key = StructuralRuntimePlace::from(&descriptor);

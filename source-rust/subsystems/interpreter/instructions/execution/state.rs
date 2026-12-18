@@ -287,7 +287,7 @@ pub(crate) enum SuspendedCallResult {
         result: StructuralOperationResult,
         opened_owner: Option<semantic_vocabulary::CallableContractId>,
         claim_origin: ResultClaimOrigin,
-        expected_reference_backings: Vec<Vec<crate::storage::reference::ReferenceBacking>>,
+        expected_reference_backings: crate::storage::reference::ReferenceBackingRows,
         preserved_projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
         profile_completion:
             Option<crate::storage::provider_storage::profiles::PendingResourceProfile>,

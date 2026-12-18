@@ -102,6 +102,50 @@ pub(crate) struct ReferenceBacking {
     access: StructuralAccess,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct ReferenceBackingRows {
+    items: Vec<ReferenceBacking>,
+    spans: Vec<(u32, u32)>,
+}
+
+impl ReferenceBackingRows {
+    pub(crate) fn with_row_capacity(row_count: usize) -> Self {
+        Self {
+            items: Vec::with_capacity(row_count),
+            spans: Vec::with_capacity(row_count),
+        }
+    }
+
+    pub(crate) fn row_count(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub(crate) fn row(&self, index: usize) -> &[ReferenceBacking] {
+        let (start, len) = self.spans[index];
+        let start = start as usize;
+        &self.items[start..start + len as usize]
+    }
+
+    pub(crate) fn all_items(&self) -> &[ReferenceBacking] {
+        &self.items
+    }
+
+    pub(crate) fn begin_row(&self) -> usize {
+        self.items.len()
+    }
+
+    pub(crate) fn push_item(&mut self, item: ReferenceBacking) {
+        self.items.push(item);
+    }
+
+    pub(crate) fn finish_row(&mut self, start: usize) {
+        let len = self.items.len() - start;
+        let start = u32::try_from(start).expect("ReferenceBackingRows offset fits in u32");
+        let len = u32::try_from(len).expect("ReferenceBackingRows length fits in u32");
+        self.spans.push((start, len));
+    }
+}
+
 pub(crate) mod aggregate_views;
 mod capture;
 pub(crate) mod entry_returns;

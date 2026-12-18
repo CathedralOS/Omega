@@ -942,7 +942,7 @@ impl TerminalExecution<'_> {
                     expected_reference_backings,
                     ..
                 } => {
-                    for backing in expected_reference_backings.iter().flatten() {
+                    for backing in expected_reference_backings.all_items() {
                         backing.retain_storage(&mut retained);
                     }
                 }

@@ -16,7 +16,7 @@ use terminal_psi::{
 };
 use terminal_semantics::calls::owned_activation::{self, StepShape};
 
-type ResultBackings = Vec<Vec<crate::storage::reference::ReferenceBacking>>;
+type ResultBackings = crate::storage::reference::ReferenceBackingRows;
 
 struct Parked {
     selected: TerminalPreparedActivationEntry,
@@ -63,12 +63,9 @@ impl OwnedActivations {
         Ok(self.next_token)
     }
 
-    pub(crate) fn result_backings(
-        &self,
-        home: usize,
-    ) -> Option<&[Vec<crate::storage::reference::ReferenceBacking>]> {
+    pub(crate) fn result_backings(&self, home: usize) -> Option<&ResultBackings> {
         let running = self.running.last()?;
-        (running.root == home).then_some(running.result_backings.as_slice())
+        (running.root == home).then_some(&running.result_backings)
     }
 
     pub(crate) fn holds_byte_loan(
@@ -96,7 +93,7 @@ impl OwnedActivations {
     pub(crate) fn retain_storage(&self, kept: &mut RetainedStorage) {
         for parked in self.parked.values() {
             parked.backing.retain_storage(kept);
-            for source in parked.result_backings.iter().flatten() {
+            for source in parked.result_backings.all_items() {
                 source.retain_storage(kept);
             }
             parked.control.retain_storage(kept);
@@ -106,7 +103,7 @@ impl OwnedActivations {
             if let Some(execution) = &running.execution_backing {
                 execution.retain_storage(kept);
             }
-            for source in running.result_backings.iter().flatten() {
+            for source in running.result_backings.all_items() {
                 source.retain_storage(kept);
             }
             if let Some(control) = &running.caller_control {
@@ -238,7 +235,7 @@ impl TerminalExecution<'_> {
                     &views,
                 )?
             }
-            _ => Vec::new(),
+            _ => ResultBackings::default(),
         };
 
         // Both declarations use the same first source argument. Receipts for
