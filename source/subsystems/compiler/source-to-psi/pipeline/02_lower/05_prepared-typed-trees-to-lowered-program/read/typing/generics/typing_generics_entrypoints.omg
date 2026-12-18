@@ -41,6 +41,17 @@ public machine dedup_keep_last_targets(
     |sc|::dedup_keep_last_targets(rows, count)
 }
 
+public machine dedup_keep_last_targets_with_scratch(
+    rows: @mutable [|sc|::CallSiteTargetRow],
+    count: u64,
+    scratch: @mutable [|sc|::CallSiteTargetRow]
+) -> u64
+    requires count <= rows.length && count <= scratch.length
+    ensures result <= count
+{
+    |sc|::dedup_keep_last_targets_with_scratch(rows, count, scratch)
+}
+
 // --- templates.omg ---
 
 public machine mathematical_template(

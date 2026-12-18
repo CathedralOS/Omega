@@ -491,3 +491,107 @@ public machine test_wired_all_logical_providers_entrypoints()
     let empty_supplies: [|lp|::ExternalSupplyEntry; 0] = [];
     expect(!|entrypoints|::logical_providers_has_sealed_external_for_choice(@empty_supplies[..], 1u32, 2u32, 3u32));
 }
+
+machine fill_conservation_params(
+    b_params: @mutable [|cons|::ParamSlot],
+    a_params: @mutable [|cons|::ParamSlot],
+    refs: @mutable [|cons|::RefinementPair],
+    idx: u64,
+    count: u64,
+    reverse: bool
+)
+    requires count <= 128u64 && idx <= count
+    requires count <= b_params.length && count <= a_params.length && count <= refs.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let p_idx: u64 = match reverse {
+                true -> count - 1u64 - idx,
+                false -> idx
+            };
+            let place: u32 = (p_idx + 10u64) as u32;
+            let actual: u32 = (p_idx + 1000u64) as u32;
+            b_params[idx] = |cons|::ParamSlot { place_id: place, type_id: 7u32, position: idx as u32 };
+            a_params[idx] = |cons|::ParamSlot { place_id: actual, type_id: 7u32, position: idx as u32 };
+            refs[idx] = |cons|::RefinementPair { boundary_index: idx as u32, candidate_index: idx as u32 };
+            fill_conservation_params(b_params, a_params, refs, idx + 1u64, count, reverse)
+        }
+    }
+}
+
+machine verify_sorted_formal_mappings(
+    maps: @[|cons|::FormalMapping],
+    idx: u64,
+    count: u64
+)
+    requires count <= 128u64 && idx <= count && count <= maps.length
+    crashes? Trap
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            expect(maps[idx].formal_place == ((idx + 10u64) as u32));
+            expect(maps[idx].actual_place == ((idx + 1000u64) as u32));
+            verify_sorted_formal_mappings(maps, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_conservation_build_formal_places_heapsort_and_sorted_fast_path()
+    satisfies PsiSemanticsLogicalProvidersTests::run
+    crashes? Trap
+{
+    mutable b_params: [|cons|::ParamSlot; 64];
+    mutable a_params: [|cons|::ParamSlot; 64];
+    mutable refs: [|cons|::RefinementPair; 64];
+    mutable out: [|cons|::FormalMapping; 65];
+
+    // 1. Reverse-ordered 64 params + result place 74u32 -> 65 sorted mappings via O(N log N) heapsort.
+    fill_conservation_params(@mutable b_params[..], @mutable a_params[..], @mutable refs[..], 0u64, 64u64, true);
+    let rev_res: |cons|::FormalMapResult = |cons|::build_formal_places(
+        @b_params[..],
+        @a_params[..],
+        @refs[..],
+        64u64,
+        74u32,
+        9u32,
+        1064u32,
+        9u32,
+        @mutable out[..]
+    );
+    expect(rev_res.status == |cons|::CONS_OK && rev_res.count == 65u64);
+    verify_sorted_formal_mappings(@out[..], 0u64, 65u64);
+
+    // 2. Strictly-ascending 64 params + result place 74u32 -> O(N) dup fast path + O(N) sorted fast path.
+    fill_conservation_params(@mutable b_params[..], @mutable a_params[..], @mutable refs[..], 0u64, 64u64, false);
+    let asc_res: |cons|::FormalMapResult = |cons|::build_formal_places(
+        @b_params[..],
+        @a_params[..],
+        @refs[..],
+        64u64,
+        74u32,
+        9u32,
+        1064u32,
+        9u32,
+        @mutable out[..]
+    );
+    expect(asc_res.status == |cons|::CONS_OK && asc_res.count == 65u64);
+    verify_sorted_formal_mappings(@out[..], 0u64, 65u64);
+
+    // 3. Strictly-ascending params with result colliding at place 42u32 -> rejected via O(log N) binary search, atomic.
+    let dup_res: |cons|::FormalMapResult = |cons|::build_formal_places(
+        @b_params[..],
+        @a_params[..],
+        @refs[..],
+        64u64,
+        42u32,
+        9u32,
+        9999u32,
+        9u32,
+        @mutable out[..]
+    );
+    expect(dup_res.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE && dup_res.count == 0u64);
+}
