@@ -774,7 +774,7 @@ impl<'a> Storage<'a> {
         // Alternative arrivals start with the same remaining depth.
         let remaining = budget.remaining;
         let mut walked = budget.checkout_walked();
-        let mut pending = budget.checkout_pending();
+        let pending_mark = budget.pending_mark();
         let discovered = (|| {
             budget.remaining = budget
                 .remaining
@@ -792,7 +792,8 @@ impl<'a> Storage<'a> {
             let block_count = self.graph.block_count();
             let use_block = block;
             let mut next = Some((block, address, up_to));
-            while let Some((block, mut destination, up_to)) = next.take().or_else(|| pending.pop())
+            while let Some((block, mut destination, up_to)) =
+                next.take().or_else(|| budget.pop_pending(pending_mark))
             {
                 // The last row in this block, at or before the point, that ends
                 // the path: the latest position, and in one position the later
@@ -1117,14 +1118,14 @@ impl<'a> Storage<'a> {
                         ));
                     }
                     if walked.insert(pred_slot) {
-                        pending.push((*predecessor, destination, usize::MAX));
+                        budget.push_pending((*predecessor, destination, usize::MAX));
                     }
                 }
             }
             Ok(())
         })();
         budget.recycle_walked(walked);
-        budget.recycle_pending(pending);
+        budget.restore_pending(pending_mark);
         budget.remaining = remaining;
         discovered?;
         Ok(Supply::transfer(address).within(projection))

@@ -339,11 +339,19 @@ impl Supply {
     }
 }
 
+const NO_TRANSFER: u32 = u32::MAX;
+
 #[derive(Clone, Copy)]
 pub(super) struct Transfer {
     pub(super) destination: usize,
     pub(super) depth: usize,
     pub(super) loses_identity: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TransferNode {
+    pub(super) transfer: Transfer,
+    pub(super) next: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -353,12 +361,13 @@ pub(super) struct EntryFallback {
     pub(super) value: ValueId,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct ReachingEquation {
     pub(super) seed: Reached,
     pub(super) seed_boundary: BoundaryDepth,
     pub(super) direct: Reached,
     pub(super) boundary: BoundaryDepth,
-    pub(super) transfers: Vec<Transfer>,
+    pub(super) first_transfer: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -715,9 +724,9 @@ pub(crate) struct Reaching {
     pub(super) preserve_cross_carrier_scalar_view: bool,
     pub(super) solve_pending: Vec<usize>,
     pub(super) solve_queued: InlineBitset,
-    pub(super) free_transfers: Vec<Vec<Transfer>>,
+    pub(super) transfer_nodes: Vec<TransferNode>,
     pub(super) free_walked: Vec<InlineBitset>,
-    pub(super) free_pending: Vec<Vec<(BlockId, usize, usize)>>,
+    pub(super) pending_stack: Vec<(BlockId, usize, usize)>,
     #[cfg(test)]
     pub(super) scanned_rows: usize,
 }
@@ -771,9 +780,9 @@ impl Reaching {
             preserve_cross_carrier_scalar_view: false,
             solve_pending: Vec::new(),
             solve_queued: InlineBitset::new(),
-            free_transfers: Vec::new(),
+            transfer_nodes: Vec::new(),
             free_walked: Vec::new(),
-            free_pending: Vec::new(),
+            pending_stack: Vec::new(),
             #[cfg(test)]
             scanned_rows: 0,
         }
@@ -785,11 +794,11 @@ impl Reaching {
         reaching_budget: usize,
     ) {
         self.keys.clear_dirty();
-        for mut equation in self.equations.drain(..) {
-            if equation.transfers.capacity() > 0 && self.free_transfers.len() < 64 {
-                equation.transfers.clear();
-                self.free_transfers.push(equation.transfers);
-            }
+        if !self.equations.is_empty() {
+            self.equations.clear();
+        }
+        if !self.transfer_nodes.is_empty() {
+            self.transfer_nodes.clear();
         }
         if !self.fallbacks.is_empty() {
             self.fallbacks.clear();
@@ -815,6 +824,9 @@ impl Reaching {
             self.solve_pending.clear();
         }
         self.solve_queued.clear_dirty();
+        if !self.pending_stack.is_empty() {
+            self.pending_stack.clear();
+        }
         #[cfg(test)]
         {
             self.scanned_rows = 0;
@@ -844,32 +856,38 @@ impl Reaching {
         }
     }
 
-    pub(super) fn checkout_pending(&mut self) -> Vec<(BlockId, usize, usize)> {
-        match self.free_pending.pop() {
-            Some(mut pending) => {
-                pending.clear();
-                pending
-            }
-            None => Vec::new(),
+    #[inline]
+    pub(super) fn pending_mark(&self) -> usize {
+        self.pending_stack.len()
+    }
+
+    #[inline]
+    pub(super) fn push_pending(&mut self, entry: (BlockId, usize, usize)) {
+        self.pending_stack.push(entry);
+    }
+
+    #[inline]
+    pub(super) fn pop_pending(&mut self, mark: usize) -> Option<(BlockId, usize, usize)> {
+        if self.pending_stack.len() > mark {
+            self.pending_stack.pop()
+        } else {
+            None
         }
     }
 
-    pub(super) fn recycle_pending(&mut self, mut pending: Vec<(BlockId, usize, usize)>) {
-        if self.free_pending.len() < 32 {
-            pending.clear();
-            self.free_pending.push(pending);
-        }
+    #[inline]
+    pub(super) fn restore_pending(&mut self, mark: usize) {
+        self.pending_stack.truncate(mark);
     }
 
     pub(super) fn add_equation(&mut self) -> usize {
         let address = self.equations.len();
-        let transfers = self.free_transfers.pop().unwrap_or_default();
         self.equations.push(ReachingEquation {
             seed: Reached::Cycle,
             seed_boundary: BoundaryDepth::Cycle,
             direct: Reached::Cycle,
             boundary: BoundaryDepth::Cycle,
-            transfers,
+            first_transfer: NO_TRANSFER,
         });
         address
     }
@@ -914,11 +932,20 @@ impl Reaching {
                 depth,
                 loses_identity,
             } => {
-                self.equations[source].transfers.push(Transfer {
-                    destination,
-                    depth,
-                    loses_identity,
+                let node_index = u32::try_from(self.transfer_nodes.len())
+                    .ok()
+                    .filter(|&index| index != NO_TRANSFER)
+                    .expect("reaching transfer node index fits in u32");
+                let next = self.equations[source].first_transfer;
+                self.transfer_nodes.push(TransferNode {
+                    transfer: Transfer {
+                        destination,
+                        depth,
+                        loses_identity,
+                    },
+                    next,
                 });
+                self.equations[source].first_transfer = node_index;
             }
         }
     }
@@ -941,8 +968,11 @@ impl Reaching {
             self.solve_queued.remove(source);
             let previous = self.equations[source].direct;
             let previous_boundary = self.equations[source].boundary;
-            for position in 0..self.equations[source].transfers.len() {
-                let transfer = self.equations[source].transfers[position];
+            let mut cursor = self.equations[source].first_transfer;
+            while cursor != NO_TRANSFER {
+                let node = self.transfer_nodes[cursor as usize];
+                let transfer = node.transfer;
+                cursor = node.next;
                 let (reached, boundary) = if transfer.loses_identity {
                     (previous.without_identity(), BoundaryDepth::Local)
                 } else {
@@ -1327,5 +1357,75 @@ mod block_observations_csr_tests {
             ),
             Ok((Reached::Unknown, 3))
         );
+    }
+
+    #[test]
+    fn flat_transfer_pool_solves_cycles_projections_and_resets_cleanly() {
+        let mut reaching = Reaching::new(4, 32);
+        let v1 = ValueId::new(1).expect("v1");
+
+        // Build a graph with a pure copy cycle (e0 <-> e1), a seeded equation (e2),
+        // multiple outgoing transfers from e2 (to e3 with depth=2 and to e4 losing identity),
+        // and a fan-in join at e5.
+        let e0 = reaching.add_equation();
+        let e1 = reaching.add_equation();
+        let e2 = reaching.add_equation();
+        let e3 = reaching.add_equation();
+        let e4 = reaching.add_equation();
+        let e5 = reaching.add_equation();
+
+        reaching.add_supply(e0, Supply::transfer(e1));
+        reaching.add_supply(e1, Supply::transfer(e0));
+        assert_eq!(reaching.solve(e0), Reached::Cycle);
+
+        reaching.add_supply(e2, Supply::Direct(Reached::Established(5)));
+        reaching.add_supply(e3, Supply::transfer(e2).within(2));
+        reaching.add_supply(e4, Supply::transfer(e2).without_identity());
+        reaching.add_supply(e5, Supply::transfer(e3));
+        reaching.add_supply(e5, Supply::Direct(Reached::Established(4)));
+        assert_eq!(reaching.solve(e3), Reached::Established(2));
+        assert_eq!(reaching.solve(e4), Reached::Unknown);
+        assert_eq!(reaching.solve(e5), Reached::Established(2));
+        assert_eq!(reaching.transfer_nodes.len(), 5);
+
+        // `reset_dirty` clears equations and transfer nodes while preserving reuse.
+        reaching.reset_dirty(4, 32);
+        assert!(reaching.equations.is_empty());
+        assert!(reaching.transfer_nodes.is_empty());
+        assert!(reaching.transfer_nodes.capacity() >= 5);
+
+        let fresh_src = reaching.add_equation();
+        let fresh_dst = reaching.add_equation();
+        reaching.add_supply(fresh_src, Supply::Direct(Reached::Value(v1)));
+        reaching.add_supply(fresh_dst, Supply::transfer(fresh_src));
+        assert_eq!(reaching.solve(fresh_dst), Reached::Value(v1));
+    }
+
+    #[test]
+    fn segmented_pending_stack_isolates_nested_walk_frames() {
+        let mut reaching = Reaching::new(4, 16);
+        let b1 = BlockId::new(1).expect("b1");
+        let b2 = BlockId::new(2).expect("b2");
+        let b3 = BlockId::new(3).expect("b3");
+
+        let outer_mark = reaching.pending_mark();
+        reaching.push_pending((b1, 0, 10));
+        reaching.push_pending((b2, 1, 20));
+        assert_eq!(reaching.pop_pending(outer_mark), Some((b2, 1, 20)));
+
+        // Nested walk frame pushes items and truncates early (simulating error exit)
+        // without disturbing the outer frame's remaining entry.
+        let inner_mark = reaching.pending_mark();
+        reaching.push_pending((b3, 2, 30));
+        reaching.push_pending((b3, 3, 40));
+        assert_eq!(reaching.pop_pending(inner_mark), Some((b3, 3, 40)));
+        reaching.restore_pending(inner_mark);
+        assert_eq!(reaching.pop_pending(inner_mark), None);
+
+        // Outer frame still owns its entry cleanly.
+        assert_eq!(reaching.pop_pending(outer_mark), Some((b1, 0, 10)));
+        assert_eq!(reaching.pop_pending(outer_mark), None);
+        reaching.restore_pending(outer_mark);
+        assert!(reaching.pending_stack.is_empty());
     }
 }
