@@ -3890,6 +3890,28 @@ machine pack_overflow_dir_edges_loop(
     }
 }
 
+machine overflow_dir_edges_sorted_loop(
+    rows: @[OverflowDirEdgeRow],
+    row_count: u64,
+    pos: u64
+) -> bool
+    requires row_count <= rows.length && pos <= row_count
+    terminates by row_count - pos
+{
+    transition pos < row_count {
+        false -> true,
+        true ->
+            match pos == 0u64 {
+                true -> overflow_dir_edges_sorted_loop(rows, row_count, 1u64),
+                false ->
+                    match rows[pos].value_id < rows[pos - 1u64].value_id {
+                        true -> false,
+                        false -> overflow_dir_edges_sorted_loop(rows, row_count, pos + 1u64)
+                    }
+            }
+    }
+}
+
 public machine build_overflow_dir_edges_csr(
     rows: @mutable [OverflowDirEdgeRow],
     row_count: u64,
@@ -3909,10 +3931,173 @@ public machine build_overflow_dir_edges_csr(
             OverflowDirEdgeSummary { key_count: 0u64, edge_count: 0u64 }
         },
         false -> {
-            match row_count > 1u64 {
+            match row_count > 1u64 && !overflow_dir_edges_sorted_loop(@rows[..], row_count, 1u64) {
                 true -> {
                     sort_overflow_dir_edges_loop(rows, row_count, 1u64);
                 },
+                false -> {}
+            };
+            pack_overflow_dir_edges_loop(rows, row_count, 0u64, overflow_keys, overflow_offsets, overflow_edges, 0u64, 0u64)
+        }
+    }
+}
+
+machine copy_overflow_edges_range(
+    src: @[OverflowDirEdgeRow],
+    dst: @mutable [OverflowDirEdgeRow],
+    pos: u64,
+    end: u64
+)
+    requires pos <= end && end <= src.length && end <= dst.length
+    terminates by end - pos
+{
+    transition pos < end {
+        false -> {},
+        true -> {
+            dst[pos] = src[pos];
+            copy_overflow_edges_range(src, dst, pos + 1u64, end)
+        }
+    }
+}
+
+machine merge_overflow_edges_run(
+    src: @[OverflowDirEdgeRow],
+    dst: @mutable [OverflowDirEdgeRow],
+    mid: u64,
+    right: u64,
+    li: u64,
+    ri: u64,
+    out: u64
+)
+    requires mid <= right && right <= src.length && right <= dst.length
+    requires li <= mid && mid <= ri && ri <= right && out <= right
+    terminates by right - out
+{
+    transition out < right {
+        false -> {},
+        true ->
+            match li < mid && ri < right {
+                true ->
+                    match src[ri].value_id < src[li].value_id {
+                        true -> {
+                            dst[out] = src[ri];
+                            merge_overflow_edges_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                        },
+                        false -> {
+                            dst[out] = src[li];
+                            merge_overflow_edges_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                        }
+                    },
+                false ->
+                    match li < mid {
+                        true -> {
+                            dst[out] = src[li];
+                            merge_overflow_edges_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                        },
+                        false ->
+                            match ri < right {
+                                true -> {
+                                    dst[out] = src[ri];
+                                    merge_overflow_edges_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                                },
+                                false -> {}
+                            }
+                    }
+            }
+    }
+}
+
+machine merge_overflow_edges_pass(
+    src: @[OverflowDirEdgeRow],
+    dst: @mutable [OverflowDirEdgeRow],
+    len: u64,
+    width: u64,
+    pos: u64
+)
+    requires len <= src.length && len <= dst.length && len <= 4611686018427387903u64
+    requires width > 0u64 && width <= len && pos <= len
+    terminates by len - pos
+{
+    transition len - pos <= width {
+        true -> copy_overflow_edges_range(src, dst, pos, len),
+        false -> {
+            let mid: u64 = pos + width;
+            transition len - mid <= width {
+                true -> merge_overflow_edges_run(src, dst, mid, len, pos, mid, pos),
+                false -> {
+                    let right: u64 = mid + width;
+                    merge_overflow_edges_run(src, dst, mid, right, pos, mid, pos);
+                    match right <= len && len - right < len - pos {
+                        true -> merge_overflow_edges_pass(src, dst, len, width, right),
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mergesort_overflow_edges_rounds(
+    a: @mutable [OverflowDirEdgeRow],
+    b: @mutable [OverflowDirEdgeRow],
+    len: u64,
+    width: u64,
+    in_b: bool,
+    rounds_left: u64
+)
+    requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
+    requires width > 0u64 && width <= len
+    terminates by rounds_left
+{
+    transition width >= len || rounds_left == 0u64 {
+        true ->
+            match in_b {
+                true -> copy_overflow_edges_range(@b[..], a, 0u64, len),
+                false -> {}
+            },
+        false -> {
+            match in_b {
+                true -> merge_overflow_edges_pass(@b[..], a, len, width, 0u64),
+                false -> merge_overflow_edges_pass(@a[..], b, len, width, 0u64)
+            };
+            let next_width: u64 = match width <= len - width {
+                true -> width + width,
+                false -> len
+            };
+            mergesort_overflow_edges_rounds(a, b, len, next_width, !in_b, rounds_left - 1u64)
+        }
+    }
+}
+
+// O(N) sorted fast path + O(N log N) bottom-up ping-pong stable mergesort over
+// caller scratch before CSR packing (preserves authored order among equal keys).
+public machine build_overflow_dir_edges_csr_with_scratch(
+    rows: @mutable [OverflowDirEdgeRow],
+    row_count: u64,
+    scratch: @mutable [OverflowDirEdgeRow],
+    overflow_keys: @mutable [u64],
+    overflow_offsets: @mutable [u64],
+    overflow_edges: @mutable [DirEdge]
+) -> OverflowDirEdgeSummary
+    requires row_count <= rows.length
+    requires row_count <= scratch.length
+    requires overflow_offsets.length > 0u64
+    ensures result.key_count <= overflow_keys.length
+    ensures result.key_count < overflow_offsets.length
+    ensures result.edge_count <= overflow_edges.length
+{
+    match row_count == 0u64 {
+        true -> {
+            overflow_offsets[0u64] = 0u64;
+            OverflowDirEdgeSummary { key_count: 0u64, edge_count: 0u64 }
+        },
+        false -> {
+            match row_count > 1u64 && !overflow_dir_edges_sorted_loop(@rows[..], row_count, 1u64) {
+                true ->
+                    match row_count <= 4611686018427387903u64 {
+                        true -> mergesort_overflow_edges_rounds(rows, scratch, row_count, 1u64, false, 64u64),
+                        false -> sort_overflow_dir_edges_loop(rows, row_count, 1u64)
+                    },
                 false -> {}
             };
             pack_overflow_dir_edges_loop(rows, row_count, 0u64, overflow_keys, overflow_offsets, overflow_edges, 0u64, 0u64)
