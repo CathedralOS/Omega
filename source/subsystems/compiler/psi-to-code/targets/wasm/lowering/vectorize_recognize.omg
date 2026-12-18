@@ -7,7 +7,7 @@
 // `VectorNode` DAG ready for `schedule_counted_loop` and `emit_counted_loop`.
 
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
-use {operation_operands}/integer_arithmetic.omg as int_op;
+use integer_arithmetic.omg as int_op;
 use lowering/vectorize_diff.omg as vdiff;
 use lowering/vectorize_emit.omg as vemit;
 use lowering/vectorize_schedule.omg as vs;

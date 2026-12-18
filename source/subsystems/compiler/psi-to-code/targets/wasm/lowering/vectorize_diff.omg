@@ -4,7 +4,7 @@
 // 1:1 with zero heap allocation and proved totality.
 
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
-use {operation_operands}/integer_arithmetic.omg as integer;
+use integer_arithmetic.omg as integer;
 
 public const DIFF_PATTERN_NONE: u8 = 0u8;
 public const DIFF_PATTERN_ORDERED: u8 = 1u8;

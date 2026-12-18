@@ -7,6 +7,13 @@ use {backend_wasm_lower_ops}/lower_ops.omg as forms;
 use lowering/atomics_and_memory64.omg as op;
 use emit.omg as wasm;
 
+// Vector recognition uses the same admitted operand tags as scalar emission.
+const OP_ADD: u8 = |integer|::OP_ADD;
+const OP_SUBTRACT: u8 = |integer|::OP_SUBTRACT;
+const OP_MULTIPLY: u8 = |integer|::OP_MULTIPLY;
+const OVERFLOW_EXACT: u8 = |integer|::OVERFLOW_EXACT;
+const OVERFLOW_WRAPPING: u8 = |integer|::OVERFLOW_WRAPPING;
+
 machine conversion(
     operation: @|ir|::AbstractOperationEntry
 ) -> bool {

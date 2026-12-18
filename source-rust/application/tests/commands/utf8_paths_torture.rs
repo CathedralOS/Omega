@@ -12,7 +12,9 @@
 mod project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(windows)]
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 const APP_BUILD: &str = r#"use main.omg as app;
@@ -112,6 +114,7 @@ fn expected_utf8_escapes_stdout() -> Vec<u8> {
     expected
 }
 
+#[cfg(windows)]
 fn run_omega_os(directory: &Path, args: &[std::ffi::OsString]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(args)
