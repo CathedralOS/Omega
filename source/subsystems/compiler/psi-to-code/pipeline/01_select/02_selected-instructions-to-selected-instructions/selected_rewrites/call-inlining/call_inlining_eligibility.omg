@@ -1000,3 +1000,130 @@ public machine count_sparse_block_params(
         }
     }
 }
+
+// =========================================================================
+// Flat 2-allocation return-copy ranges (`call_inlining.rs::ReturnCopyRanges`)
+// =========================================================================
+
+public const RETURN_COPY_NONE_U32: u32 = 4294967295u32;
+
+public data ReturnCopyPair [copy] {
+    src_reg: u32;
+    dst_reg: u32;
+}
+
+public data ReturnCopyRange [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data ReturnCopyCommitOutcome [copy] {
+    ok: bool;
+    next_pair_len: u64;
+}
+
+public data ReturnCopyTakeOutcome [copy] {
+    found: bool;
+    start: u32;
+    end: u32;
+}
+
+public machine init_return_copy_ranges(
+    ranges: @mutable [ReturnCopyRange],
+    block_count: u64
+) -> bool {
+    transition block_count <= ranges.length {
+        false -> false,
+        true -> {
+            fill_none(ranges, block_count, 0u64);
+            true
+        }
+    }
+
+    machine fill_none(
+        ranges: @mutable [ReturnCopyRange],
+        count: u64,
+        i: u64
+    )
+        requires count <= ranges.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                ranges[i] = ReturnCopyRange { start: RETURN_COPY_NONE_U32, end: RETURN_COPY_NONE_U32 };
+                fill_none(ranges, count, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine commit_return_copy_block(
+    ranges: @mutable [ReturnCopyRange],
+    pair_pool: @mutable [ReturnCopyPair],
+    pair_len: u64,
+    block_idx: u64,
+    incoming: @[ReturnCopyPair],
+    incoming_len: u64
+) -> ReturnCopyCommitOutcome
+    requires pair_len <= pair_pool.length && incoming_len <= incoming.length
+    ensures result.next_pair_len <= pair_pool.length
+{
+    transition block_idx < ranges.length && incoming_len <= pair_pool.length - pair_len && pair_len + incoming_len < 4294967295u64 {
+        false -> ReturnCopyCommitOutcome { ok: false, next_pair_len: pair_len },
+        true -> {
+            copy_pairs(pair_pool, pair_len, incoming, incoming_len, 0u64);
+            let end_pos: u64 = pair_len + incoming_len;
+            ranges[block_idx] = ReturnCopyRange { start: pair_len as u32, end: end_pos as u32 };
+            ReturnCopyCommitOutcome { ok: true, next_pair_len: end_pos }
+        }
+    }
+
+    machine copy_pairs(
+        pool: @mutable [ReturnCopyPair],
+        base: u64,
+        src: @[ReturnCopyPair],
+        count: u64,
+        i: u64
+    )
+        requires base <= pool.length && count <= pool.length - base
+        requires count <= src.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                pool[base + i] = src[i];
+                copy_pairs(pool, base, src, count, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine take_return_copy_block(
+    ranges: @mutable [ReturnCopyRange],
+    block_count: u64,
+    block_idx: u64
+) -> ReturnCopyTakeOutcome {
+    transition block_count <= ranges.length && block_idx < block_count {
+        false -> ReturnCopyTakeOutcome {
+                found: false,
+                start: RETURN_COPY_NONE_U32,
+                end: RETURN_COPY_NONE_U32
+            },
+        true -> {
+            let r: ReturnCopyRange = ranges[block_idx];
+            transition r.start == RETURN_COPY_NONE_U32 && r.end == RETURN_COPY_NONE_U32 {
+                true -> ReturnCopyTakeOutcome {
+                        found: false,
+                        start: RETURN_COPY_NONE_U32,
+                        end: RETURN_COPY_NONE_U32
+                    },
+                false -> {
+                    ranges[block_idx] = ReturnCopyRange { start: RETURN_COPY_NONE_U32, end: RETURN_COPY_NONE_U32 };
+                    ReturnCopyTakeOutcome { found: true, start: r.start, end: r.end }
+                }
+            }
+        }
+    }
+}
