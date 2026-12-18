@@ -135,23 +135,47 @@ pub fn vectorize_scalar_loops(
         return Ok(());
     }
     let x86 = matches!(isa, LoopIsa::X86(_));
-    // NEON and x86-64 implement read-only reductions. All maps need an
-    // exclusive output, including those exposed after promotion.
-    let may_reduce = || {
-        matches!(isa, LoopIsa::Neon | LoopIsa::X86(_))
-            && function
-                .instructions()
-                .any(|inst| inst.kind == SelectedInstructionKind::WrappingAddI64)
-    };
-    if !has_exclusive_structural_parameter(structural) && !may_reduce() {
-        return Ok(());
-    }
     let Some(load128_key) = constraints.keys.packed_load_128 else {
         return Ok(());
     };
     let Some(store128_key) = constraints.keys.packed_store_128 else {
         return Ok(());
     };
+    let promoted = matches!(pass, LoopPass::PromotedConversions { .. });
+    let is_promoted_trigger = |kind: SelectedInstructionKind| {
+        signed_lane_width(kind).is_some()
+            || is_narrow_store(kind)
+            || matches!(kind, SelectedInstructionKind::SelectI64 { .. })
+            || matches!(unit_stride_load_bytes(kind, true), Some(1 | 2))
+    };
+    // NEON and x86-64 implement read-only reductions. All maps need an
+    // exclusive output, including those exposed after promotion.
+    let mut checked_promoted = false;
+    if !has_exclusive_structural_parameter(structural) {
+        if !matches!(isa, LoopIsa::Neon | LoopIsa::X86(_)) {
+            return Ok(());
+        }
+        if promoted {
+            let mut saw_wrapping_add = false;
+            let mut saw_promoted_trigger = false;
+            for instruction in function.instructions() {
+                saw_wrapping_add |= instruction.kind == SelectedInstructionKind::WrappingAddI64;
+                saw_promoted_trigger |= is_promoted_trigger(instruction.kind);
+                if saw_wrapping_add && saw_promoted_trigger {
+                    break;
+                }
+            }
+            if !saw_wrapping_add || !saw_promoted_trigger {
+                return Ok(());
+            }
+            checked_promoted = true;
+        } else if !function
+            .instructions()
+            .any(|inst| inst.kind == SelectedInstructionKind::WrappingAddI64)
+        {
+            return Ok(());
+        }
+    }
     let load128_row = row(catalog, load128_key)?;
     let store128_row = row(catalog, store128_key)?;
     if load128_row.operands.len() != 2 || store128_row.operands.len() != 2 {
@@ -198,14 +222,12 @@ pub fn vectorize_scalar_loops(
             wide: false,
         },
     };
-    if matches!(pass, LoopPass::PromotedConversions { .. })
+    if promoted
         && (!memory.indexed
-            || !function.instructions().any(|instruction| {
-                signed_lane_width(instruction.kind).is_some()
-                    || is_narrow_store(instruction.kind)
-                    || matches!(instruction.kind, SelectedInstructionKind::SelectI64 { .. })
-                    || matches!(unit_stride_load_bytes(instruction.kind, true), Some(1 | 2))
-            }))
+            || (!checked_promoted
+                && !function
+                    .instructions()
+                    .any(|instruction| is_promoted_trigger(instruction.kind))))
     {
         return Ok(());
     }

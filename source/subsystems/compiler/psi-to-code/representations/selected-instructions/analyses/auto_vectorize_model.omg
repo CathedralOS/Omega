@@ -1,0 +1,424 @@
+// 1:1 port of `selected-instructions/analyses/src/auto_vectorize/model.rs`:
+// element domain, vector binary op mapping, base pointer source projection,
+// repeat-store legality, DAG last-use liveness, and target LoopIsa selection.
+
+public const DOMAIN_INT: u8 = 0u8;
+public const DOMAIN_FLOAT32: u8 = 1u8;
+
+// Scalar instruction kinds mirrored for `VectorBinaryOp::integer`.
+public const SCALAR_KIND_WRAPPING_ADD: u8 = 1u8;
+public const SCALAR_KIND_EXACT_ADD: u8 = 2u8;
+public const SCALAR_KIND_WRAPPING_SUB: u8 = 3u8;
+public const SCALAR_KIND_EXACT_SUB: u8 = 4u8;
+public const SCALAR_KIND_WRAPPING_MUL: u8 = 5u8;
+public const SCALAR_KIND_EXACT_MUL: u8 = 6u8;
+public const SCALAR_KIND_BITWISE_AND: u8 = 7u8;
+public const SCALAR_KIND_BITWISE_OR: u8 = 8u8;
+public const SCALAR_KIND_BITWISE_XOR: u8 = 9u8;
+
+// VectorBinaryOp tags (0 = None).
+public const VEC_BINOP_NONE: u8 = 0u8;
+public const VEC_BINOP_ADD_U8X16: u8 = 1u8;
+public const VEC_BINOP_SUB_U8X16: u8 = 2u8;
+public const VEC_BINOP_BITAND_U8X16: u8 = 3u8;
+public const VEC_BINOP_BITOR_U8X16: u8 = 4u8;
+public const VEC_BINOP_BITXOR_U8X16: u8 = 5u8;
+public const VEC_BINOP_ADD_I16X8: u8 = 6u8;
+public const VEC_BINOP_SUB_I16X8: u8 = 7u8;
+public const VEC_BINOP_MUL_I16X8: u8 = 8u8;
+public const VEC_BINOP_ADD_U32X4: u8 = 9u8;
+public const VEC_BINOP_SUB_I32X4: u8 = 10u8;
+public const VEC_BINOP_MUL_I32X4: u8 = 11u8;
+public const VEC_BINOP_BITAND_U32X4: u8 = 12u8;
+public const VEC_BINOP_BITOR_U32X4: u8 = 13u8;
+public const VEC_BINOP_BITXOR_U32X4: u8 = 14u8;
+public const VEC_BINOP_ADD_F32X4: u8 = 15u8;
+public const VEC_BINOP_SUB_F32X4: u8 = 16u8;
+public const VEC_BINOP_MUL_F32X4: u8 = 17u8;
+
+// BasePointerSource tags.
+public const BASE_PTR_DESCRIPTOR: u8 = 0u8;
+public const BASE_PTR_DIRECT: u8 = 1u8;
+public const BASE_PTR_FIELD: u8 = 2u8;
+
+// Max byte_offset leaving disp32 room for a four-YMM group (`i32::MAX as u32 - 3 * 32`).
+public const MAX_SIB_BASE_OFFSET: u32 = 2147483551u32;
+
+// NarrowConversion tags.
+public const NARROW_CONV_WRAPPING: u8 = 0u8;
+public const NARROW_CONV_SAT_U8: u8 = 1u8;
+public const NARROW_CONV_SAT_I16: u8 = 2u8;
+
+// VecDagNode tags.
+public const DAG_NODE_BROADCAST: u8 = 0u8;
+public const DAG_NODE_WIDENING: u8 = 1u8;
+public const DAG_NODE_LOAD: u8 = 2u8;
+public const DAG_NODE_SIGN_EXTEND: u8 = 3u8;
+public const DAG_NODE_BINARY: u8 = 4u8;
+
+// LoopOutput tags.
+public const LOOP_OUTPUT_STORE: u8 = 0u8;
+public const LOOP_OUTPUT_REDUCE: u8 = 1u8;
+
+// TargetProfile / LoopIsa tags.
+public const TARGET_PROFILE_NONE: u8 = 0u8;
+public const TARGET_PROFILE_LINUX_X64: u8 = 1u8;
+public const TARGET_PROFILE_MACOS_X64: u8 = 2u8;
+public const TARGET_PROFILE_WINDOWS_X64: u8 = 3u8;
+public const TARGET_PROFILE_MACOS_ARM64: u8 = 4u8;
+public const TARGET_PROFILE_LINUX_ARM64: u8 = 5u8;
+public const TARGET_PROFILE_WINDOWS_ARM64: u8 = 6u8;
+public const TARGET_PROFILE_LINUX_RISCV64: u8 = 7u8;
+public const TARGET_PROFILE_WASM32: u8 = 8u8;
+public const TARGET_PROFILE_WASM64: u8 = 9u8;
+
+public const LOOP_ISA_UNAVAILABLE: u8 = 0u8;
+public const LOOP_ISA_NEON: u8 = 1u8;
+public const LOOP_ISA_X86: u8 = 2u8;
+
+public data ElementDomainSpec [copy] {
+    kind: u8;
+    elem_size: u8;
+}
+
+public data BasePointerSourceSpec [copy] {
+    root_vreg: u32;
+    byte_offset: u32;
+    kind: u8;
+}
+
+public data IndexedFieldResult [copy] {
+    base: BasePointerSourceSpec;
+    valid: bool;
+}
+
+public data VecDagNodeSpec [copy] {
+    place_id: u32;
+    lhs: u64;
+    rhs: u64;
+    kind: u8;
+    operand_count: u8;
+}
+
+public data LoopOutputSpec [copy] {
+    store_place: u32;
+    multiplier: u64;
+    kind: u8;
+    has_multiplier: bool;
+}
+
+public machine element_domain_elem_size(
+    domain: ElementDomainSpec
+) -> u8 {
+    transition domain.kind == DOMAIN_FLOAT32 {
+        true -> 4u8,
+        _ -> domain.elem_size
+    }
+}
+
+public machine element_domain_vector_lanes(
+    domain: ElementDomainSpec
+) -> u64 {
+    let bytes: u8 = element_domain_elem_size(domain);
+    transition bytes {
+        1u8 -> 16u64,
+        2u8 -> 8u64,
+        4u8 -> 4u64,
+        _ -> 0u64
+    }
+}
+
+public machine element_domain_index_shift(
+    domain: ElementDomainSpec
+) -> u8 {
+    let bytes: u8 = element_domain_elem_size(domain);
+    transition bytes {
+        1u8 -> 0u8,
+        2u8 -> 1u8,
+        4u8 -> 2u8,
+        _ -> 0u8
+    }
+}
+
+public machine vector_binary_op_integer(
+    scalar_kind: u8,
+    lane_bytes: u8
+) -> u8 {
+    let is_add: bool = scalar_kind == SCALAR_KIND_WRAPPING_ADD || scalar_kind == SCALAR_KIND_EXACT_ADD;
+    let is_sub: bool = scalar_kind == SCALAR_KIND_WRAPPING_SUB || scalar_kind == SCALAR_KIND_EXACT_SUB;
+    let is_mul: bool = scalar_kind == SCALAR_KIND_WRAPPING_MUL || scalar_kind == SCALAR_KIND_EXACT_MUL;
+    transition is_add {
+        true -> {
+            transition lane_bytes {
+                1u8 -> VEC_BINOP_ADD_U8X16,
+                2u8 -> VEC_BINOP_ADD_I16X8,
+                4u8 -> VEC_BINOP_ADD_U32X4,
+                _ -> VEC_BINOP_NONE
+            }
+        },
+        _ -> {
+            transition is_sub {
+                true -> {
+                    transition lane_bytes {
+                        1u8 -> VEC_BINOP_SUB_U8X16,
+                        2u8 -> VEC_BINOP_SUB_I16X8,
+                        4u8 -> VEC_BINOP_SUB_I32X4,
+                        _ -> VEC_BINOP_NONE
+                    }
+                },
+                _ -> {
+                    transition is_mul {
+                        true -> {
+                            transition lane_bytes {
+                                2u8 -> VEC_BINOP_MUL_I16X8,
+                                4u8 -> VEC_BINOP_MUL_I32X4,
+                                _ -> VEC_BINOP_NONE
+                            }
+                        },
+                        _ -> {
+                            transition scalar_kind == SCALAR_KIND_BITWISE_AND {
+                                true -> {
+                                    transition lane_bytes {
+                                        1u8 -> VEC_BINOP_BITAND_U8X16,
+                                        2u8 -> VEC_BINOP_BITAND_U8X16,
+                                        4u8 -> VEC_BINOP_BITAND_U32X4,
+                                        _ -> VEC_BINOP_NONE
+                                    }
+                                },
+                                _ -> {
+                                    transition scalar_kind == SCALAR_KIND_BITWISE_OR {
+                                        true -> {
+                                            transition lane_bytes {
+                                                1u8 -> VEC_BINOP_BITOR_U8X16,
+                                                2u8 -> VEC_BINOP_BITOR_U8X16,
+                                                4u8 -> VEC_BINOP_BITOR_U32X4,
+                                                _ -> VEC_BINOP_NONE
+                                            }
+                                        },
+                                        _ -> {
+                                            transition scalar_kind == SCALAR_KIND_BITWISE_XOR {
+                                                true -> {
+                                                    transition lane_bytes {
+                                                        1u8 -> VEC_BINOP_BITXOR_U8X16,
+                                                        2u8 -> VEC_BINOP_BITXOR_U8X16,
+                                                        4u8 -> VEC_BINOP_BITXOR_U32X4,
+                                                        _ -> VEC_BINOP_NONE
+                                                    }
+                                                },
+                                                _ -> VEC_BINOP_NONE
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine base_ptr_indexed_field(
+    base: BasePointerSourceSpec,
+    displacement: i32
+) -> IndexedFieldResult {
+    transition displacement == 0i32 {
+        true -> IndexedFieldResult { base: base, valid: true },
+        _ -> {
+            transition base.kind == BASE_PTR_DIRECT && displacement > 0i32 {
+                true ->
+                    IndexedFieldResult {
+                        base: BasePointerSourceSpec {
+                            root_vreg: base.root_vreg,
+                            byte_offset: displacement as u32,
+                            kind: BASE_PTR_FIELD
+                        },
+                        valid: true
+                    },
+                _ -> IndexedFieldResult { base: base, valid: false }
+            }
+        }
+    }
+}
+
+public machine base_ptr_sib_displacement(
+    base: BasePointerSourceSpec
+) -> i32 {
+    transition base.kind == BASE_PTR_FIELD && base.byte_offset <= MAX_SIB_BASE_OFFSET {
+        true -> base.byte_offset as i32,
+        _ -> 0i32
+    }
+}
+
+public machine base_ptr_root_vreg(
+    base: BasePointerSourceSpec
+) -> u32 {
+    base.root_vreg
+}
+
+public machine narrow_store_is_byte(
+    conversion_kind: u8
+) -> bool {
+    conversion_kind == NARROW_CONV_SAT_U8
+}
+
+machine repeat_stores_scan(
+    dag: @[VecDagNodeSpec],
+    dag_len: u64,
+    store_place: u32,
+    idx: u64
+) -> bool
+    requires dag_len <= dag.length && idx <= dag_len
+    terminates by dag_len - idx
+{
+    transition idx >= dag_len {
+        true -> true,
+        _ -> {
+            let node: VecDagNodeSpec = dag[idx];
+            transition node.kind == DAG_NODE_LOAD && node.place_id == store_place {
+                true -> false,
+                _ -> repeat_stores_scan(dag, dag_len, store_place, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine vectorizable_loop_can_repeat_stores(
+    output: LoopOutputSpec,
+    dag: @[VecDagNodeSpec],
+    dag_len: u64
+) -> bool
+    requires dag_len <= dag.length
+{
+    transition output.kind == LOOP_OUTPUT_STORE {
+        true -> repeat_stores_scan(dag, dag_len, output.store_place, 0u64),
+        _ -> false
+    }
+}
+
+machine zero_last_uses_loop(
+    out: @mutable [u64],
+    dag_len: u64,
+    idx: u64
+)
+    requires dag_len <= out.length && idx <= dag_len
+    terminates by dag_len - idx
+{
+    transition idx >= dag_len {
+        true -> {},
+        _ -> {
+            out[idx] = 0u64;
+            zero_last_uses_loop(out, dag_len, idx + 1u64)
+        }
+    }
+}
+
+machine record_use_if_in_bounds(
+    out: @mutable [u64],
+    dag_len: u64,
+    slot: u64,
+    position: u64
+)
+    requires dag_len <= out.length
+{
+    transition slot < dag_len {
+        true -> {
+            out[slot] = position;
+        },
+        _ -> {}
+    }
+}
+
+machine last_uses_node_operands(
+    node: VecDagNodeSpec,
+    position: u64,
+    dag_len: u64,
+    out: @mutable [u64]
+)
+    requires dag_len <= out.length
+{
+    transition node.kind == DAG_NODE_BINARY {
+        true -> {
+            record_use_if_in_bounds(out, dag_len, node.lhs, position);
+            record_use_if_in_bounds(out, dag_len, node.rhs, position);
+        },
+        _ -> {
+            transition node.kind == DAG_NODE_WIDENING {
+                true -> {
+                    record_use_if_in_bounds(out, dag_len, node.lhs, position);
+                    transition node.operand_count >= 2u8 {
+                        true -> record_use_if_in_bounds(out, dag_len, node.rhs, position),
+                        _ -> {}
+                    }
+                },
+                _ -> {
+                    transition node.kind == DAG_NODE_SIGN_EXTEND {
+                        true -> record_use_if_in_bounds(out, dag_len, node.lhs, position),
+                        _ -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine last_uses_scan_loop(
+    dag: @[VecDagNodeSpec],
+    dag_len: u64,
+    idx: u64,
+    out: @mutable [u64]
+)
+    requires dag_len <= dag.length && dag_len <= out.length && idx <= dag_len
+    terminates by dag_len - idx
+{
+    transition idx >= dag_len {
+        true -> {},
+        _ -> {
+            last_uses_node_operands(dag[idx], idx, dag_len, out);
+            last_uses_scan_loop(dag, dag_len, idx + 1u64, out)
+        }
+    }
+}
+
+public machine vectorizable_loop_last_uses_into(
+    dag: @[VecDagNodeSpec],
+    dag_len: u64,
+    root: u64,
+    output: LoopOutputSpec,
+    out: @mutable [u64]
+) -> u64
+    requires dag_len <= dag.length && dag_len <= out.length
+{
+    transition dag_len == 0u64 {
+        true -> 0u64,
+        _ -> {
+            zero_last_uses_loop(out, dag_len, 0u64);
+            last_uses_scan_loop(dag, dag_len, 0u64, out);
+            record_use_if_in_bounds(out, dag_len, root, dag_len);
+            transition output.kind == LOOP_OUTPUT_REDUCE && output.has_multiplier {
+                true -> {
+                    record_use_if_in_bounds(out, dag_len, output.multiplier, dag_len);
+                    dag_len
+                },
+                _ -> dag_len
+            }
+        }
+    }
+}
+
+public machine loop_isa_for_target(
+    target_profile: u8
+) -> u8 {
+    let is_x64: bool = target_profile == TARGET_PROFILE_LINUX_X64 || target_profile == TARGET_PROFILE_MACOS_X64 || target_profile == TARGET_PROFILE_WINDOWS_X64;
+    let is_arm64: bool = target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_LINUX_ARM64 || target_profile == TARGET_PROFILE_WINDOWS_ARM64;
+    transition is_x64 {
+        true -> LOOP_ISA_X86,
+        _ -> {
+            transition is_arm64 {
+                true -> LOOP_ISA_NEON,
+                _ -> LOOP_ISA_UNAVAILABLE
+            }
+        }
+    }
+}
