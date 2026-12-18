@@ -249,7 +249,17 @@ machine admitted_type(
     }
 }
 
+// The value is an SSA identity until native register assignment. Its
+// carrier comes from the dominating declaration, the extent from the place.
+public data RuntimeIndex [copy] {
+    value: u64;
+    obligation: u64;
+    extent: u64;
+    carrier: ScalarType;
+}
+
 public data ScalarOperation [copy] {
+    runtime_index: RuntimeIndex;
     id: u64;
     result: ScalarValue;
     kind: u8;
@@ -325,6 +335,8 @@ public data FieldLayout [copy] {
     first: [u8; |sets|::CAPACITY];
     // Scalar arrays have no entries in the flattened record field table.
     array_elements: [ScalarType; |sets|::CAPACITY];
+    // Materialize at construction so the frame dominates every indexed load.
+    indexed_arrays: [bool; |sets|::CAPACITY];
     fields: [ScalarType; 64];
     // A record element occupies at least one field. Its checked source
     // is a local place, separate from the dense scalar argument table.
@@ -1259,8 +1271,14 @@ machine read_operations(
                                 },
                                 false -> {}
                             };
+                            match op.runtime_index.value != 0 && op.left > 0 && op.left <= body.layout.indexed_arrays.length {
+                                true -> {
+                                    body.layout.indexed_arrays[op.left - 1] = true;
+                                },
+                                false -> {}
+                            };
                             rows[op_index] = op;
-                            body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0;
+                            body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
                             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
                             body.argument_end = op.argument_start +% op.argument_count;
                             match direct_call(op.kind) && next_site < sites.length {
@@ -1356,15 +1374,15 @@ public machine read_scalar_projection(
         false -> store || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
     };
     mutable path: |local_records|::FieldPath;
+    mutable projection: |places|::StructuralPathList;
     transition {
         !valid || source.status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
         |local_records|::is_write_only(locals, place) -> false,
+        |places|::decode_structural_path(@mutable reader, bytes, @mutable projection) != |err|::CODEC_OK -> false,
         store || locals.open_reference != 0 || locals.slots[place - 1].referent != 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
-            mutable projection: |places|::StructuralPathList;
-            let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable projection);
             transition {
-                observe || place != locals.open_reference || home.referent == 0 || status != |err|::CODEC_OK || projection.len != 1 || projection.segments[0].tag != |places|::SEG_REFERENT ->
+                observe || place != locals.open_reference || home.referent == 0 || projection.len != 1 || projection.segments[0].tag != |places|::SEG_REFERENT ->
                     false,
                 store -> {
                     let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
@@ -1382,7 +1400,22 @@ public machine read_scalar_projection(
                 }
             }
         },
-        |local_records|::read_field_path(@mutable reader, bytes, true, @mutable path) != |err|::CODEC_OK || path.len > path.segments.length -> false,
+        projection.len == 1 && projection.segments[0].tag == |places|::SEG_RUNTIME_INDEX -> {
+            let value: u64 = projection.segments[0].u64_a;
+            let obligation: u64 = projection.segments[0].u64_b;
+            let home: |local_records|::Place = locals.slots[place - 1];
+            let element: ScalarType = admitted_type(home.element);
+            transition {
+                observe || value == 0 || obligation == 0 || home.extent == 0 || element.tag == 0 || !same_type(op.result.scalar_type, element) -> false,
+                _ -> {
+                    pos.offset = reader.offset;
+                    op.left = place;
+                    op.runtime_index = RuntimeIndex { value: value, obligation: obligation, extent: home.extent, .. };
+                    true
+                }
+            }
+        },
+        |local_records|::operand_field_path(@projection, @mutable path) != |err|::CODEC_OK || path.len > path.segments.length -> false,
         observe && path.len == 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             transition {
@@ -3627,6 +3660,7 @@ machine dominates(
 // same dominator tree used for scalar values before exposing any read.
 // A same-block use already passed the live check in wire order.
 machine check_array_reads(
+    params: @[ScalarValue],
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     ops: @mutable [ScalarOperation],
@@ -3647,7 +3681,7 @@ machine check_array_reads(
             let read: bool = measure || observation || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let construct: bool = scalar_array_constructor(@operation);
             transition {
-                !construct && !read -> check_array_reads(table, body, ops, definitions, index + 1),
+                !construct && !read -> check_array_reads(params, table, body, ops, definitions, index + 1),
                 place == 0 || place > definitions.length -> false,
                 _ -> {
                     let slot: u64 = owner(table, body, index, body.block_count);
@@ -3669,7 +3703,19 @@ machine check_array_reads(
                                 },
                                 false -> {}
                             };
-                            check_array_reads(table, body, ops, definitions, index + 1)
+                            let runtime: RuntimeIndex = operation.runtime_index;
+                            transition {
+                                runtime.value == 0 -> check_array_reads(params, table, body, ops, definitions, index + 1),
+                                runtime.obligation >= body.first_call_obligation && runtime.obligation <= body.last_call_obligation -> false,
+                                _ -> {
+                                    let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
+                                    ops[index].runtime_index.carrier = carrier;
+                                    transition fixed_integer(carrier) && carrier.width <= 64 {
+                                        true -> check_array_reads(params, table, body, ops, definitions, index + 1),
+                                        false -> false
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -4713,7 +4759,7 @@ public machine read_with_records(
         !signature(bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) -> body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length -> body,
-        locals.count != 0 && !check_array_reads(table, @body, @mutable operations[..body.operation_count], @mutable array_blocks[..], 0) -> body,
+        locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable array_blocks[..], 0) -> body,
         !check_values(bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,
         tails.count != 0 && body.layout.parameters.span.count != 0 -> body,
         body.result_bound.present && body.first_call_obligation == 1 -> body,

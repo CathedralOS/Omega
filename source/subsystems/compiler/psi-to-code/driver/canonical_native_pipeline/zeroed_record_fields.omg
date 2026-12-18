@@ -416,7 +416,7 @@ machine emit_read(
     }
 }
 
-// No write or dynamic index can reach this immutable array. Project only
+// A fixed read of an immutable array can still forward directly. Project only
 // the requested leaf, preserving all initializer producers in program order.
 machine load_element(
     home: ArrayHome,
@@ -904,12 +904,12 @@ machine access_field(
 machine read_address(
     locals: @mutable LocalFields,
     field: LocalField,
+    scalar: |body|::ScalarType,
     result: u64,
     ty: u8,
     dest: u64,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
-    let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, field.place, field.position);
     let scratch: u64 = locals.next_register;
     transition {
         scalar.width == 64 || |body|::is_boolean(scalar) -> access_field(operations, dest, field, 0, result, ty),
@@ -992,7 +992,7 @@ machine operand(
             locals.next_register = id + 1;
             let step: FieldStep = match field.address == 0 {
                 true -> emit_read(id, ty, dest, false, 0, scalar, operations),
-                false -> read_address(locals, field, id, ty, dest, operations)
+                false -> read_address(locals, field, scalar, id, ty, dest, operations)
             };
             transition step.ok {
                 false -> 0,
@@ -1264,36 +1264,99 @@ machine observe(
                     let next: u64 = add +| 1;
                     operations[at] = constant(displacement, selected.offset);
                     locals.next_register = displacement + 1;
-                    operations[add] = |ir|::AdmittedOpInput {
-                        operation_kind: |ir|::ADMIT_OP_ADD,
-                        psi_operation: op.id,
-                        result_value_id: op.result.id,
-                        left_value_id: base,
-                        right_value_id: displacement,
-                        result_scalar_type: word,
-                        register_class: |ir|::REG_CLASS_GPR64,
-                        overflow_policy: |integer|::OVERFLOW_WRAPPING,
-                        ..
-                    };
+                    operations[add] = address_math(op.id, |ir|::ADMIT_OP_ADD, op.result.id, base, displacement);
                     FieldStep { ok: true, next_dest: next }
                 },
                 _ -> rejected
             }
         }
     }
+}
 
-    machine constant(
-        id: u64,
-        value: u64
-    ) -> |ir|::AdmittedOpInput {
-        |ir|::AdmittedOpInput {
-            operation_kind: |ir|::ADMIT_OP_CONST_INT,
-            result_value_id: id,
-            result_scalar_type: |ir|::SCALAR_TYPE_U64,
-            register_class: |ir|::REG_CLASS_GPR64,
-            has_immediate: true,
-            immediate_magnitude: value,
-            ..
+machine constant(
+    id: u64,
+    value: u64
+) -> |ir|::AdmittedOpInput {
+    |ir|::AdmittedOpInput {
+        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+        result_value_id: id,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        register_class: |ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: value,
+        ..
+    }
+}
+
+machine address_math(
+    operation: u64,
+    kind: u8,
+    result: u64,
+    left: u64,
+    right: u64
+) -> |ir|::AdmittedOpInput {
+    |ir|::AdmittedOpInput {
+        operation_kind: kind,
+        psi_operation: operation,
+        result_value_id: result,
+        left_value_id: left,
+        right_value_id: right,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        register_class: |ir|::REG_CLASS_GPR64,
+        overflow_policy: |integer|::OVERFLOW_WRAPPING,
+        ..
+    }
+}
+
+// Inspection matched the seal to this declared index and extent before
+// register assignment. The resulting byte offset fits the array frame.
+machine indexed_read(
+    locals: @mutable LocalFields,
+    op: |body|::ScalarOperation,
+    ty: u8,
+    dest: u64,
+    operations: @mutable [|ir|::AdmittedOpInput]
+) -> FieldStep {
+    let rejected: FieldStep = FieldStep { next_dest: dest, .. };
+    let index: |body|::RuntimeIndex = op.runtime_index;
+    let place: u64 = op.left;
+    let stride: u64 = location(locals, place, 0).stride;
+    let reg: u64 = locals.next_register;
+    let pointer: u64 = match stride == 1 {
+        true -> reg,
+        false -> reg +| 2
+    };
+    let at: u64 = dest +| (pointer -| reg);
+    transition {
+        dest >= operations.length || (stride != 1 && dest +| 1 >= operations.length) -> rejected,
+        stride == 0 || place == 0 || place > locals.homes.length || place > locals.arrays.length -> rejected,
+        index.extent != (locals.arrays[place - 1].extent as u64) || index.obligation == 0 || index.value == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS ->
+            rejected,
+        op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || reg == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || at >= operations.length -> rejected,
+        _ -> {
+            let base: u64 = locals.homes[place - 1].address;
+            let offset: u64 = match stride == 1 {
+                true -> index.value,
+                false -> {
+                    operations[dest] = constant(reg, stride);
+                    operations[dest +| 1] = address_math(op.id, |ir|::ADMIT_OP_MUL, reg +| 1, index.value, reg);
+                    reg +| 1
+                }
+            };
+            let scalar: |body|::ScalarType = op.result.scalar_type;
+            let field: LocalField = LocalField {
+                address: pointer,
+                byte_size: field_geometry(scalar).byte_size,
+                ..
+            };
+            transition base != 0 {
+                false -> rejected,
+                true -> {
+                    operations[at] = address_math(op.id, |ir|::ADMIT_OP_ADD, pointer, base, offset);
+                    locals.next_register = pointer + 1;
+                    read_address(locals, field, scalar, op.result.id, ty, at + 1, operations)
+                }
+            }
         }
     }
 }
@@ -1338,6 +1401,8 @@ public machine lower(
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,
+        op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.runtime_index.value != 0 ->
+            indexed_read(locals, op, result_type, dest, @mutable out_input.operations[..]),
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.arrays[op.left - 1], arguments, op, result_type, dest, out_input),
         |body|::storage_observation(op.kind) && result_type == |ir|::SCALAR_TYPE_U64 ->
             observe(locals, arguments, op, in_entry_chain, dest, @mutable out_input.operations[..]),
@@ -1357,7 +1422,23 @@ public machine lower(
                             false -> 0
                         }
                     };
-                    FieldStep { ok: true, next_dest: dest }
+                    transition op.left <= locals.layout.indexed_arrays.length && locals.layout.indexed_arrays[op.left - 1] {
+                        false -> FieldStep { ok: true, next_dest: dest },
+                        true -> {
+                            let stride: u64 = location(locals, op.left, 0).stride;
+                            mutable cursor: u64 = dest;
+                            let base: u64 = array_address(
+                                locals,
+                                op.left,
+                                stride,
+                                arguments,
+                                in_entry_chain,
+                                @mutable out_input.operations[..],
+                                @mutable cursor
+                            );
+                            FieldStep { ok: base != 0, next_dest: cursor }
+                        }
+                    }
                 }
             }
         },
@@ -1418,7 +1499,7 @@ public machine lower(
                     },
                 op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.right == 0u64 && op.result.id > 0u64 && op.result.id < |ir|::MAX_ABSTRACT_VREGS && |body|::same_type(op.result.scalar_type, |body|::local_field_type(@locals.layout, op.left, op.constant)) ->
                     match field.address != 0 {
-                        true -> read_address(locals, field, op.result.id, result_type, dest, @mutable out_input.operations[..]),
+                        true -> read_address(locals, field, op.result.scalar_type, op.result.id, result_type, dest, @mutable out_input.operations[..]),
                         false -> load_field(locals, field, op.result.id, result_type, dest, out_input)
                     },
                 _ -> rejected

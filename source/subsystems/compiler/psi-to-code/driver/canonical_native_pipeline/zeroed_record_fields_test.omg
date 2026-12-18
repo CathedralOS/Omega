@@ -2,6 +2,7 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as str
 use {psi_wire_block_wire}/block_wire.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/integer_evidence.omg as evidence;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
@@ -1210,6 +1211,32 @@ public machine test_empty_array_has_no_readable_index(
     bufs.publish_input.machines[0].structural_place_count = 2;
     require_ok(admit_published(bufs, true));
     bufs.publish_input.structural_types[1].descriptor_cleanup = false;
+    require_ok(!admit(bufs));
+}
+
+public machine test_runtime_array_read_binds_the_declared_index_and_extent(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
+    prepare_array_storage(bufs, word, true);
+    bufs.publish_input.ops[0].constant = 1;
+    bufs.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |selectors|::SEG_RUNTIME_INDEX, u64_a: 1, u64_b: 9, .. };
+    move_read_to_successor(bufs, 3);
+    require_ok(!admit(bufs));
+    let fact: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 1, .. };
+    require_ok(|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable bufs.publish_input, 1, 9, 1, word, 3, fact));
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.evidence_seal_count = 0;
+    bufs.publish_input.evidence_payload_len = 0;
+    require_ok(|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable bufs.publish_input, 1, 9, 1, word, 2, fact));
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS);
+    bufs.publish_input.path_segs[0].u64_a = 2;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.path_segs[0].u64_a = 3;
     require_ok(!admit(bufs));
 }
 

@@ -431,9 +431,14 @@ machine operands(
                 true -> lookup(map, op.right),
                 false -> op.right
             };
+            let index: u64 = match op.runtime_index.value == 0 {
+                true -> 0,
+                false -> lookup(map, op.runtime_index.value)
+            };
+            ops[i].runtime_index.value = index;
             ops[i].left = left;
             ops[i].right = right;
-            transition (use_left && left == 0) || (use_right && right == 0) {
+            transition (op.runtime_index.value != 0 && index == 0) || (use_left && left == 0) || (use_right && right == 0) {
                 true -> false,
                 false -> operands(map, ops, i + 1)
             }

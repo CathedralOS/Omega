@@ -1229,11 +1229,20 @@ public machine read_field_path(
             let status: u8 = |places|::decode_structural_path(reader, bytes, @mutable operand);
             path.len = operand.len;
             transition status == |codec|::CODEC_OK {
-                true -> convert(@operand, path, operand.len),
+                true -> operand_field_path(@operand, path),
                 false -> status
             }
         }
     }
+}
+
+public machine operand_field_path(
+    operand: @|places|::StructuralPathList,
+    path: @mutable FieldPath
+) -> u8 {
+    path.identities = true;
+    path.len = operand.len;
+    convert(operand, path, operand.len)
 
     machine convert(
         operand: @|places|::StructuralPathList,

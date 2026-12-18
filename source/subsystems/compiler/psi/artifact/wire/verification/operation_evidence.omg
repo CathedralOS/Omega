@@ -589,6 +589,25 @@ public machine integer_seal(
     }
 }
 
+// Runtime projections are matched by the structural path reader. They
+// have no integer opcode. The selected body supplies the array extent
+// and the declared index type for the canonical goal comparison.
+public machine projection_goal(
+    keys: @[|prefix|::IdentitySlot],
+    goals: @[GoalLink],
+    owner: u64,
+    obligation: u64,
+    work: @mutable |loading|::LoadAccount
+) -> GoalLink {
+    let position: ProbeResult = seal_position(keys, owner, obligation, work);
+    let i: u64 = position.index;
+    transition {
+        position.exhausted || i >= keys.length || i >= goals.length || owner == 0 || obligation == 0 -> GoalLink { .. },
+        goals[i].psi_operation != 0 || goals[i].site.operation != 0 -> GoalLink { .. },
+        _ -> goals[i]
+    }
+}
+
 machine seal_position(
     keys: @[|prefix|::IdentitySlot],
     owner: u64,

@@ -977,6 +977,40 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
     require_true(pos.offset == source.length && op.left == 1 && op.constant == 0);
 }
 
+public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable source: [u8; 29];
+    source[0] = 1;
+    source[8] = 1;
+    source[12] = 6;
+    source[13] = 7;
+    source[21] = 9;
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0].live = true;
+    locals.slots[0].extent = 4;
+    locals.slots[0].element = |body|::scalar_type_to_wire(|body|::signed_type(16));
+    mutable pos: |cursor|::Cursor;
+    mutable layout: |body|::FieldLayout;
+    mutable op: |body|::ScalarOperation;
+    op.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    op.result.scalar_type = |body|::unsigned_type(16);
+    require_true(!|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    op.result.scalar_type = |body|::signed_type(16);
+    source[21] = 0;
+    require_true(!|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    source[21] = 9;
+    source[13] = 0;
+    require_true(!|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    source[13] = 7;
+    require_true(!|body|::read_scalar_projection(@source[..28], @mutable pos, @mutable op, @locals, @layout, true));
+    require_true(|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, false));
+    require_true(pos.offset == source.length && op.left == 1 && op.runtime_index.value == 7);
+    require_true(op.runtime_index.obligation == 9 && op.runtime_index.extent == 4 && op.obligation == 0);
+}
+
 public machine test_length_requires_a_live_array_and_shared_access()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap

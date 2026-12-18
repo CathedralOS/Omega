@@ -10,6 +10,7 @@ use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_publication_records}/published_entry.omg as publication;
+use integer_evidence.omg as integer;
 use inspection/inspection_records.omg as records;
 use inspection/module_inspection.omg as mod_insp;
 use inspection/module_psi_report.omg as report;
@@ -330,7 +331,7 @@ machine bodies(
                             false,
                         (native_admission && !|scalar|::supports_native_output(@body, machine_row.owns_obligations)) || (!native_admission && !|scalar|::supports_scalar_output(@body)) ->
                             false,
-                        body.has_safety_obligations && !bind_integer_seals(section, keys, goals, work, owner, @mutable operations[first_operation..first_operation + body.operation_count], 0) ->
+                        body.has_safety_obligations && !bind_operation_seals(section, keys, goals, work, owner, @mutable operations[first_operation..first_operation + body.operation_count], 0) ->
                             false,
                         // Rust mints Trap coverage obligations at trapping operations
                         // as well as explicit exits. A declaration alone is insufficient.
@@ -378,9 +379,26 @@ machine bodies(
     }
 }
 
-// In the reverse direction every selected checked operation needs its own
-// seal. The receipt and canonical goal checks have already run on this section.
-machine bind_integer_seals(
+// Every selected checked operation needs its own seal. Index goals
+// depend on the local layout, which is available after reading the body.
+machine bind_index(
+    section: @[u8],
+    link: |evidence|::GoalLink,
+    op: @mutable |scalar|::ScalarOperation
+) -> bool {
+    mutable expected: |integer|::Payload;
+    let start: u64 = link.fingerprint_start;
+    transition {
+        op.obligation != 0 || start > section.length || section.length - start < 32 -> false,
+        !|integer|::encode_index_goal(@mutable expected, op.runtime_index) || !|records|::goal_matches(section, link, @expected) -> false,
+        _ -> {
+            let fingerprint: [u8; 32] = |loading|::read_bytes32_from(@section[start..start + 32]);
+            |scalar|::retain_proof_bundle(op, @fingerprint)
+        }
+    }
+}
+
+machine bind_operation_seals(
     section: @[u8],
     keys: @[|prefix|::IdentitySlot],
     goals: @[|evidence|::GoalLink],
@@ -397,13 +415,20 @@ machine bind_integer_seals(
         true -> {
             let op: |scalar|::ScalarOperation = operations[i];
             transition {
-                op.obligation == 0 -> bind_integer_seals(section, keys, goals, work, owner, operations, i + 1),
+                op.runtime_index.value != 0 -> {
+                    let link: |evidence|::GoalLink = |evidence|::projection_goal(keys, goals, owner, op.runtime_index.obligation, work);
+                    transition bind_index(section, link, @mutable operations[i]) {
+                        true -> bind_operation_seals(section, keys, goals, work, owner, operations, i + 1),
+                        false -> false
+                    }
+                },
+                op.obligation == 0 -> bind_operation_seals(section, keys, goals, work, owner, operations, i + 1),
                 !|scalar|::native_checked_integer(op.kind) -> false,
                 _ ->
                     match |evidence|::integer_seal(section, keys, goals, owner, op.id, op.obligation, work) {
                         |evidence|::IntegerSeal::Sealed { fingerprint } -> {
                             transition |scalar|::retain_proof_bundle(@mutable operations[i], @fingerprint) {
-                                true -> bind_integer_seals(section, keys, goals, work, owner, operations, i + 1),
+                                true -> bind_operation_seals(section, keys, goals, work, owner, operations, i + 1),
                                 false -> false
                             }
                         },
