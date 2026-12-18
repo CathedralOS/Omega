@@ -491,13 +491,7 @@ machine discard_result(
                         home.multiplicity != |tags|::MULTIPLICITY_AFFINE -> true,
                         id == 0 || id > input.structural_type_count || id > input.structural_types.length || home.place_id == 0 -> false,
                         returned == home.place_id || transferred(input, home.place_id, 0, input.struct_arg_count) -> true,
-                        _ -> {
-                            let shape: u8 = input.structural_types[id - 1].shape_tag;
-                            match shape == |types|::TAG_RECORD_PACKED || shape == |types|::TAG_SUM {
-                                true -> discard_root(input, home.place_id, id, home.multiplicity),
-                                false -> true
-                            }
-                        }
+                        _ -> discard_root(input, home.place_id, id, home.multiplicity)
                     }
                 }
             }
@@ -518,7 +512,9 @@ machine discard_root(
         _ -> {
             let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
             transition {
-                ty.id != id || ty.owns_linear_claim || !ty.no_code_affine_cleanup || !ty.descriptor_cleanup || at >= input.cleanup_actions.length -> false,
+                ty.id != id -> false,
+                ty.shape_tag != |types|::TAG_RECORD_PACKED && ty.shape_tag != |types|::TAG_SUM -> true,
+                ty.owns_linear_claim || !ty.no_code_affine_cleanup || !ty.descriptor_cleanup || at >= input.cleanup_actions.length -> false,
                 _ -> {
                     input.cleanup_actions[at] = |codec|::PublishedCleanupAction { tag: 1, place_id: place, .. };
                     input.cleanup_action_count = at + 1;
@@ -585,15 +581,9 @@ machine settle(
 {
     let id: u64 = param.structural_type;
     transition {
-        end <= first -> {
-            // Only a whole owned record left behind by the return
-            // owes a new discard here. A projected move
-            // below settles its residual fields instead.
-            transition retained && id != 0 && id <= input.structural_types.length && input.structural_types[id - 1].shape_tag == |types|::TAG_RECORD_PACKED {
-                true -> discard_root(input, param.place_id, id, param.multiplicity),
-                false -> true
-            }
-        },
+        // A retained whole parameter owes the same discard as an operation
+        // result of its type. A projected move settles its residuals below.
+        end <= first -> !retained || discard_root(input, param.place_id, id, param.multiplicity),
         end > input.ops.length -> false,
         _ -> {
             let op: |scalar|::ScalarOperation = input.ops[end - 1];
