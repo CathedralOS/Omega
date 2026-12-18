@@ -339,3 +339,152 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
         }
     }
 }
+
+public machine test_heapsort_receipt_validation_and_unsorted_fallback()
+    satisfies CompileTimeConstantsValidationTests::run
+    crashes? Trap
+{
+    // 24 constants declared in reverse order with 48 out-of-order target-specific receipts
+    // (2 distinct targets per constant) to exercise symbol heapsort, slot heapsort,
+    // linear sorted conflict check, and lower-bound contiguous run verification.
+    mutable decls: [|cv|::ConstantDeclRow; 24];
+    mutable receipts: [|cv|::EvaluationReceiptRow; 48];
+    init_reverse_decls_and_receipts(@mutable decls[..], @mutable receipts[..], 0u64);
+
+    mutable wanted: [|cv|::SymbolKey; 24];
+    mutable slots: [|cv|::ReceiptSlot; 48];
+    require_true(|cv|::validate_constant_receipts(7u64, @decls[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_OK);
+
+    // Negative twin 1: duplicate target_id on one constant detected by sorted conflict pass.
+    receipts[1u64].target_id = 2u64;
+    require_true(
+        |cv|::validate_constant_receipts(7u64, @decls[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_AMBIGUOUS_CUSTODY
+    );
+    receipts[1u64].target_id = 1u64;
+
+    // Negative twin 2: hash mismatch on a single target receipt fails closed.
+    receipts[47u64].decoded_encoding_hash = 999999u64;
+    require_true(
+        |cv|::validate_constant_receipts(7u64, @decls[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_VALUE_MISMATCH
+    );
+    receipts[47u64].decoded_encoding_hash = 1000u64 + 0u64;
+
+    // Unsorted owners/conformances/edges fallback still reaches transitive providers accurately.
+    let req_a: |cv|::SymbolKey = |cv|::sym_key(50u32, 1u64);
+    let req_b: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
+    let tr_a: |cv|::SymbolKey = |cv|::sym_key(60u32, 1u64);
+    let tr_b: |cv|::SymbolKey = |cv|::sym_key(20u32, 1u64);
+    let pr_a: |cv|::SymbolKey = |cv|::sym_key(70u32, 1u64);
+    let pr_b: |cv|::SymbolKey = |cv|::sym_key(30u32, 1u64);
+    let m_hi: |cv|::SymbolKey = |cv|::sym_key(90u32, 1u64);
+    let m_lo: |cv|::SymbolKey = |cv|::sym_key(40u32, 1u64);
+
+    let unsorted_owners: [|cv|::SymbolOwnerRow; 2] = [
+        |cv|::SymbolOwnerRow {
+            symbol: req_a,
+            has_parent: true,
+            parent: tr_a,
+            has_closed_req: false,
+            req_template: |cv|::zero_sym(),
+            req_declaring_trait: |cv|::zero_sym()
+        },
+        |cv|::SymbolOwnerRow {
+            symbol: req_b,
+            has_parent: true,
+            parent: tr_b,
+            has_closed_req: false,
+            req_template: |cv|::zero_sym(),
+            req_declaring_trait: |cv|::zero_sym()
+        }
+    ];
+    let unsorted_confs: [|cv|::ConformanceRealizationRow; 2] = [
+        |cv|::ConformanceRealizationRow { conformance_symbol: pr_a, realization_machine: m_hi },
+        |cv|::ConformanceRealizationRow { conformance_symbol: pr_b, realization_machine: m_lo }
+    ];
+    let unsorted_edges: [|cv|::MachineRefEdge; 2] = [
+        |cv|::MachineRefEdge { machine_symbol: m_hi, referenced_symbol: m_lo, is_call: true },
+        |cv|::MachineRefEdge { machine_symbol: m_lo, referenced_symbol: tr_b, is_call: false }
+    ];
+    let coords: [|cv|::SymbolKey; 2] = [tr_a, tr_b];
+    let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: pr_a, head_symbol: pr_a, has_provider: true }];
+    let defaults: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 1u64, coord_len: 1u64, provider_symbol: pr_b, head_symbol: pr_b, has_provider: true }];
+    mutable ov_used: [bool; 1];
+    mutable def_used: [bool; 1];
+    mutable symbols: [|cv|::SymbolKey; 16];
+    symbols[0u64] = req_a;
+    mutable reached: [|cv|::SymbolKey; 16];
+    mutable visited: [|cv|::SymbolKey; 16];
+    mutable calls: [|cv|::SymbolKey; 16];
+
+    let out: |cv|::ReachedProvidersOutcome = |cv|::filter_reached_providers(
+        @unsorted_owners[..],
+        @unsorted_confs[..],
+        @unsorted_edges[..],
+        @coords[..],
+        @overrides[..],
+        @defaults[..],
+        @mutable ov_used[..],
+        @mutable def_used[..],
+        @mutable symbols[..],
+        1u64,
+        @mutable reached[..],
+        @mutable visited[..],
+        @mutable calls[..]
+    );
+    require_true(out.ok && out.override_count == 1u64 && out.default_count == 1u64);
+
+    machine init_reverse_decls_and_receipts(
+        d_out: @mutable [|cv|::ConstantDeclRow],
+        r_out: @mutable [|cv|::EvaluationReceiptRow],
+        idx: u64
+    )
+        reaches none
+        requires d_out.length == 24u64
+        requires r_out.length == 48u64
+        requires idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        match idx < 24u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 23u64 - idx;
+                let c_sym: |cv|::SymbolKey = |cv|::sym_key((100u64 + rev) as u32, 1u64);
+                let e_sym: |cv|::SymbolKey = |cv|::sym_key((500u64 + rev) as u32, 1u64);
+                let h: u64 = 1000u64 + rev;
+                d_out[idx] = |cv|::ConstantDeclRow {
+                    symbol: c_sym,
+                    is_valid_symbol: true,
+                    has_eval_entry: true,
+                    eval_entry_valid: true,
+                    eval_entry_symbol: e_sym,
+                    has_eval_expr: true,
+                    has_evaluated_value: true,
+                    evaluated_encoding_hash: h,
+                    materialization_matches: true
+                };
+                let r_base: u64 = idx * 2u64;
+                r_out[r_base] = |cv|::EvaluationReceiptRow {
+                    requester: c_sym,
+                    machine: e_sym,
+                    machine_generated_from_wanted: true,
+                    has_constant_input: true,
+                    source_owner_id: 7u64,
+                    has_target: true,
+                    target_id: 2u64,
+                    decoded_encoding_hash: h
+                };
+                r_out[r_base + 1u64] = |cv|::EvaluationReceiptRow {
+                    requester: c_sym,
+                    machine: e_sym,
+                    machine_generated_from_wanted: true,
+                    has_constant_input: true,
+                    source_owner_id: 7u64,
+                    has_target: true,
+                    target_id: 1u64,
+                    decoded_encoding_hash: h
+                };
+                init_reverse_decls_and_receipts(d_out, r_out, idx + 1u64)
+            }
+        }
+    }
+}
