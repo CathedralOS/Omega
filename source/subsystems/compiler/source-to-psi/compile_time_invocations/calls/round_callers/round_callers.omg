@@ -13,7 +13,7 @@ public const PROG_CHECKED: u8 = 2u8;
 const CMP_LT: u8 = 0u8;
 const CMP_EQ: u8 = 1u8;
 const CMP_GT: u8 = 2u8;
-const NO_MEMBER_LINK: u8 = 32u8;
+const NO_MEMBER_LINK: u32 = 4294967295u32;
 
 public data PlannedCallRow [copy] {
     requester: u64;
@@ -407,7 +407,23 @@ public machine build_shared_layout_policies(
         false -> {
             mutable unique: [PlannedCallRow; 32];
             mutable sorted_indices: [u64; 32];
-            let ulen: u64 = dedup_policy_plans_loop(plans, 0u64, @mutable unique[..], @mutable sorted_indices[..], 0u64);
+            build_shared_layout_policies_with_scratch(plans, @mutable unique[..], @mutable sorted_indices[..], out)
+        }
+    }
+}
+
+public machine build_shared_layout_policies_with_scratch(
+    plans: @[PlannedCallRow],
+    unique: @mutable [PlannedCallRow],
+    sorted_indices: @mutable [u64],
+    out: @mutable [SharedPolicyRow]
+) -> SharedPolicyBuildResult
+    ensures result.count <= out.length
+{
+    match plans.length == 0u64 || unique.length < plans.length || sorted_indices.length < plans.length {
+        true -> SharedPolicyBuildResult { ok: false, count: 0u64, add_invocations: 0u64 },
+        false -> {
+            let ulen: u64 = dedup_policy_plans_loop(plans, 0u64, unique, sorted_indices, 0u64);
             match ulen == 0u64 {
                 true -> SharedPolicyBuildResult { ok: false, count: 0u64, add_invocations: 0u64 },
                 false -> {
@@ -467,20 +483,20 @@ public machine covers_shared_policy(
 
 // --- RoundCallers partitioning, deduplication & single clean replay (`RoundCallers::freeze`) ---
 
-data PartitionMeta [copy] {
+public data PartitionMeta [copy] {
     target_id: u64;
     total_count: u64;
     has_target: bool;
     publication: u8;
-    first_member: u8;
-    last_member: u8;
+    first_member: u32;
+    last_member: u32;
 }
 
-data MemberBucket [copy] {
+public data MemberBucket [copy] {
     plan: PlannedCallRow;
     count: u64;
     part_idx: u32;
-    next_member: u8;
+    next_member: u32;
 }
 
 machine lower_bound_partition(
@@ -613,8 +629,8 @@ machine partition_plans_loop(
     member_len: u64
 ) -> PartitionAccum
     requires plan_index <= plans.length
-    requires part_len <= parts.length && part_len <= part_sorted.length && part_len <= 32u64
-    requires member_len <= members.length && member_len <= member_sorted.length && member_len <= 32u64
+    requires part_len <= parts.length && part_len <= part_sorted.length && part_len <= 1048576u64
+    requires member_len <= members.length && member_len <= member_sorted.length && member_len <= 1048576u64
     ensures result.part_count <= parts.length && result.member_count <= members.length
     terminates by plans.length - plan_index
 {
@@ -679,7 +695,7 @@ machine partition_plans_loop(
                             partition_plans_loop(plans, plan_index + 1u64, parts, part_sorted, part_len, members, member_sorted, member_len)
                         },
                         false ->
-                            match member_len < members.length && member_len < member_sorted.length && member_len < 32u64 {
+                            match member_len < members.length && member_len < member_sorted.length && member_len < 1048576u64 {
                                 false -> {
                                     parts[found_part_index] = PartitionMeta {
                                         target_id: old_meta.target_id,
@@ -692,7 +708,7 @@ machine partition_plans_loop(
                                     partition_plans_loop(plans, plan_index + 1u64, parts, part_sorted, part_len, members, member_sorted, member_len)
                                 },
                                 true -> {
-                                    let new_member_u8: u8 = member_len as u8;
+                                    let new_member_u32: u32 = member_len as u32;
                                     let tail_index: u64 = old_meta.last_member as u64;
                                     match tail_index < member_len {
                                         true -> {
@@ -701,7 +717,7 @@ machine partition_plans_loop(
                                                 plan: tail_bucket.plan,
                                                 count: tail_bucket.count,
                                                 part_idx: tail_bucket.part_idx,
-                                                next_member: new_member_u8
+                                                next_member: new_member_u32
                                             };
                                         },
                                         false -> {}
@@ -712,7 +728,7 @@ machine partition_plans_loop(
                                         has_target: old_meta.has_target,
                                         publication: old_meta.publication,
                                         first_member: old_meta.first_member,
-                                        last_member: new_member_u8
+                                        last_member: new_member_u32
                                     };
                                     members[member_len] = MemberBucket {
                                         plan: plan,
@@ -727,18 +743,18 @@ machine partition_plans_loop(
                     }
                 },
                 false ->
-                    match part_len < parts.length && part_len < part_sorted.length && part_len < 32u64 && member_len < members.length && member_len < member_sorted.length
-                            && member_len < 32u64 {
+                    match part_len < parts.length && part_len < part_sorted.length && part_len < 1048576u64 && member_len < members.length && member_len < member_sorted.length
+                            && member_len < 1048576u64 {
                         false -> partition_plans_loop(plans, plan_index + 1u64, parts, part_sorted, part_len, members, member_sorted, member_len),
                         true -> {
-                            let new_member_u8: u8 = member_len as u8;
+                            let new_member_u32: u32 = member_len as u32;
                             parts[part_len] = PartitionMeta {
                                 target_id: plan.target_id,
                                 total_count: 1u64,
                                 has_target: plan.has_target,
                                 publication: plan.publication,
-                                first_member: new_member_u8,
-                                last_member: new_member_u8
+                                first_member: new_member_u32,
+                                last_member: new_member_u32
                             };
                             insert_sorted_index(part_sorted, part_len, part_pos, part_len);
                             let member_pos: u64 = lower_bound_member(@members[..], @member_sorted[..], member_len, part_len, plan, 0u64, member_len);
@@ -925,7 +941,8 @@ machine materialize_partitions_loop(
     }
 }
 
-// Mirrors `RoundCallers::freeze`.
+// Mirrors `RoundCallers::freeze` using a 32-plan stack wrapper over
+// `partition_and_freeze_round_callers_with_scratch`.
 public machine partition_and_freeze_round_callers(
     plans: @[PlannedCallRow],
     out_groups: @mutable [FrozenGroupRow],
@@ -940,16 +957,37 @@ public machine partition_and_freeze_round_callers(
             mutable part_sorted: [u64; 32];
             mutable members: [MemberBucket; 32];
             mutable member_sorted: [u64; 32];
-            let acc: PartitionAccum = partition_plans_loop(
+            partition_and_freeze_round_callers_with_scratch(
                 plans,
-                0u64,
                 @mutable parts[..],
                 @mutable part_sorted[..],
-                0u64,
                 @mutable members[..],
                 @mutable member_sorted[..],
-                0u64
-            );
+                out_groups,
+                out_callers
+            )
+        }
+    }
+}
+
+// Mirrors `RoundCallers::freeze` with caller-supplied scratch tables up to 1048576 plans,
+// failing closed with zero groups/callers if any scratch slice is shorter than `plans.length`.
+public machine partition_and_freeze_round_callers_with_scratch(
+    plans: @[PlannedCallRow],
+    parts: @mutable [PartitionMeta],
+    part_sorted: @mutable [u64],
+    members: @mutable [MemberBucket],
+    member_sorted: @mutable [u64],
+    out_groups: @mutable [FrozenGroupRow],
+    out_callers: @mutable [FrozenCallerRow]
+) -> FreezeRoundResult
+    ensures result.group_count <= out_groups.length && result.caller_count <= out_callers.length
+{
+    match plans.length <= 1u64 || plans.length > 1048576u64 || parts.length < plans.length || part_sorted.length < plans.length || members.length < plans.length
+            || member_sorted.length < plans.length {
+        true -> FreezeRoundResult { group_count: 0u64, caller_count: 0u64, add_invocations: 0u64 },
+        false -> {
+            let acc: PartitionAccum = partition_plans_loop(plans, 0u64, parts, part_sorted, 0u64, members, member_sorted, 0u64);
             materialize_partitions_loop(@parts[..], acc.part_count, @members[..], acc.member_count, 0u64, out_groups, 0u64, out_callers, 0u64, 0u64)
         }
     }
