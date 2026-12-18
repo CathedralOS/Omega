@@ -248,13 +248,17 @@ public machine test_root_bindings_and_authored_defaults_into_exceed_legacy_caps(
     fill_root_binding_requests(@mutable binding_reqs[..], 0u64);
     let empty_candidates: [|bindings|::MachineBindingCandidate; 1] = [|bindings|::MachineBindingCandidate { symbol_id: 0u64, is_selected: false, in_scope: false, display_path_id: 0u64, name_id: 0u64 }];
     mutable binding_rows: [|bindings|::AdmittedRootBindingRow; 24];
-    let bind_ok: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(@binding_reqs[..], @empty_candidates[..], @mutable binding_rows[..]);
+    let bind_ok: |bindings|::RootBindingsOutcome = |entry|::root_bindings_collect_root_bindings_into(
+        @binding_reqs[..],
+        @empty_candidates[..],
+        @mutable binding_rows[..]
+    );
     require_true(bind_ok.status == |bindings|::ROOT_BIND_OK && bind_ok.count == 24u64);
     require_true(binding_rows[0u64].slot_id == 100u64 && binding_rows[0u64].implementation_symbol_id == 1000u64);
     require_true(binding_rows[23u64].slot_id == 123u64 && binding_rows[23u64].implementation_symbol_id == 1023u64);
 
     // Negative twin 1: undersized 23-row slice and legacy fixed-16 wrapper both fail closed.
-    let bind_short: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(
+    let bind_short: |bindings|::RootBindingsOutcome = |entry|::root_bindings_collect_root_bindings_into(
         @binding_reqs[..],
         @empty_candidates[..],
         @mutable binding_rows[0u64..23u64]
@@ -267,20 +271,27 @@ public machine test_root_bindings_and_authored_defaults_into_exceed_legacy_caps(
     // Negative twin 2: duplicate slot at index 23 (> 16 away from slot at index 0) refuses.
     binding_reqs[23u64].slot_id = 100u64;
     binding_reqs[23u64].described_slot_id = 100u64;
-    let bind_dup: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(@binding_reqs[..], @empty_candidates[..], @mutable binding_rows[..]);
+    let bind_dup: |bindings|::RootBindingsOutcome = |entry|::root_bindings_collect_root_bindings_into(
+        @binding_reqs[..],
+        @empty_candidates[..],
+        @mutable binding_rows[..]
+    );
     require_true(bind_dup.status == |bindings|::ROOT_BIND_DUPLICATE_SLOT && bind_dup.count == 0u64);
 
     // 24 authored default statements (> MAX_HARVESTED_DEFAULTS = 16).
     mutable default_stmts: [|defaults|::AuthoredDefaultStatement; 24];
     fill_default_statements(@mutable default_stmts[..], 0u64);
     mutable default_rows: [|defaults|::HarvestedDefaultRow; 24];
-    let def_ok: |defaults|::HarvestedDefaultsOutcome = |defaults|::harvest_authored_defaults_into(@default_stmts[..], @mutable default_rows[..]);
+    let def_ok: |defaults|::HarvestedDefaultsOutcome = |entry|::root_bindings_harvest_authored_defaults_into(@default_stmts[..], @mutable default_rows[..]);
     require_true(def_ok.status == |defaults|::DEFAULT_OK && def_ok.count == 24u64);
     require_true(default_rows[0u64].subject_declaration_id == 200u64 && default_rows[0u64].provider_symbol_id == 2000u64);
     require_true(default_rows[23u64].subject_declaration_id == 223u64 && default_rows[23u64].provider_symbol_id == 2023u64);
 
     // Negative twin 3: undersized 23-row slice and legacy fixed-16 wrapper both fail closed.
-    let def_short: |defaults|::HarvestedDefaultsOutcome = |defaults|::harvest_authored_defaults_into(@default_stmts[..], @mutable default_rows[0u64..23u64]);
+    let def_short: |defaults|::HarvestedDefaultsOutcome = |entry|::root_bindings_harvest_authored_defaults_into(
+        @default_stmts[..],
+        @mutable default_rows[0u64..23u64]
+    );
     require_true(def_short.status == |defaults|::DEFAULT_CAPACITY_EXCEEDED && def_short.count == 23u64);
     mutable legacy_defaults: |defaults|::HarvestedDefaultTable;
     require_true(|defaults|::harvest_authored_defaults(@default_stmts[..], @mutable legacy_defaults) == |defaults|::DEFAULT_CAPACITY_EXCEEDED);
@@ -289,7 +300,10 @@ public machine test_root_bindings_and_authored_defaults_into_exceed_legacy_caps(
     // Negative twin 4: conflicting provider at index 23 (> 16 away from subject at index 0) refuses.
     default_stmts[23u64].subject_declaration_id = 200u64;
     default_stmts[23u64].provider_symbol_id = 9999u64;
-    let def_conflict: |defaults|::HarvestedDefaultsOutcome = |defaults|::harvest_authored_defaults_into(@default_stmts[..], @mutable default_rows[..]);
+    let def_conflict: |defaults|::HarvestedDefaultsOutcome = |entry|::root_bindings_harvest_authored_defaults_into(
+        @default_stmts[..],
+        @mutable default_rows[..]
+    );
     require_true(def_conflict.status == |defaults|::DEFAULT_CONFLICTING_PROVIDERS && def_conflict.count == 23u64);
 
     machine fill_root_binding_requests(
