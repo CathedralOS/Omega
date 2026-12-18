@@ -1092,3 +1092,501 @@ public machine test_wired_foreign_calls_entrypoints(
     require_true(|fcep|::fc_restates_spill(v, r_ok));
     require_true(!|fcep|::fc_restates_spill(v, r_bad));
 }
+
+machine init_unbounded_filler_vregs(
+    vregs: @mutable [|rt|::VirtualRegister],
+    i: u64
+)
+    requires vregs.length == 44u64 && i <= 44u64
+    terminates by 44u64 - i
+{
+    transition i < 44u64 {
+        true -> {
+            vregs[i].id = i as u32;
+            vregs[i].scalar_type = |rt|::SCALAR_TYPE_I64;
+            vregs[i].class = 1u8;
+            vregs[i].definition_site = 3u32;
+            init_unbounded_filler_vregs(vregs, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine init_unbounded_filler_slots(
+    slots: @mutable [|rt|::LocalStorageSlot],
+    i: u64
+)
+    requires slots.length == 24u64 && i <= 22u64
+    terminates by 22u64 - i
+{
+    transition i < 22u64 {
+        true -> {
+            slots[i] = |rt|::LocalStorageSlot {
+                local_kind: |rt|::LOCAL_SLOT_BOUNDARY,
+                operation: (500u64 + i) as u32,
+                register: 0u32,
+                byte_size: 8u64,
+                alignment: 8u64
+            };
+            init_unbounded_filler_slots(slots, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine init_unbounded_filler_mem_ids(
+    mem_ids: @mutable [u32],
+    i: u64
+)
+    requires mem_ids.length == 20u64 && i <= 20u64
+    terminates by 20u64 - i
+{
+    transition i < 20u64 {
+        true -> {
+            mem_ids[i] = (9000u64 + i) as u32;
+            init_unbounded_filler_mem_ids(mem_ids, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine init_unbounded_filler_insts(
+    insts: @mutable [|rt|::SelectedInstruction],
+    i: u64
+)
+    requires insts.length == 48u64 && i <= 48u64
+    terminates by 48u64 - i
+{
+    transition i < 48u64 {
+        true -> {
+            insts[i].id = (1000u64 + i) as u32;
+            insts[i].kind = |rt|::KIND_OTHER;
+            init_unbounded_filler_insts(insts, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_return_transport_unbounded_slices(
+    bufs: @mutable ForeignCallTestBufs
+)
+    satisfies ForeignCallsTests::run
+    crashes? Trap
+{
+    let _touch: u16 = bufs.fixup.kind;
+
+    // 44 vregs (> MAX_VIRTUAL_REGISTERS=32), 24 slots (> MAX_LOCAL_SLOTS=16),
+    // 20 memory accesses (> MAX_MEMORY_ACCESSES=16), 48 instructions (> MAX_BLOCK_INSTRUCTIONS=32).
+    mutable vregs: [|rt|::VirtualRegister; 44];
+    init_unbounded_filler_vregs(@mutable vregs[0u64..44u64], 0u64);
+
+    mutable slots: [|rt|::LocalStorageSlot; 24];
+    init_unbounded_filler_slots(@mutable slots[0u64..24u64], 0u64);
+    // Target boundary-result slot at index 22 (> 16) for op 77.
+    slots[22u64] = |rt|::LocalStorageSlot {
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY_RESULT,
+        operation: 77u32,
+        register: 0u32,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+    // Target word spill slot at index 23 (> 16) for vreg 34 (> 32).
+    slots[23u64] = |rt|::LocalStorageSlot {
+        local_kind: |rt|::LOCAL_SLOT_SPILL,
+        operation: 0u32,
+        register: 34u32,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+
+    mutable mem_ids: [u32; 20];
+    init_unbounded_filler_mem_ids(@mutable mem_ids[0u64..20u64], 0u64);
+
+    mutable insts: [|rt|::SelectedInstruction; 48];
+    init_unbounded_filler_insts(@mutable insts[0u64..48u64], 0u64);
+
+    // Configure vregs 34..43 (> MAX_VIRTUAL_REGISTERS=32).
+    // v34: EntryParameter source_value 88
+    vregs[34u64].origin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_ENTRY_PARAMETER,
+        instruction: 0u32,
+        source_value: 88u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    // v35: scratch def for Store64 (inst 1036)
+    vregs[35u64].origin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_INSTRUCTION_SCRATCH,
+        instruction: 1036u32,
+        source_value: 0u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 1u32
+    };
+    // v36: reloaded from Load64Frame (inst 1037)
+    vregs[36u64].origin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+        instruction: 1037u32,
+        source_value: 88u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    // v37: SpillAddress from FrameAddress (inst 1038)
+    vregs[37u64].origin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_SPILL_ADDRESS,
+        instruction: 1038u32,
+        source_value: 0u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    // v38: Load64 from SpillAddress (inst 1039)
+    vregs[38u64].origin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+        instruction: 1039u32,
+        source_value: 88u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    // v39: pre-call result buffer address (inst 1040)
+    vregs[39u64].origin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_SCALAR_ABI_ADDRESS,
+        instruction: 1040u32,
+        source_value: 555u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    // v40: post-call result buffer address (inst 1043)
+    vregs[40u64].origin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_SCALAR_ABI_ADDRESS,
+        instruction: 1043u32,
+        source_value: 555u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    // v41: post-call indirect load result (inst 1044)
+    vregs[41u64].origin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+        instruction: 1044u32,
+        source_value: 555u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    // v42: post-load CopyI64 result (inst 1045)
+    vregs[42u64].origin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+        instruction: 1045u32,
+        source_value: 555u32,
+        place: 0u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+
+    mutable rows: |rt|::SpillRows;
+    rows.has_word = true;
+    rows.word.key = 88u32;
+    rows.word.operand_count = 1u64;
+    rows.word.operands[0u64] = |rt|::ConstraintOperand {
+        operand: 0u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    // Instructions at positions 35..45 (all > MAX_BLOCK_INSTRUCTIONS=32):
+    // [35] SaveFloatingControl for op 77
+    insts[35u64].kind = |rt|::KIND_SAVE_FLOATING_CONTROL;
+    insts[35u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY,
+        operation: 77u32,
+        register: 0u32
+    };
+    insts[35u64].provenance.operation_count = 1u64;
+    insts[35u64].provenance.operations[0u64] = 77u32;
+
+    // [36] Store64 v34 -> spill(v34)
+    insts[36u64].kind = |rt|::KIND_STORE64;
+    insts[36u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_SPILL,
+        operation: 0u32,
+        register: 34u32
+    };
+    insts[36u64].operand_count = 2u64;
+    insts[36u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 34u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    insts[36u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 35u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    // [37] Load64Frame spill(v34) -> v36
+    insts[37u64].kind = |rt|::KIND_LOAD64_FRAME;
+    insts[37u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_SPILL,
+        operation: 0u32,
+        register: 34u32
+    };
+    insts[37u64].constraint = 88u32;
+    insts[37u64].operand_count = 1u64;
+    insts[37u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 36u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    // [38] FrameAddress spill(v34) -> v37
+    insts[38u64].kind = |rt|::KIND_FRAME_ADDRESS;
+    insts[38u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_SPILL,
+        operation: 0u32,
+        register: 34u32
+    };
+    insts[38u64].operand_count = 1u64;
+    insts[38u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 37u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    // [39] Load64 [v37] -> v38
+    insts[39u64].kind = |rt|::KIND_LOAD64;
+    insts[39u64].operand_count = 2u64;
+    insts[39u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 37u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    insts[39u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 38u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    // [40] FrameAddress boundary_result(op=77) -> v39 (carries provenance op 77)
+    insts[40u64].kind = |rt|::KIND_FRAME_ADDRESS;
+    insts[40u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY_RESULT,
+        operation: 77u32,
+        register: 0u32
+    };
+    insts[40u64].operand_count = 1u64;
+    insts[40u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 39u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    insts[40u64].provenance.operation_count = 1u64;
+    insts[40u64].provenance.operations[0u64] = 77u32;
+    insts[40u64].provenance.value_count = 1u64;
+    insts[40u64].provenance.values[0u64] = 555u32;
+
+    // [41] ForeignCall using v39 as indirect destination pointer
+    insts[41u64].kind = |rt|::KIND_FOREIGN_CALL;
+    insts[41u64].operand_count = 1u64;
+    insts[41u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 39u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    // [42] RestoreFloatingControl for op 77
+    insts[42u64].kind = |rt|::KIND_RESTORE_FLOATING_CONTROL;
+    insts[42u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY,
+        operation: 77u32,
+        register: 0u32
+    };
+    insts[42u64].provenance.operation_count = 1u64;
+    insts[42u64].provenance.operations[0u64] = 77u32;
+
+    // [43] FrameAddress boundary_result(op=77) -> v40
+    insts[43u64].kind = |rt|::KIND_FRAME_ADDRESS;
+    insts[43u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY_RESULT,
+        operation: 77u32,
+        register: 0u32
+    };
+    insts[43u64].operand_count = 1u64;
+    insts[43u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 40u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    insts[43u64].provenance.operation_count = 1u64;
+    insts[43u64].provenance.operations[0u64] = 77u32;
+    insts[43u64].provenance.value_count = 1u64;
+    insts[43u64].provenance.values[0u64] = 555u32;
+
+    // [44] Load64 [v40] -> v41
+    insts[44u64].kind = |rt|::KIND_LOAD64;
+    insts[44u64].operand_count = 2u64;
+    insts[44u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 40u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    insts[44u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 41u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    insts[44u64].provenance.operation_count = 1u64;
+    insts[44u64].provenance.operations[0u64] = 77u32;
+    insts[44u64].provenance.value_count = 1u64;
+    insts[44u64].provenance.values[0u64] = 555u32;
+
+    // [45] CopyI64 v41 -> v42
+    insts[45u64].kind = |rt|::KIND_COPY_I64;
+    insts[45u64].operand_count = 2u64;
+    insts[45u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 41u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    insts[45u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 42u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    insts[45u64].provenance.value_count = 1u64;
+    insts[45u64].provenance.values[0u64] = 555u32;
+
+    mutable rec: |rt|::SelectedNormalizedForeignCall;
+    rec.instruction = 1041u32;
+    rec.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
+    rec.invocation_site_operation = 77u32;
+    rec.result_kind = |rt|::RESULT_KIND_SCALAR;
+    rec.scalar_source_value = 555u32;
+    rec.scalar_type = |rt|::SCALAR_TYPE_I64;
+    rec.scalar_byte_size = 8u64;
+    rec.scalar_alignment = 8u64;
+    rec.has_result_placement = true;
+    rec.result_placement.byte_size = 8u64;
+    rec.result_placement.alignment = 8u64;
+    rec.result_placement.is_complete_scalar_result = true;
+    rec.result_placement.location_count = 1u64;
+    rec.result_placement.locations[0u64] = |rt|::ValueLocation { kind: |rt|::LOCATION_INDIRECT, value_byte_offset: 0u32 };
+    rec.requires_floating_control_preservation = true;
+
+    mutable term: |rt|::SelectedBlockTerminator;
+
+    let res: |rt|::ReturnTransport = |rt|::resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec);
+    require_true(res.valid && res.call_position == 41u64 && res.has_restore_position && res.restore_position == 42u64 && res.normalization_position == 46u64
+        && res.result_register_count == 1u64 && res.result_registers[0u64] == 42u32);
+
+    let saved: |rt|::LookupU64 = |rt|::save_position_slice(
+        @vregs[0u64..44u64],
+        @slots[0u64..24u64],
+        @mem_ids[0u64..20u64],
+        @insts[0u64..48u64],
+        @rec,
+        41u64,
+        @rows
+    );
+    require_true(saved.found && saved.value == 35u64);
+    require_true(|rt|::reloads_argument_slice(
+        @vregs[0u64..44u64],
+        @slots[0u64..24u64],
+        @mem_ids[0u64..20u64],
+        @insts[0u64..48u64],
+        37u64,
+        @rows,
+        88u32,
+        |rt|::SCALAR_TYPE_I64
+    ));
+
+    // Negative twin 1: wrong load width at index 44 fails resolve_slice closed.
+    insts[44u64].kind = |rt|::KIND_LOAD32;
+    require_true(!|rt|::resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec).valid);
+    insts[44u64].kind = |rt|::KIND_LOAD64;
+
+    // Negative twin 2: duplicate call instruction ID fails resolve_slice closed.
+    insts[47u64].id = 1041u32;
+    require_true(!|rt|::resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec).valid);
+    insts[47u64].id = 1047u32;
+
+    // Negative twin 3: memory access recorded at index 19 (> MAX_MEMORY_ACCESSES=16) invalidates reload & save_position.
+    mem_ids[19u64] = 1037u32;
+    require_true(!|rt|::reloads_argument_slice(
+        @vregs[0u64..44u64],
+        @slots[0u64..24u64],
+        @mem_ids[0u64..20u64],
+        @insts[0u64..48u64],
+        37u64,
+        @rows,
+        88u32,
+        |rt|::SCALAR_TYPE_I64
+    ));
+    require_true(!|rt|::save_position_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @mem_ids[0u64..20u64], @insts[0u64..48u64], @rec, 41u64, @rows).found);
+}
