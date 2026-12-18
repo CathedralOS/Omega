@@ -18,10 +18,15 @@ data ComplexityParseState {
     has_analysis_limit: bool;
     analysis_limit: u64;
     has_machine: bool;
+    machine_arg_index: u64;
     has_helper: bool;
+    helper_arg_index: u64;
     has_measurements: bool;
+    measurements_arg_index: u64;
     has_baseline_binary: bool;
+    baseline_binary_arg_index: u64;
     has_candidate_binary: bool;
+    candidate_binary_arg_index: u64;
 }
 
 machine complexity_flag_bit(
@@ -42,7 +47,8 @@ machine complexity_flag_bit(
 }
 
 machine finalize_complexity(
-    state: @ComplexityParseState
+    state: @ComplexityParseState,
+    verbose: bool
 ) -> |request|::Invocation {
     transition {
         state.has_baseline_binary != state.has_candidate_binary ->
@@ -69,8 +75,16 @@ machine finalize_complexity(
                     has_analysis_limit: state.has_analysis_limit,
                     analysis_limit: state.analysis_limit,
                     has_machine: state.has_machine,
+                    machine_arg_index: state.machine_arg_index,
                     has_helper: state.has_helper,
-                    has_measurements: state.has_measurements
+                    helper_arg_index: state.helper_arg_index,
+                    has_measurements: state.has_measurements,
+                    measurements_arg_index: state.measurements_arg_index,
+                    has_baseline_binary: state.has_baseline_binary,
+                    baseline_binary_arg_index: state.baseline_binary_arg_index,
+                    has_candidate_binary: state.has_candidate_binary,
+                    candidate_binary_arg_index: state.candidate_binary_arg_index,
+                    verbose: verbose
                 }
             }
     }
@@ -87,7 +101,7 @@ machine parse_complexity_loop(
     let current_index: u64 = args.index;
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
     transition next {
-        |argv|::ArgumentRead::End -> finalize_complexity(state),
+        |argv|::ArgumentRead::End -> finalize_complexity(state, args.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= output.length {
                 false -> |request|::Invocation::ReadError,
@@ -103,9 +117,11 @@ machine parse_complexity_loop(
                                     state.seen_flags = state.seen_flags | bit;
                                     transition {
                                         bit == 1u32 -> {
+                                            let value_index: u64 = args.index;
                                             match |cursor|::next_value(args, output) {
                                                 |argv|::ArgumentRead::Ok { length as _ } -> {
                                                     state.has_measurements = true;
+                                                    state.measurements_arg_index = value_index;
                                                     parse_complexity_loop(args, output, state)
                                                 },
                                                 |argv|::ArgumentRead::End ->
@@ -114,9 +130,11 @@ machine parse_complexity_loop(
                                             }
                                         },
                                         bit == 2u32 -> {
+                                            let value_index: u64 = args.index;
                                             match |cursor|::next_value(args, output) {
                                                 |argv|::ArgumentRead::Ok { length as _ } -> {
                                                     state.has_baseline_binary = true;
+                                                    state.baseline_binary_arg_index = value_index;
                                                     parse_complexity_loop(args, output, state)
                                                 },
                                                 |argv|::ArgumentRead::End ->
@@ -125,9 +143,11 @@ machine parse_complexity_loop(
                                             }
                                         },
                                         bit == 4u32 -> {
+                                            let value_index: u64 = args.index;
                                             match |cursor|::next_value(args, output) {
                                                 |argv|::ArgumentRead::Ok { length as _ } -> {
                                                     state.has_candidate_binary = true;
+                                                    state.candidate_binary_arg_index = value_index;
                                                     parse_complexity_loop(args, output, state)
                                                 },
                                                 |argv|::ArgumentRead::End ->
@@ -136,9 +156,11 @@ machine parse_complexity_loop(
                                             }
                                         },
                                         bit == 8u32 -> {
+                                            let value_index: u64 = args.index;
                                             match |cursor|::next_value(args, output) {
                                                 |argv|::ArgumentRead::Ok { length as _ } -> {
                                                     state.has_helper = true;
+                                                    state.helper_arg_index = value_index;
                                                     parse_complexity_loop(args, output, state)
                                                 },
                                                 |argv|::ArgumentRead::End ->
@@ -160,9 +182,11 @@ machine parse_complexity_loop(
                                             }
                                         },
                                         bit == 32u32 -> {
+                                            let value_index: u64 = args.index;
                                             match |cursor|::next_value(args, output) {
                                                 |argv|::ArgumentRead::Ok { length as _ } -> {
                                                     state.has_machine = true;
+                                                    state.machine_arg_index = value_index;
                                                     parse_complexity_loop(args, output, state)
                                                 },
                                                 |argv|::ArgumentRead::End ->
@@ -278,10 +302,15 @@ public machine parse_complexity(
         has_analysis_limit: false,
         analysis_limit: 0u64,
         has_machine: false,
+        machine_arg_index: 0u64,
         has_helper: false,
+        helper_arg_index: 0u64,
         has_measurements: false,
+        measurements_arg_index: 0u64,
         has_baseline_binary: false,
-        has_candidate_binary: false
+        baseline_binary_arg_index: 0u64,
+        has_candidate_binary: false,
+        candidate_binary_arg_index: 0u64
     };
     parse_complexity_loop(args, output, @mutable state)
 }

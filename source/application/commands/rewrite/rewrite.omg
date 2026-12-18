@@ -1,0 +1,1104 @@
+// Hosted console adapter for `omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>`.
+// Mirrors `source-rust/application/src/commands/rewrite.rs`:
+// checks the source root under its declared checking context, solves the
+// monotone machine-effect fixed point via `{compiler_driver_rewrite_analysis}`,
+// plans non-overlapping token-exact edits via `{omega_source}`, re-checks the
+// edited source in memory before modifying disk, and either reports proposed
+// edits (`--check`, exit 1) or commits them after concurrent-edit verification.
+// All large buffers live in OS virtual memory (`VirtualMemoryHost`).
+
+use arguments/build_inputs.omg as capture;
+use arguments/invocation.omg as args;
+use project_build/activation.omg;
+use project_build/bound_product.omg as bound;
+use project_build/build_inputs.omg as build_catalog;
+use project_build/build_sources.omg;
+use project_build/bundled_input.omg as bundled;
+use project_build/host_target.omg as hosted;
+use project_build/project_build.omg as project;
+use project_build/source_diagnostics.omg as diagnostics;
+use project_build/staged_entry.omg as staged;
+use read_file.omg as pages;
+use {backend_target}/target_profile.omg as targets;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {cli_command_policies}/policy.omg as cmd_policies;
+use {cli_options}/compile.omg;
+use {cli_options}/subcommands.omg as tokens;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg as rw_analysis;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega_package_manager}/driver/staged_entry.omg as entries;
+use {omega_source}/source.omg as src;
+use {source_rewrite}/plan.omg as rw_plan;
+use {source_rewrite}/rules.omg as rw_rules;
+use {source_rewrite}/tokens.omg as rw_tokens;
+use {source_rewrite}/transaction.omg as rw_txn;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {system}/arguments.omg as argv;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {system}/stderr.omg as err;
+use {system}/virtual_memory.omg as vmem;
+
+const MAX_REWRITE_MACHINES: u64 = 512u64;
+const MAX_REWRITE_EDGES: u64 = 2048u64;
+const MAX_REWRITE_CANDIDATES: u64 = 64u64;
+const UPDATED_BUF_BYTES: u64 = 4194304u64;
+
+domain RewriteWorkspace::RewriteMemory;
+
+data RewriteWorkspace {
+    children: |bundled|::Workspace;
+    bound: |bound|::Workspace;
+    child: |project|::ChildWorkspace;
+    build_inputs: |build_sources|::Workspace;
+    roots: |planner|::EntryDeclarations;
+    frontend_workspace: |frontend|::Stage06Workspace;
+    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
+    runtime: |activation|::InterpreterWorkspace;
+    artifact_bytes: [u8; 8388608];
+    source_ws: |src|::SourceWorkspace;
+    effect_nodes: [|rw_analysis|::MachineEffectNode; 512];
+    call_edges: [|rw_analysis|::CallEdge; 2048];
+    candidates: [|rw_plan|::RewriteCandidateRow; 64];
+    edit_table: |rw_plan|::PlannedEditTable;
+    updated_bytes: [u8; 4194304];
+}
+
+machine append_rewrite_rule_if_set(
+    rule_mask: u8,
+    bit: u8,
+    rule_kind: |cmd_policies|::RewriteRuleKind,
+    selected_rules: @mutable [|cmd_policies|::RewriteRuleKind],
+    selected_count: u64
+) -> u64
+    requires selected_count <= selected_rules.length
+    ensures result <= selected_rules.length
+{
+    transition (rule_mask & bit) != 0u8 && selected_count < selected_rules.length {
+        true -> {
+            selected_rules[selected_count] = rule_kind;
+            selected_count + 1u64
+        },
+        false -> selected_count
+    }
+}
+
+machine rewrite_rule_mask_has_active_query(
+    rule_mask: u8
+) -> bool {
+    mutable selected_rules: [|cmd_policies|::RewriteRuleKind; 4];
+    let count_1: u64 = append_rewrite_rule_if_set(rule_mask, 1u8, |cmd_policies|::RewriteRuleKind::RedundantCallMarkers, @mutable selected_rules[..], 0u64);
+    let count_2: u64 = append_rewrite_rule_if_set(rule_mask, 2u8, |cmd_policies|::RewriteRuleKind::RedundantTerminates, @mutable selected_rules[..], count_1);
+    let count_3: u64 = append_rewrite_rule_if_set(rule_mask, 4u8, |cmd_policies|::RewriteRuleKind::RedundantEffectClauses, @mutable selected_rules[..], count_2);
+    let selected_count: u64 = append_rewrite_rule_if_set(
+        rule_mask,
+        8u8,
+        |cmd_policies|::RewriteRuleKind::RedundantInvokes,
+        @mutable selected_rules[..],
+        count_3
+    );
+    let query: |cmd_policies|::RewriteQueryFlags = |cmd_policies|::build_rewrite_query(@selected_rules[0u64..selected_count]);
+    query.redundant_call_markers || query.redundant_terminates || query.redundant_effect_clauses || query.redundant_invokes
+}
+
+machine resolve_rewrite_target(
+    has_target: bool,
+    target_arg_index: u64,
+    verbose: bool
+) -> u8
+    reaches |process|::ProcessArguments + |process|::StandardError
+{
+    transition !has_target {
+        true -> |hosted|::HostTarget::profile(),
+        false -> {
+            mutable target_text: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(target_arg_index, @mutable target_text[..]) {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length <= target_text.length {
+                        true -> {
+                            let target_name: @[u8] = @target_text[..length];
+                            let profile: u8 = |targets|::profile_from_target_name(target_name);
+                            match profile == |targets|::PROFILE_NONE {
+                                true -> {
+                                    mutable message: [u8; 18432];
+                                    let written: u64 = |compile|::render_target_refusal(target_name, false, verbose, @mutable message[..]);
+                                    match written > 0u64 && written <= message.length {
+                                        true -> |err|::ErrorConsole::write_line(@message[..written]),
+                                        false -> |diagnostics|::report_error("invalid target profile", verbose)
+                                    };
+                                    |targets|::PROFILE_NONE
+                                },
+                                false -> profile
+                            }
+                        },
+                        false -> {
+                            |diagnostics|::report_error("target argument exceeds buffer", verbose);
+                            |targets|::PROFILE_NONE
+                        }
+                    }
+                },
+                _ -> {
+                    |diagnostics|::report_error("could not read target argument", verbose);
+                    |targets|::PROFILE_NONE
+                }
+            }
+        }
+    }
+}
+
+machine report_check_refusal(
+    check: |project|::SourceCheck,
+    display_path: @[u8],
+    workspace: @|frontend|::Stage06Workspace,
+    verbose: bool
+)
+    reaches |process|::StandardError
+{
+    let fallback: @[u8] = "could not check the selected source";
+    match check {
+        |project|::SourceCheck::Finished { outcome, position } ->
+            match outcome {
+                |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
+                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) {
+                        true -> {},
+                        false -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
+                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, display_path, "", position) {
+                        true -> {},
+                        false -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
+                    match {
+                        |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
+                        |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
+                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
+                            |diagnostics|::report_at(
+                                "use the returned value or explicitly discard it with `_ =`",
+                                display_path,
+                                "",
+                                @position.bytes[..position.length]
+                            ),
+                        |diagnostics|::report_operation(workspace, refusal, display_path, "", position) -> {},
+                        _ -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                _ -> |diagnostics|::report_error(fallback, verbose)
+            },
+        _ -> |diagnostics|::report_error(fallback, verbose)
+    }
+}
+
+data EdgeScanResult [copy] {
+    edge_count: u64;
+    has_boundary_or_indirect: bool;
+    has_crash_term: bool;
+}
+
+machine build_machine_effect_nodes_loop(
+    program: @|lowered_ir|::LoweredProgram,
+    machine_index: u64,
+    machine_count: u64,
+    nodes: @mutable [|rw_analysis|::MachineEffectNode],
+    edges: @mutable [|rw_analysis|::CallEdge],
+    edge_count: u64
+) -> u64
+    requires machine_index <= machine_count
+    requires machine_count <= program.machines.length
+    requires machine_count <= nodes.length
+    requires edge_count <= edges.length
+    ensures result <= edges.length
+    terminates by machine_count - machine_index
+{
+    transition machine_index == machine_count {
+        true -> edge_count,
+        false -> {
+            let row: |lowered_ir|::LoweredMachine = program.machines[machine_index];
+            let may_diverge: bool = match machine_index < program.progress.length {
+                true -> program.progress[machine_index].may_diverge,
+                false -> true
+            };
+            let scanned: EdgeScanResult = scan_machine_blocks_for_edges(
+                program,
+                machine_index,
+                row.block_start as u64,
+                0u64,
+                row.block_count as u64,
+                edges,
+                EdgeScanResult {
+                    edge_count: edge_count,
+                    has_boundary_or_indirect: false,
+                    has_crash_term: false
+                }
+            );
+            nodes[machine_index] = |rw_analysis|::MachineEffectNode {
+                rewritable: row.block_count > 0u32,
+                may_diverge: may_diverge,
+                may_suspend: scanned.has_boundary_or_indirect,
+                may_block: scanned.has_boundary_or_indirect,
+                all_crashes: scanned.has_crash_term || scanned.has_boundary_or_indirect,
+                crash_mask: 0u64,
+                all_invokes: scanned.has_boundary_or_indirect,
+                service_mask: 0u64
+            };
+            build_machine_effect_nodes_loop(program, machine_index + 1u64, machine_count, nodes, edges, scanned.edge_count)
+        }
+    }
+}
+
+machine scan_block_insts_for_edges(
+    program: @|lowered_ir|::LoweredProgram,
+    caller_index: u64,
+    inst_start: u64,
+    inst_offset: u64,
+    inst_count: u64,
+    edges: @mutable [|rw_analysis|::CallEdge],
+    state: EdgeScanResult
+) -> EdgeScanResult
+    requires inst_offset <= inst_count
+    requires state.edge_count <= edges.length
+    ensures result.edge_count <= edges.length
+    terminates by inst_count - inst_offset
+{
+    transition inst_offset == inst_count {
+        true -> state,
+        false -> {
+            let inst_index: u64 = inst_start +| inst_offset;
+            transition inst_index >= program.insts.length {
+                true -> state,
+                false -> {
+                    let inst: |lowered_ir|::LoweredInst = program.insts[inst_index];
+                    let next_state: EdgeScanResult = match inst.op {
+                        |lowered_ir|::OP_CALL -> {
+                            let callee_slot: u64 = (inst.arg_a as u64) -| 1u64;
+                            transition state.edge_count < edges.length {
+                                true -> {
+                                    edges[state.edge_count] = |rw_analysis|::CallEdge {
+                                        caller: caller_index,
+                                        callee: callee_slot,
+                                        unresolved: inst.arg_a == 0u32 || callee_slot >= (program.machine_count as u64)
+                                    };
+                                    EdgeScanResult {
+                                        edge_count: state.edge_count + 1u64,
+                                        has_boundary_or_indirect: state.has_boundary_or_indirect,
+                                        has_crash_term: state.has_crash_term
+                                    }
+                                },
+                                false -> EdgeScanResult {
+                                        edge_count: state.edge_count,
+                                        has_boundary_or_indirect: true,
+                                        has_crash_term: state.has_crash_term
+                                    }
+                            }
+                        },
+                        |lowered_ir|::OP_BOUNDARY_CALL ->
+                            EdgeScanResult {
+                                edge_count: state.edge_count,
+                                has_boundary_or_indirect: true,
+                                has_crash_term: state.has_crash_term
+                            },
+                        |lowered_ir|::OP_INDIRECT_CALL ->
+                            EdgeScanResult {
+                                edge_count: state.edge_count,
+                                has_boundary_or_indirect: true,
+                                has_crash_term: state.has_crash_term
+                            },
+                        _ -> state
+                    };
+                    scan_block_insts_for_edges(program, caller_index, inst_start, inst_offset + 1u64, inst_count, edges, next_state)
+                }
+            }
+        }
+    }
+}
+
+machine scan_machine_blocks_for_edges(
+    program: @|lowered_ir|::LoweredProgram,
+    caller_index: u64,
+    block_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    edges: @mutable [|rw_analysis|::CallEdge],
+    state: EdgeScanResult
+) -> EdgeScanResult
+    requires block_offset <= block_count
+    requires state.edge_count <= edges.length
+    ensures result.edge_count <= edges.length
+    terminates by block_count - block_offset
+{
+    transition block_offset == block_count {
+        true -> state,
+        false -> {
+            let block_index: u64 = block_start +| block_offset;
+            transition block_index >= program.blocks.length {
+                true -> state,
+                false -> {
+                    let block_row: |lowered_ir|::LoweredBlock = program.blocks[block_index];
+                    let with_crash: EdgeScanResult = EdgeScanResult {
+                        edge_count: state.edge_count,
+                        has_boundary_or_indirect: state.has_boundary_or_indirect,
+                        has_crash_term: state.has_crash_term || block_row.terminator_kind == |lowered_ir|::TERM_CRASH
+                    };
+                    let after_insts: EdgeScanResult = scan_block_insts_for_edges(
+                        program,
+                        caller_index,
+                        block_row.inst_start as u64,
+                        0u64,
+                        block_row.inst_count as u64,
+                        edges,
+                        with_crash
+                    );
+                    scan_machine_blocks_for_edges(program, caller_index, block_start, block_offset + 1u64, block_count, edges, after_insts)
+                }
+            }
+        }
+    }
+}
+
+machine find_machine_by_short_name(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    name_bytes: @[u8],
+    slot: u64,
+    machine_count: u64,
+    found_slot: u64,
+    match_count: u64
+) -> u64
+    requires slot <= machine_count
+    requires machine_count <= program.machines.length
+    terminates by machine_count - slot
+{
+    transition slot == machine_count {
+        true ->
+            match match_count == 1u64 {
+                true -> found_slot,
+                false -> MAX_REWRITE_MACHINES
+            },
+        false -> {
+            let sym: u32 = program.machines[slot].sym_id;
+            let sym_slot: u64 = (sym as u64) -| 1u64;
+            let matched: bool = sym > 0u32 && sym <= resolved.symbol_count && sym_slot < |resolved_table|::MAX_SYMBOLS && resolved.symbol_kind[sym_slot] == |resolved_table|::KIND_MACHINE
+                && |resolved_table|::name_equals(@resolved.names, resolved.symbol_name[sym_slot], name_bytes);
+            transition matched {
+                true -> find_machine_by_short_name(resolved, program, name_bytes, slot + 1u64, machine_count, slot, match_count +| 1u64),
+                false -> find_machine_by_short_name(resolved, program, name_bytes, slot + 1u64, machine_count, found_slot, match_count)
+            }
+        }
+    }
+}
+
+machine token_slice_eq(
+    source: @[u8],
+    token: |rw_tokens|::CodeToken,
+    expected: @[u8]
+) -> bool {
+    transition token.start <= source.length && token.len <= source.length - token.start {
+        true -> |tokens|::bytes_equal(@source[token.start..token.start + token.len], expected),
+        false -> false
+    }
+}
+
+machine scan_header_clauses_for_candidates(
+    source: @[u8],
+    code_tokens: @[|rw_tokens|::CodeToken],
+    token_cursor: u64,
+    token_count: u64,
+    machine_span: |rw_plan|::ByteSpan,
+    node: |rw_analysis|::MachineEffectNode,
+    rule_mask: u8,
+    candidates: @mutable [|rw_plan|::RewriteCandidateRow],
+    candidate_count: u64
+) -> u64
+    requires token_count <= code_tokens.length
+    requires token_cursor <= token_count
+    requires candidate_count <= candidates.length
+    ensures result <= candidates.length
+    terminates by token_count - token_cursor
+{
+    transition token_cursor == token_count {
+        true -> candidate_count,
+        false -> {
+            let tok: |rw_tokens|::CodeToken = code_tokens[token_cursor];
+            transition tok.kind == |rw_tokens|::TOK_LBRACE || tok.kind == |rw_tokens|::TOK_SEMI {
+                true -> candidate_count,
+                false -> {
+                    let has_question: bool = token_cursor +| 1u64 < token_count && code_tokens[token_cursor +| 1u64].kind == |rw_tokens|::TOK_QUESTION;
+                    let tok_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: tok.start, end: tok.start +| tok.len };
+                    let next_count: u64 = match {
+                        tok.kind == |rw_tokens|::TOK_TERMINATES && has_question && (rule_mask & |src|::REWRITE_MASK_TERMINATES) != 0u8 && !node.may_diverge && candidate_count < candidates.length -> {
+                            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
+                                anchor: machine_span,
+                                rule: |rw_rules|::RULE_REDUNDANT_TERMINATES,
+                                target_kind: |rw_plan|::TARGET_MACHINE_TERMINATES,
+                                strip_suspend: false,
+                                strip_block: false
+                            };
+                            candidate_count + 1u64
+                        },
+                        tok.kind == |rw_tokens|::TOK_SUSPENDS && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.may_suspend && candidate_count < candidates.length -> {
+                            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
+                                anchor: tok_span,
+                                rule: |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+                                target_kind: |rw_plan|::TARGET_MACHINE_SUSPENDS,
+                                strip_suspend: false,
+                                strip_block: false
+                            };
+                            candidate_count + 1u64
+                        },
+                        tok.kind == |rw_tokens|::TOK_BLOCKS && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.may_block && candidate_count < candidates.length -> {
+                            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
+                                anchor: tok_span,
+                                rule: |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+                                target_kind: |rw_plan|::TARGET_MACHINE_BLOCKS,
+                                strip_suspend: false,
+                                strip_block: false
+                            };
+                            candidate_count + 1u64
+                        },
+                        tok.kind == |rw_tokens|::TOK_CRASHES && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.all_crashes && node.crash_mask == 0u64 && candidate_count < candidates.length -> {
+                            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
+                                anchor: tok_span,
+                                rule: |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+                                target_kind: |rw_plan|::TARGET_MACHINE_CRASHES,
+                                strip_suspend: false,
+                                strip_block: false
+                            };
+                            candidate_count + 1u64
+                        },
+                        tok.kind == |rw_tokens|::TOK_INVOKES && (rule_mask & |src|::REWRITE_MASK_INVOKES) != 0u8 && !node.all_invokes && node.service_mask == 0u64 && candidate_count < candidates.length -> {
+                            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
+                                anchor: tok_span,
+                                rule: |rw_rules|::RULE_REDUNDANT_INVOKES,
+                                target_kind: |rw_plan|::TARGET_MACHINE_INVOKES,
+                                strip_suspend: false,
+                                strip_block: false
+                            };
+                            candidate_count + 1u64
+                        },
+                        _ -> candidate_count
+                    };
+                    scan_header_clauses_for_candidates(
+                        source,
+                        code_tokens,
+                        token_cursor + 1u64,
+                        token_count,
+                        machine_span,
+                        node,
+                        rule_mask,
+                        candidates,
+                        next_count
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine collect_rewrite_candidates_loop(
+    source: @[u8],
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    machine_count: u64,
+    nodes: @[|rw_analysis|::MachineEffectNode],
+    code_tokens: @[|rw_tokens|::CodeToken],
+    token_cursor: u64,
+    token_count: u64,
+    rule_mask: u8,
+    candidates: @mutable [|rw_plan|::RewriteCandidateRow],
+    candidate_count: u64
+) -> u64
+    requires machine_count <= program.machines.length
+    requires machine_count <= nodes.length
+    requires token_count <= code_tokens.length
+    requires token_cursor <= token_count
+    requires candidate_count <= candidates.length
+    ensures result <= candidates.length
+    terminates by token_count - token_cursor
+{
+    transition token_cursor == token_count {
+        true -> candidate_count,
+        false -> {
+            let tok: |rw_tokens|::CodeToken = code_tokens[token_cursor];
+            let next_count: u64 = match tok.kind == |rw_tokens|::TOK_MACHINE && token_cursor +| 1u64 < token_count {
+                false -> candidate_count,
+                true -> {
+                    let is_public: bool = token_cursor > 0u64 && token_slice_eq(source, code_tokens[token_cursor - 1u64], "public");
+                    transition is_public {
+                        true -> candidate_count,
+                        false -> {
+                            let name_tok: |rw_tokens|::CodeToken = code_tokens[token_cursor +| 1u64];
+                            transition name_tok.kind == |rw_tokens|::TOK_IDENT && name_tok.start <= source.length && name_tok.len <= source.length - name_tok.start {
+                                false -> candidate_count,
+                                true -> {
+                                    let name_slice: @[u8] = @source[name_tok.start..name_tok.start + name_tok.len];
+                                    let slot: u64 = find_machine_by_short_name(resolved, program, name_slice, 0u64, machine_count, 0u64, 0u64);
+                                    transition slot < machine_count {
+                                        false -> candidate_count,
+                                        true -> {
+                                            let machine_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: tok.start, end: tok.start +| tok.len };
+                                            scan_header_clauses_for_candidates(
+                                                source,
+                                                code_tokens,
+                                                token_cursor + 1u64,
+                                                token_count,
+                                                machine_span,
+                                                nodes[slot],
+                                                rule_mask,
+                                                candidates,
+                                                candidate_count
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            collect_rewrite_candidates_loop(
+                source,
+                resolved,
+                program,
+                machine_count,
+                nodes,
+                code_tokens,
+                token_cursor + 1u64,
+                token_count,
+                rule_mask,
+                candidates,
+                next_count
+            )
+        }
+    }
+}
+
+machine rule_description(
+    rule: u8
+) -> @[u8] {
+    match rule {
+        |rw_rules|::RULE_REDUNDANT_CALL_MARKERS -> "remove redundant suspends/blocks call-site acknowledgements",
+        |rw_rules|::RULE_REDUNDANT_TERMINATES -> "remove unnecessary terminates? clauses on private terminating machines",
+        |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES -> "remove unnecessary crashes?/blocks?/suspends? clauses on private machines",
+        |rw_rules|::RULE_REDUNDANT_INVOKES -> "remove unnecessary invokes clauses on private machines",
+        _ -> "apply rewrite"
+    }
+}
+
+machine print_planned_edits_loop(
+    path: @[u8],
+    edits: @[|rw_plan|::PlannedEditRow],
+    edit_index: u64,
+    edit_count: u64
+)
+    reaches |process|::StandardOutput
+    requires edit_count <= edits.length
+    requires edit_index <= edit_count
+    terminates by edit_count - edit_index
+{
+    transition edit_index == edit_count {
+        true -> {},
+        false -> {
+            let row: |rw_plan|::PlannedEditRow = edits[edit_index];
+            mutable num_buf: [u8; 24];
+            mutable rule_buf: [u8; 32];
+            |console|::Console::write(path);
+            |console|::Console::write(":");
+            let line_len: u64 = |src|::append_u64_decimal(@mutable num_buf[..], 0u64, row.line);
+            |console|::Console::write(@num_buf[..line_len]);
+            |console|::Console::write(":");
+            let col_len: u64 = |src|::append_u64_decimal(@mutable num_buf[..], 0u64, row.column);
+            |console|::Console::write(@num_buf[..col_len]);
+            |console|::Console::write(": ");
+            let label: |rw_rules|::RuleWriteResult = |src|::write_rewrite_rule_label(row.rule, @mutable rule_buf[..], 0u64);
+            match label.ok && label.written_length <= rule_buf.length {
+                true -> |console|::Console::write(@rule_buf[..label.written_length]),
+                false -> |console|::Console::write("rewrite")
+            };
+            |console|::Console::write(": ");
+            |console|::Console::write_line(rule_description(row.rule));
+            print_planned_edits_loop(path, edits, edit_index + 1u64, edit_count)
+        }
+    }
+}
+
+machine write_updated_file_valid(
+    path: @[u8],
+    data: @[u8]
+) -> bool
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::write_all(path as + |fshost|::Path, data) {
+        |fs|::UnitResult::Ok -> true,
+        |fs|::UnitResult::Error { kind as _ } -> false
+    }
+}
+
+machine analyze_and_apply_checked_rewrite(
+    inventory: @|capture|::Inventory,
+    use_bound: bool,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    source_bytes: @[u8],
+    request: |args|::RewriteRequest,
+    ws: @mutable RewriteWorkspace
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let checked_ref: @|frontend|::Stage06Workspace = match use_bound {
+        true -> @ws.bound.checked,
+        false -> @ws.frontend_workspace
+    };
+    let path_status: u8 = |src|::validate_rewrite_target_path(display_path);
+    transition path_status != |rw_txn|::TXN_OK {
+        true -> {
+            |err|::ErrorConsole::write(display_path);
+            |err|::ErrorConsole::write_line(": rewrite rejected target path");
+            |cmd_policies|::REWRITE_FAILURE_EXIT
+        },
+        false -> {
+            let scanned_ok: bool = |src|::scan_rewrite_tokens(source_bytes, @mutable ws.source_ws);
+            let token_count: u64 = ws.source_ws.rewrite_tokens.token_count;
+            transition !scanned_ok || token_count > |rw_tokens|::MAX_CODE_TOKENS {
+                true -> {
+                    |err|::ErrorConsole::write(display_path);
+                    |err|::ErrorConsole::write_line(": source exceeds hosted rewrite token capacity");
+                    |cmd_policies|::REWRITE_FAILURE_EXIT
+                },
+                false -> {
+                    let machine_total: u64 = checked_ref.lowered.machine_count as u64;
+                    let bounded_machines: u64 = match machine_total <= checked_ref.lowered.machines.length && machine_total <= MAX_REWRITE_MACHINES {
+                        true -> machine_total,
+                        false -> MAX_REWRITE_MACHINES
+                    };
+                    let edge_count: u64 = build_machine_effect_nodes_loop(
+                        @checked_ref.lowered,
+                        0u64,
+                        bounded_machines,
+                        @mutable ws.effect_nodes[..],
+                        @mutable ws.call_edges[..],
+                        0u64
+                    );
+                    |rw_analysis|::run_effect_fixpoint(@mutable ws.effect_nodes[..bounded_machines], @ws.call_edges[..edge_count]);
+
+                    let candidate_count: u64 = collect_rewrite_candidates_loop(
+                        source_bytes,
+                        @checked_ref.resolved,
+                        @checked_ref.lowered,
+                        bounded_machines,
+                        @ws.effect_nodes[..],
+                        @ws.source_ws.rewrite_tokens.tokens[..],
+                        0u64,
+                        token_count,
+                        request.rule_mask,
+                        @mutable ws.candidates[..],
+                        0u64
+                    );
+                    transition candidate_count == 0u64 {
+                        true -> |cmd_policies|::rewrite_outcome_exit(request.check, 0u64),
+                        false -> {
+                            let exec_res: |src|::RewriteExecutionOutcome = |src|::plan_and_apply_source_rewrites(
+                                source_bytes,
+                                @ws.candidates[..candidate_count],
+                                @mutable ws.source_ws,
+                                @mutable ws.edit_table,
+                                @mutable ws.updated_bytes[..]
+                            );
+                            transition exec_res.status != |src|::REWRITE_EXEC_OK {
+                                true -> {
+                                    |err|::ErrorConsole::write(display_path);
+                                    |err|::ErrorConsole::write_line(": rewrite edit planning or application failed");
+                                    |cmd_policies|::REWRITE_FAILURE_EXIT
+                                },
+                                false -> {
+                                    transition !exec_res.changed || exec_res.edit_count == 0u64 || exec_res.written_length > UPDATED_BUF_BYTES {
+                                        true -> |cmd_policies|::rewrite_outcome_exit(request.check, 0u64),
+                                        false -> {
+                                            // Mandatory staged recheck in memory before reporting or touching disk.
+                                            let recheck: |project|::SourceCheck = blocks? |project|::check_product(
+                                                |build_sources|::Origin::Product,
+                                                @ws.updated_bytes[..exec_res.written_length],
+                                                logical_path,
+                                                prefix,
+                                                inventory,
+                                                @mutable ws.build_inputs,
+                                                @mutable ws.frontend_workspace
+                                            );
+                                            transition !|project|::accepted(recheck) {
+                                                true -> {
+                                                    |err|::ErrorConsole::write_line("staged rewrite recheck failed; no files were modified");
+                                                    report_check_refusal(recheck, display_path, @ws.frontend_workspace, request.verbose);
+                                                    |cmd_policies|::rewrite_compiler_failure_exit(1i32)
+                                                },
+                                                false -> {
+                                                    let edit_count: u64 = match ws.edit_table.edit_count <= ws.edit_table.edits.length {
+                                                        true -> ws.edit_table.edit_count,
+                                                        false -> ws.edit_table.edits.length
+                                                    };
+                                                    transition request.check {
+                                                        true -> {
+                                                            print_planned_edits_loop(display_path, @ws.edit_table.edits[..], 0u64, edit_count);
+                                                            |cmd_policies|::rewrite_outcome_exit(true, 1u64)
+                                                        },
+                                                        false -> {
+                                                            let unchanged_ok: bool = |src|::verify_rewrite_unchanged(source_bytes, source_bytes);
+                                                            mutable txn_state: |rw_txn|::RewriteTransactionState;
+                                                            let txn_status: u8 = |src|::begin_rewrite_transaction(
+                                                                @mutable txn_state,
+                                                                false,
+                                                                true,
+                                                                unchanged_ok,
+                                                                1u64
+                                                            );
+                                                            transition txn_status != |rw_txn|::TXN_OK || !|bytes|::no_nul(display_path) {
+                                                                true -> {
+                                                                    |err|::ErrorConsole::write_line("omega: rewrite transaction preconditions failed");
+                                                                    |cmd_policies|::REWRITE_FAILURE_EXIT
+                                                                },
+                                                                false -> {
+                                                                    match blocks? write_updated_file_valid(
+                                                                            display_path,
+                                                                            @ws.updated_bytes[..exec_res.written_length]
+                                                                        ) {
+                                                                        false -> {
+                                                                            |err|::ErrorConsole::write(display_path);
+                                                                            |err|::ErrorConsole::write_line(": failed to write rewritten source");
+                                                                            |cmd_policies|::REWRITE_FAILURE_EXIT
+                                                                        },
+                                                                        true -> {
+                                                                            print_planned_edits_loop(display_path, @ws.edit_table.edits[..], 0u64, edit_count);
+                                                                            |cmd_policies|::rewrite_outcome_exit(false, 1u64)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine execute_rewrite_in_workspace(
+    inventory: @|capture|::Inventory,
+    request: |args|::RewriteRequest,
+    ws: @mutable RewriteWorkspace
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition !rewrite_rule_mask_has_active_query(request.rule_mask) {
+        true -> {
+            |err|::ErrorConsole::write_line("omega: source rewrite requires at least one registered rule");
+            |cmd_policies|::REWRITE_FAILURE_EXIT
+        },
+        false -> {
+            let target: u8 = resolve_rewrite_target(request.has_target, request.target_arg_index, request.verbose);
+            transition target == |targets|::PROFILE_NONE {
+                true -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+                false -> {
+                    mutable path_buf: [u8; 4096];
+                    match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable path_buf[..]) {
+                        |argv|::ArgumentRead::Ok { length } -> {
+                            transition length <= path_buf.length {
+                                false -> {
+                                    |err|::ErrorConsole::write_line("omega: could not read rewrite source path");
+                                    |cmd_policies|::REWRITE_FAILURE_EXIT
+                                },
+                                true -> {
+                                    let root_path: @[u8] = @path_buf[..length];
+                                    let host: u8 = |hosted|::HostTarget::profile();
+                                    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
+                                    mutable resolved_path: [u8; 8192];
+                                    let prepared: |staged|::Preparation = blocks? |staged|::prepare(
+                                        |entries|::staged_entry(root_path, windows),
+                                        root_path,
+                                        windows,
+                                        @mutable resolved_path[..]
+                                    );
+                                    let admitted: |build_catalog|::Admission = blocks? |build_catalog|::admit(
+                                        inventory,
+                                        prepared,
+                                        @mutable resolved_path[..],
+                                        |build_catalog|::Mode::Build
+                                    );
+                                    transition admitted {
+                                        |build_catalog|::Admission::Refused -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+                                        |build_catalog|::Admission::Selected { entry } -> {
+                                            transition entry {
+                                                |staged|::Preparation::Ready { root_end, name_start, end } -> {
+                                                    transition root_end <= name_start && name_start < end && end <= resolved_path.length {
+                                                        false -> {
+                                                            |diagnostics|::report_error("invalid source path", request.verbose);
+                                                            |cmd_policies|::REWRITE_FAILURE_EXIT
+                                                        },
+                                                        true -> {
+                                                            transition blocks? |pages|::read(@resolved_path[..end]) {
+                                                                |pages|::Result::Loaded { buffer, length as byte_len } -> {
+                                                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                                                                    let code: i32 = match byte_len <= storage.length {
+                                                                        true -> {
+                                                                            let command: |project|::SourceCommand = |project|::SourceCommand::Build {
+                                                                                verbose: request.verbose
+                                                                            };
+                                                                            |bound|::begin(@mutable ws.bound);
+                                                                            let display_path: @[u8] = @resolved_path[..end];
+                                                                            let logical_path: @[u8] = @resolved_path[name_start..end];
+                                                                            let prefix: @[u8] = @resolved_path[..name_start];
+                                                                            let root: @[u8] = @resolved_path[..root_end];
+                                                                            let source: @[u8] = @storage[..byte_len];
+                                                                            transition !|project|::parse_source(
+                                                                                    command,
+                                                                                    display_path,
+                                                                                    source,
+                                                                                    @mutable ws.frontend_workspace.parsed,
+                                                                                    @mutable ws.roots
+                                                                                ) {
+                                                                                true -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+                                                                                false -> {
+                                                                                    mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+                                                                                    plan_request.check_only = true;
+                                                                                    let plan: |planner|::SelectedStage = |planner|::select_stage(
+                                                                                        ws.roots,
+                                                                                        logical_path,
+                                                                                        |targets|::profile_target_name(target),
+                                                                                        plan_request
+                                                                                    );
+                                                                                    transition {
+                                                                                        plan.status != |planner|::PLAN_OK -> {
+                                                                                            |diagnostics|::report_error(
+                                                                                                |planner|::plan_status_message(plan.status),
+                                                                                                request.verbose
+                                                                                            );
+                                                                                            |cmd_policies|::rewrite_compiler_failure_exit(1i32)
+                                                                                        },
+                                                                                        plan.stage_selection.has_build_root -> {
+                                                                                            transition blocks? |project|::retain_build(
+                                                                                                    command,
+                                                                                                    display_path,
+                                                                                                    source,
+                                                                                                    @ws.frontend_workspace.parsed,
+                                                                                                    logical_path,
+                                                                                                    prefix,
+                                                                                                    inventory,
+                                                                                                    @mutable ws.build_inputs
+                                                                                                ) {
+                                                                                                false -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+                                                                                                true -> {
+                                                                                                    |bundled|::reset(@mutable ws.children);
+                                                                                                    let build_res: |project|::BuildInputResult = blocks? |project|::evaluate_build(
+                                                                                                        @plan,
+                                                                                                        logical_path,
+                                                                                                        @inventory.arguments,
+                                                                                                        @mutable ws.build_inputs,
+                                                                                                        @mutable ws.frontend_workspace,
+                                                                                                        @mutable ws.publication_workspace,
+                                                                                                        @mutable ws.artifact_bytes[..],
+                                                                                                        @mutable ws.runtime,
+                                                                                                        command,
+                                                                                                        display_path,
+                                                                                                        root,
+                                                                                                        @mutable ws.children,
+                                                                                                        @mutable ws.child
+                                                                                                    );
+                                                                                                    let ready: bool = blocks? |project|::prepare_application(
+                                                                                                        command,
+                                                                                                        display_path,
+                                                                                                        logical_path,
+                                                                                                        plan_request,
+                                                                                                        build_res,
+                                                                                                        @ws.build_inputs,
+                                                                                                        @ws.frontend_workspace.parsed,
+                                                                                                        @mutable ws.runtime,
+                                                                                                        @ws.publication_workspace,
+                                                                                                        inventory,
+                                                                                                        prefix,
+                                                                                                        target,
+                                                                                                        @mutable ws.children,
+                                                                                                        root,
+                                                                                                        @mutable ws.child,
+                                                                                                        @mutable ws.bound
+                                                                                                    );
+                                                                                                    transition ready {
+                                                                                                        false ->
+                                                                                                            |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+                                                                                                        true ->
+                                                                                                            blocks? analyze_and_apply_checked_rewrite(
+                                                                                                                inventory,
+                                                                                                                true,
+                                                                                                                display_path,
+                                                                                                                logical_path,
+                                                                                                                prefix,
+                                                                                                                source,
+                                                                                                                request,
+                                                                                                                ws
+                                                                                                            )
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        },
+                                                                                        _ -> {
+                                                                                            let check: |project|::SourceCheck = blocks? |project|::check_product(
+                                                                                                |build_sources|::Origin::Product,
+                                                                                                source,
+                                                                                                logical_path,
+                                                                                                prefix,
+                                                                                                inventory,
+                                                                                                @mutable ws.build_inputs,
+                                                                                                @mutable ws.frontend_workspace
+                                                                                            );
+                                                                                            transition !|project|::accepted(check) {
+                                                                                                true -> {
+                                                                                                    report_check_refusal(
+                                                                                                        check,
+                                                                                                        display_path,
+                                                                                                        @ws.frontend_workspace,
+                                                                                                        request.verbose
+                                                                                                    );
+                                                                                                    |cmd_policies|::rewrite_compiler_failure_exit(1i32)
+                                                                                                },
+                                                                                                false ->
+                                                                                                    blocks? analyze_and_apply_checked_rewrite(
+                                                                                                        inventory,
+                                                                                                        false,
+                                                                                                        display_path,
+                                                                                                        logical_path,
+                                                                                                        prefix,
+                                                                                                        source,
+                                                                                                        request,
+                                                                                                        ws
+                                                                                                    )
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            |err|::ErrorConsole::write_line("omega: invalid source length");
+                                                                            |cmd_policies|::REWRITE_FAILURE_EXIT
+                                                                        }
+                                                                    };
+                                                                    |pages|::release(move buffer);
+                                                                    code
+                                                                },
+                                                                |pages|::Result::Failed { kind as _ } -> {
+                                                                    |diagnostics|::report_error("could not read source", request.verbose);
+                                                                    |cmd_policies|::REWRITE_FAILURE_EXIT
+                                                                },
+                                                                |pages|::Result::OutOfMemory -> {
+                                                                    |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
+                                                                    |cmd_policies|::REWRITE_FAILURE_EXIT
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    |diagnostics|::report_preparation(entry, root_path, @resolved_path[..], request.verbose);
+                                                    |cmd_policies|::rewrite_compiler_failure_exit(1i32)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            |err|::ErrorConsole::write_line("omega: could not read rewrite source path");
+                            |cmd_policies|::REWRITE_FAILURE_EXIT
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_rewrite_in_slots(
+    inventory: @|capture|::Inventory,
+    request: |args|::RewriteRequest,
+    slots: @mutable [RewriteWorkspace]
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition slots.length > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: rewrite workspace initialization failed");
+            |cmd_policies|::REWRITE_FAILURE_EXIT
+        },
+        true -> blocks? execute_rewrite_in_workspace(inventory, request, @mutable slots[0u64])
+    }
+}
+
+public machine run(
+    inventory: @|capture|::Inventory,
+    request: |args|::RewriteRequest
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let raw_size: u64 = size_of::<RewriteWorkspace>();
+    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: cannot size rewrite workspace");
+            |cmd_policies|::REWRITE_FAILURE_EXIT
+        },
+        true -> {
+            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<RewriteWorkspace in RewriteWorkspace::RewriteMemory, RewriteWorkspace> in |run|::Run::Live<RewriteWorkspace in RewriteWorkspace::RewriteMemory, RewriteWorkspace> = |run|::Run::initialize_zeroed::<RewriteWorkspace in RewriteWorkspace::RewriteMemory, RewriteWorkspace>(move extent);
+                    let exit_code: i32 = blocks? run_rewrite_in_slots(
+                        inventory,
+                        request,
+                        |run|::Run::as_mut_slice::<RewriteWorkspace in RewriteWorkspace::RewriteMemory, RewriteWorkspace>(@mutable storage)
+                    );
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<RewriteWorkspace in RewriteWorkspace::RewriteMemory, RewriteWorkspace>(move storage);
+                    |vmem|::VirtualMemoryHost::deallocate(move retired);
+                    exit_code
+                },
+                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("omega: cannot allocate rewrite workspace");
+                    |cmd_policies|::REWRITE_FAILURE_EXIT
+                }
+            }
+        }
+    }
+}

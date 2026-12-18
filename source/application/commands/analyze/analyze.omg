@@ -236,26 +236,23 @@ machine write_new_file(
     terminates?
     requires |bytes|::no_nul(path)
 {
-    match blocks? |fs|::Filesystem::open(path as + |fshost|::Path) {
+    match blocks? |fs|::Filesystem::create_new(path as + |fshost|::Path) {
+        |fs|::OpenResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::AlreadyExists -> FileCreateOutcome::AlreadyExists,
+                _ -> FileCreateOutcome::OpenFailed
+            },
         |fs|::OpenResult::Ok { file } -> {
-            _ = blocks? |fs|::Filesystem::close(file);
-            FileCreateOutcome::AlreadyExists
-        },
-        |fs|::OpenResult::Error { kind as _ } ->
-            match blocks? |fs|::Filesystem::create(path as + |fshost|::Path) {
-                |fs|::OpenResult::Error { kind as _ } -> FileCreateOutcome::OpenFailed,
-                |fs|::OpenResult::Ok { file } -> {
-                    let wrote: bool = blocks? write_file_loop(file, data, 0u64);
-                    match blocks? |fs|::Filesystem::close(file) {
-                        |fs|::UnitResult::Ok ->
-                            match wrote {
-                                true -> FileCreateOutcome::Ok,
-                                false -> FileCreateOutcome::WriteFailed
-                            },
-                        |fs|::UnitResult::Error { kind as _ } -> FileCreateOutcome::CloseFailed
-                    }
-                }
+            let wrote: bool = blocks? write_file_loop(file, data, 0u64);
+            match blocks? |fs|::Filesystem::close(file) {
+                |fs|::UnitResult::Ok ->
+                    match wrote {
+                        true -> FileCreateOutcome::Ok,
+                        false -> FileCreateOutcome::WriteFailed
+                    },
+                |fs|::UnitResult::Error { kind as _ } -> FileCreateOutcome::CloseFailed
             }
+        }
     }
 }
 

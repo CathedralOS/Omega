@@ -39,7 +39,7 @@ public machine parse(
     mutable args: |cursor|::Arguments = |cursor|::Arguments { index: 1, verbose: false };
     let first: |argv|::ArgumentRead = |cursor|::next_argument(@mutable args, output, false);
     transition first {
-        |argv|::ArgumentRead::End -> |request|::Invocation::Unavailable,
+        |argv|::ArgumentRead::End -> |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingRoot },
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= output.length {
                 false -> |request|::Invocation::ReadError,
@@ -60,7 +60,11 @@ public machine parse(
                         |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "help") ->
                             |request|::Invocation::Help,
                         |tokens|::bytes_equal(token, "--version") || |tokens|::bytes_equal(token, "-V") -> parse_version(@mutable args, output),
-                        _ -> |request|::Invocation::Unavailable
+                        args.index > 0 -> {
+                            args.index = args.index - 1;
+                            blocks? |build_args|::parse_build(true, @mutable args, output, names, inputs)
+                        },
+                        _ -> |request|::Invocation::ReadError
                     }
                 }
             }
