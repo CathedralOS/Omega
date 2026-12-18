@@ -4597,6 +4597,7 @@ public machine test_narrow_index_preserves_the_measured_slice()
     let body: u32 = |lpir|::append_block(@mutable program);
     let base: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_LOAD_LOCAL, slice, items, 0, 0);
     let offset: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U32, index, 0, 0);
+    let widened: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_CAST, |tside|::TYPE_U64, offset, 0, 0);
     let read: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_INDEX_READ, |tside|::TYPE_U8, base, offset, 0);
     |lpir|::set_block_terminator(@mutable program, body, |lpir|::TERM_RETURN, read, 0, 0, 0);
     program.machines[0] = |lpir|::LoweredMachine {
@@ -4643,18 +4644,20 @@ public machine test_narrow_index_preserves_the_measured_slice()
     program.comparison_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
-    require_ok(verdict.admitted && last == 5);
+    require_ok(verdict.admitted && last == 6 && read == 4);
+    require_ok(verdict.guarded_index[3].collection == base && verdict.guarded_index[3].index == offset);
+    program.insts[3].arg_b = widened;
     |lpir|::rebuild_comparison_index(@mutable program);
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
-    require_ok(verdict.admitted);
-    program.insts[4].imm_u64 = 4;
+    require_ok(verdict.admitted && verdict.guarded_index[3].collection == base && verdict.guarded_index[3].index == widened);
+    program.insts[5].imm_u64 = 4;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
     program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 4294967296, maximum: 4294967296 };
-    program.insts[4].imm_u64 = 4294967295;
+    program.insts[5].imm_u64 = 4294967295;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted);
-    program.insts[4].imm_u64 = 3;
+    program.insts[5].imm_u64 = 3;
     program.comparisons[0].carrier = |tside|::TYPE_U64;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
