@@ -3342,6 +3342,7 @@ machine finish_application(
 {
     transition planned {
         |local|::PlanResult::InvalidDependencies { reason } -> fail_child(command, display_path, child_reason(reason)),
+        |local|::PlanResult::NeedsProviders -> fail_child(command, display_path, "Build inputs still require Product provider admission"),
         |local|::PlanResult::NeedsPackages -> fail_child(command, display_path, "Build inputs still require package and provider admission"),
         |local|::PlanResult::InvalidCount -> {
             mutable message: [u8; 8192];
