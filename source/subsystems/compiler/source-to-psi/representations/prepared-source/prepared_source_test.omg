@@ -682,3 +682,209 @@ public machine test_constant_reads_unbounded_scratch_exceeds_legacy_cap(
     require_ok(!|cr|::is_pure_literal_initializer_with_scratch(@exprs[..], @children[..], 0u64, @mutable stack_scratch[..], @mutable visited_scratch[..]));
     require_ok(!|cr|::should_omit_constant_read_with_scratch(@read_desc, @exprs[..], @children[..], @mutable stack_scratch[..], @mutable visited_scratch[..]));
 }
+
+machine fill_reverse_const_inputs(
+    values: @mutable [|val|::ValueInputs],
+    const_decls: @mutable [|val|::ConstDeclEntry],
+    item_index: u64,
+    item_count: u64,
+    source_id: u64
+)
+    requires item_count <= 1024u64 && item_count <= values.length && item_count <= const_decls.length && item_index <= item_count
+    terminates by item_count - item_index
+{
+    transition item_index < item_count {
+        false -> {},
+        true -> {
+            let reverse_rank: u64 = item_count - item_index;
+            let symbol_index: u32 = reverse_rank as u32;
+            let handle_value: u32 = (reverse_rank + 1000u64) as u32;
+            values[item_index] = |val|::ValueInputs {
+                source_identity: source_id,
+                value_kind: |val|::VAL_CONSTANT,
+                constant_symbol: sym(symbol_index, 1u32),
+                owner: sym(0u32, 0u32),
+                site: 0u32,
+                expression: 0u32,
+                carrier: 0u32,
+                targets: |val|::TARGET_NONE,
+                extra_const_count: 0u64,
+                extra_consts: empty_extras()
+            };
+            const_decls[item_index] = |val|::ConstDeclEntry { handle: handle_value, symbol: sym(symbol_index, 1u32) };
+            fill_reverse_const_inputs(values, const_decls, item_index + 1u64, item_count, source_id)
+        }
+    }
+}
+
+machine fill_entries_and_schemas(
+    entries: @mutable [|ps|::EntryBinding],
+    schemas: @mutable [|ps|::DomainSchema],
+    entry_index: u64,
+    entry_count: u64,
+    source_id: u64
+)
+    requires entry_count <= 1024u64 && entry_count <= entries.length && entry_count <= schemas.length && entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    transition entry_index < entry_count {
+        false -> {},
+        true -> {
+            let app_handle: u32 = (entry_index + 1u64) as u32;
+            let machine_sym_index: u32 = (entry_index + 200u64) as u32;
+            let domain_id: u32 = (entry_index + 500u64) as u32;
+            entries[entry_index] = |ps|::EntryBinding {
+                application: |ps|::entry_application_new(source_id, app_handle),
+                machine_symbol: sym(machine_sym_index, 1u32)
+            };
+            schemas[entry_index] = |ps|::DomainSchema {
+                declaration: sym(app_handle, 1u32),
+                ok: true,
+                semantic_domain_id: domain_id
+            };
+            fill_entries_and_schemas(entries, schemas, entry_index + 1u64, entry_count, source_id)
+        }
+    }
+}
+
+machine verify_sorted_constant_handles(
+    handles: @[u32],
+    handle_index: u64,
+    handle_count: u64
+)
+    requires handle_count <= 1024u64 && handle_count <= handles.length && handle_index <= handle_count
+    terminates by handle_count - handle_index
+    crashes? Trap
+{
+    transition handle_index < handle_count {
+        false -> {},
+        true -> {
+            let expected: u32 = (handle_index + 1001u64) as u32;
+            require_ok(handles[handle_index] == expected);
+            verify_sorted_constant_handles(handles, handle_index + 1u64, handle_count)
+        }
+    }
+}
+
+public machine test_prepared_source_values_and_snapshot_unbounded_slices(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+{
+    let issuer: |ps|::PreparationIssuer = |ps|::PreparationIssuer { seal: 1u8 };
+    let view: |val|::ProgramValidationView = make_view(88u64);
+
+    // 72 distinct constants (> legacy 64 cap) supplied in reverse symbol order,
+    // plus 40 entries (> legacy 32 cap) and 40 domain schemas (> legacy 32 cap).
+    mutable values: [|val|::ValueInputs; 72];
+    mutable const_decls: [|val|::ConstDeclEntry; 72];
+    fill_reverse_const_inputs(@mutable values[..], @mutable const_decls[..], 0u64, 72u64, 88u64);
+
+    mutable entries: [|ps|::EntryBinding; 40];
+    mutable schemas: [|ps|::DomainSchema; 40];
+    fill_entries_and_schemas(@mutable entries[..], @mutable schemas[..], 0u64, 40u64, 88u64);
+
+    mutable wanted_scratch: [|val|::SymbolKey; 72];
+    mutable found_scratch: [bool; 72];
+    mutable out_constants: [u32; 72];
+    mutable out_entries: [|ps|::EntryBinding; 40];
+    mutable out_schemas: [|ps|::DomainSchema; 40];
+    mutable resolved_summary: |val|::ResolvedConstantsSummary;
+    mutable prepared_summary: |ps|::PreparedTypedTreesSummary;
+
+    // Negative twins: legacy 64/32-capped wrappers fail closed with CAPACITY_EXCEEDED.
+    require_ok(|val|::resolve_constant_inputs(@view, @values[..], @const_decls[..], @mutable bufs.resolved) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
+    require_ok(|ps|::prepared_new(issuer, @view, @values[..], @const_decls[..], @entries[..], @schemas[..], @mutable bufs.prepared) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
+
+    // Negative twins: undersized scratch/output slices fail closed.
+    require_ok(|val|::resolve_constant_inputs_into(
+        @view,
+        @values[..],
+        @const_decls[..],
+        @mutable wanted_scratch[0u64..71u64],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable resolved_summary
+    ) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
+    require_ok(|ps|::prepared_new_into(
+        issuer,
+        @view,
+        @values[..],
+        @const_decls[..],
+        @entries[..],
+        @schemas[..],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable out_entries[0u64..39u64],
+        @mutable out_schemas[..],
+        @mutable prepared_summary
+    ) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
+    require_ok(|ps|::prepared_new_into(
+        issuer,
+        @view,
+        @values[..],
+        @const_decls[..],
+        @entries[..],
+        @schemas[..],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable out_entries[..],
+        @mutable out_schemas[0u64..39u64],
+        @mutable prepared_summary
+    ) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
+
+    // Positive: resolve_constant_inputs_into sorts and resolves all 72 constants.
+    let resolve_status: u8 = |val|::resolve_constant_inputs_into(
+        @view,
+        @values[..],
+        @const_decls[..],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable resolved_summary
+    );
+    require_ok(resolve_status == |val|::PREP_OK && resolved_summary.count == 72u64);
+    verify_sorted_constant_handles(@out_constants[..], 0u64, 72u64);
+
+    // Positive: prepared_new_into populates all 72 constants, 40 entries, and 40 schemas.
+    let prepared_status: u8 = |ps|::prepared_new_into(
+        issuer,
+        @view,
+        @values[..],
+        @const_decls[..],
+        @entries[..],
+        @schemas[..],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable out_entries[..],
+        @mutable out_schemas[..],
+        @mutable prepared_summary
+    );
+    require_ok(prepared_status == |val|::PREP_OK && prepared_summary.source_identity == 88u64 && prepared_summary.constant_count == 72u64 && prepared_summary.entry_count == 40u64
+        && prepared_summary.domain_schema_count == 40u64);
+    verify_sorted_constant_handles(@out_constants[..], 0u64, 72u64);
+    require_ok(out_schemas[39u64].semantic_domain_id == 539u32);
+
+    // Positive + negative twins for prepared_entry_for_application_slice past legacy cap 32.
+    let last_app: |ps|::EntryApplication = |ps|::entry_application_new(88u64, 40u32);
+    let found_last: |ps|::OptSymbolKey = |ps|::prepared_entry_for_application_slice(@out_entries[..], prepared_summary.entry_count, last_app);
+    require_ok(found_last.found && found_last.symbol.arena_index == 239u32);
+    let absent_app: |ps|::EntryApplication = |ps|::entry_application_new(88u64, 41u32);
+    require_ok(!|ps|::prepared_entry_for_application_slice(@out_entries[..], prepared_summary.entry_count, absent_app).found);
+    require_ok(!|ps|::prepared_entry_for_application_slice(@out_entries[..], 41u64, last_app).found);
+
+    // Negative twin: missing one of the 72 demanded constants fails closed.
+    require_ok(|val|::resolve_constant_inputs_into(
+        @view,
+        @values[..],
+        @const_decls[0u64..71u64],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable resolved_summary
+    ) == |val|::PREP_ERR_MISSING_DEMANDED_CONSTANT);
+}
