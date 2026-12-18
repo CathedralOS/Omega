@@ -1360,56 +1360,130 @@ public machine derive_actions(
     }
 }
 
-// Insertion sort for strictly ascending unique u32 IDs (fails on duplicate).
-machine insert_sorted_unique_u32_shift(
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
+machine sift_down_u32(
     buf: @mutable [u32],
-    cur_len: u64,
-    pos: u64,
-    val: u32
+    root: u64,
+    heap_len: u64,
+    fuel: u64
 )
-    requires cur_len < buf.length && pos <= cur_len
-    terminates by cur_len - pos
+    requires heap_len <= buf.length && root < heap_len
+    terminates by fuel
 {
-    transition pos >= cur_len {
+    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
         true -> {
-            buf[cur_len] = val;
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            transition left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len {
+                        true ->
+                            match buf[right] > buf[left] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    transition buf[largest] > buf[root] {
+                        true -> {
+                            let tmp: u32 = buf[root];
+                            buf[root] = buf[largest];
+                            buf[largest] = tmp;
+                            sift_down_u32(buf, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
         },
+        false -> {}
+    }
+}
+
+machine heapify_u32(
+    buf: @mutable [u32],
+    len: u64,
+    remaining: u64
+)
+    requires len <= buf.length && remaining <= len
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            sift_down_u32(buf, idx, len, 64u64);
+            heapify_u32(buf, len, idx)
+        },
+        false -> {}
+    }
+}
+
+machine extract_u32(
+    buf: @mutable [u32],
+    end: u64
+)
+    requires end <= buf.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let max_val: u32 = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = max_val;
+            sift_down_u32(buf, 0u64, last, 64u64);
+            extract_u32(buf, last)
+        },
+        false -> {}
+    }
+}
+
+// Sorts `buf[0..count]` ascending in O(K log K) (with an O(K) already-strictly-sorted
+// fast path) and returns `false` if any duplicate ID is present.
+machine sort_and_validate_unique_u32(
+    buf: @mutable [u32],
+    count: u64
+) -> bool
+    requires count <= buf.length
+{
+    transition count <= 1u64 {
+        true -> true,
         false -> {
-            let cur_val: u32 = buf[pos];
-            buf[pos] = val;
-            insert_sorted_unique_u32_shift(buf, cur_len, pos + 1u64, cur_val)
+            transition |ar|::is_strictly_sorted_u32(@buf[0u64..count]) {
+                true -> true,
+                false -> {
+                    heapify_u32(buf, count, count / 2u64);
+                    extract_u32(buf, count);
+                    |ar|::is_strictly_sorted_u32(@buf[0u64..count])
+                }
+            }
         }
     }
 }
 
-machine insert_sorted_unique_u32_find(
-    buf: @mutable [u32],
-    cur_len: u64,
-    val: u32,
+machine collect_removed_ids_loop(
+    actions: @[LiteralFoldAction],
+    action_count: u64,
+    removed_insts: @mutable [u32],
+    removed_vregs: @mutable [u32],
     idx: u64
-) -> bool
-    requires cur_len < buf.length && idx <= cur_len
-    terminates by cur_len - idx
+)
+    requires action_count <= actions.length
+    requires action_count <= removed_insts.length
+    requires action_count <= removed_vregs.length
+    requires idx <= action_count
+    terminates by action_count - idx
 {
-    transition idx >= cur_len {
-        true -> {
-            buf[cur_len] = val;
-            true
-        },
+    transition idx >= action_count {
+        true -> {},
         false -> {
-            let cur: u32 = buf[idx];
-            transition cur == val {
-                true -> false,
-                false -> {
-                    transition cur > val {
-                        true -> {
-                            insert_sorted_unique_u32_shift(buf, cur_len, idx, val);
-                            true
-                        },
-                        false -> insert_sorted_unique_u32_find(buf, cur_len, val, idx + 1u64)
-                    }
-                }
-            }
+            let act: LiteralFoldAction = actions[idx];
+            removed_insts[idx] = act.literal_id;
+            removed_vregs[idx] = act.victim;
+            collect_removed_ids_loop(actions, action_count, removed_insts, removed_vregs, idx + 1u64)
         }
     }
 }
@@ -1442,8 +1516,7 @@ machine maybe_write_second_op(
     }
 }
 
-// Applies each action: rewrites consumer in-place, marks literal and victim removed,
-// and records sorted removed instruction IDs and victim vreg IDs.
+// Applies each action: rewrites consumer in-place and marks literal and victim removed.
 machine apply_actions_rewrite_loop(
     insts: @mutable [InstRecord],
     ops: @mutable [SelectedOpRecord],
@@ -1454,13 +1527,9 @@ machine apply_actions_rewrite_loop(
     pair_count: u64,
     rows: @[|drv|::TargetConstraintRow],
     row_ops: @[|pp|::RowOperand],
-    removed_insts_sorted: @mutable [u32],
-    removed_vregs_sorted: @mutable [u32],
     idx: u64
 ) -> bool
     requires action_count <= actions.length
-    requires action_count <= removed_insts_sorted.length
-    requires action_count <= removed_vregs_sorted.length
     requires pair_count <= pairs.length
     requires idx <= action_count
     terminates by action_count - idx
@@ -1481,45 +1550,25 @@ machine apply_actions_rewrite_loop(
                     transition new_l == 0u64 || new_l > 2u64 || con_s >= ops.length || new_l > ops.length - con_s || vregs[vic_idx].id != act.victim {
                         true -> false,
                         false -> {
-                            let ok_i: bool = insert_sorted_unique_u32_find(removed_insts_sorted, idx, act.literal_id, 0u64);
-                            let ok_v: bool = insert_sorted_unique_u32_find(removed_vregs_sorted, idx, act.victim, 0u64);
-                            transition !ok_i || !ok_v {
-                                true -> false,
-                                false -> {
-                                    // Rewrite consumer in-place.
-                                    insts[con_idx].sem_kind = rw.rewritten_sem;
-                                    insts[con_idx].literal_value = rw.immediate;
-                                    insts[con_idx].constraint_key = rw.constraint_key;
-                                    insts[con_idx].ops_len = new_l as u32;
-                                    insts[con_idx].prov_op_count = rw.merged_prov_op_count;
-                                    insts[con_idx].prov_work_count = rw.merged_prov_work_count;
-                                    ops[con_s].operand = 0u16;
-                                    ops[con_s].vreg = rw.op0_vreg;
-                                    ops[con_s].access = rw.op0_access;
-                                    ops[con_s].reg_class = rw.op0_class;
-                                    ops[con_s].has_fixed_view = false;
-                                    ops[con_s].has_tied_to = false;
-                                    ops[con_s].early_clobber = false;
-                                    maybe_write_second_op(ops, con_s, new_l, rw.op1_vreg, rw.op1_access, rw.op1_class);
-                                    // Mark folded literal instruction and victim register removed.
-                                    insts[lit_idx].removed = true;
-                                    vregs[vic_idx].removed = true;
-                                    apply_actions_rewrite_loop(
-                                        insts,
-                                        ops,
-                                        vregs,
-                                        actions,
-                                        action_count,
-                                        pairs,
-                                        pair_count,
-                                        rows,
-                                        row_ops,
-                                        removed_insts_sorted,
-                                        removed_vregs_sorted,
-                                        idx + 1u64
-                                    )
-                                }
-                            }
+                            // Rewrite consumer in-place.
+                            insts[con_idx].sem_kind = rw.rewritten_sem;
+                            insts[con_idx].literal_value = rw.immediate;
+                            insts[con_idx].constraint_key = rw.constraint_key;
+                            insts[con_idx].ops_len = new_l as u32;
+                            insts[con_idx].prov_op_count = rw.merged_prov_op_count;
+                            insts[con_idx].prov_work_count = rw.merged_prov_work_count;
+                            ops[con_s].operand = 0u16;
+                            ops[con_s].vreg = rw.op0_vreg;
+                            ops[con_s].access = rw.op0_access;
+                            ops[con_s].reg_class = rw.op0_class;
+                            ops[con_s].has_fixed_view = false;
+                            ops[con_s].has_tied_to = false;
+                            ops[con_s].early_clobber = false;
+                            maybe_write_second_op(ops, con_s, new_l, rw.op1_vreg, rw.op1_access, rw.op1_class);
+                            // Mark folded literal instruction and victim register removed.
+                            insts[lit_idx].removed = true;
+                            vregs[vic_idx].removed = true;
+                            apply_actions_rewrite_loop(insts, ops, vregs, actions, action_count, pairs, pair_count, rows, row_ops, idx + 1u64)
                         }
                     }
                 }
@@ -1590,7 +1639,7 @@ machine redensify_ops_range_loop(
     transition idx >= end {
         true -> true,
         false -> {
-            let res: |ar|::LowerIdResult = |ar|::lower_id_sorted(ops[idx].vreg, removed_vregs);
+            let res: |ar|::LowerIdResult = |ar|::lower_id_validated_sorted(ops[idx].vreg, removed_vregs);
             transition !res.ok {
                 true -> false,
                 false -> {
@@ -1618,7 +1667,7 @@ machine redensify_insts_loop(
             transition insts[idx].removed {
                 true -> redensify_insts_loop(insts, ops, removed_insts, removed_vregs, idx + 1u64),
                 false -> {
-                    let lid: |ar|::LowerIdResult = |ar|::lower_id_sorted(insts[idx].id, removed_insts);
+                    let lid: |ar|::LowerIdResult = |ar|::lower_id_validated_sorted(insts[idx].id, removed_insts);
                     let s: u64 = insts[idx].ops_start as u64;
                     let l: u64 = insts[idx].ops_len as u64;
                     transition !lid.ok || s > ops.length || l > ops.length - s {
@@ -1653,7 +1702,7 @@ machine redensify_vregs_loop(
             transition vregs[idx].removed {
                 true -> redensify_vregs_loop(vregs, removed_insts, removed_vregs, idx + 1u64),
                 false -> {
-                    let lid: |ar|::LowerIdResult = |ar|::lower_id_sorted(vregs[idx].id, removed_vregs);
+                    let lid: |ar|::LowerIdResult = |ar|::lower_id_validated_sorted(vregs[idx].id, removed_vregs);
                     transition !lid.ok {
                         true -> false,
                         false -> {
@@ -1661,7 +1710,7 @@ machine redensify_vregs_loop(
                             transition vregs[idx].is_instruction_result || vregs[idx].is_spill_address {
                                 false -> redensify_vregs_loop(vregs, removed_insts, removed_vregs, idx + 1u64),
                                 true -> {
-                                    let li: |ar|::LowerIdResult = |ar|::lower_id_sorted(vregs[idx].origin_instruction, removed_insts);
+                                    let li: |ar|::LowerIdResult = |ar|::lower_id_validated_sorted(vregs[idx].origin_instruction, removed_insts);
                                     transition !li.ok {
                                         true -> false,
                                         false -> {
@@ -1669,7 +1718,7 @@ machine redensify_vregs_loop(
                                             transition vregs[idx].is_spill_address {
                                                 false -> redensify_vregs_loop(vregs, removed_insts, removed_vregs, idx + 1u64),
                                                 true -> {
-                                                    let ls: |ar|::LowerIdResult = |ar|::lower_id_sorted(vregs[idx].spill_subject, removed_vregs);
+                                                    let ls: |ar|::LowerIdResult = |ar|::lower_id_validated_sorted(vregs[idx].spill_subject, removed_vregs);
                                                     transition !ls.ok {
                                                         true -> false,
                                                         false -> {
@@ -1707,56 +1756,44 @@ public machine apply_actions(
     removed_insts_scratch: @mutable [u32],
     removed_vregs_scratch: @mutable [u32]
 ) -> ApplyActionsResult {
+    let fail_res: ApplyActionsResult = ApplyActionsResult {
+        ok: false,
+        rewritten_count: 0u64,
+        removed_inst_count: 0u64,
+        removed_vreg_count: 0u64
+    };
     transition action_count > actions.length || action_count > removed_insts_scratch.length || action_count > removed_vregs_scratch.length || pair_count > pairs.length {
-        true -> ApplyActionsResult {
-                ok: false,
-                rewritten_count: 0u64,
-                removed_inst_count: 0u64,
-                removed_vreg_count: 0u64
-            },
+        true -> fail_res,
         false -> {
-            let rw_ok: bool = apply_actions_rewrite_loop(
-                insts,
-                ops,
-                vregs,
-                actions,
-                action_count,
-                pairs,
-                pair_count,
-                rows,
-                row_ops,
-                removed_insts_scratch,
-                removed_vregs_scratch,
-                0u64
-            );
-            transition !rw_ok {
-                true -> ApplyActionsResult {
-                        ok: false,
-                        rewritten_count: 0u64,
-                        removed_inst_count: 0u64,
-                        removed_vreg_count: 0u64
-                    },
+            // Collect, heapsort, and validate strict uniqueness of removed literal and victim IDs
+            // in O(K log K) before mutating any instruction or register record.
+            collect_removed_ids_loop(actions, action_count, removed_insts_scratch, removed_vregs_scratch, 0u64);
+            let ri_unique: bool = sort_and_validate_unique_u32(removed_insts_scratch, action_count);
+            let rv_unique: bool = sort_and_validate_unique_u32(removed_vregs_scratch, action_count);
+            transition !ri_unique || !rv_unique {
+                true -> fail_res,
                 false -> {
-                    let st_ok: bool = shift_settlements_loop(insts, settlements, 0u64);
-                    let ri_slice: @[u32] = @removed_insts_scratch[0u64..action_count];
-                    let rv_slice: @[u32] = @removed_vregs_scratch[0u64..action_count];
-                    let inst_ok: bool = redensify_insts_loop(insts, ops, ri_slice, rv_slice, 0u64);
-                    let vreg_ok: bool = redensify_vregs_loop(vregs, ri_slice, rv_slice, 0u64);
-                    let spill_ok: bool = |ar|::redensify_spill_vregs(spill_slot_vregs, rv_slice);
-                    transition !st_ok || !inst_ok || !vreg_ok || !spill_ok {
-                        true -> ApplyActionsResult {
-                                ok: false,
-                                rewritten_count: 0u64,
-                                removed_inst_count: 0u64,
-                                removed_vreg_count: 0u64
-                            },
-                        false ->
-                            ApplyActionsResult {
-                                ok: true,
-                                rewritten_count: action_count,
-                                removed_inst_count: action_count,
-                                removed_vreg_count: action_count
+                    let rw_ok: bool = apply_actions_rewrite_loop(insts, ops, vregs, actions, action_count, pairs, pair_count, rows, row_ops, 0u64);
+                    transition !rw_ok {
+                        true -> fail_res,
+                        false -> {
+                            let st_ok: bool = shift_settlements_loop(insts, settlements, 0u64);
+                            let ri_slice: @[u32] = @removed_insts_scratch[0u64..action_count];
+                            let rv_slice: @[u32] = @removed_vregs_scratch[0u64..action_count];
+                            let inst_ok: bool = redensify_insts_loop(insts, ops, ri_slice, rv_slice, 0u64);
+                            let vreg_ok: bool = redensify_vregs_loop(vregs, ri_slice, rv_slice, 0u64);
+                            let spill_ok: bool = |ar|::redensify_spill_vregs(spill_slot_vregs, rv_slice);
+                            transition !st_ok || !inst_ok || !vreg_ok || !spill_ok {
+                                true -> fail_res,
+                                false ->
+                                    ApplyActionsResult {
+                                        ok: true,
+                                        rewritten_count: action_count,
+                                        removed_inst_count: action_count,
+                                        removed_vreg_count: action_count
+                                    }
                             }
+                        }
                     }
                 }
             }
