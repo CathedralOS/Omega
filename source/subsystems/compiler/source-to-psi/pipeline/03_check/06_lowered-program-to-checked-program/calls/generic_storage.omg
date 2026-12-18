@@ -72,33 +72,40 @@ machine check_structural_types_ordered(
 }
 
 machine find_structural_type(
-    lo: u64,
-    hi: u64,
-    budget: u64,
+    low_index: u64,
+    remaining_span: u64,
     target_id: u32,
     types: @[StructuralTypeRow]
 ) -> FindRow
-    requires lo <= hi
-    requires hi <= types.length
-    terminates by budget
+    requires low_index <= types.length
+    requires remaining_span <= types.length - low_index
+    terminates by remaining_span
 {
-    match lo >= hi || budget == 0u64 {
+    match remaining_span == 0u64 {
         true -> FindRow { found: false, index: 0u64 },
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < types.length - low_index {
+                false -> FindRow { found: false, index: 0u64 },
                 true -> {
+                    let mid: u64 = low_index + half_span;
                     let row: StructuralTypeRow = types[mid];
                     match row.type_id == target_id {
                         true -> FindRow { found: true, index: mid },
                         false ->
                             match row.type_id < target_id {
-                                true -> find_structural_type(mid + 1u64, hi, budget - 1u64, target_id, types),
-                                false -> find_structural_type(lo, mid, budget - 1u64, target_id, types)
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    match next_low <= types.length && next_span <= types.length - next_low && next_span < remaining_span {
+                                        true -> find_structural_type(next_low, next_span, target_id, types),
+                                        false -> FindRow { found: false, index: 0u64 }
+                                    }
+                                },
+                                false -> find_structural_type(low_index, half_span, target_id, types)
                             }
                     }
-                },
-                false -> FindRow { found: false, index: 0u64 }
+                }
             }
         }
     }
@@ -196,7 +203,7 @@ machine validate_sources_loop(
             match !binder_matches {
                 true -> GENERIC_ERR_CHANGED_BINDER,
                 false -> {
-                    let found: FindRow = find_structural_type(0u64, type_count, type_count, src.storage_type_id, types);
+                    let found: FindRow = find_structural_type(0u64, type_count, src.storage_type_id, types);
                     match !found.found || found.index >= types.length {
                         true -> GENERIC_ERR_LOST_CARRIER,
                         false -> {

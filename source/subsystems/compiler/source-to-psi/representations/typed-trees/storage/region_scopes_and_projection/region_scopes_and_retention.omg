@@ -76,24 +76,32 @@ machine find_last_substitution_loop(
 machine partition_point_le_loop(
     starts: @[u64],
     ordinal: u64,
-    lo: u64,
-    hi: u64,
-    budget: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires lo <= hi && hi <= starts.length
-    terminates by budget
+    requires low_index <= starts.length && remaining_span <= starts.length - low_index
+    terminates by remaining_span
 {
-    match budget == 0u64 || lo >= hi {
-        true -> lo,
+    match remaining_span == 0u64 {
+        true -> low_index,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < hi && mid < starts.length {
-                false -> lo,
-                true ->
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < starts.length - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
                     match starts[mid] <= ordinal {
-                        true -> partition_point_le_loop(starts, ordinal, mid + 1u64, hi, budget - 1u64),
-                        false -> partition_point_le_loop(starts, ordinal, lo, mid, budget - 1u64)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= starts.length && next_span <= starts.length - next_low && next_span < remaining_span {
+                                true -> partition_point_le_loop(starts, ordinal, next_low, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> partition_point_le_loop(starts, ordinal, low_index, half_span)
                     }
+                }
             }
         }
     }
@@ -113,7 +121,7 @@ public machine resolve_parameter_application(
     match ordinal == INVALID_U64 || ordinal >= substitutions.length {
         true -> ParamAppLookup { found: false, actual_ref: 0u64, outer_scope_idx: 0u64 },
         false -> {
-            let pp: u64 = partition_point_le_loop(scope_starts, ordinal, 0u64, scope_starts.length, 64u64);
+            let pp: u64 = partition_point_le_loop(scope_starts, ordinal, 0u64, scope_starts.length);
             match pp == 0u64 {
                 true -> ParamAppLookup { found: false, actual_ref: 0u64, outer_scope_idx: 0u64 },
                 false -> ParamAppLookup {
