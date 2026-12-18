@@ -1028,3 +1028,211 @@ public machine test_wired_providers_entrypoints(
     bufs.recv_dom = zero_value::<|mem|::DomainModuleView>();
     require_true(!|pe|::ps_has_valid_required_closure(@bufs.recv_dom, 0u64));
 }
+
+machine fill_unbounded_csr_chain(
+    edge_offsets: @mutable [u64],
+    edge_callees: @mutable [|cp|::CallableId],
+    i: u64
+)
+    requires i <= 161u64 && edge_offsets.length == 161u64 && edge_callees.length == 144u64
+    terminates by 161u64 - i
+{
+    transition i < 161u64 {
+        true -> {
+            // Slots 0..69 (machines m0..m69): each m_i calls m_{i+1} and back-edge m_0 (2 edges each -> 138 edges for i=0..68).
+            // Slot 150 (boundary b70 -> b71), slot 151 (boundary b71 -> b72) -> 2 edges.
+            match i <= 69u64 {
+                true -> {
+                    edge_offsets[i] = i * 2u64;
+                    match i < 69u64 {
+                        true -> {
+                            edge_callees[i * 2u64] = |cp|::CallableId { is_boundary: false, id: (i + 1u64) as u32 };
+                            edge_callees[i * 2u64 + 1u64] = |cp|::CallableId { is_boundary: false, id: 0u32 };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ ->
+                    match i <= 150u64 {
+                        true -> {
+                            edge_offsets[i] = 138u64;
+                        },
+                        _ ->
+                            match i == 151u64 {
+                                true -> {
+                                    edge_callees[138u64] = |cp|::CallableId { is_boundary: true, id: 71u32 };
+                                    edge_offsets[i] = 139u64;
+                                },
+                                _ ->
+                                    match i == 152u64 {
+                                        true -> {
+                                            edge_callees[139u64] = |cp|::CallableId { is_boundary: true, id: 72u32 };
+                                            edge_offsets[i] = 140u64;
+                                        },
+                                        _ -> {
+                                            edge_offsets[i] = 140u64;
+                                        }
+                                    }
+                            }
+                    }
+            };
+            fill_unbounded_csr_chain(edge_offsets, edge_callees, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_flat_chain(
+    edges: @mutable [|cp|::CallEdge],
+    i: u64
+)
+    requires i <= 69u64 && edges.length >= 69u64
+    terminates by 69u64 - i
+{
+    transition i < 69u64 {
+        true -> {
+            edges[i] = |cp|::CallEdge {
+                caller: |cp|::CallableId { is_boundary: false, id: i as u32 },
+                callee: |cp|::CallableId { is_boundary: false, id: (i + 1u64) as u32 }
+            };
+            fill_unbounded_flat_chain(edges, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_call_paths_csr_and_slices(
+    _bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+{
+    // 1. O(V + E) dense CSR BFS and cross-table reconstruction with half_cap = 80 (> 64), total_cap = 160 (> 128).
+    mutable edge_offsets: [u64; 161];
+    mutable edge_callees: [|cp|::CallableId; 144];
+    fill_unbounded_csr_chain(@mutable edge_offsets[..], @mutable edge_callees[..], 0u64);
+
+    mutable root_via: [u8; 160];
+    mutable root_pred: [|cp|::CallableId; 160];
+    mutable root_pop: u64 = 0u64;
+    |cp|::dense_path_init_slice(@mutable root_via[..], @mutable root_pop);
+
+    let m0: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 0u32 };
+    let m69: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 69u32 };
+    let b70: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 70u32 };
+    let b71: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 71u32 };
+    let b72: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 72u32 };
+
+    require_true(|cp|::dense_path_upsert_slice(@mutable root_via[..], @mutable root_pred[..], @mutable root_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
+    mutable q_items: [|cp|::CallableId; 80];
+    mutable q_head: u64 = 0u64;
+    mutable q_tail: u64 = 0u64;
+    mutable reached: [|cp|::CallableId; 80];
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
+    let root_reached: u64 = |cp|::dense_complete_paths_csr(
+        @edge_offsets[..],
+        @edge_callees[..],
+        @mutable root_via[..],
+        @mutable root_pred[..],
+        @mutable root_pop,
+        80u64,
+        @mutable q_items[..],
+        @mutable q_head,
+        @mutable q_tail,
+        @mutable reached[..]
+    );
+    require_true(root_reached == 70u64 && root_pop == 70u64);
+
+    mutable dep_via: [u8; 160];
+    mutable dep_pred: [|cp|::CallableId; 160];
+    mutable dep_pop: u64 = 0u64;
+    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(|cp|::dense_path_insert_if_vacant_slice(
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        80u64,
+        b70,
+        |cp|::VIA_IMPORT_REQUESTER,
+        m69
+    ));
+    q_head = 0u64;
+    q_tail = 0u64;
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, b70));
+    let dep_reached: u64 = |cp|::dense_complete_paths_csr(
+        @edge_offsets[..],
+        @edge_callees[..],
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        80u64,
+        @mutable q_items[..],
+        @mutable q_head,
+        @mutable q_tail,
+        @mutable reached[..]
+    );
+    require_true(dep_reached == 3u64 && dep_pop == 3u64);
+
+    // Full path spans 73 callables (> MAX_NODES = 64): m0 -> ... -> m69 -> b70 -> b71 -> b72.
+    mutable out_path: [|cp|::CallableId; 80];
+    let plen: u64 = |cp|::dense_call_path_slice(@dep_via[..], @dep_pred[..], @root_via[..], @root_pred[..], root_pop, 80u64, b72, @mutable out_path[..]);
+    require_true(plen == 73u64);
+    require_true(|cp|::callable_eq(out_path[0u64], m0));
+    require_true(|cp|::callable_eq(out_path[69u64], m69));
+    require_true(|cp|::callable_eq(out_path[70u64], b70));
+    require_true(|cp|::callable_eq(out_path[71u64], b71));
+    require_true(|cp|::callable_eq(out_path[72u64], b72));
+
+    // 2. Unbounded flat PathEntry slice BFS + path reconstruction past MAX_NODES = 64.
+    mutable flat_edges: [|cp|::CallEdge; 70];
+    fill_unbounded_flat_chain(@mutable flat_edges[..], 0u64);
+    mutable entries: [|cp|::PathEntry; 80];
+    mutable entry_count: u64 = 0u64;
+    mutable empty_roots: [|cp|::PathEntry; 1];
+    require_true(|cp|::path_table_insert_if_vacant_slice(@mutable entries[..], @mutable entry_count, m0, |cp|::VIA_IMPORT_ROOT, m0));
+    q_head = 0u64;
+    q_tail = 0u64;
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
+    let flat_reached: u64 = |cp|::complete_paths_slice(
+        @flat_edges[..],
+        69u64,
+        @mutable entries[..],
+        @mutable entry_count,
+        @mutable q_items[..],
+        @mutable q_head,
+        @mutable q_tail,
+        @mutable reached[..]
+    );
+    require_true(flat_reached == 70u64 && entry_count == 70u64);
+    let flat_plen: u64 = |cp|::call_path_slice(@entries[..], 70u64, @empty_roots[..], 0u64, m69, @mutable out_path[..]);
+    require_true(flat_plen == 70u64 && |cp|::callable_eq(out_path[0u64], m0) && |cp|::callable_eq(out_path[69u64], m69));
+
+    // 3. Fail-closed negative twins: out-of-range node ID (>= half_cap) and malformed CSR span.
+    let oob_node: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 80u32 };
+    let pop_before: u64 = dep_pop;
+    require_true(!|cp|::dense_path_insert_if_vacant_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, oob_node, |cp|::VIA_CALL, b72));
+    require_true(!|cp|::dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, oob_node, |cp|::VIA_CALL, b72));
+    require_true(dep_pop == pop_before);
+
+    mutable bad_offsets: [u64; 161];
+    bad_offsets[0u64] = 999u64;
+    bad_offsets[1u64] = 5u64;
+    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(|cp|::dense_path_upsert_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 80u64, m0, |cp|::VIA_IMPORT_ROOT, m0));
+    q_head = 0u64;
+    q_tail = 0u64;
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m0));
+    let bad_reached: u64 = |cp|::dense_complete_paths_csr(
+        @bad_offsets[..],
+        @edge_callees[..],
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        80u64,
+        @mutable q_items[..],
+        @mutable q_head,
+        @mutable q_tail,
+        @mutable reached[..]
+    );
+    require_true(bad_reached == 1u64 && dep_pop == 1u64);
+}
