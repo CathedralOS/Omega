@@ -2571,3 +2571,163 @@ public machine test_authored_bit_fragments_with_scratch_above_64(
     frags[40u64] = frags[39u64];
     require_true(!|astor|::validate_authored_bit_fragments_with_scratch(@frags[..], 80u64, 10u64, @mutable starts[..], @mutable ends[..]));
 }
+
+public machine test_dependency_reach_unbounded_slices(
+    _bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+{
+    // Build a pool with 48 distinct 4-byte service names ("s00a".."s47a" -> 192 bytes)
+    // plus one deferred service string ("deferred-product-service(k0)" = 28 bytes at offset 192..220, key "k0" at 217..219).
+    mutable pool: [u8; 220] = zero_value::<[u8; 220]>();
+    init_48_services_pool(@mutable pool[..], 0u64);
+    let def_str: [u8; 28] = "deferred-product-service(k0)";
+    copy_28(@mutable pool[192u64..220u64], @def_str[..], 0u64);
+
+    // 1. Feed 60 unsorted spans with duplicates (48 unique, > 32 MAX_REACH_SERVICES) into 48-entry slice:
+    mutable raw_60: [|reach|::ServiceByteSpan; 60] = zero_value::<[|reach|::ServiceByteSpan; 60]>();
+    init_60_unsorted_spans(@mutable raw_60[..], 0u64);
+
+    mutable sorted_48: [|reach|::ServiceByteSpan; 48] = zero_value::<[|reach|::ServiceByteSpan; 48]>();
+    mutable count_48: u64 = 0u64;
+    require_true(|reach|::dependency_reach_from_checked_into(@pool[..], @raw_60[..], @mutable sorted_48[..], @mutable count_48) == |reach|::REACH_OK);
+    require_true(count_48 == 48u64);
+
+    // Legacy 32-entry table fails closed with REACH_ERR_CAPACITY_EXCEEDED on 48 unique services:
+    mutable legacy_tbl: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_from_checked(@pool[..], @raw_60[..], @mutable legacy_tbl) == |reach|::REACH_ERR_CAPACITY_EXCEEDED);
+
+    // Undersized 16-entry slice fails closed with REACH_ERR_CAPACITY_EXCEEDED:
+    mutable tiny_16: [|reach|::ServiceByteSpan; 16] = zero_value::<[|reach|::ServiceByteSpan; 16]>();
+    mutable tiny_cnt: u64 = 0u64;
+    require_true(|reach|::dependency_reach_from_checked_into(@pool[..], @raw_60[..], @mutable tiny_16[..], @mutable tiny_cnt) == |reach|::REACH_ERR_CAPACITY_EXCEEDED);
+
+    // 2. O(log N) admits_slice across all 48 entries (first, middle, last, absent):
+    require_true(|reach|::dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[0u64..4u64]));
+    require_true(|reach|::dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[96u64..100u64]));
+    require_true(|reach|::dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[188u64..192u64]));
+    require_true(!|reach|::dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[192u64..220u64]));
+    require_true(!|reach|::dependency_reach_has_deferred_slice(@sorted_48[..], @pool[..]));
+
+    // 3. O(N + M) is_subset_of_slice over 24-entry subset vs 48-entry superset:
+    mutable sub_24: [|reach|::ServiceByteSpan; 24] = zero_value::<[|reach|::ServiceByteSpan; 24]>();
+    mutable sub_cnt: u64 = 0u64;
+    require_true(|reach|::dependency_reach_from_checked_into(@pool[..], @sorted_48[0u64..24u64], @mutable sub_24[..], @mutable sub_cnt) == |reach|::REACH_OK);
+    require_true(sub_cnt == 24u64);
+    require_true(|reach|::dependency_reach_is_subset_of_slice(@sub_24[..], @pool[..], @sorted_48[..], @pool[..]));
+    require_true(!|reach|::dependency_reach_is_subset_of_slice(@sorted_48[..], @pool[..], @sub_24[..], @pool[..]));
+
+    // 4. resolve_deferred_into: 1 deferred entry + 24 direct entries -> expands to all 48 sorted services!
+    mutable with_def: [|reach|::ServiceByteSpan; 25] = zero_value::<[|reach|::ServiceByteSpan; 25]>();
+    copy_24_spans(@mutable with_def[0u64..24u64], @sorted_48[0u64..24u64], 0u64);
+    with_def[24u64] = |reach|::ServiceByteSpan { offset: 192u64, length: 28u64 };
+    require_true(|reach|::dependency_reach_has_deferred_slice(@with_def[..], @pool[..]));
+
+    let mappings: [|reach|::DeferredServiceMapping; 1] = [|reach|::DeferredServiceMapping { deferred_path: |reach|::ServiceByteSpan { offset: 217u64, length: 2u64 }, resolved_start: 0u64, resolved_count: 24u64 }];
+    mutable resolved_out: [|reach|::ServiceByteSpan; 48] = zero_value::<[|reach|::ServiceByteSpan; 48]>();
+    mutable resolved_cnt: u64 = 0u64;
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @with_def[..],
+        @pool[..],
+        @mappings[..],
+        @sorted_48[24u64..48u64],
+        @mutable resolved_out[..],
+        @mutable resolved_cnt
+    ) == |reach|::REACH_OK);
+    require_true(resolved_cnt == 48u64 && !|reach|::dependency_reach_has_deferred_slice(@resolved_out[..], @pool[..]));
+    require_true(|reach|::dependency_reach_is_subset_of_slice(@sorted_48[..], @pool[..], @resolved_out[..], @pool[..]));
+    require_true(|reach|::dependency_reach_is_subset_of_slice(@resolved_out[..], @pool[..], @sorted_48[..], @pool[..]));
+
+    // Undersized output slice (16 < 48) fails closed on both fast-path and deferred expansion:
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @sorted_48[..],
+        @pool[..],
+        @mappings[..],
+        @sorted_48[24u64..48u64],
+        @mutable tiny_16[..],
+        @mutable tiny_cnt
+    ) == |reach|::REACH_ERR_CAPACITY_EXCEEDED);
+    require_true(|reach|::dependency_reach_resolve_deferred_into(
+        @with_def[..],
+        @pool[..],
+        @mappings[..],
+        @sorted_48[24u64..48u64],
+        @mutable tiny_16[..],
+        @mutable tiny_cnt
+    ) == |reach|::REACH_ERR_CAPACITY_EXCEEDED);
+
+    machine init_48_services_pool(
+        out: @mutable [u8],
+        i: u64
+    )
+        requires out.length >= 192u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            true -> {
+                let base: u64 = i * 4u64;
+                out[base] = 115u8; // 's'
+                out[base + 1u64] = (48u64 + (i / 10u64)) as u8;
+                out[base + 2u64] = (48u64 + (i % 10u64)) as u8;
+                out[base + 3u64] = 97u8; // 'a'
+                init_48_services_pool(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_28(
+        dst: @mutable [u8],
+        src: @[u8],
+        i: u64
+    )
+        requires dst.length == 28u64 && src.length == 28u64 && i <= 28u64
+        terminates by 28u64 - i
+    {
+        transition i < 28u64 {
+            true -> {
+                dst[i] = src[i];
+                copy_28(dst, src, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_60_unsorted_spans(
+        out: @mutable [|reach|::ServiceByteSpan],
+        i: u64
+    )
+        requires out.length == 60u64 && i <= 60u64
+        terminates by 60u64 - i
+    {
+        transition i < 60u64 {
+            true -> {
+                let idx: u64 = match i < 48u64 {
+                    true -> 47u64 - i,
+                    false -> i - 48u64
+                };
+                out[i] = |reach|::ServiceByteSpan { offset: idx * 4u64, length: 4u64 };
+                init_60_unsorted_spans(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_24_spans(
+        dst: @mutable [|reach|::ServiceByteSpan],
+        src: @[|reach|::ServiceByteSpan],
+        i: u64
+    )
+        requires dst.length == 24u64 && src.length == 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            true -> {
+                dst[i] = src[i];
+                copy_24_spans(dst, src, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
