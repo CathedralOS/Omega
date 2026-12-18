@@ -7,6 +7,13 @@ public machine validate_provider_selection_rows(
     |psv|::validate_provider_selection_rows(rows)
 }
 
+public machine validate_provider_selection_rows_with_scratch(
+    rows: @[|psv|::SourceProviderRow],
+    order_scratch: @mutable [u64]
+) -> u32 {
+    |psv|::validate_provider_selection_rows_with_scratch(rows, order_scratch)
+}
+
 public machine lookup_machine_by_realization_symbol(
     sorted_entries: @[|psv|::RealizationMachineEntry],
     target_symbol: u32
@@ -26,6 +33,18 @@ public machine propagate_case_cleanup_types(
     type_flags: @mutable [bool]
 ) -> |sdr|::CleanupReachabilityResult {
     |sdr|::propagate_case_cleanup_types(types, fields, type_flags)
+}
+
+public machine propagate_case_cleanup_types_csr(
+    types: @[|sdr|::StructuralTypeSummary],
+    fields: @[|sdr|::StructuralFieldEdge],
+    type_flags: @mutable [bool],
+    offsets: @mutable [u64],
+    cursors: @mutable [u64],
+    parent_targets: @mutable [u64],
+    worklist: @mutable [u64]
+) -> |sdr|::CleanupReachabilityCsrResult {
+    |sdr|::propagate_case_cleanup_types_csr(types, fields, type_flags, offsets, cursors, parent_targets, worklist)
 }
 
 public machine should_scan_sum_disposal(
