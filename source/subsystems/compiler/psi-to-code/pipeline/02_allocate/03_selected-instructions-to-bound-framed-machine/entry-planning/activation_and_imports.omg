@@ -11,6 +11,7 @@ public const FMT_MACHO: u8 = 1u8;
 public const FMT_COFF: u8 = 2u8;
 public const FMT_WASM_MODULE: u8 = 3u8;
 public const FMT_WASM_COMPONENT: u8 = 4u8;
+public const FMT_ALPHA_TAPE: u8 = 5u8;
 
 public const RECIPE_INVALID: u8 = 0u8;
 public const RECIPE_EMPTY: u8 = 1u8;
@@ -77,7 +78,7 @@ public machine select_import_recipe(
     arch: u8,
     has_imports: bool
 ) -> u8 {
-    match object_format > FMT_WASM_COMPONENT || arch > |tp|::ARCH_WASM64 {
+    match object_format > FMT_ALPHA_TAPE || arch > |tp|::ARCH_RISCV64 {
         true -> RECIPE_INVALID,
         _ ->
             match !has_imports {

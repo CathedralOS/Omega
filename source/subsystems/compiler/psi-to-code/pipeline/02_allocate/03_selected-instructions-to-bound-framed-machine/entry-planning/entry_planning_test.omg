@@ -197,6 +197,10 @@ public machine test_imports_handlers_and_physical_stack(
     require_ok(|ai|::select_import_recipe(|ai|::FMT_MACHO, |tp|::ARCH_AARCH64, true) == |ai|::RECIPE_AARCH64_INDIRECT);
     require_ok(|ai|::select_import_recipe(|ai|::FMT_COFF, |tp|::ARCH_X86_64, true) == |ai|::RECIPE_X86_INDIRECT);
     require_ok(|ai|::select_import_recipe(|ai|::FMT_WASM_MODULE, |tp|::ARCH_WASM32, true) == |ai|::RECIPE_INVALID);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_RISCV64, false) == |ai|::RECIPE_EMPTY);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_RISCV64, true) == |ai|::RECIPE_INVALID);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_ALPHA_TAPE, |tp|::ARCH_ALPHA, false) == |ai|::RECIPE_EMPTY);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_ALPHA_TAPE, |tp|::ARCH_ALPHA, true) == |ai|::RECIPE_INVALID);
 
     let r_x86: |ai|::ImportRecipeResources = |ai|::import_recipe_resources(|ai|::RECIPE_X86_ELF);
     require_ok(r_x86.entry_stack_bytes == 8u64 && r_x86.has_resolver && r_x86.resolver_stack_bytes == 8u64);
