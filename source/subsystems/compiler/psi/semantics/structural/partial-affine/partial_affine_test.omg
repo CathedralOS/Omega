@@ -574,6 +574,9 @@ public machine test_unbounded_partial_affine_past_caps()
     require_true(|ep|::partial_affine_path_starts_with(@segs[..], child_path, parent_path));
     require_true(|ep|::partial_affine_static_paths_overlap(@segs[..], parent_path, child_path));
     require_true(!|ep|::partial_affine_static_paths_overlap(@segs[..], case_path, child_path));
+    require_true(|ep|::partial_affine_compare_path_slices(@segs[..], case_path, child_path) < 0i8);
+    require_true(|ep|::partial_affine_compare_path_slices(@segs[..], child_path, case_path) > 0i8);
+    require_true(|ep|::partial_affine_compare_path_slices(@segs[..], child_path, child_path) == 0i8);
 
     let ordered_large: [|pa|::PathSlice; 2] = [case_path, child_path];
     let overlap_large: [|pa|::PathSlice; 2] = [parent_path, child_path];
@@ -647,6 +650,12 @@ public machine test_unbounded_partial_affine_past_caps()
     );
     require_true(rec_after_move.status == |pa|::PART_OK && rec_after_move.count == 2u64);
     require_true(rec_out[0].seg_id == 179u64 && rec_out[1].seg_id == 101u64);
+    require_true(|ep|::partial_affine_next_cleanup_field_slices(@rec_fields[..], 80u64, @rec_moved[..], true, @rec_scope[..]) == 80u64);
+    require_true(|ep|::partial_affine_next_cleanup_field_slices(@rec_fields[..], 79u64, @rec_moved[..], true, @rec_scope[..]) == 2u64);
+    require_true(|ep|::partial_affine_next_cleanup_field_slices(@rec_fields[..], 1u64, @rec_moved[..], true, @rec_scope[..]) == 0u64);
+    // Negative twin: erased field 40 (1-based pos 41) is never hidden by a move.
+    let erased_only: [u64; 2] = [|pa|::bit_u64(40u64), 0u64];
+    require_true(|ep|::partial_affine_next_cleanup_field_slices(@rec_fields[..], 80u64, @erased_only[..], true, @erased_only[..]) == 41u64);
 
     // Negative twin: erased field 40 in scope fails closed even when marked moved.
     let erased_scope: [u64; 2] = [|pa|::bit_u64(40u64), |pa|::bit_u64(15u64)];
