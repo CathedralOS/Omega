@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/model/work.rs` 1:1.
 
 use contracts.omg as c;
-use accounting.omg as acc;
+use accounting/accounting.omg as acc;
 
 public const WORK_METER_OK: u8 = 0u8;
 public const WORK_METER_ERR_QUANTUM_ZERO: u8 = 1u8;
