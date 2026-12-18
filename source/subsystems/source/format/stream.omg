@@ -721,13 +721,14 @@ public machine build_token_model(
             },
             first_byte == 47 && second_byte == 47 && byte_position + 2 <= source_bytes.length -> {
                 let comment_end: u64 = scan_line_comment(source_bytes, byte_position + 2);
-                on_comment(tokens, comments, byte_position, comment_end, COMMENT_LINE, model_state)
+                let stored_end: u64 = strip_trailing_cr(source_bytes, byte_position + 2, comment_end);
+                on_comment(tokens, comments, byte_position, stored_end, comment_end, COMMENT_LINE, model_state)
             },
             first_byte == 47 && second_byte == 42 && byte_position + 2 <= source_bytes.length -> {
                 let scan_step: ScanStep = scan_block_comment(source_bytes, byte_position, byte_position + 2, 1);
                 transition scan_step.ok {
-                    true -> on_comment(tokens, comments, byte_position, scan_step.next_pos, COMMENT_BLOCK, model_state),
-                    _ -> mark_scan_error(STREAM_ERR_LEX, scan_step.err_pos)
+                    true -> on_comment(tokens, comments, byte_position, scan_step.next_pos, scan_step.next_pos, COMMENT_BLOCK, model_state),
+                    false -> mark_scan_error(STREAM_ERR_LEX, scan_step.err_pos)
                 }
             },
             first_byte == 34 -> {
@@ -774,19 +775,37 @@ public machine build_token_model(
         source_bytes[byte_index]
     }
 
+    // Strip a single trailing `\r` from CRLF `//` line comments so CRLF inputs
+    // format identically to LF inputs without emitting mixed line endings.
+    machine strip_trailing_cr(
+        source_bytes: @[u8],
+        min_end: u64,
+        comment_end: u64
+    ) -> u64 {
+        transition comment_end > min_end && comment_end <= source_bytes.length {
+            true ->
+                match source_bytes[comment_end - 1] == 13 {
+                    true -> comment_end - 1,
+                    false -> comment_end
+                },
+            false -> comment_end
+        }
+    }
+
     machine on_comment(
         tokens: @mutable [CodeToken],
         comments: @mutable [Comment],
         comment_start: u64,
-        comment_end: u64,
+        stored_end: u64,
+        next_pos: u64,
         comment_kind: u8,
         model_state: ModelState
     ) -> ModelState {
         let comment_count: u64 = model_state.cmt_cnt;
         transition comment_count < comments.length && comment_count < 4294967294u64 && model_state.pend_lead_len < 65535u32 && model_state.pend_inl_len < 65535u32
-                && comment_start <= 4294967295u64 && comment_end >= comment_start && (comment_end - comment_start) <= 4294967295u64 {
-            true -> push_comment_record(tokens, comments, comment_start, comment_end, comment_kind, model_state),
-            _ -> mark_scan_error(STREAM_ERR_COMMENT_CAP, comment_start)
+                && comment_start <= 4294967295u64 && stored_end >= comment_start && (stored_end - comment_start) <= 4294967295u64 {
+            true -> push_comment_record(tokens, comments, comment_start, stored_end, next_pos, comment_kind, model_state),
+            false -> mark_scan_error(STREAM_ERR_COMMENT_CAP, comment_start)
         }
     }
 
@@ -794,11 +813,12 @@ public machine build_token_model(
         tokens: @mutable [CodeToken],
         comments: @mutable [Comment],
         comment_start: u64,
-        comment_end: u64,
+        stored_end: u64,
+        next_pos: u64,
         comment_kind: u8,
         model_state: ModelState
     ) -> ModelState
-        requires model_state.cmt_cnt < comments.length, model_state.cmt_cnt < 4294967294u64, model_state.pend_lead_len < 65535u32, model_state.pend_inl_len < 65535u32, comment_start <= 4294967295u64, comment_end >= comment_start, comment_end - comment_start <= 4294967295u64
+        requires model_state.cmt_cnt < comments.length, model_state.cmt_cnt < 4294967294u64, model_state.pend_lead_len < 65535u32, model_state.pend_inl_len < 65535u32, comment_start <= 4294967295u64, stored_end >= comment_start, stored_end - comment_start <= 4294967295u64
     {
         let token_count: u64 = model_state.tok_cnt;
         let comment_count: u64 = model_state.cmt_cnt;
@@ -808,13 +828,13 @@ public machine build_token_model(
             can_attach_trailing -> {
                 comments[comment_count] = Comment {
                     start: comment_start as u32,
-                    len: (comment_end - comment_start) as u32,
+                    len: (stored_end - comment_start) as u32,
                     kind: comment_kind,
                     blank_line_before: 0
                 };
                 set_trailing(tokens, token_count - 1, (comment_count + 1) as u32);
                 ModelState {
-                    pos: comment_end,
+                    pos: next_pos,
                     tok_cnt: token_count,
                     cmt_cnt: comment_count + 1,
                     pend_lead_start: model_state.pend_lead_start,
@@ -832,16 +852,16 @@ public machine build_token_model(
             model_state.nl_prev_code == 0 && token_count > 0 -> {
                 comments[comment_count] = Comment {
                     start: comment_start as u32,
-                    len: (comment_end - comment_start) as u32,
+                    len: (stored_end - comment_start) as u32,
                     kind: comment_kind,
                     blank_line_before: 0
                 };
                 let n_inl_s: u32 = match model_state.pend_inl_len == 0 {
                     true -> comment_count as u32,
-                    _ -> model_state.pend_inl_start
+                    false -> model_state.pend_inl_start
                 };
                 ModelState {
-                    pos: comment_end,
+                    pos: next_pos,
                     tok_cnt: token_count,
                     cmt_cnt: comment_count + 1,
                     pend_lead_start: model_state.pend_lead_start,
@@ -859,20 +879,20 @@ public machine build_token_model(
             _ -> {
                 let bb: u8 = match token_count > 0 && model_state.nl_last_trivia >= 2 {
                     true -> 1,
-                    _ -> 0
+                    false -> 0
                 };
                 comments[comment_count] = Comment {
                     start: comment_start as u32,
-                    len: (comment_end - comment_start) as u32,
+                    len: (stored_end - comment_start) as u32,
                     kind: comment_kind,
                     blank_line_before: bb
                 };
                 let n_lead_s: u32 = match model_state.pend_lead_len == 0 {
                     true -> comment_count as u32,
-                    _ -> model_state.pend_lead_start
+                    false -> model_state.pend_lead_start
                 };
                 ModelState {
-                    pos: comment_end,
+                    pos: next_pos,
                     tok_cnt: token_count,
                     cmt_cnt: comment_count + 1,
                     pend_lead_start: n_lead_s,

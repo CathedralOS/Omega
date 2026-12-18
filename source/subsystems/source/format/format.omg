@@ -113,17 +113,28 @@ public machine format_text_slices(
         verify_comments: @mutable [|st|::Comment],
         out: @mutable [u8]
     ) -> FormatResult {
-        match meta.token_count > 0 {
+        let delim_ok: bool = match meta.token_count > 0 {
             true -> {
-                |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
-                |sc|::compute_generic_brackets(src, tokens, @delim_match[..], meta.token_count, generic_close);
+                let matched_ok: bool = |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
+                match matched_ok {
+                    true -> {
+                        |sc|::compute_generic_brackets(src, tokens, @delim_match[..], meta.token_count, generic_close);
+                        true
+                    },
+                    false -> false
+                }
             },
-            _ -> {}
+            false -> true
         };
-        let pres: |pr|::PrintResult = |pr|::print(src, tokens, comments, meta, delim_match, generic_close, rules, scratch, frames, out);
-        transition !pres.ok || pres.out_len > out.length {
-            true -> fail_fmt(FMT_ERR_OUT_CAP, pres.out_len),
-            _ -> run_verify(src, tokens, comments, meta, out, pres.out_len, verify_tokens, verify_comments)
+        transition !delim_ok {
+            true -> fail_fmt(FMT_ERR_OUT_CAP, 0),
+            false -> {
+                let pres: |pr|::PrintResult = |pr|::print(src, tokens, comments, meta, delim_match, generic_close, rules, scratch, frames, out);
+                transition !pres.ok || pres.out_len > out.length {
+                    true -> fail_fmt(FMT_ERR_OUT_CAP, pres.out_len),
+                    false -> run_verify(src, tokens, comments, meta, out, pres.out_len, verify_tokens, verify_comments)
+                }
+            }
         }
     }
 
