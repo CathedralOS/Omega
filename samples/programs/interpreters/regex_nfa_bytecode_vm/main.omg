@@ -1,0 +1,101 @@
+// Expected exit: 0.
+use parser.omg;
+use nfa.omg;
+use bytecode.omg;
+use vm.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+machine evaluate(
+    pattern: @[u8],
+    input: @[u8]
+) -> |vm|::Captures
+    terminates?
+    crashes? Trap
+{
+    mutable tree: |parser|::Tree;
+    let root: u64 = |parser|::parse(@mutable tree, pattern);
+    transition root == 0 {
+        true -> invalid(),
+        _ -> execute(@tree, root, input)
+    }
+    machine invalid(
+    ) -> |vm|::Captures
+        crashes Trap
+    {
+        crash Trap;
+    }
+    machine execute(
+        tree: @|parser|::Tree,
+        root: u64,
+        input: @[u8]
+    ) -> |vm|::Captures
+        terminates?
+        crashes? Trap
+    {
+        mutable graph: |nfa|::Graph;
+        mutable program: |bytecode|::Program;
+        let entry: u64 = |nfa|::build(tree, root, @mutable graph);
+        |bytecode|::compile(@graph, @mutable program);
+        |vm|::run(@program, entry, input)
+    }
+}
+
+machine rejected(
+    pattern: @[u8]
+) -> bool
+    terminates?
+    crashes? Trap
+{
+    mutable tree: |parser|::Tree;
+    let root: u64 = |parser|::parse(@mutable tree, pattern);
+    root == 0
+}
+
+machine span(
+    actual: |vm|::Span,
+    start: u64,
+    end: u64
+) -> bool {
+    actual.present && actual.start == start && actual.end == end
+}
+
+machine entry_start()
+    terminates?
+    crashes? Trap
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    let unicode: |vm|::Captures = evaluate("π(猫|ab)*(é)", "πab猫é");
+    let greedy: |vm|::Captures = evaluate("(a*)(a*)", "aaa");
+    let priority: |vm|::Captures = evaluate("(a|aa)(a*)", "aa");
+    let fallback: |vm|::Captures = evaluate("(a|ab)c", "abc");
+    let cycle: |vm|::Captures = evaluate("(a*)*", "");
+    let nested: |vm|::Captures = evaluate("((a)b|ac)", "ac");
+    let missing: |vm|::Captures = evaluate("(a|aa)*b", "aaaaaaaaac");
+    let prefix: |vm|::Captures = evaluate("ab", "abc");
+    let empty: |vm|::Captures = evaluate("(a*)", "");
+    let limit: |vm|::Captures = evaluate("abcdefghijklmnop", "abcdefghijklmnop");
+    let offsets: bool = unicode.matched && span(unicode.first, 4, 7) && span(unicode.second, 7, 9);
+    let longest: bool = greedy.matched && span(greedy.first, 0, 3) && span(greedy.second, 3, 3);
+    let ordered: bool = priority.matched && span(priority.first, 0, 1) && span(priority.second, 1, 2);
+    let alternatives: bool = fallback.matched && span(fallback.first, 0, 2);
+    let isolated: bool = nested.matched && span(nested.first, 0, 2) && !nested.second.present;
+    let nullable: bool = cycle.matched && !cycle.first.present && empty.matched && span(empty.first, 0, 0);
+    let malformed: bool = rejected("(ab") && rejected("a|") && rejected("a**") && rejected("a)") && rejected("()");
+    let bounded: bool = limit.matched && rejected("abcdefghijklmnopq") && rejected("(a)(b)(c)");
+    transition offsets && longest && ordered && alternatives && isolated && nullable && !missing.matched && !prefix.matched && malformed && bounded {
+        true -> report(),
+        _ -> wrong()
+    }
+    machine report() {
+        |console|::Console::write_line("PikeVM UTF-8 captures: [4,7) [7,9)");
+        |console|::Console::write_line("PASS: greedy star, branch priority, capture isolation, empty cycles and rejection");
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

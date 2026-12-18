@@ -1,0 +1,240 @@
+// Nodes are emitted in postorder. Index zero signals rejection.
+public data Node [copy] {
+    case Empty;
+    case Literal(byte: u8);
+    case Sequence(left: u64, right: u64);
+    case Choice(left: u64, right: u64);
+    case Star(child: u64);
+    case Group(child: u64, number: u64);
+}
+
+// Keep the last atom pending until a possible star has been read.
+public data Frame [copy] {
+    alternatives: u64;
+    prefix: u64;
+    atom: u64;
+    starred: bool;
+    number: u64;
+}
+
+data Context {
+    current: Frame;
+}
+
+public data Tree {
+    nodes: [Node; 32];
+    count: u64;
+    saved: [Frame; 2];
+    depth: u64;
+    groups: u64;
+}
+
+machine append(
+    tree: @mutable Tree,
+    node: Node
+) -> u64 {
+    let count: u64 = tree.count;
+    transition count < 31 {
+        true -> insert(tree, node, count + 1),
+        _ -> 0
+    }
+    machine insert(
+        tree: @mutable Tree,
+        node: Node,
+        index: u64
+    ) -> u64
+        requires index < 32
+    {
+        tree.nodes[index] = node;
+        tree.count = index;
+        index
+    }
+}
+
+machine join(
+    tree: @mutable Tree,
+    frame: @Context
+) -> u64 {
+    transition frame.current.prefix == 0 {
+        true -> (frame.current.atom),
+        _ -> append(tree, Node::Sequence { left: frame.current.prefix, right: frame.current.atom })
+    }
+}
+
+machine finish(
+    tree: @mutable Tree,
+    frame: @Context
+) -> u64 {
+    let branch: u64 = join(tree, frame);
+    transition frame.current.atom == 0 || branch == 0 || frame.current.alternatives == 0 {
+        true -> checked(frame, branch),
+        _ -> append(tree, Node::Choice { left: frame.current.alternatives, right: branch })
+    }
+    machine checked(
+        frame: @Context,
+        branch: u64
+    ) -> u64 {
+        transition frame.current.atom == 0 {
+            true -> 0,
+            _ -> (branch)
+        }
+    }
+}
+
+machine push(
+    tree: @mutable Tree,
+    frame: @mutable Context,
+    atom: u64
+) -> bool {
+    let prefix: u64 = join(tree, frame);
+    let valid: bool = frame.current.atom == 0 || prefix != 0;
+    frame.current.prefix = prefix;
+    frame.current.atom = atom;
+    frame.current.starred = false;
+    valid && atom != 0
+}
+
+machine token(
+    tree: @mutable Tree,
+    frame: @mutable Context,
+    byte: u8
+) -> bool {
+    let depth: u64 = tree.depth;
+    let groups: u64 = tree.groups;
+    transition byte {
+        0 -> (false),
+        40 -> opening(tree, frame, depth, groups),
+        41 -> closing(tree, frame, depth),
+        42 -> star(tree, frame),
+        124 -> choice(tree, frame),
+        _ -> literal(tree, frame, byte)
+    }
+    machine literal(
+        tree: @mutable Tree,
+        frame: @mutable Context,
+        byte: u8
+    ) -> bool {
+        let atom: u64 = append(tree, Node::Literal { byte: byte });
+        push(tree, frame, atom)
+    }
+    machine opening(
+        tree: @mutable Tree,
+        frame: @mutable Context,
+        depth: u64,
+        groups: u64
+    ) -> bool {
+        transition depth < 2 && groups < 2 {
+            true -> save(tree, frame, depth, groups),
+            _ -> (false)
+        }
+    }
+    machine save(
+        tree: @mutable Tree,
+        frame: @mutable Context,
+        depth: u64,
+        groups: u64
+    ) -> bool
+        requires depth < 2, groups < 2
+    {
+        tree.saved[depth] = frame.current;
+        tree.depth = depth + 1;
+        tree.groups = groups + 1;
+        frame.current = Frame {
+            alternatives: 0,
+            prefix: 0,
+            atom: 0,
+            starred: false,
+            number: groups + 1
+        };
+        true
+    }
+    machine closing(
+        tree: @mutable Tree,
+        frame: @mutable Context,
+        depth: u64
+    ) -> bool {
+        transition depth > 0 && depth <= 2 {
+            true -> restore(tree, frame, depth - 1),
+            _ -> (false)
+        }
+    }
+    machine restore(
+        tree: @mutable Tree,
+        frame: @mutable Context,
+        index: u64
+    ) -> bool
+        requires index < 2
+    {
+        let child: u64 = finish(tree, frame);
+        let group: u64 = append(tree, Node::Group { child: child, number: frame.current.number });
+        frame.current = tree.saved[index];
+        tree.depth = index;
+        let accepted: bool = push(tree, frame, group);
+        child != 0 && accepted
+    }
+    machine star(
+        tree: @mutable Tree,
+        frame: @mutable Context
+    ) -> bool {
+        let valid: bool = frame.current.atom != 0 && !frame.current.starred;
+        frame.current.atom = append(tree, Node::Star { child: frame.current.atom });
+        frame.current.starred = true;
+        valid && frame.current.atom != 0
+    }
+    machine choice(
+        tree: @mutable Tree,
+        frame: @mutable Context
+    ) -> bool {
+        let alternatives: u64 = finish(tree, frame);
+        frame.current.alternatives = alternatives;
+        frame.current.prefix = 0;
+        frame.current.atom = 0;
+        alternatives != 0
+    }
+}
+
+public machine parse(
+    tree: @mutable Tree,
+    pattern: @[u8]
+) -> u64
+    terminates?
+{
+    mutable frame: Context;
+    scan(tree, @mutable frame, pattern)
+}
+
+machine scan(
+    tree: @mutable Tree,
+    frame: @mutable Context,
+    pattern: @[u8]
+) -> u64
+    terminates?
+{
+    transition pattern.length > 0 {
+        true -> read(tree, frame, pattern),
+        _ -> end(tree, frame)
+    }
+    machine read(
+        tree: @mutable Tree,
+        frame: @mutable Context,
+        pattern: @[u8]
+    ) -> u64
+        requires pattern.length > 0
+        terminates?
+    {
+        let accepted: bool = token(tree, frame, pattern[0]);
+        transition accepted {
+            true -> scan(tree, frame, pattern[1..]),
+            _ -> 0
+        }
+    }
+    machine end(
+        tree: @mutable Tree,
+        frame: @mutable Context
+    ) -> u64 {
+        transition tree.depth == 0 {
+            true -> finish(tree, frame),
+            _ -> 0
+        }
+    }
+}

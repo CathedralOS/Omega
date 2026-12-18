@@ -1,0 +1,2 @@
+PikeVM UTF-8 captures: [4,7) [7,9)
+PASS: greedy star, branch priority, capture isolation, empty cycles and rejection

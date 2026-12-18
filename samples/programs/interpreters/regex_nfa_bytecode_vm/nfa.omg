@@ -1,0 +1,242 @@
+use parser.omg;
+
+// Each subtree has one entry and one unpatched exit. Patching an
+// exit links fragments without copying their states.
+public data Fragment [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data State [copy] {
+    case Accept;
+    case Jump(target: u64);
+    case Consume(byte: u8, target: u64);
+    case Split(first: u64, second: u64);
+    case Save(number: u64, closing: bool, target: u64);
+}
+
+public data Graph {
+    fragments: [Fragment; 32];
+    states: [State; 64];
+    count: u64;
+}
+
+machine add(
+    graph: @mutable Graph,
+    state: State
+) -> u64
+    crashes? Trap
+{
+    let index: u64 = graph.count;
+    transition index < 64 {
+        true -> write(graph, state, index),
+        _ -> full()
+    }
+    machine write(
+        graph: @mutable Graph,
+        state: State,
+        index: u64
+    ) -> u64
+        requires index < 64
+    {
+        graph.states[index] = state;
+        graph.count = index + 1;
+        index
+    }
+    machine full(
+    ) -> u64
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine fragment(
+    graph: @Graph,
+    index: u64
+) -> Fragment
+    crashes? Trap
+{
+    transition index < 32 {
+        true -> read(graph, index),
+        _ -> invalid()
+    }
+    machine read(
+        graph: @Graph,
+        index: u64
+    ) -> Fragment
+        requires index < 32
+    {
+        graph.fragments[index]
+    }
+    machine invalid(
+    ) -> Fragment
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine patch(
+    graph: @mutable Graph,
+    index: u64,
+    target: u64
+)
+    crashes? Trap
+{
+    transition index < 64 {
+        true -> link(graph, index, target),
+        _ -> invalid()
+    }
+    machine link(
+        graph: @mutable Graph,
+        index: u64,
+        target: u64
+    )
+        requires index < 64
+    {
+        graph.states[index] = State::Jump { target: target };
+    }
+    machine invalid()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine lower(
+    graph: @mutable Graph,
+    node: |parser|::Node
+) -> Fragment
+    crashes? Trap
+{
+    transition node {
+        |parser|::Node::Empty -> invalid(),
+        |parser|::Node::Literal { byte } -> literal(graph, byte),
+        |parser|::Node::Sequence { left, right } -> chain(graph, left, right),
+        |parser|::Node::Choice { left, right } -> fork(graph, left, right),
+        |parser|::Node::Star { child } -> star(graph, child),
+        |parser|::Node::Group { child, number } -> capture(graph, child, number)
+    }
+    machine invalid(
+    ) -> Fragment
+        crashes Trap
+    {
+        crash Trap;
+    }
+    machine literal(
+        graph: @mutable Graph,
+        byte: u8
+    ) -> Fragment
+        crashes? Trap
+    {
+        let end: u64 = add(graph, State::Accept);
+        let start: u64 = add(graph, State::Consume { byte: byte, target: end });
+        Fragment { start: start, end: end }
+    }
+    machine chain(
+        graph: @mutable Graph,
+        left: u64,
+        right: u64
+    ) -> Fragment
+        crashes? Trap
+    {
+        let first: Fragment = fragment(graph, left);
+        let second: Fragment = fragment(graph, right);
+        patch(graph, first.end, second.start);
+        Fragment { start: first.start, end: second.end }
+    }
+    machine fork(
+        graph: @mutable Graph,
+        left: u64,
+        right: u64
+    ) -> Fragment
+        crashes? Trap
+    {
+        let first: Fragment = fragment(graph, left);
+        let second: Fragment = fragment(graph, right);
+        let end: u64 = add(graph, State::Accept);
+        patch(graph, first.end, end);
+        patch(graph, second.end, end);
+        let start: u64 = add(graph, State::Split { first: first.start, second: second.start });
+        Fragment { start: start, end: end }
+    }
+    machine star(
+        graph: @mutable Graph,
+        child: u64
+    ) -> Fragment
+        crashes? Trap
+    {
+        let body: Fragment = fragment(graph, child);
+        let end: u64 = add(graph, State::Accept);
+        let split: u64 = add(graph, State::Split { first: body.start, second: end });
+        patch(graph, body.end, split);
+        Fragment { start: split, end: end }
+    }
+    machine capture(
+        graph: @mutable Graph,
+        child: u64,
+        number: u64
+    ) -> Fragment
+        crashes? Trap
+    {
+        let body: Fragment = fragment(graph, child);
+        let end: u64 = add(graph, State::Accept);
+        let close: u64 = add(graph, State::Save { number: number, closing: true, target: end });
+        patch(graph, body.end, close);
+        let start: u64 = add(graph, State::Save { number: number, closing: false, target: body.start });
+        Fragment { start: start, end: end }
+    }
+}
+
+public machine build(
+    tree: @|parser|::Tree,
+    root: u64,
+    graph: @mutable Graph
+) -> u64
+    terminates?
+    crashes? Trap
+{
+    transition {
+        _ -> scan(tree, root, graph, 1)
+    }
+    machine scan(
+        tree: @|parser|::Tree,
+        root: u64,
+        graph: @mutable Graph,
+        index: u64
+    ) -> u64
+        terminates?
+        crashes? Trap
+    {
+        transition index <= root && index < 32 {
+            true -> visit(tree, root, graph, index),
+            _ -> finish(graph, root)
+        }
+    }
+    machine visit(
+        tree: @|parser|::Tree,
+        root: u64,
+        graph: @mutable Graph,
+        index: u64
+    ) -> u64
+        requires index < 32
+        terminates?
+        crashes? Trap
+    {
+        let body: Fragment = lower(graph, tree.nodes[index]);
+        graph.fragments[index] = body;
+        transition {
+            _ -> scan(tree, root, graph, index + 1)
+        }
+    }
+    machine finish(
+        graph: @Graph,
+        root: u64
+    ) -> u64
+        crashes? Trap
+    {
+        let body: Fragment = fragment(graph, root);
+        body.start
+    }
+}
