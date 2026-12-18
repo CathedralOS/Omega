@@ -9,8 +9,8 @@
 use {omega}/language/core/process/program_launch.omg as launch_authority;
 use {system}/program_launch.omg as sys_launch;
 use {system}/time_host.omg as sys_time;
-use bounded_process.omg as bp;
-use container_and_windows_job.omg as cwj;
+use policy.omg as bp;
+use host/container_and_windows_job.omg as cwj;
 
 public const NANOSECONDS_PER_SECOND: u64 = 1000000000u64;
 public const MAX_SECONDS_FOR_NS: u64 = 18446744073u64;

@@ -1,11 +1,11 @@
 // Unit tests for `bounded_process` mirroring `source-rust/foundation/bounded-process`.
 
-use bounded_process.omg as bp;
-use bounded_process_entrypoints.omg as bpep;
-use container_and_windows_job.omg as cwj;
-use linux_spawn_wire.omg as lsw;
-use linux_trampoline.omg as lt;
-use host_spawn.omg as hspawn;
+use policy.omg as bp;
+use bounded_process.omg as bpep;
+use host/container_and_windows_job.omg as cwj;
+use linux/spawn_wire.omg as lsw;
+use linux/trampoline.omg as lt;
+use host/spawn.omg as hspawn;
 use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as cas;
 use {omega}/language/core/process/program_launch.omg as launch_authority;
 use {system}/program_launch.omg as sys_launch;

@@ -3,7 +3,7 @@
 // completion frame encoding, and private-root hardening policy.
 // Mirrors `source-rust/foundation/bounded-process/src/linux_trampoline/main.rs` 1:1.
 
-use linux_spawn_wire.omg as lsw;
+use linux/spawn_wire.omg as lsw;
 
 public const CTRL_FD: i32 = 3i32;
 

@@ -5,7 +5,7 @@
 // - `descriptors.rs`
 // - `windows/{windows.rs, job.rs, limits.rs, debug.rs, launch.rs}`
 
-use bounded_process.omg as bp;
+use policy.omg as bp;
 
 public const UNIX_ERRNO_EPERM: i32 = 1i32;
 public const UNIX_ERRNO_ESRCH: i32 = 3i32;
