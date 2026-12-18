@@ -86,26 +86,46 @@ impl TerminalTargetProviderSelection {
             self.plans.clone(),
         )?;
         let expected = checked_candidate_roster(&self.plans, artifact.module())?;
-        if self.checked_candidates.len() != expected.len() {
+        if !rosters_match_unordered(&self.checked_candidates, &expected) {
             return Err(
                 "checked installations differ from the complete canonical selected-provider roster"
                     .into(),
             );
         }
-        if self.checked_candidates != expected {
-            let mut supplied = self.checked_candidates.iter().collect::<Vec<_>>();
-            if supplied.len() > 1 && !supplied.is_sorted() {
-                supplied.sort_unstable();
-            }
-            if !supplied.into_iter().eq(&expected) {
-                return Err(
-                    "checked installations differ from the complete canonical selected-provider roster"
-                        .into(),
-                );
-            }
-        }
         admit_checked_roster(artifact, target, &selected, &expected, analyses)
     }
+}
+
+fn rosters_match_unordered(
+    supplied: &[psi_provider_selections::ProviderInstallationSelection],
+    expected_sorted_unique: &[psi_provider_selections::ProviderInstallationSelection],
+) -> bool {
+    if supplied.len() != expected_sorted_unique.len() {
+        return false;
+    }
+    if supplied == expected_sorted_unique {
+        return true;
+    }
+    if supplied.len() <= 1 || supplied.is_sorted() {
+        return false;
+    }
+    if expected_sorted_unique.len() <= 64 {
+        let mut seen_mask = 0u64;
+        for item in supplied {
+            let Ok(position) = expected_sorted_unique.binary_search(item) else {
+                return false;
+            };
+            let bit = 1u64 << position;
+            if (seen_mask & bit) != 0 {
+                return false;
+            }
+            seen_mask |= bit;
+        }
+        return true;
+    }
+    let mut sorted_supplied = supplied.iter().collect::<Vec<_>>();
+    sorted_supplied.sort_unstable();
+    sorted_supplied.into_iter().eq(expected_sorted_unique)
 }
 
 pub fn admit_selected_checked_providers(
@@ -156,5 +176,45 @@ fn admit_checked_roster(
         installation.admit_folded_constant_closure(artifact, target, &dependencies)
     } else {
         Ok(installation)
+    }
+}
+
+#[cfg(test)]
+mod roster_match_tests {
+    use super::rosters_match_unordered;
+    use psi_provider_selections::ProviderInstallationSelection;
+    use semantic_vocabulary::{BoundaryMachineId, MachineId};
+
+    fn inst(id: u64) -> ProviderInstallationSelection {
+        ProviderInstallationSelection {
+            boundary: BoundaryMachineId::new(id).unwrap(),
+            candidate: MachineId::new(id).unwrap(),
+            provider_identity: format!("Provider_{id:03}"),
+            provider_declaration: "map::Provider".into(),
+        }
+    }
+
+    #[test]
+    fn rosters_match_unordered_handles_inline_and_large_sets() {
+        let expected_small: Vec<_> = (1..=12).map(inst).collect();
+        let reversed_small: Vec<_> = expected_small.iter().rev().cloned().collect();
+        assert!(rosters_match_unordered(&expected_small, &expected_small));
+        assert!(rosters_match_unordered(&reversed_small, &expected_small));
+
+        let mut dup_small = reversed_small.clone();
+        dup_small[0] = expected_small[3].clone();
+        assert!(!rosters_match_unordered(&dup_small, &expected_small));
+
+        let mut sorted_mismatch = expected_small.clone();
+        sorted_mismatch[11] = inst(99);
+        assert!(!rosters_match_unordered(&sorted_mismatch, &expected_small));
+
+        let expected_large: Vec<_> = (1..=70).map(inst).collect();
+        let reversed_large: Vec<_> = expected_large.iter().rev().cloned().collect();
+        assert!(rosters_match_unordered(&reversed_large, &expected_large));
+
+        let mut dup_large = reversed_large;
+        dup_large[5] = expected_large[0].clone();
+        assert!(!rosters_match_unordered(&dup_large, &expected_large));
     }
 }

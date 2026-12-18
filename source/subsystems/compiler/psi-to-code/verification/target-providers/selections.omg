@@ -1082,71 +1082,262 @@ public machine installation_lt(
     }
 }
 
-machine insert_sorted_unique_installation(
-    arr: @mutable [ProviderInstallationSelection],
-    count: @mutable u64,
-    item: ProviderInstallationSelection,
+public machine installations_nondecreasing_loop(
+    arr: @[ProviderInstallationSelection],
+    len: u64,
     i: u64
-) -> u8
-    requires i <= arr.length
-    terminates by arr.length - i
+) -> bool
+    requires len <= arr.length && i <= len && i >= 1u64
+    terminates by len - i
 {
-    let n: u64 = $count;
-    transition n > arr.length || i > n {
-        true -> SEL_ERR_CAPACITY,
-        _ -> {
-            transition i < n {
+    transition i < len {
+        true -> {
+            transition installation_lt(arr[i], arr[i - 1u64]) {
+                true -> false,
+                _ -> installations_nondecreasing_loop(arr, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine installations_strictly_sorted_loop(
+    arr: @[ProviderInstallationSelection],
+    len: u64,
+    i: u64
+) -> bool
+    requires len <= arr.length && i <= len && i >= 1u64
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            transition !installation_lt(arr[i - 1u64], arr[i]) {
+                true -> false,
+                _ -> installations_strictly_sorted_loop(arr, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+const HEAPSORT_MAX_ROOT: u64 = 9223372036854775806u64;
+
+machine sift_down_installations(
+    arr: @mutable [ProviderInstallationSelection],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        true -> {
+            let dbl: u64 = root + root;
+            let left: u64 = dbl + 1u64;
+            match left < heap_len {
                 true -> {
-                    let cur: ProviderInstallationSelection = arr[i];
-                    transition installation_eq(cur, item) {
-                        true -> SEL_OK,
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_len && installation_lt(arr[left], arr[right]) {
+                        true -> right,
+                        _ -> left
+                    };
+                    match installation_lt(arr[root], arr[best]) {
+                        true -> {
+                            let tmp: ProviderInstallationSelection = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_installations(arr, best, heap_len, fuel - 1u64)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine build_heap_installations(
+    arr: @mutable [ProviderInstallationSelection],
+    heap_len: u64,
+    idx: u64
+)
+    requires heap_len <= arr.length && idx <= heap_len
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let pos: u64 = idx - 1u64;
+            sift_down_installations(arr, pos, heap_len, 64u64);
+            build_heap_installations(arr, heap_len, pos)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_heap_installations(
+    arr: @mutable [ProviderInstallationSelection],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: ProviderInstallationSelection = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            sift_down_installations(arr, 0u64, last, 64u64);
+            drain_heap_installations(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+public machine heapsort_installations(
+    arr: @mutable [ProviderInstallationSelection],
+    len: u64
+)
+    requires len <= arr.length
+{
+    transition len > 1u64 {
+        true -> {
+            transition !installations_nondecreasing_loop(@arr[..], len, 1u64) {
+                true -> {
+                    build_heap_installations(arr, len, len / 2u64);
+                    drain_heap_installations(arr, len);
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine dedup_sorted_installations_loop(
+    arr: @mutable [ProviderInstallationSelection],
+    len: u64,
+    read: u64,
+    write: u64
+) -> u64
+    requires len <= arr.length && read <= len && write <= read && write >= 1u64
+    terminates by len - read
+{
+    transition read < len {
+        true -> {
+            let cur: ProviderInstallationSelection = arr[read];
+            transition installation_eq(cur, arr[write - 1u64]) {
+                true -> dedup_sorted_installations_loop(arr, len, read + 1u64, write),
+                _ -> {
+                    arr[write] = cur;
+                    dedup_sorted_installations_loop(arr, len, read + 1u64, write + 1u64)
+                }
+            }
+        },
+        _ -> write
+    }
+}
+
+public machine sort_and_dedup_installations(
+    arr: @mutable [ProviderInstallationSelection],
+    count: @mutable u64
+) {
+    let n: u64 = $count;
+    transition n > 1u64 && n <= arr.length {
+        true -> {
+            transition !installations_strictly_sorted_loop(@arr[..], n, 1u64) {
+                true -> {
+                    heapsort_installations(arr, n);
+                    $count = dedup_sorted_installations_loop(arr, n, 1u64, 1u64);
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine binary_search_installation_loop(
+    arr: @[ProviderInstallationSelection],
+    lo: u64,
+    hi: u64,
+    target: ProviderInstallationSelection,
+    fuel: u64
+) -> bool
+    requires lo <= hi && hi <= arr.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && lo < hi {
+        true -> {
+            let half: u64 = (hi - lo) / 2u64;
+            transition half < hi - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: ProviderInstallationSelection = arr[mid];
+                    transition installation_eq(cur, target) {
+                        true -> true,
                         _ -> {
-                            transition installation_lt(item, cur) {
-                                true -> {
-                                    transition n >= arr.length {
-                                        true -> SEL_ERR_CAPACITY,
-                                        _ -> {
-                                            shift_installations_right(arr, n, i);
-                                            arr[i] = item;
-                                            $count = n + 1u64;
-                                            SEL_OK
-                                        }
-                                    }
-                                },
-                                _ -> insert_sorted_unique_installation(arr, count, item, i + 1u64)
+                            transition installation_lt(target, cur) {
+                                true -> binary_search_installation_loop(arr, lo, mid, target, fuel - 1u64),
+                                _ -> binary_search_installation_loop(arr, mid + 1u64, hi, target, fuel - 1u64)
                             }
                         }
                     }
                 },
-                _ -> {
-                    transition n >= arr.length {
-                        true -> SEL_ERR_CAPACITY,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine append_unique_installation_buffered(
+    arr: @mutable [ProviderInstallationSelection],
+    count: @mutable u64,
+    item: ProviderInstallationSelection
+) -> u8 {
+    let n: u64 = $count;
+    transition n > arr.length {
+        true -> SEL_ERR_CAPACITY,
+        _ -> {
+            transition n < arr.length {
+                true -> {
+                    transition n > 0u64 && installation_eq(arr[n - 1u64], item) {
+                        true -> SEL_OK,
                         _ -> {
                             arr[n] = item;
                             $count = n + 1u64;
                             SEL_OK
                         }
                     }
+                },
+                _ -> {
+                    sort_and_dedup_installations(arr, count);
+                    let new_n: u64 = $count;
+                    transition new_n > arr.length {
+                        true -> SEL_ERR_CAPACITY,
+                        _ -> {
+                            transition binary_search_installation_loop(@arr[..], 0u64, new_n, item, 64u64) {
+                                true -> SEL_OK,
+                                _ -> {
+                                    transition new_n >= arr.length {
+                                        true -> SEL_ERR_CAPACITY,
+                                        _ -> {
+                                            arr[new_n] = item;
+                                            $count = new_n + 1u64;
+                                            SEL_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-    }
-}
-
-machine shift_installations_right(
-    arr: @mutable [ProviderInstallationSelection],
-    pos: u64,
-    target: u64
-)
-    requires pos < arr.length && target <= pos
-    terminates by pos - target
-{
-    transition pos > target {
-        true -> {
-            arr[pos] = arr[pos - 1u64];
-            shift_installations_right(arr, pos - 1u64, target)
-        },
-        _ -> {}
     }
 }
 
@@ -1176,7 +1367,7 @@ machine append_proj_installations_loop(
                         provider_identity: plan.provider_type_id,
                         provider_declaration_id: plan.provider_declaration_id
                     };
-                    let st: u8 = insert_sorted_unique_installation(out_installs, out_count, item, 0u64);
+                    let st: u8 = append_unique_installation_buffered(out_installs, out_count, item);
                     transition st != SEL_OK {
                         true -> st,
                         _ -> append_proj_installations_loop(plan, candidates, positions, pos_start, pos_len, i + 1u64, out_installs, out_count)
@@ -1381,7 +1572,10 @@ public machine checked_candidate_roster(
             $out_count = 0u64;
             st
         },
-        _ -> st
+        _ -> {
+            sort_and_dedup_installations(out_installs, out_count);
+            st
+        }
     }
 }
 
@@ -1417,7 +1611,10 @@ public machine selected_checked_installations(
             $out_count = 0u64;
             st
         },
-        _ -> st
+        _ -> {
+            sort_and_dedup_installations(out_installs, out_count);
+            st
+        }
     }
 }
 

@@ -311,66 +311,257 @@ public machine resolve_service_entry_identity(
     }
 }
 
-machine shift_u64_right(
-    arr: @mutable [u64],
-    pos: u64,
-    target: u64
-)
-    requires pos < arr.length && target <= pos
-    terminates by pos - target
+machine u64_nondecreasing_loop(
+    arr: @[u64],
+    len: u64,
+    i: u64
+) -> bool
+    requires len <= arr.length && i <= len && i >= 1u64
+    terminates by len - i
 {
-    transition pos > target {
+    transition i < len {
         true -> {
-            arr[pos] = arr[pos - 1u64];
-            shift_u64_right(arr, pos - 1u64, target)
+            transition arr[i] < arr[i - 1u64] {
+                true -> false,
+                _ -> u64_nondecreasing_loop(arr, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine u64_strictly_sorted_loop(
+    arr: @[u64],
+    len: u64,
+    i: u64
+) -> bool
+    requires len <= arr.length && i <= len && i >= 1u64
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            transition arr[i] <= arr[i - 1u64] {
+                true -> false,
+                _ -> u64_strictly_sorted_loop(arr, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+const HEAPSORT_MAX_ROOT: u64 = 9223372036854775806u64;
+
+machine sift_down_u64(
+    arr: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        true -> {
+            let dbl: u64 = root + root;
+            let left: u64 = dbl + 1u64;
+            match left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_len && arr[left] < arr[right] {
+                        true -> right,
+                        _ -> left
+                    };
+                    match arr[root] < arr[best] {
+                        true -> {
+                            let tmp: u64 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_u64(arr, best, heap_len, fuel - 1u64)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
         },
         _ -> {}
     }
 }
 
-machine insert_sorted_unique_u64(
+machine build_heap_u64(
     arr: @mutable [u64],
-    count: @mutable u64,
-    val: u64,
-    i: u64
-) -> u8
-    requires i <= arr.length
-    terminates by arr.length - i
+    heap_len: u64,
+    idx: u64
+)
+    requires heap_len <= arr.length && idx <= heap_len
+    terminates by idx
 {
-    let n: u64 = $count;
-    transition n > arr.length || i > n {
-        true -> COMP_ERR_CAPACITY,
-        _ -> {
-            transition i < n {
+    transition idx > 0u64 {
+        true -> {
+            let pos: u64 = idx - 1u64;
+            sift_down_u64(arr, pos, heap_len, 64u64);
+            build_heap_u64(arr, heap_len, pos)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_heap_u64(
+    arr: @mutable [u64],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            sift_down_u64(arr, 0u64, last, 64u64);
+            drain_heap_u64(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine heapsort_u64(
+    arr: @mutable [u64],
+    len: u64
+)
+    requires len <= arr.length
+{
+    transition len > 1u64 {
+        true -> {
+            transition !u64_nondecreasing_loop(@arr[..], len, 1u64) {
                 true -> {
-                    let cur: u64 = arr[i];
-                    transition cur == val {
-                        true -> COMP_OK,
+                    build_heap_u64(arr, len, len / 2u64);
+                    drain_heap_u64(arr, len);
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine dedup_sorted_u64_loop(
+    arr: @mutable [u64],
+    len: u64,
+    read: u64,
+    write: u64
+) -> u64
+    requires len <= arr.length && read <= len && write <= read && write >= 1u64
+    terminates by len - read
+{
+    transition read < len {
+        true -> {
+            let cur: u64 = arr[read];
+            transition cur == arr[write - 1u64] {
+                true -> dedup_sorted_u64_loop(arr, len, read + 1u64, write),
+                _ -> {
+                    arr[write] = cur;
+                    dedup_sorted_u64_loop(arr, len, read + 1u64, write + 1u64)
+                }
+            }
+        },
+        _ -> write
+    }
+}
+
+machine sort_and_dedup_u64(
+    arr: @mutable [u64],
+    count: @mutable u64
+) {
+    let n: u64 = $count;
+    transition n > 1u64 && n <= arr.length {
+        true -> {
+            transition !u64_strictly_sorted_loop(@arr[..], n, 1u64) {
+                true -> {
+                    heapsort_u64(arr, n);
+                    $count = dedup_sorted_u64_loop(arr, n, 1u64, 1u64);
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine binary_search_u64_loop(
+    arr: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    fuel: u64
+) -> bool
+    requires lo <= hi && hi <= arr.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && lo < hi {
+        true -> {
+            let half: u64 = (hi - lo) / 2u64;
+            transition half < hi - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u64 = arr[mid];
+                    transition cur == target {
+                        true -> true,
                         _ -> {
-                            transition val < cur {
-                                true -> {
-                                    transition n >= arr.length {
-                                        true -> COMP_ERR_CAPACITY,
-                                        _ -> {
-                                            shift_u64_right(arr, n, i);
-                                            arr[i] = val;
-                                            $count = n + 1u64;
-                                            COMP_OK
-                                        }
-                                    }
-                                },
-                                _ -> insert_sorted_unique_u64(arr, count, val, i + 1u64)
+                            transition target < cur {
+                                true -> binary_search_u64_loop(arr, lo, mid, target, fuel - 1u64),
+                                _ -> binary_search_u64_loop(arr, mid + 1u64, hi, target, fuel - 1u64)
                             }
                         }
                     }
                 },
-                _ -> {
-                    transition n >= arr.length {
-                        true -> COMP_ERR_CAPACITY,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine append_unique_u64_buffered(
+    arr: @mutable [u64],
+    count: @mutable u64,
+    val: u64
+) -> u8 {
+    let n: u64 = $count;
+    transition n > arr.length {
+        true -> COMP_ERR_CAPACITY,
+        _ -> {
+            transition n < arr.length {
+                true -> {
+                    transition n > 0u64 && arr[n - 1u64] == val {
+                        true -> COMP_OK,
                         _ -> {
                             arr[n] = val;
                             $count = n + 1u64;
                             COMP_OK
+                        }
+                    }
+                },
+                _ -> {
+                    sort_and_dedup_u64(arr, count);
+                    let new_n: u64 = $count;
+                    transition new_n > arr.length {
+                        true -> COMP_ERR_CAPACITY,
+                        _ -> {
+                            transition binary_search_u64_loop(@arr[..], 0u64, new_n, val, 64u64) {
+                                true -> COMP_OK,
+                                _ -> {
+                                    transition new_n >= arr.length {
+                                        true -> COMP_ERR_CAPACITY,
+                                        _ -> {
+                                            arr[new_n] = val;
+                                            $count = new_n + 1u64;
+                                            COMP_OK
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -379,66 +570,255 @@ machine insert_sorted_unique_u64(
     }
 }
 
-machine shift_entries_right(
-    arr: @mutable [|si|::SynchronousEntryIdentity],
-    pos: u64,
-    target: u64
-)
-    requires pos < arr.length && target <= pos
-    terminates by pos - target
+machine entries_nondecreasing_loop(
+    arr: @[|si|::SynchronousEntryIdentity],
+    len: u64,
+    i: u64
+) -> bool
+    requires len <= arr.length && i <= len && i >= 1u64
+    terminates by len - i
 {
-    transition pos > target {
+    transition i < len {
         true -> {
-            arr[pos] = arr[pos - 1u64];
-            shift_entries_right(arr, pos - 1u64, target)
+            transition |si|::entry_lt(arr[i], arr[i - 1u64]) {
+                true -> false,
+                _ -> entries_nondecreasing_loop(arr, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine entries_strictly_sorted_loop(
+    arr: @[|si|::SynchronousEntryIdentity],
+    len: u64,
+    i: u64
+) -> bool
+    requires len <= arr.length && i <= len && i >= 1u64
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            transition !|si|::entry_lt(arr[i - 1u64], arr[i]) {
+                true -> false,
+                _ -> entries_strictly_sorted_loop(arr, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine sift_down_entries(
+    arr: @mutable [|si|::SynchronousEntryIdentity],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        true -> {
+            let dbl: u64 = root + root;
+            let left: u64 = dbl + 1u64;
+            match left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_len && |si|::entry_lt(arr[left], arr[right]) {
+                        true -> right,
+                        _ -> left
+                    };
+                    match |si|::entry_lt(arr[root], arr[best]) {
+                        true -> {
+                            let tmp: |si|::SynchronousEntryIdentity = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_entries(arr, best, heap_len, fuel - 1u64)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
         },
         _ -> {}
     }
 }
 
-machine insert_sorted_unique_entry(
+machine build_heap_entries(
     arr: @mutable [|si|::SynchronousEntryIdentity],
-    count: @mutable u64,
-    item: |si|::SynchronousEntryIdentity,
-    i: u64
-) -> u8
-    requires i <= arr.length
-    terminates by arr.length - i
+    heap_len: u64,
+    idx: u64
+)
+    requires heap_len <= arr.length && idx <= heap_len
+    terminates by idx
 {
-    let n: u64 = $count;
-    transition n > arr.length || i > n {
-        true -> COMP_ERR_CAPACITY,
-        _ -> {
-            transition i < n {
+    transition idx > 0u64 {
+        true -> {
+            let pos: u64 = idx - 1u64;
+            sift_down_entries(arr, pos, heap_len, 64u64);
+            build_heap_entries(arr, heap_len, pos)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_heap_entries(
+    arr: @mutable [|si|::SynchronousEntryIdentity],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: |si|::SynchronousEntryIdentity = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            sift_down_entries(arr, 0u64, last, 64u64);
+            drain_heap_entries(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine heapsort_entries(
+    arr: @mutable [|si|::SynchronousEntryIdentity],
+    len: u64
+)
+    requires len <= arr.length
+{
+    transition len > 1u64 {
+        true -> {
+            transition !entries_nondecreasing_loop(@arr[..], len, 1u64) {
                 true -> {
-                    let cur: |si|::SynchronousEntryIdentity = arr[i];
-                    transition |si|::entry_eq(cur, item) {
-                        true -> COMP_OK,
+                    build_heap_entries(arr, len, len / 2u64);
+                    drain_heap_entries(arr, len);
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine dedup_sorted_entries_loop(
+    arr: @mutable [|si|::SynchronousEntryIdentity],
+    len: u64,
+    read: u64,
+    write: u64
+) -> u64
+    requires len <= arr.length && read <= len && write <= read && write >= 1u64
+    terminates by len - read
+{
+    transition read < len {
+        true -> {
+            let cur: |si|::SynchronousEntryIdentity = arr[read];
+            transition |si|::entry_eq(cur, arr[write - 1u64]) {
+                true -> dedup_sorted_entries_loop(arr, len, read + 1u64, write),
+                _ -> {
+                    arr[write] = cur;
+                    dedup_sorted_entries_loop(arr, len, read + 1u64, write + 1u64)
+                }
+            }
+        },
+        _ -> write
+    }
+}
+
+machine sort_and_dedup_entries(
+    arr: @mutable [|si|::SynchronousEntryIdentity],
+    count: @mutable u64
+) {
+    let n: u64 = $count;
+    transition n > 1u64 && n <= arr.length {
+        true -> {
+            transition !entries_strictly_sorted_loop(@arr[..], n, 1u64) {
+                true -> {
+                    heapsort_entries(arr, n);
+                    $count = dedup_sorted_entries_loop(arr, n, 1u64, 1u64);
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine binary_search_entry_loop(
+    arr: @[|si|::SynchronousEntryIdentity],
+    lo: u64,
+    hi: u64,
+    target: |si|::SynchronousEntryIdentity,
+    fuel: u64
+) -> bool
+    requires lo <= hi && hi <= arr.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && lo < hi {
+        true -> {
+            let half: u64 = (hi - lo) / 2u64;
+            transition half < hi - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: |si|::SynchronousEntryIdentity = arr[mid];
+                    transition |si|::entry_eq(cur, target) {
+                        true -> true,
                         _ -> {
-                            transition |si|::entry_lt(item, cur) {
-                                true -> {
-                                    transition n >= arr.length {
-                                        true -> COMP_ERR_CAPACITY,
-                                        _ -> {
-                                            shift_entries_right(arr, n, i);
-                                            arr[i] = item;
-                                            $count = n + 1u64;
-                                            COMP_OK
-                                        }
-                                    }
-                                },
-                                _ -> insert_sorted_unique_entry(arr, count, item, i + 1u64)
+                            transition |si|::entry_lt(target, cur) {
+                                true -> binary_search_entry_loop(arr, lo, mid, target, fuel - 1u64),
+                                _ -> binary_search_entry_loop(arr, mid + 1u64, hi, target, fuel - 1u64)
                             }
                         }
                     }
                 },
-                _ -> {
-                    transition n >= arr.length {
-                        true -> COMP_ERR_CAPACITY,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine append_unique_entry_buffered(
+    arr: @mutable [|si|::SynchronousEntryIdentity],
+    count: @mutable u64,
+    item: |si|::SynchronousEntryIdentity
+) -> u8 {
+    let n: u64 = $count;
+    transition n > arr.length {
+        true -> COMP_ERR_CAPACITY,
+        _ -> {
+            transition n < arr.length {
+                true -> {
+                    transition n > 0u64 && |si|::entry_eq(arr[n - 1u64], item) {
+                        true -> COMP_OK,
                         _ -> {
                             arr[n] = item;
                             $count = n + 1u64;
                             COMP_OK
+                        }
+                    }
+                },
+                _ -> {
+                    sort_and_dedup_entries(arr, count);
+                    let new_n: u64 = $count;
+                    transition new_n > arr.length {
+                        true -> COMP_ERR_CAPACITY,
+                        _ -> {
+                            transition binary_search_entry_loop(@arr[..], 0u64, new_n, item, 64u64) {
+                                true -> COMP_OK,
+                                _ -> {
+                                    transition new_n >= arr.length {
+                                        true -> COMP_ERR_CAPACITY,
+                                        _ -> {
+                                            arr[new_n] = item;
+                                            $count = new_n + 1u64;
+                                            COMP_OK
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -516,7 +896,7 @@ machine collect_service_entries_loop(
             transition res.status != COMP_OK {
                 true -> res.status,
                 _ -> {
-                    let st: u8 = insert_sorted_unique_entry(out_entries, out_entry_count, res.entry, 0u64);
+                    let st: u8 = append_unique_entry_buffered(out_entries, out_entry_count, res.entry);
                     transition st != COMP_OK {
                         true -> st,
                         _ ->
@@ -579,7 +959,7 @@ machine collect_machine_boundaries_loop(
                     transition decl.identity_id == 0u64 {
                         true -> COMP_ERR_EMPTY_BOUNDARY_IDENTITY,
                         _ -> {
-                            let s_st: u8 = insert_sorted_unique_u64(out_slots, out_slot_count, decl.identity_id, 0u64);
+                            let s_st: u8 = append_unique_u64_buffered(out_slots, out_slot_count, decl.identity_id);
                             transition s_st != COMP_OK {
                                 true -> s_st,
                                 _ -> {
@@ -996,7 +1376,11 @@ public machine derive_provider_realization_inventory(
                             $out_entry_count = 0u64;
                             dfs_st
                         },
-                        _ -> dfs_st
+                        _ -> {
+                            sort_and_dedup_u64(@mutable scratch.slots[..], out_slot_count);
+                            sort_and_dedup_entries(@mutable scratch.entries[..], out_entry_count);
+                            dfs_st
+                        }
                     }
                 }
             }
@@ -2659,66 +3043,255 @@ public machine validate_provider_composition(
 }
 
 // Folded-constant dependency matching.
-machine shift_digests_right(
-    arr: @mutable [|si|::Digest32],
-    pos: u64,
-    target: u64
-)
-    requires pos < arr.length && target <= pos
-    terminates by pos - target
+machine digests_nondecreasing_loop(
+    arr: @[|si|::Digest32],
+    len: u64,
+    i: u64
+) -> bool
+    requires len <= arr.length && i <= len && i >= 1u64
+    terminates by len - i
 {
-    transition pos > target {
+    transition i < len {
         true -> {
-            arr[pos] = arr[pos - 1u64];
-            shift_digests_right(arr, pos - 1u64, target)
+            transition |si|::digest_lt(arr[i], arr[i - 1u64]) {
+                true -> false,
+                _ -> digests_nondecreasing_loop(arr, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine digests_strictly_sorted_loop(
+    arr: @[|si|::Digest32],
+    len: u64,
+    i: u64
+) -> bool
+    requires len <= arr.length && i <= len && i >= 1u64
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            transition !|si|::digest_lt(arr[i - 1u64], arr[i]) {
+                true -> false,
+                _ -> digests_strictly_sorted_loop(arr, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine sift_down_digests(
+    arr: @mutable [|si|::Digest32],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        true -> {
+            let dbl: u64 = root + root;
+            let left: u64 = dbl + 1u64;
+            match left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_len && |si|::digest_lt(arr[left], arr[right]) {
+                        true -> right,
+                        _ -> left
+                    };
+                    match |si|::digest_lt(arr[root], arr[best]) {
+                        true -> {
+                            let tmp: |si|::Digest32 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_digests(arr, best, heap_len, fuel - 1u64)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
         },
         _ -> {}
     }
 }
 
-machine insert_sorted_unique_digest(
+machine build_heap_digests(
     arr: @mutable [|si|::Digest32],
-    count: @mutable u64,
-    item: |si|::Digest32,
-    i: u64
-) -> u8
-    requires i <= arr.length
-    terminates by arr.length - i
+    heap_len: u64,
+    idx: u64
+)
+    requires heap_len <= arr.length && idx <= heap_len
+    terminates by idx
 {
-    let n: u64 = $count;
-    transition n > arr.length || i > n {
-        true -> COMP_ERR_CAPACITY,
-        _ -> {
-            transition i < n {
+    transition idx > 0u64 {
+        true -> {
+            let pos: u64 = idx - 1u64;
+            sift_down_digests(arr, pos, heap_len, 64u64);
+            build_heap_digests(arr, heap_len, pos)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_heap_digests(
+    arr: @mutable [|si|::Digest32],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: |si|::Digest32 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            sift_down_digests(arr, 0u64, last, 64u64);
+            drain_heap_digests(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine heapsort_digests(
+    arr: @mutable [|si|::Digest32],
+    len: u64
+)
+    requires len <= arr.length
+{
+    transition len > 1u64 {
+        true -> {
+            transition !digests_nondecreasing_loop(@arr[..], len, 1u64) {
                 true -> {
-                    let cur: |si|::Digest32 = arr[i];
-                    transition |si|::digest_eq(cur, item) {
-                        true -> COMP_OK,
+                    build_heap_digests(arr, len, len / 2u64);
+                    drain_heap_digests(arr, len);
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine dedup_sorted_digests_loop(
+    arr: @mutable [|si|::Digest32],
+    len: u64,
+    read: u64,
+    write: u64
+) -> u64
+    requires len <= arr.length && read <= len && write <= read && write >= 1u64
+    terminates by len - read
+{
+    transition read < len {
+        true -> {
+            let cur: |si|::Digest32 = arr[read];
+            transition |si|::digest_eq(cur, arr[write - 1u64]) {
+                true -> dedup_sorted_digests_loop(arr, len, read + 1u64, write),
+                _ -> {
+                    arr[write] = cur;
+                    dedup_sorted_digests_loop(arr, len, read + 1u64, write + 1u64)
+                }
+            }
+        },
+        _ -> write
+    }
+}
+
+machine sort_and_dedup_digests(
+    arr: @mutable [|si|::Digest32],
+    count: @mutable u64
+) {
+    let n: u64 = $count;
+    transition n > 1u64 && n <= arr.length {
+        true -> {
+            transition !digests_strictly_sorted_loop(@arr[..], n, 1u64) {
+                true -> {
+                    heapsort_digests(arr, n);
+                    $count = dedup_sorted_digests_loop(arr, n, 1u64, 1u64);
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine binary_search_digest_loop(
+    arr: @[|si|::Digest32],
+    lo: u64,
+    hi: u64,
+    target: |si|::Digest32,
+    fuel: u64
+) -> bool
+    requires lo <= hi && hi <= arr.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && lo < hi {
+        true -> {
+            let half: u64 = (hi - lo) / 2u64;
+            transition half < hi - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: |si|::Digest32 = arr[mid];
+                    transition |si|::digest_eq(cur, target) {
+                        true -> true,
                         _ -> {
-                            transition |si|::digest_lt(item, cur) {
-                                true -> {
-                                    transition n >= arr.length {
-                                        true -> COMP_ERR_CAPACITY,
-                                        _ -> {
-                                            shift_digests_right(arr, n, i);
-                                            arr[i] = item;
-                                            $count = n + 1u64;
-                                            COMP_OK
-                                        }
-                                    }
-                                },
-                                _ -> insert_sorted_unique_digest(arr, count, item, i + 1u64)
+                            transition |si|::digest_lt(target, cur) {
+                                true -> binary_search_digest_loop(arr, lo, mid, target, fuel - 1u64),
+                                _ -> binary_search_digest_loop(arr, mid + 1u64, hi, target, fuel - 1u64)
                             }
                         }
                     }
                 },
-                _ -> {
-                    transition n >= arr.length {
-                        true -> COMP_ERR_CAPACITY,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine append_unique_digest_buffered(
+    arr: @mutable [|si|::Digest32],
+    count: @mutable u64,
+    item: |si|::Digest32
+) -> u8 {
+    let n: u64 = $count;
+    transition n > arr.length {
+        true -> COMP_ERR_CAPACITY,
+        _ -> {
+            transition n < arr.length {
+                true -> {
+                    transition n > 0u64 && |si|::digest_eq(arr[n - 1u64], item) {
+                        true -> COMP_OK,
                         _ -> {
                             arr[n] = item;
                             $count = n + 1u64;
                             COMP_OK
+                        }
+                    }
+                },
+                _ -> {
+                    sort_and_dedup_digests(arr, count);
+                    let new_n: u64 = $count;
+                    transition new_n > arr.length {
+                        true -> COMP_ERR_CAPACITY,
+                        _ -> {
+                            transition binary_search_digest_loop(@arr[..], 0u64, new_n, item, 64u64) {
+                                true -> COMP_OK,
+                                _ -> {
+                                    transition new_n >= arr.length {
+                                        true -> COMP_ERR_CAPACITY,
+                                        _ -> {
+                                            arr[new_n] = item;
+                                            $count = new_n + 1u64;
+                                            COMP_OK
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2867,7 +3440,7 @@ machine match_folded_dep_plans_loop(
         _ -> {
             transition total_matches != 1u64 {
                 true -> COMP_ERR_FOLDED_REALIZATION_DIFFERS,
-                _ -> insert_sorted_unique_digest(out_preimages, out_count, matched_preimage, 0u64)
+                _ -> append_unique_digest_buffered(out_preimages, out_count, matched_preimage)
             }
         }
     }
@@ -2951,7 +3524,10 @@ public machine matching_folded_constant_dependencies(
                                     $out_count = 0u64;
                                     st
                                 },
-                                _ -> st
+                                _ -> {
+                                    sort_and_dedup_digests(out_preimages, out_count);
+                                    st
+                                }
                             }
                         }
                     }
