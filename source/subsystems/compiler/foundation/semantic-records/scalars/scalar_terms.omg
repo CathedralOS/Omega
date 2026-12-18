@@ -2304,15 +2304,12 @@ public machine scalar_policy_div_rem(
 // ---------------------------------------------------------------------------
 
 machine evaluated_limbs_slice(
-    magnitudes: @[EvaluatedMagnitude],
+    magnitude: EvaluatedMagnitude,
     limbs: @[u64],
-    limb_len: u64,
-    node_index: u64
-) -> @[u64]
-    requires node_index < magnitudes.length
-{
-    let start: u64 = magnitudes[node_index].start as u64;
-    let length: u64 = magnitudes[node_index].length as u64;
+    limb_len: u64
+) -> @[u64] {
+    let start: u64 = magnitude.start as u64;
+    let length: u64 = magnitude.length as u64;
     let end: u64 = start + length;
     match end <= limb_len && limb_len <= limbs.length {
         true -> @limbs[start..end],
@@ -2345,7 +2342,7 @@ public machine normalize_wide_result_into(
                         node_index,
                         carrier.value,
                         magnitude.negative,
-                        evaluated_limbs_slice(eval_magnitudes, eval_limbs, eval_limb_len, node_index)
+                        evaluated_limbs_slice(magnitude, eval_limbs, eval_limb_len)
                     ) == SCALAR_OK
                 }
             }
@@ -2617,12 +2614,12 @@ public machine eval_full_scalar_arena_into(
                 let compact: |integer_types|::OptIntegerVal = |integer_types|::compact_from_magnitude(
                     dst_type,
                     magnitude.negative,
-                    evaluated_limbs_slice(@out_magnitudes[..], eval_limbs, eval_limb_len, operand)
+                    evaluated_limbs_slice(magnitude, eval_limbs, eval_limb_len)
                 );
                 let wide_ok: bool = |integer_types|::int_type_admits_wide(
                     dst_type,
                     magnitude.negative,
-                    evaluated_limbs_slice(@out_magnitudes[..], eval_limbs, eval_limb_len, operand)
+                    evaluated_limbs_slice(magnitude, eval_limbs, eval_limb_len)
                 );
                 transition {
                     compact.some -> {
@@ -2721,10 +2718,10 @@ public machine eval_full_scalar_arena_into(
             left >= node_index || (!unary && right >= node_index) -> |integer_types|::MagnitudeResult { negative: false, length: 0u64 },
             _ -> {
                 let left_negative: bool = magnitudes[left].negative;
-                let left_limbs: @[u64] = evaluated_limbs_slice(magnitudes, eval_limbs, eval_limb_len, left);
+                let left_limbs: @[u64] = evaluated_limbs_slice(magnitudes[left], eval_limbs, eval_limb_len);
                 let right_negative: bool = !unary && right < node_index && magnitudes[right].negative;
                 let right_limbs: @[u64] = match !unary && right < node_index {
-                    true -> evaluated_limbs_slice(magnitudes, eval_limbs, eval_limb_len, right),
+                    true -> evaluated_limbs_slice(magnitudes[right], eval_limbs, eval_limb_len),
                     false -> @eval_limbs[0u64..0u64]
                 };
                 match full_scalar_is_shift_kind(node.kind) {
@@ -2792,8 +2789,8 @@ public machine eval_full_scalar_arena_into(
         let kind: u8 = node.kind;
         let left_negative: bool = magnitudes[left].negative;
         let right_negative: bool = magnitudes[right].negative;
-        let left_limbs: @[u64] = evaluated_limbs_slice(magnitudes, eval_limbs, eval_limb_len, left);
-        let right_limbs: @[u64] = evaluated_limbs_slice(magnitudes, eval_limbs, eval_limb_len, right);
+        let left_limbs: @[u64] = evaluated_limbs_slice(magnitudes[left], eval_limbs, eval_limb_len);
+        let right_limbs: @[u64] = evaluated_limbs_slice(magnitudes[right], eval_limbs, eval_limb_len);
         let raw: |integer_types|::MagnitudeResult = match kind >= SCALAR_KIND_EXACT_DIVIDE && kind <= SCALAR_KIND_SATURATING_REMAINDER {
             true ->
                 |integer_types|::divide_signed_magnitudes(
@@ -3218,9 +3215,9 @@ public machine eval_full_scalar_arena_into(
             true ->
                 |integer_types|::compare_signed_magnitudes(
                     eval_magnitudes[left].negative,
-                    evaluated_limbs_slice(eval_magnitudes, eval_limbs, eval_limb_len, left),
+                    evaluated_limbs_slice(eval_magnitudes[left], eval_limbs, eval_limb_len),
                     eval_magnitudes[right].negative,
-                    evaluated_limbs_slice(eval_magnitudes, eval_limbs, eval_limb_len, right)
+                    evaluated_limbs_slice(eval_magnitudes[right], eval_limbs, eval_limb_len)
                 )
         }
     }
