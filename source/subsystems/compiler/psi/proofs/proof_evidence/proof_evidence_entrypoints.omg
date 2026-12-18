@@ -9,8 +9,25 @@ public machine proof_evidence_nodes_equal(
     right_idx: u64
 ) -> bool
     requires nodes_len <= nodes.length
+    reaches none
 {
     |ops|::proof_nodes_equal(nodes, nodes_len, children, left_idx, right_idx)
+}
+
+public machine proof_evidence_nodes_equal_slice(
+    nodes: @[|evidence|::ProofNode],
+    nodes_len: u64,
+    children: @[u64],
+    left_idx: u64,
+    right_idx: u64,
+    work: @mutable [u64],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64]
+) -> bool
+    requires nodes_len <= nodes.length
+    reaches none
+{
+    |ops|::proof_nodes_equal_slice(nodes, nodes_len, children, left_idx, right_idx, work, left_stack, right_stack)
 }
 
 public machine proof_evidence_system_marker_valid(
