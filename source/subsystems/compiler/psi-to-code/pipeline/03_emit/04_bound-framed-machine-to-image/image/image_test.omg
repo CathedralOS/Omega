@@ -872,23 +872,33 @@ public machine test_relocation_envelope_above_64_dirty_scratch_and_fail_closed(
     mutable data_relocs: [|rel|::RelocationRecord; 70];
     mutable spans: [|rel|::SpanEntry; 70];
     init_data_case(@mutable data_enc[..], @mutable data_fin[..], @mutable data_relocs[..], @mutable spans[..], 0u64);
-    require_ok(|rel|::validate_final_initialized_data_relocation_envelope_with_scratch(@data_enc[..], @data_fin[..], @data_relocs[..], @mutable spans[..]) == |rel|::REL_OK);
+    require_ok(|img_ep|::img_validate_final_initialized_data_relocation_envelope_with_scratch(
+        @data_enc[..],
+        @data_fin[..],
+        @data_relocs[..],
+        @mutable spans[..]
+    ) == |rel|::REL_OK);
     // Undersized scratch (69 < 70) fails closed with REL_ERR_RANGE.
     mutable short_spans: [|rel|::SpanEntry; 69];
-    require_ok(|rel|::validate_final_initialized_data_relocation_envelope_with_scratch(@data_enc[..], @data_fin[..], @data_relocs[..], @mutable short_spans[..]) == |rel|::REL_ERR_RANGE);
+    require_ok(|img_ep|::img_validate_final_initialized_data_relocation_envelope_with_scratch(
+        @data_enc[..],
+        @data_fin[..],
+        @data_relocs[..],
+        @mutable short_spans[..]
+    ) == |rel|::REL_ERR_RANGE);
 
     // 70 reverse-ordered `.text` relative32 relocations (> 64) with untouched 4-byte opcodes between fields.
     mutable text_enc: [u8; 560];
     mutable text_fin: [u8; 560];
     mutable text_relocs: [|rel|::RelocationRecord; 70];
     init_text_case(@mutable text_enc[..], @mutable text_fin[..], @mutable text_relocs[..], @mutable spans[..], 0u64);
-    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(@text_enc[..], @text_fin[..], @text_relocs[..], @mutable spans[..]) == |rel|::REL_OK);
+    require_ok(|img_ep|::img_validate_final_text_relocation_envelope_with_scratch(@text_enc[..], @text_fin[..], @text_relocs[..], @mutable spans[..]) == |rel|::REL_OK);
     // Mutating an untouched opcode byte outside all 70 spans fails closed.
     text_fin[552u64] = 0xffu8;
-    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(@text_enc[..], @text_fin[..], @text_relocs[..], @mutable spans[..]) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
+    require_ok(|img_ep|::img_validate_final_text_relocation_envelope_with_scratch(@text_enc[..], @text_fin[..], @text_relocs[..], @mutable spans[..]) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
     text_fin[552u64] = text_enc[552u64];
     // Undersized scratch (69 < 70) fails closed with REL_ERR_RANGE.
-    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(@text_enc[..], @text_fin[..], @text_relocs[..], @mutable short_spans[..]) == |rel|::REL_ERR_RANGE);
+    require_ok(|img_ep|::img_validate_final_text_relocation_envelope_with_scratch(@text_enc[..], @text_fin[..], @text_relocs[..], @mutable short_spans[..]) == |rel|::REL_ERR_RANGE);
 
     machine init_data_case(
         enc: @mutable [u8],
