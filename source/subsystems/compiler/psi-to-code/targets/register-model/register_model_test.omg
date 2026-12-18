@@ -1523,3 +1523,157 @@ public machine test_wired_all_register_model_entrypoints(
     );
     require_true(rp_res.error != |rp|::RES_PROF_OK);
 }
+
+machine fill_unsorted_u16_dups(
+    buf: @mutable [u16],
+    idx: u64
+)
+    requires buf.length == 80u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        true -> {
+            let val: u16 = ((39u64 - idx) * 3u64 + 10u64) as u16;
+            buf[idx * 2u64] = val;
+            buf[idx * 2u64 + 1u64] = val;
+            fill_unsorted_u16_dups(buf, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_nondec_u16_dups(
+    buf: @mutable [u16],
+    idx: u64
+)
+    requires buf.length == 64u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        true -> {
+            let val: u16 = (idx + 5u64) as u16;
+            buf[idx * 2u64] = val;
+            buf[idx * 2u64 + 1u64] = val;
+            fill_nondec_u16_dups(buf, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine verify_u16_arith_seq(
+    buf: @[u16],
+    count: u64,
+    base: u16,
+    step: u16,
+    idx: u64
+) -> bool
+    requires count <= buf.length && count <= 100u64 && base <= 1000u16 && step <= 10u16 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let expected: u16 = base + (idx as u16) * step;
+            transition buf[idx] == expected {
+                true -> verify_u16_arith_seq(buf, count, base, step, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine test_vocabulary_heapsort_dedup_and_overlap_fast_paths(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    require_true(bufs.scratch.length > 0u64);
+
+    // 1. 80 descending duplicated u16 values (40 unique) -> exercises heapsort (> 24 cutoff) + dedup.
+    mutable vals80: [u16; 80];
+    fill_unsorted_u16_dups(@mutable vals80[..], 0u64);
+    let uniq40: u64 = |rme|::rm_sort_dedup_u16(@mutable vals80[..], 80u64);
+    require_true(uniq40 == 40u64);
+    require_true(verify_u16_arith_seq(@vals80[..], 40u64, 10u16, 3u16, 0u64));
+    // Re-running on strictly sorted prefix hits O(N) fast path unchanged.
+    let uniq40_again: u64 = |rme|::rm_sort_dedup_u16(@mutable vals80[..], 40u64);
+    require_true(uniq40_again == 40u64 && verify_u16_arith_seq(@vals80[..], 40u64, 10u16, 3u16, 0u64));
+
+    // 2. 64 non-decreasing duplicated u16 values (32 unique) -> skips sort and deduplicates directly.
+    mutable vals64: [u16; 64];
+    fill_nondec_u16_dups(@mutable vals64[..], 0u64);
+    let uniq32: u64 = |rme|::rm_sort_dedup_u16(@mutable vals64[..], 64u64);
+    require_true(uniq32 == 32u64 && verify_u16_arith_seq(@vals64[..], 32u64, 5u16, 1u16, 0u64));
+
+    // 3. view_footprints_overlap: single-unit exact fast path, distinct write_units, multi-unit, and OOB fail-closed.
+    let pool: [u16; 8] = [0u16, 1u16, 2u16, 2u16, 1u16, 4u16, 5u16, 6u16];
+    let v_r0: |rv|::RegisterView = |rv|::RegisterView {
+        id: 0u16,
+        name: |rv|::slice_range(0u64, 0u64),
+        class_id: 0u16,
+        units: |rv|::slice_range(0u64, 1u64),
+        write_units: |rv|::slice_range(0u64, 1u64),
+        bits: 64u16,
+        write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+        allocatable: true
+    };
+    let v_r1: |rv|::RegisterView = |rv|::RegisterView {
+        id: 1u16,
+        name: |rv|::slice_range(0u64, 0u64),
+        class_id: 0u16,
+        units: |rv|::slice_range(1u64, 1u64),
+        write_units: |rv|::slice_range(1u64, 1u64),
+        bits: 64u16,
+        write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+        allocatable: true
+    };
+    let v_low32: |rv|::RegisterView = |rv|::RegisterView {
+        id: 2u16,
+        name: |rv|::slice_range(0u64, 0u64),
+        class_id: 0u16,
+        units: |rv|::slice_range(2u64, 1u64),
+        write_units: |rv|::slice_range(3u64, 2u64),
+        bits: 32u16,
+        write_semantics: |rv|::WRITE_SEM_ZERO_EXTENDS_PARENT,
+        allocatable: true
+    };
+    let v_wide_a: |rv|::RegisterView = |rv|::RegisterView {
+        id: 3u16,
+        name: |rv|::slice_range(0u64, 0u64),
+        class_id: 1u16,
+        units: |rv|::slice_range(5u64, 2u64),
+        write_units: |rv|::slice_range(5u64, 2u64),
+        bits: 128u16,
+        write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+        allocatable: true
+    };
+    let v_wide_b: |rv|::RegisterView = |rv|::RegisterView {
+        id: 4u16,
+        name: |rv|::slice_range(0u64, 0u64),
+        class_id: 1u16,
+        units: |rv|::slice_range(6u64, 2u64),
+        write_units: |rv|::slice_range(6u64, 2u64),
+        bits: 128u16,
+        write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+        allocatable: true
+    };
+    let v_oob: |rv|::RegisterView = |rv|::RegisterView {
+        id: 5u16,
+        name: |rv|::slice_range(0u64, 0u64),
+        class_id: 0u16,
+        units: |rv|::slice_range(7u64, 2u64),
+        write_units: |rv|::slice_range(7u64, 2u64),
+        bits: 64u16,
+        write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+        allocatable: true
+    };
+    require_true(|rme|::rm_view_footprints_overlap(v_r0, v_r0, @pool[..]));
+    require_true(!|rme|::rm_view_footprints_overlap(v_r0, v_r1, @pool[..]));
+    require_true(|rme|::rm_view_footprints_overlap(v_low32, v_r1, @pool[..]));
+    require_true(|rme|::rm_view_footprints_overlap(v_r1, v_low32, @pool[..]));
+    require_true(!|rme|::rm_view_footprints_overlap(v_low32, v_r0, @pool[..]));
+    require_true(|rme|::rm_view_footprints_overlap(v_wide_a, v_wide_b, @pool[..]));
+    require_true(!|rme|::rm_view_footprints_overlap(v_wide_a, v_r0, @pool[..]));
+    require_true(!|rme|::rm_view_footprints_overlap(v_oob, v_r0, @pool[..]));
+}
