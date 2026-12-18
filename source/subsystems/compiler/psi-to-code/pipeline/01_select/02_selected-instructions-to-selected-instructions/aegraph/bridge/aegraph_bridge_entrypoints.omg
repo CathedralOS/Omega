@@ -348,6 +348,45 @@ public machine ab_displacement_interval_overlaps_field(
     |ba|::displacement_interval_overlaps_field(displacement, write_width_bytes, field_offset, field_end)
 }
 
+public machine ab_check_placement_slice(
+    region: @[|ba|::BindingSite],
+    region_ops: @[u64],
+    retained: @[|ba|::RetainedPlacementRow],
+    retained_ops: @[u64],
+    register_count: u32,
+    largest_input_id: u32,
+    written_destinations: @mutable [u32],
+    expected_ops: @mutable [u64],
+    actual_ops: @mutable [u64],
+    scratch: @mutable [|ba|::ScratchAllocation],
+    scratch_count: @mutable u64
+) -> u8 {
+    |ba|::check_placement_slice(
+        region,
+        region_ops,
+        retained,
+        retained_ops,
+        register_count,
+        largest_input_id,
+        written_destinations,
+        expected_ops,
+        actual_ops,
+        scratch,
+        scratch_count
+    )
+}
+
+public machine ab_carrier_bounds_slice(
+    source_reg: u32,
+    depth: u64,
+    use_parameters: bool,
+    registers: @[|ba|::BindingRegister],
+    rows: @[|ba|::BindingSite],
+    carrier_frames: @mutable [|ba|::CarrierFrame]
+) -> |ba|::CarrierBoundsResult {
+    |ba|::carrier_bounds_slice(source_reg, depth, use_parameters, registers, rows, carrier_frames)
+}
+
 public machine ab_empty_final_totals(
 ) -> |ra|::FinalAuditTotals {
     |ra|::empty_final_totals()

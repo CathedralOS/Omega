@@ -10952,3 +10952,304 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
         }
     }
 }
+
+public machine test_bindings_and_arguments_unbounded_slices(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Part 1: 70-site region with 70 reverse-ordered provenance ops (> BIND_MAX_ITEMS=64),
+    // 70 retained rows (35 original outputs + 35 fresh scratch allocations), followed by a
+    // second region adding 35 more fresh scratch allocations (70 total scratch > 64).
+    mutable region: [|ba|::BindingSite; 70];
+    mutable region_ops: [u64; 70];
+    mutable retained1: [|ba|::RetainedPlacementRow; 70];
+    mutable retained1_ops: [u64; 104];
+    fill_placement_70(@mutable region[..], @mutable region_ops[..], @mutable retained1[..], @mutable retained1_ops[..], 0u64);
+
+    mutable written_dsts: [u32; 72];
+    mutable expected_ops: [u64; 72];
+    mutable actual_ops: [u64; 72];
+    mutable scratch: [|ba|::ScratchAllocation; 72];
+    mutable scratch_count: u64 = 0u64;
+
+    let st1: u8 = |abe|::ab_check_placement_slice(
+        @region[..],
+        @region_ops[..],
+        @retained1[..],
+        @retained1_ops[..],
+        100u32,
+        200u32,
+        @mutable written_dsts[..],
+        @mutable expected_ops[..],
+        @mutable actual_ops[..],
+        @mutable scratch[..],
+        @mutable scratch_count
+    );
+    require_true(st1 == |ba|::BIND_STATUS_OK && scratch_count == 35u64);
+
+    // Second placement call appending 35 more fresh scratch allocations -> 70 total (> 64).
+    mutable retained2: [|ba|::RetainedPlacementRow; 70] = retained1;
+    bump_scratch_rows(@mutable retained2[..], 35u64);
+    let st2: u8 = |abe|::ab_check_placement_slice(
+        @region[..],
+        @region_ops[..],
+        @retained2[..],
+        @retained1_ops[..],
+        100u32,
+        200u32,
+        @mutable written_dsts[..],
+        @mutable expected_ops[..],
+        @mutable actual_ops[..],
+        @mutable scratch[..],
+        @mutable scratch_count
+    );
+    require_true(st2 == |ba|::BIND_STATUS_OK && scratch_count == 70u64);
+
+    // Fail-closed twins for written_destinations, expected_ops, actual_ops, scratch.
+    mutable sc_tmp: u64 = 0u64;
+    require_true(|ba|::check_placement_slice(
+        @region[..],
+        @region_ops[..],
+        @retained1[..],
+        @retained1_ops[..],
+        100u32,
+        200u32,
+        @mutable written_dsts[0u64..69u64],
+        @mutable expected_ops[..],
+        @mutable actual_ops[..],
+        @mutable scratch[..],
+        @mutable sc_tmp
+    ) == |ba|::BIND_STATUS_CAPACITY);
+    sc_tmp = 0u64;
+    require_true(|ba|::check_placement_slice(
+        @region[..],
+        @region_ops[..],
+        @retained1[..],
+        @retained1_ops[..],
+        100u32,
+        200u32,
+        @mutable written_dsts[..],
+        @mutable expected_ops[0u64..69u64],
+        @mutable actual_ops[..],
+        @mutable scratch[..],
+        @mutable sc_tmp
+    ) == |ba|::BIND_STATUS_CAPACITY);
+    sc_tmp = 0u64;
+    require_true(|ba|::check_placement_slice(
+        @region[..],
+        @region_ops[..],
+        @retained1[..],
+        @retained1_ops[..],
+        100u32,
+        200u32,
+        @mutable written_dsts[..],
+        @mutable expected_ops[..],
+        @mutable actual_ops[0u64..69u64],
+        @mutable scratch[..],
+        @mutable sc_tmp
+    ) == |ba|::BIND_STATUS_CAPACITY);
+    sc_tmp = 0u64;
+    require_true(|ba|::check_placement_slice(
+        @region[..],
+        @region_ops[..],
+        @retained1[..],
+        @retained1_ops[..],
+        100u32,
+        200u32,
+        @mutable written_dsts[..],
+        @mutable expected_ops[..],
+        @mutable actual_ops[..],
+        @mutable scratch[0u64..34u64],
+        @mutable sc_tmp
+    ) == |ba|::BIND_STATUS_CAPACITY);
+
+    // Part 2: 70-step copy + mask carrier chain (> BIND_MAX_DEPTH=64).
+    // r0 = Literal(0x1234), r1..r69 = CopyI64(r_{i-1}), r70 = ZeroExtendU8(r69).
+    mutable c_regs: [|ba|::BindingRegister; 71];
+    mutable c_rows: [|ba|::BindingSite; 71];
+    fill_carrier_chain_71(@mutable c_regs[..], @mutable c_rows[..], 0u64);
+
+    mutable frames72: [|ba|::CarrierFrame; 72];
+    let exact_res: |ba|::CarrierBoundsResult = |abe|::ab_carrier_bounds_slice(70u32, 72u64, false, @c_regs[..], @c_rows[..], @mutable frames72[..]);
+    require_true(exact_res.found && exact_res.low.high == 0i64 && exact_res.low.low == 0x34u64 && exact_res.high.high == 0i64 && exact_res.high.low == 0x34u64);
+
+    // With 64-slot frame buffer, descent stops before reaching r0 and clamps to [0, 255].
+    let clamped_res: |ba|::CarrierBoundsResult = |ba|::carrier_bounds_slice(70u32, 72u64, false, @c_regs[..], @c_rows[..], @mutable frames72[0u64..64u64]);
+    require_true(clamped_res.found && clamped_res.low.low == 0u64 && clamped_res.high.low == 255u64);
+
+    machine fill_placement_70(
+        out_region: @mutable [|ba|::BindingSite],
+        out_reg_ops: @mutable [u64],
+        out_ret: @mutable [|ba|::RetainedPlacementRow],
+        out_ret_ops: @mutable [u64],
+        idx: u64
+    )
+        requires out_region.length == 70u64 && out_reg_ops.length == 70u64 && out_ret.length == 70u64 && out_ret_ops.length == 104u64 && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        transition idx < 70u64 {
+            false -> {},
+            true -> {
+                let op_val: u64 = 5000u64 + (69u64 - idx);
+                out_reg_ops[idx] = op_val;
+                out_ret_ops[idx] = op_val;
+                out_region[idx] = |ba|::BindingSite {
+                    instruction_id: (100u64 + idx) as u32,
+                    kind: |ba|::BIND_SITE_OTHER,
+                    shift_amount: 0u8,
+                    compare_imm: 0i64,
+                    read_count: 0u8,
+                    read0: 0u32,
+                    read1: 0u32,
+                    write_count: 1u8,
+                    write0: idx as u32,
+                    operation_start: idx as u32,
+                    operation_len: 1u32
+                };
+                match idx == 0u64 {
+                    true -> {
+                        out_ret[0u64] = |ba|::RetainedPlacementRow {
+                            instruction_id: 100u32,
+                            is_copy: false,
+                            destination_register: 0u32,
+                            operation_start: 0u32,
+                            operation_len: 70u32
+                        };
+                    },
+                    false ->
+                        match idx < 35u64 {
+                            true -> {
+                                let own_pos: u64 = 69u64 + idx;
+                                out_ret_ops[own_pos] = op_val;
+                                out_ret[idx] = |ba|::RetainedPlacementRow {
+                                    instruction_id: (100u64 + idx) as u32,
+                                    is_copy: false,
+                                    destination_register: idx as u32,
+                                    operation_start: own_pos as u32,
+                                    operation_len: 1u32
+                                };
+                            },
+                            false -> {
+                                out_ret[idx] = |ba|::RetainedPlacementRow {
+                                    instruction_id: (300u64 + idx) as u32,
+                                    is_copy: true,
+                                    destination_register: (200u64 + idx) as u32,
+                                    operation_start: 0u32,
+                                    operation_len: 0u32
+                                };
+                            }
+                        }
+                };
+                fill_placement_70(out_region, out_reg_ops, out_ret, out_ret_ops, idx + 1u64)
+            }
+        }
+    }
+
+    machine bump_scratch_rows(
+        rows: @mutable [|ba|::RetainedPlacementRow],
+        idx: u64
+    )
+        requires rows.length == 70u64 && idx >= 35u64 && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        transition idx < 70u64 {
+            false -> {},
+            true -> {
+                rows[idx].instruction_id = (500u64 + idx) as u32;
+                rows[idx].destination_register = (400u64 + idx) as u32;
+                bump_scratch_rows(rows, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_carrier_chain_71(
+        out_regs: @mutable [|ba|::BindingRegister],
+        out_rows: @mutable [|ba|::BindingSite],
+        idx: u64
+    )
+        requires out_regs.length == 71u64 && out_rows.length == 71u64 && idx <= 71u64
+        terminates by 71u64 - idx
+    {
+        transition idx < 71u64 {
+            false -> {},
+            true -> {
+                match idx == 0u64 {
+                    true -> {
+                        out_regs[0u64] = |ba|::BindingRegister {
+                            class_id: 0u16,
+                            is_unsigned_vector: false,
+                            definition_count: 1u32,
+                            use_count: 1u32,
+                            has_literal: true,
+                            literal_bits: 0x1234u64,
+                            has_copy: false,
+                            copy_source: 0u32,
+                            unsigned_width: 0u8,
+                            has_producer: true,
+                            producer_index: 0u32,
+                            has_entry_range: false,
+                            entry_min: |av|::s128_zero(),
+                            entry_max: |av|::s128_zero()
+                        };
+                        out_rows[0u64] = |ba|::BindingSite {
+                            instruction_id: 1u32,
+                            kind: |ba|::BIND_SITE_OTHER,
+                            shift_amount: 0u8,
+                            compare_imm: 0i64,
+                            read_count: 0u8,
+                            read0: 0u32,
+                            read1: 0u32,
+                            write_count: 1u8,
+                            write0: 0u32,
+                            operation_start: 0u32,
+                            operation_len: 0u32
+                        };
+                    },
+                    false -> {
+                        let is_mask: bool = idx == 70u64;
+                        let uwidth: u8 = match is_mask {
+                            true -> 8u8,
+                            false -> 0u8
+                        };
+                        let skind: u8 = match is_mask {
+                            true -> |ba|::BIND_SITE_ZERO_EXTEND_OR_MASK,
+                            false -> |ba|::BIND_SITE_COPY_I64
+                        };
+                        out_regs[idx] = |ba|::BindingRegister {
+                            class_id: 0u16,
+                            is_unsigned_vector: false,
+                            definition_count: 1u32,
+                            use_count: 1u32,
+                            has_literal: false,
+                            literal_bits: 0u64,
+                            has_copy: !is_mask,
+                            copy_source: (idx - 1u64) as u32,
+                            unsigned_width: uwidth,
+                            has_producer: true,
+                            producer_index: idx as u32,
+                            has_entry_range: false,
+                            entry_min: |av|::s128_zero(),
+                            entry_max: |av|::s128_zero()
+                        };
+                        out_rows[idx] = |ba|::BindingSite {
+                            instruction_id: (idx + 1u64) as u32,
+                            kind: skind,
+                            shift_amount: 0u8,
+                            compare_imm: 0i64,
+                            read_count: 1u8,
+                            read0: (idx - 1u64) as u32,
+                            read1: 0u32,
+                            write_count: 1u8,
+                            write0: idx as u32,
+                            operation_start: 0u32,
+                            operation_len: 0u32
+                        };
+                    }
+                };
+                fill_carrier_chain_71(out_regs, out_rows, idx + 1u64)
+            }
+        }
+    }
+}
