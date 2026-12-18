@@ -42,10 +42,15 @@ fn extent_predicates_keep_the_exact_subject_carrier_and_storage_dependency() {
         ),
     };
     let valid = predicate(subject, Vec::new(), count);
+    let mut dependencies = Vec::new();
     assert_eq!(
-        predicate_dependencies(types.iter(), carrier, &valid),
-        Some(vec![Vec::new()])
+        visit_predicate_dependencies(types.iter(), carrier, &valid, &mut |path| {
+            dependencies.push(path.to_vec());
+            Some(())
+        }),
+        Some(())
     );
+    assert_eq!(dependencies, [Vec::new()]);
     assert!(!domain_predicate_observes_no_storage(
         types.iter(),
         carrier,

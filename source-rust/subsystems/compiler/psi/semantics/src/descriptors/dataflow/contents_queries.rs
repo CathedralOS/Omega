@@ -1387,10 +1387,10 @@ impl DescriptorDataflow<'_> {
                     // against every member, as for an exact storage origin.
                     let paths = projection.returned_element_addresses(self.types, source, root)?;
                     let mut targets = PayloadTargetSet::new();
-                    for path in paths {
+                    for path in paths.iter() {
                         let backing = self
                             .type_index
-                            .descriptor_location(source, root, &path, None)?;
+                            .descriptor_location(source, root, path, None)?;
                         extend_sorted_targets(
                             &mut targets,
                             self.reference_targets(

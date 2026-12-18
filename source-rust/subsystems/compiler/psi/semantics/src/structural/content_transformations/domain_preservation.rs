@@ -13,38 +13,83 @@ use terminal_psi::{
     StructuralPathSegment, TerminalIdentityTable,
 };
 
-fn term_dependencies<'a>(
+fn visit_field_dependency<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    carrier: StructuralTypeId,
+    subject: PlaceId,
+    root: PlaceId,
+    path: &[Segment],
+    scalar_type: ScalarType,
+    on_dependency: &mut impl FnMut(&[Segment]) -> Option<()>,
+) -> Option<()> {
+    if root != subject
+        || crate::primitive_read_projection_type(
+            types.clone(),
+            carrier,
+            &storage_path(types, carrier, path)?,
+        )? != scalar_type
+    {
+        return None;
+    }
+    on_dependency(path)
+}
+
+fn visit_term_dependencies<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     carrier: StructuralTypeId,
     subject: PlaceId,
     term: &ScalarTerm,
-    output: &mut Vec<Vec<Segment>>,
+    on_dependency: &mut impl FnMut(&[Segment]) -> Option<()>,
     depth: usize,
 ) -> Option<()> {
     if depth > 256 {
         return None;
     }
-    let observation = match term {
+    match term {
         ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } | ScalarTerm::IeeeFloatLiteral(_) => {
-            return Some(());
+            Some(())
         }
         ScalarTerm::BooleanField {
             version: semantic_vocabulary::ContentPlaceVersion::Current,
             root,
             path,
-        } => (*root, path.clone(), ScalarType::Boolean),
+        } => visit_field_dependency(
+            types,
+            carrier,
+            subject,
+            *root,
+            path,
+            ScalarType::Boolean,
+            on_dependency,
+        ),
         ScalarTerm::IntegerField {
             version: semantic_vocabulary::ContentPlaceVersion::Current,
             root,
             path,
             scalar_type,
-        } => (*root, path.clone(), ScalarType::Integer(*scalar_type)),
+        } => visit_field_dependency(
+            types,
+            carrier,
+            subject,
+            *root,
+            path,
+            ScalarType::Integer(*scalar_type),
+            on_dependency,
+        ),
         ScalarTerm::IeeeFloatField {
             version: semantic_vocabulary::ContentPlaceVersion::Current,
             root,
             path,
             format,
-        } => (*root, path.clone(), ScalarType::IeeeFloat(*format)),
+        } => visit_field_dependency(
+            types,
+            carrier,
+            subject,
+            *root,
+            path,
+            ScalarType::IeeeFloat(*format),
+            on_dependency,
+        ),
         ScalarTerm::ViewExtent {
             root,
             path,
@@ -62,8 +107,7 @@ fn term_dependencies<'a>(
             // A length depends on this descriptor's stored geometry.
             // Replacing it must invalidate the predicate even though the
             // borrowed payload has separate storage.
-            output.push(path.clone());
-            return Some(());
+            on_dependency(path)
         }
         ScalarTerm::ByteSequencePredicate { root, path, .. } => {
             if *root != subject {
@@ -73,65 +117,68 @@ fn term_dependencies<'a>(
             if !crate::byte_predicate_carrier(types, selected.id) {
                 return None;
             }
-            output.push(
-                if matches!(
-                    selected.shape,
-                    terminal_psi::StructuralTypeShape::FixedArray { .. }
-                ) {
-                    path.clone()
-                } else {
-                    Vec::new()
-                },
-            );
-            return Some(());
+            let dependency = if matches!(
+                selected.shape,
+                terminal_psi::StructuralTypeShape::FixedArray { .. }
+            ) {
+                path.as_slice()
+            } else {
+                &[]
+            };
+            on_dependency(dependency)
         }
         ScalarTerm::StructuralRead {
             root,
             path,
             scalar_type,
         } => {
-            let path = path
+            let resolved_path = path
                 .iter()
                 .map(|step| match step {
                     ScalarReadProjection::Static(step) => Some(*step),
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()?;
-            (*root, path, *scalar_type)
+            visit_field_dependency(
+                types,
+                carrier,
+                subject,
+                *root,
+                &resolved_path,
+                *scalar_type,
+                on_dependency,
+            )
         }
         semantic_vocabulary::scalar_term_unary_operand!(operand) => {
-            return term_dependencies(types, carrier, subject, operand, output, depth + 1);
+            visit_term_dependencies(types, carrier, subject, operand, on_dependency, depth + 1)
         }
         semantic_vocabulary::scalar_term_binary_operands!(left, right) => {
-            term_dependencies(types.clone(), carrier, subject, left, output, depth + 1)?;
-            return term_dependencies(types, carrier, subject, right, output, depth + 1);
+            visit_term_dependencies(
+                types.clone(),
+                carrier,
+                subject,
+                left,
+                on_dependency,
+                depth + 1,
+            )?;
+            visit_term_dependencies(types, carrier, subject, right, on_dependency, depth + 1)
         }
-        _ => return None,
-    };
-    if observation.0 != subject
-        || crate::primitive_read_projection_type(
-            types.clone(),
-            carrier,
-            &storage_path(types, carrier, &observation.1)?,
-        )? != observation.2
-    {
-        return None;
+        _ => None,
     }
-    output.push(observation.1);
-    Some(())
 }
 
-fn predicate_dependencies<'a>(
+fn visit_predicate_dependencies<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     carrier: StructuralTypeId,
     predicate: &StructuralDomainPredicate,
-) -> Option<Vec<Vec<Segment>>> {
+    on_dependency: &mut impl FnMut(&[Segment]) -> Option<()>,
+) -> Option<()> {
     fn visit<'a>(
         types: impl crate::StructuralDeclarations<'a>,
         carrier: StructuralTypeId,
         subject: PlaceId,
         clause: &Proposition,
-        output: &mut Vec<Vec<Segment>>,
+        on_dependency: &mut impl FnMut(&[Segment]) -> Option<()>,
         depth: usize,
     ) -> Option<()> {
         if depth > 256 {
@@ -146,14 +193,16 @@ fn predicate_dependencies<'a>(
                         return None;
                     }
                     match term {
-                        semantic_vocabulary::IntegerMathTerm::Embed(scalar) => term_dependencies(
-                            types.clone(),
-                            carrier,
-                            subject,
-                            scalar,
-                            output,
-                            depth + 1,
-                        )?,
+                        semantic_vocabulary::IntegerMathTerm::Embed(scalar) => {
+                            visit_term_dependencies(
+                                types.clone(),
+                                carrier,
+                                subject,
+                                scalar,
+                                on_dependency,
+                                depth + 1,
+                            )?
+                        }
                         semantic_vocabulary::IntegerMathTerm::MathValue { .. } => return None,
                         term => pending.extend(
                             term.operands()
@@ -168,8 +217,8 @@ fn predicate_dependencies<'a>(
             | Proposition::LessThan(left, right)
             | Proposition::LessOrEqual(left, right)
             | Proposition::ScalarIeeeFloatComparison { left, right, .. } => {
-                term_dependencies(types.clone(), carrier, subject, left, output, 0)?;
-                term_dependencies(types, carrier, subject, right, output, 0)
+                visit_term_dependencies(types.clone(), carrier, subject, left, on_dependency, 0)?;
+                visit_term_dependencies(types, carrier, subject, right, on_dependency, 0)
             }
             Proposition::IeeeFloatComparison {
                 format,
@@ -177,25 +226,32 @@ fn predicate_dependencies<'a>(
                 right,
                 ..
             } => {
+                if depth + 1 > 256 {
+                    return None;
+                }
                 for field in [left, right] {
-                    term_dependencies(
+                    visit_field_dependency(
                         types.clone(),
                         carrier,
                         subject,
-                        &ScalarTerm::ieee_float_field_path(
-                            field.root(),
-                            field.path().to_vec(),
-                            *format,
-                        ),
-                        output,
-                        depth + 1,
+                        field.root(),
+                        field.path(),
+                        ScalarType::IeeeFloat(*format),
+                        on_dependency,
                     )?;
                 }
                 Some(())
             }
             Proposition::Conjunction(clauses) | Proposition::Disjunction(clauses) => {
                 for clause in clauses {
-                    visit(types.clone(), carrier, subject, clause, output, depth + 1)?;
+                    visit(
+                        types.clone(),
+                        carrier,
+                        subject,
+                        clause,
+                        on_dependency,
+                        depth + 1,
+                    )?;
                 }
                 Some(())
             }
@@ -203,8 +259,22 @@ fn predicate_dependencies<'a>(
                 premise,
                 conclusion,
             } => {
-                visit(types.clone(), carrier, subject, premise, output, depth + 1)?;
-                visit(types, carrier, subject, conclusion, output, depth + 1)
+                visit(
+                    types.clone(),
+                    carrier,
+                    subject,
+                    premise,
+                    on_dependency,
+                    depth + 1,
+                )?;
+                visit(
+                    types,
+                    carrier,
+                    subject,
+                    conclusion,
+                    on_dependency,
+                    depth + 1,
+                )
             }
             Proposition::StructuralCaseMembership {
                 subject: observed,
@@ -219,23 +289,20 @@ fn predicate_dependencies<'a>(
                     .iter()
                     .any(|declared| declared.id == *case)
                     .then_some(())?;
-                output.push(observed.path().to_vec());
-                Some(())
+                on_dependency(observed.path())
             }
             _ => None,
         }
     }
-    let mut output = Vec::new();
     predicate.proposition.validate().ok()?;
     visit(
         types,
         carrier,
         predicate.subject,
         &predicate.proposition,
-        &mut output,
+        on_dependency,
         0,
-    )?;
-    Some(output)
+    )
 }
 
 pub fn domain_predicate_is_closed<'a>(
@@ -243,7 +310,7 @@ pub fn domain_predicate_is_closed<'a>(
     carrier: StructuralTypeId,
     predicate: &StructuralDomainPredicate,
 ) -> bool {
-    predicate_dependencies(types, carrier, predicate).is_some()
+    visit_predicate_dependencies(types, carrier, predicate, &mut |_| Some(())).is_some()
 }
 
 pub fn domain_predicate_observes_no_storage<'a>(
@@ -251,7 +318,7 @@ pub fn domain_predicate_observes_no_storage<'a>(
     carrier: StructuralTypeId,
     predicate: &StructuralDomainPredicate,
 ) -> bool {
-    predicate_dependencies(types, carrier, predicate).is_some_and(|paths| paths.is_empty())
+    visit_predicate_dependencies(types, carrier, predicate, &mut |_| None).is_some()
 }
 
 fn storage_path<'a>(
@@ -347,27 +414,27 @@ pub(crate) fn domain_write_is_disjoint<'a>(
     let Some(predicate) = &domain.predicate else {
         return false;
     };
-    let Some(mut paths) = predicate_dependencies(types.clone(), domain.carrier, predicate) else {
-        return false;
+    let mut is_disjoint = |path: &[Segment]| {
+        storage_path(types.clone(), domain.carrier, path)
+            .filter(|dependency| !structural_paths_may_overlap(dependency, write))
+            .map(|_| ())
     };
-    content_dependencies(types.clone(), identities, domain, &mut paths).is_some()
-        && paths.iter().all(|path| {
-            storage_path(types.clone(), domain.carrier, path)
-                .is_some_and(|dependency| !structural_paths_may_overlap(&dependency, write))
-        })
+    visit_predicate_dependencies(types.clone(), domain.carrier, predicate, &mut is_disjoint)
+        .is_some()
+        && visit_content_dependencies(types.clone(), identities, domain, &mut is_disjoint).is_some()
 }
 
-fn content_dependencies<'a>(
+fn visit_content_dependencies<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     identities: &TerminalIdentityTable,
     domain: &StructuralDomainDeclaration,
-    paths: &mut Vec<Vec<Segment>>,
+    on_dependency: &mut impl FnMut(&[Segment]) -> Option<()>,
 ) -> Option<()> {
     if let Some(projection) = &domain.content_projection {
         visit_projection_fields(&projection.expression, |path| {
-            let (path, _) = content_scalar_path(types.clone(), identities, domain.carrier, path)?;
-            paths.push(path);
-            Some(())
+            let (resolved_path, _) =
+                content_scalar_path(types.clone(), identities, domain.carrier, path)?;
+            on_dependency(&resolved_path)
         })?;
     }
     Some(())
@@ -411,12 +478,12 @@ fn domain_content_write_is_disjoint<'a>(
     }) {
         return false;
     }
-    let mut dependencies = Vec::new();
-    content_dependencies(types.clone(), identities, domain, &mut dependencies).is_some()
-        && dependencies.iter().all(|dependency| {
-            storage_path(types.clone(), domain.carrier, dependency)
-                .is_some_and(|dependency| !structural_paths_may_overlap(&dependency, write))
-        })
+    visit_content_dependencies(types.clone(), identities, domain, &mut |dependency| {
+        storage_path(types.clone(), domain.carrier, dependency)
+            .filter(|dependency| !structural_paths_may_overlap(dependency, write))
+            .map(|_| ())
+    })
+    .is_some()
 }
 
 fn store_preserves_qualifications<'a, 'q>(

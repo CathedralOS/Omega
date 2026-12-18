@@ -4479,7 +4479,9 @@ fn a_returned_element_family_keeps_its_slice_bounds_and_requires_a_live_capture(
         .without_runtime_coordinates_with(literals, |position| position == at);
     assert!(result.captured_address_path().is_err());
     assert_eq!(
-        result.returned_element_addresses(&types, root, array_id),
+        result
+            .returned_element_addresses(&types, root, array_id)
+            .map(|paths| paths.iter().map(|path| path.to_vec()).collect::<Vec<_>>()),
         Some(
             (2..5)
                 .map(|index| vec![StructuralPathSegment::FixedIndex(index)])

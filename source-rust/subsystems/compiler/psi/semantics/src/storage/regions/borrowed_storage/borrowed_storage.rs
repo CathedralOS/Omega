@@ -10,15 +10,136 @@ use semantic_vocabulary::{BlockId, PlaceId, StructuralTypeId, ValueId};
 use terminal_psi::StructuralPathSegment;
 
 pub type Position = (BlockId, u32);
-pub(crate) type AliasSources = Vec<(PlaceId, Vec<(PlaceId, Projection)>)>;
+/// Flat CSR table mapping each alias `PlaceId` to its `(source, prefix)` entries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AliasSources {
+    aliases: Vec<(PlaceId, u32, u32)>,
+    entries: Vec<(PlaceId, Projection)>,
+}
+
+impl AliasSources {
+    pub fn push_alias(
+        &mut self,
+        alias: PlaceId,
+        sources: impl IntoIterator<Item = (PlaceId, Projection)>,
+    ) {
+        let start =
+            u32::try_from(self.entries.len()).expect("AliasSources entry start fits in u32");
+        self.entries.extend(sources);
+        let end = u32::try_from(self.entries.len()).expect("AliasSources entry end fits in u32");
+        self.aliases.push((alias, start, end));
+    }
+
+    pub fn sources(&self, alias: PlaceId) -> Option<&[(PlaceId, Projection)]> {
+        self.aliases
+            .iter()
+            .find(|(entry_alias, _, _)| *entry_alias == alias)
+            .map(|&(_, start, end)| &self.entries[start as usize..end as usize])
+    }
+}
+
+/// Flat CSR range-pool of contiguous segment slices indexed by end offsets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SegmentPool<Segment> {
+    segments: Vec<Segment>,
+    ends: Vec<u32>,
+}
+
+impl<Segment> Default for SegmentPool<Segment> {
+    fn default() -> Self {
+        Self {
+            segments: Vec::new(),
+            ends: Vec::new(),
+        }
+    }
+}
+
+impl<Segment> SegmentPool<Segment> {
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&[Segment]> {
+        let end = *self.ends.get(index)? as usize;
+        let start = if index == 0 {
+            0
+        } else {
+            self.ends[index - 1] as usize
+        };
+        Some(&self.segments[start..end])
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &[Segment]> + '_ {
+        (0..self.ends.len()).map(|index| {
+            let start = if index == 0 {
+                0
+            } else {
+                self.ends[index - 1] as usize
+            };
+            let end = self.ends[index] as usize;
+            &self.segments[start..end]
+        })
+    }
+
+    fn push(&mut self, slice: &[Segment]) -> Option<()>
+    where
+        Segment: Clone,
+    {
+        let end = u32::try_from(self.segments.len().checked_add(slice.len())?).ok()?;
+        self.segments.extend_from_slice(slice);
+        self.ends.push(end);
+        Some(())
+    }
+}
+
+impl SegmentPool<terminal_psi::ResolvedStructuralPathSegment> {
+    fn repeat_element(&mut self, first: usize, prefix_len: usize, length: u64) -> Option<()> {
+        let end_entry = self.ends.len();
+        if end_entry == first || length <= 1 {
+            return Some(());
+        }
+        let repeat_count = usize::try_from(length - 1).ok()?;
+        let additional_entries = (end_entry - first).checked_mul(repeat_count)?;
+        let first_segment = if first == 0 {
+            0
+        } else {
+            self.ends[first - 1] as usize
+        };
+        let end_segment = self.segments.len();
+        let additional_segments = (end_segment - first_segment).checked_mul(repeat_count)?;
+        u32::try_from(end_segment.checked_add(additional_segments)?).ok()?;
+        self.ends.try_reserve(additional_entries).ok()?;
+        self.segments.try_reserve(additional_segments).ok()?;
+        for index in 1..length {
+            for position in first..end_entry {
+                let source_start = if position == 0 {
+                    0
+                } else {
+                    self.ends[position - 1] as usize
+                };
+                let source_end = self.ends[position] as usize;
+                let dest_start = self.segments.len();
+                self.segments.extend_from_within(source_start..source_end);
+                self.segments[dest_start + prefix_len] =
+                    terminal_psi::ResolvedStructuralPathSegment::FixedIndex(index);
+                self.ends.push(self.segments.len() as u32);
+            }
+        }
+        Some(())
+    }
+}
 
 /// Writable referents carried by a call argument, split into exact static
 /// paths and writable `ElementView` descriptors, whose elements and anything
 /// those elements carry are invalidated through their resolved backings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CarriedWritableReferents {
-    pub exact: Vec<Vec<terminal_psi::ResolvedStructuralPathSegment>>,
-    pub element_views: Vec<Vec<terminal_psi::ResolvedStructuralPathSegment>>,
+    pub exact: SegmentPool<terminal_psi::ResolvedStructuralPathSegment>,
+    pub element_views: SegmentPool<terminal_psi::ResolvedStructuralPathSegment>,
 }
 
 impl CarriedWritableReferents {
@@ -80,28 +201,6 @@ pub fn carried_writable_referents_indexed(
         upgrade: bool,
     }
 
-    fn repeat_element(
-        paths: &mut Vec<Vec<Segment>>,
-        first: usize,
-        prefix_len: usize,
-        length: u64,
-    ) -> Option<()> {
-        let end = paths.len();
-        if end == first || length <= 1 {
-            return Some(());
-        }
-        let additional = (end - first).checked_mul(length as usize - 1)?;
-        paths.try_reserve(additional).ok()?;
-        for index in 1..length {
-            for position in first..end {
-                let mut path = paths[position].clone();
-                path[prefix_len] = Segment::FixedIndex(index);
-                paths.push(path);
-            }
-        }
-        Some(())
-    }
-
     // Even when a view absorbs the paths, an enclosing array needs to
     // distinguish an empty element from one that requires a literal extent.
     fn walk(
@@ -126,7 +225,7 @@ pub fn carried_writable_referents_indexed(
                 }
                 work.prefix[prefix_len] = Segment::Referent;
                 if emit {
-                    work.found.exact.push(work.prefix[..=prefix_len].to_vec());
+                    work.found.exact.push(&work.prefix[..=prefix_len])?;
                 }
                 if descend {
                     walk(types, *referent, work, depth + 1, prefix_len + 1, emit)?;
@@ -144,13 +243,12 @@ pub fn carried_writable_referents_indexed(
                 }
                 let length = length?;
                 if expand {
-                    repeat_element(&mut work.found.exact, first_exact, prefix_len, length)?;
-                    repeat_element(
-                        &mut work.found.element_views,
-                        first_view,
-                        prefix_len,
-                        length,
-                    )?;
+                    work.found
+                        .exact
+                        .repeat_element(first_exact, prefix_len, length)?;
+                    work.found
+                        .element_views
+                        .repeat_element(first_view, prefix_len, length)?;
                 }
                 return Some(length > 0);
             }
@@ -162,9 +260,7 @@ pub fn carried_writable_referents_indexed(
                 // everything its elements carry. Still reject non-finite elements.
                 walk(types, *element, work, depth + 1, prefix_len, false)?;
                 if emit {
-                    work.found
-                        .element_views
-                        .push(work.prefix[..prefix_len].to_vec());
+                    work.found.element_views.push(&work.prefix[..prefix_len])?;
                 }
                 return Some(true);
             }
@@ -1927,7 +2023,7 @@ impl Projection {
         types: &[terminal_psi::StructuralTypeDeclaration],
         source: PlaceId,
         root_type: semantic_vocabulary::StructuralTypeId,
-    ) -> Option<Vec<Vec<StructuralPathSegment>>> {
+    ) -> Option<SegmentPool<StructuralPathSegment>> {
         let mut prefix = Vec::new();
         let mut suffix = None;
         let mut interval: Option<std::ops::Range<u64>> = None;
@@ -1985,12 +2081,14 @@ impl Projection {
         )?;
         // A bounded descriptor can describe the extent of another object's
         // storage. Only an inline member belongs to this captured source.
-        paths
-            .map(|path| {
-                crate::projection_stays_in_inline_storage(types.iter(), root_type, &path)
-                    .then_some(path)
-            })
-            .collect()
+        let mut collected = SegmentPool::default();
+        for path in paths {
+            if !crate::projection_stays_in_inline_storage(types.iter(), root_type, &path) {
+                return None;
+            }
+            collected.push(&path)?;
+        }
+        Some(collected)
     }
 
     /// Each runtime index keeps the instruction that captured it, including
@@ -3231,11 +3329,7 @@ pub fn resolve(aliases: &AliasSources, root: PlaceId, projection: Projection) ->
         if !expanded.insert(place, &projection) {
             continue;
         }
-        match aliases
-            .iter()
-            .find(|(alias, _)| *alias == place)
-            .map(|(_, sources)| sources)
-        {
+        match aliases.sources(place) {
             Some(sources) => {
                 for (source, prefix) in sources {
                     pending.push((*source, prefix.then(&projection), visited.clone()));
@@ -3362,5 +3456,27 @@ mod expanded_aliases_tests {
             assert!(!expanded.insert(place, &proj));
         }
         assert_eq!(expanded.entries.len(), 40);
+    }
+
+    #[test]
+    fn alias_sources_csr_resolves_chained_and_cyclic_aliases() {
+        let place_a = PlaceId::new(1).expect("nonzero place");
+        let place_b = PlaceId::new(2).expect("nonzero place");
+        let place_c = PlaceId::new(3).expect("nonzero place");
+        let empty = Projection::new(&[]);
+
+        let mut aliases = AliasSources::default();
+        aliases.push_alias(
+            place_a,
+            [(place_b, empty.clone()), (place_c, empty.clone())],
+        );
+        aliases.push_alias(
+            place_b,
+            [(place_a, empty.clone()), (place_c, empty.clone())],
+        );
+
+        let resolved = resolve(&aliases, place_a, empty);
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].root, Some(place_c));
     }
 }
