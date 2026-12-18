@@ -61,7 +61,23 @@ fn helpers_match(module: &TerminalModule) -> bool {
             let ordinals = match callable.execution {
                 CheckedBoundaryExecution::StaticInterruptInstall => 1..=3,
                 CheckedBoundaryExecution::StaticInterruptBeginCompletion => 0..=0,
-                _ => continue,
+                CheckedBoundaryExecution::Provider
+                | CheckedBoundaryExecution::NumericPrimitive
+                | CheckedBoundaryExecution::LayoutTargetFacts
+                | CheckedBoundaryExecution::OwnedActivation(_)
+                | CheckedBoundaryExecution::HostedPrimitive { .. }
+                | CheckedBoundaryExecution::AccessInitialize
+                | CheckedBoundaryExecution::AccessMoveOut
+                | CheckedBoundaryExecution::AccessRelocate
+                | CheckedBoundaryExecution::AccessView
+                | CheckedBoundaryExecution::EmptyRunRelease
+                | CheckedBoundaryExecution::RunPartition(_)
+                | CheckedBoundaryExecution::RunSlice(_)
+                | CheckedBoundaryExecution::ByteRun(_)
+                | CheckedBoundaryExecution::ZeroedRun { .. }
+                | CheckedBoundaryExecution::StaticInterruptContext
+                | CheckedBoundaryExecution::StaticInterruptFinishCompletion
+                | CheckedBoundaryExecution::StaticInterruptArrivalFrame => continue,
             };
             for ordinal in ordinals {
                 let Ok(i) = helpers.binary_search_by_key(&(machine.id, op.id, ordinal), key) else {

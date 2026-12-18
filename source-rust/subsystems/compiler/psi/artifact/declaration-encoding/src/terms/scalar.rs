@@ -639,13 +639,13 @@ mod scalar_read_projection_tests {
             ),
         ] {
             let mut entry = current.clone();
-            match &mut entry {
-                ScalarTerm::BooleanField { version, .. }
-                | ScalarTerm::IntegerField { version, .. }
-                | ScalarTerm::IeeeFloatField { version, .. } => {
-                    *version = ContentPlaceVersion::Entry
-                }
-                _ => unreachable!("the cases are scalar field observations"),
+            if let ScalarTerm::BooleanField { version, .. }
+            | ScalarTerm::IntegerField { version, .. }
+            | ScalarTerm::IeeeFloatField { version, .. } = &mut entry
+            {
+                *version = ContentPlaceVersion::Entry;
+            } else {
+                unreachable!("the cases are scalar field observations");
             }
             let mut encoded = Vec::new();
             for (term, tag) in [(&current, current_tag), (&entry, entry_tag)] {

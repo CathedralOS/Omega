@@ -11,6 +11,7 @@
 // framing live in the higher-level codec crate.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 pub mod catalogs;
 pub mod contracts;

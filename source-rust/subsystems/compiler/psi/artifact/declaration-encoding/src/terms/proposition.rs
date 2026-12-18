@@ -97,7 +97,26 @@ impl TermEncoding for PropositionTable {
             | Proposition::Squash(inner)
             | Proposition::Boxed(inner)
             | Proposition::Universal { body: inner, .. } => children.push(inner.as_ref()),
-            _ => {}
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(_, _)
+            | Proposition::LessThan(_, _)
+            | Proposition::LessOrEqual(_, _)
+            | Proposition::IntegerMathEqual(_, _)
+            | Proposition::IntegerMathLessThan(_, _)
+            | Proposition::IntegerMathLessOrEqual(_, _)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {}
         }
     }
 
@@ -153,25 +172,21 @@ fn write_identity(
                 writer.id(subject.root);
                 writer.len("projected input", subject.path.len())?;
                 for step in &subject.path {
-                    match step {
-                        semantic_vocabulary::ScalarReadProjection::Index(index) => {
-                            writer.u8(1);
-                            encode_scalar_term(writer, index)?;
-                        }
-                        other => {
-                            let segment =
-                                other
-                                    .static_segment()
-                                    .ok_or(CodecError::MalformedProposition(
+                    if let semantic_vocabulary::ScalarReadProjection::Index(index) = step {
+                        writer.u8(1);
+                        encode_scalar_term(writer, index)?;
+                    } else {
+                        let segment =
+                            step.static_segment()
+                                .ok_or(CodecError::MalformedProposition(
                                     semantic_vocabulary::PropositionError::InvalidClauseIdentity,
                                 ))?;
-                            writer.u8(0);
-                            crate::structural_fields::encode_canonical_structural_path(
-                                writer,
-                                &[segment],
-                                "input projection",
-                            )?;
-                        }
+                        writer.u8(0);
+                        crate::structural_fields::encode_canonical_structural_path(
+                            writer,
+                            &[segment],
+                            "input projection",
+                        )?;
                     }
                 }
             }
@@ -361,13 +376,18 @@ fn write_proposition_row(writer: &mut Writer, proposition: &Proposition) -> Resu
             encode_scalar_term(writer, left)?;
             encode_scalar_term(writer, right)?;
         }
-        semantic_vocabulary::integer_math_comparison_operands!(left, right) => {
-            writer.u8(match proposition {
-                Proposition::IntegerMathEqual(_, _) => 14,
-                Proposition::IntegerMathLessThan(_, _) => 15,
-                Proposition::IntegerMathLessOrEqual(_, _) => 16,
-                _ => unreachable!(),
-            });
+        Proposition::IntegerMathEqual(left, right) => {
+            writer.u8(14);
+            encode_integer_math_term(writer, left)?;
+            encode_integer_math_term(writer, right)?;
+        }
+        Proposition::IntegerMathLessThan(left, right) => {
+            writer.u8(15);
+            encode_integer_math_term(writer, left)?;
+            encode_integer_math_term(writer, right)?;
+        }
+        Proposition::IntegerMathLessOrEqual(left, right) => {
+            writer.u8(16);
             encode_integer_math_term(writer, left)?;
             encode_integer_math_term(writer, right)?;
         }

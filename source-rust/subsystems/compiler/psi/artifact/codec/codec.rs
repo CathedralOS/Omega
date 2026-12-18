@@ -363,11 +363,12 @@ impl CanonicalTerminalArtifact {
             _ => &[],
         };
         let closed = ClosedTerminalModule::decode_within(semantic_bytes, &mut account, seals)
-            .map_err(|error| match error {
-                CodecError::InvalidOperationEvidence(reason) => {
+            .map_err(|error| {
+                if let CodecError::InvalidOperationEvidence(reason) = error {
                     CanonicalTerminalArtifactError::Publication(reason)
+                } else {
+                    CanonicalTerminalArtifactError::Semantic(error)
                 }
-                error => CanonicalTerminalArtifactError::Semantic(error),
             })?;
         let semantic_module = closed.module();
         let optimization = decode_psi_optimization_execution_record(optimization_bytes)

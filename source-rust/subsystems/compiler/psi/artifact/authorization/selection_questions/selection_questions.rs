@@ -298,7 +298,10 @@ fn question_failure(
     };
     let selected = match &row.selected {
         SelectionReference::Declaration(owner) => describe(*owner),
-        selected => format!("{selected:?}"),
+        selected @ (SelectionReference::RuntimeContract { .. }
+        | SelectionReference::ProductInput { .. }
+        | SelectionReference::Intrinsic { .. }
+        | SelectionReference::LocalBinding { .. }) => format!("{selected:?}"),
     };
     format!(
         "source selection question {id}: requester [{}], purpose {:?}, node {:?}, role {:?}, selected [{}]: {reason}",
@@ -839,7 +842,9 @@ pub fn validate_selection_questions(
                 }
                 structures.push(((*structural_type, *source), row));
             }
-            _ => (),
+            SelectionJoin::Invocation { .. }
+            | SelectionJoin::Descriptor { .. }
+            | SelectionJoin::FoldedCall { .. } => (),
         }
     }
     if structures.len() > 1 && !structures.windows(2).all(|rows| rows[0].0 < rows[1].0) {
@@ -1088,7 +1093,9 @@ pub fn validate_selection_questions(
                 let selected = match row.selected {
                     SelectionReference::Declaration(selected) => selected == *original_target,
                     SelectionReference::LocalBinding { .. } => true,
-                    _ => false,
+                    SelectionReference::RuntimeContract { .. }
+                    | SelectionReference::ProductInput { .. }
+                    | SelectionReference::Intrinsic { .. } => false,
                 };
                 if row.occurrence.lexical_owner != *original_caller
                     || !selected
@@ -1114,7 +1121,9 @@ pub fn validate_selection_questions(
                 folded_edges.push((*machine, *edge));
                 joined_questions.push(*id);
             }
-            _ => (),
+            SelectionJoin::Machine { .. }
+            | SelectionJoin::Boundary { .. }
+            | SelectionJoin::Structure { .. } => (),
         }
     }
     if folded_edges.len() > 1 && !folded_edges.windows(2).all(|rows| rows[0] < rows[1]) {
