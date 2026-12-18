@@ -171,6 +171,130 @@ machine find_matching_region(
     }
 }
 
+// Returns true when `section_offsets` is sorted in non-decreasing order so
+// `find_matching_region_soa` can locate matching spans in O(log R).
+public machine regions_sorted_by_offset(
+    section_offsets: @[u64]
+) -> bool {
+    match section_offsets.length <= 1u64 {
+        true -> true,
+        false -> scan_sorted(section_offsets, 1u64)
+    }
+
+    machine scan_sorted(
+        section_offsets: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= section_offsets.length
+        terminates by section_offsets.length - idx
+    {
+        transition idx < section_offsets.length {
+            false -> true,
+            true ->
+                match section_offsets[idx - 1u64] <= section_offsets[idx] {
+                    false -> false,
+                    true -> scan_sorted(section_offsets, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Dense SoA executable-region span lookup mirroring
+// `component_object.rs::find_executable_region`: uses O(log R) lower-bound binary
+// search plus same-offset scan when `is_sorted`, or linear scan otherwise.
+public machine find_matching_region_soa(
+    section_offsets: @[u64],
+    byte_counts: @[u64],
+    target_offset: u64,
+    target_size: u64,
+    is_sorted: bool
+) -> u64
+    requires section_offsets.length == byte_counts.length
+    ensures result <= section_offsets.length
+{
+    match is_sorted {
+        true -> {
+            let start: u64 = lower_bound(section_offsets, 0u64, section_offsets.length, target_offset);
+            scan_same_offset(section_offsets, byte_counts, start, target_offset, target_size)
+        },
+        false -> scan_linear(section_offsets, byte_counts, 0u64, target_offset, target_size)
+    }
+
+    machine lower_bound(
+        section_offsets: @[u64],
+        lo: u64,
+        len: u64,
+        target: u64
+    ) -> u64
+        requires lo <= section_offsets.length && len <= section_offsets.length - lo
+        ensures result <= section_offsets.length
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < section_offsets.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match section_offsets[mid] < target {
+                            true -> lower_bound(section_offsets, mid + 1u64, len - half - 1u64, target),
+                            false -> lower_bound(section_offsets, lo, half, target)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_same_offset(
+        section_offsets: @[u64],
+        byte_counts: @[u64],
+        idx: u64,
+        target_offset: u64,
+        target_size: u64
+    ) -> u64
+        requires section_offsets.length == byte_counts.length && idx <= section_offsets.length
+        ensures result <= section_offsets.length
+        terminates by section_offsets.length - idx
+    {
+        transition idx < section_offsets.length {
+            false -> section_offsets.length,
+            true ->
+                match section_offsets[idx] != target_offset {
+                    true -> section_offsets.length,
+                    false ->
+                        match byte_counts[idx] == target_size {
+                            true -> idx,
+                            false -> scan_same_offset(section_offsets, byte_counts, idx + 1u64, target_offset, target_size)
+                        }
+                }
+        }
+    }
+
+    machine scan_linear(
+        section_offsets: @[u64],
+        byte_counts: @[u64],
+        idx: u64,
+        target_offset: u64,
+        target_size: u64
+    ) -> u64
+        requires section_offsets.length == byte_counts.length && idx <= section_offsets.length
+        ensures result <= section_offsets.length
+        terminates by section_offsets.length - idx
+    {
+        transition idx < section_offsets.length {
+            false -> section_offsets.length,
+            true ->
+                match section_offsets[idx] == target_offset && byte_counts[idx] == target_size {
+                    true -> idx,
+                    false -> scan_linear(section_offsets, byte_counts, idx + 1u64, target_offset, target_size)
+                }
+        }
+    }
+}
+
 // Mirrors `component_object.rs::prepare_component_function_image`.
 public machine prepare_component_function_plan(
     input: @ComponentPrepareInput,

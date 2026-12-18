@@ -276,14 +276,16 @@ fn validate_component_entry_effects(
 ) -> Result<(), Diagnostic> {
     let image = container.image();
     let symbol = image.symbol_table.symbols.get(export);
-    let region = image
-        .executable_regions
-        .iter()
-        .find(|region| region.section_offset == symbol.offset && region.byte_count == symbol.size)
-        .ok_or_else(|| {
-            Diagnostic::error("component entry has no exact state-evidence region")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
-        })?;
+    let region_index = crate::object::component_object::find_executable_region(
+        &image.executable_regions,
+        symbol.offset,
+        symbol.size,
+    )
+    .ok_or_else(|| {
+        Diagnostic::error("component entry has no exact state-evidence region")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+    })?;
+    let region = &image.executable_regions[region_index];
     let complete = region.entry_effects.as_ref().ok_or_else(|| {
         Diagnostic::error("component entry lost its complete state evidence")
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)

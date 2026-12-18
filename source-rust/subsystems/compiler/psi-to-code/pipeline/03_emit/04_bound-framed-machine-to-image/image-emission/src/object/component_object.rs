@@ -110,12 +110,8 @@ pub fn prepare_component_function_image(
     let export = image.symbol_table.symbols.get(export_symbol);
     let offset = export.offset;
     let size = export.size;
-    if let Some(region) = image
-        .executable_regions
-        .iter_mut()
-        .find(|region| region.section_offset == offset && region.byte_count == size)
-    {
-        region.entry_effects = Some(entry_effects.clone());
+    if let Some(region_index) = find_executable_region(&image.executable_regions, offset, size) {
+        image.executable_regions[region_index].entry_effects = Some(entry_effects);
     } else if let Some(bridge) = &entry_bridge {
         image.executable_regions.push(image::FinalExecutableRegion {
             origin: image::FinalExecutableRegionOrigin::CompilerFunction,
@@ -123,7 +119,7 @@ pub fn prepare_component_function_image(
             byte_count: size,
             symbol: export.name.clone(),
             footprint: Some(bridge.adapter_effects().footprint().clone()),
-            entry_effects: Some(entry_effects.clone()),
+            entry_effects: Some(entry_effects),
         });
     } else {
         return Err(invalid("identity entry has no exact body region"));
@@ -137,6 +133,28 @@ pub fn prepare_component_function_image(
     })
 }
 
+pub(crate) fn find_executable_region(
+    regions: &[image::FinalExecutableRegion],
+    offset: usize,
+    size: usize,
+) -> Option<usize> {
+    if regions.is_sorted_by_key(|region| region.section_offset) {
+        let start = regions.partition_point(|region| region.section_offset < offset);
+        for (delta, region) in regions[start..].iter().enumerate() {
+            if region.section_offset != offset {
+                break;
+            }
+            if region.byte_count == size {
+                return Some(start + delta);
+            }
+        }
+        return None;
+    }
+    regions
+        .iter()
+        .position(|region| region.section_offset == offset && region.byte_count == size)
+}
+
 pub fn component_export_symbol(commitment: &[u8; 32]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut symbol = String::with_capacity("__omega_slot_".len() + commitment.len() * 2);
@@ -146,4 +164,41 @@ pub fn component_export_symbol(commitment: &[u8; 32]) -> String {
         symbol.push(HEX[(byte & 0x0f) as usize] as char);
     }
     symbol
+}
+
+#[cfg(test)]
+mod region_lookup_tests {
+    use super::*;
+
+    fn make_region(offset: usize, size: usize) -> image::FinalExecutableRegion {
+        image::FinalExecutableRegion {
+            origin: image::FinalExecutableRegionOrigin::CompilerFunction,
+            section_offset: offset,
+            byte_count: size,
+            symbol: String::new(),
+            footprint: None,
+            entry_effects: None,
+        }
+    }
+
+    #[test]
+    fn find_executable_region_handles_sorted_duplicate_offsets_and_unsorted_slices() {
+        let sorted = vec![
+            make_region(0, 16),
+            make_region(32, 8),
+            make_region(32, 24),
+            make_region(64, 12),
+        ];
+        assert_eq!(find_executable_region(&sorted, 0, 16), Some(0));
+        assert_eq!(find_executable_region(&sorted, 32, 8), Some(1));
+        assert_eq!(find_executable_region(&sorted, 32, 24), Some(2));
+        assert_eq!(find_executable_region(&sorted, 32, 16), None);
+        assert_eq!(find_executable_region(&sorted, 64, 12), Some(3));
+        assert_eq!(find_executable_region(&sorted, 128, 12), None);
+
+        let unsorted = vec![make_region(64, 12), make_region(0, 16), make_region(32, 24)];
+        assert_eq!(find_executable_region(&unsorted, 32, 24), Some(2));
+        assert_eq!(find_executable_region(&unsorted, 0, 16), Some(1));
+        assert_eq!(find_executable_region(&unsorted, 99, 4), None);
+    }
 }
