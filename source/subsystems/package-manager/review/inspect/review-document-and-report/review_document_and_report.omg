@@ -139,15 +139,15 @@ data SplitLinesResult [copy] {
     count: u64;
 }
 
-machine split_lf_lines_loop(
+machine split_lf_lines_slice_loop(
     buf: @[u8],
     idx: u64,
     start: u64,
     count: u64,
-    out: @mutable [LineSpan; 16]
+    out: @mutable [LineSpan]
 ) -> SplitLinesResult
-    requires idx <= buf.length, start <= idx, count <= MAX_LINES
-    ensures result.count <= MAX_LINES
+    requires idx <= buf.length, start <= idx, count <= out.length
+    ensures result.count <= out.length
     terminates by buf.length - idx
 {
     transition idx < buf.length {
@@ -155,15 +155,15 @@ machine split_lf_lines_loop(
         true -> {
             match buf[idx] == 10u8 {
                 true -> {
-                    transition count < MAX_LINES {
+                    transition count < out.length {
                         true -> {
                             out[count] = LineSpan { start: start, len: idx - start };
-                            split_lf_lines_loop(buf, idx + 1u64, idx + 1u64, count + 1u64, out)
+                            split_lf_lines_slice_loop(buf, idx + 1u64, idx + 1u64, count + 1u64, out)
                         },
                         false -> SplitLinesResult { ok: false, count: count }
                     }
                 },
-                false -> split_lf_lines_loop(buf, idx + 1u64, start, count, out)
+                false -> split_lf_lines_slice_loop(buf, idx + 1u64, start, count, out)
             }
         }
     }
@@ -182,7 +182,7 @@ machine eq_prefix_checked(
     }
 }
 
-machine recover_lines_loop(
+machine recover_lines_slice_loop(
     tmpl: @[u8],
     tmpl_lines: @[LineSpan],
     tmpl_count: u64,
@@ -194,9 +194,10 @@ machine recover_lines_loop(
     dec_count: u64,
     has_unresolved: bool,
     first_unresolved: u64,
-    dispositions_out: @mutable [u8; 16]
+    dispositions_out: @mutable [u8]
 ) -> RecoveryResult
-    requires tmpl_count <= tmpl_lines.length, edit_count <= edit_lines.length, idx <= tmpl_count, dec_count <= MAX_LINES
+    requires tmpl_count <= tmpl_lines.length, edit_count <= edit_lines.length, idx <= tmpl_count, dec_idx <= idx, dec_count <= dispositions_out.length
+    ensures result.decision_count <= dispositions_out.length
     terminates by tmpl_count - idx
 {
     transition idx < tmpl_count {
@@ -264,7 +265,7 @@ machine recover_lines_loop(
                                                         first_unresolved_idx: 0
                                                     },
                                                 true ->
-                                                    recover_lines_loop(
+                                                    recover_lines_slice_loop(
                                                         tmpl,
                                                         tmpl_lines,
                                                         tmpl_count,
@@ -298,18 +299,13 @@ machine recover_lines_loop(
                                                         true -> {
                                                             let rem_len: u64 = elen - plen;
                                                             let rem_start: u64 = e_end - rem_len;
-                                                            let next_dec_idx: u64 = match dec_idx < MAX_LINES {
-                                                                true -> {
-                                                                    dec_idx + 1u64
-                                                                },
-                                                                false -> dec_idx
-                                                            };
+                                                            let next_dec_idx: u64 = dec_idx + 1u64;
                                                             match rem_len == 6u64 && eq_prefix_checked(edited, rem_start, "accept", 0u64, 6u64) {
                                                                 true -> {
-                                                                    transition dec_count < MAX_LINES {
+                                                                    transition dec_count < dispositions_out.length {
                                                                         true -> {
                                                                             dispositions_out[dec_count] = DISP_ACCEPT;
-                                                                            recover_lines_loop(
+                                                                            recover_lines_slice_loop(
                                                                                 tmpl,
                                                                                 tmpl_lines,
                                                                                 tmpl_count,
@@ -335,10 +331,10 @@ machine recover_lines_loop(
                                                                 false -> {
                                                                     match rem_len == 6u64 && eq_prefix_checked(edited, rem_start, "reject", 0u64, 6u64) {
                                                                         true -> {
-                                                                            transition dec_count < MAX_LINES {
+                                                                            transition dec_count < dispositions_out.length {
                                                                                 true -> {
                                                                                     dispositions_out[dec_count] = DISP_REJECT;
-                                                                                    recover_lines_loop(
+                                                                                    recover_lines_slice_loop(
                                                                                         tmpl,
                                                                                         tmpl_lines,
                                                                                         tmpl_count,
@@ -368,7 +364,7 @@ machine recover_lines_loop(
                                                                                         true -> first_unresolved,
                                                                                         false -> dec_idx
                                                                                     };
-                                                                                    recover_lines_loop(
+                                                                                    recover_lines_slice_loop(
                                                                                         tmpl,
                                                                                         tmpl_lines,
                                                                                         tmpl_count,
@@ -410,14 +406,16 @@ machine recover_lines_loop(
     }
 }
 
-public machine recover_review_document(
+public machine recover_review_document_into(
     tmpl: @[u8],
     edited: @[u8],
     maximum_bytes: u64,
-    tmpl_lines_scratch: @mutable [LineSpan; 16],
-    edit_lines_scratch: @mutable [LineSpan; 16],
-    dispositions_out: @mutable [u8; 16]
-) -> RecoveryResult {
+    tmpl_lines_scratch: @mutable [LineSpan],
+    edit_lines_scratch: @mutable [LineSpan],
+    dispositions_out: @mutable [u8]
+) -> RecoveryResult
+    ensures result.decision_count <= dispositions_out.length
+{
     transition edited.length > maximum_bytes {
         true -> RecoveryResult {
                 err: ERR_BYTE_LIMIT,
@@ -432,11 +430,11 @@ public machine recover_review_document(
                         first_unresolved_idx: 0
                     },
                 false -> {
-                    let t_split: SplitLinesResult = split_lf_lines_loop(tmpl, 0u64, 0u64, 0u64, tmpl_lines_scratch);
-                    let e_split: SplitLinesResult = split_lf_lines_loop(edited, 0u64, 0u64, 0u64, edit_lines_scratch);
+                    let t_split: SplitLinesResult = split_lf_lines_slice_loop(tmpl, 0u64, 0u64, 0u64, tmpl_lines_scratch);
+                    let e_split: SplitLinesResult = split_lf_lines_slice_loop(edited, 0u64, 0u64, 0u64, edit_lines_scratch);
                     transition t_split.ok && e_split.ok {
                         true ->
-                            recover_lines_loop(
+                            recover_lines_slice_loop(
                                 tmpl,
                                 @tmpl_lines_scratch[..],
                                 t_split.count,
@@ -460,6 +458,17 @@ public machine recover_review_document(
             }
         }
     }
+}
+
+public machine recover_review_document(
+    tmpl: @[u8],
+    edited: @[u8],
+    maximum_bytes: u64,
+    tmpl_lines_scratch: @mutable [LineSpan; 16],
+    edit_lines_scratch: @mutable [LineSpan; 16],
+    dispositions_out: @mutable [u8; 16]
+) -> RecoveryResult {
+    recover_review_document_into(tmpl, edited, maximum_bytes, @mutable tmpl_lines_scratch[..], @mutable edit_lines_scratch[..], @mutable dispositions_out[..])
 }
 
 // =========================================================================

@@ -195,3 +195,78 @@ public machine test_report_validation_and_disambiguation(
     let absent_range: |rd|::ReviewKeyRange = |rd|::find_review_range_direct_sorted(@sorted_keys[..], 5u64, 25u64);
     require_true(absent_range.match_count == 0u64);
 }
+
+public machine test_unbounded_review_document_recovery_slices(
+    _bufs: @mutable DocTestBufs
+)
+    satisfies ReviewDocumentAndReportTests::run
+    crashes? Trap
+{
+    // 25-line review document (> MAX_LINES = 16): header + comparison + 22 decisions + end-review.
+    let tmpl25: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision r00 pending\ndecision r01 pending\ndecision r02 pending\ndecision r03 pending\ndecision r04 pending\ndecision r05 pending\ndecision r06 pending\ndecision r07 pending\ndecision r08 pending\ndecision r09 pending\ndecision r10 pending\ndecision r11 pending\ndecision r12 pending\ndecision r13 pending\ndecision r14 pending\ndecision r15 pending\ndecision r16 pending\ndecision r17 pending\ndecision r18 pending\ndecision r19 pending\ndecision r20 pending\ndecision r21 pending\nend-review\n";
+    let edit25_ok: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision r00 accept\ndecision r01 reject\ndecision r02 accept\ndecision r03 reject\ndecision r04 accept\ndecision r05 reject\ndecision r06 accept\ndecision r07 reject\ndecision r08 accept\ndecision r09 reject\ndecision r10 accept\ndecision r11 reject\ndecision r12 accept\ndecision r13 reject\ndecision r14 accept\ndecision r15 reject\ndecision r16 accept\ndecision r17 reject\ndecision r18 accept\ndecision r19 reject\ndecision r20 accept\ndecision r21 reject\nend-review\n";
+    let edit25_pend21: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision r00 accept\ndecision r01 reject\ndecision r02 accept\ndecision r03 reject\ndecision r04 accept\ndecision r05 reject\ndecision r06 accept\ndecision r07 reject\ndecision r08 accept\ndecision r09 reject\ndecision r10 accept\ndecision r11 reject\ndecision r12 accept\ndecision r13 reject\ndecision r14 accept\ndecision r15 reject\ndecision r16 accept\ndecision r17 reject\ndecision r18 accept\ndecision r19 reject\ndecision r20 accept\ndecision r21 pending\nend-review\n";
+    let edit25_bad21: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision r00 accept\ndecision r01 reject\ndecision r02 accept\ndecision r03 reject\ndecision r04 accept\ndecision r05 reject\ndecision r06 accept\ndecision r07 reject\ndecision r08 accept\ndecision r09 reject\ndecision r10 accept\ndecision r11 reject\ndecision r12 accept\ndecision r13 reject\ndecision r14 accept\ndecision r15 reject\ndecision r16 accept\ndecision r17 reject\ndecision r18 accept\ndecision r19 reject\ndecision r20 accept\ndecision r21 maybe\nend-review\n";
+
+    mutable t_lines32: [|rd|::LineSpan; 32];
+    mutable e_lines32: [|rd|::LineSpan; 32];
+    mutable disps32: [u8; 32];
+
+    // Positive: recovers all 22 decisions across 25 lines.
+    let ok_res: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+        tmpl25,
+        edit25_ok,
+        4096u64,
+        @mutable t_lines32[..],
+        @mutable e_lines32[..],
+        @mutable disps32[..]
+    );
+    require_true(ok_res.err == |rd|::DOC_OK && ok_res.decision_count == 22u64);
+    require_true(disps32[0u64] == |rd|::DISP_ACCEPT && disps32[20u64] == |rd|::DISP_ACCEPT && disps32[21u64] == |rd|::DISP_REJECT);
+
+    // Negative twin 1: unresolved 22nd decision reports exact index 21 (past MAX_LINES = 16).
+    let pend_res: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+        tmpl25,
+        edit25_pend21,
+        4096u64,
+        @mutable t_lines32[..],
+        @mutable e_lines32[..],
+        @mutable disps32[..]
+    );
+    require_true(pend_res.err == |rd|::ERR_UNRESOLVED_DECISION && pend_res.first_unresolved_idx == 21u64);
+
+    // Negative twin 2: invalid token on 22nd decision fails closed with ERR_INVALID_DECISION.
+    let bad_res: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+        tmpl25,
+        edit25_bad21,
+        4096u64,
+        @mutable t_lines32[..],
+        @mutable e_lines32[..],
+        @mutable disps32[..]
+    );
+    require_true(bad_res.err == |rd|::ERR_INVALID_DECISION);
+
+    // Negative twin 3: undersized line scratch (16 < 25) fails closed with ERR_BYTE_LIMIT.
+    mutable short_lines: [|rd|::LineSpan; 16];
+    let over_lines: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+        tmpl25,
+        edit25_ok,
+        4096u64,
+        @mutable short_lines[..],
+        @mutable e_lines32[..],
+        @mutable disps32[..]
+    );
+    require_true(over_lines.err == |rd|::ERR_BYTE_LIMIT);
+
+    // Negative twin 4: undersized dispositions slice (16 < 22) fails closed with ERR_BYTE_LIMIT.
+    mutable short_disps: [u8; 16];
+    let over_disps: |rd|::RecoveryResult = |rd|::recover_review_document_into(
+        tmpl25,
+        edit25_ok,
+        4096u64,
+        @mutable t_lines32[..],
+        @mutable e_lines32[..],
+        @mutable short_disps[..]
+    );
+    require_true(over_disps.err == |rd|::ERR_BYTE_LIMIT);
+}
