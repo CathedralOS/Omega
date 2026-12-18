@@ -3303,3 +3303,120 @@ public machine lattice_buckets_poison_all(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// 1:1 port of Rust `FunctionSetBuckets` intrusive `u32` set bucket chain in
+// `encoded_scalar_specialization.rs` (replaces `param_mutated_at_8` / `local_safe`
+// `Vec<FlatSet>` tables).
+// ---------------------------------------------------------------------------
+
+public data SetBucketNode [copy] {
+    func_idx: u32;
+    key: u32;
+    next: u32;
+}
+
+public data SetBucketInsertOutcome [copy] {
+    ok: bool;
+    inserted: bool;
+    next_node_count: u64;
+}
+
+public machine set_buckets_contains(
+    heads: @[u32],
+    nodes: @[SetBucketNode],
+    node_count: u64,
+    func_idx: u64,
+    key: u32
+) -> bool {
+    transition func_idx >= heads.length || node_count > nodes.length {
+        true -> false,
+        false -> walk_contains(nodes, node_count, heads[func_idx], key, node_count)
+    }
+
+    machine walk_contains(
+        nodes: @[SetBucketNode],
+        node_count: u64,
+        cursor: u32,
+        key: u32,
+        budget: u64
+    ) -> bool
+        requires node_count <= nodes.length
+        terminates by budget
+    {
+        transition cursor == LATTICE_BUCKET_EMPTY || budget == 0u64 {
+            true -> false,
+            false -> {
+                let idx: u64 = cursor as u64;
+                transition idx < node_count {
+                    false -> false,
+                    true -> {
+                        let node: SetBucketNode = nodes[idx];
+                        transition node.key == key {
+                            true -> true,
+                            false -> walk_contains(nodes, node_count, node.next, key, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine set_buckets_insert(
+    heads: @mutable [u32],
+    nodes: @mutable [SetBucketNode],
+    node_count: u64,
+    func_idx: u64,
+    key: u32
+) -> SetBucketInsertOutcome {
+    transition func_idx >= heads.length || func_idx >= 4294967295u64 || node_count > nodes.length || nodes.length >= 4294967295u64 {
+        true -> SetBucketInsertOutcome { ok: false, inserted: false, next_node_count: node_count },
+        false -> walk_insert(heads, nodes, node_count, func_idx, heads[func_idx], key, node_count)
+    }
+
+    machine walk_insert(
+        heads: @mutable [u32],
+        nodes: @mutable [SetBucketNode],
+        node_count: u64,
+        func_idx: u64,
+        cursor: u32,
+        key: u32,
+        budget: u64
+    ) -> SetBucketInsertOutcome
+        requires func_idx < heads.length && func_idx < 4294967295u64 && node_count <= nodes.length && nodes.length < 4294967295u64
+        terminates by budget
+    {
+        transition cursor == LATTICE_BUCKET_EMPTY {
+            true -> {
+                transition node_count < nodes.length {
+                    false -> SetBucketInsertOutcome { ok: false, inserted: false, next_node_count: node_count },
+                    true -> {
+                        let prev_head: u32 = heads[func_idx];
+                        nodes[node_count] = SetBucketNode { func_idx: func_idx as u32, key: key, next: prev_head };
+                        heads[func_idx] = node_count as u32;
+                        SetBucketInsertOutcome { ok: true, inserted: true, next_node_count: node_count + 1u64 }
+                    }
+                }
+            },
+            false -> {
+                transition budget == 0u64 {
+                    true -> SetBucketInsertOutcome { ok: false, inserted: false, next_node_count: node_count },
+                    false -> {
+                        let idx: u64 = cursor as u64;
+                        transition idx < node_count {
+                            false -> SetBucketInsertOutcome { ok: false, inserted: false, next_node_count: node_count },
+                            true -> {
+                                let node: SetBucketNode = nodes[idx];
+                                transition node.key == key {
+                                    true -> SetBucketInsertOutcome { ok: true, inserted: false, next_node_count: node_count },
+                                    false -> walk_insert(heads, nodes, node_count, func_idx, node.next, key, budget - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

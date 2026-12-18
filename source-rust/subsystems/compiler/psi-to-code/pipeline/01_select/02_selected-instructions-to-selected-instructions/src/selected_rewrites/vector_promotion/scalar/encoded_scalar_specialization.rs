@@ -1367,15 +1367,14 @@ pub(super) fn specialize_encoded_scalar_codecs(
     let has_any_mutated_param = analyses
         .iter()
         .any(|analysis| !analysis.param_mutated_at_8.is_empty());
-    let mut param_mutated_at_8: Vec<FlatSet<ParamPtrNode>> = if has_any_mutated_param {
-        analyses
-            .iter()
-            .map(|analysis| analysis.param_mutated_at_8.clone())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mut param_mutated_at_8: FunctionSetBuckets<ParamPtrNode> =
+        FunctionSetBuckets::new(if has_any_mutated_param { n } else { 0 });
     if has_any_mutated_param {
+        for (fn_idx, analysis) in analyses.iter().enumerate() {
+            for &node in analysis.param_mutated_at_8.iter() {
+                param_mutated_at_8.insert(fn_idx, node);
+            }
+        }
         let mut forwarded_param_edges: Vec<(usize, ParamPtrNode, usize, ParamPtrNode)> = Vec::new();
         for (caller_index, analysis) in analyses.iter().enumerate() {
             for (&caller_node, targets) in analysis.param_forwarded.iter() {
@@ -1395,9 +1394,8 @@ pub(super) fn specialize_encoded_scalar_codecs(
     }
 
     // Finalize which local slots are provably NOT mutated at offset 8 by callees.
-    let mut local_safe: Vec<FlatSet<LocalStorageSlotId>> = Vec::with_capacity(n);
-    for analysis in &analyses {
-        let mut safe = FlatSet::new();
+    let mut local_safe: FunctionSetBuckets<LocalStorageSlotId> = FunctionSetBuckets::new(n);
+    for (fn_idx, analysis) in analyses.iter().enumerate() {
         for (slot, _) in analysis.local_qwords.keys() {
             if analysis.local_escaped_mutably.contains(&slot) {
                 continue;
@@ -1408,14 +1406,13 @@ pub(super) fn specialize_encoded_scalar_codecs(
                     .get(&slot)
                     .is_some_and(|calls| {
                         calls.iter().any(|&(callee_idx, callee_node)| {
-                            param_mutated_at_8[callee_idx].contains(&callee_node)
+                            param_mutated_at_8.contains(callee_idx, callee_node)
                         })
                     });
             if !mutated_by_callee {
-                safe.insert(slot);
+                local_safe.insert(fn_idx, slot);
             }
         }
-        local_safe.push(safe);
     }
 
     // 3. Inter-procedural fixed-point for uniform constant codecs on internal function parameters.
@@ -1542,6 +1539,67 @@ const MAX_INTERPROCEDURAL_WORKLIST_POPS: u8 = 8;
 
 const LATTICE_BUCKET_EMPTY: u32 = u32::MAX;
 
+/// Lazy flat intrusive `u32` set bucket chain indexed by function ordinal,
+/// replacing `Vec<FlatSet<K>>` with at most two contiguous allocations (and
+/// zero allocations when empty).
+struct FunctionSetBuckets<K> {
+    function_count: usize,
+    heads: Vec<u32>,
+    nodes: Vec<(usize, K, u32)>,
+}
+
+impl<K: Copy + Eq> FunctionSetBuckets<K> {
+    fn new(function_count: usize) -> Self {
+        Self {
+            function_count,
+            heads: Vec::new(),
+            nodes: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn contains(&self, func_idx: usize, key: K) -> bool {
+        let Some(&head) = self.heads.get(func_idx) else {
+            return false;
+        };
+        let mut cursor = head;
+        while cursor != LATTICE_BUCKET_EMPTY {
+            let (_, node_key, next) = self.nodes[cursor as usize];
+            if node_key == key {
+                return true;
+            }
+            cursor = next;
+        }
+        false
+    }
+
+    fn insert(&mut self, func_idx: usize, key: K) -> bool {
+        if func_idx >= self.function_count {
+            return false;
+        }
+        if self.heads.is_empty() {
+            self.heads.resize(self.function_count, LATTICE_BUCKET_EMPTY);
+        }
+        let mut cursor = self.heads[func_idx];
+        while cursor != LATTICE_BUCKET_EMPTY {
+            let (_, node_key, next) = self.nodes[cursor as usize];
+            if node_key == key {
+                return false;
+            }
+            cursor = next;
+        }
+        let node_id = u32::try_from(self.nodes.len()).expect("function set bucket fits in u32");
+        assert!(
+            node_id != LATTICE_BUCKET_EMPTY,
+            "function set bucket sentinel overflow"
+        );
+        let prev_head = self.heads[func_idx];
+        self.nodes.push((func_idx, key, prev_head));
+        self.heads[func_idx] = node_id;
+        true
+    }
+}
+
 /// Lazy flat intrusive `u32` bucket chain indexed by function ordinal,
 /// replacing `Vec<FlatMap<K, ConstLattice>>` with at most two contiguous
 /// allocations (and zero allocations when no non-`Bottom` entry is joined).
@@ -1650,8 +1708,8 @@ impl InterproceduralCodecLattices {
 fn resolve_qword(
     analyses: &[FuncAnalysis],
     externally_callable: &[bool],
-    local_safe: &[FlatSet<LocalStorageSlotId>],
-    param_mutated_at_8: &[FlatSet<ParamPtrNode>],
+    local_safe: &FunctionSetBuckets<LocalStorageSlotId>,
+    param_mutated_at_8: &FunctionSetBuckets<ParamPtrNode>,
     lattices: &InterproceduralCodecLattices,
     f_idx: usize,
     src: QwordSource,
@@ -1672,9 +1730,7 @@ fn resolve_qword(
             QwordSource::EntryDeref8(view) => {
                 return if lattices.failed_closed
                     || externally_callable[f_idx]
-                    || param_mutated_at_8
-                        .get(f_idx)
-                        .is_some_and(|set| set.contains(&ParamPtrNode::EntryView(view)))
+                    || param_mutated_at_8.contains(f_idx, ParamPtrNode::EntryView(view))
                 {
                     ConstLattice::Top
                 } else {
@@ -1684,9 +1740,7 @@ fn resolve_qword(
             QwordSource::IncomingDirect8(param_idx) => {
                 return if lattices.failed_closed
                     || externally_callable[f_idx]
-                    || param_mutated_at_8
-                        .get(f_idx)
-                        .is_some_and(|set| set.contains(&ParamPtrNode::IncomingDirect(param_idx)))
+                    || param_mutated_at_8.contains(f_idx, ParamPtrNode::IncomingDirect(param_idx))
                 {
                     ConstLattice::Top
                 } else {
@@ -1696,9 +1750,7 @@ fn resolve_qword(
             QwordSource::IncomingDeref8(param_idx) => {
                 return if lattices.failed_closed
                     || externally_callable[f_idx]
-                    || param_mutated_at_8
-                        .get(f_idx)
-                        .is_some_and(|set| set.contains(&ParamPtrNode::IncomingDeref(param_idx)))
+                    || param_mutated_at_8.contains(f_idx, ParamPtrNode::IncomingDeref(param_idx))
                 {
                     ConstLattice::Top
                 } else {
@@ -1706,7 +1758,7 @@ fn resolve_qword(
                 };
             }
             QwordSource::LocalSlot(slot, off) => {
-                if remaining == 0 || !local_safe[f_idx].contains(&slot) {
+                if remaining == 0 || !local_safe.contains(f_idx, slot) {
                     return ConstLattice::Top;
                 }
                 match analyses[f_idx]
@@ -1730,8 +1782,8 @@ fn resolve_qword(
 fn resolve_ptr_deref8(
     analyses: &[FuncAnalysis],
     externally_callable: &[bool],
-    local_safe: &[FlatSet<LocalStorageSlotId>],
-    param_mutated_at_8: &[FlatSet<ParamPtrNode>],
+    local_safe: &FunctionSetBuckets<LocalStorageSlotId>,
+    param_mutated_at_8: &FunctionSetBuckets<ParamPtrNode>,
     lattices: &InterproceduralCodecLattices,
     f_idx: usize,
     orig: PtrOriginKind,
@@ -1803,8 +1855,8 @@ fn resolve_ptr_deref8(
 fn propagate_interprocedural_const_lattices(
     analyses: &[FuncAnalysis],
     externally_callable: &[bool],
-    local_safe: &[FlatSet<LocalStorageSlotId>],
-    param_mutated_at_8: &[FlatSet<ParamPtrNode>],
+    local_safe: &FunctionSetBuckets<LocalStorageSlotId>,
+    param_mutated_at_8: &FunctionSetBuckets<ParamPtrNode>,
     max_pops: u8,
 ) -> InterproceduralCodecLattices {
     let n = analyses.len();
@@ -1959,7 +2011,7 @@ fn propagate_interprocedural_const_lattices(
 /// backward from callees to callers along forwarded parameter-pointer call edges.
 fn propagate_param_mutated_worklist(
     forwarded_param_edges: &mut [(usize, ParamPtrNode, usize, ParamPtrNode)],
-    param_mutated_at_8: &mut [FlatSet<ParamPtrNode>],
+    param_mutated_at_8: &mut FunctionSetBuckets<ParamPtrNode>,
 ) {
     if !forwarded_param_edges
         .is_sorted_by_key(|&(_, _, callee_idx, callee_node)| (callee_idx, callee_node))
@@ -1967,12 +2019,11 @@ fn propagate_param_mutated_worklist(
         forwarded_param_edges
             .sort_unstable_by_key(|&(_, _, callee_idx, callee_node)| (callee_idx, callee_node));
     }
-    let mut worklist: Vec<(usize, ParamPtrNode)> = Vec::new();
-    for (fn_index, mutated_nodes) in param_mutated_at_8.iter().enumerate() {
-        for &node in mutated_nodes.iter() {
-            worklist.push((fn_index, node));
-        }
-    }
+    let mut worklist: Vec<(usize, ParamPtrNode)> = param_mutated_at_8
+        .nodes
+        .iter()
+        .map(|&(fn_index, node, _)| (fn_index, node))
+        .collect();
     while let Some((callee_index, callee_node)) = worklist.pop() {
         let start = forwarded_param_edges.partition_point(|&(_, _, edge_callee, edge_node)| {
             (edge_callee, edge_node) < (callee_index, callee_node)
@@ -1982,8 +2033,7 @@ fn propagate_param_mutated_worklist(
             if edge_callee != callee_index || edge_node != callee_node {
                 break;
             }
-            if !param_mutated_at_8[caller_index].contains(&caller_node) {
-                param_mutated_at_8[caller_index].insert(caller_node);
+            if param_mutated_at_8.insert(caller_index, caller_node) {
                 worklist.push((caller_index, caller_node));
             }
         }
@@ -2030,7 +2080,7 @@ mod view_mutation_worklist_tests {
     ) -> (
         Vec<FuncAnalysis>,
         Vec<bool>,
-        Vec<FlatSet<LocalStorageSlotId>>,
+        super::FunctionSetBuckets<LocalStorageSlotId>,
     ) {
         // Indices: 0 = leaf, 1..=relay_count = relays (reverse order so FIFO drains mid between
         // relays), relay_count + 1 = mid, relay_count + 2 = external entry.
@@ -2047,7 +2097,7 @@ mod view_mutation_worklist_tests {
         let mut analyses: Vec<FuncAnalysis> = (0..n).map(|_| empty_func_analysis()).collect();
         let mut externally_callable = vec![false; n];
         externally_callable[entry_idx] = true;
-        let local_safe = vec![FlatSet::new(); n];
+        let local_safe = super::FunctionSetBuckets::new(n);
 
         // entry calls mid(v0 = Const(4)) and r_0(v_tag = Const(relay_codec)).
         analyses[entry_idx]
@@ -2117,7 +2167,7 @@ mod view_mutation_worklist_tests {
         // Positive twin: 6 relays keep mid within MAX_INTERPROCEDURAL_WORKLIST_POPS, so uniform
         // Const(4) propagates cleanly to leaf.
         let (analyses_ok, ext_ok, safe_ok) = build_relay_chain_scenario(6, 4);
-        let no_mutated: Vec<FlatSet<ParamPtrNode>> = Vec::new();
+        let no_mutated: super::FunctionSetBuckets<ParamPtrNode> = super::FunctionSetBuckets::new(0);
         let lattices_ok = propagate_interprocedural_const_lattices(
             &analyses_ok,
             &ext_ok,
@@ -2197,14 +2247,14 @@ mod view_mutation_worklist_tests {
             (1, v2, 0, v1),
             (0, v4, 2, v4),
         ];
-        let mut mutated = vec![FlatSet::new(), FlatSet::new(), FlatSet::new()];
-        mutated[2].insert(v3);
+        let mut mutated = super::FunctionSetBuckets::new(3);
+        mutated.insert(2, v3);
         propagate_param_mutated_worklist(&mut edges, &mut mutated);
-        assert!(mutated[2].contains(&v3));
-        assert!(mutated[1].contains(&v2));
-        assert!(mutated[0].contains(&v1));
-        assert!(!mutated[0].contains(&v4));
-        assert!(!mutated[2].contains(&v4));
+        assert!(mutated.contains(2, v3));
+        assert!(mutated.contains(1, v2));
+        assert!(mutated.contains(0, v1));
+        assert!(!mutated.contains(0, v4));
+        assert!(!mutated.contains(2, v4));
     }
 
     #[test]
@@ -2212,13 +2262,13 @@ mod view_mutation_worklist_tests {
         let v0 = RegisterViewId(0);
         let analyses = vec![empty_func_analysis()];
         let externally_callable = vec![false];
-        let local_safe = vec![FlatSet::new()];
+        let local_safe = super::FunctionSetBuckets::new(1);
         let mut lattices = super::InterproceduralCodecLattices::new(1, true);
         lattices.param_deref8.join(0, v0, ConstLattice::Const(4));
         lattices.incoming_direct8.join(0, 1, ConstLattice::Const(2));
         lattices.incoming_deref8.join(0, 2, ConstLattice::Const(8));
 
-        let empty_mutated = vec![FlatSet::new()];
+        let empty_mutated = super::FunctionSetBuckets::new(1);
         assert_eq!(
             resolve_qword(
                 &analyses,
@@ -2259,10 +2309,10 @@ mod view_mutation_worklist_tests {
             ConstLattice::Const(8)
         );
 
-        let mut mutated = vec![FlatSet::new()];
-        mutated[0].insert(ParamPtrNode::EntryView(v0));
-        mutated[0].insert(ParamPtrNode::IncomingDirect(1));
-        mutated[0].insert(ParamPtrNode::IncomingDeref(2));
+        let mut mutated = super::FunctionSetBuckets::new(1);
+        mutated.insert(0, ParamPtrNode::EntryView(v0));
+        mutated.insert(0, ParamPtrNode::IncomingDirect(1));
+        mutated.insert(0, ParamPtrNode::IncomingDeref(2));
         assert_eq!(
             resolve_qword(
                 &analyses,
@@ -2330,11 +2380,27 @@ mod view_mutation_worklist_tests {
     }
 
     #[test]
+    fn function_set_buckets_lazy_insert_contains_and_fail_closed() {
+        let mut sets: super::FunctionSetBuckets<u32> = super::FunctionSetBuckets::new(3);
+        assert!(sets.heads.is_empty());
+        assert!(!sets.contains(0, 5));
+        assert!(!sets.insert(3, 5));
+        assert!(sets.heads.is_empty());
+
+        assert!(sets.insert(1, 5));
+        assert!(!sets.insert(1, 5));
+        assert!(sets.insert(1, 9));
+        assert!(sets.contains(1, 5) && sets.contains(1, 9));
+        assert!(!sets.contains(0, 5) && !sets.contains(2, 9));
+        assert_eq!(sets.nodes.len(), 2);
+    }
+
+    #[test]
     fn resolve_ptr_deref8_distinguishes_incoming_direct_from_incoming_deref() {
         let analyses = vec![empty_func_analysis()];
         let externally_callable = vec![false];
-        let local_safe = vec![FlatSet::new()];
-        let mutated = vec![FlatSet::new()];
+        let local_safe = super::FunctionSetBuckets::new(1);
+        let mutated = super::FunctionSetBuckets::new(1);
         let mut lattices = super::InterproceduralCodecLattices::new(1, true);
         lattices.incoming_direct8.join(0, 0, ConstLattice::Const(2));
         lattices.incoming_deref8.join(0, 0, ConstLattice::Const(8));
