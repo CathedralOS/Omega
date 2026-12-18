@@ -1518,3 +1518,92 @@ public machine test_fast_exit_gates_for_external_stores_and_vector_copies()
     require_true(combined.has_vector_op == 1u32 && combined.has_copy_quad_block == 1u32);
     assert_eq_bool(|ec|::can_skip_16byte_vector_copy_coalescing(combined.has_vector_op != 0u32, combined.has_copy_quad_block != 0u32), false);
 }
+
+machine init_300_slot_quad_chain(
+    quads: @mutable [|ec|::VectorCopyQuad],
+    idx: u64
+)
+    requires quads.length == 299u64
+    requires idx <= 299u64
+    terminates by 299u64 - idx
+{
+    match idx >= 299u64 {
+        true -> {},
+        false -> {
+            quads[idx] = |ec|::VectorCopyQuad {
+                has_source_slot: true,
+                source_slot_id: idx as u32,
+                source_offset: 0u32,
+                has_dest_slot: true,
+                dest_slot_id: (idx + 1u64) as u32,
+                dest_offset: 0u32
+            };
+            init_300_slot_quad_chain(quads, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_external_coalescing_csr_worklist()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+{
+    // 300-slot chain (> 256 legacy slot cap): slot 0 [0,16) propagates across 299 quads to slot 299.
+    mutable quads: [|ec|::VectorCopyQuad; 299];
+    init_300_slot_quad_chain(@mutable quads[..], 0u64);
+    mutable vector_ranges: [|ec|::VectorSlotRangeEntry; 300];
+    let seeded: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable vector_ranges[..], 0u64, 0u32, 0u32, 16u32);
+    assert_eq_bool(seeded.inserted && !seeded.overflow, true);
+    mutable slot_quad_offsets: [u64; 301];
+    mutable slot_quad_indices: [u64; 598];
+    mutable worklist: [u64; 301];
+    mutable in_worklist: [bool; 300];
+    mutable pop_counts: [u32; 300];
+
+    let work_res: |ec|::VectorRangeWorklistResult = |ep|::external_coalescing_propagate_vector_ranges_csr_worklist(
+        300u64,
+        @quads[..],
+        @mutable vector_ranges[..],
+        seeded.range_count,
+        @mutable slot_quad_offsets[..],
+        @mutable slot_quad_indices[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable pop_counts[..]
+    );
+    assert_eq_bool(work_res.ok, true);
+    assert_eq_u64(work_res.range_count, 300u64);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 0u32, 0u32, 16u32), true);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 150u32, 0u32, 16u32), true);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@vector_ranges[..], work_res.range_count, 299u32, 0u32, 16u32), true);
+
+    // Negative twin 1: undersized vector_ranges buffer (299 < 300 needed) fails closed.
+    mutable short_ranges: [|ec|::VectorSlotRangeEntry; 299];
+    let seeded_short: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable short_ranges[..], 0u64, 0u32, 0u32, 16u32);
+    let ovf_res: |ec|::VectorRangeWorklistResult = |ep|::external_coalescing_propagate_vector_ranges_csr_worklist(
+        300u64,
+        @quads[..],
+        @mutable short_ranges[..],
+        seeded_short.range_count,
+        @mutable slot_quad_offsets[..],
+        @mutable slot_quad_indices[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable pop_counts[..]
+    );
+    assert_eq_bool(ovf_res.ok, false);
+
+    // Negative twin 2: out-of-range dest_slot_id fails closed.
+    quads[298u64].dest_slot_id = 300u32;
+    let oob_res: |ec|::VectorRangeWorklistResult = |ep|::external_coalescing_propagate_vector_ranges_csr_worklist(
+        300u64,
+        @quads[..],
+        @mutable vector_ranges[..],
+        seeded.range_count,
+        @mutable slot_quad_offsets[..],
+        @mutable slot_quad_indices[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable pop_counts[..]
+    );
+    assert_eq_bool(oob_res.ok, false);
+}

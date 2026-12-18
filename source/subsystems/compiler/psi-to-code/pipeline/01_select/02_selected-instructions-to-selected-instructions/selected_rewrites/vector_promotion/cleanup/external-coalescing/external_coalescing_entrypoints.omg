@@ -27,3 +27,37 @@ public machine external_coalescing_match_32byte_copy_oct(
 ) -> |co|::CopyOctMatchResult {
     |co|::match_32byte_copy_oct(qa, qb, insts, is_arm64)
 }
+
+public machine external_coalescing_propagate_vector_ranges_csr_worklist(
+    slot_count: u64,
+    quads: @[|ec|::VectorCopyQuad],
+    vector_ranges: @mutable [|ec|::VectorSlotRangeEntry],
+    initial_range_count: u64,
+    slot_quad_offsets: @mutable [u64],
+    slot_quad_indices: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool],
+    pop_counts: @mutable [u32]
+) -> |ec|::VectorRangeWorklistResult
+    requires slot_count <= |ec|::MAX_EXTERNAL_COALESCING_SLOTS
+    requires quads.length <= |ec|::MAX_EXTERNAL_COALESCING_QUADS
+    requires initial_range_count <= vector_ranges.length
+    requires slot_quad_offsets.length >= slot_count + 1u64
+    requires slot_quad_indices.length >= quads.length * 2u64
+    requires worklist.length >= slot_count + 1u64
+    requires in_worklist.length >= slot_count
+    requires pop_counts.length >= slot_count
+    ensures result.range_count <= vector_ranges.length
+{
+    |ec|::propagate_vector_ranges_csr_worklist(
+        slot_count,
+        quads,
+        vector_ranges,
+        initial_range_count,
+        slot_quad_offsets,
+        slot_quad_indices,
+        worklist,
+        in_worklist,
+        pop_counts
+    )
+}
