@@ -676,9 +676,9 @@ public machine test_rv64_call_selection_abi_and_chunks()
     require_true(sel[2u64].op == |prog|::OP_SHIFT_RIGHT && sel[2u64].aux0 == 8u8 && sel[5u64].imm == 10i64);
 
     let ld3: u64 = |entry|::riscv64_select_load_chunk_to_int_into(@mutable sel[..], 0u64, a0, second, 8i64, 3u32);
-    // const 0 + (load+or) + 2*(slli+load+or) = 9 instructions.
-    require_true(ld3 == 9u64 && sel[0u64].op == |bnd|::OP_CONSTANT && sel[1u64].op == |bnd|::OP_LOAD && sel[1u64].imm == 10i64);
-    require_true(sel[2u64].op == |csel|::OP_BINARY_OR && sel[3u64].op == |prog|::OP_SHIFT_LEFT && sel[7u64].imm == 8i64);
+    // Direct high-byte load into a0 + 2*(slli+load+or) = 7 instructions (no `li 0` or first `or`).
+    require_true(ld3 == 7u64 && sel[0u64].op == |bnd|::OP_LOAD && sel[0u64].imm == 10i64 && sel[0u64].dest.reg_num == |enc|::RV_A0);
+    require_true(sel[1u64].op == |prog|::OP_SHIFT_LEFT && sel[2u64].imm == 9i64 && sel[3u64].op == |csel|::OP_BINARY_OR && sel[5u64].imm == 8i64);
 
     // 5. Scalar parameter lowering (float-in-int-reg soft/varargs transfer & stack-loaded int normalize).
     let pf: u64 = |entry|::riscv64_select_scalar_parameter_into(@mutable sel[..], 0u64, 9u64, true, |enc|::FP_SINGLE, 0u8, false, loc_int);
@@ -1586,4 +1586,127 @@ public machine test_rv64_float_classify_policy_minmax_and_truncate()
     require_true(trap_i8 == 11u64 && out[2u64].op == |prog|::OP_FLOAT_COMPARE && out[2u64].aux1 == |enc|::FP_CMP_LT);
     require_true(out[6u64].op == |isel|::OP_BINARY && out[6u64].aux0 == |enc|::ALU_AND);
     require_true(out[8u64].op == |csel|::OP_TRAP && out[10u64].op == |fsel|::OP_FLOAT_CONVERT && out[10u64].dest.value_id == 2u64);
+}
+
+public machine test_rv64_structural_params_calls_returns_and_syscalls()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_ZERO
+    };
+    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: 0u8,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    mutable out: [|bnd|::RvSelectedInst; 16] = [
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+
+    // 1. Structural parameter (indirect reg -> StoreLocal; mixed int+float reg -> AddressLocal + Store + FloatStore).
+    let ind_reg: [|csel|::RvAbiLocation; 1] = [|csel|::RvAbiLocation { stack_byte_offset: 0u32, value_byte_offset: 0u32, byte_size: 24u32, copy_stack_byte_offset: 0u32, kind: |csel|::ABI_LOC_INDIRECT, reg_num: |enc|::RV_A0 + 1u8, indirect_pointer_on_stack: false, has_copy_stack_offset: false }];
+    let sp_ind: u64 = |entry|::riscv64_select_structural_parameter_into(@mutable out[..], 0u64, 2u64, @ind_reg[..], 1u64);
+    require_true(sp_ind == 1u64 && out[0u64].op == |bnd|::OP_STORE_LOCAL && out[0u64].slot_index == 2u64 && out[0u64].right.reg_num == 11u8);
+
+    let pair_locs: [|csel|::RvAbiLocation; 2] = [
+        |csel|::RvAbiLocation {
+            stack_byte_offset: 0u32,
+            value_byte_offset: 0u32,
+            byte_size: 8u32,
+            copy_stack_byte_offset: 0u32,
+            kind: |csel|::ABI_LOC_INT_REG,
+            reg_num: |enc|::RV_A0,
+            indirect_pointer_on_stack: false,
+            has_copy_stack_offset: false
+        },
+        |csel|::RvAbiLocation {
+            stack_byte_offset: 0u32,
+            value_byte_offset: 8u32,
+            byte_size: 4u32,
+            copy_stack_byte_offset: 0u32,
+            kind: |csel|::ABI_LOC_FLOAT_REG,
+            reg_num: |enc|::RV_FA0,
+            indirect_pointer_on_stack: false,
+            has_copy_stack_offset: false
+        }
+    ];
+    let sp_pair: u64 = |entry|::riscv64_select_structural_parameter_into(@mutable out[..], 0u64, 3u64, @pair_locs[..], 2u64);
+    require_true(sp_pair == 3u64 && out[0u64].op == |bnd|::OP_ADDRESS_LOCAL && out[1u64].op == |bnd|::OP_STORE && out[2u64].op == |bnd|::OP_FLOAT_STORE
+        && out[2u64].aux0 == |enc|::FP_SINGLE);
+
+    // 2. Return scalar (Unit -> a0=0, Float -> fa0) and indirect sret structural return (single LoadLocal into a0 + inline copy).
+    let ret_unit: u64 = |entry|::riscv64_select_return_scalar_into(@mutable out[..], 0u64, |csel|::RET_UNIT, 0u64, 0u8, false);
+    require_true(ret_unit == 1u64 && out[0u64].op == |bnd|::OP_CONSTANT && out[0u64].dest.reg_num == |enc|::RV_A0 && out[0u64].imm == 0i64);
+    let ret_sret: u64 = |entry|::riscv64_select_return_structural_into(@mutable out[..], 0u64, 1u64, @ind_reg[..], 1u64);
+    // 1 LoadLocal(a0) + 3*(ld+sd) for 24 bytes = 7 instructions.
+    require_true(ret_sret == 7u64 && out[0u64].op == |bnd|::OP_LOAD_LOCAL && out[0u64].dest.reg_num == |enc|::RV_A0);
+
+    // 3. Call scalar stack arg: direct store for i64 (1 inst) vs u32 sign-extend + store (3 insts).
+    let stk_loc: |csel|::RvScalarLocation = |csel|::RvScalarLocation {
+        stack_offset: 16i64,
+        kind: |csel|::SCALAR_LOC_STACK,
+        reg_num: 0u8
+    };
+    let arg_i64: u64 = |entry|::riscv64_select_call_scalar_arg_into(@mutable out[..], 0u64, 5u64, false, 0u8, 64u8, true, stk_loc);
+    require_true(arg_i64 == 1u64 && out[0u64].op == |bnd|::OP_STORE && out[0u64].right.value_id == 5u64 && out[0u64].imm == 16i64);
+    let arg_u32: u64 = |entry|::riscv64_select_call_scalar_arg_into(@mutable out[..], 0u64, 5u64, false, 0u8, 32u8, false, stk_loc);
+    require_true(arg_u32 == 3u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[2u64].op == |bnd|::OP_STORE);
+
+    // 4. Inline indirect structural arg copy computes `SP + 16` directly into `a1` once + 3*(ld+sd) = 7 insts.
+    let ind_copy: [|csel|::RvAbiLocation; 1] = [|csel|::RvAbiLocation { stack_byte_offset: 0u32, value_byte_offset: 0u32, byte_size: 24u32, copy_stack_byte_offset: 16u32, kind: |csel|::ABI_LOC_INDIRECT, reg_num: |enc|::RV_A0 + 1u8, indirect_pointer_on_stack: false, has_copy_stack_offset: true }];
+    let marg: u64 = |entry|::riscv64_select_marshal_structural_arg_into(@mutable out[..], 0u64, @ind_copy[..], 1u64);
+    require_true(marg == 7u64 && out[0u64].op == |bnd|::OP_ADD_IMM && out[0u64].dest.reg_num == 11u8 && out[0u64].imm == 16i64);
+
+    // 5. Call site (SP-=32, AddressLocal sret -> a0, Call 7, SP+=32) & call result reception.
+    let csite: u64 = |entry|::riscv64_select_call_site_into(@mutable out[..], 0u64, 7u64, 32i64, true, 4u64);
+    require_true(csite == 4u64 && out[0u64].imm == -32i64 && out[1u64].op == |bnd|::OP_ADDRESS_LOCAL && out[2u64].op == |csel|::OP_CALL && out[3u64].imm == 32i64);
+    let cres: u64 = |entry|::riscv64_select_call_result_into(@mutable out[..], 0u64, |csel|::RET_UNIT, 0u64, 0u8, false, 4u64, @pair_locs[..], 2u64);
+    require_true(cres == 3u64 && out[0u64].op == |bnd|::OP_ADDRESS_LOCAL && out[2u64].op == |bnd|::OP_FLOAT_STORE);
+
+    // 6. Linux syscalls: write(64) with view descriptor (10 insts with result normalize) and exit_group(94) (4 insts with trailing Trap).
+    let sys_write: u64 = |entry|::riscv64_select_syscall_into(
+        @mutable out[..],
+        0u64,
+        64i64,
+        1u64,
+        |csel|::SYSCALL_ARG_VIEW_BORROW,
+        0i64,
+        0i64,
+        2u64,
+        true,
+        3u64,
+        64u8,
+        true,
+        90u64
+    );
+    require_true(sys_write == 10u64 && out[2u64].op == |bnd|::OP_LOAD && out[3u64].imm == 8i64 && out[5u64].op == |csel|::OP_TRAP && out[7u64].imm == 64i64
+        && out[8u64].op == |csel|::OP_ECALL);
+
+    let sys_exit: u64 = |entry|::riscv64_select_syscall_into(@mutable out[..], 0u64, 94i64, 1u64, 0u8, 0i64, 0i64, 0u64, false, 0u64, 0u8, false, 91u64);
+    require_true(sys_exit == 4u64 && out[1u64].imm == 94i64 && out[2u64].op == |csel|::OP_ECALL && out[3u64].op == |csel|::OP_TRAP);
 }

@@ -987,3 +987,137 @@ public machine riscv64_select_trailing_zeros_into(
 {
     |isel|::rv_select_trailing_zeros_into(out, count, dest, operand, bits, label_base)
 }
+
+public machine riscv64_select_structural_parameter_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    slot_index: u64,
+    locations: @[|csel|::RvAbiLocation],
+    loc_count: u64
+) -> u64
+    requires count <= out.length && loc_count <= locations.length
+    ensures result <= out.length
+{
+    |csel|::rv_select_structural_parameter_into(out, count, slot_index, locations, loc_count)
+}
+
+public machine riscv64_select_return_scalar_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    ret_kind: u8,
+    src_value_id: u64,
+    int_bits: u8,
+    is_signed: bool
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |csel|::rv_select_return_scalar_into(out, count, ret_kind, src_value_id, int_bits, is_signed)
+}
+
+public machine riscv64_select_return_structural_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    sret_slot: u64,
+    locations: @[|csel|::RvAbiLocation],
+    loc_count: u64
+) -> u64
+    requires count <= out.length && loc_count <= locations.length
+    ensures result <= out.length
+{
+    |csel|::rv_select_return_structural_into(out, count, sret_slot, locations, loc_count)
+}
+
+public machine riscv64_select_call_scalar_arg_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    src_value_id: u64,
+    is_float: bool,
+    precision: u8,
+    int_bits: u8,
+    is_signed: bool,
+    loc: |csel|::RvScalarLocation
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |csel|::rv_select_call_scalar_arg_into(out, count, src_value_id, is_float, precision, int_bits, is_signed, loc)
+}
+
+public machine riscv64_select_marshal_structural_arg_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    locations: @[|csel|::RvAbiLocation],
+    loc_count: u64
+) -> u64
+    requires count <= out.length && loc_count <= locations.length
+    ensures result <= out.length
+{
+    |csel|::rv_select_marshal_structural_arg_into(out, count, locations, loc_count)
+}
+
+public machine riscv64_select_call_site_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    callee_machine_id: u64,
+    stack_bytes: i64,
+    has_sret: bool,
+    sret_local_slot: u64
+) -> u64
+    requires count <= out.length && stack_bytes >= 0i64 && stack_bytes <= |csel|::MAX_CALL_STACK_BYTES
+    ensures result <= out.length
+{
+    |csel|::rv_select_call_site_into(out, count, callee_machine_id, stack_bytes, has_sret, sret_local_slot)
+}
+
+public machine riscv64_select_call_result_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    ret_kind: u8,
+    dest_value_id: u64,
+    int_bits: u8,
+    is_signed: bool,
+    result_slot: u64,
+    structural_locs: @[|csel|::RvAbiLocation],
+    structural_loc_count: u64
+) -> u64
+    requires count <= out.length && structural_loc_count <= structural_locs.length
+    ensures result <= out.length
+{
+    |csel|::rv_select_call_result_into(out, count, ret_kind, dest_value_id, int_bits, is_signed, result_slot, structural_locs, structural_loc_count)
+}
+
+public machine riscv64_select_syscall_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    syscall_number: i64,
+    arg0_value_id: u64,
+    buf_arg_kind: u8,
+    buf_source_offset: i64,
+    buf_extent: i64,
+    arg2_value_id: u64,
+    has_result: bool,
+    result_value_id: u64,
+    result_bits: u8,
+    result_is_signed: bool,
+    bounds_label_id: u64
+) -> u64
+    requires count <= out.length && buf_source_offset >= 0i64 && buf_source_offset <= |csel|::MAX_CALL_STACK_BYTES
+    ensures result <= out.length
+{
+    |csel|::rv_select_syscall_into(
+        out,
+        count,
+        syscall_number,
+        arg0_value_id,
+        buf_arg_kind,
+        buf_source_offset,
+        buf_extent,
+        arg2_value_id,
+        has_result,
+        result_value_id,
+        result_bits,
+        result_is_signed,
+        bounds_label_id
+    )
+}
