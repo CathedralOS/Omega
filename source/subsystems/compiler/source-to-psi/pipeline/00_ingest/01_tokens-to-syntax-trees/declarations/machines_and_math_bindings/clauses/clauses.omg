@@ -15,11 +15,11 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {source_parser_expressions}/parse.omg as expressions;
-use facts.omg;
-use effects.omg as services;
+use clauses/facts.omg;
+use clauses/effects.omg as services;
 use {stage01_types_and_cast_entries}/references.omg as refs;
-use ranking.omg;
-use conformance.omg;
+use clauses/ranking.omg;
+use clauses/conformance.omg;
 
 public data Owner [copy] {
     case Machine;
