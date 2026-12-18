@@ -515,71 +515,92 @@ fn preferred_view(
     if candidates.is_empty() {
         return None;
     }
-    let mut keeping = Vec::with_capacity(candidates.len());
-    for &view in candidates {
-        if !strands_neighbor(domain_index, view, viable, state.active, prepared.conflicts) {
+    if candidates.len() == 1 {
+        return Some(candidates[0]);
+    }
+    let mut keeping = Vec::new();
+    let mut any_stranded = false;
+    for (idx, &view) in candidates.iter().enumerate() {
+        if strands_neighbor(domain_index, view, viable, state.active, prepared.conflicts) {
+            if !any_stranded {
+                any_stranded = true;
+                keeping.reserve(candidates.len() - 1);
+                keeping.extend_from_slice(&candidates[..idx]);
+            }
+        } else if any_stranded {
             keeping.push(view);
         }
     }
-    let pool: &[RegisterViewId] = if keeping.is_empty() {
+    let pool: &[RegisterViewId] = if !any_stranded || keeping.is_empty() {
         candidates
     } else {
         &keeping
     };
+    if pool.len() == 1 {
+        return Some(pool[0]);
+    }
     let domain_affinities = prepared.affinities.get_domain_affinities(domain_index);
     let outlooks = if domain_affinities.is_empty() {
         PartnerOutlooks::default()
     } else {
         partner_outlooks(domain_index, viable, state, prepared)
     };
-    let mut stolen_by_pool = vec![0usize; pool.len()];
-    for (neighbor, pair) in prepared
-        .conflicts
-        .get_affinity_neighbors_with_pair(domain_index)
-    {
-        if !state.active[neighbor] {
-            continue;
-        }
-        let neighbor_affinities = prepared.affinities.get_domain_affinities(neighbor);
-        let rev_pair = pair.reversed();
-        let neighbor_views = viable.views(neighbor);
-        let mut incoming = prepared.affinities.entry_view(neighbor);
-        for affinity in neighbor_affinities {
-            if let Some(partner_view) = state
-                .homes
-                .get(affinity.partner.0 as usize)
-                .copied()
-                .flatten()
-            {
-                if incoming == Some(partner_view) {
-                    incoming = None;
-                }
-                let target_view = if neighbor_views.binary_search(&partner_view).is_ok() {
-                    Some(partner_view)
-                } else {
-                    matching_cross_class_view(state.physical, partner_view, neighbor_views)
-                };
-                if let Some(neighbor_view) = target_view {
-                    for (pool_idx, &candidate_view) in pool.iter().enumerate() {
-                        if prepared.conflicts.conflicts_with_pair(
-                            rev_pair,
-                            neighbor_view,
-                            candidate_view,
-                        ) {
-                            stolen_by_pool[pool_idx] += usize::from(affinity.weight);
+    let mut stolen_by_pool = Vec::new();
+    if prepared.conflicts.has_affinity_neighbor(domain_index) {
+        for (neighbor, pair) in prepared
+            .conflicts
+            .get_affinity_neighbors_with_pair(domain_index)
+        {
+            if !state.active[neighbor] {
+                continue;
+            }
+            let neighbor_affinities = prepared.affinities.get_domain_affinities(neighbor);
+            let rev_pair = pair.reversed();
+            let neighbor_views = viable.views(neighbor);
+            let mut incoming = prepared.affinities.entry_view(neighbor);
+            for affinity in neighbor_affinities {
+                if let Some(partner_view) = state
+                    .homes
+                    .get(affinity.partner.0 as usize)
+                    .copied()
+                    .flatten()
+                {
+                    if incoming == Some(partner_view) {
+                        incoming = None;
+                    }
+                    let target_view = if neighbor_views.binary_search(&partner_view).is_ok() {
+                        Some(partner_view)
+                    } else {
+                        matching_cross_class_view(state.physical, partner_view, neighbor_views)
+                    };
+                    if let Some(neighbor_view) = target_view {
+                        for (pool_idx, &candidate_view) in pool.iter().enumerate() {
+                            if prepared.conflicts.conflicts_with_pair(
+                                rev_pair,
+                                neighbor_view,
+                                candidate_view,
+                            ) {
+                                if stolen_by_pool.is_empty() {
+                                    stolen_by_pool.resize(pool.len(), 0usize);
+                                }
+                                stolen_by_pool[pool_idx] += usize::from(affinity.weight);
+                            }
                         }
                     }
                 }
             }
-        }
-        // An unrelated temporary can be placed before the loop parameter.
-        // Count a lost incoming view once, unless its direct copy already voted.
-        if let Some(view) = incoming
-            && neighbor_views.binary_search(&view).is_ok()
-            && let Ok(position) = pool.binary_search(&view)
-            && prepared.conflicts.conflicts_with_pair(rev_pair, view, view)
-        {
-            stolen_by_pool[position] += 1;
+            // An unrelated temporary can be placed before the loop parameter.
+            // Count a lost incoming view once, unless its direct copy already voted.
+            if let Some(view) = incoming
+                && neighbor_views.binary_search(&view).is_ok()
+                && let Ok(position) = pool.binary_search(&view)
+                && prepared.conflicts.conflicts_with_pair(rev_pair, view, view)
+            {
+                if stolen_by_pool.is_empty() {
+                    stolen_by_pool.resize(pool.len(), 0usize);
+                }
+                stolen_by_pool[position] += 1;
+            }
         }
     }
     let mut leading = None::<(
@@ -621,7 +642,7 @@ fn preferred_view(
                     .saturating_sub(entry.peak);
             }
         }
-        let stolen = stolen_by_pool[pool_idx];
+        let stolen = stolen_by_pool.get(pool_idx).copied().unwrap_or(0);
         let (two_addr_score, two_addr_compat) = prepared.two_address.score_view_slice(
             domain_index,
             view,
@@ -1449,8 +1470,13 @@ fn preferred_view_mask(
                 && search_mask & n_mask & bit != 0
                 && conflicts.conflict_mask(pair.reversed(), view) & bit != 0
             {
-                stolen_mask |= bit;
-                stolen_by_view[usize::from(view.0)] += 1;
+                let idx = usize::from(view.0);
+                if (stolen_mask & bit) == 0 {
+                    stolen_mask |= bit;
+                    stolen_by_view[idx] = 1;
+                } else {
+                    stolen_by_view[idx] = stolen_by_view[idx].saturating_add(1);
+                }
             }
         }
         if common_mask == 0 {

@@ -178,6 +178,38 @@ public machine ha_affinity_views_match(
     |pl|::affinity_views_match(views, left_view, right_view)
 }
 
+public machine ha_assign_homes_packed_csr_with_entry_views_into(
+    specs: @[|pl|::DomainSpec],
+    conflict_offsets: @[u32],
+    conflict_neighbors: @[u32],
+    views: @[|pl|::PhysicalViewUnit],
+    entry_masks: @[u64],
+    callee_saved_mask: u64,
+    tree_base: u64,
+    active_scratch: @mutable [bool],
+    viable_masks_scratch: @mutable [u64],
+    degrees_scratch: @mutable [u16],
+    init_keys_scratch: @mutable [u64],
+    tree_scratch: @mutable [u64],
+    homes_out: @mutable [u16]
+) -> u32 {
+    |pl|::assign_homes_packed_csr_with_entry_views_into(
+        specs,
+        conflict_offsets,
+        conflict_neighbors,
+        views,
+        entry_masks,
+        callee_saved_mask,
+        tree_base,
+        active_scratch,
+        viable_masks_scratch,
+        degrees_scratch,
+        init_keys_scratch,
+        tree_scratch,
+        homes_out
+    )
+}
+
 public machine ha_assign_homes_packed_csr_into(
     specs: @[|pl|::DomainSpec],
     conflict_offsets: @[u32],
