@@ -854,24 +854,26 @@ machine check_stage_output_rows_loop(
 
 machine reconcile_stages_loop(
     plans: @[StagePlanRecord],
+    stage_order: @[u64],
     stage_count: u64,
     stage_slot: u64,
     outputs: @[FunctionObservationRecord],
+    output_order: @[u64],
     visits: @[FunctionObservationRecord],
+    visit_order: @mutable [u64],
     visit_values: @[ScalarObservation],
     output_values: @[ScalarObservation],
     output_cursor: @mutable u64,
     totals: @mutable FinalAuditTotals,
-    checked_functions: @mutable u64,
-    ws: @mutable ReplayAuditWorkspace
+    checked_functions: @mutable u64
 ) -> u8
     requires stage_slot <= stage_count
     terminates by stage_count - stage_slot
 {
-    match stage_slot < stage_count && stage_slot < ws.stage_order.length {
+    match stage_slot < stage_count && stage_slot < stage_order.length {
         false -> AUDIT_STATUS_OK,
         true -> {
-            let plan_index: u64 = ws.stage_order[stage_slot];
+            let plan_index: u64 = stage_order[stage_slot];
             match plan_index < plans.length {
                 false -> AUDIT_STATUS_STAGE_COUNT_MISMATCH,
                 true -> {
@@ -881,13 +883,13 @@ machine reconcile_stages_loop(
                         false -> AUDIT_STATUS_STAGE_COUNT_MISMATCH,
                         true -> {
                             mutable visit_count: u64 = 0u64;
-                            collect_stage_visits_loop(visits, 0u64, stage, @mutable ws.visit_order[..], @mutable visit_count);
+                            collect_stage_visits_loop(visits, 0u64, stage, visit_order, @mutable visit_count);
                             let stage_status: u8 = check_stage_output_rows_loop(
                                 stage,
                                 outputs,
-                                @ws.output_order[..],
+                                output_order,
                                 visits,
-                                @ws.visit_order[..],
+                                @visit_order[..],
                                 visit_count,
                                 visit_values,
                                 output_values,
@@ -902,16 +904,18 @@ machine reconcile_stages_loop(
                                     $output_cursor = cursor + stage.function_count;
                                     reconcile_stages_loop(
                                         plans,
+                                        stage_order,
                                         stage_count,
                                         stage_slot + 1u64,
                                         outputs,
+                                        output_order,
                                         visits,
+                                        visit_order,
                                         visit_values,
                                         output_values,
                                         output_cursor,
                                         totals,
-                                        checked_functions,
-                                        ws
+                                        checked_functions
                                     )
                                 }
                             }
@@ -923,35 +927,39 @@ machine reconcile_stages_loop(
     }
 }
 
-// 1:1 port of `outputs.rs::Audit::finish`.
-public machine reconcile_final_outputs(
+// Unbounded slice-backed port of `outputs.rs::Audit::finish`.
+// Returns `AUDIT_STATUS_CAPACITY_EXCEEDED` fail-closed when any caller
+// scratch order slice is too small.
+public machine reconcile_final_outputs_slice(
     plans: @[StagePlanRecord],
     visits: @[FunctionObservationRecord],
     visit_values: @[ScalarObservation],
     outputs: @[FunctionObservationRecord],
     output_values: @[ScalarObservation],
-    ws: @mutable ReplayAuditWorkspace
+    stage_order: @mutable [u64],
+    output_order: @mutable [u64],
+    visit_order: @mutable [u64]
 ) -> FinalAuditResult {
     mutable totals: FinalAuditTotals = empty_final_totals();
-    match plans.length > REPLAY_MAX_ITEMS || visits.length > REPLAY_MAX_ITEMS || outputs.length > REPLAY_MAX_ITEMS {
+    match plans.length > stage_order.length || visits.length > visit_order.length || outputs.length > output_order.length {
         true -> FinalAuditResult {
                 status: AUDIT_STATUS_CAPACITY_EXCEEDED,
                 checked_functions: 0u64,
                 totals: totals
             },
         false -> {
-            fill_identity_order(@mutable ws.output_order[..], outputs.length, 0u64);
+            fill_identity_order(output_order, outputs.length, 0u64);
             match outputs.length > 1u64 {
                 true -> {
-                    sort_output_order_loop(outputs, @mutable ws.output_order[..], outputs.length, 1u64);
+                    sort_output_order_loop(outputs, output_order, outputs.length, 1u64);
                 },
                 _ -> {}
             };
             mutable stage_count: u64 = 0u64;
-            collect_output_stages_loop(plans, 0u64, @mutable ws.stage_order[..], @mutable stage_count);
+            collect_output_stages_loop(plans, 0u64, stage_order, @mutable stage_count);
             match stage_count > 1u64 {
                 true -> {
-                    sort_stage_order_loop(plans, @mutable ws.stage_order[..], stage_count, 1u64);
+                    sort_stage_order_loop(plans, stage_order, stage_count, 1u64);
                 },
                 _ -> {}
             };
@@ -959,16 +967,18 @@ public machine reconcile_final_outputs(
             mutable checked_functions: u64 = 0u64;
             let status: u8 = reconcile_stages_loop(
                 plans,
+                @stage_order[..],
                 stage_count,
                 0u64,
                 outputs,
+                @output_order[..],
                 visits,
+                visit_order,
                 visit_values,
                 output_values,
                 @mutable output_cursor,
                 @mutable totals,
-                @mutable checked_functions,
-                ws
+                @mutable checked_functions
             );
             let final_status: u8 = match status != AUDIT_STATUS_OK {
                 true -> status,
@@ -985,6 +995,27 @@ public machine reconcile_final_outputs(
             }
         }
     }
+}
+
+// 1:1 port of `outputs.rs::Audit::finish`.
+public machine reconcile_final_outputs(
+    plans: @[StagePlanRecord],
+    visits: @[FunctionObservationRecord],
+    visit_values: @[ScalarObservation],
+    outputs: @[FunctionObservationRecord],
+    output_values: @[ScalarObservation],
+    ws: @mutable ReplayAuditWorkspace
+) -> FinalAuditResult {
+    reconcile_final_outputs_slice(
+        plans,
+        visits,
+        visit_values,
+        outputs,
+        output_values,
+        @mutable ws.stage_order[..],
+        @mutable ws.output_order[..],
+        @mutable ws.visit_order[..]
+    )
 }
 
 // ---------- Call-origin & inline-path reconciliation (`origins.rs`) ----------
@@ -2165,15 +2196,18 @@ machine reconcile_origin_pairs_loop(
     pair_slot: u64,
     passes: @[VisitPassRecord],
     inputs: @[ContractRecord],
+    input_contract_order: @[u64],
     visits: @[ContractRecord],
+    visit_contract_order: @[u64],
     visit_hops: @[InlineHop],
     outputs: @[ContractRecord],
+    output_contract_order: @[u64],
     output_hops: @[InlineHop],
     visited_count: @mutable u64,
     nested_count: @mutable u64,
     hop_count: @mutable u64,
     published_count: @mutable u64,
-    ws: @mutable ReplayAuditWorkspace
+    pass_order: @mutable [u64]
 ) -> u8
     requires pair_slot <= plans.length
     terminates by plans.length - pair_slot
@@ -2184,10 +2218,10 @@ machine reconcile_origin_pairs_loop(
             let input_stage: StagePlanRecord = plans[pair_slot];
             let output_stage: StagePlanRecord = plans[pair_slot + 1u64];
             mutable pass_count: u64 = 0u64;
-            collect_stage_passes_loop(passes, 0u64, input_stage, output_stage, @mutable ws.pass_order[..], @mutable pass_count);
+            collect_stage_passes_loop(passes, 0u64, input_stage, output_stage, pass_order, @mutable pass_count);
             match pass_count > 1u64 {
                 true -> {
-                    sort_pass_order_loop(passes, @mutable ws.pass_order[..], pass_count, 1u64);
+                    sort_pass_order_loop(passes, pass_order, pass_count, 1u64);
                 },
                 _ -> {}
             };
@@ -2195,16 +2229,16 @@ machine reconcile_origin_pairs_loop(
                 input_stage,
                 output_stage,
                 passes,
-                @ws.pass_order[..],
+                @pass_order[..],
                 pass_count,
                 0u64,
                 inputs,
-                @ws.input_contract_order[..],
+                input_contract_order,
                 visits,
-                @ws.visit_contract_order[..],
+                visit_contract_order,
                 visit_hops,
                 outputs,
-                @ws.output_contract_order[..],
+                output_contract_order,
                 output_hops,
                 visited_count,
                 nested_count,
@@ -2219,24 +2253,28 @@ machine reconcile_origin_pairs_loop(
                         pair_slot + 2u64,
                         passes,
                         inputs,
+                        input_contract_order,
                         visits,
+                        visit_contract_order,
                         visit_hops,
                         outputs,
+                        output_contract_order,
                         output_hops,
                         visited_count,
                         nested_count,
                         hop_count,
                         published_count,
-                        ws
+                        pass_order
                     )
             }
         }
     }
 }
 
-// 1:1 port of `origins.rs::Audit::finish`.
-// `plans` must contain alternating `[input_stage, output_stage]` pairs.
-public machine reconcile_visit_and_output_contracts(
+// Unbounded slice-backed port of `origins.rs::Audit::finish`.
+// Returns `AUDIT_STATUS_CAPACITY_EXCEEDED` fail-closed when any caller
+// scratch order slice is too small.
+public machine reconcile_visit_and_output_contracts_slice(
     plans: @[StagePlanRecord],
     passes: @[VisitPassRecord],
     inputs: @[ContractRecord],
@@ -2245,7 +2283,10 @@ public machine reconcile_visit_and_output_contracts(
     visit_hops: @[InlineHop],
     outputs: @[ContractRecord],
     output_hops: @[InlineHop],
-    ws: @mutable ReplayAuditWorkspace
+    input_contract_order: @mutable [u64],
+    visit_contract_order: @mutable [u64],
+    output_contract_order: @mutable [u64],
+    pass_order: @mutable [u64]
 ) -> OriginAuditResult {
     match plans.length % 2u64 != 0u64 {
         true -> OriginAuditResult {
@@ -2256,7 +2297,8 @@ public machine reconcile_visit_and_output_contracts(
                 published_count: 0u64
             },
         false ->
-            match passes.length > REPLAY_MAX_ITEMS || inputs.length > REPLAY_MAX_ITEMS || visits.length > REPLAY_MAX_ITEMS || outputs.length > REPLAY_MAX_ITEMS {
+            match passes.length > pass_order.length || inputs.length > input_contract_order.length || visits.length > visit_contract_order.length
+                    || outputs.length > output_contract_order.length {
                 true ->
                     OriginAuditResult {
                         status: AUDIT_STATUS_CAPACITY_EXCEEDED,
@@ -2266,7 +2308,7 @@ public machine reconcile_visit_and_output_contracts(
                         published_count: 0u64
                     },
                 false -> {
-                    let s_in: u8 = validate_contract_paths_disjoint(inputs, input_hops, true, @mutable ws.input_contract_order[..]);
+                    let s_in: u8 = validate_contract_paths_disjoint(inputs, input_hops, true, input_contract_order);
                     match s_in != AUDIT_STATUS_OK {
                         true -> OriginAuditResult {
                                 status: s_in,
@@ -2276,7 +2318,7 @@ public machine reconcile_visit_and_output_contracts(
                                 published_count: 0u64
                             },
                         false -> {
-                            let s_vis: u8 = validate_contract_paths_disjoint(visits, visit_hops, false, @mutable ws.visit_contract_order[..]);
+                            let s_vis: u8 = validate_contract_paths_disjoint(visits, visit_hops, false, visit_contract_order);
                             match s_vis != AUDIT_STATUS_OK {
                                 true -> OriginAuditResult {
                                         status: s_vis,
@@ -2286,7 +2328,7 @@ public machine reconcile_visit_and_output_contracts(
                                         published_count: 0u64
                                     },
                                 false -> {
-                                    let s_out: u8 = validate_contract_paths_disjoint(outputs, output_hops, false, @mutable ws.output_contract_order[..]);
+                                    let s_out: u8 = validate_contract_paths_disjoint(outputs, output_hops, false, output_contract_order);
                                     match s_out != AUDIT_STATUS_OK {
                                         true ->
                                             OriginAuditResult {
@@ -2306,15 +2348,18 @@ public machine reconcile_visit_and_output_contracts(
                                                 0u64,
                                                 passes,
                                                 inputs,
+                                                @input_contract_order[..],
                                                 visits,
+                                                @visit_contract_order[..],
                                                 visit_hops,
                                                 outputs,
+                                                @output_contract_order[..],
                                                 output_hops,
                                                 @mutable visited_count,
                                                 @mutable nested_count,
                                                 @mutable hop_count,
                                                 @mutable published_count,
-                                                ws
+                                                pass_order
                                             );
                                             let final_status: u8 = match loop_status != AUDIT_STATUS_OK {
                                                 true -> loop_status,
@@ -2344,4 +2389,33 @@ public machine reconcile_visit_and_output_contracts(
                 }
             }
     }
+}
+
+// 1:1 port of `origins.rs::Audit::finish`.
+// `plans` must contain alternating `[input_stage, output_stage]` pairs.
+public machine reconcile_visit_and_output_contracts(
+    plans: @[StagePlanRecord],
+    passes: @[VisitPassRecord],
+    inputs: @[ContractRecord],
+    input_hops: @[InlineHop],
+    visits: @[ContractRecord],
+    visit_hops: @[InlineHop],
+    outputs: @[ContractRecord],
+    output_hops: @[InlineHop],
+    ws: @mutable ReplayAuditWorkspace
+) -> OriginAuditResult {
+    reconcile_visit_and_output_contracts_slice(
+        plans,
+        passes,
+        inputs,
+        input_hops,
+        visits,
+        visit_hops,
+        outputs,
+        output_hops,
+        @mutable ws.input_contract_order[..],
+        @mutable ws.visit_contract_order[..],
+        @mutable ws.output_contract_order[..],
+        @mutable ws.pass_order[..]
+    )
 }
