@@ -123,26 +123,35 @@ machine lower_bound_link(
     }
 }
 
+public data MissingImportOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+data InsertImportOutcome [copy] {
+    overflowed: bool;
+    count: u64;
+}
+
 machine insert_sorted_unique_import(
     items: @mutable [u64],
     current_count: u64,
     value: u64
-) -> u64
+) -> InsertImportOutcome
     reaches none
-    requires 16u64 <= items.length
-    requires current_count <= 16u64
-    ensures result <= 17u64
+    requires current_count <= items.length
+    ensures result.count <= items.length
 {
-    let insert_pos: u64 = find_pos(items, current_count, 0u64, value);
+    let insert_pos: u64 = find_pos(@items[..], current_count, 0u64, value);
     match insert_pos < current_count && items[insert_pos] == value {
-        true -> current_count,
+        true -> InsertImportOutcome { overflowed: false, count: current_count },
         false ->
-            match current_count >= 16u64 {
-                true -> 17u64,
+            match current_count >= items.length {
+                true -> InsertImportOutcome { overflowed: true, count: current_count },
                 false -> {
                     shift_right(items, current_count, insert_pos);
                     items[insert_pos] = value;
-                    current_count + 1u64
+                    InsertImportOutcome { overflowed: false, count: current_count + 1u64 }
                 }
             }
     }
@@ -190,29 +199,29 @@ machine insert_sorted_unique_import(
     }
 }
 
-public machine require_deferred_build_imports(
+public machine require_deferred_build_imports_into(
     sorted_links: @[DeclarationImportLink],
     required_declarations: @[DeclarationSpanKey],
-    report: @mutable MissingImportReport
-) -> u8
+    out_import_indices: @mutable [u64]
+) -> MissingImportOutcome
     reaches none
+    ensures result.count <= out_import_indices.length
 {
-    report.status = IMPORT_STATUS_OK;
-    report.count = 0u64;
     match sorted_links.length == 0u64 {
-        true -> IMPORT_STATUS_OK,
+        true -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: 0u64 },
         false -> {
-            let walk_status: u8 = walk_declarations(sorted_links, required_declarations, 0u64, report);
-            let final_status: u8 = match walk_status != IMPORT_STATUS_OK {
-                true -> walk_status,
+            let walk_outcome: MissingImportOutcome = walk_declarations(sorted_links, required_declarations, 0u64, out_import_indices, 0u64);
+            match walk_outcome.status != IMPORT_STATUS_OK {
+                true -> walk_outcome,
                 false ->
-                    match report.count > 0u64 {
-                        true -> IMPORT_STATUS_MISSING_IMPORT,
-                        false -> IMPORT_STATUS_OK
+                    match walk_outcome.count > 0u64 {
+                        true -> MissingImportOutcome {
+                                status: IMPORT_STATUS_MISSING_IMPORT,
+                                count: walk_outcome.count
+                            },
+                        false -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: 0u64 }
                     }
-            };
-            report.status = final_status;
-            final_status
+            }
         }
     }
 
@@ -220,30 +229,26 @@ public machine require_deferred_build_imports(
         sorted_links: @[DeclarationImportLink],
         target_key: DeclarationSpanKey,
         link_index: u64,
-        report: @mutable MissingImportReport
-    ) -> u8
+        out_import_indices: @mutable [u64],
+        count: u64
+    ) -> MissingImportOutcome
         reaches none
         requires link_index <= sorted_links.length
+        requires count <= out_import_indices.length
+        ensures result.count <= out_import_indices.length
         terminates by sorted_links.length - link_index
     {
         match link_index == sorted_links.length {
-            true -> IMPORT_STATUS_OK,
+            true -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: count },
             false -> {
                 let link: DeclarationImportLink = sorted_links[link_index];
                 match !span_key_equal(link.span_key, target_key) {
-                    true -> IMPORT_STATUS_OK,
+                    true -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: count },
                     false -> {
-                        let bounded_count: u64 = match report.count <= MAX_MISSING_IMPORTS {
-                            true -> report.count,
-                            false -> MAX_MISSING_IMPORTS
-                        };
-                        let next_count: u64 = insert_sorted_unique_import(@mutable report.import_indices[..], bounded_count, link.import_index);
-                        match next_count > MAX_MISSING_IMPORTS {
-                            true -> IMPORT_STATUS_CAPACITY_EXCEEDED,
-                            false -> {
-                                report.count = next_count;
-                                scan_bucket(sorted_links, target_key, link_index + 1u64, report)
-                            }
+                        let inserted: InsertImportOutcome = insert_sorted_unique_import(out_import_indices, count, link.import_index);
+                        match inserted.overflowed {
+                            true -> MissingImportOutcome { status: IMPORT_STATUS_CAPACITY_EXCEEDED, count: count },
+                            false -> scan_bucket(sorted_links, target_key, link_index + 1u64, out_import_indices, inserted.count)
                         }
                     }
                 }
@@ -255,23 +260,39 @@ public machine require_deferred_build_imports(
         sorted_links: @[DeclarationImportLink],
         required_declarations: @[DeclarationSpanKey],
         declaration_index: u64,
-        report: @mutable MissingImportReport
-    ) -> u8
+        out_import_indices: @mutable [u64],
+        count: u64
+    ) -> MissingImportOutcome
         reaches none
         requires declaration_index <= required_declarations.length
+        requires count <= out_import_indices.length
+        ensures result.count <= out_import_indices.length
         terminates by required_declarations.length - declaration_index
     {
         match declaration_index == required_declarations.length {
-            true -> IMPORT_STATUS_OK,
+            true -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: count },
             false -> {
                 let span_key: DeclarationSpanKey = required_declarations[declaration_index];
                 let start_index: u64 = lower_bound_link(sorted_links, span_key);
-                let bucket_status: u8 = scan_bucket(sorted_links, span_key, start_index, report);
-                match bucket_status != IMPORT_STATUS_OK {
-                    true -> bucket_status,
-                    false -> walk_declarations(sorted_links, required_declarations, declaration_index + 1u64, report)
+                let bucket_outcome: MissingImportOutcome = scan_bucket(sorted_links, span_key, start_index, out_import_indices, count);
+                match bucket_outcome.status != IMPORT_STATUS_OK {
+                    true -> bucket_outcome,
+                    false -> walk_declarations(sorted_links, required_declarations, declaration_index + 1u64, out_import_indices, bucket_outcome.count)
                 }
             }
         }
     }
+}
+
+public machine require_deferred_build_imports(
+    sorted_links: @[DeclarationImportLink],
+    required_declarations: @[DeclarationSpanKey],
+    report: @mutable MissingImportReport
+) -> u8
+    reaches none
+{
+    let outcome: MissingImportOutcome = require_deferred_build_imports_into(sorted_links, required_declarations, @mutable report.import_indices[..]);
+    report.status = outcome.status;
+    report.count = outcome.count;
+    outcome.status
 }

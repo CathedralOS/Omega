@@ -64,43 +64,28 @@ public data BuildIdList [copy] {
     ids: [u64; MAX_BUILD_ITEMS];
 }
 
-machine append_build_id(
-    output: @mutable BuildIdList,
-    identifier: u64
-) -> bool
-    reaches none
-{
-    match output.count < MAX_BUILD_ITEMS {
-        true -> {
-            let slot: u64 = output.count;
-            output.ids[slot] = identifier;
-            output.count = slot + 1;
-            true
-        },
-        false -> {
-            output.count = 0;
-            false
-        }
-    }
+public data BuildIdCollectionOutcome [copy] {
+    status: u8;
+    count: u64;
 }
 
 // BuildStageSource::request iterates the selected files in source order.
 // Only an admitted toolchain file can supply a virtual prelude path.
-public machine collect_build_subject_files(
+public machine collect_build_subject_files_into(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     selection: @|sources|::SourceSelection,
     entry_source_id: u64,
     check_entry_file: bool,
-    output: @mutable BuildIdList
-) -> u8
+    out_ids: @mutable [u64]
+) -> BuildIdCollectionOutcome
     reaches none
+    ensures result.count <= out_ids.length
 {
-    output.count = 0;
     let valid: bool = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len <= |sources|::SRC_MAX_FILES);
     transition valid {
-        false -> BUILD_INVOCATION_INVALID_SOURCE,
-        true -> scan(files, bytes, selection, entry_source_id, check_entry_file, output, 0)
+        false -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_INVALID_SOURCE, count: 0u64 },
+        true -> scan(files, bytes, selection, entry_source_id, check_entry_file, out_ids, 0u64, 0u64)
     }
 
     machine scan(
@@ -109,15 +94,18 @@ public machine collect_build_subject_files(
         selection: @|sources|::SourceSelection,
         entry_source_id: u64,
         check_entry_file: bool,
-        output: @mutable BuildIdList,
-        index: u64
-    ) -> u8
+        out_ids: @mutable [u64],
+        index: u64,
+        count: u64
+    ) -> BuildIdCollectionOutcome
         reaches none
         requires index <= files.length
+        requires count <= out_ids.length
+        ensures result.count <= out_ids.length
         terminates by files.length - index
     {
         transition index < files.length {
-            false -> BUILD_INVOCATION_OK,
+            false -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_OK, count: count },
             true -> {
                 let file: |custody|::SourceFile = files[index];
                 let id: u64 = file.source_id.index;
@@ -130,16 +118,20 @@ public machine collect_build_subject_files(
                 let start: u64 = file.path.start;
                 let length: u64 = file.path.len;
                 transition toolchain && (start > bytes.length || length > bytes.length - start) {
-                    true -> {
-                        output.count = 0;
-                        BUILD_INVOCATION_INVALID_SOURCE
-                    },
+                    true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_INVALID_SOURCE, count: 0u64 },
                     false -> {
                         let entry: bool = in_scope && check_entry_file && file.origin == |custody|::SOURCE_ORIGIN_USER && id == entry_source_id;
                         let prelude: bool = toolchain && start <= bytes.length && length <= bytes.length - start && |custody|::is_build_prelude_path(@bytes[start..start + length]);
-                        transition (entry || prelude) && !append_build_id(output, id) {
-                            true -> BUILD_INVOCATION_CAPACITY,
-                            false -> scan(files, bytes, selection, entry_source_id, check_entry_file, output, index + 1)
+                        match entry || prelude {
+                            false -> scan(files, bytes, selection, entry_source_id, check_entry_file, out_ids, index + 1u64, count),
+                            true ->
+                                match count >= out_ids.length {
+                                    true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_CAPACITY, count: 0u64 },
+                                    false -> {
+                                        out_ids[count] = id;
+                                        scan(files, bytes, selection, entry_source_id, check_entry_file, out_ids, index + 1u64, count + 1u64)
+                                    }
+                                }
                         }
                     }
                 }
@@ -148,17 +140,43 @@ public machine collect_build_subject_files(
     }
 }
 
-// Mirrors `BuildStageSource::request` `provider_conformances`:
-// all overrides, followed by defaults whose subject is not overridden.
-public machine collect_build_provider_conformances(
-    overrides: @[BuildProviderChoice],
-    defaults: @[BuildProviderChoice],
+public machine collect_build_subject_files(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    selection: @|sources|::SourceSelection,
+    entry_source_id: u64,
+    check_entry_file: bool,
     output: @mutable BuildIdList
-) -> bool
+) -> u8
     reaches none
 {
-    output.count = 0u64;
-    push_overrides(overrides, 0u64, output) && push_non_overridden_defaults(overrides, defaults, 0u64, output)
+    let outcome: BuildIdCollectionOutcome = collect_build_subject_files_into(
+        files,
+        bytes,
+        selection,
+        entry_source_id,
+        check_entry_file,
+        @mutable output.ids[..]
+    );
+    output.count = outcome.count;
+    outcome.status
+}
+
+// Mirrors `BuildStageSource::request` `provider_conformances`:
+// all overrides, followed by defaults whose subject is not overridden.
+public machine collect_build_provider_conformances_into(
+    overrides: @[BuildProviderChoice],
+    defaults: @[BuildProviderChoice],
+    out_ids: @mutable [u64]
+) -> BuildIdCollectionOutcome
+    reaches none
+    ensures result.count <= out_ids.length
+{
+    let after_overrides: BuildIdCollectionOutcome = push_overrides(overrides, 0u64, out_ids, 0u64);
+    match after_overrides.status != BUILD_INVOCATION_OK {
+        true -> after_overrides,
+        false -> push_non_overridden_defaults(overrides, defaults, 0u64, out_ids, after_overrides.count)
+    }
 
     machine overrides_contain_subject(
         overrides: @[BuildProviderChoice],
@@ -182,20 +200,25 @@ public machine collect_build_provider_conformances(
     machine push_overrides(
         overrides: @[BuildProviderChoice],
         override_index: u64,
-        output: @mutable BuildIdList
-    ) -> bool
+        out_ids: @mutable [u64],
+        count: u64
+    ) -> BuildIdCollectionOutcome
         reaches none
         requires override_index <= overrides.length
+        requires count <= out_ids.length
+        ensures result.count <= out_ids.length
         terminates by overrides.length - override_index
     {
         match override_index == overrides.length {
-            true -> true,
-            false -> {
-                match append_build_id(output, overrides[override_index].provider_symbol_id) {
-                    false -> false,
-                    true -> push_overrides(overrides, override_index + 1u64, output)
+            true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_OK, count: count },
+            false ->
+                match count >= out_ids.length {
+                    true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_CAPACITY, count: 0u64 },
+                    false -> {
+                        out_ids[count] = overrides[override_index].provider_symbol_id;
+                        push_overrides(overrides, override_index + 1u64, out_ids, count + 1u64)
+                    }
                 }
-            }
         }
     }
 
@@ -203,73 +226,101 @@ public machine collect_build_provider_conformances(
         overrides: @[BuildProviderChoice],
         defaults: @[BuildProviderChoice],
         default_index: u64,
-        output: @mutable BuildIdList
-    ) -> bool
+        out_ids: @mutable [u64],
+        count: u64
+    ) -> BuildIdCollectionOutcome
         reaches none
         requires default_index <= defaults.length
+        requires count <= out_ids.length
+        ensures result.count <= out_ids.length
         terminates by defaults.length - default_index
     {
         match default_index == defaults.length {
-            true -> true,
+            true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_OK, count: count },
             false -> {
                 let choice: BuildProviderChoice = defaults[default_index];
                 let overridden: bool = overrides.length > 0u64 && overrides_contain_subject(overrides, 0u64, choice.subject_id);
-                match (overridden || append_build_id(output, choice.provider_symbol_id)) {
-                    false -> false,
-                    true -> push_non_overridden_defaults(overrides, defaults, default_index + 1u64, output)
+                match overridden {
+                    true -> push_non_overridden_defaults(overrides, defaults, default_index + 1u64, out_ids, count),
+                    false ->
+                        match count >= out_ids.length {
+                            true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_CAPACITY, count: 0u64 },
+                            false -> {
+                                out_ids[count] = choice.provider_symbol_id;
+                                push_non_overridden_defaults(overrides, defaults, default_index + 1u64, out_ids, count + 1u64)
+                            }
+                        }
                 }
             }
         }
     }
 }
 
-// Mirrors `ProductDeclarationSource::frontier` sorted & deduplicated `build_sources`.
-public machine canonicalize_frontier_build_sources(
-    raw_sources: @[u64],
+public machine collect_build_provider_conformances(
+    overrides: @[BuildProviderChoice],
+    defaults: @[BuildProviderChoice],
     output: @mutable BuildIdList
-)
+) -> bool
     reaches none
-    requires raw_sources.length <= MAX_BUILD_ITEMS
 {
-    output.count = 0u64;
+    let outcome: BuildIdCollectionOutcome = collect_build_provider_conformances_into(overrides, defaults, @mutable output.ids[..]);
+    output.count = outcome.count;
+    outcome.status == BUILD_INVOCATION_OK
+}
+
+// Mirrors `ProductDeclarationSource::frontier` sorted & deduplicated `build_sources`.
+public machine canonicalize_frontier_build_sources_with_scratch(
+    raw_sources: @[u64],
+    sorted_scratch: @mutable [u64],
+    out_ids: @mutable [u64]
+) -> BuildIdCollectionOutcome
+    reaches none
+    ensures result.count <= out_ids.length
+{
     match raw_sources.length == 0u64 {
-        true -> {},
+        true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_OK, count: 0u64 },
         false ->
             match raw_sources.length == 1u64 {
-                true -> {
-                    output.ids[0u64] = raw_sources[0u64];
-                    output.count = 1u64;
-                },
-                false -> {
-                    mutable sorted: BuildIdList;
-                    sorted.count = 0u64;
-                    insert_all(raw_sources, 0u64, @mutable sorted);
-                    dedup_sorted(@sorted, 0u64, raw_sources.length, output);
-                }
+                true ->
+                    match out_ids.length == 0u64 {
+                        true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_CAPACITY, count: 0u64 },
+                        false -> {
+                            out_ids[0u64] = raw_sources[0u64];
+                            BuildIdCollectionOutcome { status: BUILD_INVOCATION_OK, count: 1u64 }
+                        }
+                    },
+                false ->
+                    match raw_sources.length > sorted_scratch.length {
+                        true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_CAPACITY, count: 0u64 },
+                        false -> {
+                            insert_all(raw_sources, 0u64, sorted_scratch);
+                            dedup_sorted(@sorted_scratch[..], 0u64, raw_sources.length, out_ids, 0u64)
+                        }
+                    }
             }
     }
 
     machine shift_and_insert(
-        sorted: @mutable BuildIdList,
+        sorted: @mutable [u64],
         insert_index: u64,
         candidate: u64
     )
         reaches none
-        requires insert_index < MAX_BUILD_ITEMS
+        requires insert_index < sorted.length
         terminates by insert_index
     {
         match insert_index == 0u64 {
             true -> {
-                sorted.ids[0u64] = candidate;
+                sorted[0u64] = candidate;
             },
             false -> {
                 let prev_index: u64 = insert_index - 1u64;
-                match candidate < sorted.ids[prev_index] {
+                match candidate < sorted[prev_index] {
                     false -> {
-                        sorted.ids[insert_index] = candidate;
+                        sorted[insert_index] = candidate;
                     },
                     true -> {
-                        sorted.ids[insert_index] = sorted.ids[prev_index];
+                        sorted[insert_index] = sorted[prev_index];
                         shift_and_insert(sorted, prev_index, candidate)
                     }
                 }
@@ -280,17 +331,15 @@ public machine canonicalize_frontier_build_sources(
     machine insert_all(
         raw_sources: @[u64],
         raw_index: u64,
-        sorted: @mutable BuildIdList
+        sorted: @mutable [u64]
     )
         reaches none
-        requires raw_sources.length <= MAX_BUILD_ITEMS
+        requires raw_sources.length <= sorted.length
         requires raw_index <= raw_sources.length
         terminates by raw_sources.length - raw_index
     {
         match raw_index == raw_sources.length {
-            true -> {
-                sorted.count = raw_sources.length;
-            },
+            true -> {},
             false -> {
                 shift_and_insert(sorted, raw_index, raw_sources[raw_index]);
                 insert_all(raw_sources, raw_index + 1u64, sorted)
@@ -299,43 +348,108 @@ public machine canonicalize_frontier_build_sources(
     }
 
     machine dedup_sorted(
-        sorted: @BuildIdList,
+        sorted: @[u64],
         read_index: u64,
         total_count: u64,
-        output: @mutable BuildIdList
-    )
+        out_ids: @mutable [u64],
+        count: u64
+    ) -> BuildIdCollectionOutcome
         reaches none
-        requires total_count <= MAX_BUILD_ITEMS
+        requires total_count <= sorted.length
         requires read_index <= total_count
+        requires count <= out_ids.length
+        ensures result.count <= out_ids.length
         terminates by total_count - read_index
     {
         match read_index == total_count {
-            true -> {},
+            true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_OK, count: count },
             false -> {
-                let current: u64 = sorted.ids[read_index];
-                let should_keep: bool = match output.count == 0u64 {
+                let current: u64 = sorted[read_index];
+                let should_keep: bool = match count == 0u64 {
                     true -> true,
-                    false ->
-                        match output.count <= MAX_BUILD_ITEMS {
-                            true -> output.ids[output.count - 1u64] != current,
-                            false -> false
+                    false -> out_ids[count - 1u64] != current
+                };
+                match should_keep {
+                    false -> dedup_sorted(sorted, read_index + 1u64, total_count, out_ids, count),
+                    true ->
+                        match count >= out_ids.length {
+                            true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_CAPACITY, count: 0u64 },
+                            false -> {
+                                out_ids[count] = current;
+                                dedup_sorted(sorted, read_index + 1u64, total_count, out_ids, count + 1u64)
+                            }
                         }
-                };
-                match should_keep && output.count < MAX_BUILD_ITEMS {
-                    true -> {
-                        let write_index: u64 = output.count;
-                        output.ids[write_index] = current;
-                        output.count = write_index + 1u64;
-                    },
-                    false -> {}
-                };
-                dedup_sorted(sorted, read_index + 1u64, total_count, output)
+                }
             }
         }
     }
 }
 
+public machine canonicalize_frontier_build_sources(
+    raw_sources: @[u64],
+    output: @mutable BuildIdList
+)
+    reaches none
+    requires raw_sources.length <= MAX_BUILD_ITEMS
+{
+    mutable sorted_scratch: [u64; MAX_BUILD_ITEMS];
+    let outcome: BuildIdCollectionOutcome = canonicalize_frontier_build_sources_with_scratch(raw_sources, @mutable sorted_scratch[..], @mutable output.ids[..]);
+    output.count = outcome.count;
+}
+
 // Mirrors `CheckedBuildInvocation::judge_with_timings` entry span guard and root assembly.
+public machine collect_build_invocation_roots_into(
+    entry_has_source_span: bool,
+    entry_symbol_id: u64,
+    override_providers: @[u64],
+    default_providers: @[u64],
+    out_ids: @mutable [u64]
+) -> BuildIdCollectionOutcome
+    reaches none
+    ensures result.count <= out_ids.length
+{
+    match !entry_has_source_span {
+        true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_MISSING_ENTRY_SPAN, count: 0u64 },
+        false ->
+            match out_ids.length == 0u64 {
+                true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_CAPACITY, count: 0u64 },
+                false -> {
+                    out_ids[0u64] = entry_symbol_id;
+                    let after_overrides: BuildIdCollectionOutcome = append_ids(override_providers, 0u64, out_ids, 1u64);
+                    match after_overrides.status != BUILD_INVOCATION_OK {
+                        true -> after_overrides,
+                        false -> append_ids(default_providers, 0u64, out_ids, after_overrides.count)
+                    }
+                }
+            }
+    }
+
+    machine append_ids(
+        ids: @[u64],
+        id_index: u64,
+        out_ids: @mutable [u64],
+        count: u64
+    ) -> BuildIdCollectionOutcome
+        reaches none
+        requires id_index <= ids.length
+        requires count <= out_ids.length
+        ensures result.count <= out_ids.length
+        terminates by ids.length - id_index
+    {
+        match id_index == ids.length {
+            true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_OK, count: count },
+            false ->
+                match count >= out_ids.length {
+                    true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_CAPACITY, count: 0u64 },
+                    false -> {
+                        out_ids[count] = ids[id_index];
+                        append_ids(ids, id_index + 1u64, out_ids, count + 1u64)
+                    }
+                }
+        }
+    }
+}
+
 public machine collect_build_invocation_roots(
     entry_has_source_span: bool,
     entry_symbol_id: u64,
@@ -345,38 +459,15 @@ public machine collect_build_invocation_roots(
 ) -> u8
     reaches none
 {
-    output.count = 0u64;
-    match !entry_has_source_span {
-        true -> BUILD_INVOCATION_MISSING_ENTRY_SPAN,
-        false -> {
-            output.ids[0u64] = entry_symbol_id;
-            output.count = 1u64;
-            match append_ids(override_providers, 0u64, output) && append_ids(default_providers, 0u64, output) {
-                true -> BUILD_INVOCATION_OK,
-                false -> BUILD_INVOCATION_CAPACITY
-            }
-        }
-    }
-
-    machine append_ids(
-        ids: @[u64],
-        id_index: u64,
-        output: @mutable BuildIdList
-    ) -> bool
-        reaches none
-        requires id_index <= ids.length
-        terminates by ids.length - id_index
-    {
-        match id_index == ids.length {
-            true -> true,
-            false -> {
-                match append_build_id(output, ids[id_index]) {
-                    false -> false,
-                    true -> append_ids(ids, id_index + 1u64, output)
-                }
-            }
-        }
-    }
+    let outcome: BuildIdCollectionOutcome = collect_build_invocation_roots_into(
+        entry_has_source_span,
+        entry_symbol_id,
+        override_providers,
+        default_providers,
+        @mutable output.ids[..]
+    );
+    output.count = outcome.count;
+    outcome.status
 }
 
 // Mirrors `StageSource::produce_build_provider` pre-checks.

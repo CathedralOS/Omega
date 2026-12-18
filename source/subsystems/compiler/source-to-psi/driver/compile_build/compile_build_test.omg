@@ -488,3 +488,160 @@ public machine test_wired_build_imports_and_source_activation()
     let const_res: |build_mod|::EvaluatedConstantsCollectionResult = |cbe|::collect_evaluated_constant_reads(@files[..], @items[..], @mutable const_out[..]);
     require_true(const_res.status == |build_mod|::BUILD_INVOCATION_OK && const_res.count == 1u64 && const_res.all_evaluated && const_out[0u64].value_bits == 99u64);
 }
+
+public machine test_compile_build_into_exceed_legacy_16_item_cap()
+    satisfies CompilerDriverCompileBuildTests::run
+    crashes? Trap
+{
+    // 1. collect_build_subject_files_into with 20 matching Build files (> MAX_BUILD_ITEMS = 16).
+    let path_bytes: @[u8] = "build.omg<build-prelude>";
+    mutable files_20: [|custody|::SourceFile; 20];
+    fill_build_files(@mutable files_20[..], 0u64);
+    let sel_all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable subj_out: [u64; 20];
+    let subj_ok: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_subject_files_into(
+        @files_20[..],
+        path_bytes,
+        @sel_all,
+        0u64,
+        true,
+        @mutable subj_out[..]
+    );
+    require_true(subj_ok.status == |build_mod|::BUILD_INVOCATION_OK && subj_ok.count == 20u64);
+    require_true(subj_out[0u64] == 0u64 && subj_out[19u64] == 19u64);
+    let subj_short: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_subject_files_into(
+        @files_20[..],
+        path_bytes,
+        @sel_all,
+        0u64,
+        true,
+        @mutable subj_out[0u64..19u64]
+    );
+    require_true(subj_short.status == |build_mod|::BUILD_INVOCATION_CAPACITY && subj_short.count == 0u64);
+
+    // 2. collect_build_provider_conformances_into with 12 overrides + 16 defaults (4 overridden -> 24 > 16).
+    mutable overrides: [|build_mod|::BuildProviderChoice; 12];
+    mutable defaults: [|build_mod|::BuildProviderChoice; 16];
+    fill_choices(@mutable overrides[..], 0u64, 1u64, 500u64);
+    fill_choices(@mutable defaults[..], 0u64, 9u64, 600u64);
+    mutable conf_out: [u64; 24];
+    let conf_ok: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_provider_conformances_into(
+        @overrides[..],
+        @defaults[..],
+        @mutable conf_out[..]
+    );
+    require_true(conf_ok.status == |build_mod|::BUILD_INVOCATION_OK && conf_ok.count == 24u64);
+    require_true(conf_out[0u64] == 500u64 && conf_out[12u64] == 604u64 && conf_out[23u64] == 615u64);
+    let conf_short: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_provider_conformances_into(
+        @overrides[..],
+        @defaults[..],
+        @mutable conf_out[0u64..23u64]
+    );
+    require_true(conf_short.status == |build_mod|::BUILD_INVOCATION_CAPACITY && conf_short.count == 0u64);
+
+    // 3. canonicalize_frontier_build_sources_with_scratch with 24 unsorted IDs (4 dups -> 20 sorted unique > 16).
+    mutable raw_sources: [u64; 24];
+    fill_unsorted_sources(@mutable raw_sources[..], 0u64);
+    raw_sources[20u64] = 10u64;
+    raw_sources[21u64] = 20u64;
+    raw_sources[22u64] = 15u64;
+    raw_sources[23u64] = 29u64;
+    mutable scratch: [u64; 24];
+    mutable canon_out: [u64; 20];
+    let canon_ok: |build_mod|::BuildIdCollectionOutcome = |build_mod|::canonicalize_frontier_build_sources_with_scratch(
+        @raw_sources[..],
+        @mutable scratch[..],
+        @mutable canon_out[..]
+    );
+    require_true(canon_ok.status == |build_mod|::BUILD_INVOCATION_OK && canon_ok.count == 20u64);
+    require_true(canon_out[0u64] == 10u64 && canon_out[19u64] == 29u64);
+    let canon_short: |build_mod|::BuildIdCollectionOutcome = |build_mod|::canonicalize_frontier_build_sources_with_scratch(
+        @raw_sources[..],
+        @mutable scratch[..],
+        @mutable canon_out[0u64..19u64]
+    );
+    require_true(canon_short.status == |build_mod|::BUILD_INVOCATION_CAPACITY && canon_short.count == 0u64);
+
+    // 4. collect_build_invocation_roots_into with 1 entry + 12 overrides + 11 defaults = 24 roots (> 16).
+    mutable root_out: [u64; 24];
+    let roots_ok: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_invocation_roots_into(
+        true,
+        777u64,
+        @conf_out[0u64..12u64],
+        @conf_out[12u64..23u64],
+        @mutable root_out[..]
+    );
+    require_true(roots_ok.status == |build_mod|::BUILD_INVOCATION_OK && roots_ok.count == 24u64);
+    require_true(root_out[0u64] == 777u64 && root_out[23u64] == 614u64);
+    let roots_short: |build_mod|::BuildIdCollectionOutcome = |build_mod|::collect_build_invocation_roots_into(
+        true,
+        777u64,
+        @conf_out[0u64..12u64],
+        @conf_out[12u64..23u64],
+        @mutable root_out[0u64..23u64]
+    );
+    require_true(roots_short.status == |build_mod|::BUILD_INVOCATION_CAPACITY && roots_short.count == 0u64);
+
+    machine fill_build_files(
+        dst: @mutable [|custody|::SourceFile],
+        idx: u64
+    )
+        reaches none
+        requires idx <= dst.length
+        requires dst.length <= 20u64
+        terminates by dst.length - idx
+    {
+        match idx == dst.length {
+            true -> {},
+            false -> {
+                dst[idx] = match idx == 0u64 {
+                    true -> source_file(0u64, |custody|::SOURCE_ORIGIN_USER, 0u64, 9u64),
+                    false -> source_file(idx, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9u64, 15u64)
+                };
+                fill_build_files(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_choices(
+        dst: @mutable [|build_mod|::BuildProviderChoice],
+        idx: u64,
+        base_subject: u64,
+        base_provider: u64
+    )
+        reaches none
+        requires idx <= dst.length
+        requires dst.length <= 16u64
+        requires base_subject <= 100u64 && base_provider <= 1000u64
+        terminates by dst.length - idx
+    {
+        match idx == dst.length {
+            true -> {},
+            false -> {
+                dst[idx] = |build_mod|::BuildProviderChoice {
+                    subject_id: base_subject + idx,
+                    provider_symbol_id: base_provider + idx
+                };
+                fill_choices(dst, idx + 1u64, base_subject, base_provider)
+            }
+        }
+    }
+
+    machine fill_unsorted_sources(
+        dst: @mutable [u64],
+        idx: u64
+    )
+        reaches none
+        requires idx <= 20u64
+        requires dst.length == 24u64
+        terminates by 20u64 - idx
+    {
+        match idx == 20u64 {
+            true -> {},
+            false -> {
+                dst[idx] = 29u64 - idx;
+                fill_unsorted_sources(dst, idx + 1u64)
+            }
+        }
+    }
+}

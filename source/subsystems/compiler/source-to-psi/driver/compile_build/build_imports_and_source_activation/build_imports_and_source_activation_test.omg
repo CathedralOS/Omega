@@ -193,3 +193,53 @@ public machine test_wired_all_build_imports_and_source_activation_entrypoints()
     let sel: |activation|::SourceActivationSelection = |ep|::select_best_retained_snapshot(|activation|::PURPOSE_PRODUCT, 10u64, @cands[..]);
     require_true(sel.found && sel.selected_snapshot_id == 7u64);
 }
+
+public machine test_require_deferred_build_imports_into_exceed_legacy_16_cap()
+    satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
+    crashes? Trap
+{
+    mutable links: [|imports|::DeclarationImportLink; 24];
+    mutable req_decls: [|imports|::DeclarationSpanKey; 26];
+    fill_links_and_decls(@mutable links[..], @mutable req_decls[..], 0u64);
+    // Repeat two declarations to verify duplicate suppression at full 24-import capacity.
+    req_decls[24u64] = req_decls[0u64];
+    req_decls[25u64] = req_decls[23u64];
+
+    mutable out_indices: [u64; 24];
+    let ok_outcome: |imports|::MissingImportOutcome = |imports|::require_deferred_build_imports_into(@links[..], @req_decls[..], @mutable out_indices[..]);
+    require_true(ok_outcome.status == |imports|::IMPORT_STATUS_MISSING_IMPORT && ok_outcome.count == 24u64);
+    require_true(out_indices[0u64] == 0u64 && out_indices[23u64] == 23u64);
+
+    // Undersized 23-slot slice and legacy fixed-16 wrapper both fail closed.
+    let short_outcome: |imports|::MissingImportOutcome = |imports|::require_deferred_build_imports_into(
+        @links[..],
+        @req_decls[..],
+        @mutable out_indices[0u64..23u64]
+    );
+    require_true(short_outcome.status == |imports|::IMPORT_STATUS_CAPACITY_EXCEEDED && short_outcome.count == 23u64);
+
+    mutable legacy_report: |imports|::MissingImportReport;
+    require_true(|imports|::require_deferred_build_imports(@links[..], @req_decls[..], @mutable legacy_report) == |imports|::IMPORT_STATUS_CAPACITY_EXCEEDED);
+    require_true(legacy_report.count == 16u64);
+
+    machine fill_links_and_decls(
+        links: @mutable [|imports|::DeclarationImportLink],
+        req_decls: @mutable [|imports|::DeclarationSpanKey],
+        idx: u64
+    )
+        reaches none
+        requires links.length == 24u64 && req_decls.length == 26u64
+        requires idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        match idx == 24u64 {
+            true -> {},
+            false -> {
+                let span_key: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 1u64, span_start: idx, span_end: idx + 1u64 };
+                links[idx] = |imports|::DeclarationImportLink { span_key: span_key, import_index: 23u64 - idx };
+                req_decls[idx] = span_key;
+                fill_links_and_decls(links, req_decls, idx + 1u64)
+            }
+        }
+    }
+}
