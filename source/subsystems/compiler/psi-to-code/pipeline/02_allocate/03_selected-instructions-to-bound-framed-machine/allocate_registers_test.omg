@@ -2171,3 +2171,35 @@ public machine test_wired_all_stage03_allocate_entrypoints()
     require_ok(|s03e|::s03_is_valid_architecture(|psd|::ARCH_X86_64));
     require_ok(!|s03e|::s03_is_valid_architecture(255u8));
 }
+
+public machine test_instruction_roster_stable_heapsort_with_scratch()
+    satisfies AllocateRegistersTests::run
+    crashes? Trap
+{
+    // Unsorted rows with duplicate instruction_id=20 verify O(N log N) stable block-order preservation.
+    mutable rows: [|ir|::RosterRow; 5];
+    rows[0u64] = |ir|::RosterRow { instruction_id: 20u32, block_index: 1u32, row_index: 0u32, terminator: false };
+    rows[1u64] = |ir|::RosterRow { instruction_id: 10u32, block_index: 0u32, row_index: 2u32, terminator: false };
+    rows[2u64] = |ir|::RosterRow { instruction_id: 20u32, block_index: 3u32, row_index: 1u32, terminator: true };
+    rows[3u64] = |ir|::RosterRow { instruction_id: 15u32, block_index: 2u32, row_index: 4u32, terminator: false };
+    rows[4u64] = |ir|::RosterRow { instruction_id: 20u32, block_index: 4u32, row_index: 5u32, terminator: false };
+
+    mutable small_order: [u64; 3];
+    mutable copy_buf: [|ir|::RosterRow; 5];
+    let bad: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable rows[..], 5u64, @mutable small_order[..], @mutable copy_buf[..]);
+    require_ok(!bad.ok);
+
+    mutable order_buf: [u64; 5];
+    let res: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable rows[..], 5u64, @mutable order_buf[..], @mutable copy_buf[..]);
+    require_ok(res.ok && res.meta.len == 5u64 && !res.meta.unique_ids && !res.meta.has_dense_base);
+    require_ok(rows[0u64].instruction_id == 10u32 && rows[1u64].instruction_id == 15u32);
+    require_ok(rows[2u64].block_index == 1u32 && rows[3u64].block_index == 3u32 && rows[4u64].block_index == 4u32);
+
+    // Dense unsorted unique ids [12, 10, 11] detect dense_base=10.
+    mutable dense_rows: [|ir|::RosterRow; 3];
+    dense_rows[0u64] = |ir|::RosterRow { instruction_id: 12u32, block_index: 2u32, row_index: 0u32, terminator: false };
+    dense_rows[1u64] = |ir|::RosterRow { instruction_id: 10u32, block_index: 0u32, row_index: 0u32, terminator: false };
+    dense_rows[2u64] = |ir|::RosterRow { instruction_id: 11u32, block_index: 1u32, row_index: 0u32, terminator: false };
+    let dres: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable dense_rows[..], 3u64, @mutable order_buf[..], @mutable copy_buf[..]);
+    require_ok(dres.ok && dres.meta.unique_ids && dres.meta.has_dense_base && dres.meta.dense_base == 10u32);
+}

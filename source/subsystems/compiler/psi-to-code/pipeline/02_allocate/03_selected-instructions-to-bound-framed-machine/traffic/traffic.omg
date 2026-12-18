@@ -315,30 +315,85 @@ machine u32_is_sorted_range(
     }
 }
 
-machine insert_u32_left(
+// O(N log N) in-place subrange max-heapsort over `ids[start..end]`.
+machine u32_range_sift_down(
     ids: @mutable [u32],
-    start: u64,
-    pos: u64,
-    val: u32
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    requires start <= pos && pos < ids.length
-    terminates by pos - start
+    requires heap_len <= ids.length && root < heap_len
+    terminates by steps_remaining
 {
-    transition pos > start {
-        false -> {
-            ids[pos] = val;
-        },
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev: u32 = ids[pos - 1u64];
-            match prev > val {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < ids.length {
+                false -> {},
                 true -> {
-                    ids[pos] = prev;
-                    insert_u32_left(ids, start, pos - 1u64, val)
-                },
-                false -> {
-                    ids[pos] = val;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match ids[root] < ids[left] {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < ids.length {
+                        true ->
+                            match ids[best_left] < ids[right] {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u32 = ids[root];
+                            ids[root] = ids[best];
+                            ids[best] = saved;
+                            u32_range_sift_down(ids, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine u32_range_heapify_loop(
+    ids: @mutable [u32],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= ids.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            u32_range_sift_down(ids, heap_len, root, 64u64);
+            u32_range_heapify_loop(ids, heap_len, root)
+        }
+    }
+}
+
+machine u32_range_extract_loop(
+    ids: @mutable [u32],
+    heap_len: u64
+)
+    requires heap_len <= ids.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u32 = ids[0u64];
+            ids[0u64] = ids[last];
+            ids[last] = top;
+            u32_range_sift_down(ids, last, 0u64, 64u64);
+            u32_range_extract_loop(ids, last)
         }
     }
 }
@@ -350,14 +405,19 @@ machine sort_u32_range_loop(
     end: u64
 )
     requires start <= cur && cur <= end && end <= ids.length
-    terminates by end - cur
 {
-    transition cur < end {
-        false -> {},
-        true -> {
-            let val: u32 = ids[cur];
-            insert_u32_left(ids, start, cur, val);
-            sort_u32_range_loop(ids, start, cur + 1u64, end)
+    let len: u64 = end - start;
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            let sub: @mutable [u32] = @mutable ids[start..end];
+            match len <= sub.length {
+                true -> {
+                    u32_range_heapify_loop(sub, len, len / 2u64);
+                    u32_range_extract_loop(sub, len);
+                },
+                false -> {}
+            }
         }
     }
 }
