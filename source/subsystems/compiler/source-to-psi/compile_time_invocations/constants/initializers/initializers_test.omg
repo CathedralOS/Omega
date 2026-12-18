@@ -201,3 +201,284 @@ public machine test_demanded_initializers_deferral_and_outcome_folding()
     require_true(|init|::fold_target_outcomes(@no_enc[..]).error == |init|::INIT_ERR_NO_ENCODING);
     require_true(|init|::fold_target_outcomes(@same_out[0u64..0u64]).error == |init|::INIT_ERR_NO_RESULT);
 }
+
+machine fill_csr_scopes_loop(
+    scopes: @mutable [|init|::LayoutScopeCsrRow],
+    reached: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires count <= 68u64 && count <= scopes.length && count + 1u64 <= reached.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let tid: u64 = 1000u64 - idx;
+            let fhash: u64 = 5000u64 + tid;
+            match idx == 0u64 {
+                true -> {
+                    reached[0u64] = 0u64;
+                    reached[1u64] = 75u64;
+                    scopes[0u64] = |init|::LayoutScopeCsrRow {
+                        target_id: tid,
+                        facts_hash: fhash,
+                        has_entries_or_providers: true,
+                        reached_start: 0u64,
+                        reached_count: 2u64
+                    };
+                },
+                false -> {
+                    reached[idx + 1u64] = idx;
+                    scopes[idx] = |init|::LayoutScopeCsrRow {
+                        target_id: tid,
+                        facts_hash: fhash,
+                        has_entries_or_providers: true,
+                        reached_start: idx + 1u64,
+                        reached_count: 1u64
+                    };
+                }
+            };
+            fill_csr_scopes_loop(scopes, reached, idx + 1u64, count)
+        }
+    }
+}
+
+machine dirty_last_scratch_loop(
+    last_has: @mutable [bool],
+    last_target: @mutable [u64],
+    last_facts: @mutable [u64],
+    idx: u64
+)
+    requires idx <= last_has.length && last_has.length == last_target.length && last_has.length == last_facts.length
+    terminates by last_has.length - idx
+{
+    transition idx < last_has.length {
+        false -> {},
+        true -> {
+            last_has[idx] = true;
+            last_target[idx] = 1000u64;
+            last_facts[idx] = 999999u64;
+            dirty_last_scratch_loop(last_has, last_target, last_facts, idx + 1u64)
+        }
+    }
+}
+
+machine verify_csr_assignments_loop(
+    assigns: @[|init|::ConstantTargetAssignment],
+    idx: u64,
+    count: u64
+)
+    requires count <= assigns.length && idx <= count
+    crashes? Trap
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            match idx > 0u64 {
+                true -> {
+                    require_true(assigns[idx - 1u64].target_id <= assigns[idx].target_id);
+                },
+                false -> {}
+            };
+            verify_csr_assignments_loop(assigns, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_reversed_decls_loop(
+    decls: @mutable [|init|::ConstDeclRow],
+    idx: u64
+)
+    requires decls.length <= 128u64 && idx <= decls.length
+    terminates by decls.length - idx
+{
+    transition idx < decls.length {
+        false -> {},
+        true -> {
+            let rev_rank: u64 = decls.length - idx;
+            let evaluated: bool = (idx % 2u64) == 0u64;
+            decls[idx] = |init|::ConstDeclRow {
+                handle_id: 100u64 + rev_rank,
+                symbol_key: rev_rank * 10u64,
+                has_evaluated_value: evaluated,
+                has_evaluation_entry: !evaluated,
+                evaluation_entry_valid: !evaluated,
+                evaluation_entry_symbol: 1000u64 + rev_rank,
+                pending_target_observation: false,
+                selected: true
+            };
+            fill_reversed_decls_loop(decls, idx + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_values_loop(
+    vals: @[|init|::ValueInputsRow],
+    idx: u64,
+    count: u64
+)
+    requires count <= 128u64 && count <= vals.length && idx <= count
+    crashes? Trap
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            require_true(vals[idx].symbol_key == (idx + 1u64) * 10u64);
+            verify_sorted_values_loop(vals, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_unbounded_deployment_targets_csr_and_demanded_initializers()
+    satisfies CompileTimeConstantsInitializersTests::run
+    crashes? Trap
+{
+    // 80 constants (> 64) and 70 CSR scopes (> 64) in reversed target_id order,
+    // including an empty scope (skipped) and a matching duplicate on constant 75.
+    mutable scopes: [|init|::LayoutScopeCsrRow; 70];
+    mutable reached: [u64; 72];
+    fill_csr_scopes_loop(@mutable scopes[..], @mutable reached[..], 0u64, 68u64);
+    reached[69u64] = 75u64;
+    scopes[68u64] = |init|::LayoutScopeCsrRow {
+        target_id: 500u64,
+        facts_hash: 9999u64,
+        has_entries_or_providers: false,
+        reached_start: 69u64,
+        reached_count: 1u64
+    };
+    scopes[69u64] = |init|::LayoutScopeCsrRow {
+        target_id: 1000u64,
+        facts_hash: 6000u64,
+        has_entries_or_providers: true,
+        reached_start: 69u64,
+        reached_count: 1u64
+    };
+
+    mutable ordered_scratch: [|init|::LayoutScopeCsrRow; 70];
+    mutable last_has: [bool; 80];
+    mutable last_target: [u64; 80];
+    mutable last_facts: [u64; 80];
+    dirty_last_scratch_loop(@mutable last_has[..], @mutable last_target[..], @mutable last_facts[..], 0u64);
+    mutable assigns: [|init|::ConstantTargetAssignment; 96];
+
+    let ok_csr: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets_csr(
+        @scopes[..],
+        @reached[..],
+        80u64,
+        @mutable ordered_scratch[..],
+        @mutable last_has[..],
+        @mutable last_target[..],
+        @mutable last_facts[..],
+        @mutable assigns[..]
+    );
+    require_true(ok_csr.error == |init|::INIT_OK && ok_csr.assignment_count == 69u64);
+    verify_csr_assignments_loop(@assigns[..], 0u64, ok_csr.assignment_count);
+    require_true(assigns[0u64].target_id == 933u64 && assigns[0u64].const_index == 67u64);
+    require_true(assigns[67u64].target_id == 1000u64 && assigns[68u64].target_id == 1000u64);
+    require_true(assigns[67u64].const_index == 0u64 || assigns[68u64].const_index == 0u64);
+    require_true(assigns[67u64].const_index == 75u64 || assigns[68u64].const_index == 75u64);
+
+    // Negative twin 1: conflicting facts_hash on constant 75 is refused.
+    scopes[69u64].facts_hash = 6001u64;
+    let conflict_csr: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets_csr(
+        @scopes[..],
+        @reached[..],
+        80u64,
+        @mutable ordered_scratch[..],
+        @mutable last_has[..],
+        @mutable last_target[..],
+        @mutable last_facts[..],
+        @mutable assigns[..]
+    );
+    require_true(conflict_csr.error == |init|::INIT_ERR_SCOPE_FACTS_CONFLICT);
+    scopes[69u64].facts_hash = 6000u64;
+
+    // Negative twin 2: out-of-range constant index (>= const_count) is refused.
+    reached[69u64] = 80u64;
+    let oob_const: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets_csr(
+        @scopes[..],
+        @reached[..],
+        80u64,
+        @mutable ordered_scratch[..],
+        @mutable last_has[..],
+        @mutable last_target[..],
+        @mutable last_facts[..],
+        @mutable assigns[..]
+    );
+    require_true(oob_const.error == |init|::INIT_ERR_CAPACITY);
+    reached[69u64] = 75u64;
+
+    // Negative twin 3: out-of-bounds CSR slice span is refused.
+    scopes[69u64].reached_start = 70u64;
+    scopes[69u64].reached_count = 5u64;
+    let oob_span: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets_csr(
+        @scopes[..],
+        @reached[..],
+        80u64,
+        @mutable ordered_scratch[..],
+        @mutable last_has[..],
+        @mutable last_target[..],
+        @mutable last_facts[..],
+        @mutable assigns[..]
+    );
+    require_true(oob_span.error == |init|::INIT_ERR_CAPACITY);
+    scopes[69u64].reached_start = 69u64;
+    scopes[69u64].reached_count = 1u64;
+
+    // Negative twin 4: undersized per-constant scratch fails closed.
+    let small_scratch: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets_csr(
+        @scopes[..],
+        @reached[..],
+        80u64,
+        @mutable ordered_scratch[..],
+        @mutable last_has[0u64..79u64],
+        @mutable last_target[..],
+        @mutable last_facts[..],
+        @mutable assigns[..]
+    );
+    require_true(small_scratch.error == |init|::INIT_ERR_CAPACITY);
+
+    // Legacy 64-const wrapper still fails closed past 64 constants.
+    let legacy_scope: [|init|::LayoutScopeRow; 1] = [
+        |init|::LayoutScopeRow {
+            target_id: 1u64,
+            facts_hash: 1u64,
+            has_entries_or_providers: true,
+            reached_const_mask: 1u64
+        }
+    ];
+    require_true(|init|::plan_deployment_targets(@legacy_scope[..], 65u64, @mutable assigns[..]).error == |init|::INIT_ERR_CAPACITY);
+
+    // 80 declarations (> 64) in reversed symbol_key order sorted via O(N log N) heapsort.
+    mutable decls: [|init|::ConstDeclRow; 80];
+    fill_reversed_decls_loop(@mutable decls[..], 0u64);
+    mutable selected_scratch: [|init|::ConstDeclRow; 80];
+    mutable vals: [|init|::ValueInputsRow; 80];
+    mutable jobs: [|init|::InitJobRow; 80];
+    let dem_ok: |init|::DemandedInitOutcome = |init|::plan_demanded_initializers_with_scratch(
+        @decls[..],
+        @mutable selected_scratch[..],
+        @mutable vals[..],
+        @mutable jobs[..]
+    );
+    require_true(dem_ok.error == |init|::INIT_OK && dem_ok.value_count == 80u64 && dem_ok.job_count == 40u64);
+    verify_sorted_values_loop(@vals[..], 0u64, 80u64);
+    require_true(jobs[0u64].handle_id == 101u64 && jobs[0u64].inputs_index == 0u64 && jobs[0u64].entry_symbol == 1001u64);
+    require_true(jobs[39u64].handle_id == 179u64 && jobs[39u64].inputs_index == 78u64 && jobs[39u64].entry_symbol == 1079u64);
+
+    // Negative twins for demanded initializers: undersized scratch and legacy 64-decl cap.
+    let dem_small: |init|::DemandedInitOutcome = |init|::plan_demanded_initializers_with_scratch(
+        @decls[..],
+        @mutable selected_scratch[0u64..79u64],
+        @mutable vals[..],
+        @mutable jobs[..]
+    );
+    require_true(dem_small.error == |init|::INIT_ERR_CAPACITY);
+    let dem_legacy: |init|::DemandedInitOutcome = |init|::plan_demanded_initializers(@decls[..], @mutable vals[..], @mutable jobs[..]);
+    require_true(dem_legacy.error == |init|::INIT_ERR_CAPACITY);
+}
+
