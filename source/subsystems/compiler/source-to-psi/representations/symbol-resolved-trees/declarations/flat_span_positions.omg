@@ -35,25 +35,13 @@ machine fsp_span_eq(
     a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
 }
 
-machine fsp_valid_bucket_count(
-    n: u64
+machine fsp_valid_bucket_count_for(
+    n: u64,
+    cap: u64
 ) -> bool
     reaches none
 {
-    n == 16u64 || n == 32u64 || n == 64u64 || n == 128u64
-}
-
-machine fsp_next_bucket_count(
-    n: u64
-) -> u64
-    ensures result > 0u64 && result <= FSP_MAX_BUCKETS
-    reaches none
-{
-    match n {
-        16u64 -> 32u64,
-        32u64 -> 64u64,
-        _ -> 128u64
-    }
+    n >= 16u64 && n <= cap && (n & (n - 1u64)) == 0u64
 }
 
 public machine fsp_hash_span(
@@ -85,110 +73,107 @@ public machine fsp_is_hashed(
     map.bucket_count > 0u64
 }
 
-machine fsp_clear_buckets(
-    map: @mutable FlatSpanPositions,
+machine fsp_clear_buckets_slice(
+    buckets: @mutable [u32],
     idx: u64,
     count: u64
 )
-    requires count <= FSP_MAX_BUCKETS && idx <= count
+    requires count <= buckets.length && idx <= count
     reaches none
     terminates by count - idx
 {
     transition idx < count {
         true -> {
-            map.buckets[idx] = FSP_BUCKET_EMPTY;
-            fsp_clear_buckets(map, idx + 1u64, count)
+            buckets[idx] = FSP_BUCKET_EMPTY;
+            fsp_clear_buckets_slice(buckets, idx + 1u64, count)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
-machine fsp_place_bucket_loop(
-    map: @mutable FlatSpanPositions,
+machine fsp_place_bucket_slice(
+    buckets: @mutable [u32],
     entry_index: u32,
     slot: u64,
-    mask: u64,
+    bucket_count: u64,
     remaining: u64
-)
-    requires mask < FSP_MAX_BUCKETS && slot <= mask
+) -> bool
+    requires bucket_count > 0u64 && bucket_count <= buckets.length && slot < bucket_count
     reaches none
     terminates by remaining
 {
     transition remaining > 0u64 {
         true -> {
-            transition map.buckets[slot] == FSP_BUCKET_EMPTY {
+            transition buckets[slot] == FSP_BUCKET_EMPTY {
                 true -> {
-                    map.buckets[slot] = entry_index;
+                    buckets[slot] = entry_index;
+                    true
                 },
                 _ -> {
-                    let next_slot: u64 = (slot + 1u64) & mask;
-                    fsp_place_bucket_loop(map, entry_index, next_slot, mask, remaining - 1u64)
+                    let next_slot: u64 = match slot + 1u64 < bucket_count {
+                        true -> slot + 1u64,
+                        false -> 0u64
+                    };
+                    fsp_place_bucket_slice(buckets, entry_index, next_slot, bucket_count, remaining - 1u64)
                 }
             }
         },
-        _ -> {
-        }
+        _ -> false
     }
 }
 
-machine fsp_reinsert_entries(
-    map: @mutable FlatSpanPositions,
+machine fsp_reinsert_entries_slice(
+    entries: @[|si|::SpanEntry],
+    buckets: @mutable [u32],
     idx: u64,
     len: u64,
     bucket_count: u64
-)
-    requires len <= FSP_MAX_ENTRIES && idx <= len && bucket_count > 0u64 && bucket_count <= FSP_MAX_BUCKETS
+) -> bool
+    requires len <= entries.length && len <= 4294967295u64 && idx <= len && bucket_count > 0u64 && bucket_count <= buckets.length
     reaches none
     terminates by len - idx
 {
     transition idx < len {
         true -> {
-            let mask: u64 = bucket_count - 1u64;
-            let slot: u64 = fsp_hash_span(map.entries[idx].span) & mask;
-            fsp_place_bucket_loop(map, idx as u32, slot, mask, bucket_count);
-            fsp_reinsert_entries(map, idx + 1u64, len, bucket_count)
+            let slot: u64 = fsp_hash_span(entries[idx].span) % bucket_count;
+            transition fsp_place_bucket_slice(buckets, idx as u32, slot, bucket_count, bucket_count) {
+                true -> fsp_reinsert_entries_slice(entries, buckets, idx + 1u64, len, bucket_count),
+                false -> false
+            }
         },
-        _ -> {
-        }
+        _ -> true
     }
 }
 
-machine fsp_rebuild_buckets(
-    map: @mutable FlatSpanPositions,
+machine fsp_rebuild_buckets_slice(
+    entries: @[|si|::SpanEntry],
+    len: u64,
+    buckets: @mutable [u32],
     new_bucket_count: u64
-)
-    requires new_bucket_count > 0u64 && new_bucket_count <= FSP_MAX_BUCKETS
+) -> bool
+    requires len <= entries.length && len <= 4294967295u64 && new_bucket_count > 0u64 && new_bucket_count <= buckets.length
     reaches none
 {
-    let len: u64 = map.len;
-    match len <= FSP_MAX_ENTRIES {
-        true -> {
-            fsp_clear_buckets(map, 0u64, new_bucket_count);
-            map.bucket_count = new_bucket_count;
-            fsp_reinsert_entries(map, 0u64, len, new_bucket_count);
-        },
-        _ -> {
-        }
-    }
+    fsp_clear_buckets_slice(buckets, 0u64, new_bucket_count);
+    fsp_reinsert_entries_slice(entries, buckets, 0u64, len, new_bucket_count)
 }
 
-machine fsp_linear_find(
-    map: @FlatSpanPositions,
+machine fsp_linear_find_slice(
+    entries: @[|si|::SpanEntry],
     span: |st|::SourceSpan,
     idx: u64,
     len: u64
 ) -> u64
-    requires len <= FSP_MAX_ENTRIES && idx <= len
+    requires len <= entries.length && idx <= len
     ensures result <= len
     reaches none
     terminates by len - idx
 {
     transition idx < len {
         true -> {
-            transition fsp_span_eq(map.entries[idx].span, span) {
+            transition fsp_span_eq(entries[idx].span, span) {
                 true -> idx,
-                _ -> fsp_linear_find(map, span, idx + 1u64, len)
+                _ -> fsp_linear_find_slice(entries, span, idx + 1u64, len)
             }
         },
         _ -> len
@@ -196,33 +181,37 @@ machine fsp_linear_find(
 }
 
 // Probe open-addressed buckets; returns `len` if absent, otherwise `0..len`.
-machine fsp_probe_find(
-    map: @FlatSpanPositions,
+machine fsp_probe_find_slice(
+    entries: @[|si|::SpanEntry],
+    buckets: @[u32],
     span: |st|::SourceSpan,
     len: u64,
     slot: u64,
-    mask: u64,
+    bucket_count: u64,
     remaining: u64
 ) -> u64
-    requires len <= FSP_MAX_ENTRIES && mask < FSP_MAX_BUCKETS && slot <= mask
+    requires len <= entries.length && bucket_count > 0u64 && bucket_count <= buckets.length && slot < bucket_count
     ensures result <= len
     reaches none
     terminates by remaining
 {
     transition remaining > 0u64 {
         true -> {
-            let bucket_val: u32 = map.buckets[slot];
+            let bucket_val: u32 = buckets[slot];
             transition bucket_val == FSP_BUCKET_EMPTY {
                 true -> len,
                 _ -> {
                     let entry_idx: u64 = bucket_val as u64;
                     transition entry_idx < len {
                         true -> {
-                            transition fsp_span_eq(map.entries[entry_idx].span, span) {
+                            transition fsp_span_eq(entries[entry_idx].span, span) {
                                 true -> entry_idx,
                                 _ -> {
-                                    let next_slot: u64 = (slot + 1u64) & mask;
-                                    fsp_probe_find(map, span, len, next_slot, mask, remaining - 1u64)
+                                    let next_slot: u64 = match slot + 1u64 < bucket_count {
+                                        true -> slot + 1u64,
+                                        false -> 0u64
+                                    };
+                                    fsp_probe_find_slice(entries, buckets, span, len, next_slot, bucket_count, remaining - 1u64)
                                 }
                             }
                         },
@@ -235,24 +224,24 @@ machine fsp_probe_find(
     }
 }
 
-machine fsp_find_entry(
-    map: @FlatSpanPositions,
-    span: |st|::SourceSpan,
-    len: u64
+machine fsp_find_entry_slice(
+    entries: @[|si|::SpanEntry],
+    len: u64,
+    buckets: @[u32],
+    bucket_count: u64,
+    span: |st|::SourceSpan
 ) -> u64
-    requires len <= FSP_MAX_ENTRIES
+    requires len <= entries.length
     ensures result <= len
     reaches none
 {
-    let bc: u64 = map.bucket_count;
-    transition bc == 0u64 {
-        true -> fsp_linear_find(map, span, 0u64, len),
+    transition bucket_count == 0u64 {
+        true -> fsp_linear_find_slice(entries, span, 0u64, len),
         _ -> {
-            transition bc > 0u64 && bc <= FSP_MAX_BUCKETS && fsp_valid_bucket_count(bc) {
+            transition bucket_count > 0u64 && bucket_count <= buckets.length && fsp_valid_bucket_count_for(bucket_count, buckets.length) {
                 true -> {
-                    let mask: u64 = bc - 1u64;
-                    let slot: u64 = fsp_hash_span(span) & mask;
-                    fsp_probe_find(map, span, len, slot, mask, bc)
+                    let slot: u64 = fsp_hash_span(span) % bucket_count;
+                    fsp_probe_find_slice(entries, buckets, span, len, slot, bucket_count, bucket_count)
                 },
                 _ -> len
             }
@@ -260,72 +249,142 @@ machine fsp_find_entry(
     }
 }
 
-machine fsp_append_overflow(
-    map: @mutable FlatSpanPositions,
+machine fsp_append_overflow_slice(
+    entries: @mutable [|si|::SpanEntry],
+    overflow: @mutable [|si|::SpanOverflowEdge],
+    overflow_len: @mutable u64,
     entry_idx: u64,
     position: u32
 ) -> bool
-    requires entry_idx < FSP_MAX_ENTRIES
+    requires entry_idx < entries.length && entry_idx < 4294967295u64
     reaches none
 {
-    let olen: u64 = map.overflow_len;
-    let ec: u32 = map.entries[entry_idx].extra_count;
-    transition olen < FSP_MAX_OVERFLOW && ec < 128u32 {
+    let olen: u64 = $overflow_len;
+    let ec: u32 = entries[entry_idx].extra_count;
+    transition olen < overflow.length && ec < 4294967295u32 {
         true -> {
-            map.overflow[olen] = |si|::SpanOverflowEdge { span_slot: entry_idx as u32, position: position };
-            map.overflow_len = olen + 1u64;
-            map.entries[entry_idx].extra_count = ec + 1u32;
+            overflow[olen] = |si|::SpanOverflowEdge { span_slot: entry_idx as u32, position: position };
+            $overflow_len = olen + 1u64;
+            entries[entry_idx].extra_count = ec + 1u32;
             true
         },
         _ -> false
     }
 }
 
-machine fsp_insert_new_entry(
-    map: @mutable FlatSpanPositions,
+machine fsp_insert_new_entry_slice(
+    entries: @mutable [|si|::SpanEntry],
+    len_out: @mutable u64,
+    buckets: @mutable [u32],
+    bucket_count_out: @mutable u64,
     span: |st|::SourceSpan,
     position: u32,
     len: u64
 ) -> bool
-    requires len < FSP_MAX_ENTRIES
+    requires len < entries.length && len < 4294967295u64
     reaches none
 {
     let next_len: u64 = len + 1u64;
-    map.entries[len] = |si|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
-    map.len = next_len;
-
-    let bc: u64 = map.bucket_count;
+    let bc: u64 = $bucket_count_out;
     transition bc == 0u64 {
         true -> {
             transition next_len > FSP_INLINE_LIMIT {
                 true -> {
-                    fsp_rebuild_buckets(map, 16u64);
-                    true
+                    transition 16u64 <= buckets.length {
+                        true -> {
+                            entries[len] = |si|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                            transition fsp_rebuild_buckets_slice(@entries[..], next_len, buckets, 16u64) {
+                                true -> {
+                                    $len_out = next_len;
+                                    $bucket_count_out = 16u64;
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    }
                 },
-                _ -> true
+                _ -> {
+                    entries[len] = |si|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                    $len_out = next_len;
+                    true
+                }
             }
         },
         _ -> {
-            transition bc > 0u64 && bc <= FSP_MAX_BUCKETS && fsp_valid_bucket_count(bc) {
+            transition bc > 0u64 && bc <= buckets.length && fsp_valid_bucket_count_for(bc, buckets.length) {
                 true -> {
-                    // Grow at > 70% load factor (next_len * 10 > bc * 7).
-                    transition next_len * 10u64 > bc * 7u64 && bc < FSP_MAX_BUCKETS {
+                    // Grow at > 70% load factor (next_len * 10 > bc * 7) while doubling fits in `buckets`.
+                    let should_grow: bool = next_len <= 1844674407370955161u64 && bc <= 1844674407370955161u64 && next_len * 10u64 > bc * 7u64
+                        && bc <= buckets.length / 2u64;
+                    transition should_grow && bc <= buckets.length / 2u64 {
                         true -> {
-                            let grown: u64 = fsp_next_bucket_count(bc);
-                            fsp_rebuild_buckets(map, grown);
-                            true
+                            let grown: u64 = bc * 2u64;
+                            transition grown > 0u64 && grown <= buckets.length {
+                                true -> {
+                                    entries[len] = |si|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                                    transition fsp_rebuild_buckets_slice(@entries[..], next_len, buckets, grown) {
+                                        true -> {
+                                            $len_out = next_len;
+                                            $bucket_count_out = grown;
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false -> false
+                            }
                         },
                         _ -> {
-                            let mask: u64 = bc - 1u64;
-                            let slot: u64 = fsp_hash_span(span) & mask;
-                            fsp_place_bucket_loop(map, len as u32, slot, mask, bc);
-                            true
+                            let slot: u64 = fsp_hash_span(span) % bc;
+                            transition fsp_place_bucket_slice(buckets, len as u32, slot, bc, bc) {
+                                true -> {
+                                    entries[len] = |si|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+                                    $len_out = next_len;
+                                    true
+                                },
+                                false -> false
+                            }
                         }
                     }
                 },
                 _ -> false
             }
         }
+    }
+}
+
+// Unbounded slice-backed `SpanPositions::push_position`: linear scan <= 8,
+// open-addressed power-of-two buckets > 8 growing dynamically up to `buckets.length`.
+public machine fsp_push_position_slices(
+    entries: @mutable [|si|::SpanEntry],
+    len: @mutable u64,
+    overflow: @mutable [|si|::SpanOverflowEdge],
+    overflow_len: @mutable u64,
+    buckets: @mutable [u32],
+    bucket_count: @mutable u64,
+    span: |st|::SourceSpan,
+    position: u32
+) -> bool
+    reaches none
+{
+    let n: u64 = $len;
+    let bc: u64 = $bucket_count;
+    transition n <= entries.length && n <= 4294967295u64 {
+        true -> {
+            let found: u64 = fsp_find_entry_slice(@entries[..], n, @buckets[..], bc, span);
+            transition found < n {
+                true -> fsp_append_overflow_slice(entries, overflow, overflow_len, found, position),
+                _ -> {
+                    transition n < entries.length && n < 4294967295u64 {
+                        true -> fsp_insert_new_entry_slice(entries, len, buckets, bucket_count, span, position, n),
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
     }
 }
 
@@ -337,21 +396,56 @@ public machine fsp_push_position(
 ) -> bool
     reaches none
 {
-    let len: u64 = map.len;
-    transition len <= FSP_MAX_ENTRIES {
+    mutable len: u64 = map.len;
+    mutable olen: u64 = map.overflow_len;
+    mutable bc: u64 = map.bucket_count;
+    let ok: bool = fsp_push_position_slices(
+        @mutable map.entries[..],
+        @mutable len,
+        @mutable map.overflow[..],
+        @mutable olen,
+        @mutable map.buckets[..],
+        @mutable bc,
+        span,
+        position
+    );
+    map.len = len;
+    map.overflow_len = olen;
+    map.bucket_count = bc;
+    ok
+}
+
+// Unbounded slice-backed `SpanPositions::insert_unique` (rejects duplicate keys on wire decode).
+public machine fsp_insert_unique_slices(
+    entries: @mutable [|si|::SpanEntry],
+    len: @mutable u64,
+    buckets: @mutable [u32],
+    bucket_count: @mutable u64,
+    span: |st|::SourceSpan,
+    first_pos: u32
+) -> u8
+    reaches none
+{
+    let n: u64 = $len;
+    let bc: u64 = $bucket_count;
+    transition n <= entries.length && n <= 4294967295u64 {
         true -> {
-            let found: u64 = fsp_find_entry(map, span, len);
-            transition found < len {
-                true -> fsp_append_overflow(map, found, position),
+            let found: u64 = fsp_find_entry_slice(@entries[..], n, @buckets[..], bc, span);
+            transition found < n {
+                true -> FSP_INS_ERR_DUPLICATE,
                 _ -> {
-                    transition len < FSP_MAX_ENTRIES {
-                        true -> fsp_insert_new_entry(map, span, position, len),
-                        _ -> false
+                    transition n < entries.length && n < 4294967295u64 {
+                        true ->
+                            match fsp_insert_new_entry_slice(entries, len, buckets, bucket_count, span, first_pos, n) {
+                                true -> FSP_INS_OK,
+                                _ -> FSP_INS_ERR_FULL
+                            },
+                        _ -> FSP_INS_ERR_FULL
                     }
                 }
             }
         },
-        _ -> false
+        _ -> FSP_INS_ERR_FULL
     }
 }
 
@@ -363,66 +457,54 @@ public machine fsp_insert_unique(
 ) -> u8
     reaches none
 {
-    let len: u64 = map.len;
-    transition len <= FSP_MAX_ENTRIES {
-        true -> {
-            let found: u64 = fsp_find_entry(map, span, len);
-            transition found < len {
-                true -> FSP_INS_ERR_DUPLICATE,
-                _ -> {
-                    transition len < FSP_MAX_ENTRIES {
-                        true -> {
-                            match fsp_insert_new_entry(map, span, first_pos, len) {
-                                true -> FSP_INS_OK,
-                                _ -> FSP_INS_ERR_FULL
-                            }
-                        },
-                        _ -> FSP_INS_ERR_FULL
-                    }
-                }
-            }
-        },
-        _ -> FSP_INS_ERR_FULL
-    }
+    mutable len: u64 = map.len;
+    mutable bc: u64 = map.bucket_count;
+    let st: u8 = fsp_insert_unique_slices(@mutable map.entries[..], @mutable len, @mutable map.buckets[..], @mutable bc, span, first_pos);
+    map.len = len;
+    map.bucket_count = bc;
+    st
 }
 
-machine fsp_find_first_overflow(
-    map: @FlatSpanPositions,
+machine fsp_find_first_overflow_slice(
+    overflow: @[|si|::SpanOverflowEdge],
     slot: u32,
     i: u64,
     n: u64
 ) -> u32
-    requires n <= FSP_MAX_OVERFLOW && i <= n
+    requires n <= overflow.length && i <= n
     reaches none
     terminates by n - i
 {
     transition i < n {
         true -> {
-            transition map.overflow[i].span_slot == slot {
-                true -> map.overflow[i].position,
-                _ -> fsp_find_first_overflow(map, slot, i + 1u64, n)
+            transition overflow[i].span_slot == slot {
+                true -> overflow[i].position,
+                _ -> fsp_find_first_overflow_slice(overflow, slot, i + 1u64, n)
             }
         },
         _ -> 0u32
     }
 }
 
-public machine fsp_lookup(
-    map: @FlatSpanPositions,
+public machine fsp_lookup_slices(
+    entries: @[|si|::SpanEntry],
+    len: u64,
+    overflow: @[|si|::SpanOverflowEdge],
+    overflow_len: u64,
+    buckets: @[u32],
+    bucket_count: u64,
     span: |st|::SourceSpan
 ) -> |si|::SpanPositionHit
     reaches none
 {
-    let len: u64 = map.len;
-    let olen: u64 = map.overflow_len;
-    transition len > 0u64 && len <= FSP_MAX_ENTRIES && olen <= FSP_MAX_OVERFLOW {
+    transition len > 0u64 && len <= entries.length && len <= 4294967295u64 && overflow_len <= overflow.length {
         true -> {
-            let found: u64 = fsp_find_entry(map, span, len);
+            let found: u64 = fsp_find_entry_slice(entries, len, buckets, bucket_count, span);
             transition found < len {
                 true -> {
-                    let entry: |si|::SpanEntry = map.entries[found];
+                    let entry: |si|::SpanEntry = entries[found];
                     let second: u32 = match entry.extra_count > 0u32 {
-                        true -> fsp_find_first_overflow(map, found as u32, 0u64, olen),
+                        true -> fsp_find_first_overflow_slice(overflow, found as u32, 0u64, overflow_len),
                         _ -> 0u32
                     };
                     |si|::SpanPositionHit {
@@ -436,4 +518,13 @@ public machine fsp_lookup(
         },
         _ -> |si|::SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
     }
+}
+
+public machine fsp_lookup(
+    map: @FlatSpanPositions,
+    span: |st|::SourceSpan
+) -> |si|::SpanPositionHit
+    reaches none
+{
+    fsp_lookup_slices(@map.entries[..], map.len, @map.overflow[..], map.overflow_len, @map.buckets[..], map.bucket_count, span)
 }

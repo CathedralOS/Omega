@@ -39,6 +39,48 @@ public machine decl_fsp_hash_span(
     |fsp|::fsp_hash_span(span)
 }
 
+public machine decl_fsp_push_position_slices(
+    entries: @mutable [|si|::SpanEntry],
+    len: @mutable u64,
+    overflow: @mutable [|si|::SpanOverflowEdge],
+    overflow_len: @mutable u64,
+    buckets: @mutable [u32],
+    bucket_count: @mutable u64,
+    span: |st|::SourceSpan,
+    position: u32
+) -> bool
+    reaches none
+{
+    |fsp|::fsp_push_position_slices(entries, len, overflow, overflow_len, buckets, bucket_count, span, position)
+}
+
+public machine decl_fsp_insert_unique_slices(
+    entries: @mutable [|si|::SpanEntry],
+    len: @mutable u64,
+    buckets: @mutable [u32],
+    bucket_count: @mutable u64,
+    span: |st|::SourceSpan,
+    first_pos: u32
+) -> u8
+    reaches none
+{
+    |fsp|::fsp_insert_unique_slices(entries, len, buckets, bucket_count, span, first_pos)
+}
+
+public machine decl_fsp_lookup_slices(
+    entries: @[|si|::SpanEntry],
+    len: u64,
+    overflow: @[|si|::SpanOverflowEdge],
+    overflow_len: u64,
+    buckets: @[u32],
+    bucket_count: u64,
+    span: |st|::SourceSpan
+) -> |si|::SpanPositionHit
+    reaches none
+{
+    |fsp|::fsp_lookup_slices(entries, len, overflow, overflow_len, buckets, bucket_count, span)
+}
+
 // 4. machine_contracts.omg
 public machine decl_machine_supply_is_boundary(
     mode: |mc|::MachineSupplyMode
