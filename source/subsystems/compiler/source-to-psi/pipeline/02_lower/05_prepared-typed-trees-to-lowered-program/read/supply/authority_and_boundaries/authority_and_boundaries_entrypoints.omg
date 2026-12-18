@@ -21,6 +21,16 @@ public machine representation_read_authorized(
     |auth|::representation_read_authorized(root, domain_table, records)
 }
 
+public machine representation_read_authorized_into(
+    root: |auth|::ValueDesc,
+    domain_table: @[|auth|::DomainInfo],
+    records: @[|auth|::RecordShapeDesc],
+    pending: @mutable [|auth|::ValueDesc],
+    visited: @mutable [bool]
+) -> u64 {
+    |auth|::representation_read_authorized_into(root, domain_table, records, pending, visited)
+}
+
 public machine check_zero_established(
     root: |auth|::ValueDesc,
     is_establishment: bool,
@@ -28,6 +38,17 @@ public machine check_zero_established(
     records: @[|auth|::RecordShapeDesc]
 ) -> u64 {
     |auth|::check_zero_established(root, is_establishment, domain_table, records)
+}
+
+public machine check_zero_established_into(
+    root: |auth|::ValueDesc,
+    is_establishment: bool,
+    domain_table: @[|auth|::DomainInfo],
+    records: @[|auth|::RecordShapeDesc],
+    pending: @mutable [|auth|::ZeroItem],
+    visited: @mutable [bool]
+) -> u64 {
+    |auth|::check_zero_established_into(root, is_establishment, domain_table, records, pending, visited)
 }
 
 public machine zero_needs_field_construction(

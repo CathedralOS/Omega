@@ -172,6 +172,28 @@ machine same_rank_stack_loop(
     }
 }
 
+public machine same_rank_computation_into(
+    nodes: @[RankOpNode],
+    left: u64,
+    right: u64,
+    budget: u64,
+    stack_left: @mutable [u64],
+    stack_right: @mutable [u64]
+) -> SameRankResult {
+    match stack_left.length == 0u64 || stack_right.length == 0u64 {
+        true -> SameRankResult { equal: false, remaining_budget: budget },
+        false -> {
+            stack_left[0u64] = left;
+            stack_right[0u64] = right;
+            let step_limit: u64 = match budget <= 9223372036854775800u64 {
+                true -> (budget * 2u64) + 1u64,
+                false -> 18446744073709551615u64
+            };
+            same_rank_stack_loop(nodes, stack_left, stack_right, 1u64, budget, step_limit)
+        }
+    }
+}
+
 public machine same_rank_computation(
     nodes: @[RankOpNode],
     left: u64,
@@ -180,13 +202,7 @@ public machine same_rank_computation(
 ) -> SameRankResult {
     mutable stack_left: [u64; 16];
     mutable stack_right: [u64; 16];
-    stack_left[0u64] = left;
-    stack_right[0u64] = right;
-    let step_limit: u64 = match budget <= 9223372036854775800u64 {
-        true -> (budget * 2u64) + 1u64,
-        false -> 18446744073709551615u64
-    };
-    same_rank_stack_loop(nodes, @mutable stack_left[..], @mutable stack_right[..], 1u64, budget, step_limit)
+    same_rank_computation_into(nodes, left, right, budget, @mutable stack_left[..], @mutable stack_right[..])
 }
 
 public machine fixed_bound_ok_same_value(
@@ -475,7 +491,9 @@ machine publish_edges_loop(
     pos: u64,
     strict_edges: u64,
     preserving_edges: u64,
-    same_comp_calls: u64
+    same_comp_calls: u64,
+    stack_left: @mutable [u64],
+    stack_right: @mutable [u64]
 ) -> PublishRankingSummary
     requires pos <= edges.length
     terminates by edges.length - pos
@@ -555,7 +573,9 @@ machine publish_edges_loop(
                                 pos + 1u64,
                                 strict_edges,
                                 preserving_edges + 1u64,
-                                same_comp_calls
+                                same_comp_calls,
+                                stack_left,
+                                stack_right
                             ),
                         true -> {
                             let succ_rank: RankValue = match assembly.found {
@@ -564,7 +584,7 @@ machine publish_edges_loop(
                             };
                             let same: bool = match succ_rank.integer_type == source_rank.integer_type {
                                 false -> false,
-                                true -> same_rank_computation(nodes, succ_rank.value_id, source_rank.value_id, value_budget).equal
+                                true -> same_rank_computation_into(nodes, succ_rank.value_id, source_rank.value_id, value_budget, stack_left, stack_right).equal
                             };
                             let next_strict: u64 = match same {
                                 true -> strict_edges,
@@ -590,7 +610,9 @@ machine publish_edges_loop(
                                 pos + 1u64,
                                 next_strict,
                                 next_preserving,
-                                same_comp_calls + 1u64
+                                same_comp_calls + 1u64,
+                                stack_left,
+                                stack_right
                             )
                         }
                     }
@@ -600,7 +622,7 @@ machine publish_edges_loop(
     }
 }
 
-public machine publish_rankings(
+public machine publish_rankings_into(
     nodes: @[RankOpNode],
     value_budget: u64,
     block_ranks: @[BlockRankEntry],
@@ -613,7 +635,9 @@ public machine publish_rankings(
     assembly_transfers: @[TransferRank],
     assembly_transfer_count: u64,
     edges: @[CycleEdge],
-    edge_count: u64
+    edge_count: u64,
+    stack_left: @mutable [u64],
+    stack_right: @mutable [u64]
 ) -> PublishRankingSummary {
     match any_block_has_rank(block_ranks, block_count, 0u64) {
         false ->
@@ -663,8 +687,46 @@ public machine publish_rankings(
                         0u64,
                         0u64,
                         0u64,
-                        0u64
+                        0u64,
+                        stack_left,
+                        stack_right
                     )
             }
     }
+}
+
+public machine publish_rankings(
+    nodes: @[RankOpNode],
+    value_budget: u64,
+    block_ranks: @[BlockRankEntry],
+    block_count: u64,
+    component_count: u64,
+    heads: @[HeadBinding],
+    head_count: u64,
+    successor_transfers: @[TransferRank],
+    successor_transfer_count: u64,
+    assembly_transfers: @[TransferRank],
+    assembly_transfer_count: u64,
+    edges: @[CycleEdge],
+    edge_count: u64
+) -> PublishRankingSummary {
+    mutable stack_left: [u64; 16];
+    mutable stack_right: [u64; 16];
+    publish_rankings_into(
+        nodes,
+        value_budget,
+        block_ranks,
+        block_count,
+        component_count,
+        heads,
+        head_count,
+        successor_transfers,
+        successor_transfer_count,
+        assembly_transfers,
+        assembly_transfer_count,
+        edges,
+        edge_count,
+        @mutable stack_left[..],
+        @mutable stack_right[..]
+    )
 }
