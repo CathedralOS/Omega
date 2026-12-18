@@ -521,3 +521,165 @@ public machine custody_restore_store_frontier_slice(
         parent_expected_children
     )
 }
+
+public machine custody_frontier_place_range_slice(
+    entries: @[|af|::FrontierEntry],
+    entry_count: u64,
+    place: u64
+) -> |af|::PlaceRange
+    requires entry_count <= entries.length
+    reaches none
+{
+    |af|::frontier_place_range_slice(entries, entry_count, place)
+}
+
+public machine custody_split_affine_frontier_at_projection_slice(
+    type_decls: @[|af|::FrontierTypeDecl],
+    type_count: u64,
+    fields: @[|af|::FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[|af|::ActiveCaseBinding],
+    case_count: u64,
+    entries: @mutable [|af|::FrontierEntry],
+    entry_count: u64,
+    current: |af|::FrontierEntry,
+    projected_path: |af|::PathKey
+) -> |af|::FrontierSliceOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires entry_count <= entries.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    |af|::split_affine_frontier_at_projection_slice(
+        type_decls,
+        type_count,
+        fields,
+        field_count,
+        active_cases,
+        case_count,
+        entries,
+        entry_count,
+        current,
+        projected_path
+    )
+}
+
+public machine custody_exclude_linear_regions_slice(
+    type_decls: @[|af|::FrontierTypeDecl],
+    type_count: u64,
+    fields: @[|af|::FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[|af|::ActiveCaseBinding],
+    case_count: u64,
+    entries: @mutable [|af|::FrontierEntry],
+    entry_count: u64,
+    roots_scratch: @mutable [u64],
+    claims: @[|af|::ClaimPathEntry],
+    claim_count: u64
+) -> |af|::FrontierSliceOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires entry_count <= entries.length
+    requires claim_count <= claims.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    |af|::exclude_linear_regions_slice(
+        type_decls,
+        type_count,
+        fields,
+        field_count,
+        active_cases,
+        case_count,
+        entries,
+        entry_count,
+        roots_scratch,
+        claims,
+        claim_count
+    )
+}
+
+public machine custody_consume_affine_projection_if_present_slice(
+    type_decls: @[|af|::FrontierTypeDecl],
+    type_count: u64,
+    fields: @[|af|::FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[|af|::ActiveCaseBinding],
+    case_count: u64,
+    entries: @mutable [|af|::FrontierEntry],
+    entry_count: u64,
+    place: u64,
+    root_structural_type: u64,
+    arg_path: |af|::PathKey
+) -> |af|::FrontierSliceOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires entry_count <= entries.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    |af|::consume_affine_projection_if_present_slice(
+        type_decls,
+        type_count,
+        fields,
+        field_count,
+        active_cases,
+        case_count,
+        entries,
+        entry_count,
+        place,
+        root_structural_type,
+        arg_path
+    )
+}
+
+public machine custody_consume_affine_projection_slice(
+    type_decls: @[|af|::FrontierTypeDecl],
+    type_count: u64,
+    fields: @[|af|::FrontierFieldDecl],
+    field_count: u64,
+    active_cases: @[|af|::ActiveCaseBinding],
+    case_count: u64,
+    entries: @mutable [|af|::FrontierEntry],
+    entry_count: u64,
+    place: u64,
+    root_structural_type: u64,
+    arg_path: |af|::PathKey
+) -> |af|::FrontierSliceOpOutcome
+    requires type_count <= type_decls.length
+    requires field_count <= fields.length
+    requires case_count <= active_cases.length
+    requires entry_count <= entries.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    |af|::consume_affine_projection_slice(
+        type_decls,
+        type_count,
+        fields,
+        field_count,
+        active_cases,
+        case_count,
+        entries,
+        entry_count,
+        place,
+        root_structural_type,
+        arg_path
+    )
+}
+
+public machine custody_claim_slice_or_insert(
+    entries: @mutable [|cu|::LiveClaimRow],
+    entry_count: u64,
+    row: |cu|::LiveClaimRow
+) -> |cu|::ClaimSliceInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    |cu|::claim_slice_or_insert(entries, entry_count, row)
+}

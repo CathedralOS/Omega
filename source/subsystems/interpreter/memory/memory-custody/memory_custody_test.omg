@@ -1612,6 +1612,119 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
         |af|::PathKey { len: 1u64, seg0: 11u64, seg1: 0u64 }
     );
     assert_true(complement_ok.status == |af|::FRONTIER_OK && complement_ok.consumed && complement_ok.count == 8u64);
+
+    // 6. Direct facade tests for frontier_place_range_slice, consume_affine_projection[_if_present]_slice,
+    //    split_affine_frontier_at_projection_slice, exclude_linear_regions_slice, and claim_slice_or_insert.
+    let range_hit: |af|::PlaceRange = |mce|::custody_frontier_place_range_slice(@frontier_16[..], complement_ok.count, 77u64);
+    let range_miss: |af|::PlaceRange = |mce|::custody_frontier_place_range_slice(@frontier_16[..], complement_ok.count, 99u64);
+    assert_true(range_hit.start == 0u64 && range_hit.end == 8u64 && range_miss.start == range_miss.end);
+
+    let opt_hit: |af|::FrontierSliceOpOutcome = |mce|::custody_consume_affine_projection_if_present_slice(
+        @type_decls[..],
+        2u64,
+        @empty_fields[..],
+        0u64,
+        @empty_cases[..],
+        0u64,
+        @mutable frontier_16[..],
+        complement_ok.count,
+        77u64,
+        20u64,
+        |af|::PathKey { len: 1u64, seg0: 8u64, seg1: 0u64 }
+    );
+    assert_true(opt_hit.status == |af|::FRONTIER_OK && opt_hit.consumed && opt_hit.count == 7u64);
+    let opt_miss: |af|::FrontierSliceOpOutcome = |mce|::custody_consume_affine_projection_if_present_slice(
+        @type_decls[..],
+        2u64,
+        @empty_fields[..],
+        0u64,
+        @empty_cases[..],
+        0u64,
+        @mutable frontier_16[..],
+        opt_hit.count,
+        77u64,
+        20u64,
+        |af|::PathKey { len: 1u64, seg0: 8u64, seg1: 0u64 }
+    );
+    assert_true(opt_miss.status == |af|::FRONTIER_OK && !opt_miss.consumed && opt_miss.count == 7u64);
+
+    let req_hit: |af|::FrontierSliceOpOutcome = |mce|::custody_consume_affine_projection_slice(
+        @type_decls[..],
+        2u64,
+        @empty_fields[..],
+        0u64,
+        @empty_cases[..],
+        0u64,
+        @mutable frontier_16[..],
+        opt_miss.count,
+        77u64,
+        20u64,
+        |af|::PathKey { len: 1u64, seg0: 7u64, seg1: 0u64 }
+    );
+    assert_true(req_hit.status == |af|::FRONTIER_OK && req_hit.consumed && req_hit.count == 6u64);
+    let req_miss: |af|::FrontierSliceOpOutcome = |mce|::custody_consume_affine_projection_slice(
+        @type_decls[..],
+        2u64,
+        @empty_fields[..],
+        0u64,
+        @empty_cases[..],
+        0u64,
+        @mutable frontier_16[..],
+        req_hit.count,
+        77u64,
+        20u64,
+        |af|::PathKey { len: 1u64, seg0: 7u64, seg1: 0u64 }
+    );
+    assert_true(req_miss.status != |af|::FRONTIER_OK);
+
+    mutable split_entries: [|af|::FrontierEntry; 16];
+    let root_88: |af|::FrontierEntry = |af|::FrontierEntry {
+        place: 88u64,
+        path: |af|::empty_path(),
+        structural_type: 20u64
+    };
+    let split_res: |af|::FrontierSliceOpOutcome = |mce|::custody_split_affine_frontier_at_projection_slice(
+        @type_decls[..],
+        2u64,
+        @empty_fields[..],
+        0u64,
+        @empty_cases[..],
+        0u64,
+        @mutable split_entries[..],
+        0u64,
+        root_88,
+        |af|::PathKey { len: 1u64, seg0: 5u64, seg1: 0u64 }
+    );
+    assert_true(split_res.status == |af|::FRONTIER_OK && split_res.count == 11u64);
+
+    let excl_claim: [|af|::ClaimPathEntry; 1] = [|af|::ClaimPathEntry { place: 88u64, path: |af|::PathKey { len: 1u64, seg0: 3u64, seg1: 0u64 } }];
+    let excl_res: |af|::FrontierSliceOpOutcome = |mce|::custody_exclude_linear_regions_slice(
+        @type_decls[..],
+        2u64,
+        @empty_fields[..],
+        0u64,
+        @empty_cases[..],
+        0u64,
+        @mutable split_entries[..],
+        split_res.count,
+        @mutable roots_scratch[..],
+        @excl_claim[..],
+        1u64
+    );
+    assert_true(excl_res.status == |af|::FRONTIER_OK && excl_res.count == 10u64);
+
+    mutable claim_rows: [|cu|::LiveClaimRow; 2];
+    let c0: |cu|::LiveClaimRow = |cu|::LiveClaimRow {
+        claim_id: 700u64,
+        has_place: true,
+        place: 88u64,
+        path: |af|::empty_path(),
+        has_multiplicity: true,
+        multiplicity: |af|::MULT_LINEAR
+    };
+    let or_ins0: |cu|::ClaimSliceInsertOutcome = |mce|::custody_claim_slice_or_insert(@mutable claim_rows[..], 0u64, c0);
+    let or_dup: |cu|::ClaimSliceInsertOutcome = |mce|::custody_claim_slice_or_insert(@mutable claim_rows[..], or_ins0.count, c0);
+    assert_true(or_ins0.ok && !or_ins0.existed && or_ins0.count == 1u64 && or_dup.ok && or_dup.existed && or_dup.count == 1u64);
 }
 
 machine fill_entry_claim_specs_20(
