@@ -21,6 +21,61 @@ use {psi_closed_predicates}/integer.omg as predicate_integer;
 use {closed_reach}/closed_reach.omg;
 use refusals.omg;
 
+// Scalar configuration structs for the unbounded slice-based Cluster 3 stages.
+
+public data MembershipClusterScalarConfig [copy] {
+    contract_formal_result: |membership_contracts|::SubjectBinding;
+    contract_actual_result: |membership_contracts|::SubjectBinding;
+    contract_fact_row: |membership_contracts|::ContractRow;
+    contract_resolved_tip_carrier: u64;
+    promise_machine_id: u64;
+    promise_result_spec: |membership_promises|::MachineResultSpec;
+    promise_candidate: |membership_promises|::CandidatePromiseRow;
+    promise_actual_domain_id: u64;
+    promise_required_domain_id: u64;
+    state_location: |membership_state|::LocPath;
+    state_source_location: |membership_state|::LocPath;
+    state_destination_location: |membership_state|::LocPath;
+    state_referent_location: |membership_state|::LocPath;
+    state_written_location: |membership_state|::LocPath;
+    state_fact_entry: |membership_state|::FactEntry;
+    state_unknown_writes: bool;
+    validation_target_domain_id: u64;
+}
+
+public data ContentQuotientsForwardingScalarConfig [copy] {
+    quotient_rep_check: |quotient_reps|::QuotientRepCheck;
+    quotient_carrier_owns_linear: bool;
+    quotient_carrier_kind: u64;
+    quotient_carrier_has_custody_field: bool;
+    opacity_source_id: u64;
+    opacity_segment_kind: u8;
+    opacity_view_target_id: u64;
+    opacity_window_tip_id: u64;
+    opacity_fuel: u64;
+    opacity_op_spec: |quotient_opacity|::OpOpacityCheckSpec;
+    opacity_case_has_tip: bool;
+    opacity_case_tip_is_opaque: bool;
+    forwarding_law: |content_forwarding|::ContentLaw;
+    forwarding_result_place: u64;
+    forwarding_formal_is_owned: bool;
+    shape_source_operand: |content_shape|::OperandArg;
+    shape_result_place: u64;
+}
+
+public data ClosedConformancesPredicatesReachScalarConfig [copy] {
+    conformance_schema_kind: u8;
+    conformance_lifetime_param_count: u32;
+    conformance_has_closure: bool;
+    conformance_schema_id: u32;
+    conformance_expected_realization: u64;
+    conformance_clause_purity: |closed_conformances|::ClausePurityFlags;
+    conformance_selected_effects: |closed_conformances|::SelectedEffectsFlags;
+    predicate_root_id: u32;
+    reach_concrete_mask: u64;
+    reach_published_ceiling_mask: u64;
+}
+
 public data MembershipAndContentVerificationBundle [copy] {
     // 1. membership-contracts inputs.
     contract_formal_result: |membership_contracts|::SubjectBinding;
@@ -156,167 +211,190 @@ public data MembershipAndContentVerificationBundle [copy] {
     reach_published_ceiling_mask: u64;
 }
 
-machine verify_membership_cluster(
-    bundle: @MembershipAndContentVerificationBundle,
-    scratch: @mutable |refusals|::VerifierScratch
-) -> |refusals|::ClusterVerifyOutcome {
-    let bounds_ok: bool = bundle.contract_domain_count <= 2u64 && bundle.contract_mutable_pair_count <= 2u64 && bundle.contract_whole_pool_count <= 2u64
-        && bundle.promise_domain_count <= 2u64 && bundle.promise_required_fact_count <= 2u64 && bundle.promise_selected_explicit_count <= 2u64
-        && bundle.promise_selected_declared_count <= 2u64 && bundle.promise_domain_edge_count <= 2u64 && bundle.state_dep_pool_count <= 2u64 && bundle.state_write_count <= 2u64
-        && bundle.validation_roster_count <= 4u64 && bundle.validation_domain_count <= 4u64;
-    transition bounds_ok {
-        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 1u64),
+machine validate_callback_bindings_loop(
+    bindings: @[|closed_reach|::CallbackBinding],
+    binding_index: u64
+) -> u8
+    requires binding_index <= bindings.length
+    terminates by bindings.length - binding_index
+{
+    transition binding_index < bindings.length {
+        false -> |closed_reach|::CR_OK,
         true -> {
-            let bound_result: |membership_contracts|::BindResultOut = |membership_contracts|::bind_result(
-                bundle.contract_formal_result,
-                bundle.contract_actual_result
-            );
-            transition !bound_result.ok {
-                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_RESULT_BINDING_INVALID, 1u64),
-                false -> {
-                    let empty_u64: [u64; 0] = [];
-                    let bound_fact: |membership_contracts|::BoundFactOut = |membership_contracts|::bind_membership_fact(
-                        bound_result.binding,
-                        bundle.contract_fact_row,
-                        @bundle.contract_domains[..bundle.contract_domain_count],
-                        bundle.contract_resolved_tip_carrier,
-                        @empty_u64[..],
-                        @empty_u64[..],
-                        @mutable scratch.membership_bound_path[..]
-                    );
-                    transition !bound_fact.ok {
-                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_FACT_BINDING_INVALID, bundle.contract_fact_row.domain_id),
-                        false -> {
-                            let empty_proj: [|membership_contracts|::ProjectedQual; 0] = [];
-                            let empty_path_segs: [|membership_contracts|::PathSeg; 0] = [];
-                            let restored_count: u64 = |membership_contracts|::restore_mutable_borrow_facts(
-                                @bundle.contract_mutable_pairs[..bundle.contract_mutable_pair_count],
-                                @bundle.contract_whole_pool[..bundle.contract_whole_pool_count],
-                                @empty_proj[..],
-                                @empty_path_segs[..],
-                                @mutable scratch.membership_restored_facts[..]
-                            );
-                            transition bundle.contract_mutable_pair_count > 0u64 && restored_count == 0u64 {
-                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_MUTABLE_RESTORE_EMPTY, 0u64),
-                                false -> verify_membership_promises_state_and_validation(bundle)
-                            }
-                        }
-                    }
-                }
+            let binding_status: u8 = |closed_reach|::validate_callback_binding(bindings[binding_index]);
+            transition binding_status != |closed_reach|::CR_OK {
+                true -> binding_status,
+                false -> validate_callback_bindings_loop(bindings, binding_index + 1u64)
             }
         }
     }
 }
 
-machine verify_membership_promises_state_and_validation(
-    bundle: @MembershipAndContentVerificationBundle
-) -> |refusals|::ClusterVerifyOutcome
-    requires bundle.promise_domain_count <= 2u64
-    requires bundle.promise_required_fact_count <= 2u64
-    requires bundle.promise_selected_explicit_count <= 2u64
-    requires bundle.promise_selected_declared_count <= 2u64
-    requires bundle.promise_domain_edge_count <= 2u64
-    requires bundle.state_dep_pool_count <= 2u64
-    requires bundle.state_write_count <= 2u64
-    requires bundle.validation_roster_count <= 4u64
-    requires bundle.validation_domain_count <= 4u64
-{
-    let issuer_establishes: bool = |membership_promises|::exact_issuer_establishes_result(
-        @bundle.promise_domains[..bundle.promise_domain_count],
-        bundle.promise_machine_id,
-        bundle.promise_result_spec,
-        bundle.promise_candidate
-    );
-    transition !issuer_establishes {
-        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_PROMISE_UNESTABLISHED, bundle.promise_candidate.domain_id),
+// ---------- Unbounded Slice-Based Cluster 3 Verification Stages ----------
+
+// Stages 1–4: Membership contracts, membership promises (`check_normal_membership_refinement_into`
+// and `domain_supplies_into`), membership state transport/invalidation, and
+// membership validation over caller-owned slices.
+public machine verify_membership_cluster_slices(
+    config: @MembershipClusterScalarConfig,
+    contract_domains: @[|membership_contracts|::DomainCarrier],
+    contract_scalar_from: @[u64],
+    contract_scalar_to: @[u64],
+    contract_bound_path_scratch: @mutable [u64],
+    contract_mutable_pairs: @[|membership_contracts|::MutableParamPair],
+    contract_whole_pool: @[u64],
+    contract_proj_quals: @[|membership_contracts|::ProjectedQual],
+    contract_path_segs: @[|membership_contracts|::PathSeg],
+    contract_restored_facts_scratch: @mutable [|membership_contracts|::EmittedFact],
+    promise_domains: @[|membership_promises|::DomainDecl],
+    promise_required_facts: @[|membership_promises|::RefinementFact],
+    promise_selected_explicit: @[|membership_promises|::RefinementFact],
+    promise_selected_declared: @[|membership_promises|::RefinementFact],
+    promise_domain_edges: @[|membership_promises|::DomainEdge],
+    promise_visited_scratch: @mutable [u64],
+    state_dep_pool: @[|membership_state|::DepItem],
+    state_writes: @[|membership_state|::LocPath],
+    validation_roster: @[|membership_validation|::RosterRow],
+    validation_domains: @[|membership_validation|::DomainDeclRow]
+) -> |refusals|::ClusterVerifyOutcome {
+    let bound_result: |membership_contracts|::BindResultOut = |membership_contracts|::bind_result(config.contract_formal_result, config.contract_actual_result);
+    transition !bound_result.ok {
+        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_RESULT_BINDING_INVALID, 1u64),
         false -> {
-            let refinement_ok: bool = |membership_promises|::check_normal_membership_refinement(
-                @bundle.promise_required_facts[..bundle.promise_required_fact_count],
-                @bundle.promise_selected_explicit[..bundle.promise_selected_explicit_count],
-                @bundle.promise_selected_declared[..bundle.promise_selected_declared_count],
-                @bundle.promise_domain_edges[..bundle.promise_domain_edge_count]
+            let bound_fact: |membership_contracts|::BoundFactOut = |membership_contracts|::bind_membership_fact(
+                bound_result.binding,
+                config.contract_fact_row,
+                contract_domains,
+                config.contract_resolved_tip_carrier,
+                contract_scalar_from,
+                contract_scalar_to,
+                contract_bound_path_scratch
             );
-            transition !refinement_ok {
-                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_REFINEMENT_VIOLATED, 1u64),
+            transition !bound_fact.ok {
+                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_FACT_BINDING_INVALID, config.contract_fact_row.domain_id),
                 false -> {
-                    let supplies_ok: bool = |membership_promises|::domain_supplies(
-                        @bundle.promise_domain_edges[..bundle.promise_domain_edge_count],
-                        |membership_promises|::DOM_STRUCTURAL,
-                        bundle.promise_actual_domain_id,
-                        bundle.promise_required_domain_id
+                    let restored_count: u64 = |membership_contracts|::restore_mutable_borrow_facts(
+                        contract_mutable_pairs,
+                        contract_whole_pool,
+                        contract_proj_quals,
+                        contract_path_segs,
+                        contract_restored_facts_scratch
                     );
-                    transition !supplies_ok {
-                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED, bundle.promise_required_domain_id),
+                    transition contract_mutable_pairs.length > 0u64 && restored_count == 0u64 {
+                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_MUTABLE_RESTORE_EMPTY, 0u64),
                         false -> {
-                            let transported: |membership_state|::TransportedLoc = |membership_state|::loc_transported(
-                                bundle.state_location,
-                                bundle.state_source_location,
-                                bundle.state_destination_location
+                            let issuer_establishes: bool = |membership_promises|::exact_issuer_establishes_result(
+                                promise_domains,
+                                config.promise_machine_id,
+                                config.promise_result_spec,
+                                config.promise_candidate
                             );
-                            transition !transported.ok {
-                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_STATE_TRANSPORT_FAILED, bundle.state_location.root as u64),
+                            transition !issuer_establishes {
+                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_PROMISE_UNESTABLISHED, config.promise_candidate.domain_id),
                                 false -> {
-                                    let own_carrier_ok: bool = |membership_state|::rewrites_only_own_carrier(
-                                        bundle.state_destination_location,
-                                        bundle.state_referent_location,
-                                        bundle.state_written_location
+                                    let refinement_res: |membership_promises|::RefinementCheckResult = |membership_promises|::check_normal_membership_refinement_into(
+                                        promise_required_facts,
+                                        promise_selected_explicit,
+                                        promise_selected_declared,
+                                        promise_domain_edges,
+                                        promise_visited_scratch
                                     );
-                                    transition !own_carrier_ok {
-                                        true ->
-                                            |refusals|::cluster_refused(
-                                                |refusals|::REFUSAL_MEMBERSHIP_STATE_CARRIER_ESCAPE,
-                                                bundle.state_written_location.root as u64
-                                            ),
+                                    transition !refinement_res.ok || !refinement_res.holds {
+                                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_MEMBERSHIP_REFINEMENT_VIOLATED, 1u64),
                                         false -> {
-                                            let transfer_survives: bool = |membership_state|::accept_transfer_survives(
-                                                bundle.state_destination_location,
-                                                bundle.state_fact_entry.deps_known,
-                                                bundle.state_fact_entry.deps_mask,
-                                                @bundle.state_dep_pool[..bundle.state_dep_pool_count],
-                                                !bundle.state_unknown_writes,
-                                                @bundle.state_writes[..bundle.state_write_count]
+                                            let supplies_res: |membership_promises|::DomainSupplyResult = |membership_promises|::domain_supplies_into(
+                                                promise_domain_edges,
+                                                |membership_promises|::DOM_STRUCTURAL,
+                                                config.promise_actual_domain_id,
+                                                config.promise_required_domain_id,
+                                                promise_visited_scratch
                                             );
-                                            let fact_survives: bool = |membership_state|::fact_survives_invalidation(
-                                                bundle.state_fact_entry,
-                                                @bundle.state_dep_pool[..bundle.state_dep_pool_count],
-                                                bundle.state_unknown_writes,
-                                                @bundle.state_writes[..bundle.state_write_count]
-                                            );
-                                            transition !transfer_survives || !fact_survives {
+                                            transition !supplies_res.ok || !supplies_res.supplies {
                                                 true ->
                                                     |refusals|::cluster_refused(
-                                                        |refusals|::REFUSAL_MEMBERSHIP_STATE_INVALIDATED,
-                                                        bundle.state_fact_entry.domain_id as u64
+                                                        |refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED,
+                                                        config.promise_required_domain_id
                                                     ),
                                                 false -> {
-                                                    let roster_ok: bool = |membership_validation|::validate_roster_canonical(@bundle.validation_roster[..bundle.validation_roster_count]);
-                                                    transition !roster_ok {
+                                                    let transported: |membership_state|::TransportedLoc = |membership_state|::loc_transported(
+                                                        config.state_location,
+                                                        config.state_source_location,
+                                                        config.state_destination_location
+                                                    );
+                                                    transition !transported.ok {
                                                         true ->
                                                             |refusals|::cluster_refused(
-                                                                |refusals|::REFUSAL_MEMBERSHIP_ROSTER_NON_CANONICAL,
-                                                                bundle.validation_roster_count
+                                                                |refusals|::REFUSAL_MEMBERSHIP_STATE_TRANSPORT_FAILED,
+                                                                config.state_location.root as u64
                                                             ),
                                                         false -> {
-                                                            let domains_dense: bool = |membership_validation|::structural_domains_are_dense(@bundle.validation_domains[..bundle.validation_domain_count]);
-                                                            transition !domains_dense {
+                                                            let own_carrier_ok: bool = |membership_state|::rewrites_only_own_carrier(
+                                                                config.state_destination_location,
+                                                                config.state_referent_location,
+                                                                config.state_written_location
+                                                            );
+                                                            transition !own_carrier_ok {
                                                                 true ->
                                                                     |refusals|::cluster_refused(
-                                                                        |refusals|::REFUSAL_MEMBERSHIP_DOMAINS_NOT_DENSE,
-                                                                        bundle.validation_domain_count
+                                                                        |refusals|::REFUSAL_MEMBERSHIP_STATE_CARRIER_ESCAPE,
+                                                                        config.state_written_location.root as u64
                                                                     ),
                                                                 false -> {
-                                                                    let lookup: |membership_validation|::DomainLookup = |membership_validation|::unique_structural_domain(
-                                                                        @bundle.validation_domains[..bundle.validation_domain_count],
-                                                                        domains_dense,
-                                                                        bundle.validation_target_domain_id
+                                                                    let transfer_survives: bool = |membership_state|::accept_transfer_survives(
+                                                                        config.state_destination_location,
+                                                                        config.state_fact_entry.deps_known,
+                                                                        config.state_fact_entry.deps_mask,
+                                                                        state_dep_pool,
+                                                                        !config.state_unknown_writes,
+                                                                        state_writes
                                                                     );
-                                                                    transition !lookup.found {
+                                                                    let fact_survives: bool = |membership_state|::fact_survives_invalidation(
+                                                                        config.state_fact_entry,
+                                                                        state_dep_pool,
+                                                                        config.state_unknown_writes,
+                                                                        state_writes
+                                                                    );
+                                                                    transition !transfer_survives || !fact_survives {
                                                                         true ->
                                                                             |refusals|::cluster_refused(
-                                                                                |refusals|::REFUSAL_MEMBERSHIP_DOMAIN_LOOKUP_FAILED,
-                                                                                bundle.validation_target_domain_id
+                                                                                |refusals|::REFUSAL_MEMBERSHIP_STATE_INVALIDATED,
+                                                                                config.state_fact_entry.domain_id as u64
                                                                             ),
-                                                                        false -> |refusals|::cluster_admitted(4u64, 12u64)
+                                                                        false -> {
+                                                                            let roster_ok: bool = |membership_validation|::validate_roster_canonical(validation_roster);
+                                                                            transition !roster_ok {
+                                                                                true ->
+                                                                                    |refusals|::cluster_refused(
+                                                                                        |refusals|::REFUSAL_MEMBERSHIP_ROSTER_NON_CANONICAL,
+                                                                                        validation_roster.length
+                                                                                    ),
+                                                                                false -> {
+                                                                                    let domains_dense: bool = |membership_validation|::structural_domains_are_dense(validation_domains);
+                                                                                    transition !domains_dense {
+                                                                                        true ->
+                                                                                            |refusals|::cluster_refused(
+                                                                                                |refusals|::REFUSAL_MEMBERSHIP_DOMAINS_NOT_DENSE,
+                                                                                                validation_domains.length
+                                                                                            ),
+                                                                                        false -> {
+                                                                                            let lookup: |membership_validation|::DomainLookup = |membership_validation|::unique_structural_domain(
+                                                                                                validation_domains,
+                                                                                                domains_dense,
+                                                                                                config.validation_target_domain_id
+                                                                                            );
+                                                                                            transition !lookup.found {
+                                                                                                true ->
+                                                                                                    |refusals|::cluster_refused(
+                                                                                                        |refusals|::REFUSAL_MEMBERSHIP_DOMAIN_LOOKUP_FAILED,
+                                                                                                        config.validation_target_domain_id
+                                                                                                    ),
+                                                                                                false -> |refusals|::cluster_admitted(4u64, 12u64)
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -336,76 +414,83 @@ machine verify_membership_promises_state_and_validation(
     }
 }
 
-machine verify_content_quotients_and_forwarding(
-    bundle: @MembershipAndContentVerificationBundle,
-    scratch: @mutable |refusals|::VerifierScratch
+// Stages 5–7: Content interval partition conservation (`interval_partition_conserved_slice`),
+// quotient representations/opacity (with caller-owned visited/stack slices and
+// fuel), and content forwarding/shape checks over caller-owned slices.
+public machine verify_content_quotients_and_forwarding_slices(
+    config: @ContentQuotientsForwardingScalarConfig,
+    interval_inputs: @[|content_intervals|::HalfOpenInterval],
+    interval_outputs: @[|content_intervals|::HalfOpenInterval],
+    opacity_nodes: @[|quotient_opacity|::QuotientTypeNode],
+    opacity_edges: @[u64],
+    opacity_visited_scratch: @mutable [bool],
+    opacity_stack_scratch: @mutable [u64],
+    forwarding_entry_claims: @[|content_forwarding|::EntryClaimRow],
+    forwarding_ops: @[|content_forwarding|::ForwardingOp],
+    forwarding_blocks: @[|content_forwarding|::ForwardingBlockTerm],
+    shape_parent_operands: @[|content_shape|::OperandArg],
+    shape_inherited_memberships: @[|content_shape|::PathMembership],
+    shape_derived_memberships: @[|content_shape|::PathMembership],
+    shape_declared_memberships: @[|content_shape|::PathMembership]
 ) -> |refusals|::ClusterVerifyOutcome {
-    let bounds_ok: bool = bundle.interval_input_count <= 4u64 && bundle.interval_output_count <= 4u64 && bundle.opacity_node_count >= 1u64 && bundle.opacity_node_count <= 4u64
-        && bundle.opacity_edge_count <= 4u64 && bundle.forwarding_entry_claim_count <= 2u64 && bundle.forwarding_op_count <= 2u64 && bundle.forwarding_block_count <= 2u64
-        && bundle.shape_parent_operand_count <= 2u64 && bundle.shape_inherited_count <= 2u64 && bundle.shape_derived_count <= 2u64 && bundle.shape_declared_count <= 2u64;
-    transition bounds_ok {
-        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 2u64),
-        true -> {
-            let disjoint_ok: bool = |content_intervals|::intervals_pairwise_disjoint(@bundle.interval_outputs[..], bundle.interval_output_count);
+    transition opacity_nodes.length == 0u64 || opacity_visited_scratch.length < opacity_nodes.length || opacity_stack_scratch.length == 0u64 {
+        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 2u64),
+        false -> {
+            let disjoint_ok: bool = |content_intervals|::intervals_pairwise_disjoint(interval_outputs, interval_outputs.length);
             transition !disjoint_ok {
-                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_INTERVALS_OVERLAP, bundle.interval_output_count),
+                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_INTERVALS_OVERLAP, interval_outputs.length),
                 false -> {
-                    let conserved_ok: bool = |content_intervals|::interval_partition_conserved(
-                        @bundle.interval_inputs[..],
-                        bundle.interval_input_count,
-                        @bundle.interval_outputs[..],
-                        bundle.interval_output_count
-                    );
+                    let conserved_ok: bool = |content_intervals|::interval_partition_conserved_slice(interval_inputs, interval_outputs);
                     transition !conserved_ok {
-                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED, bundle.interval_output_count),
+                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED, interval_outputs.length),
                         false -> {
-                            let rep_ok: bool = |quotient_reps|::validate_quotient_rep_row(bundle.quotient_rep_check);
+                            let rep_ok: bool = |quotient_reps|::validate_quotient_rep_row(config.quotient_rep_check);
                             transition !rep_ok {
-                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_REP_INVALID, bundle.quotient_rep_check.quotient_id),
+                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_REP_INVALID, config.quotient_rep_check.quotient_id),
                                 false -> {
                                     let carrier_ok: bool = |quotient_reps|::validate_quotient_carrier_node(
-                                        bundle.quotient_carrier_owns_linear,
-                                        bundle.quotient_carrier_kind,
-                                        bundle.quotient_carrier_has_custody_field
+                                        config.quotient_carrier_owns_linear,
+                                        config.quotient_carrier_kind,
+                                        config.quotient_carrier_has_custody_field
                                     );
                                     transition !carrier_ok {
-                                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_CARRIER_INVALID, bundle.quotient_carrier_kind),
+                                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_CARRIER_INVALID, config.quotient_carrier_kind),
                                         false -> {
                                             let seg_allowed: bool = |quotient_opacity|::quotient_projection_segment_allowed(
-                                                @bundle.opacity_nodes[..bundle.opacity_node_count],
-                                                @bundle.opacity_edges[..bundle.opacity_edge_count],
+                                                opacity_nodes,
+                                                opacity_edges,
                                                 true,
-                                                bundle.opacity_source_id,
-                                                bundle.opacity_segment_kind,
-                                                bundle.opacity_view_target_id,
-                                                @mutable scratch.quotient_visited[..bundle.opacity_node_count],
-                                                @mutable scratch.quotient_stack[..bundle.opacity_node_count],
-                                                16u64
+                                                config.opacity_source_id,
+                                                config.opacity_segment_kind,
+                                                config.opacity_view_target_id,
+                                                @mutable opacity_visited_scratch[..opacity_nodes.length],
+                                                opacity_stack_scratch,
+                                                config.opacity_fuel
                                             );
                                             transition !seg_allowed {
                                                 true ->
-                                                    |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK, bundle.opacity_source_id),
+                                                    |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK, config.opacity_source_id),
                                                 false -> {
                                                     let window_ok: bool = |quotient_opacity|::quotient_window_valid(
-                                                        @bundle.opacity_nodes[..bundle.opacity_node_count],
+                                                        opacity_nodes,
                                                         true,
-                                                        bundle.opacity_window_tip_id
+                                                        config.opacity_window_tip_id
                                                     );
                                                     transition !window_ok {
                                                         true ->
                                                             |refusals|::cluster_refused(
                                                                 |refusals|::REFUSAL_CONTENT_QUOTIENT_WINDOW_INVALID,
-                                                                bundle.opacity_window_tip_id
+                                                                config.opacity_window_tip_id
                                                             ),
                                                         false -> {
-                                                            let op_status: u8 = |quotient_opacity|::validate_quotient_operation(bundle.opacity_op_spec);
+                                                            let op_status: u8 = |quotient_opacity|::validate_quotient_operation(config.opacity_op_spec);
                                                             transition op_status != |quotient_opacity|::ERR_OK {
                                                                 true ->
                                                                     |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_OP_LEAK, op_status as u64),
                                                                 false -> {
                                                                     let case_status: u8 = |quotient_opacity|::validate_quotient_case_terminator(
-                                                                        bundle.opacity_case_has_tip,
-                                                                        bundle.opacity_case_tip_is_opaque
+                                                                        config.opacity_case_has_tip,
+                                                                        config.opacity_case_tip_is_opaque
                                                                     );
                                                                     transition case_status != |quotient_opacity|::ERR_OK {
                                                                         true ->
@@ -415,12 +500,12 @@ machine verify_content_quotients_and_forwarding(
                                                                             ),
                                                                         false -> {
                                                                             let forwarding_outcome: |content_forwarding|::ForwardingOutcome = |content_forwarding|::check_forwarding_body(
-                                                                                bundle.forwarding_law,
-                                                                                bundle.forwarding_result_place,
-                                                                                bundle.forwarding_formal_is_owned,
-                                                                                @bundle.forwarding_entry_claims[..bundle.forwarding_entry_claim_count],
-                                                                                @bundle.forwarding_ops[..bundle.forwarding_op_count],
-                                                                                @bundle.forwarding_blocks[..bundle.forwarding_block_count]
+                                                                                config.forwarding_law,
+                                                                                config.forwarding_result_place,
+                                                                                config.forwarding_formal_is_owned,
+                                                                                forwarding_entry_claims,
+                                                                                forwarding_ops,
+                                                                                forwarding_blocks
                                                                             );
                                                                             transition !forwarding_outcome.ok {
                                                                                 true ->
@@ -430,27 +515,27 @@ machine verify_content_quotients_and_forwarding(
                                                                                     ),
                                                                                 false -> {
                                                                                     let disjoint_operands: bool = |content_shape|::validate_disjoint_owned_operands(
-                                                                                        bundle.shape_source_operand,
-                                                                                        @bundle.shape_parent_operands[..bundle.shape_parent_operand_count],
-                                                                                        bundle.shape_result_place
+                                                                                        config.shape_source_operand,
+                                                                                        shape_parent_operands,
+                                                                                        config.shape_result_place
                                                                                     );
                                                                                     transition !disjoint_operands {
                                                                                         true ->
                                                                                             |refusals|::cluster_refused(
                                                                                                 |refusals|::REFUSAL_CONTENT_OWNED_OPERANDS_OVERLAP,
-                                                                                                bundle.shape_source_operand.place
+                                                                                                config.shape_source_operand.place
                                                                                             ),
                                                                                         false -> {
                                                                                             let memberships_ok: bool = |content_shape|::validate_result_memberships(
-                                                                                                @bundle.shape_inherited_memberships[..bundle.shape_inherited_count],
-                                                                                                @bundle.shape_derived_memberships[..bundle.shape_derived_count],
-                                                                                                @bundle.shape_declared_memberships[..bundle.shape_declared_count]
+                                                                                                shape_inherited_memberships,
+                                                                                                shape_derived_memberships,
+                                                                                                shape_declared_memberships
                                                                                             );
                                                                                             transition !memberships_ok {
                                                                                                 true ->
                                                                                                     |refusals|::cluster_refused(
                                                                                                         |refusals|::REFUSAL_CONTENT_RESULT_MEMBERSHIP_INVALID,
-                                                                                                        bundle.shape_declared_count
+                                                                                                        shape_declared_memberships.length
                                                                                                     ),
                                                                                                 false -> |refusals|::cluster_admitted(3u64, 11u64)
                                                                                             }
@@ -478,82 +563,97 @@ machine verify_content_quotients_and_forwarding(
     }
 }
 
-machine verify_closed_conformances_predicates_and_reach(
-    bundle: @MembershipAndContentVerificationBundle,
-    scratch: @mutable |refusals|::VerifierScratch
+// Stages 8–10: Closed conformances, closed predicates (full math/content/wide/float
+// slices + caller-owned work/value/float scratch), and closed reach
+// (`evaluate_reach_union_with_occurrences` over multi-word occurrence bitsets)
+// over caller-owned slices.
+public machine verify_closed_conformances_predicates_and_reach_slices(
+    config: @ClosedConformancesPredicatesReachScalarConfig,
+    conformance_param_kinds: @[u8],
+    conformance_expected_args: @[u64],
+    conformance_rows: @[|closed_conformances|::SchemaRowSummary],
+    predicate_props: @[|predicate_budget|::PropNode],
+    predicate_prop_children: @[u32],
+    predicate_scalars: @[|predicate_budget|::ScalarNode],
+    predicate_maths: @[|predicate_budget|::MathNode],
+    predicate_contents: @[|predicate_budget|::ContentNode],
+    predicate_content_children: @[u32],
+    predicate_wide: @[|bignum|::BigInt],
+    predicate_float_rows: @[|predicate_ieee|::FloatMeaningRow],
+    predicate_work_stack_scratch: @mutable [|predicate_budget|::BudgetWorkItem],
+    predicate_val_stack_scratch: @mutable [|bignum|::BigInt],
+    predicate_float_scratch: @mutable [|bignum|::ExactFloat],
+    reach_telescope_kinds: @[u8],
+    reach_telescope_params: @[|closed_reach|::TelescopeParam],
+    reach_services: @[|closed_reach|::ServiceDecl],
+    reach_parent_ids: @[u64],
+    reach_service_row: @[u64],
+    reach_callback_bindings: @[|closed_reach|::CallbackBinding],
+    reach_dependencies: @[u64],
+    reach_occurrences: @[u64]
 ) -> |refusals|::ClusterVerifyOutcome {
-    let bounds_ok: bool = bundle.conformance_param_kind_count <= 2u64 && bundle.conformance_row_count <= 2u64 && bundle.predicate_prop_count <= 4u64
-        && bundle.predicate_prop_child_count <= 4u64 && bundle.predicate_scalar_count <= 4u64 && (bundle.predicate_root_id as u64) < bundle.predicate_prop_count
-        && bundle.reach_telescope_count <= 2u64 && bundle.reach_service_count <= 4u64 && bundle.reach_parent_id_count <= 4u64 && bundle.reach_service_row_len <= 4u64
-        && bundle.reach_callback_binding_count <= 2u64 && bundle.reach_dependency_count <= 2u64;
-    transition bounds_ok {
-        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 3u64),
-        true -> {
-            let empty_u64: [u64; 0] = [];
+    transition (config.predicate_root_id as u64) >= predicate_props.length {
+        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 3u64),
+        false -> {
             let class_status: u32 = |closed_conformances|::validate_schema_classification(
-                bundle.conformance_schema_kind,
-                bundle.conformance_lifetime_param_count,
-                @bundle.conformance_param_kinds[..bundle.conformance_param_kind_count],
-                false,
-                @empty_u64[..]
+                config.conformance_schema_kind,
+                config.conformance_lifetime_param_count,
+                conformance_param_kinds,
+                config.conformance_has_closure,
+                conformance_expected_args
             );
             transition class_status != |closed_conformances|::ERR_OK {
                 true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CLOSED_SCHEMA_CLASSIFICATION_INVALID, class_status as u64),
                 false -> {
                     let coverage_status: u32 = |closed_conformances|::validate_schema_row_coverage(
-                        bundle.conformance_schema_kind,
-                        bundle.conformance_schema_id,
-                        bundle.conformance_expected_realization,
-                        @empty_u64[..],
-                        @bundle.conformance_rows[..bundle.conformance_row_count]
+                        config.conformance_schema_kind,
+                        config.conformance_schema_id,
+                        config.conformance_expected_realization,
+                        conformance_expected_args,
+                        conformance_rows
                     );
                     transition coverage_status != |closed_conformances|::ERR_OK {
                         true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CLOSED_SCHEMA_COVERAGE_INVALID, coverage_status as u64),
                         false -> {
-                            let purity_status: u32 = |closed_conformances|::validate_clause_contract_purity(bundle.conformance_clause_purity);
+                            let purity_status: u32 = |closed_conformances|::validate_clause_contract_purity(config.conformance_clause_purity);
                             transition purity_status != |closed_conformances|::ERR_OK {
                                 true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CLOSED_CLAUSE_IMPURE, purity_status as u64),
                                 false -> {
-                                    let effects_status: u32 = |closed_conformances|::validate_selected_effects_match(bundle.conformance_selected_effects);
+                                    let effects_status: u32 = |closed_conformances|::validate_selected_effects_match(config.conformance_selected_effects);
                                     transition effects_status != |closed_conformances|::ERR_OK {
                                         true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CLOSED_EFFECTS_MISMATCH, effects_status as u64),
                                         false -> {
-                                            let empty_maths: [|predicate_budget|::MathNode; 0] = [];
-                                            let empty_contents: [|predicate_budget|::ContentNode; 0] = [];
-                                            let empty_u32: [u32; 0] = [];
-                                            let empty_wide: [|bignum|::BigInt; 0] = [];
-                                            let empty_float_rows: [|predicate_ieee|::FloatMeaningRow; 0] = [];
                                             mutable budget: |predicate_budget|::PredicateBudget = |predicate_budget|::budget_new();
                                             let budget_ok: bool = |predicate_budget|::budget_charge_proposition(
                                                 @mutable budget,
-                                                @bundle.predicate_props[..bundle.predicate_prop_count],
-                                                @bundle.predicate_prop_children[..bundle.predicate_prop_child_count],
-                                                @bundle.predicate_scalars[..bundle.predicate_scalar_count],
-                                                @empty_maths[..],
-                                                @empty_contents[..],
-                                                @empty_u32[..],
-                                                @mutable scratch.predicate_work_stack[..],
-                                                bundle.predicate_root_id
+                                                predicate_props,
+                                                predicate_prop_children,
+                                                predicate_scalars,
+                                                predicate_maths,
+                                                predicate_contents,
+                                                predicate_content_children,
+                                                predicate_work_stack_scratch,
+                                                config.predicate_root_id
                                             );
                                             transition !budget_ok {
                                                 true ->
                                                     |refusals|::cluster_refused(
                                                         |refusals|::REFUSAL_CLOSED_PREDICATE_BUDGET_EXCEEDED,
-                                                        bundle.predicate_root_id as u64
+                                                        config.predicate_root_id as u64
                                                     ),
                                                 false -> {
                                                     mutable evaluator: |predicate_integer|::ClosedIntegerEvaluator = |predicate_integer|::evaluator_new();
                                                     let guard_result: |closed_predicates|::GuardResult = |closed_predicates|::closed_guard(
-                                                        @bundle.predicate_props[..bundle.predicate_prop_count],
-                                                        @bundle.predicate_prop_children[..bundle.predicate_prop_child_count],
-                                                        @bundle.predicate_scalars[..bundle.predicate_scalar_count],
-                                                        @empty_maths[..],
-                                                        @empty_wide[..],
-                                                        @mutable scratch.predicate_val_stack[..],
-                                                        @empty_float_rows[..],
-                                                        @mutable scratch.predicate_float_scratch[..],
+                                                        predicate_props,
+                                                        predicate_prop_children,
+                                                        predicate_scalars,
+                                                        predicate_maths,
+                                                        predicate_wide,
+                                                        predicate_val_stack_scratch,
+                                                        predicate_float_rows,
+                                                        predicate_float_scratch,
                                                         @mutable evaluator,
-                                                        bundle.predicate_root_id
+                                                        config.predicate_root_id
                                                     );
                                                     transition guard_result.status != |predicate_integer|::EVAL_OK || guard_result.truth != |predicate_ieee|::TRI_TRUE {
                                                         true ->
@@ -561,7 +661,65 @@ machine verify_closed_conformances_predicates_and_reach(
                                                                 |refusals|::REFUSAL_CLOSED_PREDICATE_UNCLOSED_OR_FALSE,
                                                                 guard_result.truth as u64
                                                             ),
-                                                        false -> verify_closed_reach_gates(bundle)
+                                                        false -> {
+                                                            let telescope_status: u8 = |closed_reach|::validate_telescope(
+                                                                reach_telescope_kinds,
+                                                                reach_telescope_params
+                                                            );
+                                                            transition telescope_status != |closed_reach|::CR_OK {
+                                                                true ->
+                                                                    |refusals|::cluster_refused(
+                                                                        |refusals|::REFUSAL_CLOSED_REACH_TELESCOPE_INVALID,
+                                                                        telescope_status as u64
+                                                                    ),
+                                                                false -> {
+                                                                    let service_row_status: u8 = |closed_reach|::validate_service_row(
+                                                                        reach_services,
+                                                                        reach_parent_ids,
+                                                                        reach_service_row,
+                                                                        0u64,
+                                                                        reach_service_row.length
+                                                                    );
+                                                                    transition service_row_status != |closed_reach|::CR_OK {
+                                                                        true ->
+                                                                            |refusals|::cluster_refused(
+                                                                                |refusals|::REFUSAL_CLOSED_REACH_SERVICE_ROW_INVALID,
+                                                                                service_row_status as u64
+                                                                            ),
+                                                                        false -> {
+                                                                            let callback_status: u8 = validate_callback_bindings_loop(
+                                                                                reach_callback_bindings,
+                                                                                0u64
+                                                                            );
+                                                                            transition callback_status != |closed_reach|::CR_OK {
+                                                                                true ->
+                                                                                    |refusals|::cluster_refused(
+                                                                                        |refusals|::REFUSAL_CLOSED_REACH_CALLBACK_EXCEEDS_BOUND,
+                                                                                        callback_status as u64
+                                                                                    ),
+                                                                                false -> {
+                                                                                    let union_result: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(
+                                                                                        config.reach_concrete_mask,
+                                                                                        reach_dependencies,
+                                                                                        reach_callback_bindings,
+                                                                                        reach_occurrences,
+                                                                                        config.reach_published_ceiling_mask
+                                                                                    );
+                                                                                    transition union_result.status != |closed_reach|::CR_OK {
+                                                                                        true ->
+                                                                                            |refusals|::cluster_refused(
+                                                                                                |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING,
+                                                                                                union_result.status as u64
+                                                                                            ),
+                                                                                        false -> |refusals|::cluster_admitted(3u64, 10u64)
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -577,72 +735,172 @@ machine verify_closed_conformances_predicates_and_reach(
     }
 }
 
-machine verify_closed_reach_gates(
-    bundle: @MembershipAndContentVerificationBundle
-) -> |refusals|::ClusterVerifyOutcome
-    requires bundle.reach_telescope_count <= 2u64
-    requires bundle.reach_service_count <= 4u64
-    requires bundle.reach_parent_id_count <= 4u64
-    requires bundle.reach_service_row_len <= 4u64
-    requires bundle.reach_callback_binding_count <= 2u64
-    requires bundle.reach_dependency_count <= 2u64
-{
-    let telescope_status: u8 = |closed_reach|::validate_telescope(
-        @bundle.reach_telescope_kinds[..bundle.reach_telescope_count],
-        @bundle.reach_telescope_params[..bundle.reach_telescope_count]
-    );
-    transition telescope_status != |closed_reach|::CR_OK {
-        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CLOSED_REACH_TELESCOPE_INVALID, telescope_status as u64),
-        false -> {
-            let service_row_status: u8 = |closed_reach|::validate_service_row(
-                @bundle.reach_services[..bundle.reach_service_count],
-                @bundle.reach_parent_ids[..bundle.reach_parent_id_count],
-                @bundle.reach_service_row[..bundle.reach_service_row_len],
-                0u64,
-                bundle.reach_service_row_len
-            );
-            transition service_row_status != |closed_reach|::CR_OK {
-                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CLOSED_REACH_SERVICE_ROW_INVALID, service_row_status as u64),
-                false -> {
-                    let callback_status: u8 = validate_callback_bindings_loop(@bundle.reach_callback_bindings[..bundle.reach_callback_binding_count], 0u64);
-                    transition callback_status != |closed_reach|::CR_OK {
-                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CLOSED_REACH_CALLBACK_EXCEEDS_BOUND, callback_status as u64),
-                        false -> {
-                            let union_result: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union(
-                                bundle.reach_concrete_mask,
-                                @bundle.reach_dependencies[..bundle.reach_dependency_count],
-                                @bundle.reach_callback_bindings[..bundle.reach_callback_binding_count],
-                                bundle.reach_called_mask,
-                                bundle.reach_forwarded_mask,
-                                bundle.reach_published_ceiling_mask
-                            );
-                            transition union_result.status != |closed_reach|::CR_OK {
-                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING, union_result.status as u64),
-                                false -> |refusals|::cluster_admitted(3u64, 10u64)
-                            }
-                        }
-                    }
-                }
-            }
+// ---------- Legacy Fixed-Capacity Delegation Helpers ----------
+
+machine verify_membership_cluster(
+    bundle: @MembershipAndContentVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::ClusterVerifyOutcome {
+    let bounds_ok: bool = bundle.contract_domain_count <= 2u64 && bundle.contract_mutable_pair_count <= 2u64 && bundle.contract_whole_pool_count <= 2u64
+        && bundle.promise_domain_count <= 2u64 && bundle.promise_required_fact_count <= 2u64 && bundle.promise_selected_explicit_count <= 2u64
+        && bundle.promise_selected_declared_count <= 2u64 && bundle.promise_domain_edge_count <= 2u64 && bundle.state_dep_pool_count <= 2u64 && bundle.state_write_count <= 2u64
+        && bundle.validation_roster_count <= 4u64 && bundle.validation_domain_count <= 4u64;
+    transition bounds_ok {
+        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 1u64),
+        true -> {
+            let empty_u64: [u64; 0] = [];
+            let empty_proj: [|membership_contracts|::ProjectedQual; 0] = [];
+            let empty_path_segs: [|membership_contracts|::PathSeg; 0] = [];
+            mutable promise_visited: [u64; 16];
+            let cfg: MembershipClusterScalarConfig = MembershipClusterScalarConfig {
+                contract_formal_result: bundle.contract_formal_result,
+                contract_actual_result: bundle.contract_actual_result,
+                contract_fact_row: bundle.contract_fact_row,
+                contract_resolved_tip_carrier: bundle.contract_resolved_tip_carrier,
+                promise_machine_id: bundle.promise_machine_id,
+                promise_result_spec: bundle.promise_result_spec,
+                promise_candidate: bundle.promise_candidate,
+                promise_actual_domain_id: bundle.promise_actual_domain_id,
+                promise_required_domain_id: bundle.promise_required_domain_id,
+                state_location: bundle.state_location,
+                state_source_location: bundle.state_source_location,
+                state_destination_location: bundle.state_destination_location,
+                state_referent_location: bundle.state_referent_location,
+                state_written_location: bundle.state_written_location,
+                state_fact_entry: bundle.state_fact_entry,
+                state_unknown_writes: bundle.state_unknown_writes,
+                validation_target_domain_id: bundle.validation_target_domain_id
+            };
+            verify_membership_cluster_slices(
+                @cfg,
+                @bundle.contract_domains[..bundle.contract_domain_count],
+                @empty_u64[..],
+                @empty_u64[..],
+                @mutable scratch.membership_bound_path[..],
+                @bundle.contract_mutable_pairs[..bundle.contract_mutable_pair_count],
+                @bundle.contract_whole_pool[..bundle.contract_whole_pool_count],
+                @empty_proj[..],
+                @empty_path_segs[..],
+                @mutable scratch.membership_restored_facts[..],
+                @bundle.promise_domains[..bundle.promise_domain_count],
+                @bundle.promise_required_facts[..bundle.promise_required_fact_count],
+                @bundle.promise_selected_explicit[..bundle.promise_selected_explicit_count],
+                @bundle.promise_selected_declared[..bundle.promise_selected_declared_count],
+                @bundle.promise_domain_edges[..bundle.promise_domain_edge_count],
+                @mutable promise_visited[..],
+                @bundle.state_dep_pool[..bundle.state_dep_pool_count],
+                @bundle.state_writes[..bundle.state_write_count],
+                @bundle.validation_roster[..bundle.validation_roster_count],
+                @bundle.validation_domains[..bundle.validation_domain_count]
+            )
         }
     }
 }
 
-machine validate_callback_bindings_loop(
-    bindings: @[|closed_reach|::CallbackBinding],
-    binding_index: u64
-) -> u8
-    requires binding_index <= bindings.length
-    terminates by bindings.length - binding_index
-{
-    transition binding_index < bindings.length {
-        false -> |closed_reach|::CR_OK,
+machine verify_content_quotients_and_forwarding(
+    bundle: @MembershipAndContentVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::ClusterVerifyOutcome {
+    let bounds_ok: bool = bundle.interval_input_count <= 4u64 && bundle.interval_output_count <= 4u64 && bundle.opacity_node_count >= 1u64 && bundle.opacity_node_count <= 4u64
+        && bundle.opacity_edge_count <= 4u64 && bundle.forwarding_entry_claim_count <= 2u64 && bundle.forwarding_op_count <= 2u64 && bundle.forwarding_block_count <= 2u64
+        && bundle.shape_parent_operand_count <= 2u64 && bundle.shape_inherited_count <= 2u64 && bundle.shape_derived_count <= 2u64 && bundle.shape_declared_count <= 2u64;
+    transition bounds_ok {
+        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 2u64),
         true -> {
-            let binding_status: u8 = |closed_reach|::validate_callback_binding(bindings[binding_index]);
-            transition binding_status != |closed_reach|::CR_OK {
-                true -> binding_status,
-                false -> validate_callback_bindings_loop(bindings, binding_index + 1u64)
-            }
+            let cfg: ContentQuotientsForwardingScalarConfig = ContentQuotientsForwardingScalarConfig {
+                quotient_rep_check: bundle.quotient_rep_check,
+                quotient_carrier_owns_linear: bundle.quotient_carrier_owns_linear,
+                quotient_carrier_kind: bundle.quotient_carrier_kind,
+                quotient_carrier_has_custody_field: bundle.quotient_carrier_has_custody_field,
+                opacity_source_id: bundle.opacity_source_id,
+                opacity_segment_kind: bundle.opacity_segment_kind,
+                opacity_view_target_id: bundle.opacity_view_target_id,
+                opacity_window_tip_id: bundle.opacity_window_tip_id,
+                opacity_fuel: 16u64,
+                opacity_op_spec: bundle.opacity_op_spec,
+                opacity_case_has_tip: bundle.opacity_case_has_tip,
+                opacity_case_tip_is_opaque: bundle.opacity_case_tip_is_opaque,
+                forwarding_law: bundle.forwarding_law,
+                forwarding_result_place: bundle.forwarding_result_place,
+                forwarding_formal_is_owned: bundle.forwarding_formal_is_owned,
+                shape_source_operand: bundle.shape_source_operand,
+                shape_result_place: bundle.shape_result_place
+            };
+            verify_content_quotients_and_forwarding_slices(
+                @cfg,
+                @bundle.interval_inputs[..bundle.interval_input_count],
+                @bundle.interval_outputs[..bundle.interval_output_count],
+                @bundle.opacity_nodes[..bundle.opacity_node_count],
+                @bundle.opacity_edges[..bundle.opacity_edge_count],
+                @mutable scratch.quotient_visited[..bundle.opacity_node_count],
+                @mutable scratch.quotient_stack[..bundle.opacity_node_count],
+                @bundle.forwarding_entry_claims[..bundle.forwarding_entry_claim_count],
+                @bundle.forwarding_ops[..bundle.forwarding_op_count],
+                @bundle.forwarding_blocks[..bundle.forwarding_block_count],
+                @bundle.shape_parent_operands[..bundle.shape_parent_operand_count],
+                @bundle.shape_inherited_memberships[..bundle.shape_inherited_count],
+                @bundle.shape_derived_memberships[..bundle.shape_derived_count],
+                @bundle.shape_declared_memberships[..bundle.shape_declared_count]
+            )
+        }
+    }
+}
+
+machine verify_closed_conformances_predicates_and_reach(
+    bundle: @MembershipAndContentVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::ClusterVerifyOutcome {
+    let bounds_ok: bool = bundle.conformance_param_kind_count <= 2u64 && bundle.conformance_row_count <= 2u64 && bundle.predicate_prop_count <= 4u64
+        && bundle.predicate_prop_child_count <= 4u64 && bundle.predicate_scalar_count <= 4u64 && (bundle.predicate_root_id as u64) < bundle.predicate_prop_count
+        && bundle.reach_telescope_count <= 2u64 && bundle.reach_service_count <= 4u64 && bundle.reach_parent_id_count <= 4u64 && bundle.reach_service_row_len <= 4u64
+        && bundle.reach_callback_binding_count <= 2u64 && bundle.reach_dependency_count <= 2u64;
+    transition bounds_ok {
+        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 3u64),
+        true -> {
+            let empty_u64: [u64; 0] = [];
+            let empty_maths: [|predicate_budget|::MathNode; 0] = [];
+            let empty_contents: [|predicate_budget|::ContentNode; 0] = [];
+            let empty_u32: [u32; 0] = [];
+            let empty_wide: [|bignum|::BigInt; 0] = [];
+            let empty_float_rows: [|predicate_ieee|::FloatMeaningRow; 0] = [];
+            let occurrences: [u64; 1] = [bundle.reach_called_mask | bundle.reach_forwarded_mask];
+            let cfg: ClosedConformancesPredicatesReachScalarConfig = ClosedConformancesPredicatesReachScalarConfig {
+                conformance_schema_kind: bundle.conformance_schema_kind,
+                conformance_lifetime_param_count: bundle.conformance_lifetime_param_count,
+                conformance_has_closure: false,
+                conformance_schema_id: bundle.conformance_schema_id,
+                conformance_expected_realization: bundle.conformance_expected_realization,
+                conformance_clause_purity: bundle.conformance_clause_purity,
+                conformance_selected_effects: bundle.conformance_selected_effects,
+                predicate_root_id: bundle.predicate_root_id,
+                reach_concrete_mask: bundle.reach_concrete_mask,
+                reach_published_ceiling_mask: bundle.reach_published_ceiling_mask
+            };
+            verify_closed_conformances_predicates_and_reach_slices(
+                @cfg,
+                @bundle.conformance_param_kinds[..bundle.conformance_param_kind_count],
+                @empty_u64[..],
+                @bundle.conformance_rows[..bundle.conformance_row_count],
+                @bundle.predicate_props[..bundle.predicate_prop_count],
+                @bundle.predicate_prop_children[..bundle.predicate_prop_child_count],
+                @bundle.predicate_scalars[..bundle.predicate_scalar_count],
+                @empty_maths[..],
+                @empty_contents[..],
+                @empty_u32[..],
+                @empty_wide[..],
+                @empty_float_rows[..],
+                @mutable scratch.predicate_work_stack[..],
+                @mutable scratch.predicate_val_stack[..],
+                @mutable scratch.predicate_float_scratch[..],
+                @bundle.reach_telescope_kinds[..bundle.reach_telescope_count],
+                @bundle.reach_telescope_params[..bundle.reach_telescope_count],
+                @bundle.reach_services[..bundle.reach_service_count],
+                @bundle.reach_parent_ids[..bundle.reach_parent_id_count],
+                @bundle.reach_service_row[..bundle.reach_service_row_len],
+                @bundle.reach_callback_bindings[..bundle.reach_callback_binding_count],
+                @bundle.reach_dependencies[..bundle.reach_dependency_count],
+                @occurrences[..]
+            )
         }
     }
 }

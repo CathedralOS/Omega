@@ -37,7 +37,9 @@ use {content_quotient_opacity}/content_quotient_opacity.omg as quotient_opacity;
 use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
 use {psi_semantics_content_forwarding_and_shape}/content_shape_and_memberships.omg as content_shape;
 use {closed_conformances}/closed_conformances.omg;
+use {omega_bignum}/bignum.omg;
 use {psi_closed_predicates}/budget.omg as predicate_budget;
+use {psi_closed_predicates}/ieee.omg as predicate_ieee;
 use {psi_closed_predicates}/integer.omg as predicate_integer;
 use {closed_reach}/closed_reach.omg;
 use refusals.omg;
@@ -3029,4 +3031,538 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
         @mutable owned_seen[..]
     );
     expect_cluster_refusal(cycle_owned, |refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE);
+}
+
+// ---------- Cluster 3 Unbounded Slice-Stage Helpers & Tests ----------
+
+machine init_promise_domain_edge_chain(
+    edges: @mutable [|membership_promises|::DomainEdge],
+    count: u64,
+    idx: u64
+)
+    requires count <= 32u64
+    requires count <= edges.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            edges[idx] = |membership_promises|::DomainEdge {
+                domain_kind: |membership_promises|::DOM_STRUCTURAL,
+                from_id: 13u64 + idx,
+                req_id: 12u64 + idx
+            };
+            init_promise_domain_edge_chain(edges, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_unit_interval_partition(
+    outputs: @mutable [|content_intervals|::HalfOpenInterval],
+    count: u64,
+    idx: u64
+)
+    requires count <= 64u64
+    requires count <= outputs.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            outputs[idx] = |content_intervals|::HalfOpenInterval { start: idx, end: idx + 1u64 };
+            init_unit_interval_partition(outputs, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_quotient_opacity_chain(
+    nodes: @mutable [|quotient_opacity|::QuotientTypeNode],
+    edges: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 64u64
+    requires count <= nodes.length
+    requires count - 1u64 <= edges.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            match idx + 1u64 < count {
+                true -> {
+                    nodes[idx] = |quotient_opacity|::QuotientTypeNode {
+                        present: true,
+                        is_opaque_quotient: false,
+                        shape_kind: |quotient_opacity|::SHAPE_FIXED_ARRAY,
+                        child_start: idx,
+                        child_end: idx + 1u64
+                    };
+                    edges[idx] = idx + 1u64;
+                },
+                false -> {
+                    nodes[idx] = |quotient_opacity|::QuotientTypeNode {
+                        present: true,
+                        is_opaque_quotient: false,
+                        shape_kind: |quotient_opacity|::SHAPE_LEAF,
+                        child_start: 0u64,
+                        child_end: 0u64
+                    };
+                }
+            };
+            init_quotient_opacity_chain(nodes, edges, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_closed_reach_services_chain(
+    services: @mutable [|closed_reach|::ServiceDecl],
+    parent_ids: @mutable [u64],
+    row: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 16u64
+    requires count <= services.length
+    requires count - 1u64 <= parent_ids.length
+    requires count <= row.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> {
+                    services[idx] = |closed_reach|::ServiceDecl { id: 1u64, parents_start: 0u64, parents_len: 0u64 };
+                },
+                false -> {
+                    services[idx] = |closed_reach|::ServiceDecl { id: idx + 1u64, parents_start: idx - 1u64, parents_len: 1u64 };
+                    parent_ids[idx - 1u64] = idx;
+                }
+            };
+            row[idx] = idx + 1u64;
+            init_closed_reach_services_chain(services, parent_ids, row, count, idx + 1u64)
+        }
+    }
+}
+
+machine fill_callback_bindings(
+    bindings: @mutable [|closed_reach|::CallbackBinding],
+    template: |closed_reach|::CallbackBinding,
+    idx: u64
+)
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    transition idx == bindings.length {
+        true -> {},
+        false -> {
+            bindings[idx] = template;
+            fill_callback_bindings(bindings, template, idx + 1u64)
+        }
+    }
+}
+
+public machine test_cluster3_stage1_4_membership_slices(
+    scratch: @mutable |refusals|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap
+{
+    let base: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
+    let base_ok: bool = match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@base, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(base_ok);
+
+    // 20-edge domain supply chain 32 -> 31 -> ... -> 12 (> 16 legacy visited cap).
+    mutable edges: [|membership_promises|::DomainEdge; 20];
+    init_promise_domain_edge_chain(@mutable edges[..], 20u64, 0u64);
+    mutable visited: [u64; 24];
+
+    let empty_u64: [u64; 0] = [];
+    let empty_proj: [|membership_contracts|::ProjectedQual; 0] = [];
+    let empty_path_segs: [|membership_contracts|::PathSeg; 0] = [];
+
+    let cfg: |membership_and_content_verifier|::MembershipClusterScalarConfig = |membership_and_content_verifier|::MembershipClusterScalarConfig {
+        contract_formal_result: base.contract_formal_result,
+        contract_actual_result: base.contract_actual_result,
+        contract_fact_row: base.contract_fact_row,
+        contract_resolved_tip_carrier: base.contract_resolved_tip_carrier,
+        promise_machine_id: base.promise_machine_id,
+        promise_result_spec: base.promise_result_spec,
+        promise_candidate: base.promise_candidate,
+        promise_actual_domain_id: 32u64,
+        promise_required_domain_id: 12u64,
+        state_location: base.state_location,
+        state_source_location: base.state_source_location,
+        state_destination_location: base.state_destination_location,
+        state_referent_location: base.state_referent_location,
+        state_written_location: base.state_written_location,
+        state_fact_entry: base.state_fact_entry,
+        state_unknown_writes: base.state_unknown_writes,
+        validation_target_domain_id: base.validation_target_domain_id
+    };
+
+    let ok_res: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_membership_cluster_slices(
+        @cfg,
+        @base.contract_domains[0u64..1u64],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable scratch.membership_bound_path[..],
+        @base.contract_mutable_pairs[0u64..1u64],
+        @base.contract_whole_pool[0u64..1u64],
+        @empty_proj[..],
+        @empty_path_segs[..],
+        @mutable scratch.membership_restored_facts[..],
+        @base.promise_domains[0u64..1u64],
+        @base.promise_required_facts[0u64..1u64],
+        @base.promise_selected_explicit[0u64..1u64],
+        @base.promise_selected_declared[0u64..1u64],
+        @edges[..],
+        @mutable visited[..],
+        @base.state_dep_pool[0u64..1u64],
+        @base.state_writes[0u64..1u64],
+        @base.validation_roster[0u64..2u64],
+        @base.validation_domains[0u64..2u64]
+    );
+    let ok_adm: bool = match ok_res {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(ok_adm);
+
+    // Negative twin: undersized promise_visited_scratch (16 < 21) fails closed.
+    let small_vis: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_membership_cluster_slices(
+        @cfg,
+        @base.contract_domains[0u64..1u64],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable scratch.membership_bound_path[..],
+        @base.contract_mutable_pairs[0u64..1u64],
+        @base.contract_whole_pool[0u64..1u64],
+        @empty_proj[..],
+        @empty_path_segs[..],
+        @mutable scratch.membership_restored_facts[..],
+        @base.promise_domains[0u64..1u64],
+        @base.promise_required_facts[0u64..1u64],
+        @base.promise_selected_explicit[0u64..1u64],
+        @base.promise_selected_declared[0u64..1u64],
+        @edges[..],
+        @mutable visited[0u64..16u64],
+        @base.state_dep_pool[0u64..1u64],
+        @base.state_writes[0u64..1u64],
+        @base.validation_roster[0u64..2u64],
+        @base.validation_domains[0u64..2u64]
+    );
+    expect_cluster_refusal(small_vis, |refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED);
+
+    // Negative twin: breaking edge 0 (13 -> 12) at depth 20 fails closed.
+    edges[0u64].req_id = 999u64;
+    let broken_chain: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_membership_cluster_slices(
+        @cfg,
+        @base.contract_domains[0u64..1u64],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable scratch.membership_bound_path[..],
+        @base.contract_mutable_pairs[0u64..1u64],
+        @base.contract_whole_pool[0u64..1u64],
+        @empty_proj[..],
+        @empty_path_segs[..],
+        @mutable scratch.membership_restored_facts[..],
+        @base.promise_domains[0u64..1u64],
+        @base.promise_required_facts[0u64..1u64],
+        @base.promise_selected_explicit[0u64..1u64],
+        @base.promise_selected_declared[0u64..1u64],
+        @edges[..],
+        @mutable visited[..],
+        @base.state_dep_pool[0u64..1u64],
+        @base.state_writes[0u64..1u64],
+        @base.validation_roster[0u64..2u64],
+        @base.validation_domains[0u64..2u64]
+    );
+    expect_cluster_refusal(broken_chain, |refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED);
+}
+
+public machine test_cluster3_stage5_7_content_quotients_slices(
+    scratch: @mutable |refusals|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap
+{
+    let base: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
+    let base_ok: bool = match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@base, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(base_ok);
+
+    // 20 output intervals partitioning [0, 20) (> 16 legacy interval_partition_conserved cap),
+    // and 20 quotient opacity nodes with fuel 32 (> 16 legacy fuel & > 4 bundle cap).
+    let iv_inputs: [|content_intervals|::HalfOpenInterval; 1] = [|content_intervals|::HalfOpenInterval { start: 0u64, end: 20u64 }];
+    mutable iv_outputs: [|content_intervals|::HalfOpenInterval; 20];
+    init_unit_interval_partition(@mutable iv_outputs[..], 20u64, 0u64);
+
+    mutable op_nodes: [|quotient_opacity|::QuotientTypeNode; 20];
+    mutable op_edges: [u64; 19];
+    init_quotient_opacity_chain(@mutable op_nodes[..], @mutable op_edges[..], 20u64, 0u64);
+    mutable op_visited: [bool; 20];
+    mutable op_stack: [u64; 20];
+
+    let empty_derived: [|content_shape|::PathMembership; 0] = [];
+
+    let cfg: |membership_and_content_verifier|::ContentQuotientsForwardingScalarConfig = |membership_and_content_verifier|::ContentQuotientsForwardingScalarConfig {
+        quotient_rep_check: base.quotient_rep_check,
+        quotient_carrier_owns_linear: base.quotient_carrier_owns_linear,
+        quotient_carrier_kind: base.quotient_carrier_kind,
+        quotient_carrier_has_custody_field: base.quotient_carrier_has_custody_field,
+        opacity_source_id: 0u64,
+        opacity_segment_kind: |quotient_opacity|::SEG_REPRESENTATION_VIEW,
+        opacity_view_target_id: 0u64,
+        opacity_window_tip_id: 0u64,
+        opacity_fuel: 32u64,
+        opacity_op_spec: base.opacity_op_spec,
+        opacity_case_has_tip: base.opacity_case_has_tip,
+        opacity_case_tip_is_opaque: base.opacity_case_tip_is_opaque,
+        forwarding_law: base.forwarding_law,
+        forwarding_result_place: base.forwarding_result_place,
+        forwarding_formal_is_owned: base.forwarding_formal_is_owned,
+        shape_source_operand: base.shape_source_operand,
+        shape_result_place: base.shape_result_place
+    };
+
+    let ok_res: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_content_quotients_and_forwarding_slices(
+        @cfg,
+        @iv_inputs[..],
+        @iv_outputs[..],
+        @op_nodes[..],
+        @op_edges[..],
+        @mutable op_visited[..],
+        @mutable op_stack[..],
+        @base.forwarding_entry_claims[0u64..1u64],
+        @base.forwarding_ops[0u64..1u64],
+        @base.forwarding_blocks[0u64..1u64],
+        @base.shape_parent_operands[0u64..1u64],
+        @base.shape_inherited_memberships[0u64..1u64],
+        @empty_derived[..],
+        @base.shape_declared_memberships[0u64..1u64]
+    );
+    let ok_adm: bool = match ok_res {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(ok_adm);
+
+    // Negative twin: undersized opacity_visited_scratch (16 < 20) fails closed.
+    let small_vis: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_content_quotients_and_forwarding_slices(
+        @cfg,
+        @iv_inputs[..],
+        @iv_outputs[..],
+        @op_nodes[..],
+        @op_edges[..],
+        @mutable op_visited[0u64..16u64],
+        @mutable op_stack[..],
+        @base.forwarding_entry_claims[0u64..1u64],
+        @base.forwarding_ops[0u64..1u64],
+        @base.forwarding_blocks[0u64..1u64],
+        @base.shape_parent_operands[0u64..1u64],
+        @base.shape_inherited_memberships[0u64..1u64],
+        @empty_derived[..],
+        @base.shape_declared_memberships[0u64..1u64]
+    );
+    expect_cluster_refusal(small_vis, |refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED);
+
+    // Negative twin: dropping output interval 19 breaks partition conservation.
+    let bad_part: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_content_quotients_and_forwarding_slices(
+        @cfg,
+        @iv_inputs[..],
+        @iv_outputs[0u64..19u64],
+        @op_nodes[..],
+        @op_edges[..],
+        @mutable op_visited[..],
+        @mutable op_stack[..],
+        @base.forwarding_entry_claims[0u64..1u64],
+        @base.forwarding_ops[0u64..1u64],
+        @base.forwarding_blocks[0u64..1u64],
+        @base.shape_parent_operands[0u64..1u64],
+        @base.shape_inherited_memberships[0u64..1u64],
+        @empty_derived[..],
+        @base.shape_declared_memberships[0u64..1u64]
+    );
+    expect_cluster_refusal(bad_part, |refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED);
+
+    // Negative twin: opaque leaf at depth 19 (beyond legacy 16 fuel & 4 bundle cap) leaks.
+    op_nodes[19u64].is_opaque_quotient = true;
+    let leak_res: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_content_quotients_and_forwarding_slices(
+        @cfg,
+        @iv_inputs[..],
+        @iv_outputs[..],
+        @op_nodes[..],
+        @op_edges[..],
+        @mutable op_visited[..],
+        @mutable op_stack[..],
+        @base.forwarding_entry_claims[0u64..1u64],
+        @base.forwarding_ops[0u64..1u64],
+        @base.forwarding_blocks[0u64..1u64],
+        @base.shape_parent_operands[0u64..1u64],
+        @base.shape_inherited_memberships[0u64..1u64],
+        @empty_derived[..],
+        @base.shape_declared_memberships[0u64..1u64]
+    );
+    expect_cluster_refusal(leak_res, |refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK);
+}
+
+public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
+    scratch: @mutable |refusals|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap
+{
+    let base: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
+    let base_ok: bool = match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@base, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(base_ok);
+
+    // 6 services (> 4 legacy bundle cap) and binder 70 (> 63 legacy single-word occurrence cap)
+    // tracked in word 1 of the multi-word occurrences bitset.
+    mutable services: [|closed_reach|::ServiceDecl; 6];
+    mutable parent_ids: [u64; 5];
+    mutable service_row: [u64; 6];
+    init_closed_reach_services_chain(@mutable services[..], @mutable parent_ids[..], @mutable service_row[..], 6u64, 0u64);
+
+    mutable bindings: [|closed_reach|::CallbackBinding; 71];
+    fill_callback_bindings(@mutable bindings[..], base.reach_callback_bindings[0u64], 0u64);
+    bindings[70u64].has_nominal_requirement = false;
+    let deps: [u64; 1] = [70u64];
+    let occ_present: [u64; 2] = [0u64, 1u64 << 6u64];
+    let occ_missing: [u64; 2] = [0u64, 0u64];
+
+    let empty_u8: [u8; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_maths: [|predicate_budget|::MathNode; 0] = [];
+    let empty_contents: [|predicate_budget|::ContentNode; 0] = [];
+    let empty_wide: [|bignum|::BigInt; 0] = [];
+    let empty_float_rows: [|predicate_ieee|::FloatMeaningRow; 0] = [];
+
+    let cfg: |membership_and_content_verifier|::ClosedConformancesPredicatesReachScalarConfig = |membership_and_content_verifier|::ClosedConformancesPredicatesReachScalarConfig {
+        conformance_schema_kind: base.conformance_schema_kind,
+        conformance_lifetime_param_count: base.conformance_lifetime_param_count,
+        conformance_has_closure: false,
+        conformance_schema_id: base.conformance_schema_id,
+        conformance_expected_realization: base.conformance_expected_realization,
+        conformance_clause_purity: base.conformance_clause_purity,
+        conformance_selected_effects: base.conformance_selected_effects,
+        predicate_root_id: base.predicate_root_id,
+        reach_concrete_mask: base.reach_concrete_mask,
+        reach_published_ceiling_mask: base.reach_published_ceiling_mask
+    };
+
+    let ok_res: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_closed_conformances_predicates_and_reach_slices(
+        @cfg,
+        @empty_u8[..],
+        @empty_u64[..],
+        @base.conformance_rows[0u64..1u64],
+        @base.predicate_props[0u64..1u64],
+        @empty_u32[..],
+        @base.predicate_scalars[0u64..2u64],
+        @empty_maths[..],
+        @empty_contents[..],
+        @empty_u32[..],
+        @empty_wide[..],
+        @empty_float_rows[..],
+        @mutable scratch.predicate_work_stack[..],
+        @mutable scratch.predicate_val_stack[..],
+        @mutable scratch.predicate_float_scratch[..],
+        @base.reach_telescope_kinds[0u64..1u64],
+        @base.reach_telescope_params[0u64..1u64],
+        @services[..],
+        @parent_ids[..],
+        @service_row[..],
+        @bindings[..],
+        @deps[..],
+        @occ_present[..]
+    );
+    let ok_adm: bool = match ok_res {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(ok_adm);
+
+    // Negative twin: missing occurrence bit 70 in word 1 fails closed.
+    let missing_occ: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_closed_conformances_predicates_and_reach_slices(
+        @cfg,
+        @empty_u8[..],
+        @empty_u64[..],
+        @base.conformance_rows[0u64..1u64],
+        @base.predicate_props[0u64..1u64],
+        @empty_u32[..],
+        @base.predicate_scalars[0u64..2u64],
+        @empty_maths[..],
+        @empty_contents[..],
+        @empty_u32[..],
+        @empty_wide[..],
+        @empty_float_rows[..],
+        @mutable scratch.predicate_work_stack[..],
+        @mutable scratch.predicate_val_stack[..],
+        @mutable scratch.predicate_float_scratch[..],
+        @base.reach_telescope_kinds[0u64..1u64],
+        @base.reach_telescope_params[0u64..1u64],
+        @services[..],
+        @parent_ids[..],
+        @service_row[..],
+        @bindings[..],
+        @deps[..],
+        @occ_missing[..]
+    );
+    expect_cluster_refusal(missing_occ, |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING);
+
+    // Negative twin: out-of-range predicate_root_id fails closed.
+    let bad_root_cfg: |membership_and_content_verifier|::ClosedConformancesPredicatesReachScalarConfig = |membership_and_content_verifier|::ClosedConformancesPredicatesReachScalarConfig {
+        conformance_schema_kind: base.conformance_schema_kind,
+        conformance_lifetime_param_count: base.conformance_lifetime_param_count,
+        conformance_has_closure: false,
+        conformance_schema_id: base.conformance_schema_id,
+        conformance_expected_realization: base.conformance_expected_realization,
+        conformance_clause_purity: base.conformance_clause_purity,
+        conformance_selected_effects: base.conformance_selected_effects,
+        predicate_root_id: 5u32,
+        reach_concrete_mask: base.reach_concrete_mask,
+        reach_published_ceiling_mask: base.reach_published_ceiling_mask
+    };
+    let bad_root: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_closed_conformances_predicates_and_reach_slices(
+        @bad_root_cfg,
+        @empty_u8[..],
+        @empty_u64[..],
+        @base.conformance_rows[0u64..1u64],
+        @base.predicate_props[0u64..1u64],
+        @empty_u32[..],
+        @base.predicate_scalars[0u64..2u64],
+        @empty_maths[..],
+        @empty_contents[..],
+        @empty_u32[..],
+        @empty_wide[..],
+        @empty_float_rows[..],
+        @mutable scratch.predicate_work_stack[..],
+        @mutable scratch.predicate_val_stack[..],
+        @mutable scratch.predicate_float_scratch[..],
+        @base.reach_telescope_kinds[0u64..1u64],
+        @base.reach_telescope_params[0u64..1u64],
+        @services[..],
+        @parent_ids[..],
+        @service_row[..],
+        @bindings[..],
+        @deps[..],
+        @occ_present[..]
+    );
+    expect_cluster_refusal(bad_root, |refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED);
 }
