@@ -468,7 +468,6 @@ impl PlannedTest {
         self.target
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_cohort(
         stage: &ProductStage<'_>,
         cohort_id: usize,
@@ -658,7 +657,6 @@ impl PlannedTest {
         results
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_single(
         stage: &ProductStage<'_>,
         roster_index: usize,

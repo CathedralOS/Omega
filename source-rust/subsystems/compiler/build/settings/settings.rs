@@ -117,7 +117,6 @@ fn label<'instance>(
         .ok_or_else(|| "Build result declaration has no descriptor label".to_owned())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn read_field(
     instance: &TerminalInstance<'_, '_>,
     record_names: &RecordNames,
@@ -288,7 +287,6 @@ Err(_)=>label(instance,declaration.identity)?,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn read_fields(
     instance: &TerminalInstance<'_, '_>,
     record_names: &RecordNames,

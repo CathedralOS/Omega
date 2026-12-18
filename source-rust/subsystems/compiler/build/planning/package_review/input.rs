@@ -35,7 +35,6 @@ impl<'a> SourceFreePolicySource<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn checked(
         module: &'a terminal_psi::TerminalModule,
         is_invocation: bool,

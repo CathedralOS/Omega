@@ -641,7 +641,6 @@ pub fn field_value(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn read_structural(
     program: &TerminalProgram<'_>,
     owner: &terminal_codec::ClosedTypeCatalog,
@@ -815,7 +814,6 @@ fn read_structural(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn read_fields(
     program: &TerminalProgram<'_>,
     owner: &terminal_codec::ClosedTypeCatalog,
