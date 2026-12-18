@@ -35,3 +35,112 @@ public machine evaluation_scope_lookup_header(
 {
     |scope|::lookup_evaluation_header(headers, headers_len, decl_id, require_no_refusal)
 }
+
+public machine evaluation_scope_covered_recursive_edge(
+    comps: @[|scope|::RecursiveComponentRow],
+    comps_len: u64,
+    members: @[u32],
+    calls: @[|scope|::RecursiveCallRow],
+    edge: |scope|::InvocationEdgeRow
+) -> bool
+    requires comps_len <= comps.length
+{
+    |scope|::covered_recursive_edge(comps, comps_len, members, calls, edge)
+}
+
+public machine evaluation_scope_edge_is_recurrent(
+    edges: @[|scope|::InvocationEdgeRow],
+    edges_len: u64,
+    edge: |scope|::InvocationEdgeRow
+) -> bool
+    requires edges_len <= edges.length
+{
+    |scope|::edge_is_recurrent(edges, edges_len, edge)
+}
+
+public machine evaluation_scope_edge_is_recurrent_with_scratch(
+    edges: @[|scope|::InvocationEdgeRow],
+    edges_len: u64,
+    edge: |scope|::InvocationEdgeRow,
+    pending: @mutable [u64],
+    visited: @mutable [u64]
+) -> bool
+    requires edges_len <= edges.length
+{
+    |scope|::edge_is_recurrent_with_scratch(edges, edges_len, edge, pending, visited)
+}
+
+public machine evaluation_scope_require_hermetic_evaluation(
+    closure_machines: @[u32],
+    machines_len: u64,
+    supplied_mask: u64,
+    headers: @[|scope|::CompilerEvaluationFactRow],
+    headers_len: u64,
+    edges: @[|scope|::InvocationEdgeRow],
+    edges_len: u64,
+    comps: @[|scope|::RecursiveComponentRow],
+    comps_len: u64,
+    members: @[u32],
+    calls: @[|scope|::RecursiveCallRow],
+    has_selection_violation: bool
+) -> u32
+    requires machines_len <= closure_machines.length
+    requires headers_len <= headers.length
+    requires edges_len <= edges.length
+    requires comps_len <= comps.length
+{
+    |scope|::require_hermetic_evaluation(
+        closure_machines,
+        machines_len,
+        supplied_mask,
+        headers,
+        headers_len,
+        edges,
+        edges_len,
+        comps,
+        comps_len,
+        members,
+        calls,
+        has_selection_violation
+    )
+}
+
+public machine evaluation_scope_require_hermetic_evaluation_with_scratch(
+    closure_machines: @[u32],
+    machines_len: u64,
+    supplied_flags: @[bool],
+    headers: @[|scope|::CompilerEvaluationFactRow],
+    headers_len: u64,
+    edges: @[|scope|::InvocationEdgeRow],
+    edges_len: u64,
+    comps: @[|scope|::RecursiveComponentRow],
+    comps_len: u64,
+    members: @[u32],
+    calls: @[|scope|::RecursiveCallRow],
+    has_selection_violation: bool,
+    pending: @mutable [u64],
+    visited: @mutable [u64]
+) -> u32
+    requires machines_len <= closure_machines.length
+    requires machines_len <= supplied_flags.length
+    requires headers_len <= headers.length
+    requires edges_len <= edges.length
+    requires comps_len <= comps.length
+{
+    |scope|::require_hermetic_evaluation_with_scratch(
+        closure_machines,
+        machines_len,
+        supplied_flags,
+        headers,
+        headers_len,
+        edges,
+        edges_len,
+        comps,
+        comps_len,
+        members,
+        calls,
+        has_selection_violation,
+        pending,
+        visited
+    )
+}

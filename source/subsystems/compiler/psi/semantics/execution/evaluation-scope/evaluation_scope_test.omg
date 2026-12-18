@@ -234,3 +234,173 @@ public machine test_wired_all_evaluation_scope_entrypoints()
     let hdr_res: |es|::HeaderLookupResult = |entrypoints|::evaluation_scope_lookup_header(@empty_headers[..], 0u64, 1u32, true);
     expect(hdr_res.status == |es|::HEADER_ERR_MISSING);
 }
+
+machine populate_hermetic_machines_step(
+    machines: @mutable [u32],
+    headers: @mutable [|es|::CompilerEvaluationFactRow],
+    supplied_flags: @mutable [bool],
+    machine_cursor: u64,
+    machine_id_u32: u32,
+    machine_count: u64
+)
+    requires machine_cursor <= machine_count
+    requires machine_count <= 80u64
+    requires machine_id_u32 <= 80u32
+    requires machines.length >= 80u64
+    requires headers.length >= 80u64
+    requires supplied_flags.length >= 80u64
+    terminates by machine_count - machine_cursor
+{
+    transition machine_cursor == machine_count {
+        true -> {},
+        false -> {
+            let is_late_supplied: bool = machine_cursor == 75u64;
+            machines[machine_cursor] = 1u32 + machine_id_u32;
+            supplied_flags[machine_cursor] = is_late_supplied;
+            headers[machine_cursor] = |es|::CompilerEvaluationFactRow {
+                declaration_id: 1u32 + machine_id_u32,
+                has_refusal: is_late_supplied,
+                services_mask: 0u64,
+                may_suspend: false,
+                may_block: false,
+                has_linear_carrier: false,
+                local_terminates: !is_late_supplied
+            };
+            transition machine_id_u32 < 80u32 {
+                true -> populate_hermetic_machines_step(machines, headers, supplied_flags, machine_cursor + 1u64, machine_id_u32 + 1u32, machine_count),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine populate_invocation_chain_step(
+    edges: @mutable [|es|::InvocationEdgeRow],
+    edge_cursor: u64,
+    edge_u32: u32,
+    edge_count: u64
+)
+    requires edge_cursor <= edge_count
+    requires edge_count <= 48u64
+    requires edge_u32 <= 48u32
+    requires edges.length >= 49u64
+    terminates by edge_count - edge_cursor
+{
+    transition edge_cursor == edge_count {
+        true -> {},
+        false -> {
+            edges[edge_cursor] = |es|::InvocationEdgeRow {
+                source_app: 100u64 + edge_cursor,
+                source_machine: 1u32 + edge_u32,
+                target_app: 101u64 + edge_cursor,
+                target_machine: 2u32 + edge_u32,
+                provider: false,
+                has_call_ordinal: true,
+                call_ordinal: edge_u32
+            };
+            transition edge_u32 < 48u32 {
+                true -> populate_invocation_chain_step(edges, edge_cursor + 1u64, edge_u32 + 1u32, edge_count),
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine evaluation_scope_unbounded_scratch_and_flags_past_caps_test()
+    satisfies PsiSemanticsEvaluationScopeTests::run
+    crashes? Trap
+{
+    mutable machines: [u32; 80];
+    mutable headers: [|es|::CompilerEvaluationFactRow; 80];
+    mutable supplied_flags: [bool; 80];
+    populate_hermetic_machines_step(@mutable machines[..], @mutable headers[..], @mutable supplied_flags[..], 0u64, 0u32, 80u64);
+
+    // 48-edge acyclic chain (49 distinct apps) exceeds the legacy 32-entry scratch buffers.
+    mutable edges: [|es|::InvocationEdgeRow; 49];
+    populate_invocation_chain_step(@mutable edges[..], 0u64, 0u32, 48u64);
+
+    let empty_comps: [|es|::RecursiveComponentRow; 0] = [];
+    let empty_members: [u32; 0] = [];
+    let empty_calls: [|es|::RecursiveCallRow; 0] = [];
+
+    mutable pending: [u64; 64];
+    mutable visited: [u64; 64];
+
+    // 1. Acyclic 48-edge graph + 80 machines with index 75 supplied is hermetic (0 violations).
+    expect(!|entrypoints|::evaluation_scope_edge_is_recurrent_with_scratch(@edges[..], 48u64, edges[0u64], @mutable pending[..], @mutable visited[..]));
+    let hermetic_ok: u32 = |entrypoints|::evaluation_scope_require_hermetic_evaluation_with_scratch(
+        @machines[..],
+        80u64,
+        @supplied_flags[..],
+        @headers[..],
+        80u64,
+        @edges[..],
+        48u64,
+        @empty_comps[..],
+        0u64,
+        @empty_members[..],
+        @empty_calls[..],
+        false,
+        @mutable pending[..],
+        @mutable visited[..]
+    );
+    expect(hermetic_ok == 0u32);
+
+    // 2. Undersized scratch fails CLOSED (`true` / FLOOR_VIOL_UNCOVERED_CYCLE), never missing cycles.
+    mutable tiny_pending: [u64; 0];
+    mutable small_visited: [u64; 16];
+    expect(|entrypoints|::evaluation_scope_edge_is_recurrent_with_scratch(@edges[..], 48u64, edges[0u64], @mutable tiny_pending[..], @mutable visited[..]));
+    expect(|entrypoints|::evaluation_scope_edge_is_recurrent_with_scratch(@edges[..], 48u64, edges[0u64], @mutable pending[..], @mutable small_visited[..]));
+    // Legacy 32-entry helper also fails closed on the 48-edge chain.
+    expect(|entrypoints|::evaluation_scope_edge_is_recurrent(@edges[..], 48u64, edges[0u64]));
+
+    // 3. Clearing supplied_flags[75] (past the 64-bit supplied_mask limit) triggers FLOOR_VIOL_HEADER_ERR.
+    supplied_flags[75u64] = false;
+    let unsupplied_err: u32 = |entrypoints|::evaluation_scope_require_hermetic_evaluation_with_scratch(
+        @machines[..],
+        80u64,
+        @supplied_flags[..],
+        @headers[..],
+        80u64,
+        @edges[..],
+        48u64,
+        @empty_comps[..],
+        0u64,
+        @empty_members[..],
+        @empty_calls[..],
+        false,
+        @mutable pending[..],
+        @mutable visited[..]
+    );
+    expect((unsupplied_err & |es|::FLOOR_VIOL_HEADER_ERR) != 0u32);
+    supplied_flags[75u64] = true;
+
+    // 4. Adding the 49th backedge closing the 48-node cycle triggers FLOOR_VIOL_UNCOVERED_CYCLE.
+    edges[48u64] = |es|::InvocationEdgeRow {
+        source_app: 148u64,
+        source_machine: 49u32,
+        target_app: 100u64,
+        target_machine: 1u32,
+        provider: false,
+        has_call_ordinal: true,
+        call_ordinal: 48u32
+    };
+    expect(|entrypoints|::evaluation_scope_edge_is_recurrent_with_scratch(@edges[..], 49u64, edges[0u64], @mutable pending[..], @mutable visited[..]));
+    let cycle_err: u32 = |entrypoints|::evaluation_scope_require_hermetic_evaluation_with_scratch(
+        @machines[..],
+        80u64,
+        @supplied_flags[..],
+        @headers[..],
+        80u64,
+        @edges[..],
+        49u64,
+        @empty_comps[..],
+        0u64,
+        @empty_members[..],
+        @empty_calls[..],
+        false,
+        @mutable pending[..],
+        @mutable visited[..]
+    );
+    expect((cycle_err & |es|::FLOOR_VIOL_UNCOVERED_CYCLE) != 0u32);
+}

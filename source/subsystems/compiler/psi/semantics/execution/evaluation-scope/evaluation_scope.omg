@@ -266,31 +266,40 @@ machine u64_contains_step(
     }
 }
 
+public const MAX_UNBOUNDED_INVOCATION_EDGES: u64 = 1048576u64;
+public const MAX_UNBOUNDED_PENDING: u64 = 1048576u64;
+
+data PushOutgoingResult [copy] {
+    ok: bool;
+    stack_pointer: u64;
+}
+
 machine push_outgoing_apps_step(
     edges: @[InvocationEdgeRow],
-    idx: u64,
-    len: u64,
+    edge_cursor: u64,
+    edges_len: u64,
     from_app: u64,
     pending: @mutable [u64],
-    sp: u64
-) -> u64
-    requires idx <= len
-    requires len <= edges.length
-    requires sp <= pending.length
-    terminates by len - idx
+    stack_pointer: u64
+) -> PushOutgoingResult
+    requires edge_cursor <= edges_len
+    requires edges_len <= edges.length
+    requires stack_pointer <= pending.length
+    ensures result.stack_pointer <= pending.length
+    terminates by edges_len - edge_cursor
 {
-    transition idx == len {
-        true -> sp,
+    transition edge_cursor == edges_len {
+        true -> PushOutgoingResult { ok: true, stack_pointer: stack_pointer },
         false -> {
-            let e: InvocationEdgeRow = edges[idx];
-            transition e.source_app == from_app {
-                false -> push_outgoing_apps_step(edges, idx + 1u64, len, from_app, pending, sp),
+            let edge: InvocationEdgeRow = edges[edge_cursor];
+            transition edge.source_app == from_app {
+                false -> push_outgoing_apps_step(edges, edge_cursor + 1u64, edges_len, from_app, pending, stack_pointer),
                 true -> {
-                    transition sp < pending.length {
-                        false -> sp,
+                    transition stack_pointer < pending.length {
+                        false -> PushOutgoingResult { ok: false, stack_pointer: stack_pointer },
                         true -> {
-                            pending[sp] = e.target_app;
-                            push_outgoing_apps_step(edges, idx + 1u64, len, from_app, pending, sp + 1u64)
+                            pending[stack_pointer] = edge.target_app;
+                            push_outgoing_apps_step(edges, edge_cursor + 1u64, edges_len, from_app, pending, stack_pointer + 1u64)
                         }
                     }
                 }
@@ -299,40 +308,68 @@ machine push_outgoing_apps_step(
     }
 }
 
-machine edge_recurrent_dfs(
+// Fail-closed recurrence DFS: returns `true` when `goal_app` is reachable or when
+// scratch capacity is exhausted so uncovered cycles are never silently missed.
+machine edge_recurrent_dfs_step(
     edges: @[InvocationEdgeRow],
     edges_len: u64,
     goal_app: u64,
     pending: @mutable [u64],
-    sp: u64,
+    stack_stride: u64,
+    stack_pointer: u64,
     visited: @mutable [u64],
-    vis_len: u64,
-    budget: u64
+    visited_count: u64,
+    remaining_unvisited: u64
 ) -> bool
     requires edges_len <= edges.length
-    requires sp <= pending.length
-    requires vis_len <= visited.length
-    terminates by budget
+    requires pending.length <= MAX_UNBOUNDED_PENDING
+    requires stack_stride == pending.length + 1u64
+    requires stack_pointer <= pending.length
+    requires visited_count <= visited.length
+    requires remaining_unvisited <= MAX_UNBOUNDED_INVOCATION_EDGES
+    terminates by stack_stride * remaining_unvisited + stack_pointer
 {
-    transition sp == 0u64 || budget == 0u64 {
+    transition stack_pointer == 0u64 {
         true -> false,
         false -> {
-            let next_sp: u64 = sp - 1u64;
-            let app: u64 = pending[next_sp];
-            transition app == goal_app {
+            let next_stack_pointer: u64 = stack_pointer - 1u64;
+            let current_app: u64 = pending[next_stack_pointer];
+            transition current_app == goal_app {
                 true -> true,
                 false -> {
-                    transition u64_contains_step(visited, 0u64, vis_len, app) {
-                        true -> edge_recurrent_dfs(edges, edges_len, goal_app, pending, next_sp, visited, vis_len, budget - 1u64),
+                    transition u64_contains_step(visited, 0u64, visited_count, current_app) {
+                        true ->
+                            edge_recurrent_dfs_step(
+                                edges,
+                                edges_len,
+                                goal_app,
+                                pending,
+                                stack_stride,
+                                next_stack_pointer,
+                                visited,
+                                visited_count,
+                                remaining_unvisited
+                            ),
                         false -> {
-                            transition vis_len < visited.length {
-                                false -> false,
+                            transition visited_count < visited.length && remaining_unvisited > 0u64 {
+                                false -> true,
                                 true -> {
-                                    visited[vis_len] = app;
-                                    let sp2: u64 = push_outgoing_apps_step(edges, 0u64, edges_len, app, pending, next_sp);
-                                    transition sp2 <= pending.length {
-                                        false -> false,
-                                        true -> edge_recurrent_dfs(edges, edges_len, goal_app, pending, sp2, visited, vis_len + 1u64, budget - 1u64)
+                                    visited[visited_count] = current_app;
+                                    let pushed: PushOutgoingResult = push_outgoing_apps_step(edges, 0u64, edges_len, current_app, pending, next_stack_pointer);
+                                    transition pushed.ok && stack_stride * (remaining_unvisited - 1u64) + pushed.stack_pointer < stack_stride * remaining_unvisited + stack_pointer {
+                                        false -> true,
+                                        true ->
+                                            edge_recurrent_dfs_step(
+                                                edges,
+                                                edges_len,
+                                                goal_app,
+                                                pending,
+                                                stack_stride,
+                                                pushed.stack_pointer,
+                                                visited,
+                                                visited_count + 1u64,
+                                                remaining_unvisited - 1u64
+                                            )
                                     }
                                 }
                             }
@@ -340,6 +377,27 @@ machine edge_recurrent_dfs(
                     }
                 }
             }
+        }
+    }
+}
+
+// Mirrors the recurrence DFS for one edge in `require_hermetic` over caller-owned
+// scratch buffers (`pending` and `visited`). Fails closed (`true`) when scratch
+// capacity is exhausted or inputs exceed `MAX_UNBOUNDED_*`.
+public machine edge_is_recurrent_with_scratch(
+    edges: @[InvocationEdgeRow],
+    edges_len: u64,
+    edge: InvocationEdgeRow,
+    pending: @mutable [u64],
+    visited: @mutable [u64]
+) -> bool
+    requires edges_len <= edges.length
+{
+    transition edges_len >= MAX_UNBOUNDED_INVOCATION_EDGES || pending.length == 0u64 || pending.length > MAX_UNBOUNDED_PENDING {
+        true -> true,
+        false -> {
+            pending[0u64] = edge.target_app;
+            edge_recurrent_dfs_step(edges, edges_len, edge.source_app, pending, pending.length + 1u64, 1u64, visited, 0u64, edges_len + 1u64)
         }
     }
 }
@@ -354,34 +412,46 @@ public machine edge_is_recurrent(
 {
     mutable pending: [u64; 32];
     mutable visited: [u64; 32];
-    pending[0u64] = edge.target_app;
-    edge_recurrent_dfs(edges, edges_len, edge.source_app, @mutable pending[..], 1u64, @mutable visited[..], 0u64, 64u64)
+    edge_is_recurrent_with_scratch(edges, edges_len, edge, @mutable pending[..], @mutable visited[..])
 }
 
-machine has_uncovered_recurrent_edge_step(
+machine has_uncovered_recurrent_edge_with_scratch_step(
     edges: @[InvocationEdgeRow],
-    idx: u64,
+    edge_cursor: u64,
     edges_len: u64,
     comps: @[RecursiveComponentRow],
     comps_len: u64,
     members: @[u32],
-    calls: @[RecursiveCallRow]
+    calls: @[RecursiveCallRow],
+    pending: @mutable [u64],
+    visited: @mutable [u64]
 ) -> bool
-    requires idx <= edges_len
+    requires edge_cursor <= edges_len
     requires edges_len <= edges.length
     requires comps_len <= comps.length
-    terminates by edges_len - idx
+    terminates by edges_len - edge_cursor
 {
-    transition idx == edges_len {
+    transition edge_cursor == edges_len {
         true -> false,
         false -> {
-            let edge: InvocationEdgeRow = edges[idx];
+            let edge: InvocationEdgeRow = edges[edge_cursor];
             transition covered_recursive_edge(comps, comps_len, members, calls, edge) {
-                true -> has_uncovered_recurrent_edge_step(edges, idx + 1u64, edges_len, comps, comps_len, members, calls),
+                true -> has_uncovered_recurrent_edge_with_scratch_step(edges, edge_cursor + 1u64, edges_len, comps, comps_len, members, calls, pending, visited),
                 false -> {
-                    transition edge_is_recurrent(edges, edges_len, edge) {
+                    transition edge_is_recurrent_with_scratch(edges, edges_len, edge, pending, visited) {
                         true -> true,
-                        false -> has_uncovered_recurrent_edge_step(edges, idx + 1u64, edges_len, comps, comps_len, members, calls)
+                        false ->
+                            has_uncovered_recurrent_edge_with_scratch_step(
+                                edges,
+                                edge_cursor + 1u64,
+                                edges_len,
+                                comps,
+                                comps_len,
+                                members,
+                                calls,
+                                pending,
+                                visited
+                            )
                     }
                 }
             }
@@ -402,48 +472,128 @@ machine or_if(
     }
 }
 
+machine accumulate_one_machine_floor(
+    machine_id: u32,
+    is_supplied: bool,
+    headers: @[CompilerEvaluationFactRow],
+    headers_len: u64,
+    acc_viols: u32
+) -> u32
+    requires headers_len <= headers.length
+{
+    let h: HeaderLookupResult = lookup_evaluation_header(headers, headers_len, machine_id, !is_supplied);
+    transition h.status != HEADER_OK {
+        true -> {
+            acc_viols | FLOOR_VIOL_HEADER_ERR
+        },
+        false -> {
+            transition h.index < headers_len {
+                false -> {
+                    acc_viols | FLOOR_VIOL_HEADER_ERR
+                },
+                true -> {
+                    let f: CompilerEvaluationFactRow = headers[h.index];
+                    let v1: u32 = or_if(acc_viols, f.services_mask != 0u64, FLOOR_VIOL_SERVICES);
+                    let v2: u32 = or_if(v1, f.may_suspend, FLOOR_VIOL_SUSPEND);
+                    let v3: u32 = or_if(v2, f.may_block, FLOOR_VIOL_BLOCK);
+                    let v4: u32 = or_if(v3, f.has_linear_carrier, FLOOR_VIOL_LINEAR_CARRIER);
+                    or_if(v4, !f.local_terminates && !is_supplied, FLOOR_VIOL_NON_TERMINATING)
+                }
+            }
+        }
+    }
+}
+
 machine accumulate_machine_floor_step(
     machines: @[u32],
-    idx: u64,
+    machine_cursor: u64,
     machines_len: u64,
     supplied_mask: u64,
     headers: @[CompilerEvaluationFactRow],
     headers_len: u64,
     acc_viols: u32
 ) -> u32
-    requires idx <= machines_len
+    requires machine_cursor <= machines_len
     requires machines_len <= machines.length
     requires headers_len <= headers.length
-    terminates by machines_len - idx
+    terminates by machines_len - machine_cursor
 {
-    transition idx == machines_len {
+    transition machine_cursor == machines_len {
         true -> acc_viols,
         false -> {
-            let m: u32 = machines[idx];
-            let is_supplied: bool = idx < 64u64 && ((supplied_mask >> idx) & 1u64) != 0u64;
-            let h: HeaderLookupResult = lookup_evaluation_header(headers, headers_len, m, !is_supplied);
-            transition h.status != HEADER_OK {
-                true -> {
-                    acc_viols | FLOOR_VIOL_HEADER_ERR
-                },
-                false -> {
-                    transition h.index < headers_len {
-                        false -> {
-                            acc_viols | FLOOR_VIOL_HEADER_ERR
-                        },
-                        true -> {
-                            let f: CompilerEvaluationFactRow = headers[h.index];
-                            let v1: u32 = or_if(acc_viols, f.services_mask != 0u64, FLOOR_VIOL_SERVICES);
-                            let v2: u32 = or_if(v1, f.may_suspend, FLOOR_VIOL_SUSPEND);
-                            let v3: u32 = or_if(v2, f.may_block, FLOOR_VIOL_BLOCK);
-                            let v4: u32 = or_if(v3, f.has_linear_carrier, FLOOR_VIOL_LINEAR_CARRIER);
-                            let v5: u32 = or_if(v4, !f.local_terminates && !is_supplied, FLOOR_VIOL_NON_TERMINATING);
-                            accumulate_machine_floor_step(machines, idx + 1u64, machines_len, supplied_mask, headers, headers_len, v5)
-                        }
-                    }
-                }
+            let machine_id: u32 = machines[machine_cursor];
+            let is_supplied: bool = machine_cursor < 64u64 && ((supplied_mask >> machine_cursor) & 1u64) != 0u64;
+            let next_viols: u32 = accumulate_one_machine_floor(machine_id, is_supplied, headers, headers_len, acc_viols);
+            transition (next_viols & FLOOR_VIOL_HEADER_ERR) != 0u32 {
+                true -> next_viols,
+                false -> accumulate_machine_floor_step(machines, machine_cursor + 1u64, machines_len, supplied_mask, headers, headers_len, next_viols)
             }
         }
+    }
+}
+
+machine accumulate_machine_floor_with_flags_step(
+    machines: @[u32],
+    machine_cursor: u64,
+    machines_len: u64,
+    supplied_flags: @[bool],
+    headers: @[CompilerEvaluationFactRow],
+    headers_len: u64,
+    acc_viols: u32
+) -> u32
+    requires machine_cursor <= machines_len
+    requires machines_len <= machines.length
+    requires machines_len <= supplied_flags.length
+    requires headers_len <= headers.length
+    terminates by machines_len - machine_cursor
+{
+    transition machine_cursor == machines_len {
+        true -> acc_viols,
+        false -> {
+            let machine_id: u32 = machines[machine_cursor];
+            let is_supplied: bool = supplied_flags[machine_cursor];
+            let next_viols: u32 = accumulate_one_machine_floor(machine_id, is_supplied, headers, headers_len, acc_viols);
+            transition (next_viols & FLOOR_VIOL_HEADER_ERR) != 0u32 {
+                true -> next_viols,
+                false ->
+                    accumulate_machine_floor_with_flags_step(machines, machine_cursor + 1u64, machines_len, supplied_flags, headers, headers_len, next_viols)
+            }
+        }
+    }
+}
+
+// Mirrors `CompilerInvocationScope::require_hermetic` + `require_compiler_evaluation_floor`
+// over unbounded `supplied_flags` and caller-owned DFS scratch slices.
+// Returns 0 when hermetic; otherwise a bitmask of `FLOOR_VIOL_*` flags.
+public machine require_hermetic_evaluation_with_scratch(
+    closure_machines: @[u32],
+    machines_len: u64,
+    supplied_flags: @[bool],
+    headers: @[CompilerEvaluationFactRow],
+    headers_len: u64,
+    edges: @[InvocationEdgeRow],
+    edges_len: u64,
+    comps: @[RecursiveComponentRow],
+    comps_len: u64,
+    members: @[u32],
+    calls: @[RecursiveCallRow],
+    has_selection_violation: bool,
+    pending: @mutable [u64],
+    visited: @mutable [u64]
+) -> u32
+    requires machines_len <= closure_machines.length
+    requires machines_len <= supplied_flags.length
+    requires headers_len <= headers.length
+    requires edges_len <= edges.length
+    requires comps_len <= comps.length
+{
+    let base: u32 = accumulate_machine_floor_with_flags_step(closure_machines, 0u64, machines_len, supplied_flags, headers, headers_len, 0u32);
+    let with_sel: u32 = or_if(base, has_selection_violation, FLOOR_VIOL_SELECTION);
+    transition has_uncovered_recurrent_edge_with_scratch_step(edges, 0u64, edges_len, comps, comps_len, members, calls, pending, visited) {
+        true -> {
+            with_sel | FLOOR_VIOL_UNCOVERED_CYCLE
+        },
+        false -> with_sel
     }
 }
 
@@ -468,9 +618,21 @@ public machine require_hermetic_evaluation(
     requires edges_len <= edges.length
     requires comps_len <= comps.length
 {
+    mutable pending: [u64; 32];
+    mutable visited: [u64; 32];
     let base: u32 = accumulate_machine_floor_step(closure_machines, 0u64, machines_len, supplied_mask, headers, headers_len, 0u32);
     let with_sel: u32 = or_if(base, has_selection_violation, FLOOR_VIOL_SELECTION);
-    transition has_uncovered_recurrent_edge_step(edges, 0u64, edges_len, comps, comps_len, members, calls) {
+    transition has_uncovered_recurrent_edge_with_scratch_step(
+            edges,
+            0u64,
+            edges_len,
+            comps,
+            comps_len,
+            members,
+            calls,
+            @mutable pending[..],
+            @mutable visited[..]
+        ) {
         true -> {
             with_sel | FLOOR_VIOL_UNCOVERED_CYCLE
         },
