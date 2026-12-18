@@ -348,54 +348,109 @@ machine scope_open_comes_after(
         false ->
             match left_entry.close_pos != right_entry.close_pos {
                 true -> left_entry.close_pos < right_entry.close_pos,
-                false -> left_entry.is_loop && !right_entry.is_loop
+                false ->
+                    match left_entry.is_loop != right_entry.is_loop {
+                        true -> left_entry.is_loop,
+                        false -> left_entry.label_id > right_entry.label_id
+                    }
             }
     }
 }
 
-machine insert_scope_open_loop(
-    entries: @mutable [ScopeOpenEntry],
-    cursor: u64,
-    key_entry: ScopeOpenEntry
-)
-    requires cursor < entries.length
-    terminates by cursor
-{
-    transition cursor == 0u64 {
-        true -> {
-            entries[0u64] = key_entry;
-        },
-        false -> {
-            let prev_index: u64 = cursor - 1u64;
-            let prev_entry: ScopeOpenEntry = entries[prev_index];
-            match scope_open_comes_after(prev_entry, key_entry) {
-                true -> {
-                    entries[cursor] = prev_entry;
-                    insert_scope_open_loop(entries, prev_index, key_entry)
-                },
-                false -> {
-                    entries[cursor] = key_entry;
-                }
-            }
-        }
-    }
-}
-
-machine sort_scope_opens_loop(
-    entries: @mutable [ScopeOpenEntry],
+machine scope_opens_is_sorted_loop(
+    entries: @[ScopeOpenEntry],
     entry_count: u64,
-    scan_index: u64
-)
-    requires entry_count <= entries.length && scan_index <= entry_count
-    terminates by entry_count - scan_index
+    idx: u64
+) -> bool
+    requires entry_count <= entries.length && idx <= entry_count
+    terminates by entry_count - idx
 {
-    transition scan_index >= entry_count {
-        true -> {},
-        false -> {
-            let key_entry: ScopeOpenEntry = entries[scan_index];
-            insert_scope_open_loop(entries, scan_index, key_entry);
-            sort_scope_opens_loop(entries, entry_count, scan_index + 1u64)
-        }
+    transition idx >= entry_count {
+        true -> true,
+        false ->
+            match idx > 0u64 && scope_open_comes_after(entries[idx - 1u64], entries[idx]) {
+                true -> false,
+                false -> scope_opens_is_sorted_loop(entries, entry_count, idx + 1u64)
+            }
+    }
+}
+
+machine scope_opens_sift_down(
+    entries: @mutable [ScopeOpenEntry],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= entries.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match scope_open_comes_after(entries[left], entries[root]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match scope_open_comes_after(entries[right], entries[best_left]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: ScopeOpenEntry = entries[root];
+                    entries[root] = entries[best];
+                    entries[best] = tmp;
+                    scope_opens_sift_down(entries, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine scope_opens_heapify_loop(
+    entries: @mutable [ScopeOpenEntry],
+    idx: u64,
+    entry_count: u64
+)
+    requires entry_count <= entries.length && idx <= entry_count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            scope_opens_sift_down(entries, parent, entry_count, 64u64);
+            scope_opens_heapify_loop(entries, parent, entry_count)
+        },
+        false -> {}
+    }
+}
+
+machine scope_opens_extract_loop(
+    entries: @mutable [ScopeOpenEntry],
+    end: u64
+)
+    requires end <= entries.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: ScopeOpenEntry = entries[0u64];
+            entries[0u64] = entries[last];
+            entries[last] = tmp;
+            scope_opens_sift_down(entries, 0u64, last, 64u64);
+            scope_opens_extract_loop(entries, last)
+        },
+        false -> {}
     }
 }
 
@@ -405,11 +460,12 @@ public machine sort_scope_opens_flat(
 )
     requires entry_count <= entries.length
 {
-    match entry_count <= 1u64 {
-        true -> {},
-        false -> {
-            sort_scope_opens_loop(entries, entry_count, 1u64);
-        }
+    match entry_count > 1u64 && !scope_opens_is_sorted_loop(entries, entry_count, 1u64) {
+        true -> {
+            scope_opens_heapify_loop(entries, entry_count / 2u64, entry_count);
+            scope_opens_extract_loop(entries, entry_count);
+        },
+        false -> {}
     }
 }
 
