@@ -2,9 +2,9 @@
 // (`dataflow_and_cells_verifier`) verification requests.
 // Fails closed when the verified module lacks publication or executable machines.
 
-use descriptor_dataflow_verifier.omg as dataflow_verifier;
-use private_cells_verifier.omg as cells_verifier;
-use spin_termination_verifier.omg as spin_verifier;
+use pillars/descriptor_dataflow_verifier.omg as dataflow_verifier;
+use pillars/private_cells_verifier.omg as cells_verifier;
+use pillars/spin_termination_verifier.omg as spin_verifier;
 use {psi_semantics_descriptor_loan_choices}/loan_choices.omg;
 use {private_cells_activation_and_scalar_access}/private_cells_activation.omg as scalar_access;
 use {private_cells_storage_location}/private_cells_storage_location.omg as cell_location;
