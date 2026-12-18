@@ -213,18 +213,8 @@ pub(crate) fn describe(
     access: StructuralAccess,
     replacement: Option<&[TerminalBoundaryStorageValue]>,
 ) -> Result<StorageDescription, TerminalInterpretError> {
-    describe_at(execution, referent, access, replacement, &[])
-}
-
-pub(crate) fn describe_at(
-    execution: &TerminalExecution,
-    referent: &TerminalStructuralValue,
-    access: StructuralAccess,
-    replacement: Option<&[TerminalBoundaryStorageValue]>,
-    prefix: &[Path],
-) -> Result<StorageDescription, TerminalInterpretError> {
     let mut description = StorageDescription::default();
-    description.collect(execution, referent, access, replacement, prefix)?;
+    description.collect(execution, referent, access, replacement, &[])?;
     Ok(description)
 }
 
@@ -244,7 +234,7 @@ pub(crate) fn describe_loan(
 }
 
 impl StorageDescription {
-    fn collect(
+    pub(crate) fn collect(
         &mut self,
         execution: &TerminalExecution,
         referent: &TerminalStructuralValue,

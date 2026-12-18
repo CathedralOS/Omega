@@ -306,36 +306,35 @@ impl RegisteredTestPlan {
             let workers = cohort_worker_count(bucket.len());
             if workers > 1 {
                 let queue = std::sync::Mutex::new(bucket.into_iter());
-                let cohort_results = std::thread::scope(|scope| {
-                    let handles: Vec<_> = (0..workers)
+                // Keep workers (and their empty scratch buffers) alive across
+                // cohorts on the invocation budget. Embedded callers may have
+                // no budget, in which case supply the same worker count here.
+                let run_workers = || {
+                    use worker_budget::prelude::*;
+                    (0..workers)
+                        .into_par_iter()
                         .map(|_| {
-                            scope.spawn(|| {
-                                let mut worker_results = Vec::new();
-                                loop {
-                                    let next = {
-                                        let mut guard = queue.lock().expect("cohort test queue");
-                                        guard.next()
-                                    };
-                                    let Some(test) = next else { break };
-                                    let roster_index = test.roster_index;
-                                    let (rows, psi_duration, native_duration) =
-                                        test.execute(interpreter);
-                                    worker_results.push((
-                                        roster_index,
-                                        rows,
-                                        psi_duration,
-                                        native_duration,
-                                    ));
-                                }
-                                worker_results
-                            })
+                            let mut results = Vec::new();
+                            loop {
+                                let next = queue.lock().expect("cohort test queue").next();
+                                let Some(test) = next else { break };
+                                let roster_index = test.roster_index;
+                                let (rows, psi_duration, native_duration) =
+                                    test.execute(interpreter);
+                                results.push((roster_index, rows, psi_duration, native_duration));
+                            }
+                            results
                         })
-                        .collect();
-                    handles
-                        .into_iter()
-                        .flat_map(|handle| handle.join().expect("cohort test worker thread"))
                         .collect::<Vec<_>>()
-                });
+                };
+                let worker_results = if worker_budget::on_budget_worker() {
+                    run_workers()
+                } else {
+                    worker_budget::ExecutionBudget::with_workers(workers)
+                        .expect("cohort test workers")
+                        .run(run_workers)
+                };
+                let cohort_results = worker_results.into_iter().flatten();
                 for (roster_index, rows, psi_duration, native_duration) in cohort_results {
                     diagnostics_by_roster_index[roster_index] = rows;
                     self.stats.psi_exec += psi_duration;

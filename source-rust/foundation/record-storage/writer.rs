@@ -243,8 +243,15 @@ pub struct Renumbering {
 
 impl RecordWriter {
     pub fn new(limits: RecordLimits) -> Self {
+        Self::with_buffer(limits, Vec::new())
+    }
+
+    /// Start an independent record using the allocation returned by `finish`.
+    /// Only capacity carries over. All budgets and sharing tables start fresh.
+    pub fn with_buffer(limits: RecordLimits, mut bytes: Vec<u8>) -> Self {
+        bytes.clear();
         Self {
-            bytes: Vec::new(),
+            bytes,
             remaining_elements: limits.elements,
             remaining_depth: limits.depth,
             shared_values: SharedValues::new(),
