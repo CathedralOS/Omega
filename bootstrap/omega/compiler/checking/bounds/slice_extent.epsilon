@@ -538,7 +538,158 @@ machine OmegaScalarCompiler::extent_fact(@mutable self, state: i32, before: i32,
         transition (fact_width <= width) && (slot == descriptor) && (slot_offset == desc_offset) && (omega_sum_entails(order, relation) == 1) &&
             (self.match_equation_term(state, term, OmegaEquationValue::Captured(other), bindings) == 1) {
             true -> 1
+            _ -> slack(index, descriptor, desc_offset, other, order, fact_width)
+        }
+    }
+    machine slack(index: i32, descriptor: i32, desc_offset: i32, other: i32, order: OmegaSumRelation, fact_width: i32) {
+        transition (fact_width <= width) && (slot == descriptor) && (slot_offset == desc_offset) &&
+            (self.extent_const_slack(state, term, other, order, relation, bindings) == 1) {
+            true -> 1
             _ -> next(index + 1)
+        }
+    }
+}
+
+// Discharge `term <relation> endpoint` from an available `SliceExtent` fact
+// `o_base + k_fact <order> endpoint` when `relation` is `AtMost` or `Strict`
+// and `term` (including constant-shifted call arguments) adds `k_req <= k_fact`
+// to `o_base`. Extra constant slack (`k_req < k_fact`) also proves `Strict`.
+machine OmegaScalarCompiler::extent_const_slack(
+    @mutable self, state: i32, term: i32, other: i32,
+    order: OmegaSumRelation, relation: OmegaSumRelation, bindings: OmegaEquationBindings
+) -> i32 {
+    transition relation {
+        OmegaSumRelation::Equal -> 0
+        _ -> inspect_fact(self.equation_terms[other])
+    }
+    machine inspect_fact(node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> fact_right(left, right, self.equation_terms[right])
+            _ -> 0
+        }
+    }
+    machine fact_right(left: i32, right: i32, rnode: OmegaEquationTerm) {
+        transition rnode {
+            OmegaEquationTerm::Constant{value} -> try_fact_right(left, right, value)
+            _ -> fact_left(left, right, self.equation_terms[left])
+        }
+    }
+    machine try_fact_right(left: i32, right: i32, k_fact: i32) {
+        transition (k_fact >= 0) &&
+            (self.extent_const_slack_req(state, term, left, k_fact, order, relation, bindings) == 1) {
+            true -> 1
+            _ -> fact_left(left, right, self.equation_terms[left])
+        }
+    }
+    machine fact_left(left: i32, right: i32, lnode: OmegaEquationTerm) {
+        transition lnode {
+            OmegaEquationTerm::Constant{value} -> (value >= 0) &&
+                (self.extent_const_slack_req(state, term, right, value, order, relation, bindings) == 1)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::extent_const_slack_req(
+    @mutable self, state: i32, term: i32, o_base: i32, k_fact: i32,
+    order: OmegaSumRelation, relation: OmegaSumRelation, bindings: OmegaEquationBindings
+) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Addition{left, right} -> req_right(left, right, self.equation_terms[right])
+        _ -> self.extent_const_slack_shifted(state, o_base, k_fact, term, 0, order, relation, bindings)
+    }
+    machine req_right(left: i32, right: i32, rnode: OmegaEquationTerm) {
+        transition rnode {
+            OmegaEquationTerm::Constant{value} -> try_req_right(left, right, value)
+            _ -> req_left(left, right, self.equation_terms[left])
+        }
+    }
+    machine try_req_right(left: i32, right: i32, k_req: i32) {
+        transition (k_req >= 0) &&
+            (self.extent_const_slack_shifted(state, o_base, k_fact, left, k_req, order, relation, bindings) == 1) {
+            true -> 1
+            _ -> req_left(left, right, self.equation_terms[left])
+        }
+    }
+    machine req_left(left: i32, right: i32, lnode: OmegaEquationTerm) {
+        transition lnode {
+            OmegaEquationTerm::Constant{value} -> (value >= 0) &&
+                (self.extent_const_slack_shifted(state, o_base, k_fact, right, value, order, relation, bindings) == 1)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::extent_const_slack_shifted(
+    @mutable self, state: i32, o_base: i32, k_fact: i32, req_base: i32, k_req: i32,
+    order: OmegaSumRelation, relation: OmegaSumRelation, bindings: OmegaEquationBindings
+) -> i32 {
+    transition (k_req <= k_fact) && ((k_req < k_fact) || (omega_sum_entails(order, relation) == 1)) &&
+        (self.match_equation_term(state, req_base, OmegaEquationValue::Captured(o_base), bindings) == 1) {
+        true -> 1
+        _ -> shifted_call()
+    }
+    machine shifted_call() {
+        transition bindings {
+            OmegaEquationBindings::Call{first, count, target} ->
+                shifted_param(first, count, target, self.equation_terms[req_base])
+            _ -> 0
+        }
+    }
+    machine shifted_param(first: i32, count: i32, target: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Parameter{slot} ->
+                shifted_arg(self.equation_argument(slot, first, count, target))
+            _ -> 0
+        }
+    }
+    machine shifted_arg(arg: i32) {
+        transition arg >= 0 {
+            true -> shifted_kind(arg, self.immutable_value_source(arg))
+            _ -> 0
+        }
+    }
+    machine shifted_kind(arg: i32, src: i32) {
+        transition (src >= 0) && (omega_unsigned_width(self.cell_types[98304 + src]) > 0) {
+            true -> shifted_src(arg, src)
+            _ -> 0
+        }
+    }
+    machine shifted_src(arg: i32, src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::ExactAddition ->
+                shifted_add(arg, src, self.parser.binary_expressions[self.value_payloads[src]])
+            OmegaCheckedValueKind::ExactWordArithmetic ->
+                shifted_word(arg, src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic ->
+                shifted_word(arg, src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            _ -> 0
+        }
+    }
+    machine shifted_word(arg: i32, src: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> shifted_add(arg, src, row)
+            _ -> 0
+        }
+    }
+    machine shifted_add(arg: i32, src: i32, row: OmegaBinaryExpressionSyntax) {
+        transition true {
+            true -> shifted_side(arg, src, row, row.left, self.interval_literal(row.right), 1)
+        }
+    }
+    machine shifted_side(arg: i32, src: i32, row: OmegaBinaryExpressionSyntax, base_expr: i32, k_arg: i32, try_other: i32) {
+        transition (k_arg >= 0) && (k_arg <= k_fact) && (k_req <= k_fact - k_arg) &&
+            ((k_req + k_arg < k_fact) || (omega_sum_entails(order, relation) == 1)) &&
+            ((src == arg) || (self.stable_predicate(state, base_expr) == 1)) &&
+            (self.match_equation_term(state, o_base, OmegaEquationValue::Checked(base_expr), OmegaEquationBindings::Current) == 1) {
+            true -> 1
+            _ -> shifted_retry(arg, src, row, try_other)
+        }
+    }
+    machine shifted_retry(arg: i32, src: i32, row: OmegaBinaryExpressionSyntax, try_other: i32) {
+        transition try_other {
+            1 -> shifted_side(arg, src, row, row.right, self.interval_literal(row.left), 0)
+            _ -> 0
         }
     }
 }

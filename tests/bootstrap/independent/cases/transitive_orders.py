@@ -28746,8 +28746,6 @@ def transfer_const_upper_varsum_bounds_and_mut_record_contracts_cases():
     )
 
 
-
-
 def mut_record_call_ensures_fixed_array_len_and_bool_implication_cases():
     """PR #140: @mutable Record tag-14 call-effect ensures, fixed-array .length constants, and !result || P."""
     pos_call_ensures = b"""const CHUNK_BLOCKS: u64 = 16u64;
@@ -28872,6 +28870,205 @@ machine main() -> u8 {
             ("mut-record-call-clobber-pr140", n1, (1, n1r[0][1] + neg_call_clobber.index(b"ensures h.block_len == 0u64\n"))),
             ("fixed-array-field-length-oob-pr140", n2, (2, n2r[0][1] + neg_fixed_len.index(b"check_prog(@p)"))),
             ("bool-implication-unguarded-pr140", n3, (2, n3r[0][1] + neg_bool_impl.index(b"ensures !result"))),
+        ],
+    )
+
+
+def u64_call_upper_extent_slack_and_cond_ensures_cases():
+    """Verify 64-bit call-result upper bounds with transitive guard forwarding,
+    SliceExtent constant-slack entailment (including constant-shifted call arguments),
+    and conditional result-field ensures (unary bool recording, conjunction distribution,
+    conditional field-pair order tag 15, const lower bound tag 16, and guarded Place)."""
+    def neg_case(name, src, expected_status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (expected_status, rows[0][1] + src.index(needle)))
+
+    pos_all = (
+        b"const MAX_HALF: u64 = 4611686018427387903u64;\n"
+        b"machine count_lits(flags: @[bool], idx: u64, acc: u64) -> u64\n"
+        b"    requires flags.length <= MAX_HALF\n"
+        b"    requires idx <= flags.length\n"
+        b"    requires acc <= idx\n"
+        b"    ensures result <= flags.length\n"
+        b"    terminates by flags.length - idx\n"
+        b"{\n"
+        b"    transition idx == flags.length {\n"
+        b"        true -> acc,\n"
+        b"        false -> match flags[idx] {\n"
+        b"            true -> count_lits(flags, idx + 1u64, acc + 1u64),\n"
+        b"            false -> count_lits(flags, idx + 1u64, acc)\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine check_layout(def_count: u64, flags: @[bool], total: u64) -> bool {\n"
+        b"    transition def_count != flags.length || def_count > MAX_HALF {\n"
+        b"        true -> false,\n"
+        b"        false -> {\n"
+        b"            let lits: u64 = count_lits(flags, 0u64, 0u64);\n"
+        b"            total == def_count + lits\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine write4(buf: @mutable [u8], off: u64, v: u8)\n"
+        b"    requires buf.length >= 4u64 && off <= buf.length - 4u64\n"
+        b"{\n"
+        b"    buf[off] = v;\n"
+        b"    buf[off + 3u64] = v;\n"
+        b"}\n"
+        b"machine write8(buf: @mutable [u8], off: u64, lo: u8, hi: u8)\n"
+        b"    requires buf.length >= 8u64 && off <= buf.length - 8u64\n"
+        b"{\n"
+        b"    write4(buf, off, lo);\n"
+        b"    write4(buf, off + 4u64, hi);\n"
+        b"}\n"
+        b"data Env [copy] { complete: bool; s0: u64; s1: u64; i0: u64; i1: u64; }\n"
+        b"machine env_reject() -> Env\n"
+        b"    ensures !result.complete\n"
+        b"{\n"
+        b"    Env { complete: false, s0: 0u64, s1: 0u64, i0: 0u64, i1: 0u64 }\n"
+        b"}\n"
+        b"machine frame_mini(bytes: @[u8], slen: u64, ilen: u64) -> Env\n"
+        b"    ensures !result.complete || (result.s0 <= result.s1 && result.s1 <= bytes.length && result.i0 <= result.i1 && result.i1 <= bytes.length)\n"
+        b"{\n"
+        b"    match bytes.length < 4u64 {\n"
+        b"        true -> env_reject(),\n"
+        b"        _ -> match slen <= bytes.length - 4u64 {\n"
+        b"            false -> env_reject(),\n"
+        b"            _ -> {\n"
+        b"                let s1: u64 = 4u64 + slen;\n"
+        b"                match ilen <= bytes.length - s1 {\n"
+        b"                    false -> env_reject(),\n"
+        b"                    _ -> {\n"
+        b"                        let i1: u64 = s1 + ilen;\n"
+        b"                        Env { complete: true, s0: 4u64, s1: s1, i0: s1, i1: i1 }\n"
+        b"                    }\n"
+        b"                }\n"
+        b"            }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"data Cur [copy] { ok: bool; cursor: u64; end: u64; }\n"
+        b"machine cur_fail(st: Cur) -> Cur\n"
+        b"    ensures !result.ok\n"
+        b"{\n"
+        b"    Cur { ok: false, cursor: st.cursor, end: st.end }\n"
+        b"}\n"
+        b"machine advance4(st: Cur) -> Cur\n"
+        b"    requires st.cursor <= st.end\n"
+        b"    ensures !result.ok || result.cursor >= 4u64\n"
+        b"{\n"
+        b"    match st.ok {\n"
+        b"        false -> st,\n"
+        b"        _ -> match st.end >= 4u64 && st.cursor <= st.end - 4u64 {\n"
+        b"            false -> cur_fail(st),\n"
+        b"            _ -> Cur { ok: true, cursor: st.cursor + 4u64, end: st.end }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let flags: [bool; 3] = [true, false, true];\n"
+        b"    let lay: bool = check_layout(3u64, @flags[..], 5u64);\n"
+        b"    mutable buf: [u8; 10];\n"
+        b"    write8(@mutable buf[..], 1u64, 7u8, 9u8);\n"
+        b"    let env: Env = frame_mini(@buf[..], 2u64, 3u64);\n"
+        b"    let c0: Cur = Cur { ok: true, cursor: 0u64, end: 8u64 };\n"
+        b"    let c1: Cur = advance4(c0);\n"
+        b"    let c2: Cur = advance4(Cur { ok: false, cursor: 0u64, end: 8u64 });\n"
+        b"    match lay && buf[1u64] == 7u8 && buf[8u64] == 9u8 && env.complete && env.s1 == 6u64 && env.i1 == 9u64 && c1.ok && c1.cursor == 4u64 && !c2.ok {\n"
+        b"        true -> 42u8,\n"
+        b"        _ -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    neg_u64_call_overflow = (
+        b"const MAX_TOO_BIG: u64 = 9223372036854775808u64;\n"
+        b"machine count_lits(flags: @[bool]) -> u64\n"
+        b"    ensures result <= flags.length\n"
+        b"{ flags.length }\n"
+        b"machine bad(def_count: u64, flags: @[bool]) -> u64 {\n"
+        b"    transition def_count != flags.length || def_count > MAX_TOO_BIG {\n"
+        b"        true -> 0u64,\n"
+        b"        false -> {\n"
+        b"            let lits: u64 = count_lits(flags);\n"
+        b"            def_count + lits\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { let f: [bool; 1] = [true]; let _: u64 = bad(1u64, @f[..]); 0u8 }\n"
+    )
+
+    neg_extent_slack_too_small = (
+        b"machine write4(buf: @mutable [u8], off: u64)\n"
+        b"    requires buf.length >= 4u64 && off <= buf.length - 4u64\n"
+        b"{ buf[off] = 1u8; }\n"
+        b"machine bad(buf: @mutable [u8], off: u64)\n"
+        b"    requires buf.length >= 8u64 && off <= buf.length - 8u64\n"
+        b"{ write4(buf, off + 5u64); }\n"
+        b"machine main() -> u8 { mutable b: [u8; 8]; bad(@mutable b[..], 0u64); 0u8 }\n"
+    )
+
+    neg_extent_slack_strict = (
+        b"machine write4_strict(buf: @mutable [u8], off: u64)\n"
+        b"    requires buf.length >= 4u64 && off < buf.length - 4u64\n"
+        b"{ buf[off] = 1u8; }\n"
+        b"machine bad(buf: @mutable [u8], off: u64)\n"
+        b"    requires buf.length >= 4u64 && off <= buf.length - 4u64\n"
+        b"{ write4_strict(buf, off); }\n"
+        b"machine main() -> u8 { mutable b: [u8; 8]; bad(@mutable b[..], 0u64); 0u8 }\n"
+    )
+
+    neg_cond_conj_bad_pair = (
+        b"data Env [copy] { complete: bool; s0: u64; s1: u64; }\n"
+        b"machine bad(bytes: @[u8]) -> Env\n"
+        b"    ensures !result.complete || (result.s0 <= result.s1 && result.s1 <= bytes.length)\n"
+        b"{\n"
+        b"    match bytes.length < 4u64 {\n"
+        b"        true -> Env { complete: false, s0: 0u64, s1: 0u64 },\n"
+        b"        _ -> Env { complete: true, s0: 4u64, s1: 2u64 }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { let b: [u8; 4] = [0u8, 0u8, 0u8, 0u8]; let _: Env = bad(@b[..]); 0u8 }\n"
+    )
+
+    neg_cond_lower_too_small = (
+        b"data Cur [copy] { ok: bool; cursor: u64; end: u64; }\n"
+        b"machine bad(st: Cur) -> Cur\n"
+        b"    requires st.cursor <= st.end\n"
+        b"    ensures !result.ok || result.cursor >= 5u64\n"
+        b"{\n"
+        b"    match st.ok {\n"
+        b"        false -> st,\n"
+        b"        _ -> match st.end >= 4u64 && st.cursor <= st.end - 4u64 {\n"
+        b"            false -> Cur { ok: false, cursor: st.cursor, end: st.end },\n"
+        b"            _ -> Cur { ok: true, cursor: st.cursor + 4u64, end: st.end }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { let _: Cur = bad(Cur { ok: true, cursor: 0u64, end: 8u64 }); 0u8 }\n"
+    )
+
+    neg_cond_callee_not_neg = (
+        b"data Env [copy] { complete: bool; s0: u64; s1: u64; }\n"
+        b"machine make_ok() -> Env\n"
+        b"    ensures result.complete\n"
+        b"{ Env { complete: true, s0: 5u64, s1: 2u64 } }\n"
+        b"machine bad() -> Env\n"
+        b"    ensures !result.complete || result.s0 <= result.s1\n"
+        b"{ make_ok() }\n"
+        b"machine main() -> u8 { let _: Env = bad(); 0u8 }\n"
+    )
+
+    pos_pkt = encode([("app", 1)], [], [(0, pos_all)], 0, b"main", paths=["main.omg"])[0]
+    return (
+        [("pr141-u64-call-slack-cond-ensures", pos_pkt, 42)],
+        [
+            neg_case("pr141-neg-u64-call-overflow", neg_u64_call_overflow, 2, b"+ lits"),
+            neg_case("pr141-neg-extent-slack-too-small", neg_extent_slack_too_small, 2, b"write4(buf, off + 5u64)"),
+            neg_case("pr141-neg-extent-slack-strict", neg_extent_slack_strict, 2, b"write4_strict(buf, off)"),
+            neg_case("pr141-neg-cond-conj-bad-pair", neg_cond_conj_bad_pair, 2, b"ensures !result.complete"),
+            neg_case("pr141-neg-cond-lower-too-small", neg_cond_lower_too_small, 2, b"ensures !result.ok"),
+            neg_case("pr141-neg-cond-callee-not-neg", neg_cond_callee_not_neg, 2, b"ensures !result.complete"),
         ],
     )
 
@@ -29308,6 +29505,9 @@ if __name__ == "__main__":
     mc_pr140_pos, mc_pr140_neg = mut_record_call_ensures_fixed_array_len_and_bool_implication_cases()
     programs.extend(mc_pr140_pos)
     refusals.extend(mc_pr140_neg)
+    uc_pr141_pos, uc_pr141_neg = u64_call_upper_extent_slack_and_cond_ensures_cases()
+    programs.extend(uc_pr141_pos)
+    refusals.extend(uc_pr141_neg)
     run_cases(__doc__, programs, refusals)
 
 
