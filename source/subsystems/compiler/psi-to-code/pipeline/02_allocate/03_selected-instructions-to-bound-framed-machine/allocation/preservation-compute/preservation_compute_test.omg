@@ -5,6 +5,14 @@ public trait PreservationComputeTests {
         crashes? Trap;
 }
 
+public data PreservationComputeTestFn = machine() crashes? Trap;
+
+public machine run_preservation_compute_test<const Test: PreservationComputeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

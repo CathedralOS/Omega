@@ -5,6 +5,14 @@ public trait AllocateIpraTests {
         crashes? Trap;
 }
 
+public data AllocateIpraTestFn = machine() crashes? Trap;
+
+public machine run_allocate_ipra_test<const Test: AllocateIpraTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

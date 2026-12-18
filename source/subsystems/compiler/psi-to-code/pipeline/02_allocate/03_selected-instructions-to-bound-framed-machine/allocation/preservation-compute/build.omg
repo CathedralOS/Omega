@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "preservation_compute" };
-    _ = builder.tests.group::<|test|::PreservationComputeTests::run>();
+    _ = builder.tests.group::<|test|::PreservationComputeTests::run, |test|::run_preservation_compute_test>();
 }

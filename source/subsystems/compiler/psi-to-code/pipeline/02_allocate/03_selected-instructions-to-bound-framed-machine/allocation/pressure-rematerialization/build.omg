@@ -6,5 +6,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage03_pressure_rematerialization" };
-    _ = builder.tests.group::<|test_mod|::Stage03PressureRematerializationTests::run>();
+    _ = builder.tests.group::<|test_mod|::Stage03PressureRematerializationTests::run, |test_mod|::run_pressure_rematerialization_test>();
 }

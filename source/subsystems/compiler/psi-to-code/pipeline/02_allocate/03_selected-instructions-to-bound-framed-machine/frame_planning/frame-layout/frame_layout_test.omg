@@ -7,6 +7,14 @@ public trait FrameLayoutTests {
         crashes? Trap;
 }
 
+public data FrameLayoutTestFn = machine() crashes? Trap;
+
+public machine run_frame_layout_test<const Test: FrameLayoutTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_eq_u64(
     actual: u64,
     expected: u64

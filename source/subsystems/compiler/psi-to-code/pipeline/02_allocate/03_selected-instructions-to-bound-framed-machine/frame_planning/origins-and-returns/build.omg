@@ -7,5 +7,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native03_origins_and_returns" };
-    _ = builder.tests.group::<|test_mod|::OriginsAndReturnsTests::run>();
+    _ = builder.tests.group::<|test_mod|::OriginsAndReturnsTests::run, |test_mod|::run_origins_and_returns_test>();
 }

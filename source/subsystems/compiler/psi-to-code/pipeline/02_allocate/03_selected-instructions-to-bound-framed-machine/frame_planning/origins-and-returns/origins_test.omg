@@ -10,6 +10,14 @@ public trait OriginsAndReturnsTests {
         crashes? Trap;
 }
 
+public data OriginsAndReturnsTestFn = machine() crashes? Trap;
+
+public machine run_origins_and_returns_test<const Test: OriginsAndReturnsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

@@ -270,8 +270,9 @@ pub fn scalar_call_result_producer(
         return false;
     }
     let Some(producer) = function
-        .instructions()
-        .find(|instruction| instruction.id == producer)
+        .blocks
+        .iter()
+        .find_map(|block| block.instruction(producer))
     else {
         return false;
     };

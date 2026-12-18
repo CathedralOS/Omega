@@ -9,6 +9,14 @@ public trait Stage03PressureRematerializationTests {
         crashes? Trap;
 }
 
+public data Stage03PressureRematerializationTestFn = machine() crashes? Trap;
+
+public machine run_pressure_rematerialization_test<const Test: Stage03PressureRematerializationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

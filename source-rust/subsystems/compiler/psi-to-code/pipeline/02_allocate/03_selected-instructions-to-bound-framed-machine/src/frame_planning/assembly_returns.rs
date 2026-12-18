@@ -17,6 +17,12 @@ fn find_by_machine<T>(
     {
         return Some(row);
     }
+    let slot = rows.partition_point(|row| key(row) < machine);
+    if let Some(row) = rows.get(slot)
+        && key(row) == machine
+    {
+        return Some(row);
+    }
     rows.iter().find(|row| key(row) == machine)
 }
 

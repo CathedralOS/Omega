@@ -5,6 +5,14 @@ public trait FixedViewCopyRecoveryTests {
         crashes? Trap;
 }
 
+public data FixedViewCopyRecoveryTestFn = machine() crashes? Trap;
+
+public machine run_fixed_view_copy_recovery_test<const Test: FixedViewCopyRecoveryTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

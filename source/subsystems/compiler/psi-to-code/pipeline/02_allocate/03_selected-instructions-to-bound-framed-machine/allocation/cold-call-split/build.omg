@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "cold_call_split" };
-    _ = builder.tests.group::<|test|::ColdCallSplitTests::run>();
+    _ = builder.tests.group::<|test|::ColdCallSplitTests::run, |test|::run_cold_call_split_test>();
 }

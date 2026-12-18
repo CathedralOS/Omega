@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "allocate_ipra" };
-    _ = builder.tests.group::<|test|::AllocateIpraTests::run>();
+    _ = builder.tests.group::<|test|::AllocateIpraTests::run, |test|::run_allocate_ipra_test>();
 }
