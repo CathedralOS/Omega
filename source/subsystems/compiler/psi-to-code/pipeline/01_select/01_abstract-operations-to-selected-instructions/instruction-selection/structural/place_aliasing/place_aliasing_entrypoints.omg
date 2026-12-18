@@ -37,3 +37,125 @@ public machine place_aliasing_inst_may_mutate_memory(
 ) -> bool {
     |paa|::instruction_may_mutate_existing_memory(kind)
 }
+
+public machine place_aliasing_analyze_slices(
+    fn_in: |paa|::PaFunctionInput,
+    func_params: @[|paa|::PaFuncParam],
+    blocks: @[|paa|::PaBlock],
+    insts: @[|paa|::PaInstruction],
+    args: @[|paa|::PaCallArg],
+    block_params: @[u32],
+    term_places: @[u32],
+    term_mutated: @[u32],
+    term_home: @[u32],
+    mutated: @mutable [u32],
+    needs_memory_home: @mutable [u32],
+    deferred_locals: @mutable [|paa|::DeferredLocalAlias],
+    overwritten_before_read: @mutable [|paa|::OpPlacePair],
+    direct_indirect_return_records: @mutable [|paa|::OpPlacePair],
+    same_block_unmutated_leaf_copies: @mutable [|paa|::OpPlacePair],
+    mention_entries: @mutable [|pa|::PlaceMentionEntry],
+    opaque_sites: @mutable [|pa|::OpaqueMentionSite],
+    pred_counts: @mutable [u32],
+    other_mutated_scratch: @mutable [u32],
+    stored_places_scratch: @mutable [u32],
+    pointer_backed_scratch: @mutable [|paa|::PointerBackedEntry],
+    visited_stamp_scratch: @mutable [u32]
+) -> |paa|::PlaceAliasingFactsHeader {
+    |paa|::analyze_place_aliasing_slices(
+        fn_in,
+        func_params,
+        blocks,
+        insts,
+        args,
+        block_params,
+        term_places,
+        term_mutated,
+        term_home,
+        mutated,
+        needs_memory_home,
+        deferred_locals,
+        overwritten_before_read,
+        direct_indirect_return_records,
+        same_block_unmutated_leaf_copies,
+        mention_entries,
+        opaque_sites,
+        pred_counts,
+        other_mutated_scratch,
+        stored_places_scratch,
+        pointer_backed_scratch,
+        visited_stamp_scratch
+    )
+}
+
+public machine place_aliasing_facts_is_direct_indirect_return_record_slices(
+    hdr: |paa|::PlaceAliasingFactsHeader,
+    direct_indirect_return_records: @[|paa|::OpPlacePair],
+    op_id: u32,
+    place_id: u32
+) -> bool {
+    |paa|::facts_is_direct_indirect_return_record_slices(hdr, direct_indirect_return_records, op_id, place_id)
+}
+
+public machine place_aliasing_facts_is_same_block_unmutated_leaf_copy_slices(
+    hdr: |paa|::PlaceAliasingFactsHeader,
+    same_block_unmutated_leaf_copies: @[|paa|::OpPlacePair],
+    op_id: u32,
+    place_id: u32
+) -> bool {
+    |paa|::facts_is_same_block_unmutated_leaf_copy_slices(hdr, same_block_unmutated_leaf_copies, op_id, place_id)
+}
+
+public machine place_aliasing_facts_is_overwritten_before_read_slices(
+    hdr: |paa|::PlaceAliasingFactsHeader,
+    overwritten_before_read: @[|paa|::OpPlacePair],
+    op_id: u32,
+    place_id: u32
+) -> bool {
+    |paa|::facts_is_overwritten_before_read_slices(hdr, overwritten_before_read, op_id, place_id)
+}
+
+public machine place_aliasing_facts_is_immutable_result_slices(
+    hdr: |paa|::PlaceAliasingFactsHeader,
+    mutated: @[u32],
+    place_id: u32
+) -> bool {
+    |paa|::facts_is_immutable_result_slices(hdr, mutated, place_id)
+}
+
+public machine place_aliasing_facts_is_fragment_eligible_slices(
+    hdr: |paa|::PlaceAliasingFactsHeader,
+    mutated: @[u32],
+    needs_memory_home: @[u32],
+    place_id: u32
+) -> bool {
+    |paa|::facts_is_fragment_eligible_slices(hdr, mutated, needs_memory_home, place_id)
+}
+
+public machine place_aliasing_facts_is_immutable_source_slices(
+    hdr: |paa|::PlaceAliasingFactsHeader,
+    mutated: @[u32],
+    deferred_locals: @[|paa|::DeferredLocalAlias],
+    place_id: u32
+) -> bool {
+    |paa|::facts_is_immutable_source_slices(hdr, mutated, deferred_locals, place_id)
+}
+
+public machine place_aliasing_facts_is_deferred_establish_slices(
+    hdr: |paa|::PlaceAliasingFactsHeader,
+    deferred_locals: @[|paa|::DeferredLocalAlias],
+    op_id: u32,
+    place_id: u32
+) -> bool {
+    |paa|::facts_is_deferred_establish_slices(hdr, deferred_locals, op_id, place_id)
+}
+
+public machine place_aliasing_facts_is_deferred_store_slices(
+    hdr: |paa|::PlaceAliasingFactsHeader,
+    deferred_locals: @[|paa|::DeferredLocalAlias],
+    op_id: u32,
+    dest_place: u32,
+    src_place: u32
+) -> bool {
+    |paa|::facts_is_deferred_store_slices(hdr, deferred_locals, op_id, dest_place, src_place)
+}
