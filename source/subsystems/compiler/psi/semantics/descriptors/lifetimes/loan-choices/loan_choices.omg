@@ -151,8 +151,6 @@ public machine validate_returned_loan_family(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
-
 // Sort and deduplicate runtime-selected element loans in place (1:1 port of
 // `DescriptorLoanChoice::elements`).
 public machine normalize_element_loans(
@@ -200,41 +198,37 @@ public machine normalize_element_loans(
     machine sift_down_loans(
         loans: @mutable [u64],
         root: u64,
-        heap_len: u64,
-        fuel: u64
+        heap_len: u64
     )
         requires heap_len <= loans.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
-            false -> {},
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                match left < heap_len {
-                    false -> {},
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len {
-                            true ->
-                                match loans[right] > loans[left] {
-                                    true -> right,
-                                    false -> left
-                                },
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match loans[right] > loans[left] {
+                            true -> right,
                             false -> left
-                        };
-                        match loans[largest] > loans[root] {
-                            true -> {
-                                let tmp: u64 = loans[root];
-                                loans[root] = loans[largest];
-                                loans[largest] = tmp;
-                                sift_down_loans(loans, largest, heap_len, fuel - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left
+                };
+                match largest > root && heap_len - largest < heap_len - root && loans[largest] > loans[root] {
+                    true -> {
+                        let tmp: u64 = loans[root];
+                        loans[root] = loans[largest];
+                        loans[largest] = tmp;
+                        sift_down_loans(loans, largest, heap_len)
+                    },
+                    false -> {}
                 }
-            }
+            },
+            false -> {}
         }
     }
 
@@ -250,7 +244,7 @@ public machine normalize_element_loans(
             false -> {},
             true -> {
                 let idx: u64 = remaining - 1u64;
-                sift_down_loans(loans, idx, count, 64u64);
+                sift_down_loans(loans, idx, count);
                 heapify_loans(loans, count, idx)
             }
         }
@@ -270,7 +264,7 @@ public machine normalize_element_loans(
                 let max_loan: u64 = loans[0u64];
                 loans[0u64] = loans[last];
                 loans[last] = max_loan;
-                sift_down_loans(loans, 0u64, last, 64u64);
+                sift_down_loans(loans, 0u64, last);
                 extract_loans(loans, last)
             }
         }
