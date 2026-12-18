@@ -887,3 +887,801 @@ public machine build_dominator_tree(
             }
     }
 }
+
+// =========================================================================
+// Unbounded O(V + E) CSR Cooper-Harvey-Kennedy dominator tree + Euler tour
+// (1:1 with `DominatorTree::compute`, `dominates`, `strictly_dominates` in
+// `blocks/dominance/dominance.rs`, lifting the legacy 64-block bitset cap).
+// =========================================================================
+
+machine fill_u32_slice_loop(
+    buf: @mutable [u32],
+    count: u64,
+    val: u32,
+    idx: u64
+)
+    requires idx <= count && count <= buf.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_u32_slice_loop(buf, count, val, idx + 1u64)
+        }
+    }
+}
+
+machine fill_bool_slice_loop(
+    buf: @mutable [bool],
+    count: u64,
+    val: bool,
+    idx: u64
+)
+    requires idx <= count && count <= buf.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_bool_slice_loop(buf, count, val, idx + 1u64)
+        }
+    }
+}
+
+machine validate_csr_offsets_loop(
+    offsets: @[u32],
+    block_count: u64,
+    idx: u64
+) -> bool
+    requires block_count < 4294967295u64 && block_count + 1u64 <= offsets.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> true,
+        true ->
+            match offsets[idx] <= offsets[idx + 1u64] {
+                true -> validate_csr_offsets_loop(offsets, block_count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine validate_csr_targets_loop(
+    targets: @[u32],
+    block_count: u64,
+    idx: u64
+) -> bool
+    requires idx <= targets.length
+    terminates by targets.length - idx
+{
+    transition idx < targets.length {
+        false -> true,
+        true ->
+            match (targets[idx] as u64) < block_count {
+                true -> validate_csr_targets_loop(targets, block_count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine csr_graph_valid(
+    block_count: u64,
+    offsets: @[u32],
+    targets: @[u32]
+) -> bool {
+    match block_count >= 4294967295u64 || offsets.length != block_count + 1u64 {
+        true -> false,
+        false ->
+            match offsets[0u64] != 0u32 || (offsets[block_count] as u64) != targets.length {
+                true -> false,
+                false -> validate_csr_offsets_loop(offsets, block_count, 0u64) && validate_csr_targets_loop(targets, block_count, 0u64)
+            }
+    }
+}
+
+machine dfs_csr_postorder_loop(
+    block_count: u64,
+    out_offsets: @[u32],
+    out_targets: @[u32],
+    visited: @mutable [bool],
+    stack: @mutable [u32],
+    cursor: @mutable [u32],
+    postorder: @mutable [u32],
+    sp: u64,
+    post_len: u64,
+    fuel: u64
+) -> u64
+    requires block_count < 4294967295u64
+    requires out_offsets.length == block_count + 1u64
+    requires block_count <= visited.length && block_count <= stack.length && block_count <= cursor.length && block_count <= postorder.length
+    requires sp <= block_count && post_len <= block_count
+    ensures result <= block_count
+    terminates by fuel
+{
+    transition sp == 0u64 || fuel == 0u64 {
+        true -> post_len,
+        false -> {
+            let top: u64 = stack[sp - 1u64] as u64;
+            match top < block_count {
+                false -> post_len,
+                true -> {
+                    let cur_u32: u32 = cursor[top];
+                    let end_u32: u32 = out_offsets[top + 1u64];
+                    match cur_u32 < end_u32 && cur_u32 < 4294967295u32 && (cur_u32 as u64) < out_targets.length {
+                        true -> {
+                            cursor[top] = cur_u32 + 1u32;
+                            let target_u32: u32 = out_targets[cur_u32 as u64];
+                            let target: u64 = target_u32 as u64;
+                            match target < block_count && !visited[target] && sp < block_count {
+                                true -> {
+                                    visited[target] = true;
+                                    cursor[target] = out_offsets[target];
+                                    stack[sp] = target_u32;
+                                    dfs_csr_postorder_loop(
+                                        block_count,
+                                        out_offsets,
+                                        out_targets,
+                                        visited,
+                                        stack,
+                                        cursor,
+                                        postorder,
+                                        sp + 1u64,
+                                        post_len,
+                                        fuel - 1u64
+                                    )
+                                },
+                                false ->
+                                    dfs_csr_postorder_loop(block_count, out_offsets, out_targets, visited, stack, cursor, postorder, sp, post_len, fuel - 1u64)
+                            }
+                        },
+                        false -> {
+                            let next_post: u64 = match post_len < block_count {
+                                true -> {
+                                    postorder[post_len] = top as u32;
+                                    post_len + 1u64
+                                },
+                                false -> post_len
+                            };
+                            dfs_csr_postorder_loop(block_count, out_offsets, out_targets, visited, stack, cursor, postorder, sp - 1u64, next_post, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reverse_postorder_unbounded_loop(
+    postorder: @[u32],
+    rpo_len: u64,
+    block_count: u64,
+    rpo_out: @mutable [u32],
+    rpo_rank_out: @mutable [u32],
+    rank: u64
+)
+    requires block_count < 4294967295u64 && rpo_len <= block_count && rank <= rpo_len
+    requires rpo_len <= postorder.length && rpo_len <= rpo_out.length && block_count <= rpo_rank_out.length
+    terminates by rpo_len - rank
+{
+    transition rank < rpo_len {
+        false -> {},
+        true -> {
+            let block_id: u32 = postorder[rpo_len - 1u64 - rank];
+            rpo_out[rank] = block_id;
+            let b_idx: u64 = block_id as u64;
+            match b_idx < block_count {
+                true -> {
+                    rpo_rank_out[b_idx] = rank as u32;
+                },
+                false -> {}
+            };
+            reverse_postorder_unbounded_loop(postorder, rpo_len, block_count, rpo_out, rpo_rank_out, rank + 1u64)
+        }
+    }
+}
+
+machine intersect_rpo_loop(
+    f1: u32,
+    f2: u32,
+    idoms: @[u32],
+    rpo_rank: @[u32],
+    block_count: u64,
+    fuel: u64
+) -> u32
+    requires block_count <= idoms.length && block_count <= rpo_rank.length
+    terminates by fuel
+{
+    transition f1 == f2 || fuel == 0u64 {
+        true -> f1,
+        false -> {
+            let b1: u64 = f1 as u64;
+            let b2: u64 = f2 as u64;
+            match b1 < block_count && b2 < block_count {
+                false -> NO_DOMINATOR_U32,
+                true ->
+                    match rpo_rank[b1] > rpo_rank[b2] {
+                        true -> intersect_rpo_loop(idoms[b1], f2, idoms, rpo_rank, block_count, fuel - 1u64),
+                        false -> intersect_rpo_loop(f1, idoms[b2], idoms, rpo_rank, block_count, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine fold_preds_idom_loop(
+    in_targets: @[u32],
+    pred_idx: u64,
+    pred_end: u64,
+    idoms: @[u32],
+    rpo_rank: @[u32],
+    block_count: u64,
+    intersect_fuel: u64,
+    acc: u32
+) -> u32
+    requires pred_idx <= pred_end && pred_end <= in_targets.length
+    requires block_count <= idoms.length && block_count <= rpo_rank.length
+    terminates by pred_end - pred_idx
+{
+    transition pred_idx < pred_end {
+        false -> acc,
+        true -> {
+            let p_u32: u32 = in_targets[pred_idx];
+            let p: u64 = p_u32 as u64;
+            let next_acc: u32 = match p < block_count && idoms[p] != NO_DOMINATOR_U32 {
+                false -> acc,
+                true ->
+                    match acc == NO_DOMINATOR_U32 {
+                        true -> p_u32,
+                        false -> intersect_rpo_loop(p_u32, acc, idoms, rpo_rank, block_count, intersect_fuel)
+                    }
+            };
+            fold_preds_idom_loop(in_targets, pred_idx + 1u64, pred_end, idoms, rpo_rank, block_count, intersect_fuel, next_acc)
+        }
+    }
+}
+
+machine chk_idom_sweep_loop(
+    rpo: @[u32],
+    rpo_len: u64,
+    rpo_idx: u64,
+    block_count: u64,
+    in_offsets: @[u32],
+    in_targets: @[u32],
+    rpo_rank: @[u32],
+    idoms: @mutable [u32],
+    intersect_fuel: u64,
+    changed: bool
+) -> bool
+    requires block_count < 4294967295u64 && rpo_len <= rpo.length && rpo_idx <= rpo_len
+    requires block_count + 1u64 <= in_offsets.length && block_count <= rpo_rank.length && block_count <= idoms.length
+    terminates by rpo_len - rpo_idx
+{
+    transition rpo_idx < rpo_len {
+        false -> changed,
+        true -> {
+            let b: u64 = rpo[rpo_idx] as u64;
+            match b < block_count && b + 1u64 < in_offsets.length {
+                false -> chk_idom_sweep_loop(rpo, rpo_len, rpo_idx + 1u64, block_count, in_offsets, in_targets, rpo_rank, idoms, intersect_fuel, changed),
+                true -> {
+                    let start: u64 = in_offsets[b] as u64;
+                    let end: u64 = in_offsets[b + 1u64] as u64;
+                    let next_changed: bool = match start <= end && end <= in_targets.length {
+                        false -> changed,
+                        true -> {
+                            let new_idom: u32 = fold_preds_idom_loop(
+                                in_targets,
+                                start,
+                                end,
+                                @idoms[..],
+                                rpo_rank,
+                                block_count,
+                                intersect_fuel,
+                                NO_DOMINATOR_U32
+                            );
+                            match new_idom != NO_DOMINATOR_U32 && idoms[b] != new_idom {
+                                true -> {
+                                    idoms[b] = new_idom;
+                                    true
+                                },
+                                false -> changed
+                            }
+                        }
+                    };
+                    chk_idom_sweep_loop(rpo, rpo_len, rpo_idx + 1u64, block_count, in_offsets, in_targets, rpo_rank, idoms, intersect_fuel, next_changed)
+                }
+            }
+        }
+    }
+}
+
+machine chk_idom_fixpoint_loop(
+    rpo: @[u32],
+    rpo_len: u64,
+    block_count: u64,
+    in_offsets: @[u32],
+    in_targets: @[u32],
+    rpo_rank: @[u32],
+    idoms: @mutable [u32],
+    intersect_fuel: u64,
+    rem_passes: u64
+)
+    requires block_count < 4294967295u64 && rpo_len <= rpo.length && block_count + 1u64 <= in_offsets.length
+    requires block_count <= rpo_rank.length && block_count <= idoms.length
+    terminates by rem_passes
+{
+    transition rem_passes == 0u64 || rpo_len <= 1u64 {
+        true -> {},
+        false -> {
+            let changed: bool = chk_idom_sweep_loop(rpo, rpo_len, 1u64, block_count, in_offsets, in_targets, rpo_rank, idoms, intersect_fuel, false);
+            match changed {
+                true -> chk_idom_fixpoint_loop(rpo, rpo_len, block_count, in_offsets, in_targets, rpo_rank, idoms, intersect_fuel, rem_passes - 1u64),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine detect_backedge_csr_targets_loop(
+    out_targets: @[u32],
+    idx: u64,
+    end: u64,
+    from_rank: u32,
+    block_count: u64,
+    rpo_rank: @[u32]
+) -> bool
+    requires idx <= end && end <= out_targets.length && block_count <= rpo_rank.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> false,
+        true -> {
+            let t: u64 = out_targets[idx] as u64;
+            match t < block_count && rpo_rank[t] <= from_rank {
+                true -> true,
+                false -> detect_backedge_csr_targets_loop(out_targets, idx + 1u64, end, from_rank, block_count, rpo_rank)
+            }
+        }
+    }
+}
+
+machine detect_backedge_csr_loop(
+    rpo: @[u32],
+    rpo_len: u64,
+    rpo_idx: u64,
+    block_count: u64,
+    out_offsets: @[u32],
+    out_targets: @[u32],
+    rpo_rank: @[u32]
+) -> bool
+    requires block_count < 4294967295u64 && rpo_len <= rpo.length && rpo_idx <= rpo_len
+    requires block_count + 1u64 <= out_offsets.length && block_count <= rpo_rank.length
+    terminates by rpo_len - rpo_idx
+{
+    transition rpo_idx < rpo_len {
+        false -> false,
+        true -> {
+            let from: u64 = rpo[rpo_idx] as u64;
+            let hit: bool = match from < block_count && from + 1u64 < out_offsets.length {
+                false -> false,
+                true -> {
+                    let start: u64 = out_offsets[from] as u64;
+                    let end: u64 = out_offsets[from + 1u64] as u64;
+                    match start <= end && end <= out_targets.length {
+                        true -> detect_backedge_csr_targets_loop(out_targets, start, end, rpo_rank[from], block_count, rpo_rank),
+                        false -> false
+                    }
+                }
+            };
+            match hit {
+                true -> true,
+                false -> detect_backedge_csr_loop(rpo, rpo_len, rpo_idx + 1u64, block_count, out_offsets, out_targets, rpo_rank)
+            }
+        }
+    }
+}
+
+machine count_dom_children_unbounded_loop(
+    rpo: @[u32],
+    rpo_len: u64,
+    block_count: u64,
+    idoms: @[u32],
+    child_counts: @mutable [u32],
+    idx: u64,
+    total: u32
+) -> u32
+    requires block_count < 4294967295u64 && rpo_len <= rpo.length && idx <= rpo_len
+    requires block_count <= idoms.length && block_count <= child_counts.length
+    terminates by rpo_len - idx
+{
+    transition idx < rpo_len {
+        false -> total,
+        true -> {
+            let b: u64 = rpo[idx] as u64;
+            let next_total: u32 = match b < block_count {
+                false -> total,
+                true -> {
+                    let parent: u64 = idoms[b] as u64;
+                    match parent < block_count {
+                        false -> total,
+                        true -> {
+                            let cur: u32 = child_counts[parent];
+                            match cur < 4294967295u32 && total < 4294967295u32 {
+                                true -> {
+                                    child_counts[parent] = cur + 1u32;
+                                    total + 1u32
+                                },
+                                false -> total
+                            }
+                        }
+                    }
+                }
+            };
+            count_dom_children_unbounded_loop(rpo, rpo_len, block_count, idoms, child_counts, idx + 1u64, next_total)
+        }
+    }
+}
+
+machine prefix_sum_offsets_unbounded_loop(
+    block_count: u64,
+    child_counts: @[u32],
+    child_cursors: @mutable [u32],
+    child_offsets: @mutable [u32],
+    idx: u64,
+    running: u32
+) -> bool
+    requires block_count < 4294967295u64 && block_count <= child_counts.length && block_count <= child_cursors.length
+    requires block_count + 1u64 <= child_offsets.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> true,
+        true -> {
+            child_cursors[idx] = running;
+            let c: u32 = child_counts[idx];
+            match c <= 4294967295u32 - running {
+                false -> false,
+                true -> {
+                    let next_running: u32 = running + c;
+                    child_offsets[idx + 1u64] = next_running;
+                    prefix_sum_offsets_unbounded_loop(block_count, child_counts, child_cursors, child_offsets, idx + 1u64, next_running)
+                }
+            }
+        }
+    }
+}
+
+machine scatter_rpo_children_unbounded_loop(
+    rpo: @[u32],
+    rpo_len: u64,
+    block_count: u64,
+    idoms: @[u32],
+    child_cursors: @mutable [u32],
+    child_targets: @mutable [u32],
+    idx: u64
+)
+    requires rpo_len <= rpo.length && idx <= rpo_len
+    requires block_count <= idoms.length && block_count <= child_cursors.length
+    terminates by rpo_len - idx
+{
+    transition idx < rpo_len {
+        false -> {},
+        true -> {
+            let block_id: u32 = rpo[idx];
+            let b: u64 = block_id as u64;
+            match b < block_count {
+                true -> {
+                    let parent: u64 = idoms[b] as u64;
+                    match parent < block_count {
+                        true -> {
+                            let cur: u32 = child_cursors[parent];
+                            let slot: u64 = cur as u64;
+                            match slot < child_targets.length && cur < 4294967295u32 {
+                                true -> {
+                                    child_targets[slot] = block_id;
+                                    child_cursors[parent] = cur + 1u32;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            scatter_rpo_children_unbounded_loop(rpo, rpo_len, block_count, idoms, child_cursors, child_targets, idx + 1u64)
+        }
+    }
+}
+
+machine build_preorder_euler_loop(
+    block_count: u64,
+    rpo_len: u64,
+    idoms: @[u32],
+    child_offsets: @[u32],
+    child_targets: @[u32],
+    stack: @mutable [u32],
+    cursor: @mutable [u32],
+    preorder_out: @mutable [PreorderEntry],
+    tin_out: @mutable [u32],
+    tout_out: @mutable [u32],
+    sp: u64,
+    out_len: u64,
+    timer: u32,
+    fuel: u64
+) -> u64
+    requires block_count < 4294967295u64 && rpo_len <= block_count
+    requires block_count <= idoms.length && block_count + 1u64 <= child_offsets.length
+    requires block_count <= stack.length && block_count <= cursor.length
+    requires block_count <= preorder_out.length && block_count <= tin_out.length && block_count <= tout_out.length
+    requires sp <= block_count && out_len <= rpo_len
+    ensures result <= rpo_len
+    terminates by fuel
+{
+    transition sp == 0u64 || fuel == 0u64 {
+        true -> out_len,
+        false -> {
+            let top: u64 = stack[sp - 1u64] as u64;
+            match top < block_count {
+                false -> out_len,
+                true -> {
+                    let cur_u32: u32 = cursor[top];
+                    let end_u32: u32 = child_offsets[top + 1u64];
+                    match cur_u32 < end_u32 && cur_u32 < 4294967295u32 && (cur_u32 as u64) < child_targets.length {
+                        true -> {
+                            cursor[top] = cur_u32 + 1u32;
+                            let child_u32: u32 = child_targets[cur_u32 as u64];
+                            let child: u64 = child_u32 as u64;
+                            match child < block_count && sp < block_count && out_len < rpo_len && timer < 4294967295u32 {
+                                true -> {
+                                    tin_out[child] = timer;
+                                    preorder_out[out_len] = PreorderEntry { block_id: child_u32, dominator: idoms[child] };
+                                    cursor[child] = child_offsets[child];
+                                    stack[sp] = child_u32;
+                                    build_preorder_euler_loop(
+                                        block_count,
+                                        rpo_len,
+                                        idoms,
+                                        child_offsets,
+                                        child_targets,
+                                        stack,
+                                        cursor,
+                                        preorder_out,
+                                        tin_out,
+                                        tout_out,
+                                        sp + 1u64,
+                                        out_len + 1u64,
+                                        timer + 1u32,
+                                        fuel - 1u64
+                                    )
+                                },
+                                false ->
+                                    build_preorder_euler_loop(
+                                        block_count,
+                                        rpo_len,
+                                        idoms,
+                                        child_offsets,
+                                        child_targets,
+                                        stack,
+                                        cursor,
+                                        preorder_out,
+                                        tin_out,
+                                        tout_out,
+                                        sp,
+                                        out_len,
+                                        timer,
+                                        fuel - 1u64
+                                    )
+                            }
+                        },
+                        false -> {
+                            tout_out[top] = timer;
+                            build_preorder_euler_loop(
+                                block_count,
+                                rpo_len,
+                                idoms,
+                                child_offsets,
+                                child_targets,
+                                stack,
+                                cursor,
+                                preorder_out,
+                                tin_out,
+                                tout_out,
+                                sp - 1u64,
+                                out_len,
+                                timer,
+                                fuel - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `DominatorTree::compute` (`blocks/dominance/dominance.rs:24-122`)
+// over caller-owned CSR and scratch slices with no 64-block limit.
+public machine build_dominator_tree_csr_into(
+    block_count: u64,
+    entry: u64,
+    incoming_offsets: @[u32],
+    incoming_targets: @[u32],
+    outgoing_offsets: @[u32],
+    outgoing_targets: @[u32],
+    idoms_out: @mutable [u32],
+    rpo_out: @mutable [u32],
+    rpo_rank_out: @mutable [u32],
+    child_offsets_out: @mutable [u32],
+    child_targets_out: @mutable [u32],
+    preorder_out: @mutable [PreorderEntry],
+    tin_out: @mutable [u32],
+    tout_out: @mutable [u32],
+    visited_scratch: @mutable [bool],
+    dfs_stack_scratch: @mutable [u32],
+    cursor_scratch: @mutable [u32],
+    aux_scratch: @mutable [u32]
+) -> DomTreeSummary {
+    let invalid: DomTreeSummary = DomTreeSummary {
+        ok: false,
+        reachable_count: 0u32,
+        has_backedge: false,
+        total_children: 0u32
+    };
+    let sizes_ok: bool = block_count > 0u64 && block_count < 4294967295u64 && entry < block_count && incoming_offsets.length == block_count + 1u64
+        && outgoing_offsets.length == block_count + 1u64 && block_count <= idoms_out.length && block_count <= rpo_out.length && block_count <= rpo_rank_out.length
+        && block_count + 1u64 <= child_offsets_out.length && block_count <= child_targets_out.length && block_count <= preorder_out.length && block_count <= tin_out.length
+        && block_count <= tout_out.length && block_count <= visited_scratch.length && block_count <= dfs_stack_scratch.length && block_count <= cursor_scratch.length
+        && block_count <= aux_scratch.length && outgoing_targets.length <= 18446744073709551615u64 - block_count;
+    match sizes_ok {
+        false -> invalid,
+        true ->
+            match csr_graph_valid(block_count, incoming_offsets, incoming_targets) && csr_graph_valid(block_count, outgoing_offsets, outgoing_targets) {
+                false -> invalid,
+                true -> {
+                    fill_bool_slice_loop(visited_scratch, block_count, false, 0u64);
+                    visited_scratch[entry] = true;
+                    dfs_stack_scratch[0u64] = entry as u32;
+                    cursor_scratch[entry] = outgoing_offsets[entry];
+                    let post_len: u64 = dfs_csr_postorder_loop(
+                        block_count,
+                        outgoing_offsets,
+                        outgoing_targets,
+                        visited_scratch,
+                        dfs_stack_scratch,
+                        cursor_scratch,
+                        aux_scratch,
+                        1u64,
+                        0u64,
+                        block_count + outgoing_targets.length
+                    );
+                    match post_len == 0u64 {
+                        true -> invalid,
+                        false -> {
+                            fill_u32_slice_loop(rpo_rank_out, block_count, NO_DOMINATOR_U32, 0u64);
+                            reverse_postorder_unbounded_loop(@aux_scratch[..], post_len, block_count, rpo_out, rpo_rank_out, 0u64);
+                            fill_u32_slice_loop(idoms_out, block_count, NO_DOMINATOR_U32, 0u64);
+                            idoms_out[entry] = entry as u32;
+                            let intersect_fuel: u64 = post_len + post_len;
+                            chk_idom_fixpoint_loop(
+                                @rpo_out[..],
+                                post_len,
+                                block_count,
+                                incoming_offsets,
+                                incoming_targets,
+                                @rpo_rank_out[..],
+                                idoms_out,
+                                intersect_fuel,
+                                post_len
+                            );
+                            idoms_out[entry] = NO_DOMINATOR_U32;
+                            let has_back: bool = detect_backedge_csr_loop(
+                                @rpo_out[..],
+                                post_len,
+                                0u64,
+                                block_count,
+                                outgoing_offsets,
+                                outgoing_targets,
+                                @rpo_rank_out[..]
+                            );
+                            fill_u32_slice_loop(cursor_scratch, block_count, 0u32, 0u64);
+                            let total_children: u32 = count_dom_children_unbounded_loop(
+                                @rpo_out[..],
+                                post_len,
+                                block_count,
+                                @idoms_out[..],
+                                cursor_scratch,
+                                0u64,
+                                0u32
+                            );
+                            child_offsets_out[0u64] = 0u32;
+                            let prefix_ok: bool = prefix_sum_offsets_unbounded_loop(
+                                block_count,
+                                @cursor_scratch[..],
+                                aux_scratch,
+                                child_offsets_out,
+                                0u64,
+                                0u32
+                            );
+                            match !prefix_ok {
+                                true -> invalid,
+                                false -> {
+                                    scatter_rpo_children_unbounded_loop(
+                                        @rpo_out[..],
+                                        post_len,
+                                        block_count,
+                                        @idoms_out[..],
+                                        aux_scratch,
+                                        child_targets_out,
+                                        0u64
+                                    );
+                                    fill_u32_slice_loop(tin_out, block_count, NO_DOMINATOR_U32, 0u64);
+                                    fill_u32_slice_loop(tout_out, block_count, NO_DOMINATOR_U32, 0u64);
+                                    tin_out[entry] = 0u32;
+                                    preorder_out[0u64] = PreorderEntry { block_id: entry as u32, dominator: NO_DOMINATOR_U32 };
+                                    dfs_stack_scratch[0u64] = entry as u32;
+                                    cursor_scratch[entry] = child_offsets_out[entry];
+                                    let pre_len: u64 = build_preorder_euler_loop(
+                                        block_count,
+                                        post_len,
+                                        @idoms_out[..],
+                                        @child_offsets_out[..],
+                                        @child_targets_out[..],
+                                        dfs_stack_scratch,
+                                        cursor_scratch,
+                                        preorder_out,
+                                        tin_out,
+                                        tout_out,
+                                        1u64,
+                                        1u64,
+                                        1u32,
+                                        post_len + post_len
+                                    );
+                                    match pre_len == post_len {
+                                        false -> invalid,
+                                        true ->
+                                            DomTreeSummary {
+                                                ok: true,
+                                                reachable_count: post_len as u32,
+                                                has_backedge: has_back,
+                                                total_children: total_children
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `DominatorTree::dominates` (`blocks/dominance/dominance.rs:137-146`).
+public machine dominates_euler(
+    tin: @[u32],
+    tout: @[u32],
+    dominator: u64,
+    target: u64
+) -> bool {
+    match dominator < tin.length && dominator < tout.length && target < tin.length && target < tout.length {
+        false -> false,
+        true -> {
+            let tin_d: u32 = tin[dominator];
+            let tout_d: u32 = tout[dominator];
+            let tin_t: u32 = tin[target];
+            let tout_t: u32 = tout[target];
+            tin_d != NO_DOMINATOR_U32 && tin_t != NO_DOMINATOR_U32 && tin_d <= tin_t && tout_t <= tout_d
+        }
+    }
+}
+
+// Mirrors `DominatorTree::strictly_dominates` (`blocks/dominance/dominance.rs:150-152`).
+public machine strictly_dominates_euler(
+    tin: @[u32],
+    tout: @[u32],
+    dominator: u64,
+    target: u64
+) -> bool {
+    dominator != target && dominates_euler(tin, tout, dominator, target)
+}

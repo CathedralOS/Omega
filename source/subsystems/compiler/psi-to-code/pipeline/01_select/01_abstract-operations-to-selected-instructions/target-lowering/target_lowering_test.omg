@@ -1453,6 +1453,160 @@ public machine test_csr_rpo_dominator_tree_and_backedge_detection(
     ).ok);
 }
 
+machine build_80_block_diamond_cfg(
+    in_offsets: @mutable [u32],
+    in_targets: @mutable [u32],
+    out_offsets: @mutable [u32],
+    out_targets: @mutable [u32],
+    idx: u64
+)
+    requires in_offsets.length == 81u64 && in_targets.length == 80u64 && out_offsets.length == 81u64 && out_targets.length == 80u64
+    requires idx <= 80u64
+    terminates by 80u64 - idx
+{
+    // Blocks 0..78: 0 -> {1, 78}, linear chain 1 -> 2 -> ... -> 77 -> 78, plus unreachable block 79.
+    // Outgoing counts: block 0 has 2 (1, 78); blocks 1..77 have 1 (b+1); blocks 78, 79 have 0. Total = 79 edges (+1 backedge 78->1 in cyclic variant or 79 total; wait: let's add 78 -> 78? No, keep DAG first with 79 edges!).
+    transition idx == 0u64 {
+        true -> {
+            out_offsets[0u64] = 0u32;
+            out_targets[0u64] = 1u32;
+            out_targets[1u64] = 78u32;
+            out_offsets[1u64] = 2u32;
+            in_offsets[0u64] = 0u32;
+            in_offsets[1u64] = 0u32;
+            build_80_block_diamond_cfg(in_offsets, in_targets, out_offsets, out_targets, 1u64)
+        },
+        false ->
+            match idx < 78u64 {
+                true -> {
+                    out_targets[idx + 1u64] = (idx + 1u64) as u32;
+                    out_offsets[idx + 1u64] = (idx + 2u64) as u32;
+                    in_targets[idx - 1u64] = (idx - 1u64) as u32;
+                    in_offsets[idx + 1u64] = idx as u32;
+                    build_80_block_diamond_cfg(in_offsets, in_targets, out_offsets, out_targets, idx + 1u64)
+                },
+                false -> {
+                    // Block 78 has incoming {0, 77}, outgoing {}; block 79 is unreachable (0 in, 0 out).
+                    out_offsets[79u64] = 79u32;
+                    out_offsets[80u64] = 79u32;
+                    in_targets[77u64] = 0u32;
+                    in_targets[78u64] = 77u32;
+                    in_offsets[79u64] = 79u32;
+                    in_offsets[80u64] = 79u32;
+                }
+            }
+    }
+}
+
+public machine test_unbounded_csr_dominator_tree_and_euler_queries(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    bufs.doms[0u64] = 0u64;
+    // 80 blocks (> 64-block legacy bitset cap): 0 -> {1, 78}, 1 -> 2 -> ... -> 77 -> 78, unreachable 79.
+    mutable in_offsets: [u32; 81];
+    mutable in_targets: [u32; 80];
+    mutable out_offsets: [u32; 81];
+    mutable out_targets: [u32; 80];
+    build_80_block_diamond_cfg(@mutable in_offsets[..], @mutable in_targets[..], @mutable out_offsets[..], @mutable out_targets[..], 0u64);
+
+    mutable idoms: [u32; 80];
+    mutable rpo: [u32; 80];
+    mutable rpo_rank: [u32; 80];
+    mutable child_offsets: [u32; 81];
+    mutable child_targets: [u32; 80];
+    mutable preorder: [|dt|::PreorderEntry; 80];
+    mutable tin: [u32; 80];
+    mutable tout: [u32; 80];
+    mutable visited: [bool; 80];
+    mutable dfs_stack: [u32; 80];
+    mutable cursor: [u32; 80];
+    mutable aux: [u32; 80];
+
+    // Positive twin: 80-block asymmetric join DAG with 79 reachable blocks and 1 unreachable block.
+    let dag: |dt|::DomTreeSummary = |tl|::stage01_build_dominator_tree_csr_into(
+        80u64,
+        0u64,
+        @in_offsets[..],
+        @in_targets[0u64..79u64],
+        @out_offsets[..],
+        @out_targets[0u64..79u64],
+        @mutable idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..],
+        @mutable tin[..],
+        @mutable tout[..],
+        @mutable visited[..],
+        @mutable dfs_stack[..],
+        @mutable cursor[..],
+        @mutable aux[..]
+    );
+    require_ok(dag.ok && dag.reachable_count == 79u32 && !dag.has_backedge && dag.total_children == 78u32);
+    require_ok(idoms[0u64] == |dt|::NO_DOMINATOR_U32 && idoms[1u64] == 0u32 && idoms[77u64] == 76u32 && idoms[78u64] == 0u32 && idoms[79u64] == |dt|::NO_DOMINATOR_U32);
+    // RPO-ordered dominator children of 0 are [1, 78], so preorder visits 0, 1..77, then 78 last.
+    require_ok(child_offsets[0u64] == 0u32 && child_offsets[1u64] == 2u32 && child_targets[0u64] == 1u32 && child_targets[1u64] == 78u32);
+    require_ok(preorder[0u64].block_id == 0u32 && preorder[77u64].block_id == 77u32 && preorder[78u64].block_id == 78u32);
+    // O(1) Euler dominance checks: 0 dominates 77 & 78; 1 strictly dominates 77 but does NOT dominate 78; unreachable 79 is not dominated.
+    require_ok(|tl|::stage01_dominates_euler(@tin[..], @tout[..], 0u64, 0u64));
+    require_ok(!|tl|::stage01_strictly_dominates_euler(@tin[..], @tout[..], 0u64, 0u64));
+    require_ok(|tl|::stage01_strictly_dominates_euler(@tin[..], @tout[..], 0u64, 78u64));
+    require_ok(|tl|::stage01_strictly_dominates_euler(@tin[..], @tout[..], 1u64, 77u64));
+    require_ok(!|tl|::stage01_dominates_euler(@tin[..], @tout[..], 1u64, 78u64));
+    require_ok(!|tl|::stage01_dominates_euler(@tin[..], @tout[..], 0u64, 79u64));
+
+    // Negative twin 1: undersized scratch slice fails closed.
+    let short_buf: |dt|::DomTreeSummary = |tl|::stage01_build_dominator_tree_csr_into(
+        80u64,
+        0u64,
+        @in_offsets[..],
+        @in_targets[0u64..79u64],
+        @out_offsets[..],
+        @out_targets[0u64..79u64],
+        @mutable idoms[0u64..79u64],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..],
+        @mutable tin[..],
+        @mutable tout[..],
+        @mutable visited[..],
+        @mutable dfs_stack[..],
+        @mutable cursor[..],
+        @mutable aux[..]
+    );
+    require_ok(!short_buf.ok);
+
+    // Negative twin 2: out-of-range CSR target fails closed.
+    out_targets[0u64] = 80u32;
+    let bad_target: |dt|::DomTreeSummary = |tl|::stage01_build_dominator_tree_csr_into(
+        80u64,
+        0u64,
+        @in_offsets[..],
+        @in_targets[0u64..79u64],
+        @out_offsets[..],
+        @out_targets[0u64..79u64],
+        @mutable idoms[..],
+        @mutable rpo[..],
+        @mutable rpo_rank[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable preorder[..],
+        @mutable tin[..],
+        @mutable tout[..],
+        @mutable visited[..],
+        @mutable dfs_stack[..],
+        @mutable cursor[..],
+        @mutable aux[..]
+    );
+    require_ok(!bad_target.ok);
+}
+
 public machine test_stage01_wired_body_lowering_pipeline(
     bufs: @mutable TlTestBufs
 )
