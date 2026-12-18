@@ -824,3 +824,185 @@ public machine test_wired_all_trees_entrypoints()
     let zc: |sot|::BuildStagedOutputTreeCommitment = |tep|::trees_zero_commitment();
     require_true(zc.digest[0u64] == 0u8 && zc.digest[31u64] == 0u8 && zc.entry_count == 0u64);
 }
+
+machine poison_slot_scratch(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        false -> {},
+        true -> {
+            slots[idx] = 999999u64;
+            poison_slot_scratch(slots, idx + 1u64)
+        }
+    }
+}
+
+machine build_multi_dir_tree_loop(
+    paths: @mutable [u8],
+    payloads: @mutable [u8],
+    entries: @mutable [|sot|::TreeEntryRef],
+    dir_idx: u64
+)
+    requires paths.length == 488u64 && payloads.length == 160u64 && entries.length == 64u64 && dir_idx <= 4u64
+    terminates by 4u64 - dir_idx
+{
+    transition dir_idx < 4u64 {
+        false -> {},
+        true -> {
+            // Each directory group occupies 16 entries: 1 dir ("dX", 2 bytes) + 15 files ("dX/f_00a".."dX/f_14a", 8 bytes each) = 122 bytes * 4 = 488 bytes.
+            let base_entry: u64 = dir_idx * 16u64;
+            let base_path: u64 = dir_idx * 122u64;
+            paths[base_path] = 100u8; // 'd'
+            paths[base_path + 1u64] = (48u64 + dir_idx) as u8;
+            entries[base_entry] = |sot|::TreeEntryRef {
+                path_start: base_path,
+                path_len: 2u64,
+                kind: |sot|::ENTRY_DIRECTORY,
+                executable: false,
+                payload_start: 0u64,
+                payload_len: 0u64
+            };
+            fill_dir_files(paths, payloads, entries, dir_idx, base_entry, base_path + 2u64, 0u64);
+            build_multi_dir_tree_loop(paths, payloads, entries, dir_idx + 1u64)
+        }
+    }
+
+    machine fill_dir_files(
+        paths: @mutable [u8],
+        payloads: @mutable [u8],
+        entries: @mutable [|sot|::TreeEntryRef],
+        d_idx: u64,
+        base_entry: u64,
+        file_path_base: u64,
+        f_idx: u64
+    )
+        requires paths.length == 488u64 && payloads.length == 160u64 && entries.length == 64u64
+        requires d_idx < 4u64 && base_entry == d_idx * 16u64 && file_path_base == d_idx * 122u64 + 2u64 && f_idx <= 15u64
+        terminates by 15u64 - f_idx
+    {
+        transition f_idx < 15u64 {
+            false -> {},
+            true -> {
+                let p_off: u64 = file_path_base + f_idx * 8u64;
+                paths[p_off] = 100u8; // 'd'
+                paths[p_off + 1u64] = (48u64 + d_idx) as u8;
+                paths[p_off + 2u64] = 47u8; // '/'
+                paths[p_off + 3u64] = 102u8; // 'f'
+                paths[p_off + 4u64] = 95u8; // '_'
+                paths[p_off + 5u64] = (48u64 + (f_idx / 10u64)) as u8;
+                paths[p_off + 6u64] = (48u64 + (f_idx % 10u64)) as u8;
+                paths[p_off + 7u64] = 97u8; // 'a'
+
+                // 40 distinct 4-byte payloads (0..39); remaining 20 files duplicate earlier payloads (global_file % 40).
+                let global_file: u64 = d_idx * 15u64 + f_idx;
+                let payload_id: u64 = global_file % 40u64;
+                let pl_off: u64 = payload_id * 4u64;
+                payloads[pl_off] = (payload_id & 255u64) as u8;
+                payloads[pl_off + 1u64] = ((payload_id * 7u64 + 3u64) & 255u64) as u8;
+                payloads[pl_off + 2u64] = ((payload_id * 13u64 + 11u64) & 255u64) as u8;
+                payloads[pl_off + 3u64] = 90u8;
+
+                entries[base_entry + 1u64 + f_idx] = |sot|::TreeEntryRef {
+                    path_start: p_off,
+                    path_len: 8u64,
+                    kind: |sot|::ENTRY_FILE,
+                    executable: (f_idx % 3u64) == 0u64,
+                    payload_start: pl_off,
+                    payload_len: 4u64
+                };
+                fill_dir_files(paths, payloads, entries, d_idx, base_entry, file_path_base, f_idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_staged_output_tree_indexed_commitment_and_prefix_lookup()
+    satisfies BuildInputTreesTests::run
+    crashes? Trap
+{
+    mutable paths: [u8; 488];
+    mutable payloads: [u8; 160];
+    mutable entries: [|sot|::TreeEntryRef; 64];
+    build_multi_dir_tree_loop(@mutable paths[..], @mutable payloads[..], @mutable entries[..], 0u64);
+
+    mutable scratch_digests: [[u8; 32]; 64];
+    mutable scratch_lens: [u64; 64];
+    mutable prime_slots: [u64; 67];
+    poison_slot_scratch(@mutable prime_slots[..], 0u64);
+
+    // 1. Baseline vs O(n log n) indexed commitment with dirty prime-length scratch slots.
+    let base_res: |sot|::CommitmentResult = |sot|::checked_retained_commitment(
+        @entries[..],
+        @paths[..],
+        @payloads[..],
+        @mutable scratch_digests[..],
+        @mutable scratch_lens[..]
+    );
+    let idx_res: |sot|::CommitmentResult = |tep|::trees_checked_retained_commitment_indexed(
+        @entries[..],
+        @paths[..],
+        @payloads[..],
+        @mutable scratch_digests[..],
+        @mutable scratch_lens[..],
+        @mutable prime_slots[..]
+    );
+    require_true(base_res.ok && base_res.status == |sot|::TREE_OK);
+    require_true(idx_res.ok && idx_res.status == |sot|::TREE_OK);
+    require_true(idx_res.commitment.entry_count == 64u64);
+    // 40 distinct 4-byte payloads = 160 unique bytes (20 duplicate files deduplicated).
+    require_true(base_res.commitment.file_bytes == 160u64 && idx_res.commitment.file_bytes == 160u64);
+    require_true(digests_equal(@base_res.commitment.digest, @idx_res.commitment.digest));
+
+    // 2. Dirty-buffer reuse with exact-size 64-slot table (entries.length == scratch_slots.length).
+    let exact_res: |sot|::CommitmentResult = |tep|::trees_checked_retained_commitment_indexed(
+        @entries[..],
+        @paths[..],
+        @payloads[..],
+        @mutable scratch_digests[..],
+        @mutable scratch_lens[..],
+        @mutable prime_slots[0u64..64u64]
+    );
+    require_true(exact_res.ok && exact_res.commitment.file_bytes == 160u64 && digests_equal(@base_res.commitment.digest, @exact_res.commitment.digest));
+
+    // 3. Wired lookup_entry positive and fail-closed unsorted negative twin.
+    let found_dir: |sot|::LookupResult = |tep|::trees_lookup_entry(@entries[..], @paths[..], "d2");
+    require_true(found_dir.found && found_dir.index == 32u64);
+    let found_file: |sot|::LookupResult = |tep|::trees_lookup_entry(@entries[..], @paths[..], "d3/f_14a");
+    require_true(found_file.found && found_file.index == 63u64);
+    require_true(!|tep|::trees_lookup_entry(@entries[..], @paths[..], "d3/f_99a").found);
+
+    // 4. Negative twins: undersized scratch_slots and missing directory parent fail closed.
+    let short_slots: |sot|::CommitmentResult = |tep|::trees_checked_retained_commitment_indexed(
+        @entries[..],
+        @paths[..],
+        @payloads[..],
+        @mutable scratch_digests[..],
+        @mutable scratch_lens[..],
+        @mutable prime_slots[0u64..63u64]
+    );
+    require_true(!short_slots.ok && short_slots.status == |sot|::TREE_SCRATCH_TOO_SMALL);
+
+    // Corrupt directory entry `d2` (index 32) into a file -> child `d2/f_00a` has no directory parent.
+    let saved_d2: |sot|::TreeEntryRef = entries[32u64];
+    entries[32u64] = |sot|::TreeEntryRef {
+        path_start: saved_d2.path_start,
+        path_len: saved_d2.path_len,
+        kind: |sot|::ENTRY_FILE,
+        executable: false,
+        payload_start: 0u64,
+        payload_len: 4u64
+    };
+    let bad_parent: |sot|::CommitmentResult = |tep|::trees_checked_retained_commitment_indexed(
+        @entries[..],
+        @paths[..],
+        @payloads[..],
+        @mutable scratch_digests[..],
+        @mutable scratch_lens[..],
+        @mutable prime_slots[..]
+    );
+    require_true(!bad_parent.ok && bad_parent.status == |sot|::TREE_MISSING_DIRECTORY_PARENT);
+}

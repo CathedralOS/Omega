@@ -67,3 +67,22 @@ public machine trees_zero_commitment(
 ) -> |sot|::BuildStagedOutputTreeCommitment {
     |sot|::zero_commitment()
 }
+
+public machine trees_lookup_entry(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8],
+    relative_path: @[u8]
+) -> |sot|::LookupResult {
+    |sot|::lookup_entry(entries, paths, relative_path)
+}
+
+public machine trees_checked_retained_commitment_indexed(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8],
+    payloads: @[u8],
+    scratch_digests: @mutable [[u8; 32]],
+    scratch_lens: @mutable [u64],
+    scratch_slots: @mutable [u64]
+) -> |sot|::CommitmentResult {
+    |sot|::checked_retained_commitment_indexed(entries, paths, payloads, scratch_digests, scratch_lens, scratch_slots)
+}
