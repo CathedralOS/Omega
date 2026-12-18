@@ -33,6 +33,21 @@ public machine tte_resolve_domain_alias_leaves(
     |da|::da_resolve_leaves(graph, scratch, root_symbol)
 }
 
+public machine tte_resolve_domain_alias_leaves_slices(
+    defs: @[|da|::DomainDefRow],
+    defs_len: u64,
+    members: @[|da|::DomainMemberEdge],
+    members_len: u64,
+    visited: @mutable [u8],
+    edges: @mutable [|da|::DomainStackEdge],
+    leaves: @mutable [|da|::DomainLeaf],
+    root_symbol: u32
+) -> |da|::DomainResolveOutcome
+    ensures result.leaves_len <= leaves.length
+{
+    |da|::da_resolve_leaves_slices(defs, defs_len, members, members_len, visited, edges, leaves, root_symbol)
+}
+
 // 3. definitions/machine_parameter_scope.omg
 public machine tte_lookup_machine_parameter_contract(
     graph: @|mps|::MachineScopeGraph,
@@ -41,6 +56,19 @@ public machine tte_lookup_machine_parameter_contract(
     target_sym: u32
 ) -> |mps|::MachineContractLookup {
     |mps|::mps_lookup_machine_parameter_contract(graph, scratch, machine_scope_sym, target_sym)
+}
+
+public machine tte_lookup_machine_parameter_contract_slices(
+    scopes: @[|mps|::LexicalScopeRow],
+    scope_count: u64,
+    params: @[|mps|::ScopeParamRow],
+    param_count: u64,
+    visited_flags: @mutable [bool],
+    visited_scopes: @mutable [u32],
+    machine_scope_sym: u32,
+    target_sym: u32
+) -> |mps|::MachineContractLookup {
+    |mps|::mps_lookup_machine_parameter_contract_slices(scopes, scope_count, params, param_count, visited_flags, visited_scopes, machine_scope_sym, target_sym)
 }
 
 // 4. expressions/pattern_components.omg
