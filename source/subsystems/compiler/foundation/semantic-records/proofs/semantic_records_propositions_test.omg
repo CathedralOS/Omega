@@ -3450,3 +3450,407 @@ public machine test_expression_ops_unbounded_slices(
         }
     }
 }
+
+public machine test_value_operations_unbounded_slices(
+    _bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    let ty_u64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
+    let st_u64: |scalars|::ScalarTypeDesc = |props_mod|::scalar_type_from_int(ty_u64);
+
+    // 1. 70-member Conjunction over 70 scalar Equal propositions (> 32 nodes/children, > 64 work stack & right_mask):
+    mutable snodes_a: [|scalar_terms|::FullScalarNode; 71] = zero_value::<[|scalar_terms|::FullScalarNode; 71]>();
+    mutable snodes_b: [|scalar_terms|::FullScalarNode; 71] = zero_value::<[|scalar_terms|::FullScalarNode; 71]>();
+    mutable mnodes_1: [|scalar_terms|::MathNode; 1] = zero_value::<[|scalar_terms|::MathNode; 1]>();
+    mutable sproj_1: [|scalar_terms|::ScalarReadProjectionEntry; 1] = zero_value::<[|scalar_terms|::ScalarReadProjectionEntry; 1]>();
+    mutable ssegs_1: [|scalar_terms|::CanonicalPathSegment; 1] = zero_value::<[|scalar_terms|::CanonicalPathSegment; 1]>();
+    mutable sargs_1: [u16; 1] = zero_value::<[u16; 1]>();
+    mutable slimbs_1: [u64; 1] = zero_value::<[u64; 1]>();
+
+    mutable pnodes_a: [|value_ids|::FullPropNode; 73] = zero_value::<[|value_ids|::FullPropNode; 73]>();
+    mutable pchildren_a: [u16; 210] = zero_value::<[u16; 210]>();
+    mutable srefs_a: [u16; 40] = zero_value::<[u16; 40]>();
+
+    init_71_scalars(@mutable snodes_a[..], @mutable snodes_b[..], st_u64, 0u64);
+    init_70_prop_leaves(@mutable pnodes_a[..], @mutable pchildren_a[..], 0u64);
+    init_40_srefs(@mutable srefs_a[..], 0u64);
+
+    // Node 70: Conjunction [0..70] (forward)
+    pnodes_a[70u64].kind = |value_ids|::FULL_PROP_CONJUNCTION;
+    pnodes_a[70u64].child_start = 0u16;
+    pnodes_a[70u64].child_len = 70u16;
+    // Node 71: Conjunction [69..0] (reversed)
+    pnodes_a[71u64].kind = |value_ids|::FULL_PROP_CONJUNCTION;
+    pnodes_a[71u64].child_start = 70u16;
+    pnodes_a[71u64].child_len = 70u16;
+    // Node 72: Conjunction [0..68, 0] (mismatched at last element)
+    pnodes_a[72u64].kind = |value_ids|::FULL_PROP_CONJUNCTION;
+    pnodes_a[72u64].child_start = 140u16;
+    pnodes_a[72u64].child_len = 70u16;
+
+    // 2. Validate all 73 prop nodes over caller slices:
+    mutable msteps: [|expression_ops|::ExprPairStep; 16] = zero_value::<[|expression_ops|::ExprPairStep; 16]>();
+    mutable ssteps: [|expression_ops|::ExprPairStep; 16] = zero_value::<[|expression_ops|::ExprPairStep; 16]>();
+    let val_status: u8 = |value_operations|::full_prop_validate_slice(
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        73u64,
+        512u64,
+        @mutable msteps[..],
+        @mutable ssteps[..]
+    );
+    require_true(val_status == |value_operations|::FULL_PROP_OK);
+
+    // 3. Deep clone into caller destination slices + fail-closed on undersized destination:
+    mutable pnodes_b: [|value_ids|::FullPropNode; 73] = zero_value::<[|value_ids|::FullPropNode; 73]>();
+    mutable pchildren_b: [u16; 210] = zero_value::<[u16; 210]>();
+    mutable srefs_b: [u16; 40] = zero_value::<[u16; 40]>();
+    mutable dst_nlen: u64 = 0u64;
+    mutable dst_clen: u64 = 0u64;
+    mutable dst_rlen: u64 = 0u64;
+    let clone_ok: u8 = |value_operations|::full_prop_clone_into(
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @srefs_a[..],
+        @mutable pnodes_b[..],
+        @mutable dst_nlen,
+        @mutable pchildren_b[..],
+        @mutable dst_clen,
+        @mutable srefs_b[..],
+        @mutable dst_rlen
+    );
+    require_true(clone_ok == |value_operations|::FULL_PROP_OK && dst_nlen == 73u64 && dst_clen == 210u64 && dst_rlen == 40u64);
+
+    mutable tiny_pnodes: [|value_ids|::FullPropNode; 16] = zero_value::<[|value_ids|::FullPropNode; 16]>();
+    let clone_ovf: u8 = |value_operations|::full_prop_clone_into(
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @srefs_a[..],
+        @mutable tiny_pnodes[..],
+        @mutable dst_nlen,
+        @mutable pchildren_b[..],
+        @mutable dst_clen,
+        @mutable srefs_b[..],
+        @mutable dst_rlen
+    );
+    require_true(clone_ovf == |value_operations|::FULL_PROP_ERR_CAPACITY);
+
+    // 4. Eq, Cmp, and Hash over 70-member Conjunction (> 64 work stack):
+    mutable psteps: [|value_operations|::PropWorkStep; 80] = zero_value::<[|value_operations|::PropWorkStep; 80]>();
+    mutable phstack: [u16; 80] = zero_value::<[u16; 80]>();
+    mutable mhstack: [u16; 16] = zero_value::<[u16; 16]>();
+    mutable shstack: [u16; 16] = zero_value::<[u16; 16]>();
+    mutable ovf: bool = false;
+
+    require_true(|value_operations|::full_prop_eq_into(
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        @pnodes_b[..],
+        @pchildren_b[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_b[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable psteps[..],
+        @mutable msteps[..],
+        @mutable ssteps[..],
+        @mutable ovf
+    ));
+    require_true(!ovf);
+
+    let ph_a: u64 = |value_operations|::full_prop_hash_slice(
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable phstack[..],
+        @mutable mhstack[..],
+        @mutable shstack[..],
+        @mutable ovf
+    );
+    require_true(!ovf);
+    let ph_b: u64 = |value_operations|::full_prop_hash_slice(
+        @pnodes_b[..],
+        @pchildren_b[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_b[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable phstack[..],
+        @mutable mhstack[..],
+        @mutable shstack[..],
+        @mutable ovf
+    );
+    require_true(!ovf && ph_a == ph_b);
+
+    // Mutate scalar 69 in snodes_b -> pnodes_a < pnodes_b:
+    snodes_b[69u64].identifier = 9999u64;
+    let cmp_lt: u8 = |value_operations|::full_prop_cmp_into(
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        @pnodes_b[..],
+        @pchildren_b[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_b[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable psteps[..],
+        @mutable msteps[..],
+        @mutable ssteps[..],
+        @mutable ovf
+    );
+    require_true(cmp_lt == |expression_ops|::EXPR_CMP_LT && !ovf);
+
+    // Undersized steps slice (16 < 71) fails closed with EXPR_CMP_ERROR & ovf = true:
+    mutable tiny_psteps: [|value_operations|::PropWorkStep; 16] = zero_value::<[|value_operations|::PropWorkStep; 16]>();
+    let cmp_ovf: u8 = |value_operations|::full_prop_cmp_into(
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        @pnodes_b[..],
+        @pchildren_b[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_b[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable tiny_psteps[..],
+        @mutable msteps[..],
+        @mutable ssteps[..],
+        @mutable ovf
+    );
+    require_true(cmp_ovf == |expression_ops|::EXPR_CMP_ERROR && ovf);
+
+    // 5. Commutative equivalence over 70-member reversed Conjunction (> 64 right_mask -> reverse phase)
+    //    and 18-level deep nested Conjunction (> 16 MAX_COMMUTATIVE_DEPTH):
+    mutable comm_frames: [|value_operations|::CommutativeFrame; 24] = zero_value::<[|value_operations|::CommutativeFrame; 24]>();
+    require_true(|value_operations|::full_prop_same_commutative_into(
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        71u16,
+        16384u64,
+        @mutable comm_frames[..],
+        @mutable psteps[..],
+        @mutable msteps[..],
+        @mutable ssteps[..]
+    ));
+    require_true(!|value_operations|::full_prop_same_commutative_into(
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        72u16,
+        16384u64,
+        @mutable comm_frames[..],
+        @mutable psteps[..],
+        @mutable msteps[..],
+        @mutable ssteps[..]
+    ));
+
+    mutable deep_nodes: [|value_ids|::FullPropNode; 38] = zero_value::<[|value_ids|::FullPropNode; 38]>();
+    mutable deep_children: [u16; 72] = zero_value::<[u16; 72]>();
+    deep_nodes[0u64].kind = |value_ids|::FULL_PROP_EQUAL;
+    deep_nodes[0u64].left_node = 0u16;
+    deep_nodes[0u64].right_node = 1u16;
+    deep_nodes[1u64].kind = |value_ids|::FULL_PROP_EQUAL;
+    deep_nodes[1u64].left_node = 2u16;
+    deep_nodes[1u64].right_node = 3u16;
+    init_18_nested_conj(@mutable deep_nodes[..], @mutable deep_children[..], 0u64);
+
+    require_true(|value_operations|::full_prop_same_commutative_into(
+        @deep_nodes[..],
+        @deep_children[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        36u16,
+        37u16,
+        2000u64,
+        @mutable comm_frames[..],
+        @mutable psteps[..],
+        @mutable msteps[..],
+        @mutable ssteps[..]
+    ));
+
+    mutable tiny_comm: [|value_operations|::CommutativeFrame; 8] = zero_value::<[|value_operations|::CommutativeFrame; 8]>();
+    require_true(!|value_operations|::full_prop_same_commutative_into(
+        @deep_nodes[..],
+        @deep_children[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        36u16,
+        37u16,
+        2000u64,
+        @mutable tiny_comm[..],
+        @mutable psteps[..],
+        @mutable msteps[..],
+        @mutable ssteps[..]
+    ));
+
+    machine init_71_scalars(
+        a: @mutable [|scalar_terms|::FullScalarNode],
+        b: @mutable [|scalar_terms|::FullScalarNode],
+        st: |scalars|::ScalarTypeDesc,
+        i: u64
+    )
+        requires a.length >= 71u64 && b.length >= 71u64 && i <= 71u64
+        terminates by 71u64 - i
+    {
+        transition i < 71u64 {
+            true -> {
+                a[i].kind = |scalar_terms|::SCALAR_KIND_VALUE;
+                a[i].identifier = 4000u64 + i;
+                a[i].scalar_type = st;
+                b[i] = a[i];
+                init_71_scalars(a, b, st, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_70_prop_leaves(
+        nodes: @mutable [|value_ids|::FullPropNode],
+        children: @mutable [u16],
+        i: u64
+    )
+        requires nodes.length >= 70u64 && children.length >= 210u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                nodes[i].kind = |value_ids|::FULL_PROP_EQUAL;
+                nodes[i].left_node = i as u16;
+                nodes[i].right_node = (i + 1u64) as u16;
+                children[i] = i as u16;
+                children[70u64 + i] = (69u64 - i) as u16;
+                children[140u64 + i] = match i == 69u64 {
+                    true -> 0u16,
+                    false -> i as u16
+                };
+                init_70_prop_leaves(nodes, children, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_40_srefs(
+        refs: @mutable [u16],
+        i: u64
+    )
+        requires refs.length >= 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                refs[i] = i as u16;
+                init_40_srefs(refs, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_18_nested_conj(
+        nodes: @mutable [|value_ids|::FullPropNode],
+        children: @mutable [u16],
+        lvl: u64
+    )
+        requires nodes.length >= 38u64 && children.length >= 72u64 && lvl <= 18u64
+        terminates by 18u64 - lvl
+    {
+        transition lvl < 18u64 {
+            true -> {
+                let left_prev: u16 = match lvl == 0u64 {
+                    true -> 0u16,
+                    false -> (2u64 + 2u64 * (lvl - 1u64)) as u16
+                };
+                let right_prev: u16 = match lvl == 0u64 {
+                    true -> 0u16,
+                    false -> (3u64 + 2u64 * (lvl - 1u64)) as u16
+                };
+                let cbase: u64 = lvl * 4u64;
+                children[cbase] = left_prev;
+                children[cbase + 1u64] = 1u16;
+                children[cbase + 2u64] = 1u16;
+                children[cbase + 3u64] = right_prev;
+                let lnode: u64 = 2u64 + 2u64 * lvl;
+                let rnode: u64 = 3u64 + 2u64 * lvl;
+                nodes[lnode].kind = |value_ids|::FULL_PROP_CONJUNCTION;
+                nodes[lnode].child_start = cbase as u16;
+                nodes[lnode].child_len = 2u16;
+                nodes[rnode].kind = |value_ids|::FULL_PROP_CONJUNCTION;
+                nodes[rnode].child_start = (cbase + 2u64) as u16;
+                nodes[rnode].child_len = 2u16;
+                init_18_nested_conj(nodes, children, lvl + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
