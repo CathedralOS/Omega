@@ -146,7 +146,7 @@ machine bool_to_i64(
     }
 }
 
-data FoldWorkFrame [copy] {
+public data FoldWorkFrame [copy] {
     expression_index: u32;
     stage: u32;
 }
@@ -199,7 +199,7 @@ machine evaluate_binary_zero_fold(
 }
 
 // Evaluate a declaration `requires` expression assuming every stored field is zero,
-// using an explicit post-order evaluation stack bounded by `remaining_steps`.
+// using a 32-frame stack wrapper over `zero_fold_expression_with_scratch`.
 public machine zero_fold_expression(
     nodes: @[ZeroFoldExpressionNode],
     data_field_symbols: @[u32],
@@ -208,8 +208,26 @@ public machine zero_fold_expression(
 ) -> ZeroFoldValue {
     mutable work_stack: [FoldWorkFrame; 32];
     mutable value_stack: [ZeroFoldValue; 32];
-    work_stack[0u64] = FoldWorkFrame { expression_index: expression_index, stage: 0u32 };
-    drain_fold_stack(nodes, data_field_symbols, @mutable work_stack[..], 1u64, @mutable value_stack[..], 0u64, remaining_steps)
+    zero_fold_expression_with_scratch(nodes, data_field_symbols, expression_index, @mutable work_stack[..], @mutable value_stack[..], remaining_steps)
+}
+
+// Unbounded scratch-backed post-order zero-folding evaluator, lifting the
+// legacy 32-frame work/value stack caps.
+public machine zero_fold_expression_with_scratch(
+    nodes: @[ZeroFoldExpressionNode],
+    data_field_symbols: @[u32],
+    expression_index: u32,
+    work_stack: @mutable [FoldWorkFrame],
+    value_stack: @mutable [ZeroFoldValue],
+    remaining_steps: u32
+) -> ZeroFoldValue {
+    transition work_stack.length == 0u64 || value_stack.length == 0u64 {
+        true -> ZeroFoldValue { is_known: false, value: 0i64 },
+        false -> {
+            work_stack[0u64] = FoldWorkFrame { expression_index: expression_index, stage: 0u32 };
+            drain_fold_stack(nodes, data_field_symbols, work_stack, 1u64, value_stack, 0u64, remaining_steps)
+        }
+    }
 
     machine drain_fold_stack(
         nodes: @[ZeroFoldExpressionNode],
@@ -427,7 +445,10 @@ machine any_expression_gates_zero(
     data_field_symbols: @[u32],
     fact_expression_indices: @[u32],
     fact_offset: u64,
-    remaining_count: u64
+    remaining_count: u64,
+    work_stack: @mutable [FoldWorkFrame],
+    value_stack: @mutable [ZeroFoldValue],
+    step_budget: u32
 ) -> bool
     terminates by remaining_count
 {
@@ -437,10 +458,27 @@ machine any_expression_gates_zero(
             match fact_offset >= fact_expression_indices.length {
                 true -> true,
                 false -> {
-                    let folded: ZeroFoldValue = zero_fold_expression(nodes, data_field_symbols, fact_expression_indices[fact_offset], 32u32);
+                    let folded: ZeroFoldValue = zero_fold_expression_with_scratch(
+                        nodes,
+                        data_field_symbols,
+                        fact_expression_indices[fact_offset],
+                        work_stack,
+                        value_stack,
+                        step_budget
+                    );
                     match folded.is_known == false || folded.value == 0i64 {
                         true -> true,
-                        false -> any_expression_gates_zero(nodes, data_field_symbols, fact_expression_indices, fact_offset + 1u64, remaining_count - 1u64)
+                        false ->
+                            any_expression_gates_zero(
+                                nodes,
+                                data_field_symbols,
+                                fact_expression_indices,
+                                fact_offset + 1u64,
+                                remaining_count - 1u64,
+                                work_stack,
+                                value_stack,
+                                step_budget
+                            )
                     }
                 }
             }
@@ -471,13 +509,16 @@ machine any_variant_fact_is_constant_false(
     }
 }
 
-// Compute conservative `definition.zero_gated` from declaration requires facts,
-// membership byte-predicate zero admission, and first-variant constant-false facts.
-public machine evaluate_data_zero_gate(
+// Compute conservative `definition.zero_gated` with caller-supplied fold stacks
+// and step budget so large declaration requires expressions do not fail closed at 32.
+public machine evaluate_data_zero_gate_with_scratch(
     summary: DeclarationFactSummary,
     nodes: @[ZeroFoldExpressionNode],
     data_field_symbols: @[u32],
-    fact_expression_indices: @[u32]
+    fact_expression_indices: @[u32],
+    work_stack: @mutable [FoldWorkFrame],
+    value_stack: @mutable [ZeroFoldValue],
+    step_budget: u32
 ) -> bool {
     let membership_gates: bool = summary.has_membership_fact && (summary.all_memberships_admit_zero == false);
     transition membership_gates {
@@ -488,7 +529,10 @@ public machine evaluate_data_zero_gate(
                 data_field_symbols,
                 fact_expression_indices,
                 summary.expression_fact_start as u64,
-                summary.expression_fact_count as u64
+                summary.expression_fact_count as u64,
+                work_stack,
+                value_stack,
+                step_budget
             );
             match expression_gates {
                 true -> true,
@@ -502,6 +546,19 @@ public machine evaluate_data_zero_gate(
             }
         }
     }
+}
+
+// Compute conservative `definition.zero_gated` from declaration requires facts,
+// membership byte-predicate zero admission, and first-variant constant-false facts.
+public machine evaluate_data_zero_gate(
+    summary: DeclarationFactSummary,
+    nodes: @[ZeroFoldExpressionNode],
+    data_field_symbols: @[u32],
+    fact_expression_indices: @[u32]
+) -> bool {
+    mutable work_stack: [FoldWorkFrame; 32];
+    mutable value_stack: [ZeroFoldValue; 32];
+    evaluate_data_zero_gate_with_scratch(summary, nodes, data_field_symbols, fact_expression_indices, @mutable work_stack[..], @mutable value_stack[..], 32u32)
 }
 
 // Resolve a guarded case payload projection when every matching case guard on the
