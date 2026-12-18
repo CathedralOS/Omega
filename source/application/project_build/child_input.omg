@@ -14,6 +14,8 @@ use {build_entry}/host/dependency_scope.omg as scope;
 use {build_entry}/host/package_closure.omg as closure;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {pm_dependency_declarations_edit}/identity.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {wire}/codec_bytes.omg as codec;
@@ -301,6 +303,42 @@ public machine capture(
     selected
 }
 
+machine directory_start(
+    cursor: @Cursor
+) -> u64 {
+    match cursor.requester in Requester::ExternalLocal {
+        true -> 0,
+        false -> cursor.member_start
+    }
+}
+
+// Batch binding fills the staged keys only after every sibling has returned.
+// Use the same declared name and acquired directory while this child is live.
+public machine package_identity(
+    cursor: @Cursor,
+    name: @[u8]
+) -> |provenance|::PackageKeyIdentity {
+    transition cursor.selected {
+        |requests|::Source::Bundled ->
+            match cursor.member {
+                |children|::Member::Installed { package_key,.. } -> |provenance|::PackageKeyIdentity { digest: package_key },
+                _ -> |provenance|::PackageKeyIdentity { .. }
+            },
+        |requests|::Source::Path -> {
+            let start: u64 = directory_start(cursor);
+            let end: u64 = cursor.member_end;
+            transition {
+                name.length == 0 || start >= end || end > cursor.path.length -> |provenance|::PackageKeyIdentity { .. },
+                |paths|::root_prefix_length(@cursor.path[start..end]) == 0 -> |provenance|::PackageKeyIdentity { .. },
+                _ -> |provenance|::PackageKeyIdentity {
+                        digest: |identity|::package_key_identity_local_project(name, @cursor.path[start..end])
+                    }
+            }
+        },
+        _ -> |provenance|::PackageKeyIdentity { .. }
+    }
+}
+
 // The installed request decoder rejects nonempty program, network and
 // filesystem backing. Do not share declarations with additional service
 // ceilings or successor inputs. The invocation fixes target and inventory.
@@ -312,10 +350,7 @@ machine check_capture(
     inputs: @|sources|::Workspace,
     product: @mutable [u8]
 ) -> Result {
-    let start: u64 = match cursor.requester in Requester::ExternalLocal {
-        true -> 0,
-        false -> cursor.member_start
-    };
+    let start: u64 = directory_start(cursor);
     let end: u64 = cursor.member_end;
     let slot: u64 = cursor.slot;
     let used: u64 = inputs.captured.used;
@@ -357,10 +392,7 @@ public machine descend(
     scopes: @mutable |scope|::Stack,
     packages: @mutable |closure|::Closure
 ) -> |scope|::Step {
-    let start: u64 = match cursor.requester in Requester::ExternalLocal {
-        true -> 0,
-        false -> cursor.member_start
-    };
+    let start: u64 = directory_start(cursor);
     let end: u64 = cursor.member_end;
     transition {
         !(cursor.selected in |requests|::Source::Path) || start >= end || end > cursor.path.length -> |scope|::Step::Invalid,

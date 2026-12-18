@@ -1,6 +1,7 @@
 // read/supply/boundaries.rs and declare/boundaries.rs. Number the closed
 // applications actually invoked in this artifact. Sibling requirements
 // share a service, while repeated calls reuse the same declaration.
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -110,8 +111,8 @@ machine independent_result(
 }
 
 // A Product requirement may live in a named file imported under any alias.
-// Its defining module must own a local filename. A Build or installed
-// module cannot borrow the application's declaration identity.
+// Local modules use the Product's identity. Dependency modules must own
+// a checked filename and package key. Build and toolchain files stay separate.
 machine declaration_scope(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     scope: u32
@@ -120,7 +121,15 @@ machine declaration_scope(
     transition {
         scope == |symbols|::ROOT_SYMBOL -> true,
         scope == 0 || scope > resolved.symbol_count || slot >= resolved.symbol_kind.length -> false,
-        _ -> resolved.symbol_kind[slot] == |symbols|::KIND_MODULE && !resolved.module_in_build_scope[slot] && resolved.module_filename[slot] != 0
+        resolved.symbol_kind[slot] != |symbols|::KIND_MODULE || resolved.module_in_build_scope[slot] -> false,
+        resolved.module_filename[slot] != 0 -> true,
+        _ -> {
+            let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, scope);
+            transition file.owner {
+                |symbols|::FileOwner::Package { key } -> file.filename != 0 && |provenance|::package_key_is_valid(key),
+                _ -> false
+            }
+        }
     }
 }
 
