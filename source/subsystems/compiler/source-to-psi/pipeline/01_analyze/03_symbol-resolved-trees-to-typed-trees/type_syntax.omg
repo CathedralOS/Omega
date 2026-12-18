@@ -35,7 +35,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {source_declarations}/declaration_selection.omg as selection;
+use {source_declarations}/selections/declaration_selection.omg as selection;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
 use {stage03_constructor_applications}/call_selection.omg as call_select;

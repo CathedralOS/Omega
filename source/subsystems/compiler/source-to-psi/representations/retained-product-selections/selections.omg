@@ -5,8 +5,8 @@
 use {omega_source_text}/source_text.omg as st;
 use {compiler_foundation}/declaration-identity/symbol.omg as sym;
 use {source_admission}/custody.omg as cu;
-use {source_declarations}/declaration_selection.omg as ds;
-use {source_declarations}/product_operands.omg as po;
+use {source_declarations}/selections/declaration_selection.omg as ds;
+use {source_declarations}/selections/product_operands.omg as po;
 
 const MAX_POOL_LEN: u64 = 1048576u64;
 

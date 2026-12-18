@@ -12,7 +12,7 @@ use {published_target_program}/published_target_program.omg as srep_10;
 use {source_provider_publication}/publication.omg as srep_11;
 use {retained_product_selections}/selections.omg as srep_12;
 use {bundled_declarations}/bundled_declarations.omg as srep_13;
-use {source_declarations}/domain_contracts.omg as srep_16;
+use {source_declarations}/contracts/domain_contracts.omg as srep_16;
 use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as srep_19;
 use {symbol_resolved_trees_source_inputs}/source_inputs.omg as srep_22;
 use {symbol_table}/storage.omg as srep_25;

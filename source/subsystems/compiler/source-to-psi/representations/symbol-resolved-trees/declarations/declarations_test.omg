@@ -5,13 +5,13 @@ use {compiler_foundation}/declaration-identity/symbol.omg as sym;
 use {compiler_foundation}/language-core/build_ops.omg as bo;
 use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 use {source_admission}/custody.omg as cu;
-use domain_contracts.omg as dc;
-use machine_contracts.omg as mc;
-use declaration_selection.omg as ds;
-use source_selections.omg as ss;
-use span_index.omg as si;
-use flat_span_positions.omg as fsp;
-use declarations_entrypoints.omg as dep;
+use contracts/domain_contracts.omg as dc;
+use contracts/machine_contracts.omg as mc;
+use selections/declaration_selection.omg as ds;
+use selections/source_selections.omg as ss;
+use spans/span_index.omg as si;
+use spans/flat_span_positions.omg as fsp;
+use declarations.omg as dep;
 
 public data DeclarationsTestBufs {
     rows_a: [|ss|::AuthoredDeclarationSelection; 16];

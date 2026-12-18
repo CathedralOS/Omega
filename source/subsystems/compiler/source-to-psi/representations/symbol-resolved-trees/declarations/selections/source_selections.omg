@@ -4,7 +4,7 @@
 
 use {omega_source_text}/source_text.omg as st;
 use {compiler_foundation}/declaration-identity/symbol.omg as sym;
-use declaration_selection.omg as ds;
+use selections/declaration_selection.omg as ds;
 
 // --- Error / status codes ---------------------------------------------------
 
@@ -532,8 +532,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
                 out[idx] = dst[idx];
                 copy_dest(dst, dst_len, out, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -563,8 +562,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
                 };
                 copy_suffix(ext_src, ext_dst, dest_frontier, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
