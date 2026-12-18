@@ -142,14 +142,22 @@ impl<'contract> PreparedCallbackBodies<'contract> {
             order.push(index);
         }
         let mut installed_plans = PreparedEntryPlans::new(placement_count);
-        let root_handlers = installed_plans.dependencies(&root.plan, &selected)?;
-        let mut edges = vec![Vec::new(); placement_count];
+        let mut root_handlers = Vec::new();
+        installed_plans.visit_dependencies(&root.plan, &selected, |placement| {
+            root_handlers.push(placement);
+        })?;
+        let mut raw_edges: Vec<(u32, u32)> = Vec::new();
         for &index in &order {
             let body = target_bodies[index]
                 .as_ref()
                 .expect("closed roster contains this target");
-            edges[index] = installed_plans.dependencies(&body.target.plan, &selected)?;
+            let source = index as u32;
+            installed_plans.visit_dependencies(&body.target.plan, &selected, |placement| {
+                raw_edges.push((source, placement as u32));
+            })?;
         }
+        let edges =
+            handler_order::HandlerDependencyCsr::from_directed_edges(placement_count, &raw_edges);
         let (before_root, after_root) =
             handler_order::handler_planning_order(&edges, &root_handlers, &order)
                 .map_err(|reason| realization_error("installed handler stack", reason))?;
@@ -444,12 +452,12 @@ impl PreparedEntryPlans {
         }
     }
 
-    fn dependencies(
+    fn visit_dependencies(
         &mut self,
         body: &native_body_plan::NativeBodyPlan,
         selected: &[Option<PrivateEntryContract<'_>>],
-    ) -> Result<Vec<usize>, Vec<Diagnostic>> {
-        let mut placements = Vec::new();
+        mut push: impl FnMut(usize),
+    ) -> Result<(), Vec<Diagnostic>> {
         for RetainedInstallation { scope, entries } in retained_installations(body)? {
             self.retain(scope, &entries)?;
             for entry in entries {
@@ -464,10 +472,10 @@ impl PreparedEntryPlans {
                         "arrival has no matching retained body and entry plan",
                     ));
                 }
-                placements.push(entry.placement_index);
+                push(entry.placement_index);
             }
         }
-        Ok(placements)
+        Ok(())
     }
 
     fn retain(

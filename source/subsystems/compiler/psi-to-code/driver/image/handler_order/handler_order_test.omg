@@ -147,3 +147,150 @@ public machine test_deep_chain_and_empty_fast_path()
     assert_true(res_empty.before_len == 0u64);
     assert_true(res_empty.after_len == 0u64);
 }
+
+machine build_chain_edges_u32_loop(
+    edges: @mutable [|ho|::HandlerEdgeU32],
+    idx: u64
+)
+    requires idx <= 127u64 && edges.length == 127u64
+    terminates by 127u64 - idx
+{
+    match idx >= 127u64 {
+        true -> {},
+        false -> {
+            edges[idx] = |ho|::HandlerEdgeU32 { source: idx as u32, target: (idx + 1u64) as u32 };
+            build_chain_edges_u32_loop(edges, idx + 1u64)
+        }
+    }
+}
+
+machine verify_reverse_128_loop(
+    order: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= 128u64 && order.length >= 128u64
+    terminates by 128u64 - idx
+{
+    match idx >= 128u64 {
+        true -> true,
+        false ->
+            match order[idx] == ((127u64 - idx) as u32) {
+                false -> false,
+                true -> verify_reverse_128_loop(order, idx + 1u64)
+            }
+    }
+}
+
+public machine test_handler_planning_order_csr_u32_128_chain_and_fail_closed()
+    satisfies HandlerOrderTests::run
+    crashes? Trap
+{
+    // 1. 128-node chain built via `build_handler_dependency_csr_u32` plans strictly in reverse (127..=0).
+    mutable chain_edges: [|ho|::HandlerEdgeU32; 127];
+    build_chain_edges_u32_loop(@mutable chain_edges[..], 0u64);
+
+    mutable dep_offsets: [u32; 129];
+    mutable dep_cursor: [u32; 128];
+    mutable dep_targets: [u32; 128];
+    let built: bool = |ho|::build_handler_dependency_csr_u32(
+        128u64,
+        @chain_edges[..],
+        @mutable dep_offsets[..],
+        @mutable dep_cursor[..],
+        @mutable dep_targets[..]
+    );
+    assert_true(built);
+
+    let chain_roots: [u32; 1] = [0u32];
+    let empty_u32: [u32; 0] = [];
+    mutable states: [u8; 128];
+    mutable stack_nodes: [u32; 128];
+    mutable stack_next: [u32; 128];
+    mutable before_root: [u32; 128];
+    mutable after_root: [u32; 128];
+
+    let chain_res: |ho|::PlanOrderResultU32 = |ho|::handler_planning_order_u32(
+        @dep_offsets[..],
+        @dep_targets[..],
+        128u64,
+        @chain_roots[..],
+        @empty_u32[..],
+        @mutable states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..]
+    );
+    assert_true(chain_res.code == (|ho|::OK as u64));
+    assert_true(chain_res.before_len == 128u64 && chain_res.after_len == 0u64);
+    assert_true(verify_reverse_128_loop(@before_root[..], 0u64));
+
+    // 2. Shared handlers + self-cycle + OOB target via compact u32 CSR (mirrors `handler_order.rs` 1:1).
+    let shared_edges: [|ho|::HandlerEdgeU32; 4] = [
+        |ho|::HandlerEdgeU32 { source: 0u32, target: 2u32 },
+        |ho|::HandlerEdgeU32 { source: 1u32, target: 2u32 },
+        |ho|::HandlerEdgeU32 { source: 3u32, target: 1u32 },
+        |ho|::HandlerEdgeU32 { source: 4u32, target: 4u32 }
+    ];
+    let built_shared: bool = |ho|::build_handler_dependency_csr_u32(
+        5u64,
+        @shared_edges[..],
+        @mutable dep_offsets[..],
+        @mutable dep_cursor[..],
+        @mutable dep_targets[..]
+    );
+    assert_true(built_shared);
+
+    let shared_roots: [u32; 1] = [0u32];
+    let shared_ret: [u32; 4] = [0u32, 3u32, 1u32, 2u32];
+    let shared_res: |ho|::PlanOrderResultU32 = |ho|::handler_planning_order_u32(
+        @dep_offsets[..],
+        @dep_targets[..],
+        5u64,
+        @shared_roots[..],
+        @shared_ret[..],
+        @mutable states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..]
+    );
+    assert_true(shared_res.code == (|ho|::OK as u64));
+    assert_true(shared_res.before_len == 2u64 && before_root[0u64] == 2u32 && before_root[1u64] == 0u32);
+    assert_true(shared_res.after_len == 2u64 && after_root[0u64] == 1u32 && after_root[1u64] == 3u32);
+
+    // 3. Negative twins: cycle on 4, OOB target 9, and undersized target buffer fail closed.
+    let cyc_ret: [u32; 1] = [4u32];
+    let cyc_res: |ho|::PlanOrderResultU32 = |ho|::handler_planning_order_u32(
+        @dep_offsets[..],
+        @dep_targets[..],
+        5u64,
+        @empty_u32[..],
+        @cyc_ret[..],
+        @mutable states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..]
+    );
+    assert_true(cyc_res.code == (|ho|::ERR_CYCLIC_DEPENDENCY as u64));
+
+    let oob_edges: [|ho|::HandlerEdgeU32; 1] = [|ho|::HandlerEdgeU32 { source: 0u32, target: 9u32 }];
+    assert_true(|ho|::build_handler_dependency_csr_u32(2u64, @oob_edges[..], @mutable dep_offsets[..], @mutable dep_cursor[..], @mutable dep_targets[..]));
+    let oob_res: |ho|::PlanOrderResultU32 = |ho|::handler_planning_order_u32(
+        @dep_offsets[..],
+        @dep_targets[..],
+        2u64,
+        @shared_roots[..],
+        @empty_u32[..],
+        @mutable states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..]
+    );
+    assert_true(oob_res.code == (|ho|::ERR_OUTSIDE_ROSTER as u64));
+
+    mutable tiny_targets: [u32; 2];
+    assert_true(!|ho|::build_handler_dependency_csr_u32(5u64, @shared_edges[..], @mutable dep_offsets[..], @mutable dep_cursor[..], @mutable tiny_targets[..]));
+}
