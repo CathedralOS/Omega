@@ -8,6 +8,28 @@ use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess};
 
 impl BodyLowerer<'_, '_> {
+    fn writable_window_backing(&self, mut place: &Expression) -> bool {
+        loop {
+            match &place.kind {
+                ExpressionKind::Slot(slot) => {
+                    return match self.scope.borrowed_access(*slot) {
+                        Some(access) => access == ReferenceAccess::Mutable,
+                        None => self.scope.is_mutable(*slot),
+                    };
+                }
+                ExpressionKind::Field { base, .. }
+                | ExpressionKind::Payload { base, .. }
+                | ExpressionKind::Index { base, .. } => place = base,
+                ExpressionKind::Referent(reference) => {
+                    return matches!(reference.result, Some(ValueType::Record(record, ..))
+                        if matches!(self.context.records.get(record).map(|row| &row.shape),
+                            Some(StorageShape::Reference { access: StructuralAccess::MutableBorrow, .. })));
+                }
+                _ => return false,
+            }
+        }
+    }
+
     // A direct representation cast of an array range borrows the selected
     // storage, not the transient slice descriptor. Keep same-element casts
     // on the collection path, where the measured length proves the extent.
@@ -71,6 +93,11 @@ impl BodyLowerer<'_, '_> {
                 "a storage window cast must preserve the borrow access",
             ));
         }
+        if access != ReferenceAccess::Shared && !self.writable_window_backing(base) {
+            return Err(invalid(
+                "an exclusive storage window requires writable backing storage",
+            ));
+        }
         let Some(length) = length.literal() else {
             return Ok(None);
         };
@@ -111,11 +138,16 @@ impl BodyLowerer<'_, '_> {
             } => (place, home, window, Some(access)),
             _ => (Box::new(operand), None, None, None),
         };
-        if let Some(selected) = self.storage_window(handle, &place, target, access, source)?
-            && let ExpressionKind::CollectionSubslice { base: view, .. } = &mut place.kind
-            && let ExpressionKind::CollectionView { base, .. } = &mut view.kind
-        {
-            place = base.clone();
+        if let Some(selected) = self.storage_window(handle, &place, target, access, source)? {
+            // Move the original place out of the checked window. Its projections
+            // and any operations that locate it must be evaluated exactly once.
+            let ExpressionKind::CollectionSubslice { base: view, .. } = place.kind else {
+                unreachable!("storage_window matched a subslice")
+            };
+            let ExpressionKind::CollectionView { base, .. } = view.kind else {
+                unreachable!("storage_window matched an array view")
+            };
+            place = base;
             window = Some(selected);
         }
         let requested = borrowed_access(access);

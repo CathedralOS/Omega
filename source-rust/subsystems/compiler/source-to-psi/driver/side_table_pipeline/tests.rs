@@ -912,6 +912,30 @@ fn layout_queries_publish_through_a_transparent_record_alias() {
 }
 
 #[test]
+fn fixed_layout_recasts_require_writable_backing_and_exact_size() {
+    let source = r#"
+        public machine main() {
+            mutable words: [u32; 3] = [11u32, 23u32, 37u32];
+            let bytes: @mutable [u8; 4] = @mutable words[1..2] as @mutable [u8; 4];
+            bytes[0] = 0u8;
+        }
+    "#;
+    check_additive_pipeline(source).expect("one writable word holds four bytes");
+    for (from, to) in [
+        ("mutable words:", "let words:"),
+        ("@mutable words[", "@words["),
+        ("1..2", "1..3"),
+        ("1..2", "3..4"),
+        ("1..2", "2..1"),
+    ] {
+        assert!(
+            check_additive_pipeline(&source.replace(from, to)).is_err(),
+            "{to}"
+        );
+    }
+}
+
+#[test]
 fn fixed_layout_windows_preserve_payload_and_field_obligations() {
     let root = repo_root();
     let library = root.join("source/library");

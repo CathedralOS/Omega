@@ -10385,7 +10385,10 @@ fn domain_statement(
     let name = definition.name.as_str(syntax);
     match syntax.items.proof_facts(definition.facts) {
         [syntax_trees::item::ProofFact::Expression(predicate)] => {
-            let requirement = syntax.expressions.expression(*predicate).display_name(syntax);
+            let requirement = syntax
+                .expressions
+                .expression(*predicate)
+                .display_name(syntax);
             format!("domain `{name}` requires `{requirement}`")
         }
         _ => format!("domain `{name}`"),
