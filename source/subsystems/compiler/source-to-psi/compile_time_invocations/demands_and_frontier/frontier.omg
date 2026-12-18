@@ -44,11 +44,16 @@ public const AUTHORITY_REJOIN_LOST_AUTHORITY: u8 = 1u8;
 public const AUTHORITY_REJOIN_UNCOVERED_CURRENT: u8 = 2u8;
 public const AUTHORITY_REJOIN_UNCOVERED_PREVIOUS: u8 = 3u8;
 public const AUTHORITY_REJOIN_LOST_GRANT: u8 = 4u8;
+public const AUTHORITY_REJOIN_CAPACITY_EXCEEDED: u8 = 5u8;
 
 public data DeferredRefusalRow [copy] {
     declaration: |demand_types|::SymbolKey;
     request: u8;
     span: |demand_types|::SourceSpan;
+}
+
+public data DeferredRefusalHeader [copy] {
+    row_count: u64;
 }
 
 public data DeferredRefusalTable {
@@ -149,6 +154,16 @@ public data DeclarationAuthorityScope [copy] {
     allow_mask: [u64; 64];
 }
 
+public data AuthorityGrantEdge [copy] {
+    requester_identity: u64;
+    owner_identity: u64;
+}
+
+public data AuthorityScopeHeader [copy] {
+    package_count: u64;
+    grant_count: u64;
+}
+
 public data RetainedSourceFile [copy] {
     is_toolchain: bool;
     has_package_identity: bool;
@@ -158,6 +173,12 @@ public data RetainedSourceFile [copy] {
 public data PreCheckEvaluationState [copy] {
     has_declaration_scope: bool;
     declaration_scope: DeclarationAuthorityScope;
+    needs_scope_check: bool;
+}
+
+public data PreCheckAuthorityHeader [copy] {
+    has_declaration_scope: bool;
+    scope: AuthorityScopeHeader;
     needs_scope_check: bool;
 }
 
@@ -194,6 +215,13 @@ machine frontier_unsupported(
     }
 }
 
+public machine deferred_refusal_header_empty(
+) -> DeferredRefusalHeader
+    reaches none
+{
+    DeferredRefusalHeader { row_count: 0u64 }
+}
+
 public machine deferred_refusal_table_empty(
 ) -> DeferredRefusalTable
     reaches none
@@ -213,6 +241,13 @@ public machine declaration_authority_scope_empty(
     reaches none
 {
     DeclarationAuthorityScope { package_count: 0u64, .. }
+}
+
+public machine authority_scope_header_empty(
+) -> AuthorityScopeHeader
+    reaches none
+{
+    AuthorityScopeHeader { package_count: 0u64, grant_count: 0u64 }
 }
 
 machine deferred_row_key_less(
@@ -240,19 +275,20 @@ machine deferred_row_key_equals(
     |demand_types|::symbol_key_equals(left_declaration, right_declaration) && left_request == right_request
 }
 
-machine find_deferred_refusal_position(
-    table: @DeferredRefusalTable,
+machine find_deferred_refusal_position_slice(
+    rows: @[DeferredRefusalRow],
+    row_count: u64,
     declaration: |demand_types|::SymbolKey,
     request: u8
 ) -> u64
     reaches none
-    requires table.row_count <= DEFERRED_REFUSAL_MAX_ROWS
-    ensures result <= table.row_count
+    requires row_count <= rows.length
+    ensures result <= row_count
 {
-    search_range(table, 0u64, table.row_count, declaration, request, table.row_count)
+    search_range(rows, 0u64, row_count, declaration, request, row_count)
 
     machine search_range(
-        table: @DeferredRefusalTable,
+        rows: @[DeferredRefusalRow],
         low_index: u64,
         high_index: u64,
         declaration: |demand_types|::SymbolKey,
@@ -260,7 +296,7 @@ machine find_deferred_refusal_position(
         remaining_steps: u64
     ) -> u64
         reaches none
-        requires high_index <= DEFERRED_REFUSAL_MAX_ROWS
+        requires high_index <= rows.length
         requires low_index <= high_index
         ensures result <= high_index
         terminates by remaining_steps
@@ -269,10 +305,33 @@ machine find_deferred_refusal_position(
             false -> low_index,
             true -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
-                let row: DeferredRefusalRow = table.rows[midpoint];
+                let row: DeferredRefusalRow = rows[midpoint];
                 match deferred_row_key_less(row.declaration, row.request, declaration, request) {
-                    true -> search_range(table, midpoint + 1u64, high_index, declaration, request, remaining_steps - 1u64),
-                    false -> search_range(table, low_index, midpoint, declaration, request, remaining_steps - 1u64)
+                    true -> search_range(rows, midpoint + 1u64, high_index, declaration, request, remaining_steps - 1u64),
+                    false -> search_range(rows, low_index, midpoint, declaration, request, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine deferred_refusal_table_contains_slices(
+    header: @DeferredRefusalHeader,
+    rows: @[DeferredRefusalRow],
+    declaration: |demand_types|::SymbolKey,
+    request: u8
+) -> bool
+    reaches none
+{
+    match header.row_count <= rows.length {
+        false -> false,
+        true -> {
+            let candidate_position: u64 = find_deferred_refusal_position_slice(rows, header.row_count, declaration, request);
+            match candidate_position < header.row_count {
+                false -> false,
+                true -> {
+                    let row: DeferredRefusalRow = rows[candidate_position];
+                    deferred_row_key_equals(row.declaration, row.request, declaration, request)
                 }
             }
         }
@@ -286,37 +345,71 @@ public machine deferred_refusal_table_contains(
 ) -> bool
     reaches none
 {
-    match table.row_count <= DEFERRED_REFUSAL_MAX_ROWS {
-        false -> false,
-        true -> {
-            let candidate_position: u64 = find_deferred_refusal_position(table, declaration, request);
-            match candidate_position < table.row_count {
-                false -> false,
-                true -> {
-                    let row: DeferredRefusalRow = table.rows[candidate_position];
-                    deferred_row_key_equals(row.declaration, row.request, declaration, request)
-                }
-            }
-        }
-    }
+    let header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
+    deferred_refusal_table_contains_slices(@header, @table.rows[..], declaration, request)
 }
 
-machine shift_deferred_rows_right(
-    table: @mutable DeferredRefusalTable,
+machine shift_deferred_rows_right_slice(
+    rows: @mutable [DeferredRefusalRow],
     insert_position: u64,
     write_index: u64
 )
     reaches none
     requires insert_position <= write_index
-    requires write_index < DEFERRED_REFUSAL_MAX_ROWS
+    requires write_index < rows.length
     terminates by write_index - insert_position
 {
     transition write_index > insert_position {
-        false -> {
-        },
+        false -> {},
         true -> {
-            table.rows[write_index] = table.rows[write_index - 1u64];
-            shift_deferred_rows_right(table, insert_position, write_index - 1u64)
+            rows[write_index] = rows[write_index - 1u64];
+            shift_deferred_rows_right_slice(rows, insert_position, write_index - 1u64)
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::record_deferred_refusal` backed by caller-owned slices:
+// normalizes via `refusal_declaration`, keeps sorted order by `(declaration, request)`,
+// and retains the FIRST recorded row per pair.
+public machine record_deferred_refusal_row_slices(
+    header: @mutable DeferredRefusalHeader,
+    rows: @mutable [DeferredRefusalRow],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    declaration: |demand_types|::SymbolKey,
+    request: u8,
+    span: |demand_types|::SourceSpan
+) -> FrontierError
+    reaches none
+{
+    match header.row_count <= rows.length {
+        false -> frontier_unsupported(FRONTIER_STATUS_CAPACITY_EXCEEDED, request, declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
+        true -> {
+            let normalized_declaration: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, declaration);
+            let insert_position: u64 = find_deferred_refusal_position_slice(rows, header.row_count, normalized_declaration, request);
+            match insert_position < header.row_count && deferred_row_key_equals(
+                    rows[insert_position].declaration,
+                    rows[insert_position].request,
+                    normalized_declaration,
+                    request
+                ) {
+                true -> frontier_ok(),
+                false ->
+                    match header.row_count < rows.length {
+                        false ->
+                            frontier_unsupported(FRONTIER_STATUS_CAPACITY_EXCEEDED, request, normalized_declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
+                        true -> {
+                            let current_row_count: u64 = header.row_count;
+                            shift_deferred_rows_right_slice(rows, insert_position, current_row_count);
+                            rows[insert_position] = DeferredRefusalRow {
+                                declaration: normalized_declaration,
+                                request: request,
+                                span: span
+                            };
+                            header.row_count = current_row_count + 1u64;
+                            frontier_ok()
+                        }
+                    }
+            }
         }
     }
 }
@@ -332,37 +425,10 @@ public machine record_deferred_refusal_row(
 ) -> FrontierError
     reaches none
 {
-    match table.row_count <= DEFERRED_REFUSAL_MAX_ROWS {
-        false -> frontier_unsupported(FRONTIER_STATUS_CAPACITY_EXCEEDED, request, declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
-        true -> {
-            let normalized_declaration: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, declaration);
-            let insert_position: u64 = find_deferred_refusal_position(table, normalized_declaration, request);
-            match insert_position < table.row_count && deferred_row_key_equals(
-                    table.rows[insert_position].declaration,
-                    table.rows[insert_position].request,
-                    normalized_declaration,
-                    request
-                ) {
-                true -> frontier_ok(),
-                false ->
-                    match table.row_count < DEFERRED_REFUSAL_MAX_ROWS {
-                        false ->
-                            frontier_unsupported(FRONTIER_STATUS_CAPACITY_EXCEEDED, request, normalized_declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
-                        true -> {
-                            let current_row_count: u64 = table.row_count;
-                            shift_deferred_rows_right(table, insert_position, current_row_count);
-                            table.rows[insert_position] = DeferredRefusalRow {
-                                declaration: normalized_declaration,
-                                request: request,
-                                span: span
-                            };
-                            table.row_count = current_row_count + 1u64;
-                            frontier_ok()
-                        }
-                    }
-            }
-        }
-    }
+    mutable header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
+    let error: FrontierError = record_deferred_refusal_row_slices(@mutable header, @mutable table.rows[..], refusal_owners, declaration, request, span);
+    table.row_count = header.row_count;
+    error
 }
 
 machine lookup_symbol_source_span(
@@ -398,22 +464,53 @@ data UnevaluatedConstantScratch {
     constant_owned: [|demand_types|::SymbolKey; 256];
 }
 
-// 1:1 port of `require_no_unevaluated_constant_use`.
-public machine require_no_unevaluated_constant_use(
+data ScratchCollectOutcome [copy] {
+    overflowed: bool;
+    count: u64;
+}
+
+// 1:1 port of `require_no_unevaluated_constant_use` backed by caller-owned scratch slices.
+// Fails closed on scratch overflow and checks both unevaluated and constant-owned sets in O(log N).
+public machine require_no_unevaluated_constant_use_with_scratch(
     constants: @[ConstDeclarationRow],
-    use_sites: @[ConstantUseSite]
+    use_sites: @[ConstantUseSite],
+    unevaluated_symbols_scratch: @mutable [|demand_types|::SymbolKey],
+    constant_owned_scratch: @mutable [|demand_types|::SymbolKey]
 ) -> FrontierError
     reaches none
 {
-    mutable scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
-    let unevaluated_count: u64 = collect_unevaluated(constants, 0u64, @mutable scratch.unevaluated_symbols[..], 0u64);
-    match unevaluated_count == 0u64 {
-        true -> frontier_ok(),
-        false -> {
-            let owned_raw_count: u64 = collect_constant_owned(constants, 0u64, @mutable scratch.constant_owned[..], 0u64);
-            let owned_count: u64 = |demand_types|::sort_and_deduplicate_symbols(@mutable scratch.constant_owned[..], owned_raw_count);
-            scan_use_sites(use_sites, 0u64, @scratch.unevaluated_symbols[..], unevaluated_count, @scratch.constant_owned[..], owned_count)
-        }
+    let unevaluated_raw: ScratchCollectOutcome = collect_unevaluated(constants, 0u64, unevaluated_symbols_scratch, 0u64);
+    match unevaluated_raw.overflowed {
+        true ->
+            frontier_unsupported(
+                FRONTIER_STATUS_CAPACITY_EXCEEDED,
+                DEFERRED_REQUEST_NONE,
+                |demand_types|::NO_SYMBOL_KEY,
+                false,
+                |demand_types|::EMPTY_SOURCE_SPAN
+            ),
+        false ->
+            match unevaluated_raw.count == 0u64 {
+                true -> frontier_ok(),
+                false -> {
+                    let owned_raw: ScratchCollectOutcome = collect_constant_owned(constants, 0u64, constant_owned_scratch, 0u64);
+                    match owned_raw.overflowed {
+                        true ->
+                            frontier_unsupported(
+                                FRONTIER_STATUS_CAPACITY_EXCEEDED,
+                                DEFERRED_REQUEST_NONE,
+                                |demand_types|::NO_SYMBOL_KEY,
+                                false,
+                                |demand_types|::EMPTY_SOURCE_SPAN
+                            ),
+                        false -> {
+                            let unevaluated_count: u64 = |demand_types|::sort_and_deduplicate_symbols(unevaluated_symbols_scratch, unevaluated_raw.count);
+                            let owned_count: u64 = |demand_types|::sort_and_deduplicate_symbols(constant_owned_scratch, owned_raw.count);
+                            scan_use_sites(use_sites, 0u64, unevaluated_symbols_scratch, unevaluated_count, constant_owned_scratch, owned_count)
+                        }
+                    }
+                }
+            }
     }
 
     machine collect_unevaluated(
@@ -421,24 +518,28 @@ public machine require_no_unevaluated_constant_use(
         constant_index: u64,
         unevaluated_symbols: @mutable [|demand_types|::SymbolKey],
         written_count: u64
-    ) -> u64
+    ) -> ScratchCollectOutcome
         reaches none
         requires constant_index <= constants.length
         requires written_count <= unevaluated_symbols.length
-        ensures result <= unevaluated_symbols.length
+        ensures result.count <= unevaluated_symbols.length
         terminates by constants.length - constant_index
     {
         transition constant_index < constants.length {
-            false -> written_count,
+            false -> ScratchCollectOutcome { overflowed: false, count: written_count },
             true -> {
                 let row: ConstDeclarationRow = constants[constant_index];
                 let is_unevaluated: bool = !row.has_evaluated_value && !row.has_valid_evaluation_entry;
-                match is_unevaluated && written_count < unevaluated_symbols.length {
+                match is_unevaluated {
                     false -> collect_unevaluated(constants, constant_index + 1u64, unevaluated_symbols, written_count),
-                    true -> {
-                        unevaluated_symbols[written_count] = row.symbol;
-                        collect_unevaluated(constants, constant_index + 1u64, unevaluated_symbols, written_count + 1u64)
-                    }
+                    true ->
+                        match written_count < unevaluated_symbols.length {
+                            false -> ScratchCollectOutcome { overflowed: true, count: written_count },
+                            true -> {
+                                unevaluated_symbols[written_count] = row.symbol;
+                                collect_unevaluated(constants, constant_index + 1u64, unevaluated_symbols, written_count + 1u64)
+                            }
+                        }
                 }
             }
         }
@@ -449,32 +550,35 @@ public machine require_no_unevaluated_constant_use(
         constant_index: u64,
         constant_owned: @mutable [|demand_types|::SymbolKey],
         written_count: u64
-    ) -> u64
+    ) -> ScratchCollectOutcome
         reaches none
         requires constant_index <= constants.length
         requires written_count <= constant_owned.length
-        ensures result <= constant_owned.length
+        ensures result.count <= constant_owned.length
         terminates by constants.length - constant_index
     {
         transition constant_index < constants.length {
-            false -> written_count,
+            false -> ScratchCollectOutcome { overflowed: false, count: written_count },
             true -> {
                 let row: ConstDeclarationRow = constants[constant_index];
-                let after_symbol: u64 = match written_count < constant_owned.length {
-                    false -> written_count,
+                match written_count < constant_owned.length {
+                    false -> ScratchCollectOutcome { overflowed: true, count: written_count },
                     true -> {
                         constant_owned[written_count] = row.symbol;
-                        written_count + 1u64
+                        let after_symbol: u64 = written_count + 1u64;
+                        match row.has_valid_evaluation_entry {
+                            false -> collect_constant_owned(constants, constant_index + 1u64, constant_owned, after_symbol),
+                            true ->
+                                match after_symbol < constant_owned.length {
+                                    false -> ScratchCollectOutcome { overflowed: true, count: after_symbol },
+                                    true -> {
+                                        constant_owned[after_symbol] = row.evaluation_entry_symbol;
+                                        collect_constant_owned(constants, constant_index + 1u64, constant_owned, after_symbol + 1u64)
+                                    }
+                                }
+                        }
                     }
-                };
-                let after_entry: u64 = match row.has_valid_evaluation_entry && after_symbol < constant_owned.length {
-                    false -> after_symbol,
-                    true -> {
-                        constant_owned[after_symbol] = row.evaluation_entry_symbol;
-                        after_symbol + 1u64
-                    }
-                };
-                collect_constant_owned(constants, constant_index + 1u64, constant_owned, after_entry)
+                }
             }
         }
     }
@@ -498,7 +602,7 @@ public machine require_no_unevaluated_constant_use(
             true -> {
                 let site: ConstantUseSite = use_sites[site_index];
                 let from_constant_body: bool = |demand_types|::sorted_symbol_contains(constant_owned, owned_count, site.enclosing_declaration);
-                let targets_unevaluated: bool = |demand_types|::linear_symbol_contains(unevaluated_symbols, unevaluated_count, site.constant_symbol);
+                let targets_unevaluated: bool = |demand_types|::sorted_symbol_contains(unevaluated_symbols, unevaluated_count, site.constant_symbol);
                 match !from_constant_body && targets_unevaluated {
                     true ->
                         frontier_unsupported(
@@ -515,16 +619,34 @@ public machine require_no_unevaluated_constant_use(
     }
 }
 
-// 1:1 port of `require_no_recorded_work` (exact 7-step refusal priority).
-public machine require_no_recorded_work(
-    summary: RecordedWorkSummary,
+// 1:1 port of `require_no_unevaluated_constant_use`.
+public machine require_no_unevaluated_constant_use(
     constants: @[ConstDeclarationRow],
-    use_sites: @[ConstantUseSite],
-    designated_arguments: @[DesignatedTypeArgumentRow]
+    use_sites: @[ConstantUseSite]
 ) -> FrontierError
     reaches none
 {
-    let constant_use_check: FrontierError = require_no_unevaluated_constant_use(constants, use_sites);
+    mutable scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
+    require_no_unevaluated_constant_use_with_scratch(constants, use_sites, @mutable scratch.unevaluated_symbols[..], @mutable scratch.constant_owned[..])
+}
+
+// 1:1 port of `require_no_recorded_work` (exact 7-step refusal priority) backed by caller-owned scratch slices.
+public machine require_no_recorded_work_with_scratch(
+    summary: RecordedWorkSummary,
+    constants: @[ConstDeclarationRow],
+    use_sites: @[ConstantUseSite],
+    designated_arguments: @[DesignatedTypeArgumentRow],
+    unevaluated_symbols_scratch: @mutable [|demand_types|::SymbolKey],
+    constant_owned_scratch: @mutable [|demand_types|::SymbolKey]
+) -> FrontierError
+    reaches none
+{
+    let constant_use_check: FrontierError = require_no_unevaluated_constant_use_with_scratch(
+        constants,
+        use_sites,
+        unevaluated_symbols_scratch,
+        constant_owned_scratch
+    );
     match constant_use_check.status != FRONTIER_STATUS_OK {
         true -> constant_use_check,
         false ->
@@ -612,6 +734,26 @@ public machine require_no_recorded_work(
             }
         }
     }
+}
+
+// 1:1 port of `require_no_recorded_work` (exact 7-step refusal priority).
+public machine require_no_recorded_work(
+    summary: RecordedWorkSummary,
+    constants: @[ConstDeclarationRow],
+    use_sites: @[ConstantUseSite],
+    designated_arguments: @[DesignatedTypeArgumentRow]
+) -> FrontierError
+    reaches none
+{
+    mutable scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
+    require_no_recorded_work_with_scratch(
+        summary,
+        constants,
+        use_sites,
+        designated_arguments,
+        @mutable scratch.unevaluated_symbols[..],
+        @mutable scratch.constant_owned[..]
+    )
 }
 
 // 1:1 port of `is_callable_description_call`.
@@ -708,7 +850,7 @@ public machine is_callable_description_const_expression(
     }
 }
 
-data CandidateJobTag [copy] {
+public data CandidateJobTag [copy] {
     row_index: u64;
     request: u8;
 }
@@ -738,8 +880,8 @@ data RefreshScratch {
     current_written: [SourceJobRow; 128];
 }
 
-// 1:1 port of `declared_jobs`.
-public machine collect_declared_jobs(
+// 1:1 port of `declared_jobs` backed by caller-owned candidate scratch slices.
+public machine collect_declared_jobs_with_scratch(
     expressions: @[ExpressionCandidateRow],
     array_element_indices: @[u64],
     type_references: @[|demand_types|::TypeReferenceIndexRow],
@@ -752,6 +894,8 @@ public machine collect_declared_jobs(
     callable_target_count: u64,
     expression_owners: @[|demand_types|::SymbolKey],
     type_owners: @[|demand_types|::SymbolKey],
+    expression_candidates_scratch: @mutable [CandidateJobTag],
+    type_job_candidates_scratch: @mutable [CandidateJobTag],
     output_jobs: @mutable [SourceJobRow]
 ) -> DeclaredJobsOutcome
     reaches none
@@ -760,8 +904,7 @@ public machine collect_declared_jobs(
     requires callable_target_count <= callable_targets.length
     ensures result.job_count <= output_jobs.length
 {
-    mutable scratch: DeclaredJobsScratch = DeclaredJobsScratch { .. };
-    let expression_scan: CandidateCountOutcome = scan_expressions(expressions, 0u64, @mutable scratch.expression_candidates[..], 0u64);
+    let expression_scan: CandidateCountOutcome = scan_expressions(expressions, 0u64, expression_candidates_scratch, 0u64);
     match expression_scan.overflowed {
         true ->
             DeclaredJobsOutcome {
@@ -787,7 +930,7 @@ public machine collect_declared_jobs(
                 instance_count,
                 callable_targets,
                 callable_target_count,
-                @mutable scratch.type_job_candidates[..],
+                type_job_candidates_scratch,
                 0u64
             );
             match type_scan.overflowed {
@@ -808,7 +951,7 @@ public machine collect_declared_jobs(
                         false -> {
                             let after_expressions: DeclaredJobsOutcome = emit_expression_jobs(
                                 expressions,
-                                @scratch.expression_candidates[..],
+                                expression_candidates_scratch,
                                 expression_scan.count,
                                 0u64,
                                 expression_owners,
@@ -821,7 +964,7 @@ public machine collect_declared_jobs(
                                     emit_type_jobs(
                                         type_references,
                                         type_candidates,
-                                        @scratch.type_job_candidates[..],
+                                        type_job_candidates_scratch,
                                         type_scan.count,
                                         0u64,
                                         type_owners,
@@ -1332,8 +1475,51 @@ public machine collect_declared_jobs(
     }
 }
 
-machine record_job_list(
-    table: @mutable DeferredRefusalTable,
+// 1:1 port of `declared_jobs`.
+public machine collect_declared_jobs(
+    expressions: @[ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|demand_types|::TypeReferenceIndexRow],
+    type_candidates: @[TypeReferenceCandidateRow],
+    layout_data_symbols: @[|demand_types|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|demand_types|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|demand_types|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|demand_types|::SymbolKey],
+    type_owners: @[|demand_types|::SymbolKey],
+    output_jobs: @mutable [SourceJobRow]
+) -> DeclaredJobsOutcome
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+    ensures result.job_count <= output_jobs.length
+{
+    mutable scratch: DeclaredJobsScratch = DeclaredJobsScratch { .. };
+    collect_declared_jobs_with_scratch(
+        expressions,
+        array_element_indices,
+        type_references,
+        type_candidates,
+        layout_data_symbols,
+        layout_data_count,
+        instance_symbols,
+        instance_count,
+        callable_targets,
+        callable_target_count,
+        expression_owners,
+        type_owners,
+        @mutable scratch.expression_candidates[..],
+        @mutable scratch.type_job_candidates[..],
+        output_jobs
+    )
+}
+
+machine record_job_list_slices(
+    header: @mutable DeferredRefusalHeader,
+    rows: @mutable [DeferredRefusalRow],
     refusal_owners: @[|demand_types|::RefusalOwnerRow],
     symbol_spans: @[SymbolSpanRow],
     jobs: @[SourceJobRow],
@@ -1343,10 +1529,11 @@ machine record_job_list(
     reaches none
     requires job_count <= jobs.length
 {
-    walk(table, refusal_owners, symbol_spans, jobs, job_count, 0u64, only_layout_jobs)
+    walk(header, rows, refusal_owners, symbol_spans, jobs, job_count, 0u64, only_layout_jobs)
 
     machine walk(
-        table: @mutable DeferredRefusalTable,
+        header: @mutable DeferredRefusalHeader,
+        rows: @mutable [DeferredRefusalRow],
         refusal_owners: @[|demand_types|::RefusalOwnerRow],
         symbol_spans: @[SymbolSpanRow],
         jobs: @[SourceJobRow],
@@ -1364,16 +1551,85 @@ machine record_job_list(
             true -> {
                 let job: SourceJobRow = jobs[job_index];
                 match only_layout_jobs && job.request != DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE {
-                    true -> walk(table, refusal_owners, symbol_spans, jobs, job_count, job_index + 1u64, only_layout_jobs),
+                    true -> walk(header, rows, refusal_owners, symbol_spans, jobs, job_count, job_index + 1u64, only_layout_jobs),
                     false -> {
                         let span: |demand_types|::SourceSpan = lookup_symbol_source_span(symbol_spans, job.declaration);
-                        let recorded: FrontierError = record_deferred_refusal_row(table, refusal_owners, job.declaration, job.request, span);
+                        let recorded: FrontierError = record_deferred_refusal_row_slices(header, rows, refusal_owners, job.declaration, job.request, span);
                         match recorded.status != FRONTIER_STATUS_OK {
                             true -> recorded,
-                            false -> walk(table, refusal_owners, symbol_spans, jobs, job_count, job_index + 1u64, only_layout_jobs)
+                            false -> walk(header, rows, refusal_owners, symbol_spans, jobs, job_count, job_index + 1u64, only_layout_jobs)
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// 1:1 port of `PreCheckEvaluation::defer_declared_requests` / `defer_source_jobs` backed by caller-owned slices.
+public machine defer_declared_requests_slices(
+    header: @mutable DeferredRefusalHeader,
+    rows: @mutable [DeferredRefusalRow],
+    summary: RecordedWorkSummary,
+    constants: @[ConstDeclarationRow],
+    use_sites: @[ConstantUseSite],
+    designated_arguments: @[DesignatedTypeArgumentRow],
+    expressions: @[ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|demand_types|::TypeReferenceIndexRow],
+    type_candidates: @[TypeReferenceCandidateRow],
+    layout_data_symbols: @[|demand_types|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|demand_types|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|demand_types|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|demand_types|::SymbolKey],
+    type_owners: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    symbol_spans: @[SymbolSpanRow],
+    unevaluated_symbols_scratch: @mutable [|demand_types|::SymbolKey],
+    constant_owned_scratch: @mutable [|demand_types|::SymbolKey],
+    expression_candidates_scratch: @mutable [CandidateJobTag],
+    type_job_candidates_scratch: @mutable [CandidateJobTag],
+    jobs_scratch: @mutable [SourceJobRow]
+) -> FrontierError
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+{
+    let work_check: FrontierError = require_no_recorded_work_with_scratch(
+        summary,
+        constants,
+        use_sites,
+        designated_arguments,
+        unevaluated_symbols_scratch,
+        constant_owned_scratch
+    );
+    match work_check.status != FRONTIER_STATUS_OK {
+        true -> work_check,
+        false -> {
+            let declared: DeclaredJobsOutcome = collect_declared_jobs_with_scratch(
+                expressions,
+                array_element_indices,
+                type_references,
+                type_candidates,
+                layout_data_symbols,
+                layout_data_count,
+                instance_symbols,
+                instance_count,
+                callable_targets,
+                callable_target_count,
+                expression_owners,
+                type_owners,
+                expression_candidates_scratch,
+                type_job_candidates_scratch,
+                jobs_scratch
+            );
+            match declared.error.status != FRONTIER_STATUS_OK {
+                true -> declared.error,
+                false -> record_job_list_slices(header, rows, refusal_owners, symbol_spans, jobs_scratch, declared.job_count, false)
             }
         }
     }
@@ -1406,32 +1662,39 @@ public machine defer_declared_requests(
     requires instance_count <= instance_symbols.length
     requires callable_target_count <= callable_targets.length
 {
-    let work_check: FrontierError = require_no_recorded_work(summary, constants, use_sites, designated_arguments);
-    match work_check.status != FRONTIER_STATUS_OK {
-        true -> work_check,
-        false -> {
-            mutable job_buffer: SourceJobBuffer = SourceJobBuffer { .. };
-            let declared: DeclaredJobsOutcome = collect_declared_jobs(
-                expressions,
-                array_element_indices,
-                type_references,
-                type_candidates,
-                layout_data_symbols,
-                layout_data_count,
-                instance_symbols,
-                instance_count,
-                callable_targets,
-                callable_target_count,
-                expression_owners,
-                type_owners,
-                @mutable job_buffer.jobs[..]
-            );
-            match declared.error.status != FRONTIER_STATUS_OK {
-                true -> declared.error,
-                false -> record_job_list(table, refusal_owners, symbol_spans, @job_buffer.jobs[..], declared.job_count, false)
-            }
-        }
-    }
+    mutable header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
+    mutable const_scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
+    mutable jobs_candidates: DeclaredJobsScratch = DeclaredJobsScratch { .. };
+    mutable job_buffer: SourceJobBuffer = SourceJobBuffer { .. };
+    let error: FrontierError = defer_declared_requests_slices(
+        @mutable header,
+        @mutable table.rows[..],
+        summary,
+        constants,
+        use_sites,
+        designated_arguments,
+        expressions,
+        array_element_indices,
+        type_references,
+        type_candidates,
+        layout_data_symbols,
+        layout_data_count,
+        instance_symbols,
+        instance_count,
+        callable_targets,
+        callable_target_count,
+        expression_owners,
+        type_owners,
+        refusal_owners,
+        symbol_spans,
+        @mutable const_scratch.unevaluated_symbols[..],
+        @mutable const_scratch.constant_owned[..],
+        @mutable jobs_candidates.expression_candidates[..],
+        @mutable jobs_candidates.type_job_candidates[..],
+        @mutable job_buffer.jobs[..]
+    );
+    table.row_count = header.row_count;
+    error
 }
 
 machine is_written_request(
@@ -1442,11 +1705,12 @@ machine is_written_request(
     request == DEFERRED_REQUEST_TYPE_EXPRESSION_EVALUATION || request == DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION
 }
 
-// 1:1 port of `frontier::refresh_evaluated_requests`.
-// Calls `collect_declared_jobs` ONLY (never `require_no_recorded_work`), preserves unrelated obligations,
-// updates written requests, drops old layout rows, and re-records still-unplanned layout rows.
-public machine refresh_evaluated_requests(
-    table: @mutable DeferredRefusalTable,
+// 1:1 port of `frontier::refresh_evaluated_requests` backed by caller-owned slices.
+// Calls `collect_declared_jobs_with_scratch` ONLY (never `require_no_recorded_work`), preserves
+// unrelated obligations, updates written requests, drops old layout rows, and re-records still-unplanned layout rows.
+public machine refresh_evaluated_requests_slices(
+    header: @mutable DeferredRefusalHeader,
+    rows: @mutable [DeferredRefusalRow],
     expressions: @[ExpressionCandidateRow],
     array_element_indices: @[u64],
     type_references: @[|demand_types|::TypeReferenceIndexRow],
@@ -1460,15 +1724,18 @@ public machine refresh_evaluated_requests(
     expression_owners: @[|demand_types|::SymbolKey],
     type_owners: @[|demand_types|::SymbolKey],
     refusal_owners: @[|demand_types|::RefusalOwnerRow],
-    symbol_spans: @[SymbolSpanRow]
+    symbol_spans: @[SymbolSpanRow],
+    expression_candidates_scratch: @mutable [CandidateJobTag],
+    type_job_candidates_scratch: @mutable [CandidateJobTag],
+    discovered_jobs_scratch: @mutable [SourceJobRow],
+    current_written_scratch: @mutable [SourceJobRow]
 ) -> FrontierError
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
     requires callable_target_count <= callable_targets.length
 {
-    mutable scratch: RefreshScratch = RefreshScratch { .. };
-    let declared: DeclaredJobsOutcome = collect_declared_jobs(
+    let declared: DeclaredJobsOutcome = collect_declared_jobs_with_scratch(
         expressions,
         array_element_indices,
         type_references,
@@ -1481,26 +1748,40 @@ public machine refresh_evaluated_requests(
         callable_target_count,
         expression_owners,
         type_owners,
-        @mutable scratch.discovered_jobs[..]
+        expression_candidates_scratch,
+        type_job_candidates_scratch,
+        discovered_jobs_scratch
     );
     match declared.error.status != FRONTIER_STATUS_OK {
         true -> declared.error,
         false -> {
-            let current_written_count: u64 = collect_current_written(
-                @scratch.discovered_jobs[..],
+            let written: ScratchCollectOutcome = collect_current_written(
+                discovered_jobs_scratch,
                 declared.job_count,
                 0u64,
                 refusal_owners,
-                @mutable scratch.current_written[..],
+                current_written_scratch,
                 0u64
             );
-            let old_row_count: u64 = match table.row_count <= DEFERRED_REFUSAL_MAX_ROWS {
-                true -> table.row_count,
-                false -> DEFERRED_REFUSAL_MAX_ROWS
-            };
-            let retained_count: u64 = retain_rows(table, old_row_count, 0u64, 0u64, @scratch.current_written[..], current_written_count);
-            table.row_count = retained_count;
-            record_job_list(table, refusal_owners, symbol_spans, @scratch.discovered_jobs[..], declared.job_count, true)
+            match written.overflowed {
+                true ->
+                    frontier_unsupported(
+                        FRONTIER_STATUS_CAPACITY_EXCEEDED,
+                        DEFERRED_REQUEST_NONE,
+                        |demand_types|::NO_SYMBOL_KEY,
+                        false,
+                        |demand_types|::EMPTY_SOURCE_SPAN
+                    ),
+                false -> {
+                    let old_row_count: u64 = match header.row_count <= rows.length {
+                        true -> header.row_count,
+                        false -> rows.length
+                    };
+                    let retained_count: u64 = retain_rows(rows, old_row_count, 0u64, 0u64, current_written_scratch, written.count);
+                    header.row_count = retained_count;
+                    record_job_list_slices(header, rows, refusal_owners, symbol_spans, discovered_jobs_scratch, declared.job_count, true)
+                }
+            }
         }
     }
 
@@ -1511,25 +1792,29 @@ public machine refresh_evaluated_requests(
         refusal_owners: @[|demand_types|::RefusalOwnerRow],
         current_written: @mutable [SourceJobRow],
         written_count: u64
-    ) -> u64
+    ) -> ScratchCollectOutcome
         reaches none
         requires job_count <= jobs.length
         requires job_index <= job_count
         requires written_count <= current_written.length
-        ensures result <= current_written.length
+        ensures result.count <= current_written.length
         terminates by job_count - job_index
     {
         transition job_index < job_count {
-            false -> written_count,
+            false -> ScratchCollectOutcome { overflowed: false, count: written_count },
             true -> {
                 let job: SourceJobRow = jobs[job_index];
-                match is_written_request(job.request) && written_count < current_written.length {
+                match is_written_request(job.request) {
                     false -> collect_current_written(jobs, job_count, job_index + 1u64, refusal_owners, current_written, written_count),
-                    true -> {
-                        let normalized: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, job.declaration);
-                        current_written[written_count] = SourceJobRow { declaration: normalized, request: job.request };
-                        collect_current_written(jobs, job_count, job_index + 1u64, refusal_owners, current_written, written_count + 1u64)
-                    }
+                    true ->
+                        match written_count < current_written.length {
+                            false -> ScratchCollectOutcome { overflowed: true, count: written_count },
+                            true -> {
+                                let normalized: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, job.declaration);
+                                current_written[written_count] = SourceJobRow { declaration: normalized, request: job.request };
+                                collect_current_written(jobs, job_count, job_index + 1u64, refusal_owners, current_written, written_count + 1u64)
+                            }
+                        }
                 }
             }
         }
@@ -1560,7 +1845,7 @@ public machine refresh_evaluated_requests(
     }
 
     machine retain_rows(
-        table: @mutable DeferredRefusalTable,
+        rows: @mutable [DeferredRefusalRow],
         old_row_count: u64,
         read_index: u64,
         write_count: u64,
@@ -1568,7 +1853,7 @@ public machine refresh_evaluated_requests(
         written_count: u64
     ) -> u64
         reaches none
-        requires old_row_count <= DEFERRED_REFUSAL_MAX_ROWS
+        requires old_row_count <= rows.length
         requires write_count <= read_index
         requires read_index <= old_row_count
         requires written_count <= current_written.length
@@ -1578,7 +1863,7 @@ public machine refresh_evaluated_requests(
         transition read_index < old_row_count {
             false -> write_count,
             true -> {
-                let row: DeferredRefusalRow = table.rows[read_index];
+                let row: DeferredRefusalRow = rows[read_index];
                 let keep_row: bool = row.request != DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE && (!is_written_request(row.request) || written_list_contains(
                     current_written,
                     written_count,
@@ -1587,11 +1872,159 @@ public machine refresh_evaluated_requests(
                     row.request
                 ));
                 match keep_row {
-                    false -> retain_rows(table, old_row_count, read_index + 1u64, write_count, current_written, written_count),
+                    false -> retain_rows(rows, old_row_count, read_index + 1u64, write_count, current_written, written_count),
                     true -> {
-                        table.rows[write_count] = row;
-                        retain_rows(table, old_row_count, read_index + 1u64, write_count + 1u64, current_written, written_count)
+                        rows[write_count] = row;
+                        retain_rows(rows, old_row_count, read_index + 1u64, write_count + 1u64, current_written, written_count)
                     }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `frontier::refresh_evaluated_requests`.
+// Calls `collect_declared_jobs` ONLY (never `require_no_recorded_work`), preserves unrelated obligations,
+// updates written requests, drops old layout rows, and re-records still-unplanned layout rows.
+public machine refresh_evaluated_requests(
+    table: @mutable DeferredRefusalTable,
+    expressions: @[ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|demand_types|::TypeReferenceIndexRow],
+    type_candidates: @[TypeReferenceCandidateRow],
+    layout_data_symbols: @[|demand_types|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|demand_types|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|demand_types|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|demand_types|::SymbolKey],
+    type_owners: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    symbol_spans: @[SymbolSpanRow]
+) -> FrontierError
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+{
+    mutable header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
+    mutable jobs_candidates: DeclaredJobsScratch = DeclaredJobsScratch { .. };
+    mutable scratch: RefreshScratch = RefreshScratch { .. };
+    let error: FrontierError = refresh_evaluated_requests_slices(
+        @mutable header,
+        @mutable table.rows[..],
+        expressions,
+        array_element_indices,
+        type_references,
+        type_candidates,
+        layout_data_symbols,
+        layout_data_count,
+        instance_symbols,
+        instance_count,
+        callable_targets,
+        callable_target_count,
+        expression_owners,
+        type_owners,
+        refusal_owners,
+        symbol_spans,
+        @mutable jobs_candidates.expression_candidates[..],
+        @mutable jobs_candidates.type_job_candidates[..],
+        @mutable scratch.discovered_jobs[..],
+        @mutable scratch.current_written[..]
+    );
+    table.row_count = header.row_count;
+    error
+}
+
+// 1:1 port of `PreCheckEvaluation::require_recorded_requests` backed by caller-owned slices.
+public machine require_recorded_requests_slices(
+    header: @DeferredRefusalHeader,
+    rows: @[DeferredRefusalRow],
+    summary: RecordedWorkSummary,
+    constants: @[ConstDeclarationRow],
+    use_sites: @[ConstantUseSite],
+    designated_arguments: @[DesignatedTypeArgumentRow],
+    expressions: @[ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|demand_types|::TypeReferenceIndexRow],
+    type_candidates: @[TypeReferenceCandidateRow],
+    layout_data_symbols: @[|demand_types|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|demand_types|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|demand_types|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|demand_types|::SymbolKey],
+    type_owners: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    unevaluated_symbols_scratch: @mutable [|demand_types|::SymbolKey],
+    constant_owned_scratch: @mutable [|demand_types|::SymbolKey],
+    expression_candidates_scratch: @mutable [CandidateJobTag],
+    type_job_candidates_scratch: @mutable [CandidateJobTag],
+    jobs_scratch: @mutable [SourceJobRow]
+) -> FrontierError
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+{
+    let work_check: FrontierError = require_no_recorded_work_with_scratch(
+        summary,
+        constants,
+        use_sites,
+        designated_arguments,
+        unevaluated_symbols_scratch,
+        constant_owned_scratch
+    );
+    match work_check.status != FRONTIER_STATUS_OK {
+        true -> work_check,
+        false -> {
+            let declared: DeclaredJobsOutcome = collect_declared_jobs_with_scratch(
+                expressions,
+                array_element_indices,
+                type_references,
+                type_candidates,
+                layout_data_symbols,
+                layout_data_count,
+                instance_symbols,
+                instance_count,
+                callable_targets,
+                callable_target_count,
+                expression_owners,
+                type_owners,
+                expression_candidates_scratch,
+                type_job_candidates_scratch,
+                jobs_scratch
+            );
+            match declared.error.status != FRONTIER_STATUS_OK {
+                true -> declared.error,
+                false -> verify_all_recorded(header, rows, refusal_owners, jobs_scratch, declared.job_count, 0u64)
+            }
+        }
+    }
+
+    machine verify_all_recorded(
+        header: @DeferredRefusalHeader,
+        rows: @[DeferredRefusalRow],
+        refusal_owners: @[|demand_types|::RefusalOwnerRow],
+        jobs: @[SourceJobRow],
+        job_count: u64,
+        job_index: u64
+    ) -> FrontierError
+        reaches none
+        requires job_count <= jobs.length
+        requires job_index <= job_count
+        terminates by job_count - job_index
+    {
+        transition job_index < job_count {
+            false -> frontier_ok(),
+            true -> {
+                let job: SourceJobRow = jobs[job_index];
+                let normalized: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, job.declaration);
+                match deferred_refusal_table_contains_slices(header, rows, normalized, job.request) {
+                    false -> frontier_unsupported(FRONTIER_STATUS_UNRECORDED_REQUEST, job.request, job.declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
+                    true -> verify_all_recorded(header, rows, refusal_owners, jobs, job_count, job_index + 1u64)
                 }
             }
         }
@@ -1624,57 +2057,36 @@ public machine require_recorded_requests(
     requires instance_count <= instance_symbols.length
     requires callable_target_count <= callable_targets.length
 {
-    let work_check: FrontierError = require_no_recorded_work(summary, constants, use_sites, designated_arguments);
-    match work_check.status != FRONTIER_STATUS_OK {
-        true -> work_check,
-        false -> {
-            mutable job_buffer: SourceJobBuffer = SourceJobBuffer { .. };
-            let declared: DeclaredJobsOutcome = collect_declared_jobs(
-                expressions,
-                array_element_indices,
-                type_references,
-                type_candidates,
-                layout_data_symbols,
-                layout_data_count,
-                instance_symbols,
-                instance_count,
-                callable_targets,
-                callable_target_count,
-                expression_owners,
-                type_owners,
-                @mutable job_buffer.jobs[..]
-            );
-            match declared.error.status != FRONTIER_STATUS_OK {
-                true -> declared.error,
-                false -> verify_all_recorded(table, refusal_owners, @job_buffer.jobs[..], declared.job_count, 0u64)
-            }
-        }
-    }
-
-    machine verify_all_recorded(
-        table: @DeferredRefusalTable,
-        refusal_owners: @[|demand_types|::RefusalOwnerRow],
-        jobs: @[SourceJobRow],
-        job_count: u64,
-        job_index: u64
-    ) -> FrontierError
-        reaches none
-        requires job_count <= jobs.length
-        requires job_index <= job_count
-        terminates by job_count - job_index
-    {
-        transition job_index < job_count {
-            false -> frontier_ok(),
-            true -> {
-                let job: SourceJobRow = jobs[job_index];
-                let normalized: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, job.declaration);
-                match deferred_refusal_table_contains(table, normalized, job.request) {
-                    false -> frontier_unsupported(FRONTIER_STATUS_UNRECORDED_REQUEST, job.request, job.declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
-                    true -> verify_all_recorded(table, refusal_owners, jobs, job_count, job_index + 1u64)
-                }
-            }
-        }
-    }
+    let header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
+    mutable const_scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
+    mutable jobs_candidates: DeclaredJobsScratch = DeclaredJobsScratch { .. };
+    mutable job_buffer: SourceJobBuffer = SourceJobBuffer { .. };
+    require_recorded_requests_slices(
+        @header,
+        @table.rows[..],
+        summary,
+        constants,
+        use_sites,
+        designated_arguments,
+        expressions,
+        array_element_indices,
+        type_references,
+        type_candidates,
+        layout_data_symbols,
+        layout_data_count,
+        instance_symbols,
+        instance_count,
+        callable_targets,
+        callable_target_count,
+        expression_owners,
+        type_owners,
+        refusal_owners,
+        @mutable const_scratch.unevaluated_symbols[..],
+        @mutable const_scratch.constant_owned[..],
+        @mutable jobs_candidates.expression_candidates[..],
+        @mutable jobs_candidates.type_job_candidates[..],
+        @mutable job_buffer.jobs[..]
+    )
 }
 
 // --- `PreCheckEvaluation` & `PackageDeclarationScope::require_current` ---
@@ -2058,6 +2470,557 @@ public machine pre_check_require_rejoined_authorities(
 
     machine scan(
         continuations: @[PreCheckEvaluationState],
+        continuation_index: u64
+    ) -> FrontierError
+        reaches none
+        requires continuation_index <= continuations.length
+        terminates by continuations.length - continuation_index
+    {
+        transition continuation_index < continuations.length {
+            false -> frontier_ok(),
+            true ->
+                match continuations[continuation_index].needs_scope_check {
+                    true ->
+                        FrontierError {
+                            status: FRONTIER_STATUS_AUTHORITY_NOT_REJOINED,
+                            refusal_kind: DRIVER_REFUSAL_SOURCE_AUTHORITY_NOT_REJOINED,
+                            request_kind: DEFERRED_REQUEST_NONE,
+                            offending_symbol: |demand_types|::NO_SYMBOL_KEY,
+                            has_span: false,
+                            span: |demand_types|::EMPTY_SOURCE_SPAN
+                        },
+                    false -> scan(continuations, continuation_index + 1u64)
+                }
+        }
+    }
+}
+
+// --- Unbounded slice-backed `DeclarationAuthorityScope` & `PreCheckEvaluation` ---
+
+machine find_package_slot_slice(
+    packages: @[u64],
+    package_count: u64,
+    package_identity: u64
+) -> PackageSlotLookup
+    reaches none
+{
+    let count: u64 = match package_count <= packages.length {
+        true -> package_count,
+        false -> packages.length
+    };
+    scan(packages, count, 0u64, package_identity)
+
+    machine scan(
+        packages: @[u64],
+        package_count: u64,
+        slot_index: u64,
+        package_identity: u64
+    ) -> PackageSlotLookup
+        reaches none
+        requires package_count <= packages.length
+        requires slot_index <= package_count
+        terminates by package_count - slot_index
+    {
+        transition slot_index < package_count {
+            false -> PackageSlotLookup { found: false, slot_index: 0u64 },
+            true ->
+                match packages[slot_index] == package_identity {
+                    true -> PackageSlotLookup { found: true, slot_index: slot_index },
+                    false -> scan(packages, package_count, slot_index + 1u64, package_identity)
+                }
+        }
+    }
+}
+
+public machine authority_scope_allows_grant_slices(
+    header: @AuthorityScopeHeader,
+    grants: @[AuthorityGrantEdge],
+    requester_identity: u64,
+    owner_identity: u64
+) -> bool
+    reaches none
+{
+    let count: u64 = match header.grant_count <= grants.length {
+        true -> header.grant_count,
+        false -> grants.length
+    };
+    scan(grants, count, 0u64, requester_identity, owner_identity)
+
+    machine scan(
+        grants: @[AuthorityGrantEdge],
+        grant_count: u64,
+        grant_index: u64,
+        requester_identity: u64,
+        owner_identity: u64
+    ) -> bool
+        reaches none
+        requires grant_count <= grants.length
+        requires grant_index <= grant_count
+        terminates by grant_count - grant_index
+    {
+        transition grant_index < grant_count {
+            false -> false,
+            true -> {
+                let edge: AuthorityGrantEdge = grants[grant_index];
+                match edge.requester_identity == requester_identity && edge.owner_identity == owner_identity {
+                    true -> true,
+                    false -> scan(grants, grant_count, grant_index + 1u64, requester_identity, owner_identity)
+                }
+            }
+        }
+    }
+}
+
+public machine authority_scope_add_package_slices(
+    header: @mutable AuthorityScopeHeader,
+    packages: @mutable [u64],
+    grants: @mutable [AuthorityGrantEdge],
+    package_identity: u64
+) -> bool
+    reaches none
+{
+    match header.package_count <= packages.length && header.grant_count <= grants.length {
+        false -> false,
+        true -> {
+            let existing: PackageSlotLookup = find_package_slot_slice(packages, header.package_count, package_identity);
+            match existing.found {
+                true -> true,
+                false ->
+                    match header.package_count < packages.length && header.grant_count < grants.length {
+                        false -> false,
+                        true -> {
+                            let slot_index: u64 = header.package_count;
+                            let grant_index: u64 = header.grant_count;
+                            packages[slot_index] = package_identity;
+                            // Every package grants itself by default (matching PackageDeclarationScope::from_direct_dependencies).
+                            grants[grant_index] = AuthorityGrantEdge {
+                                requester_identity: package_identity,
+                                owner_identity: package_identity
+                            };
+                            header.package_count = slot_index + 1u64;
+                            header.grant_count = grant_index + 1u64;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine authority_scope_grant_edge_slices(
+    header: @mutable AuthorityScopeHeader,
+    packages: @[u64],
+    grants: @mutable [AuthorityGrantEdge],
+    requester_identity: u64,
+    owner_identity: u64
+) -> bool
+    reaches none
+{
+    match header.package_count <= packages.length && header.grant_count <= grants.length {
+        false -> false,
+        true -> {
+            let requester_lookup: PackageSlotLookup = find_package_slot_slice(packages, header.package_count, requester_identity);
+            let owner_lookup: PackageSlotLookup = find_package_slot_slice(packages, header.package_count, owner_identity);
+            match requester_lookup.found && owner_lookup.found {
+                false -> false,
+                true ->
+                    match authority_scope_allows_grant_slices(header, grants, requester_identity, owner_identity) {
+                        true -> true,
+                        false ->
+                            match header.grant_count < grants.length {
+                                false -> false,
+                                true -> {
+                                    let grant_index: u64 = header.grant_count;
+                                    grants[grant_index] = AuthorityGrantEdge {
+                                        requester_identity: requester_identity,
+                                        owner_identity: owner_identity
+                                    };
+                                    header.grant_count = grant_index + 1u64;
+                                    true
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine authority_scope_equals_slices(
+    left_header: @AuthorityScopeHeader,
+    left_packages: @[u64],
+    left_grants: @[AuthorityGrantEdge],
+    right_header: @AuthorityScopeHeader,
+    right_packages: @[u64],
+    right_grants: @[AuthorityGrantEdge]
+) -> bool
+    reaches none
+{
+    match left_header.package_count != right_header.package_count || left_header.package_count > left_packages.length || right_header.package_count > right_packages.length
+            || left_header.grant_count > left_grants.length || right_header.grant_count > right_grants.length {
+        true -> false,
+        false ->
+            all_packages_present(left_packages, left_header.package_count, right_packages, right_header.package_count, 0u64) && all_grants_subset(
+                left_grants,
+                left_header.grant_count,
+                right_header,
+                right_grants,
+                0u64
+            ) && all_grants_subset(right_grants, right_header.grant_count, left_header, left_grants, 0u64)
+    }
+
+    machine all_packages_present(
+        source_packages: @[u64],
+        source_count: u64,
+        target_packages: @[u64],
+        target_count: u64,
+        slot_index: u64
+    ) -> bool
+        reaches none
+        requires source_count <= source_packages.length
+        requires slot_index <= source_count
+        terminates by source_count - slot_index
+    {
+        transition slot_index < source_count {
+            false -> true,
+            true -> {
+                let lookup: PackageSlotLookup = find_package_slot_slice(target_packages, target_count, source_packages[slot_index]);
+                match lookup.found {
+                    false -> false,
+                    true -> all_packages_present(source_packages, source_count, target_packages, target_count, slot_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine all_grants_subset(
+        source_grants: @[AuthorityGrantEdge],
+        source_count: u64,
+        target_header: @AuthorityScopeHeader,
+        target_grants: @[AuthorityGrantEdge],
+        grant_index: u64
+    ) -> bool
+        reaches none
+        requires source_count <= source_grants.length
+        requires grant_index <= source_count
+        terminates by source_count - grant_index
+    {
+        transition grant_index < source_count {
+            false -> true,
+            true -> {
+                let edge: AuthorityGrantEdge = source_grants[grant_index];
+                match authority_scope_allows_grant_slices(target_header, target_grants, edge.requester_identity, edge.owner_identity) {
+                    false -> false,
+                    true -> all_grants_subset(source_grants, source_count, target_header, target_grants, grant_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine pre_check_authority_new(
+    has_declaration_scope: bool,
+    scope: AuthorityScopeHeader
+) -> PreCheckAuthorityHeader
+    reaches none
+{
+    PreCheckAuthorityHeader {
+        has_declaration_scope: has_declaration_scope,
+        scope: scope,
+        needs_scope_check: false
+    }
+}
+
+public machine pre_check_authority_from_parts(
+    has_declaration_scope: bool,
+    scope: AuthorityScopeHeader,
+    needs_scope_check: bool
+) -> PreCheckAuthorityHeader
+    reaches none
+{
+    PreCheckAuthorityHeader {
+        has_declaration_scope: has_declaration_scope,
+        scope: scope,
+        needs_scope_check: needs_scope_check
+    }
+}
+
+// 1:1 port of `PreCheckEvaluation::rejoin_source_authority` + `PackageDeclarationScope::require_current`
+// backed by caller-owned package and grant slices (unbounded package count).
+public machine pre_check_rejoin_source_authority_slices(
+    state: @mutable PreCheckAuthorityHeader,
+    state_packages: @mutable [u64],
+    state_grants: @mutable [AuthorityGrantEdge],
+    retained_files: @[RetainedSourceFile],
+    has_current_scope: bool,
+    current_scope: AuthorityScopeHeader,
+    current_packages: @[u64],
+    current_grants: @[AuthorityGrantEdge]
+) -> u8
+    reaches none
+{
+    // Fail-closed latch: mark needs_scope_check BEFORE verifying authority.
+    state.needs_scope_check = true;
+    match has_current_scope {
+        false ->
+            match state.has_declaration_scope {
+                true -> AUTHORITY_REJOIN_LOST_AUTHORITY,
+                false -> {
+                    state.has_declaration_scope = false;
+                    state.scope = authority_scope_header_empty();
+                    state.needs_scope_check = false;
+                    AUTHORITY_REJOIN_OK
+                }
+            },
+        true ->
+            match current_scope.package_count <= current_packages.length && current_scope.grant_count <= current_grants.length && current_scope.package_count <= state_packages.length
+                    && current_scope.grant_count <= state_grants.length && state.scope.package_count <= state_packages.length && state.scope.grant_count <= state_grants.length {
+                false -> AUTHORITY_REJOIN_CAPACITY_EXCEEDED,
+                true -> {
+                    let check_status: u8 = check_retained_files(
+                        state.has_declaration_scope,
+                        @state.scope,
+                        state_packages,
+                        state_grants,
+                        @current_scope,
+                        current_packages,
+                        current_grants,
+                        retained_files,
+                        0u64
+                    );
+                    match check_status != AUTHORITY_REJOIN_OK {
+                        true -> check_status,
+                        false -> {
+                            copy_u64_slice(current_packages, current_scope.package_count, 0u64, state_packages);
+                            copy_grant_slice(current_grants, current_scope.grant_count, 0u64, state_grants);
+                            state.has_declaration_scope = true;
+                            state.scope = current_scope;
+                            state.needs_scope_check = false;
+                            AUTHORITY_REJOIN_OK
+                        }
+                    }
+                }
+            }
+    }
+
+    machine verify_previous_grants_preserved_slices(
+        previous_grants: @[AuthorityGrantEdge],
+        previous_grant_count: u64,
+        requester_identity: u64,
+        current_scope: @AuthorityScopeHeader,
+        current_grants: @[AuthorityGrantEdge],
+        grant_index: u64
+    ) -> bool
+        reaches none
+        requires previous_grant_count <= previous_grants.length
+        requires grant_index <= previous_grant_count
+        terminates by previous_grant_count - grant_index
+    {
+        transition grant_index < previous_grant_count {
+            false -> true,
+            true -> {
+                let edge: AuthorityGrantEdge = previous_grants[grant_index];
+                match edge.requester_identity != requester_identity {
+                    true ->
+                        verify_previous_grants_preserved_slices(
+                            previous_grants,
+                            previous_grant_count,
+                            requester_identity,
+                            current_scope,
+                            current_grants,
+                            grant_index + 1u64
+                        ),
+                    false ->
+                        match authority_scope_allows_grant_slices(current_scope, current_grants, requester_identity, edge.owner_identity) {
+                            false -> false,
+                            true ->
+                                verify_previous_grants_preserved_slices(
+                                    previous_grants,
+                                    previous_grant_count,
+                                    requester_identity,
+                                    current_scope,
+                                    current_grants,
+                                    grant_index + 1u64
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_retained_files(
+        has_previous_scope: bool,
+        previous_scope: @AuthorityScopeHeader,
+        previous_packages: @[u64],
+        previous_grants: @[AuthorityGrantEdge],
+        current_scope: @AuthorityScopeHeader,
+        current_packages: @[u64],
+        current_grants: @[AuthorityGrantEdge],
+        retained_files: @[RetainedSourceFile],
+        file_index: u64
+    ) -> u8
+        reaches none
+        requires previous_scope.grant_count <= previous_grants.length
+        requires file_index <= retained_files.length
+        terminates by retained_files.length - file_index
+    {
+        transition file_index < retained_files.length {
+            false -> AUTHORITY_REJOIN_OK,
+            true -> {
+                let retained_file: RetainedSourceFile = retained_files[file_index];
+                // Ignore toolchain files and files without a package identity.
+                match retained_file.is_toolchain || !retained_file.has_package_identity {
+                    true ->
+                        check_retained_files(
+                            has_previous_scope,
+                            previous_scope,
+                            previous_packages,
+                            previous_grants,
+                            current_scope,
+                            current_packages,
+                            current_grants,
+                            retained_files,
+                            file_index + 1u64
+                        ),
+                    false -> {
+                        let requester_identity: u64 = retained_file.package_identity;
+                        let current_slot: PackageSlotLookup = find_package_slot_slice(current_packages, current_scope.package_count, requester_identity);
+                        match !current_slot.found {
+                            true -> AUTHORITY_REJOIN_UNCOVERED_CURRENT,
+                            false ->
+                                match has_previous_scope {
+                                    false ->
+                                        match authority_scope_allows_grant_slices(current_scope, current_grants, requester_identity, requester_identity) {
+                                            false -> AUTHORITY_REJOIN_LOST_GRANT,
+                                            true ->
+                                                check_retained_files(
+                                                    has_previous_scope,
+                                                    previous_scope,
+                                                    previous_packages,
+                                                    previous_grants,
+                                                    current_scope,
+                                                    current_packages,
+                                                    current_grants,
+                                                    retained_files,
+                                                    file_index + 1u64
+                                                )
+                                        },
+                                    true -> {
+                                        let previous_slot: PackageSlotLookup = find_package_slot_slice(
+                                            previous_packages,
+                                            previous_scope.package_count,
+                                            requester_identity
+                                        );
+                                        match !previous_slot.found {
+                                            true -> AUTHORITY_REJOIN_UNCOVERED_PREVIOUS,
+                                            false ->
+                                                match verify_previous_grants_preserved_slices(
+                                                        previous_grants,
+                                                        previous_scope.grant_count,
+                                                        requester_identity,
+                                                        current_scope,
+                                                        current_grants,
+                                                        0u64
+                                                    ) {
+                                                    false -> AUTHORITY_REJOIN_LOST_GRANT,
+                                                    true ->
+                                                        check_retained_files(
+                                                            has_previous_scope,
+                                                            previous_scope,
+                                                            previous_packages,
+                                                            previous_grants,
+                                                            current_scope,
+                                                            current_packages,
+                                                            current_grants,
+                                                            retained_files,
+                                                            file_index + 1u64
+                                                        )
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_u64_slice(
+        source: @[u64],
+        count: u64,
+        index: u64,
+        destination: @mutable [u64]
+    )
+        reaches none
+        requires count <= source.length
+        requires count <= destination.length
+        requires index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                destination[index] = source[index];
+                copy_u64_slice(source, count, index + 1u64, destination)
+            }
+        }
+    }
+
+    machine copy_grant_slice(
+        source: @[AuthorityGrantEdge],
+        count: u64,
+        index: u64,
+        destination: @mutable [AuthorityGrantEdge]
+    )
+        reaches none
+        requires count <= source.length
+        requires count <= destination.length
+        requires index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                destination[index] = source[index];
+                copy_grant_slice(source, count, index + 1u64, destination)
+            }
+        }
+    }
+}
+
+public machine pre_check_same_pending_work_slices(
+    left: @PreCheckAuthorityHeader,
+    left_packages: @[u64],
+    left_grants: @[AuthorityGrantEdge],
+    right: @PreCheckAuthorityHeader,
+    right_packages: @[u64],
+    right_grants: @[AuthorityGrantEdge]
+) -> bool
+    reaches none
+{
+    match left.needs_scope_check || right.needs_scope_check {
+        true -> false,
+        false ->
+            match left.has_declaration_scope != right.has_declaration_scope {
+                true -> false,
+                false ->
+                    match left.has_declaration_scope {
+                        false -> true,
+                        true -> authority_scope_equals_slices(@left.scope, left_packages, left_grants, @right.scope, right_packages, right_grants)
+                    }
+            }
+    }
+}
+
+public machine pre_check_require_rejoined_authorities_slices(
+    continuations: @[PreCheckAuthorityHeader]
+) -> FrontierError
+    reaches none
+{
+    scan(continuations, 0u64)
+
+    machine scan(
+        continuations: @[PreCheckAuthorityHeader],
         continuation_index: u64
     ) -> FrontierError
         reaches none

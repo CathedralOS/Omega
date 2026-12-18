@@ -4506,3 +4506,319 @@ public machine test_compile_time_invocations_unbounded_scopes_layouts_and_orches
     );
     assert_true(!|daf_ep|::daf_driver_refusal_is_none(orch_short.refusal));
 }
+
+machine fill_160_unevaluated_constants(
+    constants: @mutable [|frontier_engine|::ConstDeclarationRow],
+    idx: u64
+)
+    requires idx <= 160u64 && constants.length >= 160u64
+    terminates by 160u64 - idx
+{
+    transition idx < 160u64 {
+        false -> {},
+        true -> {
+            constants[idx] = |frontier_engine|::ConstDeclarationRow {
+                symbol: make_symbol((3000u64 + idx) as u32, 1u32),
+                has_evaluated_value: false,
+                has_valid_evaluation_entry: false,
+                evaluation_entry_symbol: |demand_types|::NO_SYMBOL_KEY
+            };
+            fill_160_unevaluated_constants(constants, idx + 1u64)
+        }
+    }
+}
+
+machine fill_200_materialized_expressions(
+    expressions: @mutable [|frontier_engine|::ExpressionCandidateRow],
+    owners: @mutable [|demand_types|::SymbolKey],
+    spans: @mutable [|frontier_engine|::SymbolSpanRow],
+    idx: u64
+)
+    requires idx <= 200u64 && expressions.length >= 200u64 && owners.length >= 200u64 && spans.length >= 200u64
+    terminates by 200u64 - idx
+{
+    transition idx < 200u64 {
+        false -> {},
+        true -> {
+            let owner_sym: |demand_types|::SymbolKey = make_symbol((4000u64 + idx) as u32, 1u32);
+            owners[idx] = owner_sym;
+            spans[idx] = |frontier_engine|::SymbolSpanRow { symbol: owner_sym, span: make_span(1u64, idx, idx + 1u64) };
+            expressions[idx] = |frontier_engine|::ExpressionCandidateRow {
+                expression_id: idx as u32,
+                has_materialization_source: true,
+                is_integer_or_boolean_literal: false,
+                is_call: false,
+                call_target_symbol: |demand_types|::NO_SYMBOL_KEY,
+                is_array_literal: false,
+                element_start: 0u64,
+                element_count: 0u64,
+                owner_start: idx,
+                owner_count: 1u64
+            };
+            fill_200_materialized_expressions(expressions, owners, spans, idx + 1u64)
+        }
+    }
+}
+
+machine populate_80_authority_packages(
+    header: @mutable |frontier_engine|::AuthorityScopeHeader,
+    packages: @mutable [u64],
+    grants: @mutable [|frontier_engine|::AuthorityGrantEdge],
+    idx: u64
+) -> bool
+    requires idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> true,
+        true ->
+            match |daf_ep|::daf_authority_scope_add_package_slices(header, packages, grants, 100u64 + idx) {
+                false -> false,
+                true -> populate_80_authority_packages(header, packages, grants, idx + 1u64)
+            }
+    }
+}
+
+public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_packages()
+    satisfies DemandsAndFrontierTests::run
+    crashes? Trap
+{
+    // 1. 160 unevaluated constants (> legacy 128 cap) with fail-closed scratch overflow & O(log N) lookup.
+    mutable consts160: [|frontier_engine|::ConstDeclarationRow; 160];
+    fill_160_unevaluated_constants(@mutable consts160[..], 0u64);
+    mutable uneval_s: [|demand_types|::SymbolKey; 160];
+    mutable owned_s: [|demand_types|::SymbolKey; 320];
+
+    let inside_const_site: [|frontier_engine|::ConstantUseSite; 1] = [|frontier_engine|::ConstantUseSite { enclosing_declaration: make_symbol(3000u32, 1u32), constant_symbol: make_symbol(3159u32, 1u32), has_valid_expression_span: false, expression_span: |demand_types|::EMPTY_SOURCE_SPAN }];
+    let ok_const_use: |frontier_engine|::FrontierError = |daf_ep|::daf_require_no_unevaluated_constant_use_with_scratch(
+        @consts160[..],
+        @inside_const_site[..],
+        @mutable uneval_s[..],
+        @mutable owned_s[..]
+    );
+    assert_true(ok_const_use.status == |frontier_engine|::FRONTIER_STATUS_OK);
+
+    // Negative twin 1: non-constant declaration referencing the 160th unevaluated constant is refused.
+    let outside_const_site: [|frontier_engine|::ConstantUseSite; 1] = [|frontier_engine|::ConstantUseSite { enclosing_declaration: make_symbol(9999u32, 1u32), constant_symbol: make_symbol(3159u32, 1u32), has_valid_expression_span: true, expression_span: make_span(7u64, 10u64, 20u64) }];
+    let bad_const_use: |frontier_engine|::FrontierError = |daf_ep|::daf_require_no_unevaluated_constant_use_with_scratch(
+        @consts160[..],
+        @outside_const_site[..],
+        @mutable uneval_s[..],
+        @mutable owned_s[..]
+    );
+    assert_true(bad_const_use.status == |frontier_engine|::FRONTIER_STATUS_UNEVALUATED_CONSTANT_USE);
+    assert_true(|demand_types|::symbol_key_equals(bad_const_use.offending_symbol, make_symbol(3159u32, 1u32)));
+
+    // Negative twin 2: undersized unevaluated_symbols_scratch (128 < 160) fails closed with CAPACITY_EXCEEDED.
+    let short_const_use: |frontier_engine|::FrontierError = |daf_ep|::daf_require_no_unevaluated_constant_use_with_scratch(
+        @consts160[..],
+        @inside_const_site[..],
+        @mutable uneval_s[0u64..128u64],
+        @mutable owned_s[..]
+    );
+    assert_true(short_const_use.status == |frontier_engine|::FRONTIER_STATUS_CAPACITY_EXCEEDED);
+
+    // 2. 200 deferred materialized-expression rows (> legacy DEFERRED_REFUSAL_MAX_ROWS = 128).
+    mutable exprs200: [|frontier_engine|::ExpressionCandidateRow; 200];
+    mutable owners200: [|demand_types|::SymbolKey; 200];
+    mutable spans200: [|frontier_engine|::SymbolSpanRow; 200];
+    fill_200_materialized_expressions(@mutable exprs200[..], @mutable owners200[..], @mutable spans200[..], 0u64);
+
+    let empty_consts: [|frontier_engine|::ConstDeclarationRow; 0] = [];
+    let empty_sites: [|frontier_engine|::ConstantUseSite; 0] = [];
+    let empty_desig: [|frontier_engine|::DesignatedTypeArgumentRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_trefs: [|demand_types|::TypeReferenceIndexRow; 0] = [];
+    let empty_tcands: [|frontier_engine|::TypeReferenceCandidateRow; 0] = [];
+    let empty_syms: [|demand_types|::SymbolKey; 0] = [];
+    let empty_refusals: [|demand_types|::RefusalOwnerRow; 0] = [];
+
+    mutable def_hdr: |frontier_engine|::DeferredRefusalHeader = |frontier_engine|::deferred_refusal_header_empty();
+    mutable def_rows: [|frontier_engine|::DeferredRefusalRow; 200];
+    mutable expr_cands: [|frontier_engine|::CandidateJobTag; 200];
+    mutable type_cands: [|frontier_engine|::CandidateJobTag; 16];
+    mutable jobs200: [|frontier_engine|::SourceJobRow; 200];
+    mutable written200: [|frontier_engine|::SourceJobRow; 200];
+
+    let deferred_ok: |frontier_engine|::FrontierError = |daf_ep|::daf_defer_declared_requests_slices(
+        @mutable def_hdr,
+        @mutable def_rows[..],
+        |frontier_engine|::recorded_work_summary_empty(),
+        @empty_consts[..],
+        @empty_sites[..],
+        @empty_desig[..],
+        @exprs200[..],
+        @empty_u64[..],
+        @empty_trefs[..],
+        @empty_tcands[..],
+        @empty_syms[..],
+        0u64,
+        @empty_syms[..],
+        0u64,
+        @empty_syms[..],
+        0u64,
+        @owners200[..],
+        @empty_syms[..],
+        @empty_refusals[..],
+        @spans200[..],
+        @mutable uneval_s[..],
+        @mutable owned_s[..],
+        @mutable expr_cands[..],
+        @mutable type_cands[..],
+        @mutable jobs200[..]
+    );
+    assert_true(deferred_ok.status == |frontier_engine|::FRONTIER_STATUS_OK && def_hdr.row_count == 200u64);
+    assert_true(|daf_ep|::daf_deferred_refusal_table_contains_slices(
+        @def_hdr,
+        @def_rows[..],
+        make_symbol(4199u32, 1u32),
+        |frontier_engine|::DEFERRED_REQUEST_MATERIALIZED_EXPRESSION
+    ));
+
+    let req_ok: |frontier_engine|::FrontierError = |daf_ep|::daf_require_recorded_requests_slices(
+        @def_hdr,
+        @def_rows[..],
+        |frontier_engine|::recorded_work_summary_empty(),
+        @empty_consts[..],
+        @empty_sites[..],
+        @empty_desig[..],
+        @exprs200[..],
+        @empty_u64[..],
+        @empty_trefs[..],
+        @empty_tcands[..],
+        @empty_syms[..],
+        0u64,
+        @empty_syms[..],
+        0u64,
+        @empty_syms[..],
+        0u64,
+        @owners200[..],
+        @empty_syms[..],
+        @empty_refusals[..],
+        @mutable uneval_s[..],
+        @mutable owned_s[..],
+        @mutable expr_cands[..],
+        @mutable type_cands[..],
+        @mutable jobs200[..]
+    );
+    assert_true(req_ok.status == |frontier_engine|::FRONTIER_STATUS_OK);
+
+    // Refresh preserves all 200 non-written, non-layout materialized-expression rows.
+    let ref_ok: |frontier_engine|::FrontierError = |daf_ep|::daf_refresh_evaluated_requests_slices(
+        @mutable def_hdr,
+        @mutable def_rows[..],
+        @exprs200[..],
+        @empty_u64[..],
+        @empty_trefs[..],
+        @empty_tcands[..],
+        @empty_syms[..],
+        0u64,
+        @empty_syms[..],
+        0u64,
+        @empty_syms[..],
+        0u64,
+        @owners200[..],
+        @empty_syms[..],
+        @empty_refusals[..],
+        @spans200[..],
+        @mutable expr_cands[..],
+        @mutable type_cands[..],
+        @mutable jobs200[..],
+        @mutable written200[..]
+    );
+    assert_true(ref_ok.status == |frontier_engine|::FRONTIER_STATUS_OK && def_hdr.row_count == 200u64);
+
+    // Negative twin: undersized deferred rows slice (128 < 200) fails closed with CAPACITY_EXCEEDED.
+    mutable short_hdr: |frontier_engine|::DeferredRefusalHeader = |frontier_engine|::deferred_refusal_header_empty();
+    let deferred_short: |frontier_engine|::FrontierError = |daf_ep|::daf_defer_declared_requests_slices(
+        @mutable short_hdr,
+        @mutable def_rows[0u64..128u64],
+        |frontier_engine|::recorded_work_summary_empty(),
+        @empty_consts[..],
+        @empty_sites[..],
+        @empty_desig[..],
+        @exprs200[..],
+        @empty_u64[..],
+        @empty_trefs[..],
+        @empty_tcands[..],
+        @empty_syms[..],
+        0u64,
+        @empty_syms[..],
+        0u64,
+        @empty_syms[..],
+        0u64,
+        @owners200[..],
+        @empty_syms[..],
+        @empty_refusals[..],
+        @spans200[..],
+        @mutable uneval_s[..],
+        @mutable owned_s[..],
+        @mutable expr_cands[..],
+        @mutable type_cands[..],
+        @mutable jobs200[..]
+    );
+    assert_true(deferred_short.status == |frontier_engine|::FRONTIER_STATUS_CAPACITY_EXCEEDED);
+
+    // 3. 80 authority packages (> legacy 64-bit allow_mask cap) with cross-package grant & rejoin checks.
+    mutable prev_scope: |frontier_engine|::AuthorityScopeHeader = |frontier_engine|::authority_scope_header_empty();
+    mutable prev_pkgs: [u64; 80];
+    mutable prev_grants: [|frontier_engine|::AuthorityGrantEdge; 82];
+    assert_true(populate_80_authority_packages(@mutable prev_scope, @mutable prev_pkgs[..], @mutable prev_grants[..], 0u64));
+    assert_true(|daf_ep|::daf_authority_scope_grant_edge_slices(@mutable prev_scope, @prev_pkgs[..], @mutable prev_grants[..], 179u64, 100u64));
+
+    mutable cur_scope: |frontier_engine|::AuthorityScopeHeader = |frontier_engine|::authority_scope_header_empty();
+    mutable cur_pkgs: [u64; 80];
+    mutable cur_grants: [|frontier_engine|::AuthorityGrantEdge; 82];
+    assert_true(populate_80_authority_packages(@mutable cur_scope, @mutable cur_pkgs[..], @mutable cur_grants[..], 0u64));
+    assert_true(|daf_ep|::daf_authority_scope_grant_edge_slices(@mutable cur_scope, @cur_pkgs[..], @mutable cur_grants[..], 179u64, 100u64));
+
+    let retained: [|frontier_engine|::RetainedSourceFile; 1] = [|frontier_engine|::RetainedSourceFile { is_toolchain: false, has_package_identity: true, package_identity: 179u64 }];
+    mutable auth_state: |frontier_engine|::PreCheckAuthorityHeader = |frontier_engine|::pre_check_authority_new(true, prev_scope);
+    let rejoin_ok: u8 = |daf_ep|::daf_pre_check_rejoin_source_authority_slices(
+        @mutable auth_state,
+        @mutable prev_pkgs[..],
+        @mutable prev_grants[..],
+        @retained[..],
+        true,
+        cur_scope,
+        @cur_pkgs[..],
+        @cur_grants[..]
+    );
+    assert_true(rejoin_ok == |frontier_engine|::AUTHORITY_REJOIN_OK && !auth_state.needs_scope_check);
+    let peer_state: |frontier_engine|::PreCheckAuthorityHeader = |frontier_engine|::pre_check_authority_new(true, cur_scope);
+    assert_true(|daf_ep|::daf_pre_check_same_pending_work_slices(@auth_state, @prev_pkgs[..], @prev_grants[..], @peer_state, @cur_pkgs[..], @cur_grants[..]));
+    let conts_ok: [|frontier_engine|::PreCheckAuthorityHeader; 1] = [auth_state];
+    assert_true(|daf_ep|::daf_pre_check_require_rejoined_authorities_slices(@conts_ok[..]).status == |frontier_engine|::FRONTIER_STATUS_OK);
+
+    // Negative twin 1: dropping grant 179 -> 100 fails with LOST_GRANT and latches needs_scope_check = true.
+    mutable narrowed_scope: |frontier_engine|::AuthorityScopeHeader = |frontier_engine|::authority_scope_header_empty();
+    mutable narrowed_pkgs: [u64; 80];
+    mutable narrowed_grants: [|frontier_engine|::AuthorityGrantEdge; 80];
+    assert_true(populate_80_authority_packages(@mutable narrowed_scope, @mutable narrowed_pkgs[..], @mutable narrowed_grants[..], 0u64));
+    let rejoin_lost: u8 = |daf_ep|::daf_pre_check_rejoin_source_authority_slices(
+        @mutable auth_state,
+        @mutable prev_pkgs[..],
+        @mutable prev_grants[..],
+        @retained[..],
+        true,
+        narrowed_scope,
+        @narrowed_pkgs[..],
+        @narrowed_grants[..]
+    );
+    assert_true(rejoin_lost == |frontier_engine|::AUTHORITY_REJOIN_LOST_GRANT && auth_state.needs_scope_check);
+    let conts_latched: [|frontier_engine|::PreCheckAuthorityHeader; 1] = [auth_state];
+    assert_true(|daf_ep|::daf_pre_check_require_rejoined_authorities_slices(@conts_latched[..]).status == |frontier_engine|::FRONTIER_STATUS_AUTHORITY_NOT_REJOINED);
+
+    // Negative twin 2: undersized state_packages slice (64 < 80) fails closed with CAPACITY_EXCEEDED.
+    let rejoin_short: u8 = |daf_ep|::daf_pre_check_rejoin_source_authority_slices(
+        @mutable auth_state,
+        @mutable prev_pkgs[0u64..64u64],
+        @mutable prev_grants[..],
+        @retained[..],
+        true,
+        cur_scope,
+        @cur_pkgs[..],
+        @cur_grants[..]
+    );
+    assert_true(rejoin_short == |frontier_engine|::AUTHORITY_REJOIN_CAPACITY_EXCEEDED);
+}
