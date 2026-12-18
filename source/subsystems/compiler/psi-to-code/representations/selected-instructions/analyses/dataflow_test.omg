@@ -10,6 +10,7 @@ use auto_vectorize_saturating.omg as avs;
 use auto_vectorize_memory_index.omg as avm;
 use auto_vectorize_reduction.omg as avr;
 use auto_vectorize_abs_diff.omg as ava;
+use auto_vectorize_unroll_cost.omg as avu;
 use analysis_entrypoints.omg as ae;
 
 public data DataflowTestBufs {
@@ -2220,4 +2221,168 @@ public machine test_auto_vectorize_abs_diff_expression_and_accumulate(
     require_true(!|ae|::an_abs_diff_accumulate_plan(5u32, 2u8, false, false, all_caps, true).ok);
     require_true(|ae|::an_abs_diff_accumulate_plan(5u32, 4u8, true, false, 7u32, true).ok);
     require_true(|ava|::BYTE_BATCH == 2048u64);
+}
+
+machine make_map_unroll_demand(
+    peak_vectors: u16,
+    live_gprs: u16
+) -> |avu|::UnrollDemand {
+    |avu|::UnrollDemand {
+        x86: false,
+        wide: false,
+        loads: 2u32,
+        half_loads: 0u32,
+        quarter_loads: 0u32,
+        shared_extensions: 0u32,
+        reused_addresses: 0u32,
+        arithmetic: 2u32,
+        arithmetic_q4: 2u32,
+        has_reduction: false,
+        reduction: |sc|::op_cost(0u32, 0u16),
+        invariant_vectors: 1u16,
+        peak_vectors: peak_vectors,
+        live_gprs: live_gprs,
+        register_cutoff: false
+    }
+}
+
+public machine test_auto_vectorize_unroll_cost_and_x86_plan(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    require_true(bufs.tr_regs.length == 16u64);
+
+    let m4: |sc|::SimdProfile = |sc|::simd_profile_apple_m4();
+    let d_base: |avu|::UnrollDemand = make_map_unroll_demand(2u16, 6u16);
+
+    // 1. Exact `Demand::cost` quarter-cycle scores mirroring `unroll::tests::compare_equal_work_before_charging_spills_and_breaking_ties`.
+    let l_1: |avu|::UnrollLayout = |avu|::UnrollLayout { vectors: 1u32, paired: false };
+    let l_2u: |avu|::UnrollLayout = |avu|::UnrollLayout { vectors: 2u32, paired: false };
+    let l_2p: |avu|::UnrollLayout = |avu|::UnrollLayout { vectors: 2u32, paired: true };
+    let l_4u: |avu|::UnrollLayout = |avu|::UnrollLayout { vectors: 4u32, paired: false };
+    let l_4p: |avu|::UnrollLayout = |avu|::UnrollLayout { vectors: 4u32, paired: true };
+    require_true(|ae|::an_unroll_demand_cost(@m4, @d_base, @l_1).cycles_q4 == 4u32);
+    require_true(|ae|::an_unroll_demand_cost(@m4, @d_base, @l_2u).cycles_q4 == 7u32);
+    require_true(|ae|::an_unroll_demand_cost(@m4, @d_base, @l_2p).cycles_q4 == 6u32);
+    require_true(|ae|::an_unroll_demand_cost(@m4, @d_base, @l_4u).cycles_q4 == 12u32);
+    require_true(|ae|::an_unroll_demand_cost(@m4, @d_base, @l_4p).cycles_q4 == 12u32);
+
+    // 2. `select` layout choices under trip bounds, pairing, vector spill pressure, and GPR spill pressure.
+    let c_1: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_base, 1u64, true);
+    require_true(c_1.vectors == 1u32 && !c_1.paired);
+    let c_3: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_base, 3u64, true);
+    require_true(c_3.vectors == 2u32 && c_3.paired);
+    let c_64p: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_base, 64u64, true);
+    require_true(c_64p.vectors == 4u32 && c_64p.paired);
+    let c_64u: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_base, 64u64, false);
+    require_true(c_64u.vectors == 4u32 && !c_64u.paired);
+
+    let d_peak6: |avu|::UnrollDemand = make_map_unroll_demand(6u16, 6u16);
+    let c_p6: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_peak6, 64u64, true);
+    require_true(c_p6.vectors == 2u32 && c_p6.paired);
+    let d_peak12: |avu|::UnrollDemand = make_map_unroll_demand(12u16, 6u16);
+    let c_p12: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_peak12, 64u64, true);
+    require_true(c_p12.vectors == 1u32 && !c_p12.paired);
+    let d_gpr24: |avu|::UnrollDemand = make_map_unroll_demand(2u16, 24u16);
+    require_true(|ae|::an_unroll_select_layout(@m4, @d_gpr24, 64u64, true).vectors == 1u32);
+
+    // 3. Reduction equal-work pricing (`dot`: 2 loads, M4 MLA -> 48, 24, 12 q4 for 4 vectors).
+    let d_dot: |avu|::UnrollDemand = |avu|::UnrollDemand {
+        x86: false,
+        wide: false,
+        loads: 2u32,
+        half_loads: 0u32,
+        quarter_loads: 0u32,
+        shared_extensions: 0u32,
+        reused_addresses: 0u32,
+        arithmetic: 1u32,
+        arithmetic_q4: 1u32,
+        has_reduction: true,
+        reduction: |sc|::m4_vector_mla(),
+        invariant_vectors: 0u16,
+        peak_vectors: 2u16,
+        live_gprs: 7u16,
+        register_cutoff: true
+    };
+    let dot_1: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_dot, 1u64, true);
+    let dot_2: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_dot, 2u64, true);
+    let dot_4: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_dot, 4u64, true);
+    require_true(dot_1.vectors == 1u32 && |ae|::an_unroll_demand_cost(@m4, @d_dot, @dot_1).cycles_q4 == 12u32);
+    require_true(dot_2.vectors == 2u32 && |ae|::an_unroll_demand_cost(@m4, @d_dot, @dot_2).cycles_q4 == 12u32);
+    require_true(dot_4.vectors == 4u32 && |ae|::an_unroll_demand_cost(@m4, @d_dot, @dot_4).cycles_q4 == 12u32);
+
+    // 4. `x86_select_width_plan`: AVX2 256-bit, short constant bound fallback to 128-bit, and missing SSE4.1 rejection.
+    let x86_avx2: |avu|::X86PlanInput = |avu|::X86PlanInput {
+        features: |avu|::X86_FEAT_SSSE3 | |avu|::X86_FEAT_SSE4_1 | |avu|::X86_FEAT_AVX2,
+        needs_sse4_1: true,
+        needs_ssse3: false,
+        has_f32_splat: true,
+        widening: false,
+        has_narrow: false,
+        narrow_is_wrapping: false,
+        narrow_has_shift: false,
+        has_reduce: false,
+        has_const_limit: true,
+        const_limit: 16u64,
+        vector_lanes_128: 4u64,
+        has_widen_load64_zext: true,
+        has_narrow_shift_keys: true,
+        has_avx2_core_keys: true,
+        has_avx2_splat_f32x8: true,
+        has_avx2_reduce_keys: true,
+        has_avx2_extract_128: true,
+        has_sse_128_core_keys: true,
+        has_sse_128_reduce_keys: true
+    };
+    require_true(|ae|::an_x86_select_width_plan(@x86_avx2) == |avu|::X86_PLAN_256);
+
+    let x86_short: |avu|::X86PlanInput = |avu|::X86PlanInput {
+        features: |avu|::X86_FEAT_SSE4_1 | |avu|::X86_FEAT_AVX2,
+        needs_sse4_1: true,
+        needs_ssse3: false,
+        has_f32_splat: false,
+        widening: false,
+        has_narrow: false,
+        narrow_is_wrapping: false,
+        narrow_has_shift: false,
+        has_reduce: false,
+        has_const_limit: true,
+        const_limit: 4u64,
+        vector_lanes_128: 4u64,
+        has_widen_load64_zext: true,
+        has_narrow_shift_keys: true,
+        has_avx2_core_keys: true,
+        has_avx2_splat_f32x8: true,
+        has_avx2_reduce_keys: true,
+        has_avx2_extract_128: true,
+        has_sse_128_core_keys: true,
+        has_sse_128_reduce_keys: true
+    };
+    require_true(|ae|::an_x86_select_width_plan(@x86_short) == |avu|::X86_PLAN_128);
+
+    let x86_no_sse41: |avu|::X86PlanInput = |avu|::X86PlanInput {
+        features: |avu|::X86_FEAT_SSSE3,
+        needs_sse4_1: true,
+        needs_ssse3: false,
+        has_f32_splat: false,
+        widening: false,
+        has_narrow: false,
+        narrow_is_wrapping: false,
+        narrow_has_shift: false,
+        has_reduce: false,
+        has_const_limit: false,
+        const_limit: 0u64,
+        vector_lanes_128: 4u64,
+        has_widen_load64_zext: true,
+        has_narrow_shift_keys: true,
+        has_avx2_core_keys: true,
+        has_avx2_splat_f32x8: true,
+        has_avx2_reduce_keys: true,
+        has_avx2_extract_128: true,
+        has_sse_128_core_keys: true,
+        has_sse_128_reduce_keys: true
+    };
+    require_true(|ae|::an_x86_select_width_plan(@x86_no_sse41) == |avu|::X86_PLAN_REJECT);
 }

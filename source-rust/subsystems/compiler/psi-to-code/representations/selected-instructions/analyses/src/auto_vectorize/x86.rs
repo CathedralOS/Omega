@@ -25,8 +25,10 @@ pub(super) fn plan(
     );
     let mut needs_sse4_1 = reduce_mul || candidate.widening;
     let mut needs_ssse3 = false;
+    let mut has_f32_splat = false;
     for node in &candidate.dag {
         match *node {
+            VecDagNode::Broadcast(UniformScalar::Float32(_)) => has_f32_splat = true,
             VecDagNode::Binary {
                 op: VectorBinaryOp::MulI32x4,
                 ..
@@ -73,10 +75,6 @@ pub(super) fn plan(
             keys.packed_binary_128_tied_left_reg?;
         }
     }
-    let has_f32_splat = candidate
-        .dag
-        .iter()
-        .any(|node| matches!(node, VecDagNode::Broadcast(UniformScalar::Float32(_))));
     let lanes = candidate.domain.vector_lanes() * 2;
     if features.contains(X86TargetFeature::Avx2)
         && !matches!(candidate.limit, LoopLimit::Constant(end) if end < lanes)

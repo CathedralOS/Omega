@@ -21,6 +21,7 @@ use auto_vectorize_saturating.omg as avs;
 use auto_vectorize_memory_index.omg as avm;
 use auto_vectorize_reduction.omg as avr;
 use auto_vectorize_abs_diff.omg as ava;
+use auto_vectorize_unroll_cost.omg as avu;
 
 public machine admission_unit_is_present(
     units: @[u16],
@@ -426,4 +427,27 @@ public machine an_abs_diff_accumulate_plan(
     x86: bool
 ) -> |ava|::AbsAccumulatePlanResult {
     |ava|::abs_diff_accumulate_plan(accumulator, bytes, signed_lane, normalize_signed, caps, x86)
+}
+
+public machine an_unroll_demand_cost(
+    profile: @|sc|::SimdProfile,
+    demand: @|avu|::UnrollDemand,
+    layout: @|avu|::UnrollLayout
+) -> |avu|::UnrollScore {
+    |avu|::unroll_demand_cost(profile, demand, layout)
+}
+
+public machine an_unroll_select_layout(
+    profile: @|sc|::SimdProfile,
+    demand: @|avu|::UnrollDemand,
+    max_vectors: u64,
+    pairs: bool
+) -> |avu|::UnrollLayout {
+    |avu|::unroll_select_layout(profile, demand, max_vectors, pairs)
+}
+
+public machine an_x86_select_width_plan(
+    spec: @|avu|::X86PlanInput
+) -> u8 {
+    |avu|::x86_select_width_plan(spec)
 }
