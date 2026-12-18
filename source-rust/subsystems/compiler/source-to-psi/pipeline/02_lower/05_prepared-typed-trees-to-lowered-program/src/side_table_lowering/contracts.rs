@@ -878,11 +878,21 @@ pub(crate) fn lower_machine_contracts(
         &mut authored_crash_routes,
     )?;
 
+    let mut requires_texts: Vec<Option<crate::ClauseText>> = vec![None; requires_clauses.len()];
+    let mut ensures_texts: Vec<Option<crate::ClauseText>> = vec![None; ensures_clauses.len()];
+
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
         match contract.kind {
             CapabilityContractKind::Requires => {
                 for fact in facts {
+                    let before = requires_clauses.len();
+                    let rendered = clause_text_from_proof_fact(
+                        context.syntax,
+                        &requires_scope.formal_names,
+                        false,
+                        &fact,
+                    );
                     lower_signature_fact(
                         context,
                         &requires_scope,
@@ -891,10 +901,21 @@ pub(crate) fn lower_machine_contracts(
                         false,
                         &mut requires_clauses,
                     )?;
+                    requires_texts.resize(requires_clauses.len(), None);
+                    for slot in &mut requires_texts[before..] {
+                        *slot = Some(rendered.clone());
+                    }
                 }
             }
             CapabilityContractKind::Ensures => {
                 for fact in facts {
+                    let before = ensures_clauses.len();
+                    let rendered = clause_text_from_proof_fact(
+                        context.syntax,
+                        &ensures_scope.formal_names,
+                        true,
+                        &fact,
+                    );
                     lower_signature_fact(
                         context,
                         &ensures_scope,
@@ -903,6 +924,10 @@ pub(crate) fn lower_machine_contracts(
                         true,
                         &mut ensures_clauses,
                     )?;
+                    ensures_texts.resize(ensures_clauses.len(), None);
+                    for slot in &mut ensures_texts[before..] {
+                        *slot = Some(rendered.clone());
+                    }
                 }
             }
             CapabilityContractKind::Crashes {
@@ -941,6 +966,7 @@ pub(crate) fn lower_machine_contracts(
                     facts,
                     &mut ensures_clauses,
                 )?;
+                ensures_texts.resize(ensures_clauses.len(), None);
             }
         }
     }
@@ -950,19 +976,57 @@ pub(crate) fn lower_machine_contracts(
         signature.crashes = crate::body::CrashCeiling::Authored(authored_crash_routes);
     }
 
+    let mut aligned_requires_texts = Vec::new();
     if !requires_clauses.is_empty() {
+        let authored_requires = requires_clauses.clone();
         signature.requires = crate::canonical::clauses(
             requires_clauses,
             crate::canonical::Repeated::Merge,
             machine_id,
         )?;
+        if requires_texts.iter().any(Option::is_some) {
+            aligned_requires_texts = signature
+                .requires
+                .iter()
+                .enumerate()
+                .map(|(index, clause)| {
+                    authored_requires
+                        .iter()
+                        .position(|candidate| candidate == clause)
+                        .and_then(|pos| requires_texts.get(pos).and_then(Option::clone))
+                        .unwrap_or_else(|| crate::ClauseText {
+                            pieces: vec![crate::Piece::Text(format!("clause {}", index + 1))],
+                            source: None,
+                        })
+                })
+                .collect();
+        }
     }
+    let mut aligned_ensures_texts = Vec::new();
     if !ensures_clauses.is_empty() {
+        let authored_ensures = ensures_clauses.clone();
         signature.ensures = crate::canonical::clauses(
             ensures_clauses,
             crate::canonical::Repeated::Merge,
             machine_id,
         )?;
+        if ensures_texts.iter().any(Option::is_some) {
+            aligned_ensures_texts = signature
+                .ensures
+                .iter()
+                .enumerate()
+                .map(|(index, clause)| {
+                    authored_ensures
+                        .iter()
+                        .position(|candidate| candidate == clause)
+                        .and_then(|pos| ensures_texts.get(pos).and_then(Option::clone))
+                        .unwrap_or_else(|| crate::ClauseText {
+                            pieces: vec![crate::Piece::Text(format!("clause {}", index + 1))],
+                            source: None,
+                        })
+                })
+                .collect();
+        }
     } else {
         maybe_synthesize_pure_boolean_literal_ensures(
             context,
@@ -973,7 +1037,183 @@ pub(crate) fn lower_machine_contracts(
             signature,
         )?;
     }
+    if !aligned_requires_texts.is_empty() || !aligned_ensures_texts.is_empty() {
+        context.set_machine_contract_texts(
+            machine_id,
+            aligned_requires_texts,
+            aligned_ensures_texts,
+        );
+    }
     Ok(())
+}
+
+fn clause_text_from_proof_fact(
+    syntax: &syntax_trees::SyntaxTrees,
+    formal_names: &[String],
+    is_ensures: bool,
+    fact: &ProofFact,
+) -> crate::ClauseText {
+    let mut out = crate::ClauseText::default();
+    match fact {
+        ProofFact::Expression(handle) => {
+            out.source = crate::SourceOrigin::of(syntax.expressions.source_span(*handle)).span();
+            write_clause_text_from_syntax(syntax, formal_names, is_ensures, *handle, &mut out);
+        }
+        ProofFact::Membership(membership) => {
+            out.source =
+                crate::SourceOrigin::of(syntax.expressions.source_span(membership.value)).span();
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                is_ensures,
+                membership.value,
+                &mut out,
+            );
+            out.push_text(" in ");
+            let parts = syntax
+                .expressions
+                .identifier_path_members(membership.domain);
+            for (index, part) in parts.iter().enumerate() {
+                if index != 0 {
+                    out.push_text("::");
+                }
+                out.push_text(part.as_str(syntax));
+            }
+        }
+    }
+    out
+}
+
+fn write_clause_text_from_syntax(
+    syntax: &syntax_trees::SyntaxTrees,
+    formal_names: &[String],
+    is_ensures: bool,
+    handle: syntax_trees::expression::ExpressionHandle,
+    out: &mut crate::ClauseText,
+) {
+    use syntax_trees::expression::ExpressionNode;
+    if !handle.is_valid() {
+        return;
+    }
+    match syntax.expressions.expression(handle) {
+        ExpressionNode::Name {
+            members,
+            application,
+        } if application.is_none() => {
+            let parts = syntax.expressions.identifier_path_members(*members);
+            if let [single] = parts {
+                let name = single.as_str(syntax);
+                if !(is_ensures && name == "result")
+                    && let Some(position) = formal_names.iter().position(|formal| formal == name)
+                {
+                    out.pieces.push(crate::Piece::Formal(position));
+                    return;
+                }
+            }
+            out.push_text(&syntax.expressions.expression(handle).display_name(syntax));
+        }
+        ExpressionNode::Binary(binary) => {
+            write_clause_text_from_syntax(syntax, formal_names, is_ensures, binary.left, out);
+            out.push_text(" ");
+            out.push_text(binary.operator.display_name());
+            out.push_text(binary.policy.operator_suffix());
+            out.push_text(" ");
+            write_clause_text_from_syntax(syntax, formal_names, is_ensures, binary.right, out);
+        }
+        ExpressionNode::Unary(unary) => {
+            out.push_text(unary.operator.display_name());
+            let grouped = matches!(
+                syntax.expressions.expression(unary.operand),
+                ExpressionNode::Binary(_)
+            );
+            if grouped {
+                out.push_text("(");
+            }
+            write_clause_text_from_syntax(syntax, formal_names, is_ensures, unary.operand, out);
+            if grouped {
+                out.push_text(")");
+            }
+        }
+        ExpressionNode::Member(member) => {
+            write_clause_text_from_syntax(syntax, formal_names, is_ensures, member.receiver, out);
+            out.push_text(".");
+            match member.position {
+                Some(position) => out.push_text(&position.to_string()),
+                None => out.push_text(member.member.as_str(syntax)),
+            }
+        }
+        ExpressionNode::Indexed(indexed) => {
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                is_ensures,
+                indexed.collection,
+                out,
+            );
+            out.push_text("[");
+            write_clause_text_from_syntax(syntax, formal_names, is_ensures, indexed.index, out);
+            out.push_text("]");
+        }
+        ExpressionNode::Range(range) => {
+            let separator = if range.end_inclusive { "..=" } else { ".." };
+            if range.start.is_valid() {
+                write_clause_text_from_syntax(syntax, formal_names, is_ensures, range.start, out);
+            }
+            out.push_text(separator);
+            if range.end.is_valid() {
+                write_clause_text_from_syntax(syntax, formal_names, is_ensures, range.end, out);
+            }
+        }
+        ExpressionNode::Borrow(borrow) => {
+            out.push_text(borrow.access.borrow_prefix());
+            write_clause_text_from_syntax(syntax, formal_names, is_ensures, borrow.target, out);
+        }
+        ExpressionNode::Cast(cast) => {
+            write_clause_text_from_syntax(syntax, formal_names, is_ensures, cast.value, out);
+            out.push_text(" as ");
+            let parts = syntax
+                .expressions
+                .identifier_path_members(cast.target_label);
+            for (index, part) in parts.iter().enumerate() {
+                if index != 0 {
+                    out.push_text("::");
+                }
+                out.push_text(part.as_str(syntax));
+            }
+        }
+        ExpressionNode::Membership(membership) => {
+            write_clause_text_from_syntax(syntax, formal_names, is_ensures, membership.value, out);
+            out.push_text(" in ");
+            let parts = syntax
+                .expressions
+                .identifier_path_members(membership.domain);
+            for (index, part) in parts.iter().enumerate() {
+                if index != 0 {
+                    out.push_text("::");
+                }
+                out.push_text(part.as_str(syntax));
+            }
+        }
+        ExpressionNode::Call(call) => {
+            if call.receiver.is_valid() {
+                write_clause_text_from_syntax(syntax, formal_names, is_ensures, call.receiver, out);
+                out.push_text(if call.target_is_static { "::" } else { "." });
+            }
+            out.push_text(call.target.as_str(syntax));
+            out.push_text("(");
+            let args = syntax.expressions.expression_handles(call.arguments);
+            for (index, &arg) in args.iter().enumerate() {
+                if index != 0 {
+                    out.push_text(", ");
+                }
+                write_clause_text_from_syntax(syntax, formal_names, is_ensures, arg, out);
+            }
+            out.push_text(")");
+        }
+        _ => {
+            out.push_text(&syntax.expressions.expression(handle).display_name(syntax));
+        }
+    }
 }
 
 /// Lowers `requires` and `ensures` clauses on a callable `StateSignature` into `signature`.

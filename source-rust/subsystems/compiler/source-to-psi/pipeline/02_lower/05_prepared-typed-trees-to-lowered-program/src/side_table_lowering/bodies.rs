@@ -297,6 +297,18 @@ impl SlotScope {
         self.name_slots.push((name, slot));
     }
 
+    fn slot_names(&self) -> Vec<String> {
+        let mut names = vec![String::new(); self.slots.len()];
+        for (name, slot) in &self.name_slots {
+            if let Some(entry) = names.get_mut(*slot)
+                && entry.is_empty()
+            {
+                *entry = name.clone();
+            }
+        }
+        names
+    }
+
     pub(super) fn push_local(
         &mut self,
         value_type: ValueType,
@@ -445,6 +457,9 @@ fn lower_single_machine(
     scratch.reset_for_machine(signature);
     scratch.names.machine = machine_decl.name.as_str(context.syntax).to_owned();
     scratch.names.declared = Some(machine_decl.name.source_span());
+    let (requires_texts, ensures_texts) = context.take_machine_contract_texts(plan.machine_id);
+    scratch.names.requires = requires_texts;
+    scratch.names.ensures = ensures_texts;
     if context
         .indexed
         .theorems
@@ -472,6 +487,12 @@ fn lower_single_machine(
             None,
         ));
     };
+    let state_name = state.name.as_str(context.syntax);
+    scratch.names.state = if state_name.is_empty() {
+        String::from("entry")
+    } else {
+        state_name.to_owned()
+    };
     scratch
         .spec_type_args
         .extend_from_slice(context.plan_type_args(&plan));
@@ -480,6 +501,7 @@ fn lower_single_machine(
     for (position, &param_handle) in param_handles.iter().enumerate() {
         let param = context.syntax.items.state_parameter(param_handle);
         let param_name = param.name.as_str(context.syntax).to_owned();
+        scratch.names.formals.push(param_name.clone());
         scratch.scope.bind_formal(position, None, param_name);
         if param.is_mutable {
             scratch.scope.mark_mutable(position);
@@ -505,6 +527,7 @@ fn lower_single_machine(
     if !value_tparams.is_empty() && signature.parameters.len() >= value_tparams.len() {
         let base_position = signature.parameters.len() - value_tparams.len();
         for (offset, value_name) in value_tparams.into_iter().enumerate() {
+            scratch.names.formals.push(value_name.clone());
             scratch
                 .scope
                 .bind_formal(base_position + offset, None, value_name);
@@ -733,6 +756,11 @@ fn lower_single_machine(
     }
 
     partition_common_transfers(lowerer.context, &mut lowered_statements);
+    let slot_names = lowerer.scope.slot_names();
+    for statement in &lowered_statements {
+        record_statement_bindings(statement, &slot_names, lowerer.names);
+        record_value_exits(statement, &mut lowerer.names.exits);
+    }
     let body_slots = lowerer.scope.slots.clone();
     let assembly_target_requirement = lowerer.assembly_target_requirement;
     scratch.record_machine_watermarks();
@@ -5335,10 +5363,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
 
                 let mut arguments = Vec::new();
+                let mut call_arg_texts = Vec::new();
                 if call.receiver.is_valid()
                     && !call.target_is_static
                     && !receiver_consumed_by_callable_field
                 {
+                    let syntax = self.context.syntax;
+                    let recv_text = syntax
+                        .expressions
+                        .expression(call.receiver)
+                        .display_name(syntax);
                     let recv_expr = self.lower_expression(call.receiver)?;
                     let adapted = self.adapt_call_argument(
                         call.receiver,
@@ -5346,6 +5380,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         0,
                         callee_sig_info.as_ref(),
                     );
+                    if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
+                        self.names.push_loan(call_span, 0, &recv_text);
+                    }
+                    call_arg_texts.push(recv_text);
                     arguments.push(adapted);
                 }
                 let arg_handles: Vec<ExpressionHandle> = self
@@ -5356,6 +5394,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .to_vec();
                 for arg_handle in arg_handles {
                     let arg_pos = arguments.len();
+                    call_arg_texts.push(
+                        self.context
+                            .syntax
+                            .expressions
+                            .expression(arg_handle)
+                            .display_name(self.context.syntax),
+                    );
                     if let CallTarget::Machine(target_id) = callee
                         && let Some(slot) = self.evidence.argument(
                             self.context,
@@ -5456,6 +5501,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.names.push_loan(call_span, arg_pos, &lender);
                     }
                     arguments.push(adapted);
+                }
+                if !call_arg_texts.is_empty() {
+                    self.names.push_call(call_span, &call_arg_texts);
                 }
                 if let Some((parameters, _)) = &callee_sig_info {
                     for (argument, parameter) in arguments.iter().zip(parameters) {
@@ -9804,5 +9852,261 @@ fn is_place_expression(expression: &Expression) -> bool {
         | ExpressionKind::Payload { base, .. }
         | ExpressionKind::Index { base, .. } => is_place_expression(base),
         _ => false,
+    }
+}
+
+fn record_statement_bindings(
+    statement: &Statement,
+    slot_names: &[String],
+    names: &mut crate::MachineNames,
+) {
+    match statement {
+        Statement::Observe { slot, value, .. } | Statement::Bind { slot, value } => {
+            if let Some(name) = slot_names.get(*slot)
+                && !name.is_empty()
+            {
+                let binder = names.intern_local_binder(name);
+                record_expression_binding_spans(value, binder, names);
+            }
+        }
+        Statement::Arm { target, .. } => record_target_binding_spans(target, names),
+        Statement::Dispatch { arms, default, .. } => {
+            for (_, target, _) in arms {
+                record_target_binding_spans(target, names);
+            }
+            if let Some((target, _)) = default {
+                record_target_binding_spans(target, names);
+            }
+        }
+        Statement::AssemblyRegister { .. }
+        | Statement::AssemblyAdjacent { .. }
+        | Statement::AssemblyGraph { .. }
+        | Statement::RegisterAccess { .. }
+        | Statement::GlobalDescriptorTable { .. }
+        | Statement::FxState { .. }
+        | Statement::PrivilegeExit { .. }
+        | Statement::CaptureReference { .. }
+        | Statement::Decompose { .. }
+        | Statement::ProveCase { .. }
+        | Statement::Declare { .. }
+        | Statement::Witness { .. }
+        | Statement::Store { .. }
+        | Statement::Evaluate { .. } => {}
+    }
+}
+
+fn record_value_exits(statement: &Statement, exits: &mut Vec<(source_text::SourceSpan, usize)>) {
+    let arms: Vec<(&Target, SourceOrigin)> = match statement {
+        Statement::Arm { target, source, .. } => vec![(target, *source)],
+        Statement::Dispatch { arms, default, .. } => arms
+            .iter()
+            .map(|(_, target, source)| (target, *source))
+            .chain(default.iter().map(|(target, source)| (target, *source)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    for (target, arm) in arms {
+        let (Target::Value(value) | Target::AssemblyReturn(_, value), Some(arm)) =
+            (target, arm.span())
+        else {
+            continue;
+        };
+        let Some(span) = value.source.span() else {
+            continue;
+        };
+        let position = exits
+            .iter()
+            .find(|(exit, _)| *exit == arm)
+            .map(|(_, position)| *position);
+        if let Some(position) = position {
+            exits.push((span, position));
+        }
+    }
+}
+
+fn record_target_binding_spans(target: &Target, names: &mut crate::MachineNames) {
+    if let Target::Value(value) | Target::AssemblyReturn(_, value) = target {
+        record_expression_binding_spans(
+            value,
+            terminal_check_tables::names::BinderRef::ReturnValue,
+            names,
+        );
+    }
+}
+
+fn record_expression_binding_spans(
+    expression: &Expression,
+    binder: terminal_check_tables::names::BinderRef,
+    out: &mut crate::MachineNames,
+) {
+    if let Some(span) = expression.source.span() {
+        out.push_binding(span, binder);
+    }
+    match &expression.kind {
+        ExpressionKind::TheoremApplication { arguments, .. }
+        | ExpressionKind::Applied { arguments, .. } => {
+            for argument in arguments {
+                record_expression_binding_spans(argument, binder, out);
+            }
+        }
+        ExpressionKind::Atomic(operation) => {
+            for operand in operation.inputs() {
+                record_expression_binding_spans(operand, binder, out);
+            }
+        }
+        ExpressionKind::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                record_expression_binding_spans(input, binder, out);
+            }
+        }
+        ExpressionKind::DescriptorControl(operation) => {
+            for (input, _) in operation.inputs() {
+                record_expression_binding_spans(input, binder, out);
+            }
+        }
+        ExpressionKind::SavedSubject(_)
+        | ExpressionKind::Integer(_)
+        | ExpressionKind::WideInteger(_)
+        | ExpressionKind::Float(_)
+        | ExpressionKind::ErasedApplication(_)
+        | ExpressionKind::ScalarApplication { .. }
+        | ExpressionKind::ByteLiteral(_)
+        | ExpressionKind::MachineValue { .. }
+        | ExpressionKind::NativeCodeLayout { .. }
+        | ExpressionKind::MachineAddress { .. }
+        | ExpressionKind::Zero
+        | ExpressionKind::CpuSupports(_)
+        | ExpressionKind::Boolean(_)
+        | ExpressionKind::Slot(_) => {}
+        ExpressionKind::CpuHint {
+            operands: elements, ..
+        }
+        | ExpressionKind::PackedInteger {
+            operands: elements, ..
+        }
+        | ExpressionKind::Array { elements } => {
+            for element in elements {
+                record_expression_binding_spans(element, binder, out);
+            }
+        }
+        ExpressionKind::CollectionSubslice {
+            base, start, end, ..
+        } => {
+            for operand in std::iter::once(base.as_ref())
+                .chain(start.as_deref())
+                .chain(end.as_deref())
+            {
+                record_expression_binding_spans(operand, binder, out);
+            }
+        }
+        ExpressionKind::Index { base, index, .. }
+        | ExpressionKind::ByteElement { base, index, .. }
+        | ExpressionKind::ByteWordLoad { base, index, .. } => {
+            record_expression_binding_spans(base, binder, out);
+            record_expression_binding_spans(index, binder, out);
+        }
+        ExpressionKind::ByteWordStore {
+            base, index, value, ..
+        } => {
+            record_expression_binding_spans(base, binder, out);
+            record_expression_binding_spans(index, binder, out);
+            record_expression_binding_spans(value, binder, out);
+        }
+        ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
+            for (_, field) in fields {
+                record_expression_binding_spans(field, binder, out);
+            }
+        }
+        ExpressionKind::Field { base, .. }
+        | ExpressionKind::Payload { base, .. }
+        | ExpressionKind::CollectionView { base, .. }
+        | ExpressionKind::CollectionFixedArray { base, .. }
+        | ExpressionKind::StorageLocation { place: base, .. }
+        | ExpressionKind::CollectionMeasure { base, .. }
+        | ExpressionKind::ByteSequencePredicate { base, .. } => {
+            record_expression_binding_spans(base, binder, out);
+        }
+        ExpressionKind::IsCase { subject, .. }
+        | ExpressionKind::IntegerBitOp {
+            operand: subject, ..
+        } => record_expression_binding_spans(subject, binder, out),
+        ExpressionKind::Block { value, .. } => {
+            if let Some(value) = value {
+                record_expression_binding_spans(value, binder, out);
+            }
+        }
+        ExpressionKind::Borrow {
+            place,
+            window: Some(crate::body::BorrowWindow::Runtime { start, end }),
+            ..
+        } => {
+            for operand in [place, start, end] {
+                record_expression_binding_spans(operand, binder, out);
+            }
+        }
+        ExpressionKind::Borrow { place, .. }
+        | ExpressionKind::EstablishAccessReference { place, .. } => {
+            record_expression_binding_spans(place, binder, out);
+        }
+        ExpressionKind::Match {
+            subjects,
+            arms,
+            default,
+            ..
+        } => {
+            for subject in subjects {
+                record_expression_binding_spans(&subject.value, binder, out);
+            }
+            for (_, arm) in arms {
+                record_expression_binding_spans(arm, binder, out);
+            }
+            if let Some(default) = default {
+                record_expression_binding_spans(default, binder, out);
+            }
+        }
+        ExpressionKind::TestMembership {
+            subject: left,
+            predicate: right,
+            ..
+        }
+        | ExpressionKind::Strict { left, right, .. }
+        | ExpressionKind::ShortCircuit { left, right, .. } => {
+            record_expression_binding_spans(left, binder, out);
+            record_expression_binding_spans(right, binder, out);
+        }
+        ExpressionKind::NativeBorrow {
+            operand,
+            element_count,
+            ..
+        } => {
+            record_expression_binding_spans(operand, binder, out);
+            if let Some(count) = element_count {
+                record_expression_binding_spans(count, binder, out);
+            }
+        }
+        ExpressionKind::OwnedTemporary { value: operand, .. }
+        | ExpressionKind::Not(operand)
+        | ExpressionKind::BitwiseNot(operand)
+        | ExpressionKind::Cast(operand)
+        | ExpressionKind::Requalify(operand)
+        | ExpressionKind::EstablishActivationClaim {
+            committed: operand, ..
+        }
+        | ExpressionKind::ReleaseActivationClaim { claim: operand }
+        | ExpressionKind::Referent(operand)
+        | ExpressionKind::Establish { operand, .. }
+        | ExpressionKind::RequireValueIndices { operand, .. } => {
+            record_expression_binding_spans(operand, binder, out);
+        }
+        ExpressionKind::Call {
+            callee, arguments, ..
+        } => {
+            if let Some(operand) = callee.operand() {
+                record_expression_binding_spans(operand, binder, out);
+            }
+            for argument in arguments {
+                record_expression_binding_spans(argument, binder, out);
+            }
+        }
     }
 }

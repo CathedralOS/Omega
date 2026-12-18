@@ -31,23 +31,35 @@ pub fn prepare_provider_choices_from_side_tables(
             target.is_none_or(|name| choice_target.canonical_name() == name)
         })
     };
+    let targets_overlap =
+        |left: Option<semantic_vocabulary::source_selections::ProductTarget>,
+         right: Option<semantic_vocabulary::source_selections::ProductTarget>| {
+            left.is_none() || right.is_none() || left == right
+        };
     let mut selections: Vec<SideTableProviderSelection> = Vec::new();
     let mut declaration_roots: Vec<SymbolId> = Vec::new();
 
     for selection in explicit.iter().filter(|choice| matches_target(choice)) {
-        if let Some(existing) = selections
-            .iter()
-            .find(|existing| existing.subject.symbol == selection.subject.symbol)
-        {
-            if existing.provider.symbol != selection.provider.symbol {
-                return Err(diagnostic(
-                    DriverRefusalKind::ProviderSelectionInvalid,
-                    format!(
-                        "provider slot `{}` has conflicting selections `{}` and `{}`",
-                        selection.subject.path, existing.provider.path, selection.provider.path
-                    ),
-                ));
+        let mut already_covered = false;
+        for existing in &selections {
+            if existing.subject.symbol == selection.subject.symbol
+                && targets_overlap(existing.target, selection.target)
+            {
+                if existing.provider.symbol != selection.provider.symbol {
+                    return Err(diagnostic(
+                        DriverRefusalKind::ProviderSelectionInvalid,
+                        format!(
+                            "provider slot `{}` has conflicting selections `{}` and `{}`",
+                            selection.subject.path, existing.provider.path, selection.provider.path
+                        ),
+                    ));
+                }
+                if existing.target == selection.target || existing.target.is_none() {
+                    already_covered = true;
+                }
             }
+        }
+        if already_covered {
             continue;
         }
         selections.push(selection.clone());
@@ -58,10 +70,10 @@ pub fn prepare_provider_choices_from_side_tables(
         }
     }
     for default_selection in defaults.iter().filter(|choice| matches_target(choice)) {
-        if selections
-            .iter()
-            .any(|existing| existing.subject.symbol == default_selection.subject.symbol)
-        {
+        if selections.iter().any(|existing| {
+            existing.subject.symbol == default_selection.subject.symbol
+                && (existing.target.is_none() || existing.target == default_selection.target)
+        }) {
             continue;
         }
         selections.push(default_selection.clone());

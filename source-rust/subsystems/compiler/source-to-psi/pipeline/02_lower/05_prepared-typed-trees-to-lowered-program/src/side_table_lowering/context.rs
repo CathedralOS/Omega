@@ -233,6 +233,8 @@ enum CanonicalGenericArg {
 /// and Stage 05 dense declaration/specialization/type index maps.
 pub(crate) struct SideTableContext<'a> {
     pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
+    pub(super) machine_contract_texts:
+        Vec<Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>>,
     pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
     pub(super) target: super::SideTableTarget<'a>,
     pub(super) indexed: crate::read::IndexedDeclarations,
@@ -384,6 +386,7 @@ impl<'a> SideTableContext<'a> {
         Self {
             finite_contracts: Vec::new(),
             structural_laws: Vec::new(),
+            machine_contract_texts: Vec::new(),
             target: super::SideTableTarget::default(),
             indexed: Default::default(),
             syntax,
@@ -455,6 +458,29 @@ impl<'a> SideTableContext<'a> {
             active_alias_const_params: Vec::new(),
             pending_cleanups: Vec::new(),
         }
+    }
+
+    pub(super) fn set_machine_contract_texts(
+        &mut self,
+        machine_id: MachineId,
+        requires: Vec<crate::ClauseText>,
+        ensures: Vec<crate::ClauseText>,
+    ) {
+        let index = arena::NumericId::get(machine_id) as usize;
+        if self.machine_contract_texts.len() <= index {
+            self.machine_contract_texts.resize(index + 1, None);
+        }
+        self.machine_contract_texts[index] = Some((requires, ensures));
+    }
+
+    pub(super) fn take_machine_contract_texts(
+        &mut self,
+        machine_id: MachineId,
+    ) -> (Vec<crate::ClauseText>, Vec<crate::ClauseText>) {
+        self.machine_contract_texts
+            .get_mut(arena::NumericId::get(machine_id) as usize)
+            .and_then(Option::take)
+            .unwrap_or_default()
     }
 
     pub(super) fn bind_contract_sources(
