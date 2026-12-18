@@ -189,7 +189,6 @@ impl FunctionHomeReuse {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn compute_with_refined(
         &mut self,
         register_environment: TargetRegisterEnvironmentIdentity,

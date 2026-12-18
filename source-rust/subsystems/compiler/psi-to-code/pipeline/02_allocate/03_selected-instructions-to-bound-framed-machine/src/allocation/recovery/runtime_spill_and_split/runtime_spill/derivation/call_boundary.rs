@@ -165,7 +165,6 @@ fn block_has_unpinned_end_use(
     false
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn plan_call_boundary_and_loop_hoists(
     function: &SelectedFunction,
     register: VirtualRegisterId,

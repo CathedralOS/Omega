@@ -808,7 +808,6 @@ fn find_cyclic_sccs_csr(
     (component, cyclic_nodes)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn natural_and_scc_loop_depths_csr(
     block_count: usize,
     succ_offsets: &[usize],

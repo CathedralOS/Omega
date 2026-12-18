@@ -452,7 +452,6 @@ impl PreparedTwoAddressPreferences {
         (direct_score, active_compat)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn narrow_mask(
         &self,
         domain_index: usize,

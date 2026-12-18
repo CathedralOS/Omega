@@ -9,7 +9,6 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{EdgeId, PlaceId};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_structural_uses(
     function: &SelectedFunction,
     register: VirtualRegisterId,

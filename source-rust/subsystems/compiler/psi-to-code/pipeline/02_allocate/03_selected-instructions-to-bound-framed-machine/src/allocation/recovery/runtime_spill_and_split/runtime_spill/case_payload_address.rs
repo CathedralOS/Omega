@@ -2,7 +2,6 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{SelectedFunction, SelectedInstructionKind};
 use semantic_vocabulary::EdgeId;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn case_payload_address_corresponds(
     function: &SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
