@@ -1,4 +1,5 @@
 cross-file-ceiling	exit	42
+cross-file-bounded-repeat	exit	42
 three-formals	exit	42
 product-and-sum	exit	42
 same-or-weaker	exit	42

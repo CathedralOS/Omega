@@ -3,8 +3,14 @@
   {
     "name": "backend_target",
     "root": "source/subsystems/compiler/psi-to-code/targets/target",
-    "uses": ["wire"],
+    "uses": ["wire", "compiler_foundation"],
     "files": ["features/simd_features.omg", "features/aarch64_features.omg", "features/x86_features.omg", "target_profile.omg"]
+  },
+  {
+    "name": "compiler_foundation",
+    "root": "source/subsystems/compiler/foundation",
+    "uses": ["wire"],
+    "files": ["semantic-records/source/source_selections.omg"]
   },
   {
     "name": "wire",

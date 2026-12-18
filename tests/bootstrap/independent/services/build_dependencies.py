@@ -2,6 +2,7 @@
 import struct
 from pathlib import Path
 
+from cases.compiler_cases import numeric_policy_sources
 from construct import encode
 from cases.file_local_constants import constants
 
@@ -333,7 +334,11 @@ def deployments():
                                    left_source=b'use extra.omg; public machine one()->u8 {|extra|::unsupported_dep()}')
     yield 'demanded-unsupported-dependency-refused', wire, roots, b'\0' + struct.pack('<II', 2, rows[3][1] + b'public machine unsupported_dep()->u8 '.index(b'public') + len(b'public machine unsupported_dep()->u8 '))
     subject_trait = b'trait SubjectTrait { machine tag() -> u8; }'
-    wire, roots, rows = with_extra([(0, subject_trait)], ['unused.omg'])
+    wire, roots, _ = with_extra([(0, subject_trait)], ['unused.omg'])
+    yield 'unused-subject-trait', wire, roots, 42
+    # A concrete requirement is supported. A generic one still needs checking even if unused.
+    generic_trait = subject_trait.replace(b'SubjectTrait', b'SubjectTrait<T>')
+    wire, roots, rows = with_extra([(0, generic_trait)], ['unused.omg'])
     yield 'unused-subject-trait-refused', wire, roots, b'\0' + struct.pack('<II', 2, rows[3][1])
     wire, roots, rows = with_extra([(0, broken_unit)], ['unused.omg'])
     yield 'unused-subject-checked', wire, roots, b'\0' + struct.pack('<II', 1, rows[3][1] + broken_unit.index(b'true'))
@@ -480,7 +485,7 @@ def deployments():
 
     # File-selected core numeric_policy domains (|numeric_policy|::Wrapping and
     # |numeric_policy|::Trapping) resolve only to core/numeric/numeric_policy.omg.
-    policy_core = b'public domain<T> T::Wrapping; public domain<T> T::Trapping;'
+    policy_core, integer = numeric_policy_sources()
     policy_entry = (
         b'use {left}/one.omg; use {right}/two.omg; '
         b'use {omega}/language/core/numeric/numeric_policy.omg; '
@@ -490,13 +495,13 @@ def deployments():
         b'transition b == 42 { true -> |two|::two(42), _ -> |two|::two(0) } }'
     )
     units_ok = [(0, policy_entry), (1, b'public machine one()->u8 {42}'),
-                (2, b'public machine two(value:u8)->u8 {value}'), (3, policy_core)]
+                (2, b'public machine two(value:u8)->u8 {value}'), (3, policy_core), (3, integer)]
     files_ok = [(0, 'build.omg', prelude + left + right + b'}'),
                 (1, 'build.omg', b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"left"};}'),
                 (2, 'build.omg', b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"right"};}'),
                 (3, 'defaults/build.omg', default)]
     wire, _, _, _ = encode(PACKAGES, EDGES, units_ok, 0, b'entry_start',
-                           paths=['main.omg', 'one.omg', 'two.omg', 'numeric/numeric_policy.omg'],
+                           paths=['main.omg', 'one.omg', 'two.omg', 'numeric/numeric_policy.omg', 'numeric/integer.omg'],
                            build_sources=files_ok, build_entries=[(i, i) for i in range(len(PACKAGES))])
     yield 'file-selected-numeric-policy-wrapping', wire, ROOTS, 42
 

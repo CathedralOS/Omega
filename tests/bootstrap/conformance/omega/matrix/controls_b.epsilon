@@ -12,22 +12,34 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.compiler.compile("machine answer() -> u8 { 17 % 5 }", "answer");
-    self.incomplete();
+    self.complete(292);
+    self.compiler.compile("machine answer() -> u8 { 17 % 0 }", "answer");
+    self.rejected();
 
     self.compiler.compile("machine answer() -> u8 { 1 << 7 }", "answer");
+    self.complete(109);
+    self.compiler.compile("machine answer() -> u8 { 1 << 8 }", "answer");
     self.incomplete();
 
     self.compiler.compile("machine answer() -> u8 { 255 >> 4 }", "answer");
+    self.complete(178);
+    self.compiler.compile("machine answer() -> u8 { 255 >> 8 }", "answer");
     self.incomplete();
 
     self.compiler.compile("machine answer() -> u8 { 60 & 14 }", "answer");
-    self.incomplete();
+    self.complete(284);
+    self.compiler.compile("machine answer() -> u8 { 60 & true }", "answer");
+    self.rejected();
 
     self.compiler.compile("machine answer() -> u8 { 4 | 1 }", "answer");
-    self.incomplete();
+    self.complete(284);
+    self.compiler.compile("machine answer() -> u8 { 4 | true }", "answer");
+    self.rejected();
 
     self.compiler.compile("machine answer() -> u8 { 2 ^ 3 }", "answer");
-    self.incomplete();
+    self.complete(280);
+    self.compiler.compile("machine answer() -> u8 { 2 ^ true }", "answer");
+    self.rejected();
 
     self.compiler.compile("machine answer() -> u8 { 256 }", "answer");
     self.rejected();
