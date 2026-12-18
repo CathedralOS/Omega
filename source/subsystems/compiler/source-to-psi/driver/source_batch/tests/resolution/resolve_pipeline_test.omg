@@ -2683,6 +2683,37 @@ public machine test_checked_integer_widths_reach_array_publication()
     |verify|::verify_published_envelope(@bytes[..result.written]);
 }
 
+public machine test_checked_result_lifetime_reaches_its_consumer()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let bound: @[u8] = "machine pick<'a, 'b>(x: @'a u32, y: @'b u32) -> @'b u32 { y } machine main() { mutable x: u32 = 1u32; mutable y: u32 = 2u32; let p: @u32 = pick(@x, @y); let n: u32 = $p; }";
+    let direct: @[u8] = "machine keep<'a>(x: @'a mutable u32) -> @'a mutable u32 { x } machine main() { mutable x: u32 = 1u32; let n: u32 = $keep(@mutable x); }";
+    let call: @[u8] = "machine keep<'a>(x: @'a bool) -> @'a bool { x } machine read(p: @bool) -> bool { $p } machine main() { mutable x: bool = true; let n: bool = read(keep(@x)); }";
+    check(bound, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(direct, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(call, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    let unrelated: @[u8] = "machine pick<'a, 'b>(x: @'a u32, y: @'b u32) -> @'b u32 { x }";
+    require_ok(|envelope|::parse_through_check_text(unrelated, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+
+    machine check(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        bytes: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
+        require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+        |verify|::verify_published_envelope(@bytes[..result.written]);
+    }
+}
+
 public machine test_checked_integer_widths_reach_reference_publication()
     satisfies ResolvePipelineTests::run
     crashes? Trap

@@ -1,5 +1,6 @@
 // A whole array lends its elements to a call. The parameter names the
 // slice, while the temporary place holds the shared reference descriptor.
+use production/returned_borrow.omg;
 use production/field_projection.omg as projection;
 use production/stored_views.omg as views;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
@@ -257,23 +258,6 @@ public machine after_call(
     }
 }
 
-// Only windows and returned reference carriers are call temporaries.
-// An ordinary call producing an owned record leaves the whole place live.
-machine temporary(
-    op: u8,
-    place: |projection|::Place,
-    input: @|codec|::CanonicalPublishInput
-) -> bool {
-    let first: u64 = place.first_seg as u64;
-    transition {
-        place.resident_source != 0 -> false,
-        op == |ir|::OP_COLLECTION_WINDOW -> true,
-        (op != |ir|::OP_CALL && op != |ir|::OP_LOAD_LOCAL) || place.seg_count != 1 || place.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
-        first >= input.path_seg_count || first >= input.path_segs.length -> false,
-        _ -> input.path_segs[first].tag == |tags|::SEG_REFERENT
-    }
-}
-
 machine release_arguments(
     program: @|ir|::LoweredProgram,
     start: u64,
@@ -291,7 +275,8 @@ machine release_arguments(
             let value: u64 = program.args[start] as u64;
             transition {
                 value == 0 || value > program.insts.length || value > places.length -> 0,
-                !temporary(program.insts[value - 1].op, places[value - 1], input) -> release_arguments(program, start + 1, count - 1, places, input, producer),
+                program.insts[value - 1].op != |ir|::OP_COLLECTION_WINDOW && !|returned_borrow|::temporary(program.insts[value - 1].op, places[value - 1], input) ->
+                    release_arguments(program, start + 1, count - 1, places, input, producer),
                 !|codec|::release_reference(input, producer, places[value - 1].id) -> 0,
                 _ -> {
                     places[value - 1] = |projection|::Place { .. };
