@@ -12,110 +12,110 @@ data Mul64Pair [copy] {
 }
 
 machine u64_wrap_add(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
-    let sw: u64 in |numeric_policy|::Wrapping = aw + bw;
-    sw as - |numeric_policy|::Wrapping
+    let left_wrap: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let right_wrap: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
+    let sum_wrap: u64 in |numeric_policy|::Wrapping = left_wrap + right_wrap;
+    sum_wrap as - |numeric_policy|::Wrapping
 }
 
 machine u64_wrap_shl(
-    a: u64,
-    s: u64
+    value: u64,
+    shift_bits: u64
 ) -> u64
-    requires s < 64
+    requires shift_bits < 64
 {
-    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-    let rw: u64 in |numeric_policy|::Wrapping = aw << (s as u8);
-    rw as - |numeric_policy|::Wrapping
+    let value_wrap: u64 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
+    let shifted_wrap: u64 in |numeric_policy|::Wrapping = value_wrap << (shift_bits as u8);
+    shifted_wrap as - |numeric_policy|::Wrapping
 }
 
 machine u64_mul_wide(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> Mul64Pair {
-    let a_lo: u64 = a & 4294967295u64;
-    let a_hi: u64 = a >> 32;
-    let b_lo: u64 = b & 4294967295u64;
-    let b_hi: u64 = b >> 32;
+    let left_low: u64 = left & 4294967295u64;
+    let left_high: u64 = left >> 32;
+    let right_low: u64 = right & 4294967295u64;
+    let right_high: u64 = right >> 32;
 
-    let p0: u64 = a_lo * b_lo;
-    let p1: u64 = a_lo * b_hi;
-    let p2: u64 = a_hi * b_lo;
-    let p3: u64 = a_hi * b_hi;
+    let low_low: u64 = left_low * right_low;
+    let low_high: u64 = left_low * right_high;
+    let high_low: u64 = left_high * right_low;
+    let high_high: u64 = left_high * right_high;
 
-    let mid1: u64 = (p0 >> 32) + (p1 & 4294967295u64);
-    let mid2: u64 = mid1 + (p2 & 4294967295u64);
+    let mid_partial: u64 = (low_low >> 32) + (low_high & 4294967295u64);
+    let mid_sum: u64 = mid_partial + (high_low & 4294967295u64);
 
-    let lo: u64 = (p0 & 4294967295u64) | ((mid2 & 4294967295u64) << 32);
-    let hi: u64 = p3 + (p1 >> 32) + (p2 >> 32) + (mid2 >> 32);
-    Mul64Pair { lo: lo, hi: hi }
+    let low_word: u64 = (low_low & 4294967295u64) | ((mid_sum & 4294967295u64) << 32);
+    let high_word: u64 = high_high + (low_high >> 32) + (high_low >> 32) + (mid_sum >> 32);
+    Mul64Pair { lo: low_word, hi: high_word }
 }
 
 // Arithmetic right shift of exact signed BigInt (`BigInt::shr_bits`).
 public machine bi_shr_bits(
-    a: |bn|::BigInt,
+    value: |bn|::BigInt,
     bits: u64
 ) -> |bn|::BigInt {
-    transition a.overflow != 0 {
+    transition value.overflow != 0 {
         true -> |bn|::bi_overflow(),
-        _ -> check_zero(a, bits)
+        _ -> check_zero(value, bits)
     }
 
     machine check_zero(
-        a: |bn|::BigInt,
+        value: |bn|::BigInt,
         bits: u64
     ) -> |bn|::BigInt {
-        transition a.len == 0 || bits == 0 {
-            true -> a,
-            _ -> run_shr(a, bits)
+        transition value.len == 0 || bits == 0 {
+            true -> value,
+            _ -> run_shr(value, bits)
         }
     }
 
     machine run_shr(
-        a: |bn|::BigInt,
+        value: |bn|::BigInt,
         bits: u64
     ) -> |bn|::BigInt {
-        let ws: u64 = bits >> 6u64;
-        let bs: u64 = bits & 63u64;
-        let la: u64 = match (a.len as u64) <= 16u64 {
-            true -> a.len as u64,
+        let word_shift: u64 = bits >> 6u64;
+        let bit_shift: u64 = bits & 63u64;
+        let limb_count: u64 = match (value.len as u64) <= 16u64 {
+            true -> value.len as u64,
             _ -> 16u64
         };
-        transition ws >= la {
+        transition word_shift >= limb_count {
             true ->
-                match a.neg != 0 {
+                match value.neg != 0 {
                     true -> |bn|::bi_from_i64(-1),
                     _ -> |bn|::bi_zero()
                 },
             _ ->
-                match la == 1u64 && bs > 0u64 && bs < 64u64 {
-                    true -> shift_single_limb(a, bs),
-                    _ -> shift_body(a, ws, bs, la)
+                match limb_count == 1u64 && bit_shift > 0u64 && bit_shift < 64u64 {
+                    true -> shift_single_limb(value, bit_shift),
+                    _ -> shift_body(value, word_shift, bit_shift, limb_count)
                 }
         }
     }
 
     machine shift_single_limb(
-        a: |bn|::BigInt,
-        bs: u64
+        value: |bn|::BigInt,
+        bit_shift: u64
     ) -> |bn|::BigInt
-        requires bs > 0u64 && bs < 64u64
+        requires bit_shift > 0u64 && bit_shift < 64u64
     {
-        let limb: u64 = a.limbs[0u64];
-        let shifted: u64 = limb >>(bs as u8);
-        match a.neg == 0 {
+        let limb: u64 = value.limbs[0u64];
+        let shifted: u64 = limb >>(bit_shift as u8);
+        match value.neg == 0 {
             true -> |bn|::bi_from_u64(shifted),
             _ -> {
-                let mask: u64 = (1u64 << (bs as u8)) - 1u64;
+                let mask: u64 = (1u64 << (bit_shift as u8)) - 1u64;
                 let discarded: bool = (limb & mask) != 0u64;
-                let mag: u64 = match discarded && shifted < 18446744073709551615u64 {
+                let magnitude: u64 = match discarded && shifted < 18446744073709551615u64 {
                     true -> shifted + 1u64,
                     _ -> shifted
                 };
-                mutable out: |bn|::BigInt = |bn|::bi_from_u64(mag);
+                mutable out: |bn|::BigInt = |bn|::bi_from_u64(magnitude);
                 match out.len > 0 {
                     true -> {
                         out.neg = 1;
@@ -128,22 +128,22 @@ public machine bi_shr_bits(
     }
 
     machine shift_body(
-        a: |bn|::BigInt,
-        ws: u64,
-        bs: u64,
-        la: u64
+        value: |bn|::BigInt,
+        word_shift: u64,
+        bit_shift: u64,
+        limb_count: u64
     ) -> |bn|::BigInt
-        requires la <= 16u64 && ws < la && bs < 64u64
+        requires limb_count <= 16u64 && word_shift < limb_count && bit_shift < 64u64
     {
-        let mag: |bn|::BigInt = |bn|::bi_shr_bits_mag(a, bits_from(ws, bs));
-        mutable signed: |bn|::BigInt = mag;
-        match signed.len > 0 && a.neg != 0 {
+        let magnitude: |bn|::BigInt = |bn|::bi_shr_bits_mag(value, bits_from(word_shift, bit_shift));
+        mutable signed: |bn|::BigInt = magnitude;
+        match signed.len > 0 && value.neg != 0 {
             true -> {
                 signed.neg = 1;
             },
             _ -> {}
         };
-        let discarded: bool = a.neg != 0 && (has_low_words(a, ws, 0) || has_low_bits(a, ws, bs));
+        let discarded: bool = value.neg != 0 && (has_low_words(value, word_shift, 0) || has_low_bits(value, word_shift, bit_shift));
         match discarded {
             true -> |bn|::bi_sub(signed, |bn|::bi_one()),
             _ -> signed
@@ -151,43 +151,43 @@ public machine bi_shr_bits(
     }
 
     machine bits_from(
-        ws: u64,
-        bs: u64
+        word_shift: u64,
+        bit_shift: u64
     ) -> u64
-        requires ws < 16 && bs < 64
+        requires word_shift < 16 && bit_shift < 64
     {
-        ws * 64 + bs
+        word_shift * 64 + bit_shift
     }
 
     machine has_low_words(
-        a: |bn|::BigInt,
-        ws: u64,
-        i: u64
+        value: |bn|::BigInt,
+        word_shift: u64,
+        limb_index: u64
     ) -> bool
-        requires ws < 16 && i <= ws
-        terminates by ws - i
+        requires word_shift < 16 && limb_index <= word_shift
+        terminates by word_shift - limb_index
     {
-        transition i < ws {
+        transition limb_index < word_shift {
             true ->
-                match a.limbs[i] != 0 {
+                match value.limbs[limb_index] != 0 {
                     true -> true,
-                    _ -> has_low_words(a, ws, i + 1)
+                    _ -> has_low_words(value, word_shift, limb_index + 1)
                 },
             _ -> false
         }
     }
 
     machine has_low_bits(
-        a: |bn|::BigInt,
-        ws: u64,
-        bs: u64
+        value: |bn|::BigInt,
+        word_shift: u64,
+        bit_shift: u64
     ) -> bool
-        requires ws < 16 && bs < 64
+        requires word_shift < 16 && bit_shift < 64
     {
-        match bs != 0 {
+        match bit_shift != 0 {
             true -> {
-                let mask: u64 = (1u64 << (bs as u8)) - 1;
-                (a.limbs[ws] & mask) != 0
+                let mask: u64 = (1u64 << (bit_shift as u8)) - 1;
+                (value.limbs[word_shift] & mask) != 0
             },
             _ -> false
         }
@@ -196,212 +196,212 @@ public machine bi_shr_bits(
 
 // Two's-complement word logic on exact signed integers (`BigInt::bitwise`).
 public machine bi_bitwise(
-    a: |bn|::BigInt,
-    b: |bn|::BigInt,
-    op: u8
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    operation: u8
 ) -> |bn|::BigInt {
-    transition a.overflow != 0 || b.overflow != 0 || op > 2u8 {
+    transition left.overflow != 0 || right.overflow != 0 || operation > 2u8 {
         true -> |bn|::bi_overflow(),
-        _ -> run_bitwise(a, b, op)
+        _ -> run_bitwise(left, right, operation)
     }
 
     machine run_bitwise(
-        a: |bn|::BigInt,
-        b: |bn|::BigInt,
-        op: u8
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        operation: u8
     ) -> |bn|::BigInt {
         // O(1) fast path for non-negative <= 1-limb operands (mirrors Rust `BigInt::bitwise`).
-        match a.neg == 0 && b.neg == 0 && (a.len as u64) <= 1 && (b.len as u64) <= 1 {
+        match left.neg == 0 && right.neg == 0 && (left.len as u64) <= 1 && (right.len as u64) <= 1 {
             true -> {
-                let lw: u64 = match a.len == 1 {
-                    true -> a.limbs[0],
+                let left_word: u64 = match left.len == 1 {
+                    true -> left.limbs[0],
                     _ -> 0u64
                 };
-                let rw: u64 = match b.len == 1 {
-                    true -> b.limbs[0],
+                let right_word: u64 = match right.len == 1 {
+                    true -> right.limbs[0],
                     _ -> 0u64
                 };
-                let out_w: u64 = match op {
-                    0u8 -> lw & rw,
-                    1u8 -> lw | rw,
-                    _ -> lw ^ rw
+                let combined_word: u64 = match operation {
+                    0u8 -> left_word & right_word,
+                    1u8 -> left_word | right_word,
+                    _ -> left_word ^ right_word
                 };
-                |bn|::bi_from_u64(out_w)
+                |bn|::bi_from_u64(combined_word)
             },
-            _ -> run_bitwise_multi(a, b, op)
+            _ -> run_bitwise_multi(left, right, operation)
         }
     }
 
     machine run_bitwise_multi(
-        a: |bn|::BigInt,
-        b: |bn|::BigInt,
-        op: u8
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        operation: u8
     ) -> |bn|::BigInt {
-        let la: u64 = match (a.len as u64) <= 16 {
-            true -> a.len as u64,
+        let left_len: u64 = match (left.len as u64) <= 16 {
+            true -> left.len as u64,
             _ -> 16
         };
-        let lb: u64 = match (b.len as u64) <= 16 {
-            true -> b.len as u64,
+        let right_len: u64 = match (right.len as u64) <= 16 {
+            true -> right.len as u64,
             _ -> 16
         };
-        let max_l: u64 = match la >= lb {
-            true -> la,
-            _ -> lb
+        let max_limbs: u64 = match left_len >= right_len {
+            true -> left_len,
+            _ -> right_len
         };
-        let wc: u64 = match max_l < 16 {
-            true -> max_l + 1,
+        let word_count: u64 = match max_limbs < 16 {
+            true -> max_limbs + 1,
             _ -> 16
         };
-        let a_neg: bool = a.neg != 0;
-        let b_neg: bool = b.neg != 0;
-        let neg_res: bool = match op {
-            0u8 -> a_neg && b_neg,
-            1u8 -> a_neg || b_neg,
-            _ -> a_neg != b_neg
+        let left_neg: bool = left.neg != 0;
+        let right_neg: bool = right.neg != 0;
+        let result_neg: bool = match operation {
+            0u8 -> left_neg && right_neg,
+            1u8 -> left_neg || right_neg,
+            _ -> left_neg != right_neg
         };
-        mutable r: |bn|::BigInt = |bn|::bi_zero();
-        combine(a, b, op, @mutable r, 0, wc, a_neg, b_neg);
-        match neg_res {
+        mutable result_int: |bn|::BigInt = |bn|::bi_zero();
+        combine(left, right, operation, @mutable result_int, 0, word_count, left_neg, right_neg);
+        match result_neg {
             true -> {
-                let final_carry: bool = twos_negate(@mutable r, 0, wc, true);
-                match final_carry && wc == 16 {
+                let final_carry: bool = twos_negate(@mutable result_int, 0, word_count, true);
+                match final_carry && word_count == 16 {
                     true -> |bn|::bi_overflow(),
-                    _ -> finish_neg(r, wc, final_carry)
+                    _ -> finish_neg(result_int, word_count, final_carry)
                 }
             },
             _ -> {
-                r.len = wc as u16;
-                |bn|::bi_normalize(@mutable r);
-                r
+                result_int.len = word_count as u16;
+                |bn|::bi_normalize(@mutable result_int);
+                result_int
             }
         }
     }
 
     machine finish_neg(
-        r0: |bn|::BigInt,
-        wc: u64,
+        initial_int: |bn|::BigInt,
+        word_count: u64,
         final_carry: bool
     ) -> |bn|::BigInt
-        requires wc <= 16
+        requires word_count <= 16
     {
-        mutable r: |bn|::BigInt = r0;
-        let len_out: u64 = match final_carry && wc < 16 {
-            true -> put_extra(@mutable r, wc),
-            _ -> wc
+        mutable result_int: |bn|::BigInt = initial_int;
+        let len_out: u64 = match final_carry && word_count < 16 {
+            true -> put_extra(@mutable result_int, word_count),
+            _ -> word_count
         };
-        r.len = len_out as u16;
-        r.neg = 1;
-        |bn|::bi_normalize(@mutable r);
-        r
+        result_int.len = len_out as u16;
+        result_int.neg = 1;
+        |bn|::bi_normalize(@mutable result_int);
+        result_int
     }
 
     machine put_extra(
-        r: @mutable |bn|::BigInt,
-        idx: u64
+        result_int: @mutable |bn|::BigInt,
+        limb_index: u64
     ) -> u64
-        requires idx < 16
+        requires limb_index < 16
         ensures result <= 16
     {
-        r.limbs[idx] = 1;
-        idx + 1
+        result_int.limbs[limb_index] = 1;
+        limb_index + 1
     }
 
     machine tc_word(
-        val: |bn|::BigInt,
-        pos: u64,
+        operand: |bn|::BigInt,
+        limb_index: u64,
         carry: bool,
         next_carry: @mutable bool
     ) -> u64
-        requires pos < 16
+        requires limb_index < 16
     {
-        let w: u64 = match pos < (val.len as u64) {
-            true -> val.limbs[pos],
+        let limb_word: u64 = match limb_index < (operand.len as u64) {
+            true -> operand.limbs[limb_index],
             _ -> 0
         };
-        match val.neg != 0 {
+        match operand.neg != 0 {
             true -> {
-                let inv: u64 = w ^ 18446744073709551615u64;
-                let c_u: u64 = match carry {
+                let inverted_word: u64 = limb_word ^ 18446744073709551615u64;
+                let carry_value: u64 = match carry {
                     true -> 1,
                     _ -> 0
                 };
-                let s: u64 = u64_wrap_add(inv, c_u);
-                $next_carry = carry && inv == 18446744073709551615u64;
-                s
+                let twos_word: u64 = u64_wrap_add(inverted_word, carry_value);
+                $next_carry = carry && inverted_word == 18446744073709551615u64;
+                twos_word
             },
             _ -> {
                 $next_carry = false;
-                w
+                limb_word
             }
         }
     }
 
     machine combine(
-        a: |bn|::BigInt,
-        b: |bn|::BigInt,
-        op: u8,
-        r: @mutable |bn|::BigInt,
-        i: u64,
-        wc: u64,
-        lc: bool,
-        rc: bool
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        operation: u8,
+        result_int: @mutable |bn|::BigInt,
+        limb_index: u64,
+        word_count: u64,
+        left_carry: bool,
+        right_carry: bool
     )
-        requires wc >= 1 && wc <= 16 && i <= wc
-        terminates by 2 * (wc - i) + 1
+        requires word_count >= 1 && word_count <= 16 && limb_index <= word_count
+        terminates by 2 * (word_count - limb_index) + 1
     {
-        transition i < wc {
-            true -> step_word(a, b, op, r, i, wc, lc, rc),
+        transition limb_index < word_count {
+            true -> step_word(left, right, operation, result_int, limb_index, word_count, left_carry, right_carry),
             _ -> {}
         }
     }
 
     machine step_word(
-        a: |bn|::BigInt,
-        b: |bn|::BigInt,
-        op: u8,
-        r: @mutable |bn|::BigInt,
-        i: u64,
-        wc: u64,
-        lc: bool,
-        rc: bool
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        operation: u8,
+        result_int: @mutable |bn|::BigInt,
+        limb_index: u64,
+        word_count: u64,
+        left_carry: bool,
+        right_carry: bool
     )
-        requires wc >= 1 && wc <= 16 && i < wc
-        terminates by 2 * (wc - i)
+        requires word_count >= 1 && word_count <= 16 && limb_index < word_count
+        terminates by 2 * (word_count - limb_index)
     {
-        mutable next_lc: bool = false;
-        mutable next_rc: bool = false;
-        let lw: u64 = tc_word(a, i, lc, @mutable next_lc);
-        let rw: u64 = tc_word(b, i, rc, @mutable next_rc);
-        let out_w: u64 = match op {
-            0u8 -> lw & rw,
-            1u8 -> lw | rw,
-            _ -> lw ^ rw
+        mutable next_left_carry: bool = false;
+        mutable next_right_carry: bool = false;
+        let left_word: u64 = tc_word(left, limb_index, left_carry, @mutable next_left_carry);
+        let right_word: u64 = tc_word(right, limb_index, right_carry, @mutable next_right_carry);
+        let combined_word: u64 = match operation {
+            0u8 -> left_word & right_word,
+            1u8 -> left_word | right_word,
+            _ -> left_word ^ right_word
         };
-        r.limbs[i] = out_w;
-        combine(a, b, op, r, i + 1, wc, next_lc, next_rc)
+        result_int.limbs[limb_index] = combined_word;
+        combine(left, right, operation, result_int, limb_index + 1, word_count, next_left_carry, next_right_carry)
     }
 
     machine twos_negate(
-        r: @mutable |bn|::BigInt,
-        i: u64,
-        wc: u64,
+        result_int: @mutable |bn|::BigInt,
+        limb_index: u64,
+        word_count: u64,
         carry: bool
     ) -> bool
-        requires wc <= 16 && i <= wc
-        terminates by wc - i
+        requires word_count <= 16 && limb_index <= word_count
+        terminates by word_count - limb_index
     {
-        transition i < wc {
+        transition limb_index < word_count {
             true -> {
-                let inv: u64 = r.limbs[i] ^ 18446744073709551615u64;
-                let c_u: u64 = match carry {
+                let inverted_word: u64 = result_int.limbs[limb_index] ^ 18446744073709551615u64;
+                let carry_value: u64 = match carry {
                     true -> 1,
                     _ -> 0
                 };
-                let s: u64 = u64_wrap_add(inv, c_u);
-                let next_c: bool = carry && inv == 18446744073709551615u64;
-                r.limbs[i] = s;
-                twos_negate(r, i + 1, wc, next_c)
+                let twos_word: u64 = u64_wrap_add(inverted_word, carry_value);
+                let next_carry: bool = carry && inverted_word == 18446744073709551615u64;
+                result_int.limbs[limb_index] = twos_word;
+                twos_negate(result_int, limb_index + 1, word_count, next_carry)
             },
             _ -> carry
         }
@@ -410,102 +410,102 @@ public machine bi_bitwise(
 
 // Single-pass in-place multiply-accumulate on non-negative BigInt: `a * factor + addend`.
 public machine bi_mul_add_u64(
-    a: |bn|::BigInt,
+    value: |bn|::BigInt,
     factor: u64,
     addend: u64
 ) -> |bn|::BigInt {
-    transition a.overflow != 0 {
+    transition value.overflow != 0 {
         true -> |bn|::bi_overflow(),
-        _ -> check_zero(a, factor, addend)
+        _ -> check_zero(value, factor, addend)
     }
 
     machine check_zero(
-        a: |bn|::BigInt,
+        value: |bn|::BigInt,
         factor: u64,
         addend: u64
     ) -> |bn|::BigInt {
-        transition factor == 0u64 || a.len == 0 {
+        transition factor == 0u64 || value.len == 0 {
             true -> |bn|::bi_from_u64(addend),
             _ ->
-                match a.len == 1 {
+                match value.len == 1 {
                     true -> {
-                        let p: Mul64Pair = u64_mul_wide(a.limbs[0u64], factor);
-                        let lo: u64 = u64_wrap_add(p.lo, addend);
-                        let c1: u64 = match lo < p.lo {
+                        let product_pair: Mul64Pair = u64_mul_wide(value.limbs[0u64], factor);
+                        let low_word: u64 = u64_wrap_add(product_pair.lo, addend);
+                        let carry_bit: u64 = match low_word < product_pair.lo {
                             true -> 1u64,
                             _ -> 0u64
                         };
-                        let hi: u64 = u64_wrap_add(p.hi, c1);
-                        match hi == 0u64 {
-                            true -> |bn|::bi_from_u64(lo),
-                            _ -> |bn|::bi_from_u128_parts(lo, hi)
+                        let high_word: u64 = u64_wrap_add(product_pair.hi, carry_bit);
+                        match high_word == 0u64 {
+                            true -> |bn|::bi_from_u64(low_word),
+                            _ -> |bn|::bi_from_u128_parts(low_word, high_word)
                         }
                     },
-                    _ -> run_mul_add(a, factor, addend)
+                    _ -> run_mul_add(value, factor, addend)
                 }
         }
     }
 
     machine run_mul_add(
-        a: |bn|::BigInt,
+        value: |bn|::BigInt,
         factor: u64,
         addend: u64
     ) -> |bn|::BigInt {
-        mutable r: |bn|::BigInt = |bn|::bi_zero();
-        let la: u64 = match (a.len as u64) <= 16 {
-            true -> a.len as u64,
+        mutable result_int: |bn|::BigInt = |bn|::bi_zero();
+        let limb_count: u64 = match (value.len as u64) <= 16 {
+            true -> value.len as u64,
             _ -> 16
         };
-        let carry: u64 = step(a, @mutable r, 0, la, factor, addend);
+        let carry: u64 = mul_add_limbs(value, @mutable result_int, 0, limb_count, factor, addend);
         match carry != 0 {
             true ->
-                match la < 16 {
-                    true -> put_carry(r, la, carry),
+                match limb_count < 16 {
+                    true -> put_carry(result_int, limb_count, carry),
                     _ -> |bn|::bi_overflow()
                 },
             _ -> {
-                r.len = la as u16;
-                |bn|::bi_normalize(@mutable r);
-                r
+                result_int.len = limb_count as u16;
+                |bn|::bi_normalize(@mutable result_int);
+                result_int
             }
         }
     }
 
     machine put_carry(
-        r0: |bn|::BigInt,
-        idx: u64,
+        initial_int: |bn|::BigInt,
+        limb_index: u64,
         carry: u64
     ) -> |bn|::BigInt
-        requires idx < 16
+        requires limb_index < 16
     {
-        mutable r: |bn|::BigInt = r0;
-        r.limbs[idx] = carry;
-        r.len = (idx + 1) as u16;
-        |bn|::bi_normalize(@mutable r);
-        r
+        mutable result_int: |bn|::BigInt = initial_int;
+        result_int.limbs[limb_index] = carry;
+        result_int.len = (limb_index + 1) as u16;
+        |bn|::bi_normalize(@mutable result_int);
+        result_int
     }
 
-    machine step(
-        a: |bn|::BigInt,
-        r: @mutable |bn|::BigInt,
-        i: u64,
-        la: u64,
+    machine mul_add_limbs(
+        value: |bn|::BigInt,
+        result_int: @mutable |bn|::BigInt,
+        limb_index: u64,
+        limb_count: u64,
         factor: u64,
         carry: u64
     ) -> u64
-        requires la <= 16 && i <= la
-        terminates by la - i
+        requires limb_count <= 16 && limb_index <= limb_count
+        terminates by limb_count - limb_index
     {
-        transition i < la {
+        transition limb_index < limb_count {
             true -> {
-                let p: Mul64Pair = u64_mul_wide(a.limbs[i], factor);
-                let lo: u64 = u64_wrap_add(p.lo, carry);
-                let c1: u64 = match lo < p.lo {
+                let product_pair: Mul64Pair = u64_mul_wide(value.limbs[limb_index], factor);
+                let low_word: u64 = u64_wrap_add(product_pair.lo, carry);
+                let carry_bit: u64 = match low_word < product_pair.lo {
                     true -> 1,
                     _ -> 0
                 };
-                r.limbs[i] = lo;
-                step(a, r, i + 1, la, factor, u64_wrap_add(p.hi, c1))
+                result_int.limbs[limb_index] = low_word;
+                mul_add_limbs(value, result_int, limb_index + 1, limb_count, factor, u64_wrap_add(product_pair.hi, carry_bit))
             },
             _ -> carry
         }
@@ -515,71 +515,71 @@ public machine bi_mul_add_u64(
 // Fast exact division of a non-negative BigInt by 10^9 using two 32-bit halves per limb.
 // Since rem < 10^9 < 2^30, `rem * 2^32 + half32 < 2^62 < u64::MAX` is statically overflow-free.
 public machine bi_div_rem_1e9(
-    a: |bn|::BigInt,
+    dividend: |bn|::BigInt,
     rem_out: @mutable u64
 ) -> |bn|::BigInt {
     transition {
-        a.overflow != 0 -> {
+        dividend.overflow != 0 -> {
             $rem_out = 0u64;
             |bn|::bi_overflow()
         },
-        a.len == 0 -> {
+        dividend.len == 0 -> {
             $rem_out = 0u64;
             |bn|::bi_zero()
         },
         _ ->
-            match a.len == 1 {
+            match dividend.len == 1 {
                 true -> {
-                    let limb: u64 = a.limbs[0u64];
+                    let limb: u64 = dividend.limbs[0u64];
                     $rem_out = limb % 1000000000u64;
                     |bn|::bi_from_u64(limb / 1000000000u64)
                 },
-                _ -> run_div(a, rem_out)
+                _ -> run_div(dividend, rem_out)
             }
     }
 
     machine run_div(
-        a: |bn|::BigInt,
+        dividend: |bn|::BigInt,
         rem_out: @mutable u64
     ) -> |bn|::BigInt {
-        mutable q: |bn|::BigInt = |bn|::bi_zero();
-        let la: u64 = match (a.len as u64) <= 16 {
-            true -> a.len as u64,
+        mutable quotient: |bn|::BigInt = |bn|::bi_zero();
+        let limb_count: u64 = match (dividend.len as u64) <= 16 {
+            true -> dividend.len as u64,
             _ -> 16
         };
-        let rem: u64 = step_down(a, @mutable q, la, 0);
-        q.len = la as u16;
-        |bn|::bi_normalize(@mutable q);
-        $rem_out = rem;
-        q
+        let remainder: u64 = step_down(dividend, @mutable quotient, limb_count, 0);
+        quotient.len = limb_count as u16;
+        |bn|::bi_normalize(@mutable quotient);
+        $rem_out = remainder;
+        quotient
     }
 
     machine step_down(
-        a: |bn|::BigInt,
-        q: @mutable |bn|::BigInt,
-        n: u64,
-        rem: u64
+        dividend: |bn|::BigInt,
+        quotient: @mutable |bn|::BigInt,
+        limbs_remaining: u64,
+        remainder: u64
     ) -> u64
-        requires n <= 16 && rem < 1000000000u64
+        requires limbs_remaining <= 16 && remainder < 1000000000u64
         ensures result < 1000000000u64
-        terminates by n
+        terminates by limbs_remaining
     {
-        transition n > 0 {
+        transition limbs_remaining > 0 {
             true -> {
-                let idx: u64 = n - 1;
-                let limb: u64 = a.limbs[idx];
-                let hi32: u64 = limb >> 32;
-                let lo32: u64 = limb & 4294967295u64;
-                let acc1: u64 = rem * 4294967296u64 + hi32;
-                let q_hi: u64 = acc1 / 1000000000u64;
-                let rem1: u64 = acc1 % 1000000000u64;
-                let acc2: u64 = rem1 * 4294967296u64 + lo32;
-                let q_lo: u64 = acc2 / 1000000000u64;
-                let rem2: u64 = acc2 % 1000000000u64;
-                q.limbs[idx] = u64_wrap_shl(q_hi, 32) | q_lo;
-                step_down(a, q, idx, rem2)
+                let limb_index: u64 = limbs_remaining - 1;
+                let limb: u64 = dividend.limbs[limb_index];
+                let high_half: u64 = limb >> 32;
+                let low_half: u64 = limb & 4294967295u64;
+                let high_dividend: u64 = remainder * 4294967296u64 + high_half;
+                let high_quotient: u64 = high_dividend / 1000000000u64;
+                let mid_remainder: u64 = high_dividend % 1000000000u64;
+                let low_dividend: u64 = mid_remainder * 4294967296u64 + low_half;
+                let low_quotient: u64 = low_dividend / 1000000000u64;
+                let next_remainder: u64 = low_dividend % 1000000000u64;
+                quotient.limbs[limb_index] = u64_wrap_shl(high_quotient, 32) | low_quotient;
+                step_down(dividend, quotient, limb_index, next_remainder)
             },
-            _ -> rem
+            _ -> remainder
         }
     }
 }
@@ -595,11 +595,11 @@ public machine bi_pow10(
     }
 
     machine check_small(
-        e: u64
+        exponent: u64
     ) -> |bn|::BigInt
-        requires e <= 308
+        requires exponent <= 308
     {
-        transition e < 20u64 {
+        transition exponent < 20u64 {
             true -> {
                 let table: [u64; 20] = [
                     1u64,
@@ -623,56 +623,56 @@ public machine bi_pow10(
                     1000000000000000000u64,
                     10000000000000000000u64
                 ];
-                |bn|::bi_from_u64(table[e])
+                |bn|::bi_from_u64(table[exponent])
             },
-            _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10u64), e)
+            _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10u64), exponent)
         }
     }
 
     machine loop_pow(
-        res: |bn|::BigInt,
+        result_int: |bn|::BigInt,
         base: |bn|::BigInt,
-        e: u64
+        exponent: u64
     ) -> |bn|::BigInt
-        terminates by e
+        terminates by exponent
     {
-        transition e == 0 || res.overflow != 0 || base.overflow != 0 {
+        transition exponent == 0 || result_int.overflow != 0 || base.overflow != 0 {
             true ->
-                match res.overflow != 0 || base.overflow != 0 {
+                match result_int.overflow != 0 || base.overflow != 0 {
                     true -> |bn|::bi_overflow(),
-                    _ -> res
+                    _ -> result_int
                 },
             _ -> {
-                let next_res: |bn|::BigInt = match (e & 1) != 0 {
-                    true -> |bn|::bi_mul(res, base),
-                    _ -> res
+                let next_result: |bn|::BigInt = match (exponent & 1) != 0 {
+                    true -> |bn|::bi_mul(result_int, base),
+                    _ -> result_int
                 };
-                let next_e: u64 = e / 2u64;
-                let next_base: |bn|::BigInt = match next_e != 0 {
+                let next_exponent: u64 = exponent / 2u64;
+                let next_base: |bn|::BigInt = match next_exponent != 0 {
                     true -> |bn|::bi_mul(base, base),
                     _ -> base
                 };
-                loop_pow(next_res, next_base, next_e)
+                loop_pow(next_result, next_base, next_exponent)
             }
         }
     }
 }
 
 machine mag_bit_len(
-    a: |bn|::BigInt
+    value: |bn|::BigInt
 ) -> u64
     ensures result <= 1024
 {
-    let la: u64 = match (a.len as u64) <= 16u64 {
-        true -> a.len as u64,
+    let limb_count: u64 = match (value.len as u64) <= 16u64 {
+        true -> value.len as u64,
         _ -> 16u64
     };
-    match la == 0u64 {
+    match limb_count == 0u64 {
         true -> 0u64,
         _ -> {
-            let top: u64 = a.limbs[la - 1u64];
-            let lz: u64 = |bn|::clz64(top);
-            (la - 1u64) * 64u64 + (64u64 - lz)
+            let top_limb: u64 = value.limbs[limb_count - 1u64];
+            let leading_zeros: u64 = |bn|::clz64(top_limb);
+            (limb_count - 1u64) * 64u64 + (64u64 - leading_zeros)
         }
     }
 }
@@ -684,22 +684,22 @@ public machine bi_cmp_shifted_mag(
     right: |bn|::BigInt,
     right_shift_bits: u64
 ) -> u8 {
-    let ll: u64 = match (left.len as u64) <= 16u64 {
+    let left_len: u64 = match (left.len as u64) <= 16u64 {
         true -> left.len as u64,
         _ -> 16u64
     };
-    let rl: u64 = match (right.len as u64) <= 16u64 {
+    let right_len: u64 = match (right.len as u64) <= 16u64 {
         true -> right.len as u64,
         _ -> 16u64
     };
-    match rl == 0u64 {
+    match right_len == 0u64 {
         true ->
-            match ll == 0u64 {
+            match left_len == 0u64 {
                 true -> |bn|::CMP_EQ,
                 _ -> |bn|::CMP_GT
             },
         _ ->
-            match ll == 0u64 {
+            match left_len == 0u64 {
                 true -> |bn|::CMP_LT,
                 _ -> {
                     let left_bits: u64 = mag_bit_len(left);
@@ -716,7 +716,7 @@ public machine bi_cmp_shifted_mag(
                                         _ -> {
                                             let word_shift: u64 = right_shift_bits >> 6u64;
                                             let bit_shift: u64 = right_shift_bits & 63u64;
-                                            cmp_down(left, right, rl, word_shift, bit_shift, ll)
+                                            cmp_down(left, right, right_len, word_shift, bit_shift, left_len)
                                         }
                                     }
                             }
@@ -727,34 +727,34 @@ public machine bi_cmp_shifted_mag(
     }
 
     machine limb_or_zero(
-        a: |bn|::BigInt,
-        len: u64,
-        idx: u64
+        value: |bn|::BigInt,
+        limb_count: u64,
+        limb_index: u64
     ) -> u64
-        requires len <= 16u64
+        requires limb_count <= 16u64
     {
-        match idx < len {
-            true -> a.limbs[idx],
+        match limb_index < limb_count {
+            true -> value.limbs[limb_index],
             _ -> 0u64
         }
     }
 
     machine shifted_right_limb(
         right: |bn|::BigInt,
-        rl: u64,
+        right_len: u64,
         word_shift: u64,
         bit_shift: u64,
         index: u64
     ) -> u64
-        requires rl <= 16u64 && bit_shift < 64u64
+        requires right_len <= 16u64 && bit_shift < 64u64
     {
         match index < word_shift {
             true -> 0u64,
             _ -> {
                 let source_index: u64 = index - word_shift;
-                let low: u64 = u64_wrap_shl(limb_or_zero(right, rl, source_index), bit_shift);
+                let low: u64 = u64_wrap_shl(limb_or_zero(right, right_len, source_index), bit_shift);
                 let high: u64 = match bit_shift != 0u64 && source_index > 0u64 {
-                    true -> limb_or_zero(right, rl, source_index - 1u64) >>((64u64 - bit_shift) as u8),
+                    true -> limb_or_zero(right, right_len, source_index - 1u64) >>((64u64 - bit_shift) as u8),
                     _ -> 0u64
                 };
                 low | high
@@ -765,26 +765,26 @@ public machine bi_cmp_shifted_mag(
     machine cmp_down(
         left: |bn|::BigInt,
         right: |bn|::BigInt,
-        rl: u64,
+        right_len: u64,
         word_shift: u64,
         bit_shift: u64,
-        rem: u64
+        limbs_remaining: u64
     ) -> u8
-        requires rl <= 16u64 && bit_shift < 64u64 && rem <= 16u64
-        terminates by rem
+        requires right_len <= 16u64 && bit_shift < 64u64 && limbs_remaining <= 16u64
+        terminates by limbs_remaining
     {
-        transition rem == 0u64 {
+        transition limbs_remaining == 0u64 {
             true -> |bn|::CMP_EQ,
             _ -> {
-                let idx: u64 = rem - 1u64;
-                let l_limb: u64 = left.limbs[idx];
-                let r_limb: u64 = shifted_right_limb(right, rl, word_shift, bit_shift, idx);
-                match l_limb < r_limb {
+                let limb_index: u64 = limbs_remaining - 1u64;
+                let left_limb: u64 = left.limbs[limb_index];
+                let right_limb: u64 = shifted_right_limb(right, right_len, word_shift, bit_shift, limb_index);
+                match left_limb < right_limb {
                     true -> |bn|::CMP_LT,
                     _ ->
-                        match l_limb > r_limb {
+                        match left_limb > right_limb {
                             true -> |bn|::CMP_GT,
-                            _ -> cmp_down(left, right, rl, word_shift, bit_shift, idx)
+                            _ -> cmp_down(left, right, right_len, word_shift, bit_shift, limb_index)
                         }
                 }
             }
