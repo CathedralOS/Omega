@@ -276,6 +276,50 @@ public machine ab_is_typed_scalar_single_def(
     |sc|::is_typed_scalar_single_def(registers, reg_index)
 }
 
+public machine ab_shift_check_pair_slice(
+    class_count: u64,
+    classes: @[|sc|::ShiftGraphClassSpan],
+    actions: @[|sc|::ShiftGraphAction],
+    roots: @[u64],
+    leaves: @[u64],
+    source_reg: u64,
+    shift_amount: u32,
+    reachable: @mutable [bool],
+    stack: @mutable [u64]
+) -> u8 {
+    |sc|::shift_check_pair_slice(class_count, classes, actions, roots, leaves, source_reg, shift_amount, reachable, stack)
+}
+
+public machine ab_shift_check_masked_pair_slice(
+    class_count: u64,
+    classes: @[|sc|::ShiftGraphClassSpan],
+    actions: @[|sc|::ShiftGraphAction],
+    roots: @[u64],
+    leaves: @[u64],
+    source_reg: u64,
+    mask_width: u32,
+    shift_amount: u32,
+    reachable: @mutable [bool],
+    stack: @mutable [u64]
+) -> u8 {
+    |sc|::shift_check_masked_pair_slice(class_count, classes, actions, roots, leaves, source_reg, mask_width, shift_amount, reachable, stack)
+}
+
+public machine ab_call_resolve_dominating_literal_slice(
+    entry_block: u64,
+    block_count: u64,
+    blocks: @[|fd|::FlowBlockSpec],
+    block_starts: @[u64],
+    registers: @[|sc|::ShiftRegisterInfo],
+    rows: @[|sc|::ShiftRegionRow],
+    call_row: u64,
+    input_reg: u64,
+    seen: @mutable [bool],
+    dfs_stack: @mutable [u64]
+) -> |sc|::CallLiteralResult {
+    |sc|::call_resolve_dominating_literal_slice(entry_block, block_count, blocks, block_starts, registers, rows, call_row, input_reg, seen, dfs_stack)
+}
+
 public machine ab_is_foldable_producer_kind(
     kind: u8
 ) -> bool {
