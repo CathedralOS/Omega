@@ -139,3 +139,117 @@ public machine execute_structural_byte_sequence_field_read(
             }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed structural byte field operations
+// (removes MAX_FIELD_SEQUENCE_BYTES = 64)
+// =========================================================================
+
+public data StructuralByteFieldHeader [copy] {
+    parent_place_id: u64;
+    field_id: u64;
+    byte_length: u64;
+    has_capacity: bool;
+    capacity_bytes: u64;
+    is_writable: bool;
+    provenance_valid: bool;
+    present: bool;
+}
+
+public machine structural_byte_field_header_new(
+    parent_place_id: u64,
+    field_id: u64,
+    byte_length: u64,
+    has_capacity: bool,
+    capacity_bytes: u64,
+    is_writable: bool
+) -> StructuralByteFieldHeader {
+    StructuralByteFieldHeader {
+        parent_place_id: parent_place_id,
+        field_id: field_id,
+        byte_length: byte_length,
+        has_capacity: has_capacity,
+        capacity_bytes: capacity_bytes,
+        is_writable: is_writable,
+        provenance_valid: true,
+        present: true
+    }
+}
+
+public machine execute_structural_byte_sequence_field_length_header(
+    result_kind: u8,
+    field_header: @StructuralByteFieldHeader
+) -> FieldLengthOutcome {
+    match result_kind != RESULT_KIND_SCALAR_U64 {
+        true -> FieldLengthOutcome { status: FIELD_INDEX_MALFORMED, length: 0u64 },
+        false ->
+            match !field_header.present {
+                true -> FieldLengthOutcome { status: FIELD_INDEX_PLACE_MISSING, length: 0u64 },
+                false ->
+                    match field_header.has_capacity && field_header.byte_length > field_header.capacity_bytes {
+                        true -> FieldLengthOutcome { status: FIELD_INDEX_MALFORMED, length: 0u64 },
+                        false -> FieldLengthOutcome { status: FIELD_INDEX_OK, length: field_header.byte_length }
+                    }
+            }
+    }
+}
+
+public machine execute_structural_byte_sequence_field_byte_store_slice(
+    result_kind: u8,
+    field_header: @mutable StructuralByteFieldHeader,
+    field_bytes: @mutable [u8],
+    byte_index: u64,
+    live_length: u64,
+    byte_value: u64
+) -> u8 {
+    match result_kind != RESULT_KIND_UNIT {
+        true -> FIELD_INDEX_MALFORMED,
+        false ->
+            match !field_header.present {
+                true -> FIELD_INDEX_PLACE_MISSING,
+                false ->
+                    match !field_header.is_writable {
+                        true -> FIELD_INDEX_READ_ONLY,
+                        false ->
+                            match byte_value > 255u64 || (field_header.has_capacity && live_length > field_header.capacity_bytes) || byte_index >= live_length
+                                    || byte_index >= field_bytes.length {
+                                true -> FIELD_INDEX_OUT_OF_BOUNDS,
+                                false ->
+                                    match field_header.byte_length != live_length {
+                                        true -> FIELD_INDEX_LENGTH_MISMATCH,
+                                        false -> {
+                                            field_bytes[byte_index] = byte_value as u8;
+                                            field_header.provenance_valid = false;
+                                            FIELD_INDEX_OK
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine execute_structural_byte_sequence_field_read_slice(
+    result_kind: u8,
+    field_header: @StructuralByteFieldHeader,
+    field_bytes: @[u8],
+    byte_index: u64,
+    live_length: u64
+) -> FieldByteReadOutcome {
+    match result_kind != RESULT_KIND_SCALAR_U8 {
+        true -> FieldByteReadOutcome { status: FIELD_INDEX_MALFORMED, byte_value: 0u8 },
+        false ->
+            match !field_header.present {
+                true -> FieldByteReadOutcome { status: FIELD_INDEX_PLACE_MISSING, byte_value: 0u8 },
+                false ->
+                    match (field_header.has_capacity && live_length > field_header.capacity_bytes) || byte_index >= live_length || byte_index >= field_bytes.length {
+                        true -> FieldByteReadOutcome { status: FIELD_INDEX_OUT_OF_BOUNDS, byte_value: 0u8 },
+                        false ->
+                            match field_header.byte_length != live_length {
+                                true -> FieldByteReadOutcome { status: FIELD_INDEX_LENGTH_MISMATCH, byte_value: 0u8 },
+                                false -> FieldByteReadOutcome { status: FIELD_INDEX_OK, byte_value: field_bytes[byte_index] }
+                            }
+                    }
+            }
+    }
+}
