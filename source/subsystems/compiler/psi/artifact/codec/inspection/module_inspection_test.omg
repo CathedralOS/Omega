@@ -35,6 +35,7 @@ use envelope.omg as env;
 use inspection/inspection_records.omg as records;
 use inspection/module_inspection.omg as mi;
 use inspection/scalar_inspection.omg as si;
+use codec_entrypoints.omg as codec_ep;
 
 public data ModuleInspectionTestBufs {
     semantic: [u8; 4096];
@@ -1486,7 +1487,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
     mutable known_scratch: [u64; 4];
 
     // Positive twin: heapsort + dedup matches sorted publication owners cleanly.
-    require_ok(|mi|::validate_attached_publication_with_scratch(
+    require_ok(|codec_ep|::validate_attached_publication_with_scratch(
         @bufs.metadata,
         @counts,
         @bufs.tables,
@@ -1498,7 +1499,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
     require_ok(|mi|::validate_attached_publication(@bufs.metadata, @counts, @bufs.tables));
 
     // Negative twin 1: insufficient entry_scratch fails closed.
-    require_ok(!|mi|::validate_attached_publication_with_scratch(
+    require_ok(!|codec_ep|::validate_attached_publication_with_scratch(
         @bufs.metadata,
         @counts,
         @bufs.tables,
@@ -1507,7 +1508,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
         @mutable known_scratch[..]
     ));
     // Negative twin 2: insufficient calling_scratch fails closed.
-    require_ok(!|mi|::validate_attached_publication_with_scratch(
+    require_ok(!|codec_ep|::validate_attached_publication_with_scratch(
         @bufs.metadata,
         @counts,
         @bufs.tables,
@@ -1517,7 +1518,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
     ));
     // Negative twin 3: mismatched owner declaration fails closed.
     bufs.metadata.entry_custody[2u64].declaration = 31u32;
-    require_ok(!|mi|::validate_attached_publication_with_scratch(
+    require_ok(!|codec_ep|::validate_attached_publication_with_scratch(
         @bufs.metadata,
         @counts,
         @bufs.tables,
@@ -1534,8 +1535,14 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
     bufs.tables.services[0u64].parents_count = 0u64;
     mutable visits: [|foundation|::ServiceVisit; 1];
     let empty_sem: @[u8] = "";
-    require_ok(|mi|::validate_declaration_references_with_scratch(empty_sem, @bufs.identities[..0u64], @decl_counts, @bufs.tables, @mutable visits[..]));
-    require_ok(!|mi|::validate_declaration_references_with_scratch(empty_sem, @bufs.identities[..0u64], @decl_counts, @bufs.tables, @mutable visits[..0u64]));
+    require_ok(|codec_ep|::validate_declaration_references_with_scratch(empty_sem, @bufs.identities[..0u64], @decl_counts, @bufs.tables, @mutable visits[..]));
+    require_ok(!|codec_ep|::validate_declaration_references_with_scratch(
+        empty_sem,
+        @bufs.identities[..0u64],
+        @decl_counts,
+        @bufs.tables,
+        @mutable visits[..0u64]
+    ));
 
     machine fill_unsorted_contracts(
         tables: @mutable |catalog|::ModuleCatalogTables,
