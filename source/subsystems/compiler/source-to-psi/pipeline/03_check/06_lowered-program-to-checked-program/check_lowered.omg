@@ -20,6 +20,7 @@ use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg;
 use result_fields.omg;
 use call_progress.omg;
+use result_lifetimes.omg;
 use waiting_guarantees.omg;
 use deadlock_graph.omg;
 use proofs/bounds/collection_bounds.omg;
@@ -5924,8 +5925,7 @@ machine result_satisfies_lifetime_binder(
     machine_idx: u32,
     block_id: u32,
     value_id: u32,
-    param_mask: u64,
-    fuel: u32
+    param_mask: u64
 ) -> bool {
     let val_slot: u64 = (value_id as u64) -| 1u64;
     let machine_slot: u64 = (machine_idx as u64) -| 1u64;
@@ -5947,89 +5947,12 @@ machine result_satisfies_lifetime_binder(
                         first,
                         edge_start,
                         edge_end,
-                        param_mask,
-                        fuel
+                        param_mask
                     )
                 }
             }
         },
-        _ -> direct_satisfies_binder(program, machine_idx, block_id, value_id, param_mask, fuel)
-    }
-
-    machine direct_satisfies_binder(
-        program: @|lpir|::LoweredProgram,
-        machine_idx: u32,
-        block_id: u32,
-        value_id: u32,
-        param_mask: u64,
-        fuel: u32
-    ) -> bool
-        terminates by fuel
-    {
-        let val_slot: u64 = (value_id as u64) -| 1u64;
-        let machine_slot: u64 = (machine_idx as u64) -| 1u64;
-        transition {
-            fuel == 0u32 || value_id == 0u32 || val_slot >= program.insts.length || machine_idx == 0u32 || machine_slot >= program.machines.length -> false,
-            _ -> {
-                let inst: |lpir|::LoweredInst = program.insts[val_slot];
-                let owner: |lpir|::LoweredMachine = program.machines[machine_slot];
-                let pstart: u64 = owner.param_start as u64;
-                let pcount: u64 = owner.param_count as u64;
-                transition {
-                    inst.op == |lpir|::OP_CONST_BYTES -> true,
-                    inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW ->
-                        direct_satisfies_binder(program, machine_idx, block_id, inst.arg_a, param_mask, fuel - 1u32),
-                    inst.op == |lpir|::OP_PARAM || inst.op == |lpir|::OP_LOAD_LOCAL -> {
-                        let local_id: u64 = inst.arg_a as u64;
-                        transition local_id > pstart && local_id <= pstart + pcount {
-                            true -> {
-                                let pos: u64 = (local_id - 1u64) - pstart;
-                                pos < 64u64 && ((param_mask >> pos) & 1u64) != 0u64
-                            },
-                            false -> {
-                                let blk_slot: u64 = (block_id as u64) -| 1u64;
-                                transition block_id > 0u32 && blk_slot < program.blocks.length {
-                                    false -> false,
-                                    true -> {
-                                        let blk_start: u64 = program.blocks[blk_slot].inst_start as u64;
-                                        let stored: u32 = match blk_start <= val_slot {
-                                            true -> find_block_local_store(program, blk_start, val_slot, inst.arg_a),
-                                            false -> 0u32
-                                        };
-                                        match stored != 0u32 {
-                                            true -> direct_satisfies_binder(program, machine_idx, block_id, stored, param_mask, fuel - 1u32),
-                                            false -> false
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    _ -> false
-                }
-            }
-        }
-    }
-
-    machine find_block_local_store(
-        program: @|lpir|::LoweredProgram,
-        start: u64,
-        cursor: u64,
-        local_id: u32
-    ) -> u32
-        requires start <= cursor && cursor <= program.insts.length
-        terminates by cursor - start
-    {
-        transition cursor == start {
-            true -> 0u32,
-            false -> {
-                let prev: |lpir|::LoweredInst = program.insts[cursor - 1u64];
-                transition prev.op == |lpir|::OP_STORE_LOCAL && prev.arg_a == local_id {
-                    true -> prev.arg_b,
-                    false -> find_block_local_store(program, start, cursor - 1u64, local_id)
-                }
-            }
-        }
+        _ -> |result_lifetimes|::satisfies_binder(program, machine_idx, block_id, value_id, param_mask)
     }
 
     machine check_phi_preds(
@@ -6039,8 +5962,7 @@ machine result_satisfies_lifetime_binder(
         first: u64,
         edge: u64,
         end: u64,
-        param_mask: u64,
-        fuel: u32
+        param_mask: u64
     ) -> bool
         requires edge <= end && end <= MAX_MACHINE_EDGES
         terminates by end - edge
@@ -6056,13 +5978,12 @@ machine result_satisfies_lifetime_binder(
                             false -> false,
                             true -> {
                                 let pred_slot: u64 = first + source;
-                                program.blocks[pred_slot].terminator_kind == |lpir|::TERM_JUMP && direct_satisfies_binder(
+                                program.blocks[pred_slot].terminator_kind == |lpir|::TERM_JUMP && |result_lifetimes|::satisfies_binder(
                                     program,
                                     machine_idx,
                                     (pred_slot + 1u64) as u32,
                                     program.blocks[pred_slot].term_val_a,
-                                    param_mask,
-                                    fuel
+                                    param_mask
                                 )
                             }
                         }
@@ -6070,7 +5991,7 @@ machine result_satisfies_lifetime_binder(
                 };
                 transition ok {
                     false -> false,
-                    true -> check_phi_preds(program, workspace, machine_idx, first, edge + 1u64, end, param_mask, fuel)
+                    true -> check_phi_preds(program, workspace, machine_idx, first, edge + 1u64, end, param_mask)
                 }
             }
         }
@@ -8997,8 +8918,7 @@ machine check_block(
                                                 machine_idx,
                                                 block_id,
                                                 blk.term_val_a,
-                                                program.machine_result_lifetime_params[machine_slot],
-                                                16u32
+                                                program.machine_result_lifetime_params[machine_slot]
                                             );
                                             match ok_lt {
                                                 false ->

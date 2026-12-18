@@ -1,0 +1,157 @@
+// An explicit result lifetime limits which incoming borrows may escape.
+// Visit only the producers of the returned value. Each dependency must
+// precede its use, so a backward walk handles shared subexpressions once.
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+
+data Dependencies {
+    required: [bool; |lpir|::MAX_LOWERED_INSTS];
+    first: u64;
+}
+
+machine require_source(
+    deps: @mutable Dependencies,
+    before: u64,
+    value: u32
+) -> bool {
+    let id: u64 = value as u64;
+    transition id > 0 && id < before && id <= deps.required.length {
+        false -> false,
+        true -> {
+            deps.required[id - 1] = true;
+            match id < deps.first {
+                true -> {
+                    deps.first = id;
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+// Substitute actuals for every formal that can contribute to the result.
+// The indices are source parameter positions, including scalar arguments.
+machine call_dependencies(
+    program: @|lpir|::LoweredProgram,
+    deps: @mutable Dependencies,
+    before: u64,
+    call: |lpir|::LoweredInst
+) -> bool {
+    let id: u64 = |lpir|::find_machine_by_spec(program, call.arg_a) as u64;
+    let start: u64 = call.arg_b as u64;
+    let end: u64 = start +| call.imm_u64;
+    transition {
+        id == 0 || id > program.machines.length || id > program.machine_result_lifetime_binder.length || id > program.machine_result_lifetime_params.length ->
+            false,
+        !program.machine_result_lifetime_binder[id - 1] || program.machines[id - 1].return_type != call.type_id || program.machines[id - 1].block_count == 0 ->
+            false,
+        start > end || end > program.args.length || end > program.arg_count as u64 || call.imm_u64 != program.machines[id - 1].param_count as u64 -> false,
+        _ -> select(@program.args[start..end], deps, before, program.machine_result_lifetime_params[id - 1], 0)
+    }
+
+    machine select(
+        args: @[u32],
+        deps: @mutable Dependencies,
+        before: u64,
+        mask: u64,
+        index: u64
+    ) -> bool
+        requires index <= args.length
+        terminates by args.length - index
+    {
+        transition {
+            mask == 0 -> true,
+            index == args.length -> false,
+            (mask & 1) != 0 && !require_source(deps, before, args[index]) -> false,
+            _ -> select(args, deps, before, mask >> 1, index + 1)
+        }
+    }
+}
+
+public machine satisfies_binder(
+    program: @|lpir|::LoweredProgram,
+    machine_idx: u32,
+    block_id: u32,
+    value_id: u32,
+    param_mask: u64
+) -> bool {
+    let id: u64 = value_id as u64;
+    let owner: u64 = machine_idx as u64;
+    let block: u64 = block_id as u64;
+    mutable deps: Dependencies;
+    deps.first = id;
+    transition {
+        owner == 0 || owner > program.machines.length || block == 0 || block > program.blocks.length -> false,
+        id == 0 || id > program.inst_count as u64 || id > program.insts.length || id > deps.required.length -> false,
+        _ -> {
+            deps.required[id - 1] = true;
+            walk(program, @mutable deps, program.machines[owner - 1], program.blocks[block - 1].inst_start as u64, param_mask, id)
+        }
+    }
+
+    machine walk(
+        program: @|lpir|::LoweredProgram,
+        deps: @mutable Dependencies,
+        owner: |lpir|::LoweredMachine,
+        start: u64,
+        mask: u64,
+        id: u64
+    ) -> bool
+        requires id <= program.insts.length && id <= deps.required.length
+        terminates by id
+    {
+        transition {
+            id == 0 || id < deps.first -> true,
+            deps.required[id - 1] && !producer(program, deps, owner, start, mask, id) -> false,
+            _ -> walk(program, deps, owner, start, mask, id - 1)
+        }
+    }
+
+    machine producer(
+        program: @|lpir|::LoweredProgram,
+        deps: @mutable Dependencies,
+        owner: |lpir|::LoweredMachine,
+        start: u64,
+        mask: u64,
+        id: u64
+    ) -> bool
+        requires id > 0 && id <= program.insts.length
+    {
+        let inst: |lpir|::LoweredInst = program.insts[id - 1];
+        let first: u64 = owner.param_start as u64;
+        let local: u64 = inst.arg_a as u64;
+        transition {
+            inst.op == |lpir|::OP_CONST_BYTES -> true,
+            inst.op == |lpir|::OP_CALL -> call_dependencies(program, deps, id, inst),
+            inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW -> require_source(deps, id, inst.arg_a),
+            inst.op != |lpir|::OP_PARAM && inst.op != |lpir|::OP_LOAD_LOCAL -> false,
+            local > first && local <= first + (owner.param_count as u64) -> {
+                let position: u64 = local - first - 1;
+                position < 64 && ((mask >> position) & 1) != 0
+            },
+            start >= id -> false,
+            _ -> require_source(deps, id, find_block_local_store(program, start, id - 1, inst.arg_a))
+        }
+    }
+
+    machine find_block_local_store(
+        program: @|lpir|::LoweredProgram,
+        start: u64,
+        cursor: u64,
+        local_id: u32
+    ) -> u32
+        requires start <= cursor && cursor <= program.insts.length
+        terminates by cursor - start
+    {
+        transition cursor == start {
+            true -> 0u32,
+            false -> {
+                let prev: |lpir|::LoweredInst = program.insts[cursor - 1u64];
+                transition prev.op == |lpir|::OP_STORE_LOCAL && prev.arg_a == local_id {
+                    true -> prev.arg_b,
+                    false -> find_block_local_store(program, start, cursor - 1u64, local_id)
+                }
+            }
+        }
+    }
+}
