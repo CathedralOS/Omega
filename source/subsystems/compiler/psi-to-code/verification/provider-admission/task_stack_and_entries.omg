@@ -649,7 +649,6 @@ public machine validate_and_compose_task_stack(
     ret_bytes: @mutable [u64],
     ret_align: @mutable [u64]
 ) -> StackResult
-    requires frames.length <= 64u64
     requires frames.length <= visit_state.length
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
     requires frames.length <= ret_bytes.length && frames.length <= ret_align.length

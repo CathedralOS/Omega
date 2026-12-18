@@ -135,30 +135,152 @@ data MatchSummary [copy] {
     machine_id: u64;
 }
 
+machine selected_row_lt(
+    a: SelectedAdapterRow,
+    b: SelectedAdapterRow
+) -> bool {
+    a.req_id < b.req_id || (a.req_id == b.req_id && (a.decl_id < b.decl_id || (a.decl_id == b.decl_id && (a.provider_id < b.provider_id || (a.provider_id == b.provider_id
+        && a.machine_id < b.machine_id)))))
+}
+
+machine selected_row_le(
+    a: SelectedAdapterRow,
+    b: SelectedAdapterRow
+) -> bool {
+    !selected_row_lt(b, a)
+}
+
+machine selected_is_nondecreasing(
+    selected: @[SelectedAdapterRow],
+    i: u64
+) -> bool
+    requires i >= 1u64 && i <= selected.length
+    terminates by selected.length - i
+{
+    transition i < selected.length {
+        false -> true,
+        true ->
+            match selected_row_le(selected[i - 1u64], selected[i]) {
+                false -> false,
+                true -> selected_is_nondecreasing(selected, i + 1u64)
+            }
+    }
+}
+
+machine boundaries_are_nondecreasing(
+    candidates: @[CandidateRow],
+    i: u64
+) -> bool
+    requires i >= 1u64 && i <= candidates.length
+    terminates by candidates.length - i
+{
+    transition i < candidates.length {
+        false -> true,
+        true ->
+            match candidates[i - 1u64].boundary <= candidates[i].boundary {
+                false -> false,
+                true -> boundaries_are_nondecreasing(candidates, i + 1u64)
+            }
+    }
+}
+
+machine binary_search_selected_req(
+    selected: @[SelectedAdapterRow],
+    req_id: u64,
+    lo: u64,
+    len: u64
+) -> bool
+    requires lo <= selected.length && len <= selected.length - lo
+    terminates by len
+{
+    transition len > 0u64 {
+        false -> false,
+        true -> {
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            let cur_req: u64 = selected[mid].req_id;
+            match cur_req == req_id {
+                true -> true,
+                false ->
+                    match cur_req < req_id {
+                        true -> binary_search_selected_req(selected, req_id, mid + 1u64, len - half - 1u64),
+                        false ->
+                            match half <= selected.length - lo {
+                                true -> binary_search_selected_req(selected, req_id, lo, half),
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine binary_search_selected_exact(
+    selected: @[SelectedAdapterRow],
+    cand: CandidateRow,
+    lo: u64,
+    len: u64
+) -> bool
+    requires lo <= selected.length && len <= selected.length - lo
+    terminates by len
+{
+    transition len > 0u64 {
+        false -> false,
+        true -> {
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            let s: SelectedAdapterRow = selected[mid];
+            let target: SelectedAdapterRow = SelectedAdapterRow {
+                req_id: cand.req_id,
+                decl_id: cand.decl_id,
+                provider_id: cand.provider_id,
+                machine_id: cand.machine_id
+            };
+            match s.req_id == cand.req_id && s.decl_id == cand.decl_id && s.provider_id == cand.provider_id && s.machine_id == cand.machine_id {
+                true -> true,
+                false ->
+                    match selected_row_lt(s, target) {
+                        true -> binary_search_selected_exact(selected, cand, mid + 1u64, len - half - 1u64),
+                        false ->
+                            match half <= selected.length - lo {
+                                true -> binary_search_selected_exact(selected, cand, lo, half),
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
 machine count_group_matches(
     candidates: @[CandidateRow],
     selected: @[SelectedAdapterRow],
+    selected_sorted: bool,
     i: u64,
     end: u64,
     count: u64,
     matched_machine: u64
 ) -> MatchSummary
     requires i <= end && end <= candidates.length
-    requires count <= 1000000u64
-    requires end - i <= 1000000u64
+    requires count <= 2u64
     terminates by end - i
 {
     transition i < end {
         false -> MatchSummary { match_count: count, machine_id: matched_machine },
-        _ ->
-            match candidate_matches_selected(candidates[i], selected, 0u64) {
+        _ -> {
+            let matched: bool = match selected_sorted {
+                true -> binary_search_selected_exact(selected, candidates[i], 0u64, selected.length),
+                false -> candidate_matches_selected(candidates[i], selected, 0u64)
+            };
+            match matched {
                 true ->
                     match count < 2u64 {
-                        true -> count_group_matches(candidates, selected, i + 1u64, end, count + 1u64, candidates[i].machine_id),
-                        _ -> count_group_matches(candidates, selected, i + 1u64, end, count, matched_machine)
+                        true -> count_group_matches(candidates, selected, selected_sorted, i + 1u64, end, count + 1u64, candidates[i].machine_id),
+                        _ -> count_group_matches(candidates, selected, selected_sorted, i + 1u64, end, count, matched_machine)
                     },
-                _ -> count_group_matches(candidates, selected, i + 1u64, end, count, matched_machine)
+                _ -> count_group_matches(candidates, selected, selected_sorted, i + 1u64, end, count, matched_machine)
             }
+        }
     }
 }
 
@@ -183,11 +305,12 @@ machine has_boundary_from(
 machine select_candidates_loop(
     candidates: @[CandidateRow],
     selected: @[SelectedAdapterRow],
+    boundaries_sorted: bool,
+    selected_sorted: bool,
     out_machines: @mutable [u64],
     i: u64,
     out_len: u64
 ) -> SelectResult
-    requires candidates.length <= 1024u64
     requires i <= candidates.length && out_len <= out_machines.length
     terminates by candidates.length - i
 {
@@ -199,14 +322,22 @@ machine select_candidates_loop(
             let end: u64 = group_end(candidates, boundary, i + 1u64);
             match end > i && end <= candidates.length && candidates.length - end < candidates.length - i {
                 false -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
-                _ ->
-                    match req_id == 0u64 || !all_same_req(candidates, req_id, i, end) || has_boundary_from(candidates, boundary, end) {
+                _ -> {
+                    let duplicate_later_group: bool = match boundaries_sorted {
+                        true -> false,
+                        false -> has_boundary_from(candidates, boundary, end)
+                    };
+                    match req_id == 0u64 || !all_same_req(candidates, req_id, i, end) || duplicate_later_group {
                         true -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
-                        _ ->
-                            match has_selected_for_req(selected, req_id, 0u64) {
+                        _ -> {
+                            let req_selected: bool = match selected_sorted {
+                                true -> binary_search_selected_req(selected, req_id, 0u64, selected.length),
+                                false -> has_selected_for_req(selected, req_id, 0u64)
+                            };
+                            match req_selected {
                                 false -> SelectResult { code: INST_MISSING_SELECTED, count: 0u64 },
                                 _ -> {
-                                    let ms: MatchSummary = count_group_matches(candidates, selected, i, end, 0u64, 0u64);
+                                    let ms: MatchSummary = count_group_matches(candidates, selected, selected_sorted, i, end, 0u64, 0u64);
                                     match ms.match_count == 0u64 {
                                         true -> SelectResult { code: INST_MISMATCH, count: 0u64 },
                                         _ ->
@@ -217,28 +348,45 @@ machine select_candidates_loop(
                                                         false -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
                                                         _ -> {
                                                             out_machines[out_len] = ms.machine_id;
-                                                            select_candidates_loop(candidates, selected, out_machines, end, out_len + 1u64)
+                                                            select_candidates_loop(
+                                                                candidates,
+                                                                selected,
+                                                                boundaries_sorted,
+                                                                selected_sorted,
+                                                                out_machines,
+                                                                end,
+                                                                out_len + 1u64
+                                                            )
                                                         }
                                                     }
                                             }
                                     }
                                 }
                             }
+                        }
                     }
+                }
             }
         }
     }
 }
 
-// Expects `candidates` grouped by `boundary`.
+// Expects `candidates` grouped by `boundary`. Uses O(C) sorted-boundary and
+// O(log S) binary-search fast paths when `candidates` and `selected` are sorted.
 public machine select_provider_candidates(
     candidates: @[CandidateRow],
     selected: @[SelectedAdapterRow],
     out_machines: @mutable [u64]
-) -> SelectResult
-    requires candidates.length <= 1024u64
-{
-    select_candidates_loop(candidates, selected, out_machines, 0u64, 0u64)
+) -> SelectResult {
+    let boundaries_sorted: bool = match candidates.length <= 1u64 {
+        true -> true,
+        false -> boundaries_are_nondecreasing(candidates, 1u64)
+    };
+    let selected_sorted: bool = match selected.length <= 1u64 {
+        true -> true,
+        false -> selected_is_nondecreasing(selected, 1u64)
+    };
+    select_candidates_loop(candidates, selected, boundaries_sorted, selected_sorted, out_machines, 0u64, 0u64)
 }
 
 machine has_supplied_req_from(

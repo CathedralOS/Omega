@@ -239,9 +239,7 @@ public machine verify_provider_admission_gates(
     out_selected_machines: @mutable [u64],
     exact_plans: @[|prov_install|::ExactPlanRow],
     supplied_imports: @[|prov_install|::SuppliedImportRow]
-) -> AdmissionCheckResult
-    requires candidates.length <= 1024u64
-{
+) -> AdmissionCheckResult {
     let review_status: u32 = |prov_admission|::validate_review_context_tables(review_boundaries, mechanism_boundaries, native_binding_boundaries);
     transition review_status != |prov_admission|::CTX_OK {
         true -> AdmissionCheckResult {
