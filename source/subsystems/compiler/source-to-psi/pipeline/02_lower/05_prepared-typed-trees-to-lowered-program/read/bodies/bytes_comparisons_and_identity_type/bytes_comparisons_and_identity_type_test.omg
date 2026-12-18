@@ -360,3 +360,152 @@ public machine test_bytes_comparisons_and_identity_type_entrypoints_wiring()
     require_ok(|entry|::identity_template_should_substitute(false, true, 50u64, @bindings[..]));
     require_ok(!|entry|::identity_template_should_substitute(false, false, 50u64, @bindings[..]));
 }
+
+machine fill_u64_const_loop(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_u64_const_loop(buf, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_match_arms_and_wide_identity_type_args()
+    satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
+    crashes? Trap
+{
+    // 1. 90-arm match expression (> old 64-slot stack cap) with match target at arm 89.
+    let math_nodes: [|bc|::ClauseExprRow; 4] = [
+        |bc|::ClauseExprRow { kind: |bc|::EXPR_OTHER, left_or_operand: 0u64, right_idx: 0u64, arm_start: 0u64, arm_len: 0u64 },
+        |bc|::ClauseExprRow { kind: |bc|::EXPR_EMBED_OR_INT_MATH, left_or_operand: 0u64, right_idx: 0u64, arm_start: 0u64, arm_len: 0u64 },
+        |bc|::ClauseExprRow { kind: |bc|::EXPR_BINARY_DIVIDE, left_or_operand: 0u64, right_idx: 0u64, arm_start: 0u64, arm_len: 0u64 },
+        |bc|::ClauseExprRow { kind: |bc|::EXPR_MATCH, left_or_operand: 0u64, right_idx: 0u64, arm_start: 0u64, arm_len: 90u64 }
+    ];
+    mutable arms: [u64; 90];
+    fill_u64_const_loop(@mutable arms[..], 0u64, 0u64);
+    arms[89u64] = 1u64;
+
+    mutable wide_stack: [u64; 96];
+    let m_ok: |bc|::ClassifyResult = |bc|::classify_mathematical_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[..]);
+    require_ok(m_ok.matched && m_ok.used_stack && !m_ok.overflow);
+
+    // Negative twin: undersized 64-slot stack fails closed with overflow = true.
+    let m_ovf: |bc|::ClassifyResult = |bc|::classify_mathematical_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[0u64..64u64]);
+    require_ok(m_ovf.overflow && m_ovf.used_stack && !m_ovf.matched);
+
+    // Rational classifier over 90 arms with EXPR_BINARY_DIVIDE at arm 89.
+    arms[89u64] = 2u64;
+    let r_ok: |bc|::ClassifyResult = |bc|::classify_rational_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[..]);
+    require_ok(r_ok.matched && r_ok.used_stack && !r_ok.overflow);
+    let r_ovf: |bc|::ClassifyResult = |bc|::classify_rational_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[0u64..64u64]);
+    require_ok(r_ovf.overflow && r_ovf.used_stack && !r_ovf.matched);
+
+    // Clearing arm 89 returns matched = false, overflow = false.
+    arms[89u64] = 0u64;
+    let r_none: |bc|::ClassifyResult = |bc|::classify_rational_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[..]);
+    require_ok(!r_none.matched && r_none.used_stack && !r_none.overflow);
+
+    // 2. Generic identity type application with 24 type arguments (> old 16-slot stack cap).
+    // 0: Generic root with 24 type params; 1: valid bound type param T (sym=30); 2: TYREF_UNSUPPORTED.
+    let refs: [|it|::TypeRefRow; 3] = [
+        |it|::TypeRefRow {
+            kind: |it|::TYREF_GENERIC,
+            symbol: 10u64,
+            symbol_valid: true,
+            is_type_param: false,
+            has_data_def: true,
+            def_lifetime_count: 0u64,
+            def_type_param_count: 24u64,
+            def_all_params_are_type: true,
+            lifetime_arg_count: 0u64,
+            arg_start: 0u64,
+            arg_len: 24u64
+        },
+        |it|::TypeRefRow {
+            kind: |it|::TYREF_NAMED,
+            symbol: 30u64,
+            symbol_valid: true,
+            is_type_param: true,
+            has_data_def: false,
+            def_lifetime_count: 0u64,
+            def_type_param_count: 0u64,
+            def_all_params_are_type: true,
+            lifetime_arg_count: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |it|::TypeRefRow {
+            kind: |it|::TYREF_UNSUPPORTED,
+            symbol: 0u64,
+            symbol_valid: true,
+            is_type_param: false,
+            has_data_def: false,
+            def_lifetime_count: 0u64,
+            def_type_param_count: 0u64,
+            def_all_params_are_type: true,
+            lifetime_arg_count: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        }
+    ];
+    mutable arg_refs: [u64; 24];
+    fill_u64_const_loop(@mutable arg_refs[..], 1u64, 0u64);
+    let empty_scope: [u64; 1] = [999u64];
+    let bindings: [|it|::BindingRow; 1] = [|it|::BindingRow { parameter: 30u64, is_type_binding: true }];
+    let empty_sel: [|it|::SelectionSpanRow; 0] = [];
+    mutable id_stack: [u64; 32];
+
+    let wide_id: |it|::IdentityTypeCheckResult = |it|::check_identity_type_application_with_scratch(
+        @refs[..],
+        @arg_refs[..],
+        0u64,
+        @empty_scope[..],
+        @bindings[..],
+        1u64,
+        100u64,
+        14u64,
+        @empty_sel[..],
+        @mutable id_stack[..]
+    );
+    require_ok(wide_id.status == |bc|::STATUS_OK && wide_id.used_stack);
+
+    // Negative twin 1: unsupported type arg at index 0 (pushed last in reverse!) is caught as STATUS_UNSERVED.
+    arg_refs[0u64] = 2u64;
+    let wide_bad_arg: |it|::IdentityTypeCheckResult = |it|::check_identity_type_application_with_scratch(
+        @refs[..],
+        @arg_refs[..],
+        0u64,
+        @empty_scope[..],
+        @bindings[..],
+        1u64,
+        100u64,
+        14u64,
+        @empty_sel[..],
+        @mutable id_stack[..]
+    );
+    require_ok(wide_bad_arg.status == |bc|::STATUS_UNSERVED);
+
+    // Negative twin 2: legacy 16-slot wrapper MUST fail closed with STATUS_FOREIGN instead of silently
+    // dropping arg 0 and returning STATUS_OK!
+    let legacy_ovf: |it|::IdentityTypeCheckResult = |it|::check_identity_type_application(
+        @refs[..],
+        @arg_refs[..],
+        0u64,
+        @empty_scope[..],
+        @bindings[..],
+        1u64,
+        100u64,
+        14u64,
+        @empty_sel[..]
+    );
+    require_ok(legacy_ovf.status == |bc|::STATUS_FOREIGN && legacy_ovf.used_stack);
+}
+

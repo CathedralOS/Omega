@@ -78,31 +78,47 @@ machine in_type_bindings_loop(
     }
 }
 
+data PushArgsResult [copy] {
+    sp: u64;
+    overflow: bool;
+}
+
 machine push_rev_args_loop(
     arg_refs: @[u64],
     start: u64,
     rem: u64,
     stack: @mutable [u64],
     sp: u64
-) -> u64
+) -> PushArgsResult
     requires start <= arg_refs.length && rem <= arg_refs.length - start
-    requires sp <= stack.length && stack.length <= 64u64
-    ensures result <= stack.length
+    requires sp <= stack.length
+    ensures result.sp <= stack.length
     terminates by rem
 {
-    match rem == 0u64 || sp >= stack.length {
-        true -> sp,
-        false -> {
-            let arg_idx: u64 = start + (rem - 1u64);
-            match arg_idx < arg_refs.length {
-                false -> sp,
+    match rem == 0u64 {
+        true -> PushArgsResult { sp: sp, overflow: false },
+        false ->
+            match sp < stack.length {
+                false -> PushArgsResult { sp: sp, overflow: true },
                 true -> {
-                    stack[sp] = arg_refs[arg_idx];
-                    push_rev_args_loop(arg_refs, start, rem - 1u64, stack, sp + 1u64)
+                    let arg_idx: u64 = start + (rem - 1u64);
+                    match arg_idx < arg_refs.length {
+                        false -> PushArgsResult { sp: sp, overflow: true },
+                        true -> {
+                            stack[sp] = arg_refs[arg_idx];
+                            push_rev_args_loop(arg_refs, start, rem - 1u64, stack, sp + 1u64)
+                        }
+                    }
                 }
             }
-        }
     }
+}
+
+machine compute_identity_step_budget(
+    refs_len: u64,
+    args_len: u64
+) -> u64 {
+    1u64 +| (refs_len *| 2u64) +| args_len
 }
 
 machine check_nested_loop(
@@ -120,7 +136,7 @@ machine check_nested_loop(
     steps_left: u64
 ) -> IdentityTypeCheckResult
     requires sel_idx <= selections.length
-    requires sp <= stack.length && stack.length <= 64u64
+    requires sp <= stack.length
     terminates by steps_left
 {
     match sp == 0u64 {
@@ -216,27 +232,36 @@ machine check_nested_loop(
                                                                                                 used_stack: true
                                                                                             },
                                                                                         false -> {
-                                                                                            let pushed: u64 = push_rev_args_loop(
+                                                                                            let pushed: PushArgsResult = push_rev_args_loop(
                                                                                                 arg_refs,
                                                                                                 r.arg_start,
                                                                                                 r.arg_len,
                                                                                                 stack,
                                                                                                 next_sp
                                                                                             );
-                                                                                            check_nested_loop(
-                                                                                                refs,
-                                                                                                arg_refs,
-                                                                                                scope_syms,
-                                                                                                bindings,
-                                                                                                call_source_id,
-                                                                                                call_end,
-                                                                                                selections,
-                                                                                                sel_idx + 1u64,
-                                                                                                sel.end,
-                                                                                                stack,
-                                                                                                pushed,
-                                                                                                steps_left - 1u64
-                                                                                            )
+                                                                                            match pushed.overflow {
+                                                                                                true ->
+                                                                                                    IdentityTypeCheckResult {
+                                                                                                        status: |bc|::STATUS_FOREIGN,
+                                                                                                        consumed_selections: sel_idx,
+                                                                                                        used_stack: true
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    check_nested_loop(
+                                                                                                        refs,
+                                                                                                        arg_refs,
+                                                                                                        scope_syms,
+                                                                                                        bindings,
+                                                                                                        call_source_id,
+                                                                                                        call_end,
+                                                                                                        selections,
+                                                                                                        sel_idx + 1u64,
+                                                                                                        sel.end,
+                                                                                                        stack,
+                                                                                                        pushed.sp,
+                                                                                                        steps_left - 1u64
+                                                                                                    )
+                                                                                            }
                                                                                         }
                                                                                     }
                                                                                 }
@@ -324,9 +349,10 @@ machine check_nested_loop(
     }
 }
 
-// Mirrors Program::check_identity_type_application with a zero-stack fast path
-// for non-generic Named roots (selections assumed sorted by start).
-public machine check_identity_type_application(
+// Unbounded scratch-backed port of Program::check_identity_type_application,
+// preserving the zero-stack fast path for non-generic Named roots and failing
+// closed with STATUS_FOREIGN if `stack` overflows while pushing generic args.
+public machine check_identity_type_application_with_scratch(
     refs: @[TypeRefRow],
     arg_refs: @[u64],
     root_idx: u64,
@@ -335,7 +361,8 @@ public machine check_identity_type_application(
     call_source_id: u64,
     call_end: u64,
     head_end: u64,
-    selections: @[SelectionSpanRow]
+    selections: @[SelectionSpanRow],
+    stack: @mutable [u64]
 ) -> IdentityTypeCheckResult {
     match root_idx >= refs.length {
         true -> IdentityTypeCheckResult {
@@ -397,39 +424,30 @@ public machine check_identity_type_application(
                                                                 used_stack: false
                                                             },
                                                         false -> {
-                                                            mutable stack: [u64; 16] = [
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64,
-                                                                0u64
-                                                            ];
-                                                            let sp: u64 = push_rev_args_loop(arg_refs, root.arg_start, root.arg_len, @mutable stack[..], 0u64);
-                                                            check_nested_loop(
-                                                                refs,
-                                                                arg_refs,
-                                                                scope_syms,
-                                                                bindings,
-                                                                call_source_id,
-                                                                call_end,
-                                                                selections,
-                                                                0u64,
-                                                                head_end,
-                                                                @mutable stack[..],
-                                                                sp,
-                                                                64u64
-                                                            )
+                                                            let pushed: PushArgsResult = push_rev_args_loop(arg_refs, root.arg_start, root.arg_len, stack, 0u64);
+                                                            match pushed.overflow {
+                                                                true ->
+                                                                    IdentityTypeCheckResult {
+                                                                        status: |bc|::STATUS_FOREIGN,
+                                                                        consumed_selections: 0u64,
+                                                                        used_stack: true
+                                                                    },
+                                                                false ->
+                                                                    check_nested_loop(
+                                                                        refs,
+                                                                        arg_refs,
+                                                                        scope_syms,
+                                                                        bindings,
+                                                                        call_source_id,
+                                                                        call_end,
+                                                                        selections,
+                                                                        0u64,
+                                                                        head_end,
+                                                                        stack,
+                                                                        pushed.sp,
+                                                                        compute_identity_step_budget(refs.length, arg_refs.length)
+                                                                    )
+                                                            }
                                                         }
                                                     }
                                             }
@@ -439,6 +457,34 @@ public machine check_identity_type_application(
             }
         }
     }
+}
+
+// Mirrors Program::check_identity_type_application with a zero-stack fast path
+// for non-generic Named roots (legacy 16-slot stack wrapper).
+public machine check_identity_type_application(
+    refs: @[TypeRefRow],
+    arg_refs: @[u64],
+    root_idx: u64,
+    scope_syms: @[u64],
+    bindings: @[BindingRow],
+    call_source_id: u64,
+    call_end: u64,
+    head_end: u64,
+    selections: @[SelectionSpanRow]
+) -> IdentityTypeCheckResult {
+    mutable stack: [u64; 16];
+    check_identity_type_application_with_scratch(
+        refs,
+        arg_refs,
+        root_idx,
+        scope_syms,
+        bindings,
+        call_source_id,
+        call_end,
+        head_end,
+        selections,
+        @mutable stack[..]
+    )
 }
 
 // Mirrors the !applied early check in Program::identity_in_template before
