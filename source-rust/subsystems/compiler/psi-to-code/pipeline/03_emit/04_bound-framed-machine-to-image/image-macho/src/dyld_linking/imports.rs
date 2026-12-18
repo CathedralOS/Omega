@@ -310,22 +310,26 @@ pub(crate) fn validate_import_thunk_footprints(
     Ok(())
 }
 
-pub(crate) fn macho_bind_info_for_segment(
+pub(crate) fn bind_info_size(thunks: &[MachoImportThunk]) -> usize {
+    // Six fixed bytes per bind, the symbol, the offset and one final DONE.
+    thunks
+        .iter()
+        .map(|thunk| 6 + thunk.bind_symbol.len() + super::uleb128_len(thunk.data_offset as u64))
+        .sum::<usize>()
+        + usize::from(!thunks.is_empty())
+}
+
+pub(crate) fn write_macho_bind_info_for_segment(
+    bytes: &mut Vec<u8>,
     thunks: &[MachoImportThunk],
     data_segment: u8,
-) -> Result<Vec<u8>, Diagnostic> {
+) -> Result<(), Diagnostic> {
     if data_segment > 0xf {
         return Err(
             Diagnostic::error("Mach-O bind segment index exceeds its four-bit immediate")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed),
         );
     }
-    let capacity: usize = thunks
-        .iter()
-        .map(|thunk| thunk.bind_symbol.len() + 10)
-        .sum::<usize>()
-        + usize::from(!thunks.is_empty());
-    let mut bytes = Vec::with_capacity(capacity);
 
     for thunk in thunks {
         if thunk.dylib_ordinal == 0 || thunk.dylib_ordinal > 0xf {
@@ -348,14 +352,14 @@ pub(crate) fn macho_bind_info_for_segment(
         bytes.push(0);
         bytes.push(0x51); // SET_TYPE_IMM | BIND_TYPE_POINTER
         bytes.push(0x70 | data_segment); // SET_SEGMENT_AND_OFFSET_ULEB | exact __DATA index.
-        write_uleb128(&mut bytes, thunk.data_offset as u64);
+        write_uleb128(bytes, thunk.data_offset as u64);
         bytes.push(0x90); // DO_BIND
     }
     if !thunks.is_empty() {
         bytes.push(0);
     }
 
-    Ok(bytes)
+    Ok(())
 }
 
 pub fn validate_macho_import_binding_pairing(

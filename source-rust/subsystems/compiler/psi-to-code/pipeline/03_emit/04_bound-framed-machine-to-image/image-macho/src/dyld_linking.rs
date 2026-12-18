@@ -16,6 +16,10 @@ pub(crate) mod loader_mapping;
 
 pub(crate) mod rebases;
 
+pub(crate) fn uleb128_len(value: u64) -> usize {
+    ((64 - value.leading_zeros()).max(1) as usize).div_ceil(7)
+}
+
 pub(crate) fn write_uleb128(bytes: &mut Vec<u8>, mut value: u64) {
     if value < 0x80 {
         bytes.push(value as u8);

@@ -1,6 +1,6 @@
 use super::{
-    install_import_thunks, macho_bind_info_for_segment, patch_import_thunks,
-    validate_import_thunk_footprints,
+    install_import_thunks, patch_import_thunks, validate_import_thunk_footprints,
+    write_macho_bind_info_for_segment,
 };
 use crate::dyld_linking::load_commands::write_macho_load_dylib_command;
 use crate::isa::MachoIsa;
@@ -224,8 +224,9 @@ fn normalized_macho_locator_emits_exact_raw_load_and_bind_bytes() {
         &load_command[24..24 + install_name.len()],
         install_name.as_slice()
     );
-    let bind_info =
-        macho_bind_info_for_segment(&imports.thunks, 2).expect("executable DATA segment fits");
+    let mut bind_info = Vec::new();
+    write_macho_bind_info_for_segment(&mut bind_info, &imports.thunks, 2)
+        .expect("executable DATA segment fits");
     let mut expected_prefix = vec![0x12, 0x40];
     expected_prefix.extend(&bind_symbol);
     expected_prefix.push(0);
@@ -397,26 +398,29 @@ fn bind_info_rejects_invalid_ordinal_and_empty_or_nul_symbol() {
         library: b"/usr/lib/libSystem.B.dylib".to_vec(),
         dylib_ordinal: 1,
     };
-    assert!(macho_bind_info_for_segment(std::slice::from_ref(&valid_thunk), 2).is_ok());
+    assert!(
+        write_macho_bind_info_for_segment(&mut Vec::new(), std::slice::from_ref(&valid_thunk), 2)
+            .is_ok()
+    );
 
     let mut zero_ordinal = valid_thunk.clone();
     zero_ordinal.dylib_ordinal = 0;
-    let err = macho_bind_info_for_segment(&[zero_ordinal], 2).unwrap_err();
+    let err = write_macho_bind_info_for_segment(&mut Vec::new(), &[zero_ordinal], 2).unwrap_err();
     assert!(err.message.contains("dylib ordinal"));
 
     let mut high_ordinal = valid_thunk.clone();
     high_ordinal.dylib_ordinal = 16;
-    let err = macho_bind_info_for_segment(&[high_ordinal], 2).unwrap_err();
+    let err = write_macho_bind_info_for_segment(&mut Vec::new(), &[high_ordinal], 2).unwrap_err();
     assert!(err.message.contains("dylib ordinal"));
 
     let mut empty_sym = valid_thunk.clone();
     empty_sym.bind_symbol.clear();
-    let err = macho_bind_info_for_segment(&[empty_sym], 2).unwrap_err();
+    let err = write_macho_bind_info_for_segment(&mut Vec::new(), &[empty_sym], 2).unwrap_err();
     assert!(err.message.contains("bind symbol"));
 
     let mut nul_sym = valid_thunk;
     nul_sym.bind_symbol = b"_wr\0ite".to_vec();
-    let err = macho_bind_info_for_segment(&[nul_sym], 2).unwrap_err();
+    let err = write_macho_bind_info_for_segment(&mut Vec::new(), &[nul_sym], 2).unwrap_err();
     assert!(err.message.contains("bind symbol"));
 }
 
