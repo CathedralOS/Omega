@@ -491,3 +491,142 @@ public machine test_wired_all_boundary_access_permissions_entrypoints()
     let helpers: [u64; 1] = [10u64];
     assert_true(|entry|::boundary_access_is_entry_machine(true, true, false, 1u64, @helpers[..], 0u64));
 }
+
+machine insert_exposed_desc_loop(
+    positions: @mutable [u64],
+    len: u64,
+    step: u64,
+    total: u64
+) -> u64
+    requires step <= total && total <= 64u64
+    terminates by total - step
+    crashes? Trap
+{
+    transition step < total {
+        false -> len,
+        true -> {
+            let pos_id: u64 = (total - step) * 3u64;
+            let res: |iet|::ExposedInsertSliceResult = |entry|::boundary_access_exposed_insert_slice(positions, len, pos_id);
+            assert_true(res.inserted && res.next_len == step + 1u64);
+            insert_exposed_desc_loop(positions, res.next_len, step + 1u64, total)
+        }
+    }
+}
+
+machine enter_subjects_desc_loop(
+    rows: @mutable [|iet|::SubjectVisitRow],
+    len: u64,
+    step: u64,
+    total: u64
+) -> u64
+    requires step <= total && total <= 64u64
+    terminates by total - step
+    crashes? Trap
+{
+    transition step < total {
+        false -> len,
+        true -> {
+            let sid: u64 = (total - step) * 2u64;
+            let res: |iet|::VisitEnterSliceResult = |entry|::boundary_access_visit_enter_slice(rows, len, sid, false);
+            assert_true(res.status == |iet|::VISIT_NEW && res.next_len == step + 1u64);
+            enter_subjects_desc_loop(rows, res.next_len, step + 1u64, total)
+        }
+    }
+}
+
+machine fill_chain_edges_79(
+    edges: @mutable [|iet|::FlowEdge],
+    idx: u64
+)
+    requires edges.length == 79u64 && idx <= 79u64
+    terminates by 79u64 - idx
+{
+    transition idx < 79u64 {
+        false -> {},
+        true -> {
+            edges[idx] = |iet|::FlowEdge { from: idx + 1u64, target: idx + 2u64 };
+            fill_chain_edges_79(edges, idx + 1u64)
+        }
+    }
+}
+
+machine fill_helpers_40(
+    helpers: @mutable [u64],
+    sep: @mutable [u64],
+    idx: u64
+)
+    requires helpers.length == 40u64 && sep.length == 40u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        false -> {},
+        true -> {
+            helpers[idx] = idx * 2u64;
+            sep[idx] = idx * 4u64;
+            fill_helpers_40(helpers, sep, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_isolated_exposure_and_visit_tables_past_32()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+{
+    // 1. Exposed slice scales past IE_MAX_NODES=32 (48 distinct sorted positions).
+    mutable exposed48: [u64; 48];
+    let exp_len: u64 = insert_exposed_desc_loop(@mutable exposed48[..], 0u64, 0u64, 48u64);
+    assert_true(exp_len == 48u64);
+    assert_true(|entry|::boundary_access_exposed_contains_slice(@exposed48[..], exp_len, 144u64));
+    assert_true(!|entry|::boundary_access_exposed_contains_slice(@exposed48[..], exp_len, 145u64));
+
+    // Negative twin: duplicate insert and 49th overflow fail closed without mutating length.
+    let exp_dup: |iet|::ExposedInsertSliceResult = |entry|::boundary_access_exposed_insert_slice(@mutable exposed48[..], exp_len, 3u64);
+    assert_true(!exp_dup.inserted && exp_dup.next_len == 48u64);
+    let exp_full: |iet|::ExposedInsertSliceResult = |entry|::boundary_access_exposed_insert_slice(@mutable exposed48[..], exp_len, 999u64);
+    assert_true(!exp_full.inserted && exp_full.next_len == 48u64);
+
+    // 2. SubjectVisitRow slice scales past IE_MAX_NODES=32 (48 distinct subjects).
+    mutable visits48: [|iet|::SubjectVisitRow; 48];
+    let vis_len: u64 = enter_subjects_desc_loop(@mutable visits48[..], 0u64, 0u64, 48u64);
+    assert_true(vis_len == 48u64);
+    let vis_cyc: |iet|::VisitEnterSliceResult = |entry|::boundary_access_visit_enter_slice(@mutable visits48[..], vis_len, 96u64, false);
+    assert_true(vis_cyc.status == |iet|::VISIT_CYCLE && vis_cyc.next_len == 48u64);
+    assert_true(|entry|::boundary_access_visit_complete_slice(@mutable visits48[..], vis_len, 96u64));
+    let vis_done: |iet|::VisitEnterSliceResult = |entry|::boundary_access_visit_enter_slice(@mutable visits48[..], vis_len, 96u64, false);
+    assert_true(vis_done.status == |iet|::VISIT_DONE && vis_done.next_len == 48u64);
+
+    // Negative twin: 49th distinct subject fails closed with VISIT_FULL.
+    let vis_full: |iet|::VisitEnterSliceResult = |entry|::boundary_access_visit_enter_slice(@mutable visits48[..], vis_len, 999u64, false);
+    assert_true(vis_full.status == |iet|::VISIT_FULL && vis_full.next_len == 48u64);
+
+    // Negative twin: unsorted visit rows fail closed on both enter and complete.
+    mutable bad_vis: [|iet|::SubjectVisitRow; 3];
+    bad_vis[0u64] = |iet|::SubjectVisitRow { subject_id: 20u64, completed: false };
+    bad_vis[1u64] = |iet|::SubjectVisitRow { subject_id: 10u64, completed: false };
+    assert_true(|entry|::boundary_access_visit_enter_slice(@mutable bad_vis[..], 2u64, 30u64, false).status == |iet|::VISIT_FULL);
+    assert_true(!|entry|::boundary_access_visit_complete_slice(@mutable bad_vis[..], 2u64, 10u64));
+
+    // 3. filter_isolated_with_scratch scales past IE_MAX_WORK=64 (80-node flow chain).
+    mutable chain79: [|iet|::FlowEdge; 79];
+    fill_chain_edges_79(@mutable chain79[..], 0u64);
+    let seed1: [u64; 1] = [1u64];
+    mutable cands: [|iet|::CandidateRow; 2];
+    cands[0u64] = |iet|::CandidateRow { position: 80u64, payload: 10u64 };
+    cands[1u64] = |iet|::CandidateRow { position: 999u64, payload: 20u64 };
+    mutable scratch80: [u64; 80];
+    let kept: u64 = |entry|::boundary_access_filter_isolated_with_scratch(@seed1[..], @chain79[..], @mutable cands[..], 2u64, @mutable scratch80[..]);
+    assert_true(kept == 1u64 && cands[0u64].position == 999u64);
+
+    // Negative twin: undersized exposure scratch (79 < 80) fails closed to 0 kept candidates.
+    mutable scratch79: [u64; 79];
+    let kept_ovf: u64 = |entry|::boundary_access_filter_isolated_with_scratch(@seed1[..], @chain79[..], @mutable cands[..], 1u64, @mutable scratch79[..]);
+    assert_true(kept_ovf == 0u64);
+
+    // 4. filter_private_helpers filters 40 helpers against 40 sorted separately_callable entries.
+    mutable helpers40: [u64; 40];
+    mutable sep40: [u64; 40];
+    fill_helpers_40(@mutable helpers40[..], @mutable sep40[..], 0u64);
+    let rem_helpers: u64 = |entry|::boundary_access_filter_private_helpers(@mutable helpers40[..], 40u64, @sep40[..]);
+    // Even multiples of 4 (0, 4, ..., 76 -> 20 items) are removed, leaving 20 items (2, 6, ..., 78).
+    assert_true(rem_helpers == 20u64 && helpers40[0u64] == 2u64 && helpers40[19u64] == 78u64);
+}

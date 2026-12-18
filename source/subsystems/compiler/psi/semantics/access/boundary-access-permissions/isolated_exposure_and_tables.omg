@@ -99,6 +99,19 @@ machine u64_slice_sorted(
     }
 }
 
+machine sorted_u64_contains_validated(
+    xs: @[u64],
+    target: u64
+) -> bool
+    reaches none
+{
+    let pos: u64 = u64_lower_bound(xs, 0u64, xs.length, target);
+    match pos < xs.length {
+        true -> xs[pos] == target,
+        false -> false
+    }
+}
+
 public machine sorted_u64_contains(
     xs: @[u64],
     target: u64
@@ -107,29 +120,33 @@ public machine sorted_u64_contains(
 {
     match u64_slice_sorted(xs) {
         false -> false,
-        true -> {
-            let pos: u64 = u64_lower_bound(xs, 0u64, xs.length, target);
-            match pos < xs.length {
-                true -> xs[pos] == target,
-                false -> false
-            }
-        }
+        true -> sorted_u64_contains_validated(xs, target)
     }
 }
 
-machine exposed_shift_right(
-    set: @mutable ExposedSet,
+public data ExposedInsertSliceResult [copy] {
+    inserted: bool;
+    next_len: u64;
+}
+
+public data VisitEnterSliceResult [copy] {
+    status: u8;
+    next_len: u64;
+}
+
+machine exposed_slice_shift_right(
+    positions: @mutable [u64],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur && cur < IE_MAX_NODES
+    requires pos <= cur && cur < positions.length
     reaches none
     terminates by cur - pos
 {
     transition cur > pos {
         true -> {
-            set.positions[cur] = set.positions[cur - 1u64];
-            exposed_shift_right(set, pos, cur - 1u64)
+            positions[cur] = positions[cur - 1u64];
+            exposed_slice_shift_right(positions, pos, cur - 1u64)
         },
         _ -> {}
     }
@@ -143,6 +160,20 @@ public machine exposed_reset(
     set.len = 0u64;
 }
 
+/// Unbounded slice-backed membership check over sorted `positions[0..len]`.
+public machine exposed_contains_slice(
+    positions: @[u64],
+    len: u64,
+    pos_id: u64
+) -> bool
+    reaches none
+{
+    transition len > 0u64 && len <= positions.length {
+        true -> sorted_u64_contains(@positions[0u64..len], pos_id),
+        _ -> false
+    }
+}
+
 public machine exposed_contains(
     set: @ExposedSet,
     pos_id: u64
@@ -150,9 +181,47 @@ public machine exposed_contains(
     reaches none
 {
     let len: u64 = set.len;
-    transition len > 0u64 && len <= IE_MAX_NODES {
-        true -> sorted_u64_contains(@set.positions[0u64..len], pos_id),
-        _ -> false
+    exposed_contains_slice(@set.positions[..], len, pos_id)
+}
+
+/// Unbounded slice-backed sorted insertion into `positions[0..len]`.
+/// Fails closed (`inserted == false`, `next_len == len`) on unsorted input,
+/// duplicate entry, or capacity exhaustion.
+public machine exposed_insert_slice(
+    positions: @mutable [u64],
+    len: u64,
+    pos_id: u64
+) -> ExposedInsertSliceResult
+    reaches none
+{
+    let unchanged: ExposedInsertSliceResult = ExposedInsertSliceResult { inserted: false, next_len: len };
+    transition len <= positions.length {
+        true -> {
+            transition u64_slice_sorted(@positions[0u64..len]) {
+                false -> unchanged,
+                true -> {
+                    let pos: u64 = u64_lower_bound(@positions[0u64..len], 0u64, len, pos_id);
+                    let hit: bool = match pos < len {
+                        true -> positions[pos] == pos_id,
+                        _ -> false
+                    };
+                    transition hit {
+                        true -> unchanged,
+                        _ -> {
+                            transition len < positions.length && pos <= len {
+                                true -> {
+                                    exposed_slice_shift_right(positions, pos, len);
+                                    positions[pos] = pos_id;
+                                    ExposedInsertSliceResult { inserted: true, next_len: len + 1u64 }
+                                },
+                                _ -> unchanged
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> unchanged
     }
 }
 
@@ -163,30 +232,9 @@ public machine exposed_insert(
     reaches none
 {
     let len: u64 = set.len;
-    transition len <= IE_MAX_NODES {
-        true -> {
-            let pos: u64 = u64_lower_bound(@set.positions[0u64..len], 0u64, len, pos_id);
-            let hit: bool = match pos < len {
-                true -> set.positions[pos] == pos_id,
-                _ -> false
-            };
-            transition hit {
-                true -> false,
-                _ -> {
-                    transition len < IE_MAX_NODES && pos <= len {
-                        true -> {
-                            exposed_shift_right(set, pos, len);
-                            set.positions[pos] = pos_id;
-                            set.len = len + 1u64;
-                            true
-                        },
-                        _ -> false
-                    }
-                }
-            }
-        },
-        _ -> false
-    }
+    let res: ExposedInsertSliceResult = exposed_insert_slice(@mutable set.positions[..], len, pos_id);
+    set.len = res.next_len;
+    res.inserted
 }
 
 // The prefix before the cursor is also the visited set. Positions can be
@@ -396,21 +444,110 @@ machine visit_lower_bound(
     }
 }
 
-machine visit_shift_right(
-    tbl: @mutable SubjectVisitTable,
+machine visit_rows_strictly_sorted_loop(
+    rows: @[SubjectVisitRow],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= rows.length
+    reaches none
+    terminates by rows.length - idx
+{
+    match idx >= rows.length {
+        true -> true,
+        false ->
+            match rows[idx - 1u64].subject_id < rows[idx].subject_id {
+                false -> false,
+                true -> visit_rows_strictly_sorted_loop(rows, idx + 1u64)
+            }
+    }
+}
+
+machine visit_rows_strictly_sorted(
+    rows: @[SubjectVisitRow]
+) -> bool
+    reaches none
+{
+    match rows.length <= 1u64 {
+        true -> true,
+        false -> visit_rows_strictly_sorted_loop(rows, 1u64)
+    }
+}
+
+machine visit_slice_shift_right(
+    rows: @mutable [SubjectVisitRow],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur && cur < IE_MAX_NODES
+    requires pos <= cur && cur < rows.length
     reaches none
     terminates by cur - pos
 {
     transition cur > pos {
         true -> {
-            tbl.rows[cur] = tbl.rows[cur - 1u64];
-            visit_shift_right(tbl, pos, cur - 1u64)
+            rows[cur] = rows[cur - 1u64];
+            visit_slice_shift_right(rows, pos, cur - 1u64)
         },
         _ -> {}
+    }
+}
+
+/// Unbounded slice-backed variant of `visit_enter`: returns `VISIT_DONE` if
+/// already completed, `VISIT_CYCLE` if active, or inserts `(subject_id,
+/// completed_immediately)` in sorted order and returns `VISIT_NEW`. Fails
+/// closed (`VISIT_FULL`) on unsorted input or capacity exhaustion.
+public machine visit_enter_slice(
+    rows: @mutable [SubjectVisitRow],
+    len: u64,
+    subject_id: u64,
+    completed_immediately: bool
+) -> VisitEnterSliceResult
+    reaches none
+{
+    let full: VisitEnterSliceResult = VisitEnterSliceResult { status: VISIT_FULL, next_len: len };
+    transition len <= rows.length {
+        true -> {
+            transition visit_rows_strictly_sorted(@rows[0u64..len]) {
+                false -> full,
+                true -> {
+                    let pos: u64 = visit_lower_bound(@rows[0u64..len], 0u64, len, subject_id);
+                    transition pos < len {
+                        true -> {
+                            let row: SubjectVisitRow = rows[pos];
+                            transition row.subject_id == subject_id {
+                                true -> {
+                                    let st: u8 = match row.completed {
+                                        true -> VISIT_DONE,
+                                        false -> VISIT_CYCLE
+                                    };
+                                    VisitEnterSliceResult { status: st, next_len: len }
+                                },
+                                _ -> {
+                                    transition len < rows.length {
+                                        true -> {
+                                            visit_slice_shift_right(rows, pos, len);
+                                            rows[pos] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
+                                            VisitEnterSliceResult { status: VISIT_NEW, next_len: len + 1u64 }
+                                        },
+                                        _ -> full
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            transition len < rows.length && pos <= len {
+                                true -> {
+                                    visit_slice_shift_right(rows, pos, len);
+                                    rows[pos] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
+                                    VisitEnterSliceResult { status: VISIT_NEW, next_len: len + 1u64 }
+                                },
+                                _ -> full
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> full
     }
 }
 
@@ -425,46 +562,41 @@ public machine visit_enter(
     reaches none
 {
     let len: u64 = tbl.len;
-    transition len <= IE_MAX_NODES {
+    let res: VisitEnterSliceResult = visit_enter_slice(@mutable tbl.rows[..], len, subject_id, completed_immediately);
+    tbl.len = res.next_len;
+    res.status
+}
+
+/// Unbounded slice-backed variant of `visit_complete`.
+public machine visit_complete_slice(
+    rows: @mutable [SubjectVisitRow],
+    len: u64,
+    subject_id: u64
+) -> bool
+    reaches none
+{
+    transition len <= rows.length {
         true -> {
-            let pos: u64 = visit_lower_bound(@tbl.rows[0u64..len], 0u64, len, subject_id);
-            transition pos < len {
+            transition visit_rows_strictly_sorted(@rows[0u64..len]) {
+                false -> false,
                 true -> {
-                    let row: SubjectVisitRow = tbl.rows[pos];
-                    transition row.subject_id == subject_id {
+                    let pos: u64 = visit_lower_bound(@rows[0u64..len], 0u64, len, subject_id);
+                    transition pos < len {
                         true -> {
-                            match row.completed {
-                                true -> VISIT_DONE,
-                                false -> VISIT_CYCLE
-                            }
-                        },
-                        _ -> {
-                            transition len < IE_MAX_NODES {
+                            transition rows[pos].subject_id == subject_id {
                                 true -> {
-                                    visit_shift_right(tbl, pos, len);
-                                    tbl.rows[pos] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
-                                    tbl.len = len + 1u64;
-                                    VISIT_NEW
+                                    rows[pos].completed = true;
+                                    true
                                 },
-                                _ -> VISIT_FULL
+                                _ -> false
                             }
-                        }
-                    }
-                },
-                _ -> {
-                    transition len < IE_MAX_NODES && pos <= len {
-                        true -> {
-                            visit_shift_right(tbl, pos, len);
-                            tbl.rows[pos] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
-                            tbl.len = len + 1u64;
-                            VISIT_NEW
                         },
-                        _ -> VISIT_FULL
+                        _ -> false
                     }
                 }
             }
         },
-        _ -> VISIT_FULL
+        _ -> false
     }
 }
 
@@ -475,24 +607,7 @@ public machine visit_complete(
     reaches none
 {
     let len: u64 = tbl.len;
-    transition len <= IE_MAX_NODES {
-        true -> {
-            let pos: u64 = visit_lower_bound(@tbl.rows[0u64..len], 0u64, len, subject_id);
-            transition pos < len {
-                true -> {
-                    transition tbl.rows[pos].subject_id == subject_id {
-                        true -> {
-                            tbl.rows[pos].completed = true;
-                            true
-                        },
-                        _ -> false
-                    }
-                },
-                _ -> false
-            }
-        },
-        _ -> false
-    }
+    visit_complete_slice(@mutable tbl.rows[..], len, subject_id)
 }
 
 machine filter_helpers_loop(
@@ -511,7 +626,7 @@ machine filter_helpers_loop(
         true -> write_idx,
         false -> {
             let id: u64 = helpers[read_idx];
-            match sorted_u64_contains(separately_callable, id) {
+            match sorted_u64_contains_validated(separately_callable, id) {
                 true -> filter_helpers_loop(helpers, separately_callable, read_idx + 1u64, write_idx, len),
                 false -> {
                     helpers[write_idx] = id;
