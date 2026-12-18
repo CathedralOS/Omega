@@ -12,6 +12,132 @@ fn is_fixed_activation_call(call: &ObjectForeignCall) -> bool {
     )
 }
 
+const LINEAR_FIXED_CALL_LOOKUP_LIMIT: usize = 8;
+
+trait FixedCallEntry {
+    fn machine(&self) -> semantic_vocabulary::MachineId;
+    fn text_offset(&self) -> usize;
+    fn owner(&self) -> target_vocabulary::CallSiteOwner;
+}
+
+impl FixedCallEntry for ObjectForeignCall {
+    #[inline]
+    fn machine(&self) -> semantic_vocabulary::MachineId {
+        self.machine
+    }
+
+    #[inline]
+    fn text_offset(&self) -> usize {
+        self.text_offset
+    }
+
+    #[inline]
+    fn owner(&self) -> target_vocabulary::CallSiteOwner {
+        self.owner
+    }
+}
+
+enum FixedCallLookup<'a, T> {
+    SmallLinear {
+        calls: &'a [T],
+        indices: &'a [usize],
+    },
+    DirectSorted {
+        calls: &'a [T],
+        indices: &'a [usize],
+    },
+    SortedIndex {
+        calls: &'a [T],
+        entries: Vec<(semantic_vocabulary::MachineId, usize, usize)>,
+    },
+}
+
+impl<'a, T: FixedCallEntry> FixedCallLookup<'a, T> {
+    fn build(calls: &'a [T], indices: &'a [usize], field_count: usize) -> Self {
+        if field_count <= 1 || indices.len() <= LINEAR_FIXED_CALL_LOOKUP_LIMIT {
+            return Self::SmallLinear { calls, indices };
+        }
+        if indices.is_sorted_by_key(|&idx| (calls[idx].machine(), calls[idx].text_offset())) {
+            return Self::DirectSorted { calls, indices };
+        }
+        let mut entries: Vec<(semantic_vocabulary::MachineId, usize, usize)> = indices
+            .iter()
+            .map(|&idx| (calls[idx].machine(), calls[idx].text_offset(), idx))
+            .collect();
+        entries.sort_unstable_by_key(|&(machine, text_offset, _)| (machine, text_offset));
+        Self::SortedIndex { calls, entries }
+    }
+
+    fn find_unique(
+        &self,
+        caller: semantic_vocabulary::MachineId,
+        offset: usize,
+        expected_owner: target_vocabulary::CallSiteOwner,
+    ) -> Result<&'a T, Error> {
+        match self {
+            Self::SmallLinear { calls, indices } => {
+                let mut matching = indices.iter().map(|&index| &calls[index]).filter(|call| {
+                    call.machine() == caller
+                        && call.owner() == expected_owner
+                        && call.text_offset() == offset
+                });
+                let (Some(call), None) = (matching.next(), matching.next()) else {
+                    return Err(Error::Mismatch(
+                        "fixed activation field lacks one reached call",
+                    ));
+                };
+                Ok(call)
+            }
+            Self::DirectSorted { calls, indices } => {
+                let start = indices.partition_point(|&idx| {
+                    (calls[idx].machine(), calls[idx].text_offset()) < (caller, offset)
+                });
+                let mut matched: Option<&'a T> = None;
+                for &call_idx in &indices[start..] {
+                    let candidate = &calls[call_idx];
+                    if candidate.machine() != caller || candidate.text_offset() != offset {
+                        break;
+                    }
+                    if candidate.owner() == expected_owner {
+                        if matched.is_some() {
+                            return Err(Error::Mismatch(
+                                "fixed activation field lacks one reached call",
+                            ));
+                        }
+                        matched = Some(candidate);
+                    }
+                }
+                matched.ok_or(Error::Mismatch(
+                    "fixed activation field lacks one reached call",
+                ))
+            }
+            Self::SortedIndex { calls, entries } => {
+                let start = entries.partition_point(|&(machine, text_offset, _)| {
+                    (machine, text_offset) < (caller, offset)
+                });
+                let mut matched: Option<&'a T> = None;
+                for &(machine, text_offset, call_idx) in &entries[start..] {
+                    if machine != caller || text_offset != offset {
+                        break;
+                    }
+                    let candidate = &calls[call_idx];
+                    if candidate.owner() == expected_owner {
+                        if matched.is_some() {
+                            return Err(Error::Mismatch(
+                                "fixed activation field lacks one reached call",
+                            ));
+                        }
+                        matched = Some(candidate);
+                    }
+                }
+                matched.ok_or(Error::Mismatch(
+                    "fixed activation field lacks one reached call",
+                ))
+            }
+        }
+    }
+}
+
 /// Replay each issued routine against the placed call and its reached worker.
 /// Programs without activation calls share the original bytes.
 pub fn resolved_text<'a>(
@@ -21,24 +147,25 @@ pub fn resolved_text<'a>(
     let original = source.object().text_section.bytes();
     let fields = &source.object().unresolved_fixed_activation_calls;
     let routines = source.fixed_activations();
-    let fixed_call_count = calls
-        .iter()
-        .filter(|call| is_fixed_activation_call(call))
-        .count();
-    if fields.len() != fixed_call_count {
+    if fields.is_empty() && routines.is_empty() {
+        if calls.iter().any(is_fixed_activation_call) {
+            return Err(Error::Mismatch(
+                "fixed call field roster differs from its physical calls",
+            ));
+        }
+        return Ok(Cow::Borrowed(original));
+    }
+    let mut fixed_call_indices = Vec::with_capacity(fields.len());
+    for (index, call) in calls.iter().enumerate() {
+        if is_fixed_activation_call(call) {
+            fixed_call_indices.push(index);
+        }
+    }
+    if fields.len() != fixed_call_indices.len() {
         return Err(Error::Mismatch(
             "fixed call field roster differs from its physical calls",
         ));
     }
-    if fields.is_empty() && routines.is_empty() {
-        return Ok(Cow::Borrowed(original));
-    }
-    let fixed_call_indices: Vec<usize> = calls
-        .iter()
-        .enumerate()
-        .filter(|(_, call)| is_fixed_activation_call(call))
-        .map(|(index, _)| index)
-        .collect();
     let arch = source.text().target.architecture;
     let align_slack = usize::from(arch == target::Architecture::Aarch64) * 3;
     let extra_capacity = routines.iter().try_fold(0usize, |acc, routine| {
@@ -213,62 +340,11 @@ pub fn resolved_text<'a>(
             retarget_call(arch, &mut resolved, offset, stub_start)?;
         }
     }
-    let fixed_call_index = if fields.len() > 1 && fixed_call_indices.len() > 8 {
-        let mut index: Vec<(semantic_vocabulary::MachineId, usize, usize)> = fixed_call_indices
-            .iter()
-            .map(|&idx| (calls[idx].machine, calls[idx].text_offset, idx))
-            .collect();
-        index.sort_unstable_by_key(|&(machine, text_offset, _)| (machine, text_offset));
-        Some(index)
-    } else {
-        None
-    };
+    let fixed_call_lookup = FixedCallLookup::build(calls, &fixed_call_indices, fields.len());
     for field in fields {
         let offset = host(field.field_section_offset)?;
         let expected_owner = target_vocabulary::CallSiteOwner::from(field.invocation_site);
-        let call = if let Some(index) = fixed_call_index.as_deref() {
-            let start = index.partition_point(|&(machine, text_offset, _)| {
-                (machine, text_offset) < (field.caller, offset)
-            });
-            let mut matched: Option<&ObjectForeignCall> = None;
-            let mut duplicate = false;
-            for &(machine, text_offset, call_idx) in &index[start..] {
-                if machine != field.caller || text_offset != offset {
-                    break;
-                }
-                let candidate = &calls[call_idx];
-                if candidate.owner == expected_owner {
-                    if matched.is_some() {
-                        duplicate = true;
-                        break;
-                    }
-                    matched = Some(candidate);
-                }
-            }
-            if duplicate {
-                return Err(Error::Mismatch(
-                    "fixed activation field lacks one reached call",
-                ));
-            }
-            matched.ok_or(Error::Mismatch(
-                "fixed activation field lacks one reached call",
-            ))?
-        } else {
-            let mut matching = fixed_call_indices
-                .iter()
-                .map(|&index| &calls[index])
-                .filter(|call| {
-                    call.machine == field.caller
-                        && call.owner == expected_owner
-                        && call.text_offset == offset
-                });
-            let (Some(call), None) = (matching.next(), matching.next()) else {
-                return Err(Error::Mismatch(
-                    "fixed activation field lacks one reached call",
-                ));
-            };
-            call
-        };
+        let call = fixed_call_lookup.find_unique(field.caller, offset, expected_owner)?;
         let mut matching = routines
             .iter()
             .zip(&offsets)
@@ -498,5 +574,161 @@ mod tests {
             assert!(resolve_call(target::Architecture::X86_64, &mut text, field, 0).is_err());
             assert_eq!(text, original);
         }
+    }
+
+    #[test]
+    fn fixed_call_lookup_covers_linear_direct_sorted_indexed_and_duplicate_rejection() {
+        use semantic_vocabulary::{MachineId, OperationId};
+        use target_vocabulary::CallSiteOwner;
+
+        #[derive(Debug, PartialEq, Eq)]
+        struct StubCall {
+            machine: MachineId,
+            text_offset: usize,
+            owner: CallSiteOwner,
+            tag: usize,
+        }
+
+        impl FixedCallEntry for StubCall {
+            fn machine(&self) -> MachineId {
+                self.machine
+            }
+            fn text_offset(&self) -> usize {
+                self.text_offset
+            }
+            fn owner(&self) -> CallSiteOwner {
+                self.owner
+            }
+        }
+
+        let mk = |machine: u64, text_offset: usize, op: u64, tag: usize| StubCall {
+            machine: MachineId::new(machine).unwrap(),
+            text_offset,
+            owner: CallSiteOwner::Operation(OperationId::new(op).unwrap()),
+            tag,
+        };
+
+        // 1. Small (<= 8) uses SmallLinear.
+        let small = vec![mk(3, 16, 1, 10), mk(1, 8, 2, 20), mk(2, 12, 3, 30)];
+        let small_idx: Vec<usize> = (0..small.len()).collect();
+        let small_lookup = FixedCallLookup::build(&small, &small_idx, 3);
+        assert!(matches!(small_lookup, FixedCallLookup::SmallLinear { .. }));
+        assert_eq!(
+            small_lookup
+                .find_unique(
+                    MachineId::new(1).unwrap(),
+                    8,
+                    CallSiteOwner::Operation(OperationId::new(2).unwrap()),
+                )
+                .unwrap()
+                .tag,
+            20
+        );
+        assert!(
+            small_lookup
+                .find_unique(
+                    MachineId::new(9).unwrap(),
+                    0,
+                    CallSiteOwner::Operation(OperationId::new(1).unwrap()),
+                )
+                .is_err()
+        );
+
+        // 2. Sorted (> 8) uses zero-alloc DirectSorted, disambiguates owners at same (machine, offset),
+        //    and rejects duplicate matching owners.
+        let mut sorted: Vec<StubCall> = (1..=10)
+            .map(|k| mk(k, (k as usize) * 8, k, k as usize))
+            .collect();
+        // Same (machine=5, offset=40) with distinct owner=105 must both resolve uniquely.
+        sorted.insert(5, mk(5, 40, 105, 500));
+        let sorted_idx: Vec<usize> = (0..sorted.len()).collect();
+        let sorted_lookup = FixedCallLookup::build(&sorted, &sorted_idx, 11);
+        assert!(matches!(
+            sorted_lookup,
+            FixedCallLookup::DirectSorted { .. }
+        ));
+        assert_eq!(
+            sorted_lookup
+                .find_unique(
+                    MachineId::new(5).unwrap(),
+                    40,
+                    CallSiteOwner::Operation(OperationId::new(5).unwrap()),
+                )
+                .unwrap()
+                .tag,
+            5
+        );
+        assert_eq!(
+            sorted_lookup
+                .find_unique(
+                    MachineId::new(5).unwrap(),
+                    40,
+                    CallSiteOwner::Operation(OperationId::new(105).unwrap()),
+                )
+                .unwrap()
+                .tag,
+            500
+        );
+        assert!(
+            sorted_lookup
+                .find_unique(
+                    MachineId::new(5).unwrap(),
+                    44,
+                    CallSiteOwner::Operation(OperationId::new(5).unwrap()),
+                )
+                .is_err()
+        );
+
+        // Duplicate same owner on DirectSorted rejects.
+        let mut dup_sorted = sorted;
+        dup_sorted.insert(5, mk(5, 40, 5, 999));
+        let dup_sorted_idx: Vec<usize> = (0..dup_sorted.len()).collect();
+        let dup_sorted_lookup = FixedCallLookup::build(&dup_sorted, &dup_sorted_idx, 12);
+        assert!(matches!(
+            dup_sorted_lookup,
+            FixedCallLookup::DirectSorted { .. }
+        ));
+        assert!(
+            dup_sorted_lookup
+                .find_unique(
+                    MachineId::new(5).unwrap(),
+                    40,
+                    CallSiteOwner::Operation(OperationId::new(5).unwrap()),
+                )
+                .is_err()
+        );
+
+        // 3. Unsorted (> 8) uses SortedIndex and rejects duplicates.
+        let mut unsorted: Vec<StubCall> = (1..=10)
+            .rev()
+            .map(|k| mk(k, (k as usize) * 8, k, k as usize))
+            .collect();
+        unsorted.push(mk(4, 32, 4, 444));
+        let unsorted_idx: Vec<usize> = (0..unsorted.len()).collect();
+        let unsorted_lookup = FixedCallLookup::build(&unsorted, &unsorted_idx, 11);
+        assert!(matches!(
+            unsorted_lookup,
+            FixedCallLookup::SortedIndex { .. }
+        ));
+        assert_eq!(
+            unsorted_lookup
+                .find_unique(
+                    MachineId::new(7).unwrap(),
+                    56,
+                    CallSiteOwner::Operation(OperationId::new(7).unwrap()),
+                )
+                .unwrap()
+                .tag,
+            7
+        );
+        assert!(
+            unsorted_lookup
+                .find_unique(
+                    MachineId::new(4).unwrap(),
+                    32,
+                    CallSiteOwner::Operation(OperationId::new(4).unwrap()),
+                )
+                .is_err()
+        );
     }
 }

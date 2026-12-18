@@ -239,3 +239,151 @@ public machine validate_worker_call_offset(
             }
     }
 }
+
+// Dense SoA lexicographic `(machine, text_offset)` sortedness check mirroring
+// `body_object::fixed_activations::FixedCallLookup::build`.
+public machine fixed_calls_sorted(
+    machines: @[u64],
+    text_offsets: @[u64]
+) -> bool
+    requires machines.length == text_offsets.length
+{
+    transition machines.length <= 1u64 {
+        true -> true,
+        false -> scan_sorted(machines, text_offsets, 1u64)
+    }
+
+    machine scan_sorted(
+        ms: @[u64],
+        offs: @[u64],
+        idx: u64
+    ) -> bool
+        requires ms.length == offs.length && idx >= 1u64 && idx <= ms.length
+        terminates by ms.length - idx
+    {
+        transition idx < ms.length {
+            false -> true,
+            true -> {
+                let pm: u64 = ms[idx - 1u64];
+                let cm: u64 = ms[idx];
+                let po: u64 = offs[idx - 1u64];
+                let co: u64 = offs[idx];
+                let ordered: bool = pm < cm || (pm == cm && po <= co);
+                match ordered {
+                    false -> false,
+                    true -> scan_sorted(ms, offs, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public const FIXED_CALL_FOUND: u8 = 0u8;
+public const FIXED_CALL_ABSENT: u8 = 1u8;
+public const FIXED_CALL_DUPLICATE: u8 = 2u8;
+
+public data FixedCallLookupResult [copy] {
+    status: u8;
+    index: u64;
+}
+
+// Dense SoA unique lookup over parallel `@[u64]` `(machine, text_offset)` columns.
+// Uses O(log C) lower-bound binary search when `is_sorted` and linear scan fallback
+// when unsorted.
+public machine find_unique_fixed_call_index(
+    machines: @[u64],
+    text_offsets: @[u64],
+    target_machine: u64,
+    target_offset: u64,
+    is_sorted: bool
+) -> FixedCallLookupResult
+    requires machines.length == text_offsets.length
+    ensures result.index <= machines.length
+{
+    match is_sorted {
+        true -> {
+            let pos: u64 = lower_bound_pair(machines, text_offsets, target_machine, target_offset, 0u64, machines.length);
+            match pos < machines.length {
+                false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: machines.length },
+                true ->
+                    match machines[pos] == target_machine && text_offsets[pos] == target_offset {
+                        false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: machines.length },
+                        true ->
+                            match pos + 1u64 < machines.length {
+                                false -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: pos },
+                                true ->
+                                    match machines[pos + 1u64] == target_machine && text_offsets[pos + 1u64] == target_offset {
+                                        true -> FixedCallLookupResult { status: FIXED_CALL_DUPLICATE, index: machines.length },
+                                        false -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: pos }
+                                    }
+                            }
+                    }
+            }
+        },
+        false -> scan_unique_linear(machines, text_offsets, target_machine, target_offset, 0u64, false, machines.length)
+    }
+
+    machine lower_bound_pair(
+        ms: @[u64],
+        offs: @[u64],
+        tm: u64,
+        to: u64,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires ms.length == offs.length && lo <= ms.length && len <= ms.length - lo
+        ensures result <= ms.length
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < ms.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let cm: u64 = ms[mid];
+                        let co: u64 = offs[mid];
+                        let less: bool = cm < tm || (cm == tm && co < to);
+                        match less {
+                            true -> lower_bound_pair(ms, offs, tm, to, mid + 1u64, len - half - 1u64),
+                            false -> lower_bound_pair(ms, offs, tm, to, lo, half)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_unique_linear(
+        ms: @[u64],
+        offs: @[u64],
+        tm: u64,
+        to: u64,
+        idx: u64,
+        has_match: bool,
+        found_idx: u64
+    ) -> FixedCallLookupResult
+        requires ms.length == offs.length && idx <= ms.length && found_idx <= ms.length
+        ensures result.index <= ms.length
+        terminates by ms.length - idx
+    {
+        transition idx < ms.length {
+            false ->
+                match has_match {
+                    true -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: found_idx },
+                    false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: ms.length }
+                },
+            true ->
+                match ms[idx] == tm && offs[idx] == to {
+                    false -> scan_unique_linear(ms, offs, tm, to, idx + 1u64, has_match, found_idx),
+                    true ->
+                        match has_match {
+                            true -> FixedCallLookupResult { status: FIXED_CALL_DUPLICATE, index: ms.length },
+                            false -> scan_unique_linear(ms, offs, tm, to, idx + 1u64, true, idx)
+                        }
+                }
+        }
+    }
+}

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoding_and_layout_fixed_activations" };
-    _ = builder.tests.group::<|fatest|::FixedActivationsTests::run>();
+    _ = builder.tests.group::<|fatest|::FixedActivationsTests::run, |fatest|::run_fixed_activations_test>();
 }
