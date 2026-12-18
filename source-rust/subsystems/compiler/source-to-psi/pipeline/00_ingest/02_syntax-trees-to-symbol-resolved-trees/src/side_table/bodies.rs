@@ -1883,14 +1883,16 @@ fn resolve_reference(
                             }
                         }
                     }
-                    QualifiedNameLookup::NotFound => SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::UndeclaredType,
-                        domain_constraint.name.source_span(),
-                        None,
-                        None,
-                    ),
-                    _ => {}
+                    QualifiedNameLookup::NotFound | QualifiedNameLookup::UnknownMember { .. } => {
+                        SideTableSymbolIndex::record_refusal(
+                            sink.side_table,
+                            ResolveRefusalKind::UndeclaredType,
+                            domain_constraint.name.source_span(),
+                            None,
+                            None,
+                        )
+                    }
+                    QualifiedNameLookup::Resolved { .. } => {}
                 }
                 for &arg in ast
                     .type_references

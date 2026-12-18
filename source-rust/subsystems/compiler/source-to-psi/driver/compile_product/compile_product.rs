@@ -3278,15 +3278,39 @@ fn validate_side_table_declaration_scope(
     }
 
     for (slot, handle) in resolved.dense_index.type_references.handles() {
-        let Some(target_raw) = resolved.side_table.type_syms.get_raw_slot(slot) else {
-            continue;
-        };
-        let span = match resolved.ast.type_references.type_reference(handle) {
-            TypeReferenceNode::Named(ident) => ident.source_span(),
-            TypeReferenceNode::Generic { base_name, .. } => base_name.source_span(),
-            _ => continue,
-        };
-        check_reference(span.source_id, target_raw, span)?;
+        match resolved.ast.type_references.type_reference(handle) {
+            TypeReferenceNode::Named(ident) => {
+                if let Some(target_raw) = resolved.side_table.type_syms.get_raw_slot(slot) {
+                    let span = ident.source_span();
+                    check_reference(span.source_id, target_raw, span)?;
+                }
+            }
+            TypeReferenceNode::Generic { base_name, .. } => {
+                if let Some(target_raw) = resolved.side_table.type_syms.get_raw_slot(slot) {
+                    let span = base_name.source_span();
+                    check_reference(span.source_id, target_raw, span)?;
+                }
+            }
+            TypeReferenceNode::Constrained { constraints, .. } => {
+                let constraint_list = resolved.ast.type_references.constraints(*constraints);
+                for (ordinal, constraint) in constraint_list.iter().enumerate() {
+                    let target_raw = resolved
+                        .side_table
+                        .constraint_domain(&resolved.dense_index, handle, ordinal)
+                        .map(|symbol| symbol.raw())
+                        .or_else(|| {
+                            (constraint_list.len() == 1)
+                                .then(|| resolved.side_table.type_syms.get_raw_slot(slot))
+                                .flatten()
+                        });
+                    if let Some(target_raw) = target_raw {
+                        let span = constraint.name.source_span();
+                        check_reference(span.source_id, target_raw, span)?;
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     Ok(())

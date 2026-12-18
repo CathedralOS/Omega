@@ -23,3 +23,4 @@ mod package_provider_review;
 mod package_root_isolation;
 mod package_service_audits;
 mod package_signature_retention;
+mod package_torture_lock_audit;
