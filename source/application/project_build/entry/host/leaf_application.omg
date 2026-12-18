@@ -4,6 +4,7 @@
 // before lending this library and the final Application declaration.
 use host/supplied_leaf.omg as supplied;
 use host/bundled_leaf.omg as leaf;
+use host/path_requests.omg as paths;
 use {backend_target}/target_profile.omg as profiles;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_evaluation_activation}/source_join.omg as join;
@@ -15,8 +16,6 @@ use {build_inputs_declarations_and_library}/build_declarations.omg as declaratio
 use {build_inputs_product_queries}/checked_sources.omg as checked;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_dependency_declarations_edit}/identity.omg;
-use {source_acquisition_selection}/selection.omg;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {wire}/hashes/fnv1a.omg as fnv;
 
 public machine validate(
@@ -30,8 +29,7 @@ public machine validate(
     let used: u64 = plan.normalized_pool_len;
     transition {
         !|profiles|::profile_is_valid(target) || !|profiles|::profile_is_valid(profile) || plan.selected_target_profile != target -> false,
-        root.length == 0 || root[0] != 47 || !|bytes|::valid_utf8(root) -> false,
-        !|selection|::canonical_filesystem_metadata_path_is_canonical(@root[1..], true) || !|declarations|::project_name_is_valid(name) -> false,
+        !|paths|::canonical_host_root(root) || !|declarations|::project_name_is_valid(name) -> false,
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> false,
         plan.dependency_count != 1 || plan.bundled_dependency_count != 1 || plan.path_dependency_count != 0 || plan.service_count != 0 -> false,
         used > plan.normalized_pool.length || incoming.record.slot != 0 || !sealed(incoming, profile) -> false,

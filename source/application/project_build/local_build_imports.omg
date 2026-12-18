@@ -113,6 +113,28 @@ public machine read_member<'library>(
     }
 }
 
+machine normalize_windows_slashes(
+    path: @mutable [u8],
+    index: u64,
+    end: u64
+)
+    requires index <= end && end <= path.length
+    terminates by end - index
+{
+    transition index < end {
+        true -> {
+            match path[index] == 47u8 {
+                true -> {
+                    path[index] = 92u8;
+                },
+                false -> {}
+            };
+            normalize_windows_slashes(path, index + 1, end)
+        },
+        false -> {}
+    }
+}
+
 machine read_local(
     root: @[u8],
     name: @[u8],
@@ -134,13 +156,25 @@ machine read_local(
         !blocks? canonical(root) -> false,
         |src|::append_bytes(@mutable prefix[..], 0, root) != length -> false,
         _ -> {
-            prefix[length] = 47;
+            let windows: bool = root[0] != 47u8;
+            prefix[length] = match windows {
+                true -> 92u8,
+                false -> 47u8
+            };
             let base: u64 = length + 1;
             let end: u64 = |src|::append_bytes(@mutable prefix[..], base, name);
             transition {
                 end <= base || end > prefix.length || end - base != name.length -> false,
-                !(blocks? |inventory|::implicit_member(@prefix[..end], base) in |inventory|::Member::File) -> false,
-                _ -> blocks? load(@prefix[..end], name, pool, captured, slot) in Stored::Present
+                _ -> {
+                    match windows {
+                        true -> normalize_windows_slashes(@mutable prefix[..], base, end),
+                        false -> {}
+                    };
+                    transition !(blocks? |inventory|::implicit_member(@prefix[..end], base) in |inventory|::Member::File) {
+                        true -> false,
+                        false -> blocks? load(@prefix[..end], name, pool, captured, slot) in Stored::Present
+                    }
+                }
             }
         }
     }
@@ -166,12 +200,18 @@ public machine read_file(
     let end: u64 = |src|::append_bytes(@mutable path[..], start, name);
     transition {
         start != prefix.length || end <= start || end > path.length || end - start != name.length -> Stored::Unavailable,
-        _ ->
-            match blocks? |inventory|::import_member(inventory, @path[..end], start) {
+        !|inventory|::admits_inventory_name(inventory, name) -> Stored::Unavailable,
+        _ -> {
+            match prefix.length > 0 && prefix[0] != 47u8 {
+                true -> normalize_windows_slashes(@mutable path[..], start, end),
+                false -> {}
+            };
+            match blocks? |inventory|::implicit_member(@path[..end], start) {
                 |inventory|::Member::Unsupported -> Stored::Unavailable,
                 |inventory|::Member::Absent { length } -> Stored::Absent { length: length },
                 |inventory|::Member::File -> blocks? load(@path[..end], name, pool, captured, slot)
             }
+        }
     }
 }
 

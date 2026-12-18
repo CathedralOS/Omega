@@ -3,6 +3,7 @@
 // selected child. A closed graph alone cannot grant access to any source.
 use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
 use host/staged_children.omg as children;
+use host/path_requests.omg as paths;
 use host/dependency_requests.omg as requests;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
@@ -315,7 +316,8 @@ machine bind(
                     let start: u64 = directory.offset;
                     let size: u64 = directory.length;
                     transition {
-                        start >= names.length || size == 0 || size > names.length - start || names[start] != 47 -> Status::Invalid,
+                        start >= names.length || size == 0 || size > names.length - start || |paths|::root_prefix_length(@names[start..start + size]) == 0 ->
+                            Status::Invalid,
                         _ -> connect(result, owner, target, Root::Path, @names[start..start + size], pool, alias)
                     }
                 }
@@ -338,7 +340,7 @@ public machine retain(
         !(prior in Status::Pending) -> prior,
         !work.checked || count == 0 || count != host.registrations.count || count > work.keys.length || count > work.bindings.length -> Status::Invalid,
         name.length == 0 || host.used > host.text.length || work.used > work.names.length -> Status::Invalid,
-        directory.length == 0 || directory[0] != 47 -> Status::Unavailable,
+        directory.length == 0 || |paths|::root_prefix_length(directory) == 0 -> Status::Unavailable,
         _ -> {
             let owner: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest {
                 bytes: |identity|::package_key_identity_local_project(name, directory)

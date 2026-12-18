@@ -234,26 +234,20 @@ public machine admits_import(
 
 // Report the first absent component in the original metadata walk.
 // A path outside an explicit inventory never reaches the filesystem.
-public machine import_member(
+public machine admits_inventory_name(
     inventory: @|capture|::Inventory,
-    path: @[u8],
-    start: u64
-) -> Member
-    requires start <= path.length
-    reaches |auth|::FilesystemMetadataQuery
-    blocks?
-    terminates?
-{
+    name: @[u8]
+) -> bool {
     transition {
-        inventory.count > inventory.entries.length || inventory.used > inventory.paths.length -> Member::Unsupported,
-        inventory.count > 0 && !contains (@inventory.paths[..inventory.used], @inventory.entries[..inventory.count], @path[start..], 0) -> Member::Unsupported,
-        _ -> blocks? implicit_member(path, start)
+        inventory.count > inventory.entries.length || inventory.used > inventory.paths.length -> false,
+        inventory.count == 0 -> true,
+        _ -> contains_name(@inventory.paths[..inventory.used], @inventory.entries[..inventory.count], name, 0)
     }
 
-    machine contains(
+    machine contains_name(
         pool: @[u8],
         entries: @[|selection|::CaptureEntry],
-        name: @[u8],
+        target: @[u8],
         slot: u64
     ) -> bool
         requires slot <= entries.length
@@ -266,11 +260,27 @@ public machine import_member(
                 let end: u64 = span.start +| span.len;
                 transition {
                     span.start > end || end > pool.length || end - span.start != span.len -> false,
-                    |tokens|::bytes_equal(name, @pool[span.start..end]) -> true,
-                    _ -> contains (pool, entries, name, slot + 1)
+                    |tokens|::bytes_equal(target, @pool[span.start..end]) -> true,
+                    _ -> contains_name(pool, entries, target, slot + 1)
                 }
             }
         }
+    }
+}
+
+public machine import_member(
+    inventory: @|capture|::Inventory,
+    path: @[u8],
+    start: u64
+) -> Member
+    requires start <= path.length
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition {
+        !admits_inventory_name(inventory, @path[start..]) -> Member::Unsupported,
+        _ -> blocks? implicit_member(path, start)
     }
 }
 
@@ -301,8 +311,9 @@ machine lookup(
     blocks?
     terminates?
 {
+    let windows: bool = path.length > 0 && path[0] != 47u8;
     transition {
-        pos < path.length && path[pos] != 47u8 -> blocks? lookup(path, start, component, pos + 1),
+        pos < path.length && path[pos] != 47u8 && !(windows && path[pos] == 92u8) -> blocks? lookup(path, start, component, pos + 1),
         |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, component - start, @path[component..pos]) -> Member::Absent { length: pos - start },
         _ -> {
             transition blocks? |staged|::metadata(@path[..pos]) {
