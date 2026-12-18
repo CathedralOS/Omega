@@ -2954,6 +2954,47 @@ machine OmegaScalarCompiler::slice_subrange_fixed_length(@mutable self, view: Om
         let kl: i32 = self.interval_literal(row.left);
         transition (kl >= 0) && (self.same_unsigned_value(row.right, lo) == 1) {
             true -> kl
+            _ -> offset_hi(lo, row)
+        }
+    }
+    machine offset_hi(lo: i32, hi_row: OmegaBinaryExpressionSyntax) {
+        let kr: i32 = self.interval_literal(hi_row.right);
+        transition kr >= 0 {
+            true -> offset_lo_kind(lo, hi_row.left, kr)
+            _ -> offset_hi_left(lo, hi_row, self.interval_literal(hi_row.left))
+        }
+    }
+    machine offset_hi_left(lo: i32, hi_row: OmegaBinaryExpressionSyntax, kl: i32) {
+        transition kl >= 0 {
+            true -> offset_lo_kind(lo, hi_row.right, kl)
+            _ -> -1
+        }
+    }
+    machine offset_lo_kind(lo: i32, hi_base: i32, hi_k: i32) {
+        transition self.value_kinds[lo] {
+            OmegaCheckedValueKind::ExactAddition -> offset_lo_add(self.parser.binary_expressions[self.value_payloads[lo]], hi_base, hi_k)
+            OmegaCheckedValueKind::ExactWordArithmetic -> offset_lo_word(self.parser.binary_expressions[self.parser.expressions[lo].payload0], hi_base, hi_k)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> offset_lo_word(self.parser.binary_expressions[self.parser.expressions[lo].payload0], hi_base, hi_k)
+            _ -> -1
+        }
+    }
+    machine offset_lo_word(lo_row: OmegaBinaryExpressionSyntax, hi_base: i32, hi_k: i32) {
+        transition lo_row.operator {
+            OmegaBinaryOperatorKind::Add -> offset_lo_add(lo_row, hi_base, hi_k)
+            _ -> -1
+        }
+    }
+    machine offset_lo_add(lo_row: OmegaBinaryExpressionSyntax, hi_base: i32, hi_k: i32) {
+        let lr: i32 = self.interval_literal(lo_row.right);
+        transition (lr >= 0) && (hi_k >= lr) && (self.same_unsigned_value(lo_row.left, hi_base) == 1) {
+            true -> hi_k - lr
+            _ -> offset_lo_swapped(lo_row, hi_base, hi_k)
+        }
+    }
+    machine offset_lo_swapped(lo_row: OmegaBinaryExpressionSyntax, hi_base: i32, hi_k: i32) {
+        let ll: i32 = self.interval_literal(lo_row.left);
+        transition (ll >= 0) && (hi_k >= ll) && (self.same_unsigned_value(lo_row.right, hi_base) == 1) {
+            true -> hi_k - ll
             _ -> -1
         }
     }
