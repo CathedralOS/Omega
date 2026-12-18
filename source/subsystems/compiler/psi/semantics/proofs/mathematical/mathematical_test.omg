@@ -3779,6 +3779,46 @@ public machine test_levels_unbounded_slices()
     );
     require_true(!n_oom.ok);
 
+    // Mid-stream compaction + max-offset merge at exact 72-param capacity:
+    // dup_root = max(rev_root, succ(fwd_root)) visits 144 param leaves (72 reverse at +1, 72 forward at +2).
+    let succ_fwd: |lv|::LevelAllocResult = |lv|::level_successor(@mutable nodes[..], len, fwd_root);
+    require_true(succ_fwd.status == |lv|::LEVEL_OK);
+    len = succ_fwd.next_len;
+    let dup_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, rev_root, succ_fwd.handle);
+    require_true(dup_built.status == |lv|::LEVEL_OK);
+    len = dup_built.next_len;
+    let n_dup: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
+        @nodes[..],
+        len,
+        dup_built.handle,
+        @mutable lp[..],
+        @mutable lo[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        8192u64
+    );
+    require_true(n_dup.ok && n_dup.count == 72u64 && n_dup.constant == 0u64 && n_dup.max_param_offset == 2u64);
+    require_true(lp[0u64] == 0u32 && lo[0u64] == 2u64 && lp[35u64] == 35u32 && lo[35u64] == 2u64 && lp[71u64] == 71u32 && lo[71u64] == 2u64);
+
+    // Fail-closed twin: adding a 73rd distinct parameter overflows the 72-slot buffer cleanly.
+    let p72: |lv|::LevelAllocResult = |lv|::level_parameter(@mutable nodes[..], len, 72u32);
+    require_true(p72.status == |lv|::LEVEL_OK);
+    len = p72.next_len;
+    let over_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, dup_built.handle, p72.handle);
+    require_true(over_built.status == |lv|::LEVEL_OK);
+    len = over_built.next_len;
+    let n_over: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
+        @nodes[..],
+        len,
+        over_built.handle,
+        @mutable lp[..],
+        @mutable lo[..],
+        @mutable pend_h[..],
+        @mutable pend_off[..],
+        8192u64
+    );
+    require_true(!n_over.ok);
+
     // 3. levels_equal_into, sorts_equal_into, and level_leq_into on 72-param levels:
     let eq_res: |lv|::LevelCompareResult = |lv|::levels_equal_into(
         @nodes[..],
