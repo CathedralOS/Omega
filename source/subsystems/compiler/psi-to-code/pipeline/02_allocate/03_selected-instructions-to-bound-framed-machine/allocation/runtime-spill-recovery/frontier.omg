@@ -105,31 +105,117 @@ machine peer_order_before(
     }
 }
 
-machine insert_peer_order(
+machine peer_order_is_sorted_loop(
+    order: @[u64],
+    adjacency: @[u64],
+    peer_count: u64,
+    idx: u64
+) -> bool
+    requires peer_count <= order.length && peer_count <= adjacency.length && idx > 0u64 && idx <= peer_count
+    terminates by peer_count - idx
+{
+    match idx < peer_count {
+        false -> true,
+        true -> {
+            let cur: u64 = order[idx];
+            let prev: u64 = order[idx - 1u64];
+            match cur < peer_count && prev < peer_count && peer_order_before(cur, prev, adjacency) {
+                true -> false,
+                false -> peer_order_is_sorted_loop(order, adjacency, peer_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine peer_order_sift_down(
     order: @mutable [u64],
     adjacency: @[u64],
     peer_count: u64,
-    slot_index: u64,
-    key_peer: u64
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    requires peer_count <= order.length && peer_count <= adjacency.length && slot_index < peer_count && key_peer < peer_count
-    terminates by slot_index
+    requires peer_count <= order.length && peer_count <= adjacency.length && heap_len <= peer_count && root < heap_len
+    terminates by steps_remaining
 {
-    transition slot_index > 0u64 {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev_peer: u64 = order[slot_index - 1u64];
-            match prev_peer < peer_count && peer_order_before(key_peer, prev_peer, adjacency) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < order.length {
+                false -> {},
                 true -> {
-                    order[slot_index] = prev_peer;
-                    insert_peer_order(order, adjacency, peer_count, slot_index - 1u64, key_peer)
-                },
-                _ -> {
-                    order[slot_index] = key_peer;
+                    let right: u64 = left + 1u64;
+                    let r_peer: u64 = order[root];
+                    let l_peer: u64 = order[left];
+                    // Max-heap ordered so elements coming later in `peer_order_before` rise to the root.
+                    let best_left: u64 = match r_peer < peer_count && l_peer < peer_count && peer_order_before(r_peer, l_peer, adjacency) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < order.length {
+                        true -> {
+                            let b_peer: u64 = order[best_left];
+                            let ri_peer: u64 = order[right];
+                            match b_peer < peer_count && ri_peer < peer_count && peer_order_before(b_peer, ri_peer, adjacency) {
+                                true -> right,
+                                false -> best_left
+                            }
+                        },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = order[root];
+                            order[root] = order[best];
+                            order[best] = saved;
+                            peer_order_sift_down(order, adjacency, peer_count, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            order[0u64] = key_peer;
+        }
+    }
+}
+
+machine peer_order_heapify_loop(
+    order: @mutable [u64],
+    adjacency: @[u64],
+    peer_count: u64,
+    next_root: u64
+)
+    requires peer_count <= order.length && peer_count <= adjacency.length && next_root <= peer_count
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            peer_order_sift_down(order, adjacency, peer_count, peer_count, root, 64u64);
+            peer_order_heapify_loop(order, adjacency, peer_count, root)
+        }
+    }
+}
+
+machine peer_order_extract_loop(
+    order: @mutable [u64],
+    adjacency: @[u64],
+    peer_count: u64,
+    heap_len: u64
+)
+    requires peer_count <= order.length && peer_count <= adjacency.length && heap_len <= peer_count
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = top;
+            peer_order_sift_down(order, adjacency, peer_count, last, 0u64, 64u64);
+            peer_order_extract_loop(order, adjacency, peer_count, last)
         }
     }
 }
@@ -141,20 +227,17 @@ machine sort_peer_order_loop(
     outer_index: u64
 )
     requires peer_count <= order.length && peer_count <= adjacency.length && outer_index <= peer_count
-    terminates by peer_count - outer_index
 {
-    transition outer_index < peer_count {
-        true -> {
-            let key_peer: u64 = order[outer_index];
-            match key_peer < peer_count {
-                true -> {
-                    insert_peer_order(order, adjacency, peer_count, outer_index, key_peer);
-                },
-                _ -> {}
-            };
-            sort_peer_order_loop(order, adjacency, peer_count, outer_index + 1u64)
-        },
-        _ -> {}
+    match peer_count <= 1u64 {
+        true -> {},
+        false ->
+            match peer_order_is_sorted_loop(@order[..], adjacency, peer_count, 1u64) {
+                true -> {},
+                false -> {
+                    peer_order_heapify_loop(order, adjacency, peer_count, peer_count / 2u64);
+                    peer_order_extract_loop(order, adjacency, peer_count, peer_count);
+                }
+            }
     }
 }
 
@@ -328,56 +411,287 @@ machine copy_u64_slice_loop(
     }
 }
 
-machine insert_member_by_seed_rank(
-    members: @mutable [u64],
-    seeds: @[u64],
-    seed_count: u64,
-    slot_index: u64,
-    key_member: u64,
-    key_rank: u64
+machine fill_seed_rank_default_loop(
+    rank_table: @mutable [u64],
+    peer_count: u64,
+    default_rank: u64,
+    idx: u64
 )
-    requires slot_index < members.length && seed_count <= seeds.length
-    terminates by slot_index
+    requires peer_count <= rank_table.length && idx <= peer_count
+    terminates by peer_count - idx
 {
-    transition slot_index > 0u64 {
+    match idx < peer_count {
+        false -> {},
         true -> {
-            let prev_member: u64 = members[slot_index - 1u64];
-            let prev_rank: u64 = seed_position_in_slice(seeds, seed_count, prev_member, 0u64);
-            // Stable insertion sort: move only when strictly greater (`>`).
-            match prev_rank > key_rank {
-                true -> {
-                    members[slot_index] = prev_member;
-                    insert_member_by_seed_rank(members, seeds, seed_count, slot_index - 1u64, key_member, key_rank)
-                },
-                _ -> {
-                    members[slot_index] = key_member;
-                }
-            }
-        },
-        _ -> {
-            members[0u64] = key_member;
+            rank_table[idx] = default_rank;
+            fill_seed_rank_default_loop(rank_table, peer_count, default_rank, idx + 1u64)
         }
     }
 }
 
-machine sort_members_by_seed_rank_loop(
-    members: @mutable [u64],
-    member_count: u64,
+machine populate_seed_ranks_loop(
+    rank_table: @mutable [u64],
+    peer_count: u64,
     seeds: @[u64],
     seed_count: u64,
-    outer_index: u64
+    idx: u64
 )
-    requires member_count <= members.length && seed_count <= seeds.length && outer_index <= member_count
-    terminates by member_count - outer_index
+    requires peer_count <= rank_table.length && seed_count <= seeds.length && idx <= seed_count
+    terminates by seed_count - idx
 {
-    transition outer_index < member_count {
+    match idx < seed_count {
+        false -> {},
         true -> {
-            let key_member: u64 = members[outer_index];
-            let key_rank: u64 = seed_position_in_slice(seeds, seed_count, key_member, 0u64);
-            insert_member_by_seed_rank(members, seeds, seed_count, outer_index, key_member, key_rank);
-            sort_members_by_seed_rank_loop(members, member_count, seeds, seed_count, outer_index + 1u64)
-        },
-        _ -> {}
+            let s: u64 = seeds[idx];
+            match s < peer_count {
+                true -> {
+                    match rank_table[s] == seed_count {
+                        true -> {
+                            rank_table[s] = idx;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            populate_seed_ranks_loop(rank_table, peer_count, seeds, seed_count, idx + 1u64)
+        }
+    }
+}
+
+machine member_seed_rank(
+    rank_table: @[u64],
+    peer_count: u64,
+    seed_count: u64,
+    member: u64
+) -> u64
+    requires peer_count <= rank_table.length
+{
+    match member < peer_count {
+        true -> rank_table[member],
+        false -> seed_count
+    }
+}
+
+machine members_seed_rank_sorted_loop(
+    members: @[u64],
+    member_count: u64,
+    rank_table: @[u64],
+    peer_count: u64,
+    seed_count: u64,
+    idx: u64
+) -> bool
+    requires member_count <= members.length && peer_count <= rank_table.length && idx > 0u64 && idx <= member_count
+    terminates by member_count - idx
+{
+    match idx < member_count {
+        false -> true,
+        true -> {
+            let cur_rank: u64 = member_seed_rank(rank_table, peer_count, seed_count, members[idx]);
+            let prev_rank: u64 = member_seed_rank(rank_table, peer_count, seed_count, members[idx - 1u64]);
+            match cur_rank < prev_rank {
+                true -> false,
+                false -> members_seed_rank_sorted_loop(members, member_count, rank_table, peer_count, seed_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine member_order_lt(
+    copy_scratch: @[u64],
+    rank_table: @[u64],
+    peer_count: u64,
+    seed_count: u64,
+    left_orig: u64,
+    right_orig: u64
+) -> bool
+    requires peer_count <= rank_table.length
+{
+    match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+        false -> false,
+        true -> {
+            let left_rank: u64 = member_seed_rank(rank_table, peer_count, seed_count, copy_scratch[left_orig]);
+            let right_rank: u64 = member_seed_rank(rank_table, peer_count, seed_count, copy_scratch[right_orig]);
+            match left_rank < right_rank {
+                true -> true,
+                false ->
+                    match left_rank > right_rank {
+                        true -> false,
+                        false -> left_orig < right_orig
+                    }
+            }
+        }
+    }
+}
+
+machine init_member_order_scratch_loop(
+    members: @[u64],
+    member_count: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [u64],
+    idx: u64
+)
+    requires member_count <= members.length && member_count <= order_scratch.length && member_count <= copy_scratch.length && idx <= member_count
+    terminates by member_count - idx
+{
+    match idx < member_count {
+        false -> {},
+        true -> {
+            order_scratch[idx] = idx;
+            copy_scratch[idx] = members[idx];
+            init_member_order_scratch_loop(members, member_count, order_scratch, copy_scratch, idx + 1u64)
+        }
+    }
+}
+
+machine sift_down_member_order(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[u64],
+    rank_table: @[u64],
+    peer_count: u64,
+    seed_count: u64,
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires peer_count <= rank_table.length && heap_len <= order_scratch.length && root < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < order_scratch.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match member_order_lt(copy_scratch, rank_table, peer_count, seed_count, order_scratch[root], order_scratch[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < order_scratch.length {
+                        true ->
+                            match member_order_lt(copy_scratch, rank_table, peer_count, seed_count, order_scratch[best_left], order_scratch[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = order_scratch[root];
+                            order_scratch[root] = order_scratch[best];
+                            order_scratch[best] = saved;
+                            sift_down_member_order(order_scratch, copy_scratch, rank_table, peer_count, seed_count, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_member_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[u64],
+    rank_table: @[u64],
+    peer_count: u64,
+    seed_count: u64,
+    heap_len: u64,
+    next_root: u64
+)
+    requires peer_count <= rank_table.length && heap_len <= order_scratch.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            sift_down_member_order(order_scratch, copy_scratch, rank_table, peer_count, seed_count, heap_len, root, 64u64);
+            build_member_order_heap(order_scratch, copy_scratch, rank_table, peer_count, seed_count, heap_len, root)
+        }
+    }
+}
+
+machine extract_member_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[u64],
+    rank_table: @[u64],
+    peer_count: u64,
+    seed_count: u64,
+    heap_len: u64
+)
+    requires peer_count <= rank_table.length && heap_len <= order_scratch.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = order_scratch[0u64];
+            order_scratch[0u64] = order_scratch[last];
+            order_scratch[last] = top;
+            sift_down_member_order(order_scratch, copy_scratch, rank_table, peer_count, seed_count, last, 0u64, 64u64);
+            extract_member_order_heap(order_scratch, copy_scratch, rank_table, peer_count, seed_count, last)
+        }
+    }
+}
+
+machine scatter_members_by_order_loop(
+    members: @mutable [u64],
+    member_count: u64,
+    order_scratch: @[u64],
+    copy_scratch: @[u64],
+    idx: u64
+)
+    requires member_count <= members.length && member_count <= order_scratch.length && member_count <= copy_scratch.length && idx <= member_count
+    terminates by member_count - idx
+{
+    match idx < member_count {
+        false -> {},
+        true -> {
+            let src: u64 = order_scratch[idx];
+            match src < member_count {
+                true -> {
+                    members[idx] = copy_scratch[src];
+                },
+                false -> {}
+            };
+            scatter_members_by_order_loop(members, member_count, order_scratch, copy_scratch, idx + 1u64)
+        }
+    }
+}
+
+// O(P + S + M log M) dense-rank stable index-heapsort preserving member order across equal seed ranks.
+machine sort_members_by_seed_rank_with_scratch(
+    members: @mutable [u64],
+    member_count: u64,
+    peer_count: u64,
+    seeds: @[u64],
+    seed_count: u64,
+    rank_table: @mutable [u64],
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [u64]
+)
+    requires member_count <= members.length && seed_count <= seeds.length
+    requires peer_count <= rank_table.length && member_count <= order_scratch.length && member_count <= copy_scratch.length
+{
+    match member_count <= 1u64 {
+        true -> {},
+        false -> {
+            fill_seed_rank_default_loop(rank_table, peer_count, seed_count, 0u64);
+            populate_seed_ranks_loop(rank_table, peer_count, seeds, seed_count, 0u64);
+            match members_seed_rank_sorted_loop(@members[..], member_count, @rank_table[..], peer_count, seed_count, 1u64) {
+                true -> {},
+                false -> {
+                    init_member_order_scratch_loop(@members[..], member_count, order_scratch, copy_scratch, 0u64);
+                    build_member_order_heap(order_scratch, @copy_scratch[..], @rank_table[..], peer_count, seed_count, member_count, member_count / 2u64);
+                    extract_member_order_heap(order_scratch, @copy_scratch[..], @rank_table[..], peer_count, seed_count, member_count);
+                    scatter_members_by_order_loop(members, member_count, @order_scratch[..], @copy_scratch[..], 0u64);
+                }
+            }
+        }
     }
 }
 
@@ -452,9 +766,21 @@ public machine find_shortage_witness(
                         @mutable best_overlap,
                         0u64
                     );
-                    match best_len > 0u64 && best_len <= out_members.length {
+                    match best_len > 0u64 && best_len <= out_members.length && best_len <= 64u64 && peer_count <= 64u64 {
                         true -> {
-                            sort_members_by_seed_rank_loop(out_members, best_len, seeds, seed_count, 0u64);
+                            mutable rank_table: [u64; 64];
+                            mutable order_scratch: [u64; 64];
+                            mutable copy_scratch: [u64; 64];
+                            sort_members_by_seed_rank_with_scratch(
+                                out_members,
+                                best_len,
+                                peer_count,
+                                seeds,
+                                seed_count,
+                                @mutable rank_table[..],
+                                @mutable order_scratch[..],
+                                @mutable copy_scratch[..]
+                            );
                             best_len
                         },
                         _ -> 0u64
@@ -465,33 +791,40 @@ public machine find_shortage_witness(
     }
 }
 
-machine sorted_views_contains(
+// O(C + P) two-pointer merge check over sorted `u32` view slices.
+machine views_subset_of_palette_two_ptr(
     views: @[u32],
-    start: u64,
-    len: u64,
-    target_view: u32,
-    offset: u64
+    cand_start: u64,
+    cand_len: u64,
+    palette_start: u64,
+    palette_len: u64,
+    c_off: u64,
+    p_off: u64,
+    steps_remaining: u64
 ) -> bool
-    requires offset <= len
-    terminates by len - offset
+    requires cand_start <= views.length && cand_len <= views.length - cand_start
+    requires palette_start <= views.length && palette_len <= views.length - palette_start
+    requires c_off <= cand_len && p_off <= palette_len
+    terminates by steps_remaining
 {
-    transition offset < len {
+    match c_off < cand_len {
+        false -> true,
         true ->
-            match start <= views.length && offset < views.length - start {
+            match p_off < palette_len && steps_remaining > 0u64 {
+                false -> false,
                 true -> {
-                    let cur: u32 = views[start + offset];
-                    match cur == target_view {
-                        true -> true,
-                        _ ->
-                            match cur > target_view {
-                                true -> false,
-                                _ -> sorted_views_contains(views, start, len, target_view, offset + 1u64)
+                    let cv: u32 = views[cand_start + c_off];
+                    let pv: u32 = views[palette_start + p_off];
+                    match cv == pv {
+                        true -> views_subset_of_palette_two_ptr(views, cand_start, cand_len, palette_start, palette_len, c_off + 1u64, p_off, steps_remaining - 1u64),
+                        false ->
+                            match pv < cv {
+                                true -> views_subset_of_palette_two_ptr(views, cand_start, cand_len, palette_start, palette_len, c_off, p_off + 1u64, steps_remaining - 1u64),
+                                false -> false
                             }
                     }
-                },
-                _ -> false
-            },
-        _ -> false
+                }
+            }
     }
 }
 
@@ -504,19 +837,14 @@ machine views_subset_of_palette(
     offset: u64
 ) -> bool
     requires offset <= cand_len
-    terminates by cand_len - offset
 {
-    transition offset < cand_len {
+    match cand_start <= views.length && cand_len <= views.length - cand_start && palette_start <= views.length && palette_len <= views.length - palette_start {
+        false -> false,
         true ->
-            match cand_start <= views.length && offset < views.length - cand_start {
-                true ->
-                    match sorted_views_contains(views, palette_start, palette_len, views[cand_start + offset], 0u64) {
-                        true -> views_subset_of_palette(views, cand_start, cand_len, palette_start, palette_len, offset + 1u64),
-                        _ -> false
-                    },
-                _ -> false
-            },
-        _ -> true
+            match cand_len <= 4611686018427387903u64 && palette_len <= 4611686018427387903u64 {
+                false -> false,
+                true -> views_subset_of_palette_two_ptr(views, cand_start, cand_len, palette_start, palette_len, offset, 0u64, cand_len + palette_len)
+            }
     }
 }
 
@@ -1883,10 +2211,19 @@ public machine find_shortage_witness_bitset(
                         @mutable best_overlap,
                         0u64
                     );
-                    match best_len > 0u64 && best_len <= out_members.length {
+                    match best_len > 0u64 && best_len <= out_members.length && peer_count <= degrees_scratch.length && best_len <= order_scratch.length && best_len <= cand_members_scratch.length {
                         false -> 0u64,
                         true -> {
-                            sort_members_by_seed_rank_loop(out_members, best_len, seeds, seed_count, 0u64);
+                            sort_members_by_seed_rank_with_scratch(
+                                out_members,
+                                best_len,
+                                peer_count,
+                                seeds,
+                                seed_count,
+                                degrees_scratch,
+                                order_scratch,
+                                cand_members_scratch
+                            );
                             best_len
                         }
                     }
