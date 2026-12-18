@@ -13,7 +13,8 @@ use native_compiler::wasm::atomics::{
     build_shared_memory_init_body, emit_atomic_notify, emit_atomic_wait32, emit_atomic_wait64,
 };
 use native_compiler::wasm::codec::{
-    DefinedFunction, Export, ExportKind, FuncType, Instruction, MemArg, ValType, WasmModule,
+    BlockType, DefinedFunction, Export, ExportKind, FuncType, Instruction, MemArg, ValType,
+    WasmModule,
 };
 use native_compiler::wasm::memory::{
     GLOBAL_HEAP_CURSOR, GLOBAL_INIT_ONCE, GLOBAL_STACK_POINTER, MemoryArena, NULL_GUARD_END,
@@ -903,4 +904,76 @@ fn memory64_grow_and_wasm32_checked_narrowing_execute_in_wasmtime() {
         "expected unreachable trap, got: {err_oob}"
     );
     let _ = GLOBAL_STACK_POINTER;
+}
+
+#[test]
+fn wasm32_shared_grow_returns_its_own_previous_page_count() {
+    let arena = MemoryArena::new(false, true, None);
+    let layout = arena.finalize_layout();
+    let mut body = Vec::new();
+    emit_wasm_memory_grow(false, 0, 1, 2, &mut body);
+
+    // Model a second agent growing the same memory before the first resumes.
+    // Leave the first result on the stack and require the second grow to succeed.
+    let resume = body
+        .iter()
+        .position(|instruction| *instruction == Instruction::MemoryGrow(0))
+        .expect("grow instruction")
+        + 1;
+    body.splice(
+        resume..resume,
+        [
+            Instruction::I32Const(1),
+            Instruction::MemoryGrow(0),
+            Instruction::I32Const(-1),
+            Instruction::I32Eq,
+            Instruction::If(BlockType::Empty),
+            Instruction::Unreachable,
+            Instruction::End,
+        ],
+    );
+    body.push(Instruction::Return);
+
+    let module = WasmModule {
+        types: vec![FuncType {
+            params: vec![ValType::I64],
+            results: vec![ValType::I64],
+        }],
+        functions: vec![DefinedFunction {
+            type_idx: 0,
+            name: Some("grow".to_owned()),
+            locals: vec![ValType::I64, ValType::I32],
+            body,
+        }],
+        memories: vec![arena.memory_type(&layout)],
+        globals: arena.globals(&layout),
+        exports: vec![Export {
+            name: "grow".to_owned(),
+            kind: ExportKind::Func,
+            index: 0,
+        }],
+        ..Default::default()
+    };
+    let bytes = module.encode();
+    validate_wasm_binary(
+        &bytes,
+        &ValidationContract {
+            expect_memory64: false,
+            expected_imports: Vec::new(),
+        },
+    )
+    .expect("shared wasm32 module validates");
+
+    let directory = TempDirGuard::new("shared_grow");
+    let flags = ["-W", "threads=y", "-W", "shared-memory=y"];
+    for (delta, expected) in [
+        ("0", layout.initial_pages as i64),
+        ("2", layout.initial_pages as i64),
+        ("65535", -1),
+    ] {
+        let (success, output, error) =
+            wasmtime_invoke_with_flags(directory.path(), &bytes, &flags, "grow", &[delta]);
+        assert!(success, "grow({delta}) failed: {error}");
+        assert_eq!(output, expected.to_string(), "grow({delta})");
+    }
 }
