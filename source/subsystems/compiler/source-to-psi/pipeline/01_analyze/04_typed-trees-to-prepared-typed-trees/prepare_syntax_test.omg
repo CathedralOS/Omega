@@ -4100,3 +4100,206 @@ public machine test_applied_template_static_arguments_and_open_deferral_twins()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 }
+
+data LargePrepareCapsScratch {
+    param_syms: [u32; 4200];
+    requested: [|spec_app|::BoundArgEntry; 4200];
+    selected: [|spec_app|::BoundArgEntry; 4200];
+    original_binders: [|spec_app|::OriginalBinderSpec; 4200];
+    enclosing_binders: [u32; 2000];
+    copied_binders: [|spec_app|::CopiedBinderSpec; 2200];
+    out_positions: [u32; 2200];
+    capture_groups: [|conf_pass|::CaptureGroupEntry; 4200];
+}
+
+public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
+    satisfies SpecializationTests::run
+    crashes? Trap
+{
+    mutable scratch: LargePrepareCapsScratch;
+    init_4200_bound_args(
+        @mutable scratch.param_syms[..],
+        @mutable scratch.requested[..],
+        @mutable scratch.selected[..],
+        @mutable scratch.original_binders[..],
+        @mutable scratch.enclosing_binders[..],
+        @mutable scratch.copied_binders[..],
+        0u64
+    );
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let trim_ok: |spec_app|::RemainingTrimResult = |prep|::prepare_bound_arguments_check(
+        5u32,
+        @scratch.param_syms[..],
+        @scratch.param_syms[..],
+        @scratch.requested[..],
+        @scratch.selected[..],
+        @scratch.original_binders[..],
+        @scratch.enclosing_binders[..],
+        @scratch.copied_binders[..],
+        @mutable scratch.out_positions[..],
+        @mutable prepared
+    );
+    require_ok(trim_ok.status == |spec_app|::TRIM_OK && trim_ok.used_positional_fast_path && trim_ok.enclosing_count == 2000u64 && trim_ok.remaining_count == 2200u64
+        && scratch.out_positions[0u64] == 2000u32 && scratch.out_positions[2199u64] == 4199u32 && |prep|::is_ok(@prepared));
+
+    // Negative twin: identity mismatch at index 4199 fails closed.
+    scratch.selected[4199u64] = |spec_app|::BoundArgEntry {
+        parameter_symbol: 4200u32,
+        is_open: false,
+        identity: 999999u64
+    };
+    _ = |prep|::prepare_bound_arguments_check(
+        5u32,
+        @scratch.param_syms[..],
+        @scratch.param_syms[..],
+        @scratch.requested[..],
+        @scratch.selected[..],
+        @scratch.original_binders[..],
+        @scratch.enclosing_binders[..],
+        @scratch.copied_binders[..],
+        @mutable scratch.out_positions[..],
+        @mutable prepared
+    );
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
+
+    // 4,200 capture groups (> old 4,096 cap) with unique match at index 4199.
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let conf_name: u32 = |rside|::intern_name(@mutable resolved.names, "WideConformance");
+    let conf_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, conf_name, true, 0u32, 0u64, 15u64);
+    let u64_sym: u32 = |rside|::find_direct_child_in_namespace(
+        @resolved,
+        |rside|::ROOT_SYMBOL,
+        |rside|::lookup_name_id(@resolved.names, "u64"),
+        |rside|::NS_TYPE
+    );
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: |ids|::ident_missing(),
+        kind: |decl|::TypeParameterKind::Type,
+        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE }
+    };
+    tables.generics.type_count = 1u32;
+    let conf_item: |machines|::ConformanceItem = |machines|::ConformanceItem {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        ..
+    };
+
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_conformance_declaration(@tables, @resolved, conf_item, conf_sym, @mutable prepared);
+    let type_args: [u32; 1] = [u64_sym];
+    let key_hash: u64 = |prep|::compute_specialization_key_hash(conf_sym, @type_args[..]);
+    init_4200_capture_groups(@mutable scratch.capture_groups[..], conf_sym, key_hash, 0u64);
+    let ok_call_facts: |conf_pass|::NamedConformanceCallFacts = |conf_pass|::NamedConformanceCallFacts {
+        receiver_may_be_conformance: true,
+        holder_in_generic_conformance: false,
+        has_source_member: true,
+        conformance_has_type_params: true,
+        row_owns_realization: true,
+        qualifier_is_open: false,
+        has_existing_group: true,
+        existing_group_has_member: true,
+        has_valid_requirement_app: true
+    };
+    let spec_id: u32 = |prep|::prepare_conformance_application(
+        conf_sym,
+        @type_args[..],
+        0u64,
+        @scratch.capture_groups[..],
+        1u32,
+        ok_call_facts,
+        @mutable prepared
+    );
+    require_ok(|prep|::is_ok(@prepared) && spec_id != |pside|::SPEC_NONE);
+
+    // Negative twin: duplicate capture group at index 4198 makes 4,200-group lookup ambiguous.
+    scratch.capture_groups[4198u64] = |conf_pass|::CaptureGroupEntry {
+        group_handle: 9999u32,
+        declaration: conf_sym,
+        identity_hash: key_hash,
+        lexical_owner: 1u32
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_conformance_declaration(@tables, @resolved, conf_item, conf_sym, @mutable prepared);
+    _ = |prep|::prepare_conformance_application(conf_sym, @type_args[..], 0u64, @scratch.capture_groups[..], 1u32, ok_call_facts, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+    machine init_4200_bound_args(
+        param_syms: @mutable [u32],
+        requested: @mutable [|spec_app|::BoundArgEntry],
+        selected: @mutable [|spec_app|::BoundArgEntry],
+        original_binders: @mutable [|spec_app|::OriginalBinderSpec],
+        enclosing_binders: @mutable [u32],
+        copied_binders: @mutable [|spec_app|::CopiedBinderSpec],
+        idx: u64
+    )
+        requires param_syms.length == 4200u64
+        requires requested.length == 4200u64
+        requires selected.length == 4200u64
+        requires original_binders.length == 4200u64
+        requires enclosing_binders.length == 2000u64
+        requires copied_binders.length == 2200u64
+        requires idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                let sym: u32 = (idx + 1u64) as u32;
+                let id: u64 = idx + 1000u64;
+                param_syms[idx] = sym;
+                requested[idx] = |spec_app|::BoundArgEntry { parameter_symbol: sym, is_open: false, identity: id };
+                selected[idx] = |spec_app|::BoundArgEntry { parameter_symbol: sym, is_open: false, identity: id };
+                original_binders[idx] = |spec_app|::OriginalBinderSpec { symbol: sym, kind: 0u8, bounds_hash: id };
+                match idx < 2000u64 {
+                    true -> {
+                        enclosing_binders[idx] = sym;
+                    },
+                    false -> {
+                        copied_binders[idx - 2000u64] = |spec_app|::CopiedBinderSpec { generated_from: sym, kind: 0u8, bounds_hash: id };
+                    }
+                };
+                init_4200_bound_args(param_syms, requested, selected, original_binders, enclosing_binders, copied_binders, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_4200_capture_groups(
+        groups: @mutable [|conf_pass|::CaptureGroupEntry],
+        conf_sym: u32,
+        key_hash: u64,
+        idx: u64
+    )
+        requires groups.length == 4200u64
+        requires idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                match idx == 4199u64 {
+                    true -> {
+                        groups[idx] = |conf_pass|::CaptureGroupEntry {
+                            group_handle: 4200u32,
+                            declaration: conf_sym,
+                            identity_hash: key_hash,
+                            lexical_owner: 1u32
+                        };
+                    },
+                    false -> {
+                        groups[idx] = |conf_pass|::CaptureGroupEntry {
+                            group_handle: (idx + 1u64) as u32,
+                            declaration: conf_sym,
+                            identity_hash: key_hash ^ (idx + 1u64),
+                            lexical_owner: 1u32
+                        };
+                    }
+                };
+                init_4200_capture_groups(groups, conf_sym, key_hash, idx + 1u64)
+            }
+        }
+    }
+}
