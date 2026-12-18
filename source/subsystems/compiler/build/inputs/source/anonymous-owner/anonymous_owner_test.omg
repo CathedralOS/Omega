@@ -310,3 +310,84 @@ public machine test_retain_revision_in_slice_above_256()
     require_true(!|entrypoints|::retain_revision_in_slice(@mutable rows[..], @mutable count, extra_rev));
     require_true(count == 300u64);
 }
+
+// Same package prefixes as the D request vectors. A default source is a
+// toolchain revision, never a build.omg inserted into the captured tree.
+public machine test_request_owner_provenance()
+    satisfies AnonymousOwnerTests::run
+    crashes? Trap
+{
+    mutable encoder: |dde|::DomainDigestEncoder;
+    let admitted: |ao|::BuildProvenance = |ao|::BuildProvenance {
+        core: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        default_revision: "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+        selected_root: true
+    };
+    let anonymous: [u8; 72] = "\x02\0\0\0\x02\0\0\0CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
+    let named: @[u8] = "\x01\0\0\0\x02\0\0\0CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
+    let local: @[u8] = "\x02\0\0\0\x01\0\0\0CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+    let keys: [[u8; 32]; 1] = [|dde|::content_identity("lib")];
+    let pool: @[u8] = "main.omgbuild.omgab";
+    let source: [|tree|::TreeEntryRef; 1] = [|tree|::TreeEntryRef { path_len: 8, kind: |tree|::ENTRY_FILE,.. }];
+    let build: [|tree|::TreeEntryRef; 1] = [|tree|::TreeEntryRef { path_start: 8, path_len: 9, kind: |tree|::ENTRY_FILE,.. }];
+    let resolution: [u8; 32] = |dde|::content_identity("rev");
+    let edges: [|ao|::ResolvedDependencyEdgeRow; 2] = [
+        |ao|::ResolvedDependencyEdgeRow {
+            alias_start: 17,
+            alias_len: 1,
+            owner_digest: keys[0],
+            resolution_digest: resolution,
+            ..
+        },
+        |ao|::ResolvedDependencyEdgeRow {
+            alias_start: 18,
+            alias_len: 1,
+            owner_digest: keys[0],
+            resolution_digest: resolution,
+            ..
+        }
+    ];
+    let shared: |ao|::OwnerDigestResult = |ao|::request_owner(@mutable encoder, @anonymous[..], admitted, @keys[..0], pool, @source[..], @edges[..]);
+    require_true(shared.status == |ao|::ANON_OWNER_OK);
+    let revisions: [[u8; 32]; 2] = [admitted.core, admitted.default_revision];
+    let expected: |ao|::OwnerDigestResult = |ao|::derive_anonymous_content_owner(@mutable encoder, pool, @source[..], @edges[..], @revisions[..]);
+    require_true(bytes_eq(@shared.digest[..], @expected.digest[..]));
+    let retained: |ao|::OwnerDigestResult = |ao|::request_owner(@mutable encoder, named, admitted, @keys[..], pool, @source[..], @edges[..0]);
+    require_true(retained.status == |ao|::ANON_OWNER_OK && bytes_eq(@retained.digest[..], @keys[0][..]));
+    let authored: |ao|::OwnerDigestResult = |ao|::request_owner(@mutable encoder, local, admitted, @keys[..0], pool, @build[..], @edges[..0]);
+    require_true(authored.status == |ao|::ANON_OWNER_OK);
+    let missing: |ao|::OwnerDigestResult = |ao|::request_owner(@mutable encoder, local, admitted, @keys[..0], pool, @source[..], @edges[..0]);
+    require_true(missing.status == |ao|::ANON_OWNER_ERR_PROVENANCE);
+    let hidden: |ao|::OwnerDigestResult = |ao|::request_owner(@mutable encoder, @anonymous[..], admitted, @keys[..0], pool, @build[..], @edges[..0]);
+    require_true(hidden.status == |ao|::ANON_OWNER_ERR_PROVENANCE);
+    let alternate: |ao|::OwnerDigestResult = |ao|::request_owner(
+        @mutable encoder,
+        @anonymous[..],
+        admitted,
+        @keys[..0],
+        "xxxxxxxx/evil.omg",
+        @build[..],
+        @edges[..0]
+    );
+    require_true(alternate.status == |ao|::ANON_OWNER_ERR_PROVENANCE);
+    let fabricated: |ao|::OwnerDigestResult = |ao|::request_owner(@mutable encoder, @anonymous[..], admitted, @keys[..], pool, @source[..], @edges[..0]);
+    require_true(fabricated.status == |ao|::ANON_OWNER_ERR_PROVENANCE);
+    let truncated: |ao|::OwnerDigestResult = |ao|::request_owner(@mutable encoder, @anonymous[..71], admitted, @keys[..0], pool, @source[..], @edges[..0]);
+    require_true(truncated.status == |ao|::ANON_OWNER_ERR_PROVENANCE);
+    mutable changed: |ao|::BuildProvenance = admitted;
+    changed.default_revision = |dde|::content_identity("other-default");
+    let mismatch: |ao|::OwnerDigestResult = |ao|::request_owner(@mutable encoder, @anonymous[..], changed, @keys[..0], pool, @source[..], @edges[..0]);
+    require_true(mismatch.status == |ao|::ANON_OWNER_ERR_PROVENANCE);
+    let conflict: [|ao|::ResolvedDependencyEdgeRow; 2] = [
+        edges[0],
+        |ao|::ResolvedDependencyEdgeRow {
+            alias_start: 18,
+            alias_len: 1,
+            owner_digest: keys[0],
+            resolution_digest: |dde|::content_identity("other-rev"),
+            ..
+        }
+    ];
+    let split: |ao|::OwnerDigestResult = |ao|::request_owner(@mutable encoder, @anonymous[..], admitted, @keys[..0], pool, @source[..], @conflict[..]);
+    require_true(split.status == |ao|::ANON_OWNER_ERR_GRAPH);
+}

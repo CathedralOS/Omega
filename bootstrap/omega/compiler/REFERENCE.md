@@ -274,8 +274,8 @@ diagnostic coordinates.
 
 The [source-to-executable gate](../../../tests/bootstrap/interpreted/omega-executable/README.md)
 connects parsed scalar machines to checking and the shared Alpha encoder.
-Its public request route validates OCREQ shape and re-walks the bound subject;
-the complete OCREQ semantic admission phases remain unfinished as detailed below.
+Its public request route validates OCREQ and retains the selected unit table offset.
+Full semantic admission remains unfinished as detailed below.
 The direct `compile(source, entry)` boundary is an internal compilation customer,
 not a replacement public request protocol.
 
@@ -1562,9 +1562,13 @@ owns OCREQ/OCOUT, including complete snapshots, subject binding, validation orde
 and shared diagnostic selection. D's request decoder currently validates the
 outer envelope and phase-1 declared-extent provisions in `request/outcome.epsilon`
 plus the phase-2/6 subject and invocation field/tag shape pass in
-`request/request_and_utf8.epsilon`; the semantic phases over the decoded fields —
-package-key recomputation, canonical ordering, graph, snapshot, admission, and
-commitment checks — remain unimplemented. The assigned OCOUT header,
+`request/request_and_utf8.epsilon`. The decoder checks owner variants, local
+versus default Build selection, revision shape, relative path ordering and
+shared graph references. It drains the graph from the selected root and
+refuses duplicate identities, cycles and unreachable rows. The scalar
+adapter uses the retained application offset in `packages/units.epsilon`.
+Package-key hashing and digest order, full VFS checks, toolchain admission
+and subject commitment still need semantic validation. The assigned OCOUT header,
 outcome-code, coordinate-space, phase, and scalar-resource tables are embedded
 there as projections with the canonical failure-frame encoder. The contract's
 lexical `Reject` codes 2–9 and the named declaration, entry, and literal

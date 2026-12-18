@@ -1171,3 +1171,19 @@ machine OmegaScalarCompiler::parse_construction_file(@mutable self, source: @[u8
     parser.append_demanded_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start, preflight);
     self.parser = parser;
 }
+
+// The scalar unit adapter can consume one default-build application.
+// Never discard resolved dependencies or bypass a local Build by selecting
+// a .omg file directly. The full request entry retains its coverage refusal.
+machine OmegaRequestStructure::application_units(@mutable self, request: @[u8]) -> i32 {
+    transition (self.complete == 1) && (self.package_count == 1) && (self.root_role == 2) {
+        true -> build()
+        _ -> -1
+    }
+    machine build() {
+        transition omega_request_u32(request, self.build_offset) {
+            2 -> self.owners[self.root_package].role_offset
+            _ -> -1
+        }
+    }
+}

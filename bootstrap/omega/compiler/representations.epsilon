@@ -53,12 +53,21 @@ data OmegaRequestEnvelope {
     invocation_end: i32;
 }
 
-// The OCREQ V1 inner field/tag structure pass over a completely framed
-// envelope (wiki/spec/build/compiler_request.md): each section's positional
-// fields, table counts, variant tags, and exact end. This is the phase-2/6
-// shape check only; package-key recomputation, ordering, graph, snapshot,
-// admission, and commitment semantics remain their assigned phases. The
-// retained scalars keep the decoded top-level summary for those phases.
+// A request-local index over the immutable subject. The largest adapter
+// stages 131072 bytes. Each named row needs at least 78 bytes and only
+// the final root can omit its named identity.
+data OmegaRequestOwner {
+    key_start: i32;
+    key_end: i32;
+    role_offset: i32;
+    first_edge: i32;
+    edge_end: i32;
+    incoming: i32;
+    ready: i32;
+}
+
+// Structural admission retains the owner inputs and verifies graph sharing.
+// Key hashing, toolchain admission and commitment remain separate obligations.
 data OmegaRequestStructure {
     envelope: OmegaRequestEnvelope;
     cursor: i32;
@@ -71,6 +80,14 @@ data OmegaRequestStructure {
     outcome_coordinate: i32;
     outcome_limit: i32;
     outcome_requested: i32;
+    owners: [OmegaRequestOwner; 2048];
+    anonymous_root: i32;
+    build_offset: i32;
+    has_build: i32;
+    previous_path: i32;
+    previous_end: i32;
+    requester: i32;
+    scope: i32;
     package_count: i32;
     edge_count: i32;
     root_package: i32;
