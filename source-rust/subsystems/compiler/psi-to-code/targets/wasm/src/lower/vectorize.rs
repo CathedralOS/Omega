@@ -1,13 +1,20 @@
 //! Wasm consumes admitted operations before register selection. Recognize a
 //! counted loop while its edges still name the scalar and borrowed parameters.
-//! The vector prefix changes only the induction local. The original comparison,
-//! scalar body and exit remain responsible for short ranges and the exact tail.
+//! The vector prefix updates only the induction local (and reduction
+//! accumulator, if any). The original comparison, scalar body and exit remain
+//! responsible for short ranges and the exact tail.
 //!
-//! Accept one store, fixed arrays with the same runtime index, and no carried
-//! value except the unit increment. Record offsets come from the Wasm layout.
+//! Supports:
+//! - Elementwise integer (`i16`/`i32`) and bit-exact IEEE-754 `f32` maps
+//! - Widening integer loads (`i16`/`u16` -> `i32`, `u8`/`i8` -> `i16`/`i32`) and in-place MAC
+//! - Wrapping `i32`/`u32` horizontal reductions and dot products
+//! - Single-diamond absolute difference and SAD (`u8`, `i16`, `i32`, `u32`)
+//!
 //! A reference chase, unknown call, cleanup or changed backedge keeps the loop
-//! scalar. The emitter also checks the physical ranges of distinct pointers.
+//! scalar. The emitter also checks memory bounds and physical aliasing before
+//! the first vector store.
 
+mod diff;
 mod emit;
 mod narrow;
 #[cfg(test)]
@@ -20,11 +27,16 @@ use crate::wasm::id_table::FlatIdMap;
 use crate::wasm::memory::WasmTypeLayoutKind;
 use crate::wasm::simd::*;
 use abstract_operations::{
-    AbstractBlock, AbstractFunction, AbstractOperation as Operation, AbstractOperationPlan,
-    IntegerArithmeticOperator as Arithmetic, IntegerOverflowPolicy as Overflow,
-    IntegerShiftDirection, IntegerShiftPolicy,
+    AbstractBlock, AbstractBoundaryResult, AbstractFunction, AbstractOperation as Operation,
+    AbstractOperationPlan, IntegerArithmeticOperator as Arithmetic,
+    IntegerOverflowPolicy as Overflow, IntegerShiftDirection, IntegerShiftPolicy,
 };
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType, ValueId};
+use diff::{DifferencePattern, match_diamond};
+use semantic_vocabulary::{
+    IeeeFloatFormat, IeeeFloatValue, IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType,
+    ValueId,
+};
+use target_vocabulary::{CompilerBuiltinExecution, IeeeFloatArithmeticOperation as FloatOp};
 use terminal_psi::{StructuralAccess, StructuralPathSegment as Segment, StructuralTypeShape};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,12 +55,14 @@ impl Array {
     fn resolve(
         header: &AbstractBlock,
         context: &FnLowerCtx<'_>,
+        place_aliases: &FlatIdMap<PlaceId, PlaceId>,
         place: PlaceId,
         path: &[Segment],
         scalar: ScalarType,
         write: bool,
     ) -> Option<(Self, ValueId)> {
-        let parameter = header.structural_parameter(place)?;
+        let header_place = place_aliases.get(&place).copied().unwrap_or(place);
+        let parameter = header.structural_parameter(header_place)?;
         match parameter.access {
             StructuralAccess::MutableBorrow => {}
             StructuralAccess::SharedBorrow if !write => {}
@@ -98,14 +112,14 @@ impl Array {
             return None;
         };
         if element != scalar
-            || !matches!(stride, 2 | 4)
+            || !matches!(stride, 1 | 2 | 4)
             || offset.checked_add(count.checked_mul(stride)?)? > u64::from(u32::MAX)
         {
             return None;
         }
         Some((
             Self {
-                base: *context.place_ptr_locals.get(&place)?,
+                base: *context.place_ptr_locals.get(&header_place)?,
                 offset,
                 count,
                 stride,
@@ -118,7 +132,31 @@ impl Array {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Uniform {
     Constant(i32),
+    F32Constant(u32),
     Local(u32, ValType),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Widening {
+    None,
+    I16ToI32 { signed: bool },
+    I8ToI16 { signed: bool },
+    I8ToI32 { signed: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PairwiseKind {
+    U8ToI32,
+    I8ToI32,
+    U16ToI32,
+    I16ToI32,
+}
+
+#[derive(Clone, Copy)]
+struct LoadedArray {
+    array: Array,
+    offset: Option<Uniform>,
+    scalar: ScalarType,
 }
 
 #[derive(Clone, Copy)]
@@ -126,17 +164,27 @@ enum Value {
     Scalar(Uniform),
     OffsetIndex(Uniform),
     MaskedCount(Uniform),
+    Loaded(LoadedArray),
     Vector(usize),
     LowHalf(usize),
+    PairwiseReduce(usize),
+    Accumulator,
 }
 
 #[derive(Clone, Copy)]
 enum Node {
-    Load(Array, Option<Uniform>),
+    Load {
+        array: Array,
+        offset: Option<Uniform>,
+        widening: Widening,
+    },
     Broadcast(Uniform),
     Binary(u32, usize, usize),
     Shift(u32, usize, Uniform),
     SignExtendHalf(usize),
+    Abs(u64, usize),
+    AbsDiff(u64, IntegerSign, usize, usize),
+    PairwiseSum(PairwiseKind, usize),
 }
 
 #[derive(Default)]
@@ -144,6 +192,7 @@ struct Expression {
     nodes: Vec<Node>,
     values: FlatIdMap<ValueId, Value>,
     lane_bytes: u64,
+    is_float: bool,
 }
 
 impl Expression {
@@ -153,10 +202,53 @@ impl Expression {
         index
     }
 
+    fn set_lane(&mut self, bytes: u64, is_float: bool) -> Option<()> {
+        if self.lane_bytes == 0 {
+            self.lane_bytes = bytes;
+            self.is_float = is_float;
+            Some(())
+        } else if self.lane_bytes == bytes && self.is_float == is_float {
+            Some(())
+        } else {
+            None
+        }
+    }
+
     fn vector(&mut self, id: ValueId) -> Option<usize> {
         match *self.values.get(&id)? {
             Value::Vector(index) => Some(index),
-            Value::Scalar(source) => Some(self.push(Node::Broadcast(source))),
+            Value::Loaded(loaded) => {
+                let (bytes, is_float) = match loaded.scalar {
+                    ScalarType::Integer(integer) => (u64::from(integer.bits()?) / 8, false),
+                    ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => (4, true),
+                    _ => return None,
+                };
+                if loaded.array.stride != bytes {
+                    return None;
+                }
+                self.set_lane(bytes, is_float)?;
+                let node = self.push(Node::Load {
+                    array: loaded.array,
+                    offset: loaded.offset,
+                    widening: Widening::None,
+                });
+                self.values.insert(id, Value::Vector(node));
+                Some(node)
+            }
+            Value::Scalar(source) => {
+                if self.is_float {
+                    match source {
+                        Uniform::F32Constant(_) | Uniform::Local(_, ValType::F32) => {}
+                        _ => return None,
+                    }
+                } else {
+                    match source {
+                        Uniform::Constant(_) | Uniform::Local(_, ValType::I32 | ValType::I64) => {}
+                        _ => return None,
+                    }
+                }
+                Some(self.push(Node::Broadcast(source)))
+            }
             _ => None,
         }
     }
@@ -175,7 +267,38 @@ impl Expression {
     }
 
     fn matches_lane(&self, integer: IntegerType) -> bool {
-        integer.bits().map(u64::from) == Some(self.lane_bytes * 8)
+        !self.is_float && integer.bits().map(u64::from) == Some(self.lane_bytes * 8)
+    }
+
+    fn apply_difference(&mut self, result: ValueId, pattern: DifferencePattern) -> Option<()> {
+        match pattern {
+            DifferencePattern::Ordered {
+                left,
+                right,
+                scalar_type,
+            } => {
+                let bytes = u64::from(scalar_type.bits()?) / 8;
+                self.set_lane(bytes, false)?;
+                let left_vec = self.vector(left)?;
+                let right_vec = self.vector(right)?;
+                let node = self.push(Node::AbsDiff(
+                    bytes,
+                    scalar_type.sign(),
+                    left_vec,
+                    right_vec,
+                ));
+                self.values.insert(result, Value::Vector(node));
+                Some(())
+            }
+            DifferencePattern::WrappedAbs { value, scalar_type } => {
+                let bytes = u64::from(scalar_type.bits()?) / 8;
+                self.set_lane(bytes, false)?;
+                let operand = self.vector(value)?;
+                let node = self.push(Node::Abs(bytes, operand));
+                self.values.insert(result, Value::Vector(node));
+                Some(())
+            }
+        }
     }
 
     fn operation(
@@ -184,6 +307,7 @@ impl Expression {
         plan: &AbstractOperationPlan,
         header: &AbstractBlock,
         context: &FnLowerCtx<'_>,
+        place_aliases: &FlatIdMap<PlaceId, PlaceId>,
         index: ValueId,
     ) -> Option<()> {
         let (result, value) = match operation {
@@ -193,8 +317,15 @@ impl Expression {
                 path,
                 ..
             } => {
-                let (array, subscript) =
-                    Array::resolve(header, context, *source, path, result.scalar_type, false)?;
+                let (array, subscript) = Array::resolve(
+                    header,
+                    context,
+                    place_aliases,
+                    *source,
+                    path,
+                    result.scalar_type,
+                    false,
+                )?;
                 let offset = if subscript == index {
                     None
                 } else {
@@ -203,18 +334,20 @@ impl Expression {
                     };
                     Some(offset)
                 };
-                let ScalarType::Integer(integer) = result.scalar_type else {
-                    return None;
-                };
-                if self.lane_bytes == 0 {
-                    self.lane_bytes = array.stride;
-                }
-                if array.stride != self.lane_bytes || !self.matches_lane(integer) {
-                    return None;
+                match result.scalar_type {
+                    ScalarType::Integer(integer)
+                        if matches!(integer.bits(), Some(8 | 16 | 32))
+                            && array.stride == u64::from(integer.bits()?) / 8 => {}
+                    ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) if array.stride == 4 => {}
+                    _ => return None,
                 }
                 (
                     result.value,
-                    Value::Vector(self.push(Node::Load(array, offset))),
+                    Value::Loaded(LoadedArray {
+                        array,
+                        offset,
+                        scalar: result.scalar_type,
+                    }),
                 )
             }
             Operation::IntegerConstant {
@@ -229,6 +362,11 @@ impl Expression {
                 };
                 (*result, Value::Scalar(Uniform::Constant(constant)))
             }
+            Operation::IeeeFloatConstant {
+                result,
+                value: IeeeFloatValue::Binary32(bits),
+                ..
+            } => (*result, Value::Scalar(Uniform::F32Constant(*bits))),
             Operation::IntegerArithmetic {
                 result,
                 arithmetic,
@@ -253,7 +391,9 @@ impl Expression {
                 left,
                 right,
                 ..
-            } if arithmetic.policy() == Overflow::Wrapping && self.matches_lane(*scalar_type) => {
+            } if arithmetic.policy() == Overflow::Wrapping => {
+                let bytes = u64::from(scalar_type.bits()?) / 8;
+                self.set_lane(bytes, false)?;
                 let opcode = match (self.lane_bytes, arithmetic.operator()) {
                     (4, Arithmetic::Add) => SUBOP_I32X4_ADD,
                     (4, Arithmetic::Subtract) => SUBOP_I32X4_SUB,
@@ -261,12 +401,46 @@ impl Expression {
                     (2, Arithmetic::Add) => SUBOP_I16X8_ADD,
                     (2, Arithmetic::Subtract) => SUBOP_I16X8_SUB,
                     (2, Arithmetic::Multiply) => SUBOP_I16X8_MUL,
+                    (1, Arithmetic::Add) => SUBOP_I8X16_ADD,
+                    (1, Arithmetic::Subtract) => SUBOP_I8X16_SUB,
                     _ => return None,
                 };
                 let left = self.vector(*left)?;
                 let right = self.vector(*right)?;
                 (
                     *result,
+                    Value::Vector(self.push(Node::Binary(opcode, left, right))),
+                )
+            }
+            Operation::BoundaryCall {
+                boundary,
+                arguments,
+                result: AbstractBoundaryResult::Scalar(res),
+                suspension_crossing: None,
+                ..
+            } if res.scalar_type == ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => {
+                let Some(CompilerBuiltinExecution::NearestIeeeFloatArithmetic {
+                    operation,
+                    format: IeeeFloatFormat::Binary32,
+                }) = context.compiler_builtins.get(boundary).copied()
+                else {
+                    return None;
+                };
+                let opcode = match operation {
+                    FloatOp::Add => SUBOP_F32X4_ADD,
+                    FloatOp::Subtract => SUBOP_F32X4_SUB,
+                    FloatOp::Multiply => SUBOP_F32X4_MUL,
+                    _ => return None,
+                };
+                let [left, right] = arguments.as_slice() else {
+                    return None;
+                };
+                self.set_lane(4, true)?;
+                // Preserve exact source operand order for IEEE-754 NaN payload propagation.
+                let left = self.vector(*left)?;
+                let right = self.vector(*right)?;
+                (
+                    res.value,
                     Value::Vector(self.push(Node::Binary(opcode, left, right))),
                 )
             }
@@ -295,7 +469,11 @@ impl Expression {
                 value,
                 count,
                 ..
-            } if self.lane_bytes == 4 && self.matches_lane(*value_type) => {
+            } if value_type.bits() == Some(32) => {
+                self.set_lane(4, false)?;
+                if !self.matches_lane(*value_type) {
+                    return None;
+                }
                 let opcode = match direction {
                     IntegerShiftDirection::Left => SUBOP_I32X4_SHL,
                     IntegerShiftDirection::Right if value_type.sign() == IntegerSign::Signed => {
@@ -318,14 +496,14 @@ impl Expression {
                 requirement_obligations,
                 crash_continuations,
                 ..
-            } if self.lane_bytes == 4
-                && requirement_obligations.is_empty()
+            } if requirement_obligations.is_empty()
                 && crash_continuations.is_empty()
                 && narrow::wraps_word_to_halfword(plan, *callee) =>
             {
                 let [argument] = arguments.as_slice() else {
                     return None;
                 };
+                self.set_lane(4, false)?;
                 (*result, Value::LowHalf(self.vector(*argument)?))
             }
             Operation::IntegerWiden {
@@ -334,18 +512,49 @@ impl Expression {
                 source_type,
                 target_type,
                 ..
-            } if source_type.bits() == Some(16)
-                && source_type.sign() == IntegerSign::Signed
-                && target_type.bits() == Some(32) =>
-            {
-                let Value::LowHalf(input) = *self.values.get(operand)? else {
-                    return None;
-                };
-                (
-                    *result,
-                    Value::Vector(self.push(Node::SignExtendHalf(input))),
-                )
-            }
+            } => match *self.values.get(operand)? {
+                Value::LowHalf(input)
+                    if source_type.bits() == Some(16)
+                        && source_type.sign() == IntegerSign::Signed
+                        && target_type.bits() == Some(32) =>
+                {
+                    self.set_lane(4, false)?;
+                    (
+                        *result,
+                        Value::Vector(self.push(Node::SignExtendHalf(input))),
+                    )
+                }
+                Value::Loaded(loaded) if loaded.scalar == ScalarType::Integer(*source_type) => {
+                    let signed = source_type.sign() == IntegerSign::Signed;
+                    let (target_bytes, widening) = match (source_type.bits()?, target_type.bits()?)
+                    {
+                        (16, 32) => (4, Widening::I16ToI32 { signed }),
+                        (8, 16) => (2, Widening::I8ToI16 { signed }),
+                        (8, 32) => (4, Widening::I8ToI32 { signed }),
+                        _ => return None,
+                    };
+                    self.set_lane(target_bytes, false)?;
+                    let node = self.push(Node::Load {
+                        array: loaded.array,
+                        offset: loaded.offset,
+                        widening,
+                    });
+                    (*result, Value::Vector(node))
+                }
+                Value::Vector(input) if target_type.bits() == Some(32) && !self.is_float => {
+                    let signed = source_type.sign() == IntegerSign::Signed;
+                    let kind = match (self.lane_bytes, source_type.bits()?, signed) {
+                        (1, 8, false) => PairwiseKind::U8ToI32,
+                        (1, 8, true) => PairwiseKind::I8ToI32,
+                        (2, 16, false) => PairwiseKind::U16ToI32,
+                        (2, 16, true) => PairwiseKind::I16ToI32,
+                        _ => return None,
+                    };
+                    let node = self.push(Node::PairwiseSum(kind, input));
+                    (*result, Value::PairwiseReduce(node))
+                }
+                _ => return None,
+            },
             _ => return None,
         };
         self.values.insert(result, value);
@@ -353,11 +562,17 @@ impl Expression {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoopTarget {
+    Map { output: Array },
+    Reduction { acc_local: u32 },
+}
+
 struct CountedLoop {
     index: u32,
     index_type: ValType,
     bound: Uniform,
-    output: Array,
+    target: LoopTarget,
     expression: Expression,
     root: usize,
 }
@@ -373,7 +588,7 @@ impl CountedLoop {
             constants @ ..,
             Operation::IntegerLessThan {
                 result,
-                left: index,
+                left: header_index,
                 right: limit,
                 ..
             },
@@ -386,91 +601,31 @@ impl CountedLoop {
         else {
             return None;
         };
-        if condition != result
-            || !when_true.bindings.is_empty()
-            || !when_true.structural_bindings.is_empty()
-            || !when_true.cleanup_actions.is_empty()
-        {
+        if condition != result || !when_true.cleanup_actions.is_empty() {
             return None;
         }
-        let body = function.block(when_true.target)?;
-        let [
-            operations @ ..,
-            Operation::WriteOnlyPrimitiveStore {
-                destination,
-                path,
-                value,
-                ..
-            },
-            Operation::IntegerConstant {
-                result: one,
-                observed: None,
-                value: IntegerValue::Unsigned(1),
-                ..
-            },
-            Operation::IntegerArithmetic {
-                result: next,
-                arithmetic,
-                left,
-                right,
-                scalar_type,
-                ..
-            },
-            Operation::Jump {
-                target,
-                bindings,
-                structural_bindings,
-                cleanup_actions,
-                ..
-            },
-        ] = body.operations.as_slice()
-        else {
-            return None;
-        };
-        if *target != header.block
-            || left != index
-            || right != one
-            || !arithmetic.is(Overflow::Exact, Arithmetic::Add)
-            || scalar_type.sign() != IntegerSign::Unsigned
-            || !matches!(scalar_type.bits(), Some(32 | 64))
-            || !cleanup_actions.is_empty()
-            || operations.len() > 64
-            || bindings.len() != header.parameters.len()
-            || structural_bindings.len() != header.structural_parameters.len()
-            || !bindings.iter().all(|binding| {
-                binding.argument
-                    == if binding.parameter == *index {
-                        *next
-                    } else {
-                        binding.parameter
-                    }
-            })
-            || !structural_bindings.iter().all(|binding| {
-                binding.parameter == binding.argument.place
-                    && binding.argument.path.is_empty()
-                    && header
-                        .structural_parameter(binding.parameter)
-                        .is_some_and(|parameter| {
-                            parameter.access != StructuralAccess::Owned
-                                && parameter.access == binding.argument.access
-                        })
-            })
-        {
-            return None;
-        }
+        let mut body = function.block(when_true.target)?;
+
+        // Map header scalar parameters to their Wasm locals and build body aliases
+        // when `when_true` (or a forwarding trampoline) passes parameters into `step`.
         let mut expression = Expression::default();
-        let mut induction = None;
+        let mut header_locals: FlatIdMap<ValueId, (u32, ValType, ScalarType)> = FlatIdMap::new();
         for parameter in &header.parameters {
             let &(local, ty) = context.value_locals.get(&parameter.value)?;
-            if parameter.value == *index {
-                induction = Some((local, ty));
-            } else if matches!(parameter.scalar_type, ScalarType::Integer(_)) {
-                expression
-                    .values
-                    .insert(parameter.value, Value::Scalar(Uniform::Local(local, ty)));
+            header_locals.insert(parameter.value, (local, ty, parameter.scalar_type));
+            if parameter.value != *header_index {
+                match parameter.scalar_type {
+                    ScalarType::Integer(_) | ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => {
+                        expression
+                            .values
+                            .insert(parameter.value, Value::Scalar(Uniform::Local(local, ty)));
+                    }
+                    _ => {}
+                }
             }
         }
-        let (index_local, index_type) = induction?;
+        let &(index_local, index_type, _) = header_locals.get(header_index)?;
+
         let bound = match constants {
             [] => {
                 let Value::Scalar(bound) = *expression.values.get(limit)? else {
@@ -488,33 +643,366 @@ impl CountedLoop {
             ] if result == limit => Uniform::Constant(u32::try_from(*bound).ok()? as i32),
             _ => return None,
         };
-        let (output, subscript) = Array::resolve(
-            header,
-            context,
-            destination.place(),
-            path,
-            value.scalar_type,
-            true,
+
+        let mut value_aliases: FlatIdMap<ValueId, ValueId> = FlatIdMap::new();
+        let mut place_aliases: FlatIdMap<PlaceId, PlaceId> = FlatIdMap::new();
+        let compose_edge =
+            |edge_bindings: &[abstract_operations::ValueBinding],
+             edge_structural: &[abstract_operations::AbstractStructuralBinding],
+             value_aliases: &mut FlatIdMap<ValueId, ValueId>,
+             place_aliases: &mut FlatIdMap<PlaceId, PlaceId>,
+             expression: &mut Expression|
+             -> Option<()> {
+                for binding in edge_bindings {
+                    let root_arg = value_aliases
+                        .get(&binding.argument)
+                        .copied()
+                        .unwrap_or(binding.argument);
+                    if !header_locals.contains_key(&root_arg) {
+                        return None;
+                    }
+                    value_aliases.insert(binding.parameter, root_arg);
+                    if let Some(&val) = expression.values.get(&root_arg) {
+                        expression.values.insert(binding.parameter, val);
+                    }
+                }
+                for binding in edge_structural {
+                    if !binding.argument.path.is_empty() {
+                        return None;
+                    }
+                    let root_place = place_aliases
+                        .get(&binding.argument.place)
+                        .copied()
+                        .unwrap_or(binding.argument.place);
+                    let header_sp = header.structural_parameter(root_place)?;
+                    if header_sp.access == StructuralAccess::Owned
+                        || header_sp.access != binding.argument.access
+                    {
+                        return None;
+                    }
+                    place_aliases.insert(binding.parameter, root_place);
+                }
+                Some(())
+            };
+
+        compose_edge(
+            &when_true.bindings,
+            &when_true.structural_bindings,
+            &mut value_aliases,
+            &mut place_aliases,
+            &mut expression,
         )?;
-        if subscript != *index {
+        for _ in 0..2 {
+            if let [
+                Operation::Jump {
+                    target,
+                    bindings,
+                    structural_bindings,
+                    cleanup_actions,
+                    ..
+                },
+            ] = body.operations.as_slice()
+                && cleanup_actions.is_empty()
+                && *target != header.block
+            {
+                compose_edge(
+                    bindings,
+                    structural_bindings,
+                    &mut value_aliases,
+                    &mut place_aliases,
+                    &mut expression,
+                )?;
+                body = function.block(*target)?;
+            } else {
+                break;
+            }
+        }
+
+        let resolve_val = |id: ValueId| value_aliases.get(&id).copied().unwrap_or(id);
+        let body_index = body
+            .parameters
+            .iter()
+            .find(|p| resolve_val(p.value) == *header_index)
+            .map_or(*header_index, |p| p.value);
+
+        // Determine whether the body is straight-line or a single abs-diff diamond.
+        let (prefix_ops, diamond, tail_block) =
+            if let Some((prefix, matched)) = match_diamond(function, body) {
+                (prefix, Some(matched), matched.merge)
+            } else {
+                (&[][..], None, body)
+            };
+
+        let (
+            Operation::Jump {
+                target: raw_target,
+                bindings: raw_bindings,
+                structural_bindings: raw_structural,
+                cleanup_actions,
+                ..
+            },
+            tail_ops,
+        ) = tail_block.operations.split_last()?
+        else {
+            return None;
+        };
+        if !cleanup_actions.is_empty() {
             return None;
         }
-        for operation in operations {
-            expression.operation(operation, plan, header, context, *index)?;
-        }
-        let root = match *expression.values.get(&value.value)? {
-            Value::Vector(root) if output.stride == expression.lane_bytes => root,
-            Value::LowHalf(root) if output.stride == 2 => root,
-            _ => return None,
+        // Allow one pure forwarding trampoline block on the backedge to `header`.
+        let (target, bindings, structural_bindings) = if *raw_target == header.block {
+            (
+                *raw_target,
+                raw_bindings.as_slice(),
+                raw_structural.as_slice(),
+            )
+        } else {
+            let tramp = function.block(*raw_target)?;
+            let [
+                Operation::Jump {
+                    target: tramp_target,
+                    bindings: tramp_bindings,
+                    structural_bindings: tramp_structural,
+                    cleanup_actions: tramp_cleanup,
+                    ..
+                },
+            ] = tramp.operations.as_slice()
+            else {
+                return None;
+            };
+            if *tramp_target != header.block
+                || !tramp_cleanup.is_empty()
+                || !raw_bindings.is_empty()
+                || !raw_structural.is_empty()
+            {
+                return None;
+            }
+            (
+                *tramp_target,
+                tramp_bindings.as_slice(),
+                tramp_structural.as_slice(),
+            )
         };
-        Some(Self {
-            index: index_local,
-            index_type,
-            bound,
-            output,
-            expression,
-            root,
-        })
+        if target != header.block
+            || prefix_ops.len() + tail_ops.len() > 64
+            || bindings.len() != header.parameters.len()
+            || structural_bindings.len() != header.structural_parameters.len()
+            || !structural_bindings.iter().all(|binding| {
+                let source_place = place_aliases
+                    .get(&binding.argument.place)
+                    .copied()
+                    .unwrap_or(binding.argument.place);
+                binding.parameter == source_place
+                    && binding.argument.path.is_empty()
+                    && header
+                        .structural_parameter(binding.parameter)
+                        .is_some_and(|parameter| {
+                            parameter.access != StructuralAccess::Owned
+                                && parameter.access == binding.argument.access
+                        })
+            })
+        {
+            return None;
+        }
+
+        // Identify the updated induction binding and optional reduction accumulator.
+        let mut next_index = None;
+        let mut acc_info: Option<(ValueId, u32, ValueId)> = None;
+        for binding in bindings {
+            let arg_resolved = resolve_val(binding.argument);
+            if binding.parameter == *header_index {
+                if arg_resolved == *header_index {
+                    return None;
+                }
+                next_index = Some(binding.argument);
+            } else if arg_resolved != binding.parameter {
+                if acc_info.is_some() {
+                    return None;
+                }
+                let &(acc_local, ValType::I32, ScalarType::Integer(int_ty)) =
+                    header_locals.get(&binding.parameter)?
+                else {
+                    return None;
+                };
+                if int_ty.bits() != Some(32) {
+                    return None;
+                }
+                acc_info = Some((binding.parameter, acc_local, binding.argument));
+            }
+        }
+        let next_index = next_index?;
+
+        // Prevent expressions from accidentally broadcasting the accumulator as an invariant.
+        let body_acc = acc_info.map(|(header_acc, _, _)| {
+            expression.values.insert(header_acc, Value::Accumulator);
+            let mapped = body
+                .parameters
+                .iter()
+                .find(|p| resolve_val(p.value) == header_acc)
+                .map_or(header_acc, |p| p.value);
+            expression.values.insert(mapped, Value::Accumulator);
+            mapped
+        });
+
+        // Locate the unit increment `index + 1u` in `tail_ops`.
+        let mut inc_one = None;
+        let mut inc_pos = None;
+        for (pos, op) in tail_ops.iter().enumerate() {
+            if let Operation::IntegerArithmetic {
+                result,
+                arithmetic,
+                left,
+                right,
+                scalar_type,
+                ..
+            } = op
+                && *result == next_index
+                && arithmetic.is(Overflow::Exact, Arithmetic::Add)
+                && scalar_type.sign() == IntegerSign::Unsigned
+                && matches!(scalar_type.bits(), Some(32 | 64))
+                && *left == body_index
+            {
+                let one_pos = tail_ops[..pos].iter().position(|prev| {
+                    matches!(
+                        prev,
+                        Operation::IntegerConstant {
+                            result: one,
+                            observed: None,
+                            value: IntegerValue::Unsigned(1),
+                            ..
+                        } if one == right
+                    )
+                })?;
+                inc_one = Some(one_pos);
+                inc_pos = Some(pos);
+                break;
+            }
+        }
+        let (inc_one, inc_pos) = (inc_one?, inc_pos?);
+
+        // Evaluate prefix operations (before diamond, if any).
+        for op in prefix_ops {
+            expression.operation(op, plan, header, context, &place_aliases, body_index)?;
+        }
+        if let Some(matched) = diamond {
+            expression.apply_difference(matched.result, matched.pattern)?;
+        }
+
+        // Evaluate tail operations, capturing either the single map store or the reduction add.
+        let mut map_store: Option<(Array, ValueId, ScalarType)> = None;
+        let mut reduction_term: Option<ValueId> = None;
+
+        for (pos, op) in tail_ops.iter().enumerate() {
+            if pos == inc_one || pos == inc_pos {
+                continue;
+            }
+            if let Some((_, _, next_acc)) = acc_info {
+                if let Operation::IntegerArithmetic {
+                    result,
+                    scalar_type,
+                    arithmetic,
+                    left,
+                    right,
+                    ..
+                } = op
+                    && *result == next_acc
+                    && arithmetic.is(Overflow::Wrapping, Arithmetic::Add)
+                    && scalar_type.bits() == Some(32)
+                {
+                    let acc_id = body_acc?;
+                    let term = if *left == acc_id {
+                        *right
+                    } else if *right == acc_id {
+                        *left
+                    } else {
+                        return None;
+                    };
+                    if reduction_term.is_some() {
+                        return None;
+                    }
+                    reduction_term = Some(term);
+                    continue;
+                }
+            } else if let Operation::WriteOnlyPrimitiveStore {
+                destination,
+                path,
+                value,
+                ..
+            } = op
+            {
+                if map_store.is_some() {
+                    return None;
+                }
+                let (output, subscript) = Array::resolve(
+                    header,
+                    context,
+                    &place_aliases,
+                    destination.place(),
+                    path,
+                    value.scalar_type,
+                    true,
+                )?;
+                if subscript != body_index {
+                    return None;
+                }
+                map_store = Some((output, value.value, value.scalar_type));
+                continue;
+            }
+            expression.operation(op, plan, header, context, &place_aliases, body_index)?;
+        }
+
+        if let Some((_, acc_local, _)) = acc_info {
+            let term = reduction_term?;
+            let root = match *expression.values.get(&term)? {
+                Value::PairwiseReduce(root) => root,
+                Value::Vector(root) if expression.lane_bytes == 4 && !expression.is_float => root,
+                Value::Loaded(_) => {
+                    let root = expression.vector(term)?;
+                    if expression.lane_bytes != 4 || expression.is_float {
+                        return None;
+                    }
+                    root
+                }
+                _ => return None,
+            };
+            Some(Self {
+                index: index_local,
+                index_type,
+                bound,
+                target: LoopTarget::Reduction { acc_local },
+                expression,
+                root,
+            })
+        } else {
+            let (output, value_id, value_scalar) = map_store?;
+            let root = match *expression.values.get(&value_id)? {
+                Value::Vector(root) if output.stride == expression.lane_bytes => root,
+                Value::LowHalf(root) if output.stride == 2 && !expression.is_float => root,
+                Value::Loaded(_) => {
+                    let root = expression.vector(value_id)?;
+                    if output.stride != expression.lane_bytes {
+                        return None;
+                    }
+                    root
+                }
+                _ => return None,
+            };
+            let is_float_out = matches!(
+                value_scalar,
+                ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)
+            );
+            if is_float_out != expression.is_float {
+                return None;
+            }
+            Some(Self {
+                index: index_local,
+                index_type,
+                bound,
+                target: LoopTarget::Map { output },
+                expression,
+                root,
+            })
+        }
     }
 }
 

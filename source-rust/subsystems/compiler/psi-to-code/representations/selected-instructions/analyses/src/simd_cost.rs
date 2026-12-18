@@ -86,6 +86,7 @@ pub struct WasmSimd128 {
     pub other_arithmetic: u16,
     pub broadcasts: u16,
     pub peak_vectors: u16,
+    pub reduction: bool,
 }
 
 impl WasmSimd128 {
@@ -119,6 +120,21 @@ impl WasmSimd128 {
         let loads = u32::from(self.loads);
         let multiplies = u32::from(self.multiplies);
         let arithmetic = u32::from(self.other_arithmetic);
+        if self.reduction {
+            // Independent vector accumulators break the loop-carried add chain
+            // without a per-vector store; each copy reuses the expression temporaries.
+            let instructions = 6 + width * (2 * loads + arithmetic + multiplies);
+            let issue = instructions
+                .max(width * (2 * loads))
+                .max(width * (2 * arithmetic + 4 * multiplies));
+            let vectors = self
+                .broadcasts
+                .saturating_add(width as u16)
+                .saturating_add(self.peak_vectors);
+            let cycles =
+                Self::BUDGET.bottleneck_q4(8, issue, self.loads.saturating_add(4), vectors);
+            return (cycles, instructions);
+        }
         // Two loads, one store, two simple ALU ops or one multiply per
         // cycle. The scaled index and backedge are shared by the group.
         let instructions = 6 + width * (2 * (loads + 1) + arithmetic + multiplies);
@@ -145,6 +161,7 @@ mod wasm_tests {
             multiplies: 1,
             other_arithmetic: 1,
             peak_vectors: 2,
+            reduction: false,
         };
         assert_eq!(demand.group_width(1), 1);
         assert_eq!(demand.group_width(3), 2);
@@ -152,6 +169,23 @@ mod wasm_tests {
         demand.peak_vectors = 4;
         assert_eq!(demand.group_width(4), 2);
         demand.peak_vectors = 7;
+        assert_eq!(demand.group_width(4), 1);
+    }
+
+    #[test]
+    fn reduction_prices_independent_accumulators_and_spills() {
+        let mut demand = WasmSimd128 {
+            loads: 2,
+            broadcasts: 0,
+            multiplies: 1,
+            other_arithmetic: 1,
+            peak_vectors: 2,
+            reduction: true,
+        };
+        assert_eq!(demand.group_width(1), 1);
+        assert_eq!(demand.group_width(3), 2);
+        assert_eq!(demand.group_width(4), 4);
+        demand.peak_vectors = 11;
         assert_eq!(demand.group_width(4), 1);
     }
 }

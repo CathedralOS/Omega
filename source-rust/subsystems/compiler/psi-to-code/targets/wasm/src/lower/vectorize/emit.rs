@@ -1,11 +1,12 @@
-//! Schedule a stack expression once. Each copy uses the same scaled index
-//! with a different memory immediate. Invariant splats stay in v128 locals
-//! across both the unrolled loop and its single-vector cleanup.
+//! Schedule a stack expression once. Each copy uses the same scaled element
+//! offset with a different memory immediate. Invariant splats stay in v128
+//! locals across both the unrolled loop and its single-vector cleanup.
 
-use super::{Array, CountedLoop, Node, Uniform};
+use super::{Array, CountedLoop, LoopTarget, Node, PairwiseKind, Uniform, Widening};
 use crate::wasm::codec::{BlockType, Instruction, Instruction::*, ValType};
 use crate::wasm::simd::*;
 use selected_instruction_analyses::simd_cost::WasmSimd128;
+use semantic_vocabulary::IntegerSign;
 
 enum Step {
     Compute(usize),
@@ -17,20 +18,28 @@ pub(super) struct Schedule {
     reused: Vec<bool>,
     broadcasts: Vec<Uniform>,
     capacity: u64,
+    lanes: u32,
     width: u32,
 }
 
 impl CountedLoop {
     pub(super) fn schedule(&self) -> Option<Schedule> {
         let nodes = &self.expression.nodes;
+        if self.expression.lane_bytes == 0 {
+            return None;
+        }
         let mut scheduled = vec![false; nodes.len()];
         let mut reused = vec![false; nodes.len()];
         let mut order = Vec::with_capacity(nodes.len());
         let mut pending = vec![(self.root, false)];
-        let mut capacity = self.output.count;
+        let mut capacity = match self.target {
+            LoopTarget::Map { output } => output.count,
+            LoopTarget::Reduction { .. } => u64::MAX,
+        };
         let mut broadcasts = Vec::new();
         let mut demand = WasmSimd128::default();
         let mut depth = 0u16;
+        let mut has_abs_diff = false;
         while let Some((index, ready)) = pending.pop() {
             let node = nodes[index];
             if !ready {
@@ -45,27 +54,40 @@ impl CountedLoop {
                 }
                 pending.push((index, true));
                 match node {
-                    Node::Binary(_, left, right) => {
+                    Node::Binary(_, left, right) | Node::AbsDiff(_, _, left, right) => {
                         pending.push((right, false));
                         pending.push((left, false));
                     }
-                    Node::Shift(_, operand, _) | Node::SignExtendHalf(operand) => {
-                        pending.push((operand, false))
-                    }
+                    Node::Shift(_, operand, _)
+                    | Node::SignExtendHalf(operand)
+                    | Node::Abs(_, operand)
+                    | Node::PairwiseSum(_, operand) => pending.push((operand, false)),
                     _ => {}
                 }
                 continue;
             }
             order.push(Step::Compute(index));
             match node {
-                Node::Load(array, _) => {
-                    if array.base == self.output.base
-                        && array.offset < self.output.end()
-                        && self.output.offset < array.end()
+                Node::Load {
+                    array,
+                    offset,
+                    widening,
+                } => {
+                    if let LoopTarget::Map { output } = self.target
+                        && array.base == output.base
+                        && array.offset < output.end()
+                        && output.offset < array.end()
                     {
-                        return None;
+                        // In-place `output[i] = ... op output[i]` has no cross-lane
+                        // dependence; partial or shifted overlap stays scalar.
+                        if array != output || offset.is_some() {
+                            return None;
+                        }
                     }
                     demand.loads += 1;
+                    if widening != Widening::None {
+                        demand.other_arithmetic += 1;
+                    }
                     capacity = capacity.min(array.count);
                     depth += 1;
                 }
@@ -78,14 +100,25 @@ impl CountedLoop {
                 }
                 Node::Binary(opcode, ..) => {
                     depth -= 1;
-                    if matches!(opcode, SUBOP_I32X4_MUL | SUBOP_I16X8_MUL) {
+                    if matches!(opcode, SUBOP_I32X4_MUL | SUBOP_I16X8_MUL | SUBOP_F32X4_MUL) {
                         demand.multiplies += 1;
                     } else {
                         demand.other_arithmetic += 1;
                     }
                 }
-                Node::Shift(..) => demand.other_arithmetic += 1,
+                Node::Shift(..) | Node::Abs(..) => demand.other_arithmetic += 1,
                 Node::SignExtendHalf(_) => demand.other_arithmetic += 2,
+                Node::AbsDiff(..) => {
+                    depth -= 1;
+                    has_abs_diff = true;
+                    demand.other_arithmetic += 3;
+                }
+                Node::PairwiseSum(kind, _) => {
+                    demand.other_arithmetic += match kind {
+                        PairwiseKind::U8ToI32 | PairwiseKind::I8ToI32 => 2,
+                        PairwiseKind::U16ToI32 | PairwiseKind::I16ToI32 => 1,
+                    };
+                }
             }
             demand.peak_vectors = demand.peak_vectors.max(depth);
         }
@@ -93,8 +126,19 @@ impl CountedLoop {
             return None;
         }
         demand.peak_vectors += reused.iter().filter(|&&saved| saved).count() as u16;
-        if self.output.stride != self.expression.lane_bytes {
-            demand.other_arithmetic += 1;
+        if has_abs_diff {
+            demand.peak_vectors += 1;
+        }
+        match self.target {
+            LoopTarget::Map { output } => {
+                if output.stride != self.expression.lane_bytes {
+                    demand.other_arithmetic += 1;
+                }
+            }
+            LoopTarget::Reduction { .. } => {
+                demand.reduction = true;
+                demand.other_arithmetic += 1;
+            }
         }
         if demand.multiplies == 0 && demand.other_arithmetic == 0 {
             return None;
@@ -106,12 +150,14 @@ impl CountedLoop {
             }
             capacity = limit;
         }
-        let vectors = capacity / (16 / self.expression.lane_bytes);
+        let lanes = (16 / self.expression.lane_bytes) as u32;
+        let vectors = capacity / u64::from(lanes);
         (vectors > 0).then(|| Schedule {
             order,
             reused,
             broadcasts,
             capacity,
+            lanes,
             width: demand.group_width(vectors),
         })
     }
@@ -122,12 +168,14 @@ impl CountedLoop {
         context: &mut impl SimdScratchAlloc,
         out: &mut Vec<Instruction>,
     ) {
-        let byte_index = context.alloc_local(ValType::I32);
-        let byte_limit = context.alloc_local(ValType::I32);
-        let scale = self.expression.lane_bytes.trailing_zeros() as i32;
-        let narrow = self.output.stride != self.expression.lane_bytes;
+        let elem_index = context.alloc_local(ValType::I32);
+        let elem_limit = context.alloc_local(ValType::I32);
+        let narrow = matches!(
+            self.target,
+            LoopTarget::Map { output } if output.stride != self.expression.lane_bytes
+        );
         let packed = narrow.then(|| context.alloc_local(ValType::V128));
-        // Check the full unsigned range before wrapping any i64 to an address.
+        // Check the full unsigned range before wrapping any i64 to an index.
         // An inverted range must not underflow into a large vector trip count.
         out.push(Block(BlockType::Empty));
         if matches!(self.bound, Uniform::Local(..)) {
@@ -138,18 +186,16 @@ impl CountedLoop {
         induction.push_u64(out);
         self.bound.push_u64(out);
         out.extend([I64GeU, BrIf(0)]);
-        // Every admitted array fits the address space. Scale once and
-        // advance only the shared byte index, converting back at the tail.
+        // Every admitted array fits the wasm32 address space. Track the shared
+        // element index and derive scaled byte offsets once per vector group.
         induction.push_i32(out);
-        out.extend([I32Const(scale), I32Shl, LocalSet(byte_index)]);
+        out.push(LocalSet(elem_index));
         self.bound.push_i32(out);
         out.extend([
-            I32Const(scale),
-            I32Shl,
-            LocalTee(byte_limit),
-            LocalGet(byte_index),
+            LocalTee(elem_limit),
+            LocalGet(elem_index),
             I32Sub,
-            I32Const(16),
+            I32Const(schedule.lanes as i32),
             I32LtU,
             BrIf(0),
         ]);
@@ -164,15 +210,19 @@ impl CountedLoop {
             I64Shl,
             LocalSet(memory_bytes),
         ]);
-        self.output.guard_memory(memory_bytes, out);
+        if let LoopTarget::Map { output } = self.target {
+            output.guard_memory(memory_bytes, out);
+        }
         for node in &mut self.expression.nodes {
-            if let Node::Load(array, offset) = node {
+            if let Node::Load { array, offset, .. } = node {
                 array.guard_memory(memory_bytes, out);
-                if array.base != self.output.base {
+                if let LoopTarget::Map { output } = self.target
+                    && array.base != output.base
+                {
                     array.address64(array.end(), out);
-                    self.output.address64(self.output.offset, out);
+                    output.address64(output.offset, out);
                     out.push(I64GtU);
-                    self.output.address64(self.output.end(), out);
+                    output.address64(output.end(), out);
                     array.address64(array.offset, out);
                     out.extend([I64GtU, I32And, BrIf(0)]);
                 }
@@ -185,27 +235,86 @@ impl CountedLoop {
                     out.extend([I64Sub, I64GtU, BrIf(0), LocalGet(array.base)]);
                     offset.push_i32(out);
                     array.base = context.alloc_local(ValType::I32);
-                    out.extend([
-                        I32Const(array.stride.trailing_zeros() as i32),
-                        I32Shl,
-                        I32Add,
-                        LocalSet(array.base),
-                    ]);
+                    if array.stride > 1 {
+                        out.extend([I32Const(array.stride.trailing_zeros() as i32), I32Shl]);
+                    }
+                    out.extend([I32Add, LocalSet(array.base)]);
                 }
             }
         }
+
         let mut splat_locals = Vec::with_capacity(schedule.broadcasts.len());
-        let splat = if self.expression.lane_bytes == 4 {
-            SUBOP_I32X4_SPLAT
+        let splat = if self.expression.is_float {
+            SUBOP_F32X4_SPLAT
         } else {
-            SUBOP_I16X8_SPLAT
+            match self.expression.lane_bytes {
+                4 => SUBOP_I32X4_SPLAT,
+                2 => SUBOP_I16X8_SPLAT,
+                _ => SUBOP_I8X16_SPLAT,
+            }
         };
         for source in &schedule.broadcasts {
-            source.push_i32(out);
+            if self.expression.is_float {
+                source.push_f32(out);
+            } else {
+                source.push_i32(out);
+            }
             let local = context.alloc_local(ValType::V128);
             splat_locals.push(local);
             out.extend([simd_op(splat), LocalSet(local)]);
         }
+
+        // Determine which scaled stride locals are needed across loads and store.
+        let mut needs_s2 = false;
+        let mut needs_s4 = false;
+        if let LoopTarget::Map { output } = self.target {
+            match output.stride {
+                2 => needs_s2 = true,
+                4 => needs_s4 = true,
+                _ => {}
+            }
+        }
+        let mut needs_abs_scratch = false;
+        let mut pair_locals: Vec<Option<u32>> = vec![None; self.expression.nodes.len()];
+        for (idx, node) in self.expression.nodes.iter().enumerate() {
+            match *node {
+                Node::Load {
+                    array, widening, ..
+                } => {
+                    match array.stride {
+                        2 => needs_s2 = true,
+                        4 => needs_s4 = true,
+                        _ => {}
+                    }
+                    if widening != Widening::None && schedule.width > 1 {
+                        pair_locals[idx] = Some(context.alloc_local(ValType::V128));
+                    }
+                }
+                Node::AbsDiff(..) => needs_abs_scratch = true,
+                _ => {}
+            }
+        }
+        let off_s2 = needs_s2.then(|| context.alloc_local(ValType::I32));
+        let off_s4 = needs_s4.then(|| context.alloc_local(ValType::I32));
+        let abs_scratch = needs_abs_scratch.then(|| {
+            (
+                context.alloc_local(ValType::V128),
+                context.alloc_local(ValType::V128),
+            )
+        });
+
+        let acc_vecs = if matches!(self.target, LoopTarget::Reduction { .. }) {
+            let mut vecs = Vec::with_capacity(schedule.width as usize);
+            for _ in 0..schedule.width {
+                let local = context.alloc_local(ValType::V128);
+                out.extend([v128_const([0; 16]), LocalSet(local)]);
+                vecs.push(local);
+            }
+            vecs
+        } else {
+            Vec::new()
+        };
+
         let group = Group {
             candidate: &self,
             saved: schedule
@@ -213,17 +322,46 @@ impl CountedLoop {
                 .iter()
                 .map(|&reuse| reuse.then(|| context.alloc_local(ValType::V128)))
                 .collect(),
+            pair_locals,
             schedule,
-            byte_index,
-            byte_limit,
+            elem_index,
+            elem_limit,
+            off_s2,
+            off_s4,
             packed,
+            abs_scratch,
             splat_locals,
+            acc_vecs,
         };
         if group.schedule.width > 1 {
             group.emit(group.schedule.width, out);
+            if matches!(self.target, LoopTarget::Reduction { .. }) {
+                group.fold_accumulators(out);
+            }
         }
         group.emit(1, out);
-        out.extend([LocalGet(byte_index), I32Const(scale), I32ShrU]);
+
+        if let LoopTarget::Reduction { acc_local } = self.target {
+            let acc_v = group.acc_vecs[0];
+            // Horizontal sum of four i32 lanes into the scalar accumulator.
+            out.extend([
+                LocalGet(acc_v),
+                LocalGet(acc_v),
+                LocalGet(acc_v),
+                i8x16_shuffle([8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7]),
+                simd_op(SUBOP_I32X4_ADD),
+                LocalTee(acc_v),
+                simd_lane_op(SUBOP_I32X4_EXTRACT_LANE, 0),
+                LocalGet(acc_v),
+                simd_lane_op(SUBOP_I32X4_EXTRACT_LANE, 1),
+                I32Add,
+                LocalGet(acc_local),
+                I32Add,
+                LocalSet(acc_local),
+            ]);
+        }
+
+        out.push(LocalGet(elem_index));
         if self.index_type == ValType::I64 {
             out.push(I64ExtendI32U);
         }
@@ -241,6 +379,7 @@ impl Uniform {
                     out.push(I64ExtendI32U);
                 }
             }
+            Self::F32Constant(_) => unreachable!("f32 constant used as u64 bound"),
         }
     }
 
@@ -253,6 +392,15 @@ impl Uniform {
                     out.push(I32WrapI64);
                 }
             }
+            Self::F32Constant(_) => unreachable!("f32 constant used as i32"),
+        }
+    }
+
+    fn push_f32(self, out: &mut Vec<Instruction>) {
+        match self {
+            Self::F32Constant(bits) => out.push(F32Const(bits)),
+            Self::Local(local, ValType::F32) => out.push(LocalGet(local)),
+            _ => unreachable!("integer uniform used as f32"),
         }
     }
 }
@@ -275,90 +423,368 @@ struct Group<'a> {
     candidate: &'a CountedLoop,
     schedule: Schedule,
     saved: Vec<Option<u32>>,
-    byte_index: u32,
-    byte_limit: u32,
+    pair_locals: Vec<Option<u32>>,
+    elem_index: u32,
+    elem_limit: u32,
+    off_s2: Option<u32>,
+    off_s4: Option<u32>,
     packed: Option<u32>,
+    abs_scratch: Option<(u32, u32)>,
     splat_locals: Vec<u32>,
+    acc_vecs: Vec<u32>,
 }
 
 impl Group<'_> {
+    fn push_byte_offset(&self, stride: u64, out: &mut Vec<Instruction>) {
+        let local = match stride {
+            1 => self.elem_index,
+            2 => self.off_s2.expect("stride-2 offset local"),
+            4 => self.off_s4.expect("stride-4 offset local"),
+            _ => unreachable!("unsupported stride {stride}"),
+        };
+        out.push(LocalGet(local));
+    }
+
+    fn fold_accumulators(&self, out: &mut Vec<Instruction>) {
+        match self.acc_vecs.as_slice() {
+            [v0, v1] => {
+                out.extend([
+                    LocalGet(*v0),
+                    LocalGet(*v1),
+                    simd_op(SUBOP_I32X4_ADD),
+                    LocalSet(*v0),
+                ]);
+            }
+            [v0, v1, v2, v3] => {
+                out.extend([
+                    LocalGet(*v0),
+                    LocalGet(*v1),
+                    simd_op(SUBOP_I32X4_ADD),
+                    LocalGet(*v2),
+                    LocalGet(*v3),
+                    simd_op(SUBOP_I32X4_ADD),
+                    simd_op(SUBOP_I32X4_ADD),
+                    LocalSet(*v0),
+                ]);
+            }
+            _ => {}
+        }
+    }
+
+    fn emit_load(
+        &self,
+        node_idx: usize,
+        array: Array,
+        widening: Widening,
+        copy: u64,
+        width: u32,
+        out: &mut Vec<Instruction>,
+    ) {
+        let lanes = u64::from(self.schedule.lanes);
+        match widening {
+            Widening::None => {
+                let offset = array.offset + copy * lanes * array.stride;
+                out.push(LocalGet(array.base));
+                self.push_byte_offset(array.stride, out);
+                out.extend([I32Add, v128_load(offset)]);
+            }
+            Widening::I16ToI32 { signed } => {
+                if width > 1
+                    && let Some(pair_local) = self.pair_locals[node_idx]
+                {
+                    if copy.is_multiple_of(2) {
+                        let offset = array.offset + (copy / 2) * 16;
+                        out.push(LocalGet(array.base));
+                        self.push_byte_offset(2, out);
+                        out.extend([
+                            I32Add,
+                            v128_load(offset),
+                            LocalTee(pair_local),
+                            simd_op(if signed {
+                                SUBOP_I32X4_EXTEND_LOW_I16X8_S
+                            } else {
+                                SUBOP_I32X4_EXTEND_LOW_I16X8_U
+                            }),
+                        ]);
+                    } else {
+                        out.extend([
+                            LocalGet(pair_local),
+                            simd_op(if signed {
+                                SUBOP_I32X4_EXTEND_HIGH_I16X8_S
+                            } else {
+                                SUBOP_I32X4_EXTEND_HIGH_I16X8_U
+                            }),
+                        ]);
+                    }
+                } else {
+                    let offset = array.offset + copy * 8;
+                    out.push(LocalGet(array.base));
+                    self.push_byte_offset(2, out);
+                    out.extend([
+                        I32Add,
+                        if signed {
+                            v128_load16x4_s(offset)
+                        } else {
+                            v128_load16x4_u(offset)
+                        },
+                    ]);
+                }
+            }
+            Widening::I8ToI16 { signed } => {
+                if width > 1
+                    && let Some(pair_local) = self.pair_locals[node_idx]
+                {
+                    if copy.is_multiple_of(2) {
+                        let offset = array.offset + (copy / 2) * 16;
+                        out.push(LocalGet(array.base));
+                        self.push_byte_offset(1, out);
+                        out.extend([
+                            I32Add,
+                            v128_load(offset),
+                            LocalTee(pair_local),
+                            simd_op(if signed {
+                                SUBOP_I16X8_EXTEND_LOW_I8X16_S
+                            } else {
+                                SUBOP_I16X8_EXTEND_LOW_I8X16_U
+                            }),
+                        ]);
+                    } else {
+                        out.extend([
+                            LocalGet(pair_local),
+                            simd_op(if signed {
+                                SUBOP_I16X8_EXTEND_HIGH_I8X16_S
+                            } else {
+                                SUBOP_I16X8_EXTEND_HIGH_I8X16_U
+                            }),
+                        ]);
+                    }
+                } else {
+                    let offset = array.offset + copy * 8;
+                    out.push(LocalGet(array.base));
+                    self.push_byte_offset(1, out);
+                    out.extend([
+                        I32Add,
+                        if signed {
+                            v128_load8x8_s(offset)
+                        } else {
+                            v128_load8x8_u(offset)
+                        },
+                    ]);
+                }
+            }
+            Widening::I8ToI32 { signed } => {
+                if width > 1
+                    && let Some(pair_local) = self.pair_locals[node_idx]
+                {
+                    if copy.is_multiple_of(2) {
+                        let offset = array.offset + (copy / 2) * 8;
+                        out.push(LocalGet(array.base));
+                        self.push_byte_offset(1, out);
+                        out.extend([
+                            I32Add,
+                            if signed {
+                                v128_load8x8_s(offset)
+                            } else {
+                                v128_load8x8_u(offset)
+                            },
+                            LocalTee(pair_local),
+                            simd_op(if signed {
+                                SUBOP_I32X4_EXTEND_LOW_I16X8_S
+                            } else {
+                                SUBOP_I32X4_EXTEND_LOW_I16X8_U
+                            }),
+                        ]);
+                    } else {
+                        out.extend([
+                            LocalGet(pair_local),
+                            simd_op(if signed {
+                                SUBOP_I32X4_EXTEND_HIGH_I16X8_S
+                            } else {
+                                SUBOP_I32X4_EXTEND_HIGH_I16X8_U
+                            }),
+                        ]);
+                    }
+                } else {
+                    let offset = array.offset + copy * 4;
+                    out.push(LocalGet(array.base));
+                    self.push_byte_offset(1, out);
+                    out.extend([
+                        I32Add,
+                        v128_load32_zero(offset),
+                        simd_op(if signed {
+                            SUBOP_I16X8_EXTEND_LOW_I8X16_S
+                        } else {
+                            SUBOP_I16X8_EXTEND_LOW_I8X16_U
+                        }),
+                        simd_op(if signed {
+                            SUBOP_I32X4_EXTEND_LOW_I16X8_S
+                        } else {
+                            SUBOP_I32X4_EXTEND_LOW_I16X8_U
+                        }),
+                    ]);
+                }
+            }
+        }
+    }
+
+    fn emit_expression(&self, copy: u64, width: u32, out: &mut Vec<Instruction>) {
+        for step in &self.schedule.order {
+            let index = match *step {
+                Step::Compute(index) => index,
+                Step::Reuse(index) => {
+                    out.push(LocalGet(self.saved[index].expect("cached vector")));
+                    continue;
+                }
+            };
+            match self.candidate.expression.nodes[index] {
+                Node::Load {
+                    array, widening, ..
+                } => self.emit_load(index, array, widening, copy, width, out),
+                Node::Broadcast(source) => {
+                    let position = self
+                        .schedule
+                        .broadcasts
+                        .iter()
+                        .position(|&item| item == source)
+                        .expect("scheduled broadcast");
+                    out.push(LocalGet(self.splat_locals[position]));
+                }
+                Node::Binary(opcode, ..) => out.push(simd_op(opcode)),
+                Node::Shift(opcode, _, count) => {
+                    count.push_i32(out);
+                    out.push(simd_op(opcode));
+                }
+                Node::SignExtendHalf(_) => out.extend([
+                    I32Const(16),
+                    simd_op(SUBOP_I32X4_SHL),
+                    I32Const(16),
+                    simd_op(SUBOP_I32X4_SHR_S),
+                ]),
+                Node::Abs(lane_bytes, _) => {
+                    let opcode = match lane_bytes {
+                        1 => SUBOP_I8X16_ABS,
+                        2 => SUBOP_I16X8_ABS,
+                        _ => SUBOP_I32X4_ABS,
+                    };
+                    out.push(simd_op(opcode));
+                }
+                Node::AbsDiff(lane_bytes, sign, ..) => {
+                    let (left_tmp, right_tmp) = self.abs_scratch.expect("abs scratch locals");
+                    let (max_op, min_op, sub_op) = match (lane_bytes, sign) {
+                        (1, IntegerSign::Unsigned) => {
+                            (SUBOP_I8X16_MAX_U, SUBOP_I8X16_MIN_U, SUBOP_I8X16_SUB)
+                        }
+                        (1, IntegerSign::Signed) => {
+                            (SUBOP_I8X16_MAX_S, SUBOP_I8X16_MIN_S, SUBOP_I8X16_SUB)
+                        }
+                        (2, IntegerSign::Unsigned) => {
+                            (SUBOP_I16X8_MAX_U, SUBOP_I16X8_MIN_U, SUBOP_I16X8_SUB)
+                        }
+                        (2, IntegerSign::Signed) => {
+                            (SUBOP_I16X8_MAX_S, SUBOP_I16X8_MIN_S, SUBOP_I16X8_SUB)
+                        }
+                        (_, IntegerSign::Unsigned) => {
+                            (SUBOP_I32X4_MAX_U, SUBOP_I32X4_MIN_U, SUBOP_I32X4_SUB)
+                        }
+                        (_, IntegerSign::Signed) => {
+                            (SUBOP_I32X4_MAX_S, SUBOP_I32X4_MIN_S, SUBOP_I32X4_SUB)
+                        }
+                    };
+                    out.extend([
+                        LocalSet(right_tmp),
+                        LocalTee(left_tmp),
+                        LocalGet(right_tmp),
+                        simd_op(max_op),
+                        LocalGet(left_tmp),
+                        LocalGet(right_tmp),
+                        simd_op(min_op),
+                        simd_op(sub_op),
+                    ]);
+                }
+                Node::PairwiseSum(kind, _) => match kind {
+                    PairwiseKind::U8ToI32 => out.extend([
+                        simd_op(SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_U),
+                        simd_op(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_U),
+                    ]),
+                    PairwiseKind::I8ToI32 => out.extend([
+                        simd_op(SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_S),
+                        simd_op(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_S),
+                    ]),
+                    PairwiseKind::U16ToI32 => {
+                        out.push(simd_op(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_U));
+                    }
+                    PairwiseKind::I16ToI32 => {
+                        out.push(simd_op(SUBOP_I32X4_EXTADD_PAIRWISE_I16X8_S));
+                    }
+                },
+            }
+            if let Some(local) = self.saved[index] {
+                out.push(LocalTee(local));
+            }
+        }
+    }
+
     fn emit(&self, width: u32, out: &mut Vec<Instruction>) {
-        let step = (width * 16) as i32;
+        let step_elems = (width * self.schedule.lanes) as i32;
         out.extend([
             Block(BlockType::Empty),
             Loop(BlockType::Empty),
-            LocalGet(self.byte_limit),
-            LocalGet(self.byte_index),
+            LocalGet(self.elem_limit),
+            LocalGet(self.elem_index),
             I32Sub,
-            I32Const(step),
+            I32Const(step_elems),
             I32LtU,
             BrIf(1),
         ]);
+        if let Some(off_s4) = self.off_s4 {
+            out.extend([
+                LocalGet(self.elem_index),
+                I32Const(2),
+                I32Shl,
+                LocalSet(off_s4),
+            ]);
+        }
+        if let Some(off_s2) = self.off_s2 {
+            out.extend([
+                LocalGet(self.elem_index),
+                I32Const(1),
+                I32Shl,
+                LocalSet(off_s2),
+            ]);
+        }
         for copy in 0..u64::from(width) {
-            let destination = self.candidate.output;
-            out.extend([LocalGet(destination.base), LocalGet(self.byte_index)]);
-            if self.packed.is_some() {
-                out.extend([I32Const(1), I32ShrU]);
-            }
-            out.push(I32Add);
-            for step in &self.schedule.order {
-                let index = match *step {
-                    Step::Compute(index) => index,
-                    Step::Reuse(index) => {
-                        out.push(LocalGet(self.saved[index].expect("cached vector")));
-                        continue;
+            match self.candidate.target {
+                LoopTarget::Map { output } => {
+                    out.push(LocalGet(output.base));
+                    self.push_byte_offset(output.stride, out);
+                    out.push(I32Add);
+                    self.emit_expression(copy, width, out);
+                    if let Some(packed) = self.packed {
+                        // Saturating narrow changes out-of-range values. Shuffle
+                        // out the low bytes only after the five-bit word shift.
+                        out.extend([
+                            LocalTee(packed),
+                            LocalGet(packed),
+                            i8x16_shuffle([0, 1, 4, 5, 8, 9, 12, 13, 0, 1, 4, 5, 8, 9, 12, 13]),
+                            v128_store64_lane(output.offset + copy * 8, 0),
+                        ]);
+                    } else {
+                        out.push(v128_store(output.offset + copy * 16));
                     }
-                };
-                match self.candidate.expression.nodes[index] {
-                    Node::Load(array, _) => out.extend([
-                        LocalGet(array.base),
-                        LocalGet(self.byte_index),
-                        I32Add,
-                        v128_load(array.offset + copy * 16),
-                    ]),
-                    Node::Broadcast(source) => {
-                        let position = self
-                            .schedule
-                            .broadcasts
-                            .iter()
-                            .position(|&item| item == source)
-                            .expect("scheduled broadcast");
-                        out.push(LocalGet(self.splat_locals[position]));
-                    }
-                    Node::Binary(opcode, ..) => out.push(simd_op(opcode)),
-                    Node::Shift(opcode, _, count) => {
-                        count.push_i32(out);
-                        out.push(simd_op(opcode));
-                    }
-                    Node::SignExtendHalf(_) => out.extend([
-                        I32Const(16),
-                        simd_op(SUBOP_I32X4_SHL),
-                        I32Const(16),
-                        simd_op(SUBOP_I32X4_SHR_S),
-                    ]),
                 }
-                if let Some(local) = self.saved[index] {
-                    out.push(LocalTee(local));
+                LoopTarget::Reduction { .. } => {
+                    let acc_v = self.acc_vecs[copy as usize];
+                    out.push(LocalGet(acc_v));
+                    self.emit_expression(copy, width, out);
+                    out.extend([simd_op(SUBOP_I32X4_ADD), LocalSet(acc_v)]);
                 }
-            }
-            if let Some(packed) = self.packed {
-                // Saturating narrow changes out-of-range values. Shuffle
-                // out the low bytes only after the five-bit word shift.
-                out.extend([
-                    LocalTee(packed),
-                    LocalGet(packed),
-                    i8x16_shuffle([0, 1, 4, 5, 8, 9, 12, 13, 0, 1, 4, 5, 8, 9, 12, 13]),
-                    v128_store64_lane(destination.offset + copy * 8, 0),
-                ]);
-            } else {
-                out.push(v128_store(destination.offset + copy * 16));
             }
         }
         out.extend([
-            LocalGet(self.byte_index),
-            I32Const(step),
+            LocalGet(self.elem_index),
+            I32Const(step_elems),
             I32Add,
-            LocalSet(self.byte_index),
+            LocalSet(self.elem_index),
             Br(0),
             End,
             End,
