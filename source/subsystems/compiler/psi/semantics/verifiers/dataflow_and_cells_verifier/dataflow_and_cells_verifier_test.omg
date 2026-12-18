@@ -6,7 +6,18 @@ use descriptor_dataflow_verifier.omg as dataflow_verifier;
 use private_cells_verifier.omg as cells_verifier;
 use spin_termination_verifier.omg as spin_verifier;
 use dataflow_and_cells_verifier_entrypoints.omg as ep;
+use {psi_descriptor_dataflow_analysis}/storage_and_results.omg as storage_results;
+use {psi_descriptor_dataflow_slot_inventory}/write_targets_and_overwrites.omg as slot_writes;
+use {psi_descriptor_dataflow_state_write_frames}/write_frame_policy.omg as write_frames;
+use {psi_descriptor_dataflow_storage_resolution}/resolution_and_expansion.omg as storage_expand;
+use {psi_descriptor_dataflow_transfer}/overlap_tracker.omg;
+use {psi_descriptor_dataflow_transfer}/transfer_policy.omg;
+use {psi_semantics_descriptor_live_positions}/live_positions.omg;
 use {psi_semantics_descriptor_loan_choices}/loan_choices.omg;
+use {psi_semantics_descriptor_loan_choices}/flat_loan_choice_nodes.omg as flat_loans;
+use {psi_semantics_descriptor_terminal_flow}/terminators.omg as terminal_exit;
+use {psi_semantics_descriptor_terminal_flow}/calls.omg as terminal_calls;
+use {psi_semantics_descriptor_terminal_flow}/storage_and_writes.omg as terminal_writes;
 use {private_cells_activation_and_scalar_access}/private_cells_activation.omg as scalar_access;
 use {private_cells_storage_location}/private_cells_storage_location.omg as cell_location;
 use {psi_semantics_private_cell_effect_calls_and_guards}/private_cell_effect_calls_and_guards.omg as effect_guards;
@@ -515,4 +526,653 @@ public machine test_wired_dataflow_and_cells_verifier_entrypoints()
     mutable bad_spin: |spin_verifier|::SpinTerminationRequest = spin_req;
     bad_spin.orbit_step = 0u64;
     assert_true(!|ep|::dataflow_and_cells_verify_spin_termination(@bad_spin).admitted);
+}
+
+// ---------- Descriptor Dataflow Unbounded Slice-Stage Helpers & Tests ----------
+
+machine init_sorted_sites(
+    sites: @mutable [|write_frames|::SortedSiteEntry],
+    idx: u64
+)
+    requires sites.length <= 1024u64
+    requires idx <= sites.length
+    terminates by sites.length - idx
+{
+    transition idx == sites.length {
+        true -> {},
+        false -> {
+            sites[idx] = |write_frames|::SortedSiteEntry {
+                site_kind: |write_frames|::SITE_KIND_OPERATION,
+                site_id: 100u64 + idx,
+                row_index: 50u64 + idx
+            };
+            init_sorted_sites(sites, idx + 1u64)
+        }
+    }
+}
+
+machine init_distinct_writes(
+    locs: @mutable [|overlap_tracker|::Location4],
+    idx: u64
+)
+    requires locs.length <= 1024u64
+    requires idx <= locs.length
+    terminates by locs.length - idx
+{
+    transition idx == locs.length {
+        true -> {},
+        false -> {
+            locs[idx] = |overlap_tracker|::loc_1(1u64, 1u64 + idx);
+            init_distinct_writes(locs, idx + 1u64)
+        }
+    }
+}
+
+machine init_cleanup_calls(
+    calls: @mutable [|transfer_policy|::CleanupCallMeta],
+    edge: u64,
+    idx: u64
+)
+    requires idx <= calls.length
+    terminates by calls.length - idx
+{
+    transition idx == calls.length {
+        true -> {},
+        false -> {
+            calls[idx] = |transfer_policy|::CleanupCallMeta {
+                cleanup_edge: edge,
+                action_ordinal: idx,
+                has_missing_argument_contents: false
+            };
+            init_cleanup_calls(calls, edge, idx + 1u64)
+        }
+    }
+}
+
+machine init_loan_grounding_chain(
+    nodes: @mutable [|loan_choices|::LoanChoiceNode],
+    arrivals: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= nodes.length
+    requires count - 1u64 <= arrivals.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> {
+                    nodes[idx] = |loan_choices|::LoanChoiceNode {
+                        node_kind: |loan_choices|::NODE_KIND_LOAN,
+                        arrival_start: 0u64,
+                        arrival_count: 0u64
+                    };
+                },
+                false -> {
+                    nodes[idx] = |loan_choices|::LoanChoiceNode {
+                        node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+                        arrival_start: idx - 1u64,
+                        arrival_count: 1u64
+                    };
+                    arrivals[idx - 1u64] = idx - 1u64;
+                }
+            };
+            init_loan_grounding_chain(nodes, arrivals, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_csr_escape_chain(
+    starts: @mutable [u64],
+    counts: @mutable [u64],
+    targets: @mutable [u32],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 32u64
+    requires count <= starts.length
+    requires count <= counts.length
+    requires count - 1u64 <= targets.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            match idx + 1u64 < count {
+                true -> {
+                    starts[idx] = idx;
+                    counts[idx] = 1u64;
+                    targets[idx] = (idx + 1u64) as u32;
+                },
+                false -> {
+                    starts[idx] = count - 1u64;
+                    counts[idx] = 0u64;
+                }
+            };
+            init_csr_escape_chain(starts, counts, targets, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_descriptor_dataflow_stage1_4_unbounded_slices()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    // 12 origins (> 4), 8 return observations (> 4), 12 path steps (> 8), 10 sorted sites (> 2).
+    let origins: [u64; 12] = [
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        50u64,
+        60u64,
+        70u64,
+        80u64,
+        90u64,
+        100u64,
+        110u64,
+        120u64
+    ];
+    mutable origin_buf: [u64; 12];
+    mutable frame_starts: [u64; 4];
+    mutable req_machines: [u64; 4];
+    let ret_obs: [|storage_results|::ReturnSlotObservation; 8] = [
+        |storage_results|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |storage_results|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |storage_results|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |storage_results|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |storage_results|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |storage_results|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |storage_results|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |storage_results|::ReturnSlotObservation { any_local: false, all_local_nonempty: false }
+    ];
+    mutable cache_ids: [u64; 12];
+    mutable cache_handles: [u64; 12];
+    mutable steps: [|slot_writes|::PathAccessStep; 12] = [
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_inline(),
+        |slot_writes|::step_referent(2u64)
+    ];
+    mutable sites: [|write_frames|::SortedSiteEntry; 10];
+    init_sorted_sites(@mutable sites[..], 0u64);
+
+    let cfg: |dataflow_verifier|::DataflowEngineSlotsFramesScalarConfig = |dataflow_verifier|::DataflowEngineSlotsFramesScalarConfig {
+        read_depth: 4u64,
+        summary_paths_match: true,
+        summary_invalidates_contents: false,
+        requested_machine_id: 11u64,
+        invocation_spatial: true,
+        invocation_strong: true,
+        slot_kind: 1u64,
+        slot_root_access: 2u64,
+        entry_is_shared_input: false,
+        entry_has_symbolic_array: false,
+        write_is_unlocated: false,
+        write_place_def: 2u64,
+        write_all_steps_inline: true,
+        scc_min_cycle_depth: 2u64,
+        scc_current_depth: 2u64,
+        site_target_kind: |write_frames|::SITE_KIND_OPERATION,
+        site_target_id: 109u64,
+        expected_site_row: 59u64
+    };
+
+    let ok_res: |dataflow_verifier|::DataflowStage1To4Result = |dataflow_verifier|::verify_dataflow_engine_slots_and_frames_slices(
+        @cfg,
+        @origins[..],
+        @mutable origin_buf[..],
+        @mutable frame_starts[..],
+        @mutable req_machines[..],
+        @ret_obs[..],
+        @mutable cache_ids[..],
+        @mutable cache_handles[..],
+        @steps[..],
+        @sites[..]
+    );
+    assert_true(ok_res.admitted);
+    assert_true(ok_res.normalized_origin_count == 12u64);
+
+    // Negative twin: undersized origin_storage_scratch (8 < 12) fails closed.
+    let small_orig: |dataflow_verifier|::DataflowStage1To4Result = |dataflow_verifier|::verify_dataflow_engine_slots_and_frames_slices(
+        @cfg,
+        @origins[..],
+        @mutable origin_buf[0u64..8u64],
+        @mutable frame_starts[..],
+        @mutable req_machines[..],
+        @ret_obs[..],
+        @mutable cache_ids[..],
+        @mutable cache_handles[..],
+        @steps[..],
+        @sites[..]
+    );
+    assert_true(!small_orig.admitted);
+    assert_true(small_orig.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_ENGINE_DEPTH_OR_SUMMARY);
+
+    // Negative twin: empty flow_cache_ids_scratch fails closed.
+    let small_cache: |dataflow_verifier|::DataflowStage1To4Result = |dataflow_verifier|::verify_dataflow_engine_slots_and_frames_slices(
+        @cfg,
+        @origins[..],
+        @mutable origin_buf[..],
+        @mutable frame_starts[..],
+        @mutable req_machines[..],
+        @ret_obs[..],
+        @mutable cache_ids[0u64..0u64],
+        @mutable cache_handles[..],
+        @steps[..],
+        @sites[..]
+    );
+    assert_true(!small_cache.admitted);
+    assert_true(small_cache.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_INVOCATION_OR_RETURN_BACKING);
+
+    // Negative twin: shared referent at step 11 (beyond legacy 8-step cap) fails closed.
+    steps[11u64] = |slot_writes|::step_referent(1u64);
+    let non_writable: |dataflow_verifier|::DataflowStage1To4Result = |dataflow_verifier|::verify_dataflow_engine_slots_and_frames_slices(
+        @cfg,
+        @origins[..],
+        @mutable origin_buf[..],
+        @mutable frame_starts[..],
+        @mutable req_machines[..],
+        @ret_obs[..],
+        @mutable cache_ids[..],
+        @mutable cache_handles[..],
+        @steps[..],
+        @sites[..]
+    );
+    assert_true(!non_writable.admitted);
+    assert_true(non_writable.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_SLOT_INVENTORY_OR_WRITABILITY);
+}
+
+public machine test_descriptor_dataflow_stage5_8_unbounded_slices()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    // 10 storage expansion equations (> 2), 10 disjoint writes (> 2), 4 cleanup calls (> 1),
+    // and 16 known cases (> 8 legacy CaseSet8 cap) with queried case 15.
+    mutable equations: [u64; 10] = [
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64,
+        18u64,
+        19u64,
+        20u64
+    ];
+    mutable exp_entries: [|storage_expand|::StorageExpansion; 10];
+    mutable alt_origins: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+    mutable write_locs: [|overlap_tracker|::Location4; 10];
+    init_distinct_writes(@mutable write_locs[..], 0u64);
+    mutable write_entries: [|overlap_tracker|::WriteDestination; 10];
+    mutable cleanups: [|transfer_policy|::CleanupCallMeta; 4];
+    init_cleanup_calls(@mutable cleanups[..], 9u64, 0u64);
+    let known_cases: [u64; 16] = [
+        0u64,
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64
+    ];
+
+    let cfg: |dataflow_verifier|::DataflowStorageTransferCasesScalarConfig = |dataflow_verifier|::DataflowStorageTransferCasesScalarConfig {
+        read_ends_with_unknown_contents: false,
+        read_has_referent_carrier: true,
+        storage_has_unavailable_reason: false,
+        storage_family_valid: true,
+        transfer_exact_storage: true,
+        transfer_upgraded_mutability: false,
+        cleanup_edge: 9u64,
+        queried_case_id: 15u64,
+        case_writes_known: true,
+        case_writes_count: 1u64,
+        case_all_writes_owned: true,
+        case_subject_owned: true,
+        case_write_invalidates: false,
+        borrowed_matching_edges: 1u64,
+        borrowed_binds_descriptor: true,
+        borrowed_binding_access: 1u64,
+        reborrow_previous_escaped: false,
+        reborrow_previous_live_at_birth: false
+    };
+
+    let ok_res: |dataflow_verifier|::DataflowStage5To8Result = |dataflow_verifier|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+        @cfg,
+        @equations[..],
+        @mutable exp_entries[..],
+        @mutable alt_origins[..],
+        @write_locs[..],
+        @mutable write_entries[..],
+        @cleanups[..],
+        @known_cases[..]
+    );
+    assert_true(ok_res.admitted);
+    assert_true(ok_res.resolved_write_count == 10u64);
+
+    // Negative twin: undersized expansion_entries_scratch (4 < 10) fails closed.
+    let small_exp: |dataflow_verifier|::DataflowStage5To8Result = |dataflow_verifier|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+        @cfg,
+        @equations[..],
+        @mutable exp_entries[0u64..4u64],
+        @mutable alt_origins[..],
+        @write_locs[..],
+        @mutable write_entries[..],
+        @cleanups[..],
+        @known_cases[..]
+    );
+    assert_true(!small_exp.admitted);
+    assert_true(small_exp.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_STORAGE_RESOLUTION_OR_CYCLE);
+
+    // Negative twin: cycle equation at index 9 fails closed.
+    equations[9u64] = 11u64;
+    let cyc_exp: |dataflow_verifier|::DataflowStage5To8Result = |dataflow_verifier|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+        @cfg,
+        @equations[..],
+        @mutable exp_entries[..],
+        @mutable alt_origins[..],
+        @write_locs[..],
+        @mutable write_entries[..],
+        @cleanups[..],
+        @known_cases[..]
+    );
+    assert_true(!cyc_exp.admitted);
+    assert_true(cyc_exp.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_STORAGE_RESOLUTION_OR_CYCLE);
+    equations[9u64] = 20u64;
+
+    // Negative twin: overlapping write at index 9 fails closed.
+    write_locs[9u64] = |overlap_tracker|::loc_1(1u64, 1u64);
+    let overlap_res: |dataflow_verifier|::DataflowStage5To8Result = |dataflow_verifier|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+        @cfg,
+        @equations[..],
+        @mutable exp_entries[..],
+        @mutable alt_origins[..],
+        @write_locs[..],
+        @mutable write_entries[..],
+        @cleanups[..],
+        @known_cases[..]
+    );
+    assert_true(!overlap_res.admitted);
+    assert_true(overlap_res.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_TRANSFER_OVERLAP_OR_CLEANUP);
+    write_locs[9u64] = |overlap_tracker|::loc_1(1u64, 10u64);
+
+    // Negative twin: queried_case_id outside 16-case set fails closed.
+    mutable bad_case_cfg: |dataflow_verifier|::DataflowStorageTransferCasesScalarConfig = cfg;
+    bad_case_cfg.queried_case_id = 99u64;
+    let bad_case: |dataflow_verifier|::DataflowStage5To8Result = |dataflow_verifier|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+        @bad_case_cfg,
+        @equations[..],
+        @mutable exp_entries[..],
+        @mutable alt_origins[..],
+        @write_locs[..],
+        @mutable write_entries[..],
+        @cleanups[..],
+        @known_cases[..]
+    );
+    assert_true(!bad_case.admitted);
+    assert_true(bad_case.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_CASE_SURVIVAL_OR_FEASIBILITY);
+}
+
+public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    // 12 CSR escape nodes, 12 inductively grounded loan nodes, 10 predecessor candidates,
+    // 10 boundary selection rows, and 6 call argument consume specs.
+    let empty_occ_key: u64 = |live_positions|::OCCURRENCE_EMPTY_KEY;
+    mutable occ_keys: [u64; 8] = [
+        empty_occ_key,
+        empty_occ_key,
+        empty_occ_key,
+        empty_occ_key,
+        empty_occ_key,
+        empty_occ_key,
+        empty_occ_key,
+        empty_occ_key
+    ];
+    mutable occ_vals: [u32; 8];
+    mutable succ_starts: [u64; 12];
+    mutable succ_counts: [u64; 12];
+    mutable succ_targets: [u32; 11];
+    init_csr_escape_chain(@mutable succ_starts[..], @mutable succ_counts[..], @mutable succ_targets[..], 12u64, 0u64);
+    mutable esc_stamp: [u32; 12];
+    mutable esc_work: [u32; 12];
+    mutable live_stamp: [u32; 12];
+    mutable touched_live: [u32; 12];
+
+    mutable loan_nodes: [|loan_choices|::LoanChoiceNode; 12];
+    mutable loan_arrivals: [u64; 11];
+    init_loan_grounding_chain(@mutable loan_nodes[..], @mutable loan_arrivals[..], 12u64, 0u64);
+    mutable loan_grounded: [bool; 12];
+
+    let pred_ids: [u64; 10] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64];
+    let pred_flags: [bool; 10] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+    ];
+    mutable flat_nodes: [|flat_loans|::FlatLoanChoiceEntry; 8];
+
+    let b_rows: [|terminal_calls|::BoundarySelectionRow; 10] = [
+        |terminal_calls|::BoundarySelectionRow { boundary_id: 1u32, callee_machine_id: 101u32 },
+        |terminal_calls|::BoundarySelectionRow { boundary_id: 2u32, callee_machine_id: 102u32 },
+        |terminal_calls|::BoundarySelectionRow { boundary_id: 3u32, callee_machine_id: 103u32 },
+        |terminal_calls|::BoundarySelectionRow { boundary_id: 4u32, callee_machine_id: 104u32 },
+        |terminal_calls|::BoundarySelectionRow { boundary_id: 5u32, callee_machine_id: 105u32 },
+        |terminal_calls|::BoundarySelectionRow { boundary_id: 6u32, callee_machine_id: 106u32 },
+        |terminal_calls|::BoundarySelectionRow { boundary_id: 7u32, callee_machine_id: 107u32 },
+        |terminal_calls|::BoundarySelectionRow { boundary_id: 8u32, callee_machine_id: 108u32 },
+        |terminal_calls|::BoundarySelectionRow { boundary_id: 9u32, callee_machine_id: 109u32 },
+        |terminal_calls|::BoundarySelectionRow { boundary_id: 10u32, callee_machine_id: 999u32 }
+    ];
+    let consume_spec: |terminal_writes|::CallArgumentConsumeSpec = |terminal_writes|::CallArgumentConsumeSpec {
+        argument_access: |terminal_writes|::ACCESS_OWNED,
+        parameter_access: |terminal_writes|::ACCESS_OWNED,
+        parameter_multiplicity: |terminal_writes|::MULTIPLICITY_AFFINE,
+        parameter_contains_reference: false
+    };
+    let consume_specs: [|terminal_writes|::CallArgumentConsumeSpec; 6] = [
+        consume_spec,
+        consume_spec,
+        consume_spec,
+        consume_spec,
+        consume_spec,
+        consume_spec
+    ];
+    mutable consumed_idx: [u64; 6];
+    let handbacks: [|terminal_exit|::UnknownContentsHandbackEntry; 1] = [|terminal_exit|::UnknownContentsHandbackEntry { contents_kind: |terminal_exit|::UNKNOWN_CONTENTS_VALUE, ends_with_unknown_contents_segment: true }];
+
+    let cfg: |dataflow_verifier|::DataflowTransportLiveLoansExitScalarConfig = |dataflow_verifier|::DataflowTransportLiveLoansExitScalarConfig {
+        transport_def_field: 2u64,
+        transport_live_field: 1u64,
+        arrival_actual_access: 1u64,
+        arrival_param_access: 1u64,
+        escape_initial_count: 0u64,
+        loan_is_live_at_position: true,
+        loan_is_authorized_at_position: true,
+        boundary_target_id: 10u32,
+        return_actual_type_id: 12u32,
+        return_expected_type_id: 12u32,
+        handback_exclusive_borrow: true
+    };
+
+    let ok_res: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_dataflow_transport_live_loans_and_exit_slices(
+        @cfg,
+        12u64,
+        1u64,
+        10u64,
+        @mutable occ_keys[..],
+        @mutable occ_vals[..],
+        @succ_starts[..],
+        @succ_counts[..],
+        @succ_targets[..],
+        @mutable esc_stamp[..],
+        @mutable esc_work[..],
+        @mutable live_stamp[..],
+        @mutable touched_live[..],
+        @loan_nodes[..],
+        @loan_arrivals[..],
+        @mutable loan_grounded[..],
+        @pred_ids[..],
+        @pred_flags[..],
+        @mutable flat_nodes[..],
+        @b_rows[..],
+        @consume_specs[..],
+        @mutable consumed_idx[..],
+        @handbacks[..]
+    );
+    assert_true(ok_res.admitted);
+    assert_true(ok_res.selected_boundary_callee == 999u32);
+
+    // Negative twin: escape_initial_count exceeding worklist fails closed (no silent clamp).
+    mutable bad_esc_cfg: |dataflow_verifier|::DataflowTransportLiveLoansExitScalarConfig = cfg;
+    bad_esc_cfg.escape_initial_count = 20u64;
+    let bad_esc: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_dataflow_transport_live_loans_and_exit_slices(
+        @bad_esc_cfg,
+        12u64,
+        1u64,
+        10u64,
+        @mutable occ_keys[..],
+        @mutable occ_vals[..],
+        @succ_starts[..],
+        @succ_counts[..],
+        @succ_targets[..],
+        @mutable esc_stamp[..],
+        @mutable esc_work[..],
+        @mutable live_stamp[..],
+        @mutable touched_live[..],
+        @loan_nodes[..],
+        @loan_arrivals[..],
+        @mutable loan_grounded[..],
+        @pred_ids[..],
+        @pred_flags[..],
+        @mutable flat_nodes[..],
+        @b_rows[..],
+        @consume_specs[..],
+        @mutable consumed_idx[..],
+        @handbacks[..]
+    );
+    assert_true(!bad_esc.admitted);
+    assert_true(bad_esc.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_LIVE_POSITION_ESCAPE);
+
+    // Negative twin: undersized loan_grounded_scratch (4 < 12) fails closed.
+    let small_loan: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_dataflow_transport_live_loans_and_exit_slices(
+        @cfg,
+        12u64,
+        1u64,
+        10u64,
+        @mutable occ_keys[..],
+        @mutable occ_vals[..],
+        @succ_starts[..],
+        @succ_counts[..],
+        @succ_targets[..],
+        @mutable esc_stamp[..],
+        @mutable esc_work[..],
+        @mutable live_stamp[..],
+        @mutable touched_live[..],
+        @loan_nodes[..],
+        @loan_arrivals[..],
+        @mutable loan_grounded[0u64..4u64],
+        @pred_ids[..],
+        @pred_flags[..],
+        @mutable flat_nodes[..],
+        @b_rows[..],
+        @consume_specs[..],
+        @mutable consumed_idx[..],
+        @handbacks[..]
+    );
+    assert_true(!small_loan.admitted);
+    assert_true(small_loan.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_LOAN_CHOICE_CONFLICT_OR_UNGROUNDED);
+
+    // Negative twin: self-cyclic ungrounded loan at index 11 fails closed.
+    loan_arrivals[10u64] = 11u64;
+    let cyc_loan: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_dataflow_transport_live_loans_and_exit_slices(
+        @cfg,
+        12u64,
+        1u64,
+        10u64,
+        @mutable occ_keys[..],
+        @mutable occ_vals[..],
+        @succ_starts[..],
+        @succ_counts[..],
+        @succ_targets[..],
+        @mutable esc_stamp[..],
+        @mutable esc_work[..],
+        @mutable live_stamp[..],
+        @mutable touched_live[..],
+        @loan_nodes[..],
+        @loan_arrivals[..],
+        @mutable loan_grounded[..],
+        @pred_ids[..],
+        @pred_flags[..],
+        @mutable flat_nodes[..],
+        @b_rows[..],
+        @consume_specs[..],
+        @mutable consumed_idx[..],
+        @handbacks[..]
+    );
+    assert_true(!cyc_loan.admitted);
+    assert_true(cyc_loan.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_LOAN_CHOICE_CONFLICT_OR_UNGROUNDED);
+    loan_arrivals[10u64] = 10u64;
+
+    // Negative twin: undersized consumed_indices_scratch (2 < 6) fails closed.
+    let small_cons: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_dataflow_transport_live_loans_and_exit_slices(
+        @cfg,
+        12u64,
+        1u64,
+        10u64,
+        @mutable occ_keys[..],
+        @mutable occ_vals[..],
+        @succ_starts[..],
+        @succ_counts[..],
+        @succ_targets[..],
+        @mutable esc_stamp[..],
+        @mutable esc_work[..],
+        @mutable live_stamp[..],
+        @mutable touched_live[..],
+        @loan_nodes[..],
+        @loan_arrivals[..],
+        @mutable loan_grounded[..],
+        @pred_ids[..],
+        @pred_flags[..],
+        @mutable flat_nodes[..],
+        @b_rows[..],
+        @consume_specs[..],
+        @mutable consumed_idx[0u64..2u64],
+        @handbacks[..]
+    );
+    assert_true(!small_cons.admitted);
+    assert_true(small_cons.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_TERMINAL_FLOW_OR_EXIT);
 }
