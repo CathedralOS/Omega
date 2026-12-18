@@ -1,4 +1,4 @@
-// We register top-level declarations in dependency order — nominal types, aliases, constants, traits, domains, machines, and conformances — so forward references resolve before body typing begins.
+// We register top-level declarations in dependency order â€” nominal types, aliases, constants, traits, domains, machines, and conformances â€” so forward references resolve before body typing begins.
 
 use super::*;
 
@@ -809,6 +809,26 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    fn record_requirement(
+        &mut self,
+        provided: &mut Vec<typed_trees::side_table::TraitMethodId>,
+        requirement: typed_trees::side_table::TraitMethodId,
+        span: SourceSpan,
+        name: &str,
+    ) {
+        if provided.contains(&requirement) {
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                None,
+                None,
+                format!("duplicate implementation of requirement `{name}`"),
+            );
+        } else {
+            provided.push(requirement);
+        }
+    }
+
     pub(super) fn type_conformance_declaration(
         &mut self,
         conformance: &'input ConformanceItem,
@@ -965,7 +985,7 @@ impl<'input> SideTableTyper<'input> {
             Vec::new()
         };
 
-        let mut provided_methods: Vec<String> = Vec::new();
+        let mut provided_methods = Vec::new();
         for (ordinal, member) in self
             .ast
             .items
@@ -990,7 +1010,7 @@ impl<'input> SideTableTyper<'input> {
                         self.bind_symbol_type(member, sig_ty);
                     }
                     let method_name = machine.name.as_str(self.ast).to_owned();
-                    provided_methods.push(method_name.clone());
+
                     if alias_symbol.is_some() {
                         self.conformance_member_types.push(ConformanceMethod {
                             conformance_symbol: conf_sym,
@@ -1010,6 +1030,12 @@ impl<'input> SideTableTyper<'input> {
                             .iter()
                             .find(|declared| declared.name == method_name)
                     {
+                        self.record_requirement(
+                            &mut provided_methods,
+                            expected_method.id,
+                            machine.name.source_span(),
+                            &method_name,
+                        );
                         self.check_termination_promise(expected_method.signature_handle, machine);
                         let substituted_expected = substitute_type(
                             &mut self.typed.type_pool,
@@ -1092,6 +1118,12 @@ impl<'input> SideTableTyper<'input> {
                         let method_id = method.id;
                         let original_signature = method.signature_type;
                         let signature_handle = method.signature_handle;
+                        self.record_requirement(
+                            &mut provided_methods,
+                            method_id,
+                            requirement.source_span(),
+                            name,
+                        );
                         if let Some(target) = self.resolved.selected_machine(member)
                             && let Some(selected) =
                                 self.ast.root_item_handles().iter().copied().find(|&item| {
@@ -1117,7 +1149,6 @@ impl<'input> SideTableTyper<'input> {
                             None,
                         );
                     }
-                    provided_methods.push(name.to_owned());
                 }
             }
         }
@@ -1126,7 +1157,7 @@ impl<'input> SideTableTyper<'input> {
         // and register inherited default trait methods under the conformance alias.
         if let Some(schema) = &trait_schema {
             for (signature_index, declared) in schema.methods.iter().enumerate() {
-                if !provided_methods.iter().any(|name| name == &declared.name) {
+                if !provided_methods.contains(&declared.id) {
                     if declared.has_default {
                         if alias_symbol.is_some() {
                             let substituted = substitute_type(

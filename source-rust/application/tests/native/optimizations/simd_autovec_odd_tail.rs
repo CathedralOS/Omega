@@ -23,6 +23,10 @@ const KERNELS_SLICE_ALIAS_OMG: &str =
 
 const EXPECTED_KERNEL_COUNT: usize = 42;
 
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 fn assert_bit_exact_stdout(label: &str, psi_stdout: &str, native_stdout: &str) {
     if psi_stdout == native_stdout {
         return;

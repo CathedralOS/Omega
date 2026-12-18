@@ -4827,3 +4827,22 @@ fn user_declared_unit_data_and_const_generic_shadow_builtin_unit_name() {
         "passing type u64 for `const Unit: bool` must refuse with TypeMismatch"
     );
 }
+
+#[test]
+fn applied_evidence_preserves_the_adjacent_type_argument() {
+    let source = "
+        trait Read<Item> { machine read(item: @Item) -> u64 reaches none; }
+        Fixed<Item> satisfies Read<Item> { machine read(item: @Item) -> u64 reaches none { 91 } }
+        machine inspect<Item, const Source: Read<Item>>(item: @Item) -> u64 { Source::read(item) }
+        machine main() { let number: u8 = 1; let result: u64 = inspect::<u8, Fixed<u8>>(@number); }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = parse_resolve_and_type(&source.replace("Fixed<u8>", "Fixed<u16>"));
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch)
+    );
+}

@@ -1,0 +1,12 @@
+trait Read<Item> { machine read(item: @Item) -> u64 reaches none; }
+Fixed<Item> satisfies Read<Item> { machine read(item: @Item) -> u64 reaches none { 91 } }
+machine inspect<const Source: Read<u8>>(item: @u8) -> u64 { Source::read(item) }
+machine main() crashes? Trap {
+    let number: u8 = 1;
+    transition inspect::<Fixed<u8>>(@number) == 91 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

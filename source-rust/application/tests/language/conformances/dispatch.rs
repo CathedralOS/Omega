@@ -2,6 +2,7 @@ use crate::program::{self, project};
 
 const BORROWED: &str = include_str!("../../fixtures/dispatch/run/borrowed/main.omg");
 const EVIDENCE: &str = include_str!("../../fixtures/dispatch/run/evidence/main.omg");
+const SELECTORS: &str = include_str!("../../fixtures/dispatch/run/selectors/main.omg");
 const SCHEMA: &str = include_str!("../../fixtures/dispatch/run/schema/main.omg");
 const LINEAR: &str = include_str!("../../fixtures/callables/run/some_owned_job/linear_payload.omg");
 
@@ -63,13 +64,28 @@ fn linear_owner_survives_two_indirect_transfers() {
 }
 
 #[test]
+fn generic_record_and_payload_selectors() {
+    compare(SELECTORS);
+}
+
+#[test]
 fn missing_field() {
-    reject(SCHEMA, "::values)", "::absent)", "has no member `absent`");
+    reject(
+        SELECTORS,
+        "::values)",
+        "::absent)",
+        "has no member `absent`",
+    );
 }
 
 #[test]
 fn missing_payload() {
-    reject(SCHEMA, "::Present::value)", "::Present::absent)", "absent");
+    reject(
+        SELECTORS,
+        "::Present::value)",
+        "::Present::absent)",
+        "absent",
+    );
 }
 
 const MEMBERS: &str = include_str!("../../fixtures/dispatch/run/members/main.omg");
@@ -108,6 +124,50 @@ fn shared_callable_cannot_demand_exclusive_access() {
         ACCESS,
         "read(value: @u64)",
         "read(value: @mutable u64)",
+        "TypeMismatch",
+    );
+}
+
+const GENERIC: &str = include_str!("../../fixtures/dispatch/run/generic/main.omg");
+const WIDE: &str = include_str!("../../fixtures/dispatch/run/wide/main.omg");
+
+#[test]
+fn generic_map_closes_the_static_requirement() {
+    compare(GENERIC);
+}
+
+#[test]
+fn wrong_generic_application() {
+    reject(
+        GENERIC,
+        "Fixed<u8>",
+        "Fixed<u16>",
+        "does not satisfy `Read`",
+    );
+}
+
+#[test]
+fn linear_argument_and_live_borrows_cross_register_boundary() {
+    compare(WIDE);
+}
+
+#[test]
+fn discarded_callable_still_checks_access() {
+    let unused = ACCESS.replace("(operation)(@value)", "value");
+    reject(
+        &unused,
+        "read(value: @u64)",
+        "read(value: @mutable u64)",
+        "TypeMismatch",
+    );
+}
+
+#[test]
+fn incompatible_result() {
+    reject(
+        ACCESS,
+        "machine(value: @u64) -> u64",
+        "machine(value: @u64) -> bool",
         "TypeMismatch",
     );
 }

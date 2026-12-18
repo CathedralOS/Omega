@@ -2,10 +2,10 @@ use {omega}/language/core/types/reflect.omg;
 use {omega}/language/core/memory/c_layout.omg;
 use {omega}/language/core/memory/layout.omg;
 
-data Empty {}
-data Choice<Item> { case Missing; case Present(value: Item); }
-data Envelope<Item> { #8 marker: Empty; #2 values: [Item; 3]; }
-data Header [copy] { tag: u8; length: u32; }
+public data Empty {}
+public data Choice<Item> { case Missing; case Present(value: Item); }
+public data Envelope<Item> { #8 marker: Empty; #2 values: [Item; 3]; }
+public data Header [copy] { tag: u8; length: u32; }
 data Flags [copy] { #1 mode: u3; #2 channel: u5; }
 Compact satisfies |layout|::Layout<Flags> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
@@ -25,12 +25,15 @@ machine count<Item>() -> u64 crashes? Trap {
 public machine main() crashes? Trap {
     let graph: |reflect|::TypeSchema = |reflect|::schema::<Choice<Choice<u16>>>();
     let cases: |reflect|::SchemaMembers = |reflect|::schema_cases(@graph);
-    let field: |reflect|::FieldInfo = |reflect|::field(Envelope::<Choice<Choice<u16>>>::values);
-    let payload: |reflect|::FieldInfo = |reflect|::field(Choice::<Choice<u16>>::Present::value);
+    let envelope: |reflect|::TypeSchema = |reflect|::schema::<Envelope<Choice<Choice<u16>>>>();
+    let fields: |reflect|::SchemaMembers = |reflect|::schema_fields(@envelope);
+    let field: |reflect|::SchemaNode = |reflect|::members_get(@fields, 1);
+    let present: |reflect|::SchemaNode = |reflect|::members_get(@cases, 1);
+    let payloads: |reflect|::SchemaMembers = |reflect|::node_members(@present);
     transition count::<Envelope<Choice<Choice<u16>>>>() == 2
         && count::<Empty>() == 0 && count::<Header>() == 2 && count::<Flags>() == 2
-        && field.stable_number == 2 && field.declaration_position == 1
-        && payload.case_identity.length > 0 && |reflect|::members_count(@cases) == 2
+        && |reflect|::node_stable_number(@field) == 2 && |reflect|::node_declaration_position(@field) == 1
+        && |reflect|::members_count(@payloads) == 1 && |reflect|::members_count(@cases) == 2
         && size_of::<Empty>() == 0 && size_of::<[u16; 3]>() == 6
         && size_of::<|c_layout|::CLayout<Header>>() == 8
         && align_of::<|c_layout|::CLayout<Header>>() == 4
