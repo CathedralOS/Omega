@@ -57,6 +57,34 @@ public machine storage_validate_generic_storage(
 }
 
 // Wires direct module `loan_tables`.
+public machine storage_build_action_cohort_csr(
+    rows: @mutable [|lt|::ActionCohortRow],
+    row_count: u64,
+    action_keys: @mutable [|lt|::ActionCohortKey],
+    action_offsets: @mutable [u64]
+) -> u64
+    requires row_count <= rows.length
+    requires action_offsets.length >= 1u64
+    ensures result <= action_keys.length && result < action_offsets.length
+{
+    |lt|::build_action_cohort_csr(rows, row_count, action_keys, action_offsets)
+}
+
+public machine storage_build_action_cohort_csr_with_scratch(
+    rows: @mutable [|lt|::ActionCohortRow],
+    row_count: u64,
+    action_keys: @mutable [|lt|::ActionCohortKey],
+    action_offsets: @mutable [u64],
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [|lt|::ActionCohortRow]
+) -> |lt|::ActionCohortCsrResult
+    requires row_count <= rows.length
+    requires action_offsets.length >= 1u64
+    ensures result.key_count <= action_keys.length && result.key_count < action_offsets.length
+{
+    |lt|::build_action_cohort_csr_with_scratch(rows, row_count, action_keys, action_offsets, order_scratch, copy_scratch)
+}
+
 public machine storage_lookup_action_cohort_range(
     action_keys: @[|lt|::ActionCohortKey],
     action_offsets: @[u64],
@@ -68,6 +96,239 @@ public machine storage_lookup_action_cohort_range(
     requires key_count < action_offsets.length
 {
     |lt|::lookup_action_cohort_range(action_keys, action_offsets, key_count, target_edge, target_ord)
+}
+
+public machine storage_sort_call_arg_loans(
+    rows: @mutable [|lt|::CallArgLoanRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    |lt|::sort_call_arg_loans(rows, row_count)
+}
+
+public machine storage_lookup_call_arg_loan_range(
+    sorted_rows: @[|lt|::CallArgLoanRow],
+    row_count: u64,
+    target_block: u64,
+    target_op: u32,
+    target_arg: u64
+) -> |lt|::SliceRange
+    requires row_count <= sorted_rows.length
+{
+    |lt|::lookup_call_arg_loan_range(sorted_rows, row_count, target_block, target_op, target_arg)
+}
+
+public machine storage_propagate_exposed_regions_csr(
+    flow_count: u64,
+    seeds: @mutable [|lt|::ExposedRegionSeed],
+    seed_count: u64,
+    relevant: @[bool],
+    target_slot: @[u64],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    visited_stamp: @mutable [u32],
+    stack: @mutable [u64],
+    out_emissions: @mutable [|lt|::TargetRegionEmission]
+) -> |lt|::ExposedRegionPropagationResult
+    requires seed_count <= seeds.length
+    requires flow_count <= relevant.length && flow_count <= target_slot.length
+    requires flow_count <= visited_stamp.length && flow_count < succ_offsets.length
+    ensures result.emitted <= out_emissions.length
+{
+    |lt|::propagate_exposed_regions_csr(flow_count, seeds, seed_count, relevant, target_slot, succ_offsets, succ_targets, visited_stamp, stack, out_emissions)
+}
+
+public machine storage_build_block_write_csr(
+    block_count: u64,
+    rows: @mutable [|lt|::BlockWriteRow],
+    row_count: u64,
+    block_root_offsets: @mutable [u64],
+    roots: @mutable [u64],
+    root_write_offsets: @mutable [u64],
+    writes: @mutable [u64]
+) -> |lt|::BlockWriteMeta
+    requires row_count <= rows.length
+    requires block_count < block_root_offsets.length
+    requires root_write_offsets.length >= 1u64
+    ensures result.root_count <= roots.length && result.root_count < root_write_offsets.length
+    ensures result.write_count <= writes.length
+{
+    |lt|::build_block_write_csr(block_count, rows, row_count, block_root_offsets, roots, root_write_offsets, writes)
+}
+
+public machine storage_lookup_block_write_range(
+    block_slot: u64,
+    block_count: u64,
+    target_root: u64,
+    block_root_offsets: @[u64],
+    roots: @[u64],
+    root_write_offsets: @[u64]
+) -> |lt|::SliceRange
+    requires block_count < block_root_offsets.length
+{
+    |lt|::lookup_block_write_range(block_slot, block_count, target_root, block_root_offsets, roots, root_write_offsets)
+}
+
+public machine storage_finalize_block_entry_observations(
+    rows: @mutable [|lt|::BlockEntryObservation],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= count
+{
+    |lt|::finalize_block_entry_observations(rows, count)
+}
+
+public machine storage_finalize_block_entry_observations_with_scratch(
+    rows: @mutable [|lt|::BlockEntryObservation],
+    count: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [|lt|::BlockEntryObservation]
+) -> |lt|::FinalizeEntryObservationsResult
+    requires count <= rows.length
+    ensures result.count <= count
+{
+    |lt|::finalize_block_entry_observations_with_scratch(rows, count, order_scratch, copy_scratch)
+}
+
+public machine storage_build_block_read_observations_csr(
+    rows: @mutable [|lt|::BlockReadObservationRow],
+    count: u64,
+    out_cells: @mutable [u64],
+    out_offsets: @mutable [u64]
+) -> |lt|::BlockReadObservationMeta
+    requires count <= rows.length
+    requires count <= out_cells.length && count < out_offsets.length
+    ensures result.cell_count <= count
+    ensures result.read_count == count
+{
+    |lt|::build_block_read_observations_csr(rows, count, out_cells, out_offsets)
+}
+
+public machine storage_build_block_read_observations_csr_with_scratch(
+    rows: @mutable [|lt|::BlockReadObservationRow],
+    count: u64,
+    out_cells: @mutable [u64],
+    out_offsets: @mutable [u64],
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [|lt|::BlockReadObservationRow]
+) -> |lt|::BlockReadObservationCheckedMeta
+    requires count <= rows.length
+    requires count <= out_cells.length && count < out_offsets.length
+    ensures result.cell_count <= count
+{
+    |lt|::build_block_read_observations_csr_with_scratch(rows, count, out_cells, out_offsets, order_scratch, copy_scratch)
+}
+
+public machine storage_lookup_block_read_observations_range(
+    cells: @[u64],
+    offsets: @[u64],
+    cell_count: u64,
+    target_cell: u64
+) -> |lt|::SliceRange
+    requires cell_count <= cells.length
+    requires cell_count < offsets.length
+{
+    |lt|::lookup_block_read_observations_range(cells, offsets, cell_count, target_cell)
+}
+
+public machine storage_reaching_key_summary_hash(
+    key: |lt|::ReachingKeySummary
+) -> u64 {
+    |lt|::reaching_key_summary_hash(key)
+}
+
+public machine storage_lookup_reaching_equation_open(
+    slot_occupied: @[bool],
+    slot_keys: @[|lt|::ReachingKeySummary],
+    slot_addresses: @[u64],
+    table_len: u64,
+    target_key: |lt|::ReachingKeySummary
+) -> |lt|::ReachingKeyLookup
+    requires table_len > 0u64
+    requires table_len <= slot_occupied.length
+    requires table_len <= slot_keys.length
+    requires table_len <= slot_addresses.length
+{
+    |lt|::lookup_reaching_equation_open(slot_occupied, slot_keys, slot_addresses, table_len, target_key)
+}
+
+public machine storage_insert_reaching_equation_open(
+    slot_occupied: @mutable [bool],
+    slot_keys: @mutable [|lt|::ReachingKeySummary],
+    slot_addresses: @mutable [u64],
+    table_len: u64,
+    key: |lt|::ReachingKeySummary,
+    equation_address: u64
+) -> bool
+    requires table_len > 0u64
+    requires table_len <= slot_occupied.length
+    requires table_len <= slot_keys.length
+    requires table_len <= slot_addresses.length
+{
+    |lt|::insert_reaching_equation_open(slot_occupied, slot_keys, slot_addresses, table_len, key, equation_address)
+}
+
+public machine storage_build_position_bucket_csr(
+    pairs: @mutable [|lt|::PositionBucketPair],
+    pair_count: u64,
+    out_positions: @mutable [|lt|::PositionBucketKey],
+    out_offsets: @mutable [u64],
+    out_indices: @mutable [u64]
+) -> |lt|::PositionBucketMeta
+    requires pair_count <= pairs.length
+    requires pair_count <= out_positions.length && pair_count < out_offsets.length && pair_count <= out_indices.length
+    ensures result.position_count <= pair_count && result.index_count <= pair_count
+{
+    |lt|::build_position_bucket_csr(pairs, pair_count, out_positions, out_offsets, out_indices)
+}
+
+public machine storage_lookup_position_bucket_range(
+    positions: @[|lt|::PositionBucketKey],
+    offsets: @[u64],
+    position_count: u64,
+    target_block: u64,
+    target_ord: u32
+) -> |lt|::SliceRange
+    requires position_count <= positions.length && position_count < offsets.length
+{
+    |lt|::lookup_position_bucket_range(positions, offsets, position_count, target_block, target_ord)
+}
+
+public machine storage_cleanup_site_slot_hash(
+    edge_id: u64,
+    action_ordinal: u32
+) -> u64 {
+    |lt|::cleanup_site_slot_hash(edge_id, action_ordinal)
+}
+
+public machine storage_arrival_lineage_key_equal(
+    left: |lt|::ArrivalLineageKey,
+    right: |lt|::ArrivalLineageKey
+) -> bool {
+    |lt|::arrival_lineage_key_equal(left, right)
+}
+
+public machine storage_arrival_lineage_hash(
+    key: |lt|::ArrivalLineageKey
+) -> u64 {
+    |lt|::arrival_lineage_hash(key)
+}
+
+public machine storage_seen_lineage_table_new(
+) -> |lt|::SeenLineageTable {
+    |lt|::seen_lineage_table_new()
+}
+
+public machine storage_seen_lineage_table_insert(
+    table: @mutable |lt|::SeenLineageTable,
+    overflow_slots: @mutable [|lt|::ArrivalLineageSlot],
+    key: |lt|::ArrivalLineageKey
+) -> u8
+    requires overflow_slots.length > 0u64
+{
+    |lt|::seen_lineage_table_insert(table, overflow_slots, key)
 }
 
 // Wires direct module `owned_cleanup`.
