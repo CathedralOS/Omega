@@ -193,3 +193,123 @@ public machine test_unified_atomics_and_call_args_entrypoints()
     assert_true(|entry|::access_covers(|cref|::ACCESS_MUTABLE, |cref|::ACCESS_SHARED));
     assert_true(!|entry|::access_covers(|cref|::ACCESS_SHARED, |cref|::ACCESS_MUTABLE));
 }
+
+machine populate_call_params_14(
+    params: @mutable [|args|::CallParamSpec],
+    param_index: u64,
+    param_count: u64
+)
+    requires param_index <= param_count
+    requires param_count == 14u64
+    requires params.length >= 14u64
+    terminates by param_count - param_index
+{
+    transition param_index < param_count {
+        false -> {},
+        true -> {
+            let is_owned_array: bool = (param_index % 3u64) == 0u64;
+            params[param_index] = |args|::CallParamSpec {
+                place_id: 200u64 + param_index,
+                structural_type: 10u64 + param_index,
+                is_owned: true,
+                is_scalar_array: is_owned_array
+            };
+            populate_call_params_14(params, param_index + 1u64, param_count)
+        }
+    }
+}
+
+machine populate_borrow_args_12(
+    args_list: @mutable [|cref|::CallerBorrowArg],
+    arg_index: u64,
+    arg_count: u64
+)
+    requires arg_index <= arg_count
+    requires arg_count == 12u64
+    requires args_list.length >= 12u64
+    terminates by arg_count - arg_index
+{
+    transition arg_index < arg_count {
+        false -> {},
+        true -> {
+            let is_match: bool = arg_index == 11u64;
+            args_list[arg_index] = |cref|::CallerBorrowArg {
+                place_id: 10u64 + arg_index,
+                access: match is_match {
+                    true -> |cref|::ACCESS_MUTABLE,
+                    false -> |cref|::ACCESS_SHARED
+                },
+                child_identity: match is_match {
+                    true -> 555u64,
+                    false -> 100u64 + arg_index
+                },
+                input_path_len: 100u64,
+                caller_path_len: 2000u64,
+                matches_prefix: is_match
+            };
+            populate_borrow_args_12(args_list, arg_index + 1u64, arg_count)
+        }
+    }
+}
+
+public machine test_atomics_and_call_args_unbounded_slices()
+    satisfies AtomicsAndCallArgsTests::run
+    crashes? Trap
+{
+    // 1. Call-argument partitioning over 14 parameters (> legacy MAX_CALL_PARAMS = 8):
+    //    5 owned scalar arrays (indices 0,3,6,9,12) and 9 opaque descriptors.
+    mutable params_14: [|args|::CallParamSpec; 14];
+    populate_call_params_14(@mutable params_14[..], 0u64, 14u64);
+    mutable opaque_9: [u64; 9];
+    mutable arrays_5: [u64; 5];
+    let part_ok: |args|::PartitionSliceOutcome = |entry|::partition_call_arguments_slices(
+        @params_14[..],
+        14u64,
+        14u64,
+        @mutable opaque_9[..],
+        @mutable arrays_5[..]
+    );
+    assert_true(part_ok.status == |args|::ARG_OK && part_ok.opaque_len == 9u64 && part_ok.array_len == 5u64 && !part_ok.skipped_boundary_prep);
+    assert_true(|entry|::validate_carrier_partition_slices(@params_14[..], 14u64, @opaque_9[..], 9u64, @arrays_5[..], 5u64));
+
+    // Negative twin: undersized opaque output slice (8 < 9) fails closed.
+    let part_short: |args|::PartitionSliceOutcome = |entry|::partition_call_arguments_slices(
+        @params_14[..],
+        14u64,
+        14u64,
+        @mutable opaque_9[0u64..8u64],
+        @mutable arrays_5[..]
+    );
+    assert_true(part_short.status == |args|::ARG_MALFORMED);
+
+    // Negative twin: swapped opaque order fails partition validation.
+    let saved_first: u64 = opaque_9[0u64];
+    opaque_9[0u64] = opaque_9[8u64];
+    opaque_9[8u64] = saved_first;
+    assert_true(!|entry|::validate_carrier_partition_slices(@params_14[..], 14u64, @opaque_9[..], 9u64, @arrays_5[..], 5u64));
+
+    // 2. Component reference origin over 12 borrowed args (> legacy MAX_COMP_ARGS = 8)
+    //    and path length > 1024 (caller_path_len 2000 + suffix 1500 = 3500).
+    mutable borrows_12: [|cref|::CallerBorrowArg; 12];
+    populate_borrow_args_12(@mutable borrows_12[..], 0u64, 12u64);
+    let ref_ok: |cref|::ComponentRefMatch = |entry|::resolve_component_reference_origin_slice(
+        false,
+        555u64,
+        1600u64,
+        |cref|::ACCESS_MUTABLE,
+        @borrows_12[..],
+        12u64
+    );
+    assert_true(ref_ok.status == |cref|::CREF_OK && ref_ok.matched_index == 11u64 && ref_ok.reanchored_path_len == 3500u64 && ref_ok.clones_performed == 1u64);
+    // Negative twin: u64 path-length overflow skips candidate cleanly without trapping.
+    borrows_12[11u64].caller_path_len = 18446744073709551610u64;
+    let ref_ovf: |cref|::ComponentRefMatch = |entry|::resolve_component_reference_origin_slice(
+        false,
+        555u64,
+        1600u64,
+        |cref|::ACCESS_MUTABLE,
+        @borrows_12[..],
+        12u64
+    );
+    assert_true(ref_ovf.status == |cref|::CREF_NO_MATCHING_BORROW && ref_ovf.clones_performed == 0u64);
+}
