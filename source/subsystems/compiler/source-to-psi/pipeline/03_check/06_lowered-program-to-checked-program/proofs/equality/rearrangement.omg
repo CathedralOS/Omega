@@ -918,6 +918,40 @@ machine rebuild_right_nested_step(
     }
 }
 
+machine operands_are_sorted(
+    nodes: @[|abs|::TermNode],
+    len: u64,
+    ops: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires len <= nodes.length
+    requires count <= ops.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true -> {
+            let prev: u64 = ops[idx - 1u64];
+            let cur: u64 = ops[idx];
+            let prev_key: u64 = match prev < len {
+                true -> nodes[prev].payload,
+                false -> prev
+            };
+            let cur_key: u64 = match cur < len {
+                true -> nodes[cur].payload,
+                false -> cur
+            };
+            match cur_key < prev_key {
+                true -> false,
+                false -> operands_are_sorted(nodes, len, ops, count, idx + 1u64)
+            }
+        }
+    }
+}
+
 public machine canonicalize_ac_operands_with_scratch(
     nodes: @mutable [|abs|::TermNode],
     len: u64,
@@ -950,7 +984,7 @@ public machine canonicalize_ac_operands_with_scratch(
                         next_len: len
                     },
                 false -> {
-                    let swaps: u64 = match has_commutes && count > 1u64 {
+                    let swaps: u64 = match has_commutes && count > 1u64 && !operands_are_sorted(@nodes[..], len, @operands_out[..], count, 1u64) {
                         true -> sort_operands_step(@nodes[..], len, operands_out, count, 1u64, 0u64),
                         false -> 0u64
                     };

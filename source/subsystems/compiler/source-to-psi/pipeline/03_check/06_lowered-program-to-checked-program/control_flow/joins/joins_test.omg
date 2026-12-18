@@ -1066,3 +1066,73 @@ public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
     assert_true(factored.kind == |sc|::PROP_CONJUNCTION && factored.arm_count == 2u64 && factored.common_count == 72u64);
     assert_true(common_out[0u64] == 0u64 && common_out[71u64] == 71u64);
 }
+
+machine fill_reverse_conjunct_leaves_step(
+    nodes: @mutable [|sc|::PropNode],
+    parts: @mutable [u64],
+    idx: u64
+)
+    requires idx <= 48u64
+    requires nodes.length == 48u64
+    requires parts.length == 48u64
+    terminates by 48u64 - idx
+{
+    transition idx < 48u64 {
+        false -> {},
+        true -> {
+            nodes[idx] = |sc|::PropNode {
+                kind: |sc|::PROP_SCALAR_FACT,
+                tag: idx + 1u64,
+                val0: 0u64,
+                val1: 0u64,
+                has_place: false,
+                place_root: 0u64,
+                child_start: 0u64,
+                child_end: 0u64
+            };
+            parts[idx] = 47u64 - idx;
+            fill_reverse_conjunct_leaves_step(nodes, parts, idx + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_u64_48_step(
+    arr: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= 48u64
+    requires arr.length >= 48u64
+    terminates by 48u64 - idx
+{
+    transition idx < 48u64 {
+        false -> true,
+        true ->
+            match arr[idx] == idx {
+                false -> false,
+                true -> verify_sorted_u64_48_step(arr, idx + 1u64)
+            }
+    }
+}
+
+public machine test_normalize_connective_reverse_leaves_heapsort()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+{
+    mutable nodes: [|sc|::PropNode; 48];
+    mutable parts: [u64; 48];
+    fill_reverse_conjunct_leaves_step(@mutable nodes[..], @mutable parts[..], 0u64);
+    let no_children: [u64; 0] = [];
+    mutable flat: [u64; 64];
+    mutable stack: [u64; 64];
+
+    // 48 reverse-ordered leaves -> heapsort produces 0..47 ascending.
+    let res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(@nodes[..], @no_children[..], @parts[..], true, @mutable flat[..], @mutable stack[..]);
+    assert_true(res.kind == |sc|::PROP_CONJUNCTION && res.child_count == 48u64);
+    assert_true(verify_sorted_u64_48_step(@flat[..], 0u64));
+
+    // Re-running on already-sorted leaves takes the O(N) sorted fast path.
+    mutable flat2: [u64; 64];
+    let res2: |sc|::ConnectiveResult = |sc|::normalize_connective_into(@nodes[..], @no_children[..], @flat[..48], true, @mutable flat2[..], @mutable stack[..]);
+    assert_true(res2.kind == |sc|::PROP_CONJUNCTION && res2.child_count == 48u64);
+    assert_true(verify_sorted_u64_48_step(@flat2[..], 0u64));
+}

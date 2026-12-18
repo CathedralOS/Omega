@@ -358,3 +358,58 @@ public machine test_wired_all_arrivals_and_captured_contracts_entrypoints()
     let hres: |cap|::CheckingHeaderResult = |entry|::arrivals_contracts_checking_header(@hspec);
     assert_true(hres.status == 0u64);
 }
+
+machine fill_8_reverse_arrivals_step(
+    inv: @mutable |arr|::InvariantSpec,
+    idx: u64
+)
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition idx < 8u64 {
+        false -> {},
+        true -> {
+            let asc: u64 = (idx + 1u64) * 10u64;
+            let rev: u64 = (8u64 - idx) * 10u64;
+            inv.incoming_edges[idx] = asc;
+            inv.arrivals[idx] = |arr|::ArrivalRow {
+                edge_id: rev,
+                obligation_edge_id: rev,
+                obligation_is_arrival: true,
+                edge_dest_block: 2u64
+            };
+            fill_8_reverse_arrivals_step(inv, idx + 1u64)
+        }
+    }
+}
+
+public machine test_admit_invariant_8_reverse_arrivals_heapsort()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    crashes? Trap
+{
+    mutable inv: |arr|::InvariantSpec;
+    inv.block_count = 2u64;
+    inv.block_ids[0u64] = 1u64;
+    inv.block_ids[1u64] = 2u64;
+    inv.entry_block = 1u64;
+    inv.header = 2u64;
+    inv.pred_value_count = 1u64;
+    inv.pred_values[0u64] = 1u64;
+    inv.value_count = 1u64;
+    inv.value_origins[0u64] = |arr|::ValueOriginRow { origin_kind: 0u64, block_id: 0u64 };
+    inv.incoming_count = 8u64;
+    inv.arrival_count = 8u64;
+    fill_8_reverse_arrivals_step(@mutable inv, 0u64);
+
+    // Positive twin: 8 strictly reverse-ordered arrivals pass via heapsort coverage check.
+    assert_true(|arr|::admit_invariant(@inv).status == 0u64);
+
+    // Negative twin: duplicating one arrival fails edge coverage (status 3).
+    inv.arrivals[0u64] = |arr|::ArrivalRow {
+        edge_id: 70u64,
+        obligation_edge_id: 70u64,
+        obligation_is_arrival: true,
+        edge_dest_block: 2u64
+    };
+    assert_true(|arr|::admit_invariant(@inv).status == 3u64);
+}
