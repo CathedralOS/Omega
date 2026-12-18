@@ -2515,3 +2515,262 @@ public machine fe_scalar_lower_mathematical_comparison_into(
 ) -> |sterms|::LoweredMathComparison {
     |sterms|::scalar_lower_mathematical_comparison_into(scalar_nodes, eval_integers, scalar_node_index, positive, math_nodes, math_len)
 }
+
+// 73. Unbounded value_ids slice/into entrypoints
+public machine fe_full_prop_push_into(
+    nodes: @mutable [|vids|::FullPropNode],
+    node_len: @mutable u64,
+    node: |vids|::FullPropNode
+) -> |vids|::PropBuildResult {
+    |vids|::full_prop_push_into(nodes, node_len, node)
+}
+
+public machine fe_full_prop_push_nary_into(
+    nodes: @mutable [|vids|::FullPropNode],
+    node_len: @mutable u64,
+    children: @mutable [u16],
+    child_len: @mutable u64,
+    kind: u8,
+    members: @[u16]
+) -> |vids|::PropBuildResult {
+    |vids|::full_prop_push_nary_into(nodes, node_len, children, child_len, kind, members)
+}
+
+public machine fe_full_prop_push_decl_identity_into(
+    nodes: @mutable [|vids|::FullPropNode],
+    node_len: @mutable u64,
+    scalar_refs: @mutable [u16],
+    scalar_ref_len: @mutable u64,
+    clause_digest_id: u64,
+    has_opaque_operand: bool,
+    scalar_inputs: @[u16]
+) -> |vids|::PropBuildResult {
+    |vids|::full_prop_push_decl_identity_into(nodes, node_len, scalar_refs, scalar_ref_len, clause_digest_id, has_opaque_operand, scalar_inputs)
+}
+
+public machine fe_value_set_contains_slice(
+    ids: @[u64],
+    len: u64,
+    value_id: u64
+) -> bool {
+    |vids|::value_set_contains_slice(ids, len, value_id)
+}
+
+public machine fe_value_set_insert_into(
+    ids: @mutable [u64],
+    len: @mutable u64,
+    value_id: u64
+) -> bool {
+    |vids|::value_set_insert_into(ids, len, value_id)
+}
+
+public machine fe_value_set_union_slice_into(
+    target_ids: @mutable [u64],
+    target_len: @mutable u64,
+    other_ids: @[u64],
+    other_len: u64
+) -> bool {
+    |vids|::value_set_union_slice_into(target_ids, target_len, other_ids, other_len)
+}
+
+public machine fe_remap_table_insert_into(
+    entries: @mutable [|vids|::ValueIdRemapEntry],
+    len: @mutable u64,
+    old_id: u64,
+    new_id: u64
+) -> bool {
+    |vids|::remap_table_insert_into(entries, len, old_id, new_id)
+}
+
+public machine fe_remap_table_try_apply_slice(
+    entries: @[|vids|::ValueIdRemapEntry],
+    len: u64,
+    use_offset: bool,
+    add_offset: u64,
+    value_id: u64
+) -> |vids|::RemapApplyResult {
+    |vids|::remap_table_try_apply_slice(entries, len, use_offset, add_offset, value_id)
+}
+
+public machine fe_remap_table_apply_slice(
+    entries: @[|vids|::ValueIdRemapEntry],
+    len: u64,
+    use_offset: bool,
+    add_offset: u64,
+    value_id: u64
+) -> u64 {
+    |vids|::remap_table_apply_slice(entries, len, use_offset, add_offset, value_id)
+}
+
+public machine fe_prop_visit_value_ids_into(
+    prop_nodes: @[|vids|::FullPropNode],
+    prop_children: @[u16],
+    prop_scalar_refs: @[u16],
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_arguments: @[u16],
+    root_prop: u16,
+    step_budget: u64,
+    pending: @mutable [|vids|::WalkPendingItem],
+    visited_values: @mutable [u64],
+    visited_scalars: @mutable [u16],
+    visited_maths: @mutable [u16],
+    counts: @mutable |vids|::WalkScratchCounts
+) -> |vids|::WalkResult {
+    |vids|::prop_visit_value_ids_into(
+        prop_nodes,
+        prop_children,
+        prop_scalar_refs,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_arguments,
+        root_prop,
+        step_budget,
+        pending,
+        visited_values,
+        visited_scalars,
+        visited_maths,
+        counts
+    )
+}
+
+public machine fe_prop_visit_value_ids_bounded_into(
+    prop_nodes: @[|vids|::FullPropNode],
+    prop_children: @[u16],
+    prop_scalar_refs: @[u16],
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_arguments: @[u16],
+    root_prop: u16,
+    budget: u64,
+    step_budget: u64,
+    pending: @mutable [|vids|::WalkPendingItem],
+    visited_values: @mutable [u64],
+    visited_scalars: @mutable [u16],
+    visited_maths: @mutable [u16],
+    counts: @mutable |vids|::WalkScratchCounts
+) -> |vids|::WalkResult {
+    |vids|::prop_visit_value_ids_bounded_into(
+        prop_nodes,
+        prop_children,
+        prop_scalar_refs,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_arguments,
+        root_prop,
+        budget,
+        step_budget,
+        pending,
+        visited_values,
+        visited_scalars,
+        visited_maths,
+        counts
+    )
+}
+
+public machine fe_prop_any_value_id_into(
+    prop_nodes: @[|vids|::FullPropNode],
+    prop_children: @[u16],
+    prop_scalar_refs: @[u16],
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_arguments: @[u16],
+    root_prop: u16,
+    target_value_id: u64,
+    step_budget: u64,
+    pending: @mutable [|vids|::WalkPendingItem],
+    visited_values: @mutable [u64],
+    visited_scalars: @mutable [u16],
+    visited_maths: @mutable [u16],
+    counts: @mutable |vids|::WalkScratchCounts
+) -> |vids|::WalkResult {
+    |vids|::prop_any_value_id_into(
+        prop_nodes,
+        prop_children,
+        prop_scalar_refs,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_arguments,
+        root_prop,
+        target_value_id,
+        step_budget,
+        pending,
+        visited_values,
+        visited_scalars,
+        visited_maths,
+        counts
+    )
+}
+
+public machine fe_scalar_visit_terms_into(
+    prop_nodes: @[|vids|::FullPropNode],
+    prop_children: @[u16],
+    prop_scalar_refs: @[u16],
+    math_nodes: @[|sterms|::MathNode],
+    scalar_nodes: @[|sterms|::FullScalarNode],
+    scalar_projections: @[|sterms|::ScalarReadProjectionEntry],
+    scalar_arguments: @[u16],
+    root_scalar: u16,
+    step_budget: u64,
+    pending: @mutable [|vids|::WalkPendingItem],
+    visited_values: @mutable [u64],
+    visited_scalars: @mutable [u16],
+    visited_maths: @mutable [u16],
+    counts: @mutable |vids|::WalkScratchCounts
+) -> |vids|::WalkResult {
+    |vids|::scalar_visit_terms_into(
+        prop_nodes,
+        prop_children,
+        prop_scalar_refs,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_arguments,
+        root_scalar,
+        step_budget,
+        pending,
+        visited_values,
+        visited_scalars,
+        visited_maths,
+        counts
+    )
+}
+
+public machine fe_collect_visited_value_set_into(
+    visited_values: @[u64],
+    visited_value_len: u64,
+    out_ids: @mutable [u64],
+    out_len: @mutable u64
+) -> bool {
+    |vids|::collect_visited_value_set_into(visited_values, visited_value_len, out_ids, out_len)
+}
+
+public machine fe_remap_scalar_nodes_value_ids_into(
+    nodes: @mutable [|sterms|::FullScalarNode],
+    entries: @[|vids|::ValueIdRemapEntry],
+    entry_len: u64,
+    use_offset: bool,
+    add_offset: u64
+) -> u64
+    ensures result <= nodes.length
+{
+    |vids|::remap_scalar_nodes_value_ids_into(nodes, entries, entry_len, use_offset, add_offset)
+}
+
+public machine fe_remap_math_nodes_value_ids_into(
+    nodes: @mutable [|sterms|::MathNode],
+    entries: @[|vids|::ValueIdRemapEntry],
+    entry_len: u64,
+    use_offset: bool,
+    add_offset: u64
+) -> u64
+    ensures result <= nodes.length
+{
+    |vids|::remap_math_nodes_value_ids_into(nodes, entries, entry_len, use_offset, add_offset)
+}
