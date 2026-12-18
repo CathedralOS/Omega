@@ -1,8 +1,4 @@
-// We compute domain-separated SHA-256 comparison fingerprints
-// (`PackagePolicyChangeFingerprint`) binding both inert policy rows and fresh
-// issuer provenance (source consumption commitment, policy commitment, selected
-// build machine identity, and build observation commitment), along with paths,
-// occurrence contexts, and change flags.
+// Computes domain-separated BLAKE3 comparison fingerprints binding inert policy rows, issuer provenance, dependency paths, occurrence contexts, and change flags.
 
 use super::{
     PackagePolicyChangeFingerprint, PackagePolicyChangeKind, PackagePolicyDependencyPath,
@@ -101,6 +97,8 @@ pub(super) fn finish_package(
     if package.rows.is_empty() {
         return;
     }
+    // Hash the shared per-package row prefix once and clone its state per row
+    // instead of re-hashing the domain tag and package fingerprint on every delta.
     let mut row_prefix = wire::crypto::blake3::Hasher::new();
     field(&mut row_prefix, b"OMEGA-PACKAGE-POLICY-ROW-CHANGE\0");
     row_prefix.update(&2_u16.to_le_bytes());

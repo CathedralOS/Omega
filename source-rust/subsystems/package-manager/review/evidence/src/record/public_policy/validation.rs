@@ -1,4 +1,11 @@
-// Canonical public API structure and explicit binder scope validation, plus the shared strict canonical-order predicate (`ordered_by`).
+// Canonical structure validation for `PackagePolicyPublicApi` and shared
+// strict-order / sorted-subset primitives (`ordered`, `ordered_by`,
+// `is_sorted_subset`, `is_sorted_subset_by`, `scope`) used across `record/`.
+//
+// `validate_canonical_structure` verifies that every public declaration family
+// is strictly ordered, owned by the baseline package, and closed over its
+// declared static and lifetime binder telescopes. Declaration-specific checks
+// live in `declarations`, `data`, `behavior`, and `signatures`.
 
 use crate::record::{
     PackagePolicyConformanceShape, PackagePolicyPublicApi, PackagePolicyTypeParameter,
@@ -144,6 +151,8 @@ pub(in crate::record) fn is_sorted_subset_by<T>(
     let mut subset_index = 0usize;
     let mut superset_index = 0usize;
     while subset_index < subset.len() {
+        // Early exit once fewer elements remain in `superset` than we still need
+        // to match in `subset`.
         if superset.len() - superset_index < subset.len() - subset_index {
             return false;
         }

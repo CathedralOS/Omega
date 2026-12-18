@@ -1,15 +1,15 @@
-/*
-Executed dependency ledgers and conservative source-edit parsing for `build.omg`.
+// Executed dependency ledgers and conservative source-edit parsing for `build.omg`.
+//
+// `DependencyProjections` splits direct dependency requests by their authorized context
+// (`Product` vs. `Build`) so each scope retains its own requester-local ordering and alias
+// validation without falling back to the other. `PackageSelection` records which package
+// inside an acquired repository a Git request selects (`Root` when omitted), and
+// `resolved_alias` derives the requester-local import name from either an explicit
+// `|dependency|::with_alias` override or the dependency's own declared package name.
 
-Source syntax locates conservative edit windows; it supplies no
-package-resolution authority. `DependencyProjections` splits direct dependency
-requests by their authorized context (`Product` vs. `Build`) so each scope
-retains separate requester-local ordering and alias validation without falling
-back to the other. `PackageSelection` records request custody inside an
-acquired repository source (`Root` when omitted), and `resolved_alias` derives
-the requester-local import name from either an explicit `|dependency|::with_alias` override
-or the dependency's own declared package name.
-*/
+// Source-level parsing under `projection` exists solely to locate conservative edit windows
+// and verify automated edits; it supplies no package-resolution authority. Actual
+// dependencies come only from executed `BuildRequest`s via `from_executed_requests`.
 
 mod aliases;
 mod error;
@@ -103,8 +103,8 @@ impl From<Vec<DependencySourceRequest>> for ProjectedDependencies {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DependencyProjections {
-    product: ProjectedDependencies,
-    build: ProjectedDependencies,
+    product: ProjectedDependencies, // Direct dependencies requested for the package's Product scope.
+    build: ProjectedDependencies, // Direct dependencies requested for the package's Build scope; validated independently from `product`.
 }
 
 impl DependencyProjections {

@@ -1,5 +1,4 @@
-// Locate the unconditional insertion point in an authored Build entry.
-// Dependency declarations belong to the implicit entry before its first transition or nested state; `entry_insertion_start` locates the last top-level semicolon preceding that boundary so adding a dependency never splits a transition or makes the row conditional.
+// Locates the unconditional insertion point in an authored `build` machine entry.
 
 use crate::declarations::dependencies::edit::BUILD_MACHINE_NAME;
 use syntax_trees::item::Item;
@@ -9,9 +8,9 @@ use tokens::{PunctuationKind, TokenKind, TokenStream};
 #[derive(Debug)]
 pub(super) struct BuildLayout {
     machine_indent: String,
-    body_open_end: usize,
-    body_close_start: usize,
-    entry_end_start: usize,
+    body_open_end: usize, // Byte offset right after `{` of the `build` machine body.
+    body_close_start: usize, // Byte offset of the matching `}` of the `build` machine body.
+    entry_end_start: usize, // Byte offset where the first transition/dispatch/nested state starts, or `body_close_start`.
 }
 
 impl BuildLayout {
@@ -67,6 +66,8 @@ impl BuildLayout {
     }
 }
 
+// Outer `None` means no `build` machine exists; inner `None` means the machine header or
+// braces are noncanonical, letting the planner distinguish body-layout from signature fallbacks.
 pub(super) fn discover_build_layout(
     parsed: &source_syntax::ParsedText<'_>,
     receiver: &str,
@@ -145,6 +146,9 @@ pub(super) fn discover_build_layout(
     }))
 }
 
+// Dependency rows belong in the implicit entry before its first dispatch, transition, or
+// nested state. We track delimiter depth so semicolons inside nested blocks do not reset the
+// statement boundary, returning the start of the statement that reaches `bound`.
 fn entry_insertion_start(
     tokens: &TokenStream<'_>,
     body_open: usize,

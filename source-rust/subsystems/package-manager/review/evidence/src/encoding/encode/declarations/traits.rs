@@ -1,4 +1,4 @@
-// Canonical encoding for parent trait applications in trait declarations.
+// Encodes parent trait applications in trait declarations for `declarations`.
 
 use super::super::PackageReviewEncodingError;
 use super::super::encoder::Encoder;

@@ -1,13 +1,5 @@
-// Materialization of captured local-source bytes into a read-only published
-// snapshot directory.
-//
-// `materialize_pending_local_snapshot` writes every captured directory, file,
-// and symlink into a staging directory, re-captures the materialized tree to
-// confirm its identity matches the captured tree, and performs one final
-// `verify_live_source_unchanged` check before writing metadata so a concurrent
-// edit to the live checkout never leaves a durable snapshot of a transient tree
-// state. On Windows, we explicitly drop the open `source_directory` handle
-// before `pending.publish` so the OS permits the atomic directory rename.
+// Materializes captured local-source entries into a read-only staged snapshot
+// directory and publishes it atomically for `local::snapshot`.
 
 use super::ResolvedLocalSource;
 use super::{same_source_identity, verify_selected_live_source_unchanged};
@@ -138,6 +130,8 @@ fn materialize_pending_local_snapshot(
             "staged source does not match the captured local tree",
         ));
     }
+    // Confirm the live checkout did not change while we staged the bytes so a
+    // concurrent edit never leaves a durable snapshot of a transient tree state.
     verify_selected_live_source_unchanged(expected_live, limits, &captured.selected)?;
 
     write_snapshot_file_from_open_root(
@@ -153,6 +147,8 @@ fn materialize_pending_local_snapshot(
         pending.directory()?,
         &pending.root,
     )?;
+    // Close the open directory handle before publishing; Windows refuses to
+    // rename a staging directory while a handle to a child directory is open.
     drop(source_directory);
     pending.publish(snapshots, publication)?;
     verify_local_snapshot(publication, identity, limits)

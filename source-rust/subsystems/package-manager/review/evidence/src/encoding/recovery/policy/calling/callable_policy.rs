@@ -1,4 +1,12 @@
-// Typed callable recovery under one bounded policy reader.
+// Bounded recovery of typed callable-policy components (`PackagePolicyCallables`).
+//
+// We decode the `CALLABLE_POLICY_MAGIC` envelope and each `PackagePolicyCallable` entry
+// through the shared `Reader`, delegating closed behavioral summaries (capability flows,
+// crash routes, mutation frames, and termination premises) to `behavior`. Sequence calls
+// pass per-element minimum encoded byte counts so truncated inputs fail before allocation.
+
+// Recovered callables are inert policy data: we validate canonical framing and structure
+// via `recover_canonical_component!`, never re-checking proofs or granting invocation authority.
 
 use crate::encoding::recovery::policy::identity::service;
 use crate::record::{

@@ -1,4 +1,4 @@
-// Checked body top-level requirement realization associations (matched positionally without authored arguments).
+// Checked-body top-level requirement realization records matched positionally without authored arguments.
 
 use crate::record::PackageReviewNominalIdentity;
 

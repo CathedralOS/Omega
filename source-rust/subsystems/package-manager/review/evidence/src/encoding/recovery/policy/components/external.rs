@@ -1,4 +1,4 @@
-// Bounded recovery for external executable supply policies, callable signatures, and foreign locators.
+// Bounded recovery of external executable supply policies, callable signatures, and foreign locators.
 
 use super::{
     Error, PackagePolicyRecoveryLimits,
@@ -67,6 +67,7 @@ pub(in crate::encoding::recovery) fn requirement(
     }))
 }
 
+// @Volatile: tags 2, 3, and 4 are retired external binding encodings and must keep rejecting with `InvalidTag`.
 pub(in crate::encoding::recovery) fn binding(
     reader: &mut Reader<'_>,
 ) -> Result<PackagePolicyExternalBinding, Error> {

@@ -1,4 +1,5 @@
-// Unit tests for membership descent over rendered identity text, limit exhaustion, const operands, and malformed-identity excerpts.
+// Unit tests covering `membership` identity descent, budget exhaustion, const
+// operands, declared-lifetime scoping, and malformed-identity excerpts.
 
 use super::visitor::Visitor;
 use super::{

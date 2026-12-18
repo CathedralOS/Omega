@@ -1,4 +1,4 @@
-// Public static-signature telescope, machine parameter contract, and evidence-slot validation. Inline evidence slots and their local contract roster form a single telescope.
+// Structural validation for public static-signature telescopes, machine parameter contracts, and inline evidence slots.
 
 use super::{Result, Scope};
 use crate::record::PackagePolicyMachineParameterContract;
@@ -107,6 +107,8 @@ pub(super) fn formals<'a, T>(
     parameters: &'a [T],
     project: impl Fn(&'a T) -> (&'a str, &'a PackageReviewTypeIdentity),
 ) -> Result {
+    // Up to 8 formals we check prior entries inline to avoid allocation; above that we precompute
+    // the earliest duplicate index after a fast check for already-sorted parameter names.
     let first_dup_formal = if parameters.len() > 8 {
         let strictly_ascending = parameters
             .windows(2)
@@ -182,6 +184,7 @@ pub(in crate::record) fn bounds(
     Ok(())
 }
 
+// Implementation-kind static parameters pair 1:1 in declaration order with their conformance bounds.
 pub(in crate::record) fn evidence_parameters(
     parameters: &[PackagePolicyTypeParameter],
     contracts: &[PackageReviewConformanceBound],

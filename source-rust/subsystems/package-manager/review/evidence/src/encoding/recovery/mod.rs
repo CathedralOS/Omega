@@ -1,11 +1,10 @@
-/*
-Bounded recovery of canonical rows, source envelopes, and inert policy.
+// Bounded recovery of canonical rows, source envelopes, and inert package policy.
+//
+// We validate canonical framing for local reconstruction and delegate typed policy decoding
+// to `policy/`, restoring receipt-free policy records under `PackagePolicyRecoveryLimits`
+// without compiler replay.
 
-We validate canonical row framing for local reconstruction and own both
-directions of the public recovered-row envelope. We do not produce
-package-review comparison rows; that belongs to `encode`. `policy/` restores
-receipt-free typed policy without compiler replay.
-*/
+// We do not produce package-review comparison rows; that responsibility stays in `encode`.
 
 use super::PackagePolicyRecoveryLimits;
 

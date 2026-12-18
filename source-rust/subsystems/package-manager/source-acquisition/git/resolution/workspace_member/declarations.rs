@@ -1,6 +1,5 @@
-// Authenticated root (`build.omg`) and member (`<member>/build.omg`)
-// declaration opening (`open_root`, `open_members`) under bounded member-count
-// and byte budgets without reading unrelated repository blobs.
+// Opens authenticated root (`build.omg`) and member (`<member>/build.omg`)
+// declarations under bounded member and byte budgets for `workspace_member`.
 
 use crate::source_acquisition::error::{too_many_bytes, too_many_files};
 use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
@@ -65,6 +64,9 @@ pub(in crate::source_acquisition::git::resolution) fn open_members(
         return Err(too_many_files(maximum_members));
     }
 
+    // Avoid allocating a hash set when the workspace planner emits member paths
+    // in sorted order; promote to `UniqueByteSliceSet` lazily if an out-of-order
+    // path appears.
     let mut seen_unsorted: Option<
         crate::source_acquisition::git::objects::tree::UniqueByteSliceSet<'_>,
     > = None;
@@ -116,6 +118,8 @@ pub(in crate::source_acquisition::git::resolution) fn open_members(
         member_declaration_paths.push(declaration_path);
     }
 
+    // Charge the root declaration against the combined declaration byte ceiling
+    // before opening any member declarations.
     let root_bytes = u64::try_from(root_declaration.bytes().len())
         .map_err(|_| too_many_bytes(maximum_total_declaration_bytes))?;
     let remaining_declaration_bytes = maximum_total_declaration_bytes

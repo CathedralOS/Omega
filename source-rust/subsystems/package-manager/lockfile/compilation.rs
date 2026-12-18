@@ -1,14 +1,15 @@
-// Accepted compiler identity and explicit semantic bindings retained per package occurrence.
-// Source, purpose, and target are supplied by the containing occurrence; ordinary compilation verifies those coordinates before using this data.
+// We hold the accepted compiler identity and explicit semantic/native bindings
+// retained per package occurrence; the containing occurrence supplies and
+// verifies source, purpose, and target coordinates before compilation uses them.
 
 use super::PackageLockError;
 use build_providers::acceptance::AcceptedSemanticBinding;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AcceptedPackageCompilation {
-    compiler_identity: [u8; 32],
+    compiler_identity: [u8; 32], // Must be nonzero SHA-256; all-zero is rejected by `new`.
     semantic_bindings: Vec<AcceptedSemanticBinding>,
-    pub(super) native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
+    pub(super) native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>, // Populated only for `Product` occurrences.
 }
 
 impl AcceptedPackageCompilation {

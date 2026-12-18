@@ -1,28 +1,22 @@
-// In-memory tree entry rows (`GitTreeEntry`, `GitTreeEntryKind`) and shared
-// batch-slice payloads (`GitBlobBytes`) used across Git graph authentication
-// and snapshot materialization.
-//
-// `Gitlink` represents an authenticated parent-tree submodule edge that is
-// never fetched or materialized. `validate_blob_entry` rejects `Gitlink`
-// entries during blob transport, while `validate_source_entry` additionally
-// rejects `.gitmodules` manifests when projecting package source trees.
+// In-memory tree entry rows and shared batch-slice payloads used across Git
+// graph authentication and snapshot materialization.
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitTreeEntry {
-    pub(crate) relative_bytes: Vec<u8>,
+    pub(crate) relative_bytes: Vec<u8>, // Canonical slash-separated Git tree path bytes.
     pub(crate) relative_path: PathBuf,
-    pub(crate) oid: String,
-    pub(crate) size: u64,
+    pub(crate) oid: String, // 40- or 64-hex Git object ID.
+    pub(crate) size: u64,   // Declared byte length (`0` for `Tree` and `Gitlink`).
     pub(crate) kind: GitTreeEntryKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GitTreeEntryKind {
     Tree,
-    Gitlink,
+    Gitlink, // Retained in the graph so parent tree hashes verify; rejected before blob transport or projection.
     File {
         executable: bool,
         bytes: GitBlobBytes,
@@ -40,9 +34,9 @@ impl GitTreeEntryKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitBlobBytes {
-    pub(crate) batch: Arc<Vec<u8>>,
-    pub(crate) start: usize,
-    pub(crate) end: usize,
+    pub(crate) batch: Arc<Vec<u8>>, // Shared `cat-file --batch` stdout buffer holding all fetched blobs.
+    pub(crate) start: usize,        // Inclusive byte offset into `batch`.
+    pub(crate) end: usize,          // Exclusive byte offset into `batch`.
 }
 
 impl GitBlobBytes {

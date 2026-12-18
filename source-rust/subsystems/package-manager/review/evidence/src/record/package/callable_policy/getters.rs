@@ -1,9 +1,4 @@
-// Read-only field accessors for `PackagePolicyCallable`.
-//
-// `published_service_reach` returns the explicit/governing ceiling or the full
-// checked realized row when the body requests inference; concrete realization
-// never attenuates that contract, and unknown bodies supply no inferred
-// fallback.
+// Read-only field projection and effective service-reach accessors for `PackagePolicyCallable`.
 
 use crate::record::PackagePolicyCallable;
 use crate::record::PackagePolicyCallableConformance;
@@ -83,6 +78,9 @@ impl PackagePolicyCallable {
         self.declared_service_reach.as_deref()
     }
 
+    // Prefer the authored ceiling; fall back to the full checked realized reach
+    // (never attenuated to `concrete`) when a checked body requests inference.
+    // Bodyless supplies return `NoCheckedBody`, so they never gain an inferred fallback.
     pub fn published_service_reach(&self) -> Option<&[PackageReviewServiceIdentity]> {
         self.declared_service_reach()
             .or_else(|| self.checked_service_reach().realized())

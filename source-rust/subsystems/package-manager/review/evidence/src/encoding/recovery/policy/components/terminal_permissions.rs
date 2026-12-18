@@ -1,4 +1,4 @@
-// Bounded receipt-free permission recovery preserving complete service schemas.
+// Bounded recovery of receipt-free terminal permission policies and authority dispositions.
 
 use super::{
     Error, PackagePolicyRecoveryLimits,
@@ -41,6 +41,7 @@ pub(in crate::encoding::recovery) fn policy(
     })
 }
 
+// Rejects duplicate or out-of-order `TerminalAuthorityClass` tags on the wire before constructing the disposition.
 pub(in crate::encoding::recovery) fn disposition(
     reader: &mut Reader<'_>,
 ) -> Result<TerminalAuthorityDisposition, Error> {

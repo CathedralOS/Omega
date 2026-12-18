@@ -1,4 +1,5 @@
-// Bounded row builder and canonical acceptance row framing (`frame_row`) for package policy rows.
+// Accumulates bounded, exact-capacity `PackagePolicyRow` entries and frames
+// canonical row headers (`frame_row`) for `policy_rows`.
 
 use crate::encoding::PACKAGE_POLICY_BASELINE_VERSION;
 use crate::encoding::PackageReviewEncodingError;
@@ -14,11 +15,11 @@ use semantic_vocabulary::PackageKeyIdentity;
 pub(super) struct Builder {
     package: PackageKeyIdentity,
     target: target::TargetProfile,
-    limits: PackagePolicyRowLimits,
+    limits: PackagePolicyRowLimits, // Already clamped by `PackagePolicyRowLimits::bounded()`.
     usage: PackagePolicyRowUsage,
     rows: Vec<PackagePolicyRow>,
-    expected_count: usize,
-    acceptance_only: bool,
+    expected_count: usize, // Pre-computed row total; `finish` fails if projection emits fewer or more.
+    acceptance_only: bool, // When true, non-acceptance rows are skipped before charging any budget.
 }
 
 impl Builder {
@@ -185,6 +186,8 @@ impl Builder {
                 "package policy row count differs from its projection",
             ));
         }
+        // Fast-path when projection already emitted rows in strict `(kind, key_bytes)`
+        // order; otherwise sort and reject any colliding semantic coordinates.
         if self.rows.len() > 1
             && !self
                 .rows

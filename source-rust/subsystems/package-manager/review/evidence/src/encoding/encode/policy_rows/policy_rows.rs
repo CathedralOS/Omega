@@ -1,4 +1,19 @@
-// Total receipt-free row projection (`canonical_rows_with_limits`, `acceptance_rows_with_limits`, and runtime/restricted-build row encoders) under a shared sizing and emission budget.
+// Receipt-free policy-row projection and standalone row/key encoders under a
+// shared sizing and emission budget.
+//
+// We project a `PackagePolicyBaseline` (or standalone terminal permissions and
+// runtime permission sets) into a sorted, duplicate-free `Vec<PackagePolicyRow>`:
+// `assembly` counts the exact row total up front, `builder::Builder` charges
+// the row-table memory against `PackagePolicyRowLimits` and preallocates it,
+// and each pushed row runs a two-pass `Encoder::row_measure` -> `row_output`
+// cycle so key bytes, canonical binary, and canonical text are reserved to
+// exact lengths before allocation. Public API declarations are projected by
+// `declarations`, and terminal/representation components by `components`.
+
+// Scope boundary: this module only projects and frames canonical rows and
+// standalone keys (`domain_issuance_row_key`, restricted build request text).
+// Comparing baseline vs. candidate row sets and rendering user review documents
+// happen in higher `review` layers.
 
 use crate::record::{
     PackagePolicyBaseline, PackagePolicyRow, PackagePolicyRowKind, PackagePolicyRowLimits,

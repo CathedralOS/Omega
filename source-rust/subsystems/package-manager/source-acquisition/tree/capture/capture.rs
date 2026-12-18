@@ -1,15 +1,18 @@
-/*
-Bounded capture of a materialized package-source tree (`capture_local_source`,
-`capture_exact_materialized`, and `capture_local_source_from_open_root`).
+// Bounded, drift-checked capture of a materialized or local package-source tree
+// (`capture_local_source`, `capture_exact_materialized`, and `capture_local_source_from_open_root`).
+//
+// Whole-tree and scoped requests share one pipeline: `selection::capture_members`
+// traverses selected paths under no-follow capability handles while recording
+// opening metadata and directory listings, `traversal::verify_captured_tree`
+// performs a closing drift sweep before publication, and `SourceIdentityHasher`
+// folds the sorted entries into the canonical `omega-source-tree-v4` digest.
 
-Because a retained root directory handle stays pinned to its original inode if
-the root path is renamed or replaced mid-capture, `capture_local_source_from_open_root`
-compares the canonical path's observation before and after traversal against the
-retained handle's opening metadata, and runs `verify_captured_tree` after
-selected-member capture so mutations landing in already-closed subtrees reject
-before publication. Whole and scoped requests share the same selection, reads,
-identity hashing, and no-follow closing checks.
-*/
+// Because a retained root directory handle stays pinned to its original inode even
+// if the root pathname is renamed or replaced mid-capture, `capture_selected_source_from_open_root`
+// re-opens the canonical path before and after traversal and verifies both observations
+// against the retained handle's opening metadata. The closing sweep re-checks every
+// captured member and directory so mutations landing in already-closed subtrees reject
+// before publication.
 
 mod selection;
 mod traversal;

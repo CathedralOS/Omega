@@ -54,6 +54,7 @@ pub(super) fn response(
         b"tag" => Kind::Tag,
         _ => return Err(invalid()),
     };
+    // Reject empty sizes and non-canonical leading zeros like `01`.
     if size.is_empty() || (size.len() > 1 && size[0] == b'0') {
         return Err(invalid());
     }

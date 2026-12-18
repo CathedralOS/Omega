@@ -42,6 +42,8 @@ impl Names<'_> {
             callable.declared_synchronous_invocations(),
             "not declared",
         )?;
+        // Callables without a checked body (such as opaque boundary declarations) have no
+        // analyzed effects, termination, or inferred crash summary, so we render those as unknown.
         let checked = callable.checked_service_reach().realized().is_some();
         self.invocations(
             output,

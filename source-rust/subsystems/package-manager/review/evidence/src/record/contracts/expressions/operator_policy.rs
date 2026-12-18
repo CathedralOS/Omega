@@ -1,14 +1,4 @@
-// Framed policy-requirement and `named-callable` coordinate comparison for
-// `PackageReviewOperatorCoordinate`.
-//
-// `matches_policy_requirement` compares framed semantic coordinates without
-// allocating during recovery: a named boundary operator's policy requirement is
-// the framed `boundary-operator-policy` coordinate, while a top-level `boundary
-// requirement` is selected by its normalized `named-callable` overload
-// (`named-callable(path(..),parameters(..),result-dispatch(..))` with `\`, `(`,
-// `)`, and `,` escaped inside each atom). `write_qualified_path` qualifies the
-// declaration path under its owner namespace (`toolchain-owner` without source
-// digest, or `package-owner(32:<hex>)`).
+// Zero-allocation framed policy-requirement and `named-callable` coordinate matching for `PackageReviewOperatorCoordinate` and `PackageReviewNominalIdentity`.
 
 use super::PackageReviewOperatorCoordinate;
 use crate::record::PackageReviewNominalIdentity;
@@ -26,6 +16,10 @@ impl PackageReviewOperatorCoordinate {
         }
     }
 
+    // Named boundary operators use the framed `boundary-operator-policy`
+    // coordinate, while top-level `boundary requirement` declarations use the
+    // normalized `named-callable(...)` form; we stream both through
+    // `MatchingWriter` so recovery compares without allocating a temporary String.
     pub fn matches_policy_requirement(&self, expected: &str) -> bool {
         let mut writer = MatchingWriter {
             remaining: expected,
@@ -190,6 +184,8 @@ impl PackageReviewNominalIdentity {
                 writer.write_str(hex_str)?;
                 writer.write_char(')')?;
             }
+            // Toolchain declarations are identified by path under the shared
+            // `toolchain-owner` namespace rather than per-source digest.
             PackageReviewNominalOwner::ToolchainSource(_) => writer.write_str("toolchain-owner")?,
             PackageReviewNominalOwner::Unresolved => writer.write_str("unresolved-owner")?,
         }
@@ -232,6 +228,9 @@ impl<W: Write> Write for EscapingWriter<'_, W> {
     }
 }
 
+// `fmt::Write` sink that verifies the formatted output matches a prefix of
+// `remaining` byte-for-byte without allocating. Callers check `remaining.is_empty()`
+// after writing to confirm an exact full-string match.
 struct MatchingWriter<'text> {
     remaining: &'text str,
 }
@@ -243,6 +242,9 @@ impl Write for MatchingWriter<'_> {
     }
 }
 
+// Decodes the body of a `tag(...)` atom up to its closing `)`, unescaping
+// `\\`, `\(`, `\)`, and `\,`. Allocates lazily so unescaped atoms copy once at
+// the end, and rejects unescaped `(` or `,` as malformed framing.
 fn read_escaped_atom_body(input: &str) -> Option<(String, &str)> {
     let bytes = input.as_bytes();
     let mut index = 0usize;

@@ -1,6 +1,4 @@
-// We test source-closure graph state transitions, ceiling enforcement, adapter
-// failure context, and resumed role/alias/conflict/cycle checks using explicit
-// graph inputs.
+// Unit tests for source-closure state transitions, limit enforcement, adapter errors, and role/alias/conflict/cycle checks.
 
 use super::*;
 use crate::declarations::PackageName;

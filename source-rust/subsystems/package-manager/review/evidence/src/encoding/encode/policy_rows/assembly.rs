@@ -1,4 +1,5 @@
-// Row counting and whole-baseline row projection across public API, callables, providers, terminal permissions, representation, and authority obligations.
+// Counts and projects whole-baseline policy rows across public API, callables,
+// providers, terminal permissions, representation, and authority obligations.
 
 use super::super::{baseline, callable_policy, selected_providers, values};
 use super::Builder;
@@ -18,6 +19,8 @@ pub(super) fn count(policy: &PackagePolicyBaseline) -> Result<usize, PackageRevi
     let api = &policy.public_api;
     let representation = &policy.representation;
     let counts = [
+        // @Volatile: the 3 singleton rows are `Header`, `SelectedProviderAssociation`,
+        // and `RepresentationTarget` (emitted in `project` and `components::representation`).
         3,
         api.traits.len(),
         api.conformances.len(),

@@ -1,8 +1,6 @@
 // Whole-root operation-local pin tests verifying that pinned acquisitions reject
 // mismatched requests, absent caches, and tampered metadata or snapshots without
-// refetching mutable selectors. Off Unix, `permissions.set_readonly(false)` is
-// used to make retained fixture files writable during tamper simulation because
-// non-Unix platforms lack mode bits.
+// refetching mutable selectors.
 
 use super::{
     GIT_CACHE_METADATA, GitSourceRequest, LocalSourceLimits, PathBuf, SourceResolveError,
@@ -142,6 +140,8 @@ fn whole_root_pin_rejects_corrupt_cache_and_changed_snapshot_without_fetch() {
             use std::os::unix::fs::PermissionsExt;
             permissions.set_mode(permissions.mode() | 0o200);
         }
+        // Non-Unix platforms lack POSIX mode bits, so we clear the readonly flag
+        // to make retained fixture files writable during tamper simulation.
         #[cfg(not(unix))]
         #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);

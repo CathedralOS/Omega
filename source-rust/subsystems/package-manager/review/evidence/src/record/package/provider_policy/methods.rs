@@ -15,16 +15,16 @@ pub struct PackagePolicyServiceMethod {
     pub completion: semantic_vocabulary::BoundaryCompletion,
     pub name: String,
     pub requirement_owner: PackageReviewNominalIdentity,
-    pub requirement: PackageReviewNominalIdentity,
+    pub requirement: PackageReviewNominalIdentity, // Must share `requirement_owner.owner`.
     pub signature: PackagePolicyServiceSignature,
     pub authority: PackagePolicyServiceAuthority,
-    pub parameter_count: usize,
+    pub parameter_count: usize, // Must equal `parameter_type_identities.len()` and `signature.parameters.len()`.
     pub parameter_type_identities: Vec<String>,
     pub entry_claims: Vec<ServiceEntryClaim>,
-    pub has_result: bool,
+    pub has_result: bool, // Must agree with `result_type_identity.is_some()` and `signature.result.is_some()`.
     pub result_type_identity: Option<String>,
     pub domain_memberships: Vec<service_surface::ServiceDomainMembership>,
-    pub result_claims: Vec<ServiceResultClaim>,
+    pub result_claims: Vec<ServiceResultClaim>, // Must be empty when `!has_result`.
     pub service_reach: Vec<String>,
     pub synchronous_invocations: Vec<ServiceSynchronousInvocation>,
     pub may_suspend: bool,
@@ -34,7 +34,7 @@ pub struct PackagePolicyServiceMethod {
     pub terminates_guarantee: bool,
     pub termination_premises: Vec<ServiceProgressPremise>,
     pub identities: ProviderIdentityTable, // Interned identities referenced by embedded plan-side fields.
-    pub calling: Vec<PackagePolicyCallingPlan>,
+    pub calling: Vec<PackagePolicyCallingPlan>, // Unique by `abi`; empty for generic terminal services.
 }
 
 impl PackagePolicyServiceMethod {

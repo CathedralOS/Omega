@@ -25,6 +25,7 @@ use crate::record::validation::ordered;
 use crate::record::validation::signatures;
 use crate::record::{PackageReviewNominalIdentity, PackageReviewNominalOwner};
 
+// Rejects duplicate keys while avoiding allocation for small slices (<= 16) and already-sorted inputs.
 fn check_unique_keys<T, K: Ord>(
     items: &[T],
     key: impl Fn(&T) -> &K,
@@ -81,6 +82,7 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
                 requirements_strictly_ascending = false;
             }
         }
+        // Only a bodyless boundary requirement crosses into foreign code and can declare foreign stack demand.
         if requirement.admitted_same_stack_bytes != 0
             && (!value.is_boundary || requirement.has_default_realization)
         {
@@ -161,6 +163,7 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
                     if path.is_empty() {
                         has_empty_projected_result = true;
                     }
+                    // A root borrow already claims the entire return value, so an empty projected path collides with it.
                     if !valid_path(path) || (has_root_borrow && path.is_empty()) {
                         return Err(
                             "projected returned borrow has an invalid or repeated result path",
@@ -292,6 +295,8 @@ pub(super) fn domain(value: &PackagePolicyDomainShape) -> Result {
     match &value.requirements {
         PackageReviewDomainRequirements::Inherited(atoms)
         | PackageReviewDomainRequirements::Alias(atoms) => {
+            // Transparent domain aliases delegate all semantics to their constituent atoms and cannot
+            // attach their own predicates, roles, issuance restrictions, or access plans.
             if matches!(
                 value.requirements,
                 PackageReviewDomainRequirements::Alias(_)
@@ -464,6 +469,8 @@ fn evidence(
         local_owner,
     )?;
     let mut requirements_strictly_ascending = true;
+    // Cache the last-seen declaring trait by pointer so consecutive requirements from the same
+    // trait reuse its sortedness check and optional sorted identity index.
     let mut cached_declaring_trait: Option<(
         &PackagePolicyTraitShape,
         bool,

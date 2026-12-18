@@ -1,10 +1,5 @@
-// Final custody revalidation and `ResolvedGitSource` issuance
-// (`finalize_git_resolution`).
-//
-// Re-verifies the entry lock, cache root custody, entry custody, and published
-// snapshot bytes (`verify_pending_git_snapshot`), checks that `PendingResolvedGitSource`
-// matches the validated `GitSourceRequest` and object formats, and records the
-// final `GitRetainedStorageCustody` measurement.
+// Re-verifies lock, cache, and published snapshot custody before issuing
+// `ResolvedGitSource` for `git::resolution`.
 
 use crate::source_acquisition::custody::lock::StorageEntryLock;
 use crate::source_acquisition::custody::tree::{
@@ -36,6 +31,8 @@ pub(super) fn finalize_git_resolution(
     verify_git_cache_custody(entry_root, limits)?;
     verify_pending_git_snapshot(&pending, limits)?;
 
+    // Re-check lock and cache custody after snapshot verification so the final
+    // retained-storage measurement reflects post-verification state.
     entry_lock.verify_path_identity()?;
     verify_git_cache_root_custody(store_root)?;
     let retained_storage_measurement = verify_git_cache_custody(entry_root, limits)?;

@@ -1,4 +1,5 @@
-//! Count actual Build entries for a diamond in two consecutive compiler invocations.
+// Integration test verifying diamond dependency Build deduplication and per-target handoff determinism across sequential and parallel runs.
+
 use artifacts::compile_timings::counters::source_build_execution_count;
 use package_compilation::build_declarations::DependencyPurpose;
 use package_manager::project::{ProjectInput, open_products};

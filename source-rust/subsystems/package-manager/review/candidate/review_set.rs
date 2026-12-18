@@ -1,12 +1,4 @@
-/*
-    We define `CompilerIssuedPackageReview` and `CompilerIssuedPackageReviewSet`,
-    retaining compiler-issued review evidence joined to resolver-owned source
-    custody for each checked package occurrence in a resolved closure.
-
-    There is deliberately no public constructor: source resolution, build
-    handoff, normalized policy rows, and policy commitments (`encode_policy`)
-    are joined only by candidate compilation.
-*/
+// Defines `CompilerIssuedPackageReview` and `CompilerIssuedPackageReviewSet`, pairing compiler-issued review evidence with resolver-owned source custody without exposing a public constructor.
 
 use crate::declarations::PackageKey;
 use build_consent::source_acquisition::ImmutableSourceResolution;
@@ -116,8 +108,8 @@ impl CompilerIssuedPackageReview {
 
 pub(super) struct EncodedReviewPolicy {
     pub rows: Vec<PackagePolicyRow>,
-    pub byte_len: usize,
-    pub commitment: [u8; 32],
+    pub byte_len: usize, // Canonical policy byte length charged against `MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES`.
+    pub commitment: [u8; 32], // BLAKE3/content-identity digest over canonical policy bytes.
 }
 
 /// Derive the canonical rows, budget charge and commitment from one policy.

@@ -1,14 +1,4 @@
-/*
-Unit tests for bounded file reads and drift rejection (`read_opened_file_bounded`,
-`read_capability_file_bounded`, and `require_unchanged_entry`).
-
-`SourceFixture::replace_bytes` advances the file modification time explicitly via
-`set_times` rather than sleeping so changed metadata is distinguishable on
-coarse-clock filesystems. On Windows, `missing_file_identity_rejects_without_panicking`
-constructs incomplete `Metadata::from_just_metadata` from `DirEntry::metadata`
-to verify that missing volume/file-index identity rejects fail-closed. Non-Unix
-runs explicitly log the skipped Unix symlink-retarget and mode-change legs.
-*/
+// Unit tests for bounded capability file reads and concurrent-drift rejection in `tree::filesystem`.
 
 #[cfg(unix)]
 use super::read_capability_file_bounded;
@@ -58,6 +48,8 @@ impl SourceFixture {
             .open(self.root.join("source.bin"))
             .expect("retain source writer");
         writer.write_all(bytes).expect("replace bytes in same file");
+        // Advance mtime explicitly via `set_times` instead of sleeping so coarse-clock
+        // filesystems still observe a distinct modification timestamp.
         writer
             .set_times(
                 FileTimes::new().set_modified(
@@ -96,6 +88,7 @@ fn bounded_copy_rejects_growth_within_the_remaining_budget() {
     assert_change_rejects(b"short", b"longer but still within budget");
 }
 
+// `DirEntry::metadata` on Windows lacks volume/file-index identity; verify `require_unchanged_entry` fails closed.
 #[cfg(windows)]
 #[test]
 fn missing_file_identity_rejects_without_panicking() {

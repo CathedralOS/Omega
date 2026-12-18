@@ -1,4 +1,4 @@
-// Requester-local dependency alias uniqueness validation across a single purpose scope.
+// Validates requester-local dependency alias uniqueness within a single purpose scope.
 
 use super::ProjectedDependencies;
 use crate::declarations::{AliasName, PackageName};
@@ -42,6 +42,7 @@ impl fmt::Display for DependencyAliasError {
 
 impl std::error::Error for DependencyAliasError {}
 
+// Checks the back and front of `seen` before binary search so ascending inputs append in O(1).
 fn lookup_sorted_alias(seen: &[(&str, usize)], alias: &str) -> Result<usize, usize> {
     let Some(&(last_alias, _)) = seen.last() else {
         return Err(0);
@@ -69,6 +70,8 @@ fn lookup_sorted_alias(seen: &[(&str, usize)], alias: &str) -> Result<usize, usi
     }
 }
 
+// Avoids allocating a tracking table for 0–2 dependencies or already-ascending alias lists,
+// materializing a sorted flat vector only when an out-of-order alias appears.
 pub(super) fn validate_alias_uniqueness(
     dependencies: &ProjectedDependencies,
     selected_package_names: &[PackageName],

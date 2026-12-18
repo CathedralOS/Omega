@@ -2,13 +2,18 @@
 // (`PackagePolicyCallables` and `PackagePolicyCallable`).
 //
 // Checked bodies retain their authored `declared_service_reach` ceiling
-// (including explicit empty) or `None` for inference, while bodyless supplies
-// retain their governing published ceiling without inferring authority from an
-// unknown body. `declared_synchronous_invocations` preserves published direct
-// synchronous-invocation ceilings using parameter ordinals or package-qualified
-// service identities. `reachable_capability_flows` records flow modes across
-// the reachable checked machine closure without exposing private helper
-// identities.
+// (`Some([])` for an explicit empty ceiling, `None` to infer from
+// `checked_service_reach.realized()`), while bodyless supplies retain their
+// governing published ceiling and never infer authority from an unknown body.
+// `declared_synchronous_invocations` preserves published direct synchronous
+// invocation ceilings using parameter ordinals or package-qualified service
+// identities. `reachable_capability_flows` records flow modes across the
+// reachable checked machine closure without exposing private helper identities.
+//
+// `PackagePolicyCallableConformance` keeps the caller's actual lifetime
+// arguments separate from the requirement's alpha-normalized equality partition
+// (`requirement_lifetime_partition`) so two calls with different caller
+// lifetimes that induce the same equality pattern share a requirement shape.
 
 use crate::record::accessors::field_projection_accessors;
 use crate::record::{
@@ -56,21 +61,21 @@ pub struct PackagePolicyCallable {
     pub spelling: Option<language_core::OperatorSpelling>, // Declared token binding, separate from selected operator realizations.
     pub lifetime_parameter_count: usize,
     pub type_parameters: Vec<PackagePolicyTypeParameter>,
-    pub conformance_bounds: Vec<PackageReviewConformanceBound>,
+    pub conformance_bounds: Vec<PackageReviewConformanceBound>, // Declaration-ordered by `binder_ordinal`.
     pub parameters: Vec<PackageReviewSignatureParameter>,
-    pub native_callback_parameters: Vec<crate::record::PackageReviewNativeCallbackParameter>,
+    pub native_callback_parameters: Vec<crate::record::PackageReviewNativeCallbackParameter>, // Only allowed when `role == Boundary`.
     pub return_type: Option<PackageReviewTypeIdentity>,
-    pub conformances: Vec<PackagePolicyCallableConformance>,
-    pub operator_realizations: Vec<PackageReviewOperatorRealization>,
-    pub requirement_realizations: Vec<crate::record::PackageReviewRequirementRealization>,
+    pub conformances: Vec<PackagePolicyCallableConformance>, // Strictly sorted.
+    pub operator_realizations: Vec<PackageReviewOperatorRealization>, // Strictly sorted.
+    pub requirement_realizations: Vec<crate::record::PackageReviewRequirementRealization>, // Strictly sorted; non-empty only for `CheckedBody`.
     pub contracts: Vec<PackageReviewCallableContract>,
-    pub declared_service_reach: Option<Vec<PackageReviewServiceIdentity>>,
+    pub declared_service_reach: Option<Vec<PackageReviewServiceIdentity>>, // `Some([])` is an explicit empty ceiling; `None` defers to checked realized reach.
     pub service_reach_dependency: PackagePolicyServiceReachDependency,
     pub checked_service_reach: PackageReviewCheckedServiceReach,
-    pub unresolved_installation_reaches: Vec<PackageReviewInstallationReach>,
+    pub unresolved_installation_reaches: Vec<PackageReviewInstallationReach>, // Must be empty for `Public` callables.
     pub declared_synchronous_invocations: Option<Vec<PackageReviewSynchronousInvocation>>,
     pub realized_synchronous_invocations: Vec<PackageReviewSynchronousInvocation>,
-    pub capability_flows: Vec<PackagePolicyCapabilityFlow>,
+    pub capability_flows: Vec<PackagePolicyCapabilityFlow>, // Sorted subset of `reachable_capability_flows`.
     pub reachable_capability_flows: Vec<PackagePolicyCapabilityFlow>,
     pub checked_may_suspend: bool,
     pub checked_may_block: bool,
@@ -82,16 +87,12 @@ pub struct PackagePolicyCallable {
     pub mutation: PackagePolicyMutation,
 }
 
-// Callable conformance claims (`PackagePolicyCallableConformance`), keeping
-// caller lifetime choices distinct from the requirement's alpha-normalized
-// equality partition.
-
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyCallableConformance {
     pub(crate) trait_identity: PackageReviewNominalIdentity,
-    pub(crate) requirement_identity: PackageReviewNominalIdentity,
-    pub(crate) requirement_lifetime_partition: Vec<u32>,
-    pub(crate) trait_lifetime_arguments: Vec<u32>,
+    pub(crate) requirement_identity: PackageReviewNominalIdentity, // Must share `trait_identity.owner`.
+    pub(crate) requirement_lifetime_partition: Vec<u32>, // Alpha-normalized equality partition of `trait_lifetime_arguments`.
+    pub(crate) trait_lifetime_arguments: Vec<u32>, // Caller lifetime ordinals into the enclosing callable's telescope.
     pub(crate) arguments: Vec<PackageReviewTypeIdentity>,
     pub(crate) alias: Option<String>,
 }

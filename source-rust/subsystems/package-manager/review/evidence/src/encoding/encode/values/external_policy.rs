@@ -1,5 +1,4 @@
-// Canonical receipt-free external-supply policy encoding, independent of review rows.
-// Enclosing privately constructed baselines validate `validated_value` inputs before encoding.
+// Support module encoding receipt-free external-supply policies, foreign locators, and external callable signatures.
 
 use super::declarations::encode_operator_coordinate;
 use super::identity::encode_nominal;
@@ -25,6 +24,7 @@ pub(in crate::encoding::encode) fn policy(
     validated_value(encoder, supply)
 }
 
+// Callers from privately constructed baselines validate `supply` before calling `validated_value` directly.
 pub(in crate::encoding::encode) fn validated_value(
     encoder: &mut Encoder,
     supply: &PackagePolicyExternalExecutableSupply,
@@ -69,6 +69,7 @@ pub(in crate::encoding::encode) fn validated_value(
     })
 }
 
+// We reject any target string not present in `TargetProfile::ALL` so external-supply policies only commit to exact versioned targets.
 fn encode_target(encoder: &mut Encoder, target: &str) -> Result<(), PackageReviewEncodingError> {
     if !target::TargetProfile::ALL
         .iter()
@@ -90,8 +91,7 @@ pub(crate) fn encode_producer(
     encoder.string_field("callable_identity", &producer.callable_identity)
 }
 
-// Exact foreign locator vocabulary shared by policy provider bindings.
-
+// Foreign locators encode raw OS/object symbol bytes verbatim rather than UTF-8 strings to preserve exact linker identities.
 pub(crate) fn encode_locator(
     encoder: &mut Encoder,
     locator: &PackageReviewForeignLocator,
@@ -133,8 +133,6 @@ pub(crate) fn encode_locator(
     }
     Ok(())
 }
-
-// Canonical encoding for external callable signatures and external trait/operator/top-level requirements.
 
 fn signature(
     encoder: &mut Encoder,

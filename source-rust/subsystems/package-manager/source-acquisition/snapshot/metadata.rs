@@ -77,6 +77,8 @@ pub(crate) fn verify_local_snapshot(
 ) -> Result<ResolvedLocalSource, SourceResolveError> {
     let source = publication.join(LOCAL_SNAPSHOT_SOURCE);
     let metadata_path = publication.join(LOCAL_SNAPSHOT_METADATA);
+    // `snapshot.identity` is a fixed-layout record (policy tag + two little-endian
+    // `u64` counts + framed 64-byte hex digest), so 512 bytes strictly bounds it.
     let metadata = read_bounded_cache_record(
         StorageCustodyKind::LocalSnapshot,
         publication,

@@ -1,21 +1,29 @@
-/*
-Invocation-owned private staging and aggregate Build resource grants.
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We own one invocation's private staging directory and aggregate Build
+// resource grants (`PackageBuildSession`). Callers borrow the same session
+// across review targets and passes without replenishing its grants. Every fresh
+// Build attempt receives an explicitly sponsored empty subdirectory via
+// `source_build_inputs`, and checked results retain immutable output custody
+// after session disposal.
+//
+// The invocation ceilings bound retained compiler resources (deterministic
+// Terminal work, BuildLog bytes, canonical filesystem operation attempts, live
+// filesystem handles, live interpreter storage cells, live Text backing bytes,
+// and retained result cells/bytes) without claiming to bound host CPU time or
+// process memory. Fresh invocations choose Terminal measurement units
+// explicitly so old tree-measured records remain distinct and cannot pay for
+// new runs. A failed accounting commit during directory creation aborts the
+// invocation so session disposal removes the private directory before any
+// checked result can escape.
 
-We borrow one `PackageBuildSession` across review targets and passes rather
-than replenishing its grants. Every fresh compilation attempt receives an
-explicitly sponsored empty directory, and checked results retain immutable
-output custody after session disposal.
-
-The invocation ceilings bound retained compiler resources (deterministic
-Terminal work, BuildLog bytes, canonical filesystem operation attempts, live
-filesystem handles, live interpreter storage cells, live Text backing bytes,
-and retained result cells/bytes) without claiming to bound host CPU time or
-process memory. Fresh invocations choose Terminal measurement units explicitly
-so old tree-measured records remain distinct and cannot pay for new runs. A
-failed accounting commit during directory creation aborts the invocation so
-session disposal removes the private directory before any checked result can
-escape.
-*/
+// Scope Boundary
+//
+// This module manages staging directory sponsorship, aggregate Build resource
+// ceilings, source-binding storage (`bindings.rs`), and dependency-first
+// scheduling order (`order.rs`). It does not execute Builds or interpret review
+// policies; callers dispose the session via `dispose` so cleanup errors never
+// mask a primary typed review failure.
 
 use source_completion_accounting::SourceCompletionAccounting;
 use std::process::id;
@@ -47,11 +55,11 @@ const PACKAGE_RESULT_CELL_CEILING: u64 = 1_048_576;
 const PACKAGE_RESULT_TEXT_BYTE_CEILING: u64 = 64 * 1024 * 1024;
 
 pub struct PackageBuildSession {
-    root: PathBuf,
+    root: PathBuf, // Canonical private staging root under the caller's build workspace.
     filesystem_sponsor: FilesystemSponsor,
-    evaluation_sponsor: BuildEvaluationSponsor,
-    next_occurrence: u64,
-    active: bool,
+    evaluation_sponsor: BuildEvaluationSponsor, // Shared across all Build activations in this invocation; never replenished.
+    next_occurrence: u64, // Monotonic suffix for per-activation empty staging directories.
+    active: bool, // Cleared by `close`; checked before creating new directories and on `Drop`.
     source_completion_accounting: SourceCompletionAccounting,
 }
 

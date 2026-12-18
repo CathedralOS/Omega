@@ -1,4 +1,9 @@
-// External executable policy identity and binding vocabulary without evaluation receipts or executable artifacts.
+// External executable supply policy records pairing foreign bindings with their
+// evaluated Build producer and fulfilled requirement.
+//
+// We retain only the normalized target, locator or syscall number, producer
+// identity, and lossless callable signature (`signatures`), never evaluation
+// receipts or executable artifacts. Structural checks live in `validation`.
 
 mod signatures;
 mod validation;
@@ -11,9 +16,9 @@ pub(crate) use signatures::{
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyEvaluatedBindingProducer {
-    pub declaration: PackageReviewNominalIdentity,
+    pub declaration: PackageReviewNominalIdentity, // Must be resolved; owner matches `package` when `package` is `Some`.
     pub package: Option<PackageKeyIdentity>,
-    pub callable_identity: String,
+    pub callable_identity: String, // Must be non-empty.
 }
 
 impl PackagePolicyEvaluatedBindingProducer {

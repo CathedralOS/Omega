@@ -1,13 +1,16 @@
-/*
-    We admit package review candidates, join compiler-issued evidence to the
-    resolved immutable source closure, compare normalized policy rows against
-    the accepted baseline, and apply root-project policy decisions.
-*/
-
-/*
-    Package review orchestration belongs to the package manager's review
-    boundary (`review/mod.rs`).
-*/
+// We coordinate package review across the package manager's review boundary:
+// admitting candidate packages and checking them through the shared build
+// session (`candidate`, `build_session`), diffing source patches (`audit`),
+// comparing normalized policy rows against the accepted lock baseline
+// (`compare`), rendering and recovering root-project policy decisions
+// (`decision`, `rendering`), enforcing accepted restricted build grants
+// (`restricted_build_grants`), assembling proposed target lock sections
+// (`package_change`), and serving read-only inspections (`inspect_packages`,
+// `inspect_source`) with optional stage timing (`timings`).
+//
+// We intentionally stop at producing reviewed evidence, policy diffs, and
+// proposed lock targets in memory; persisting `build.omg` or `omega.lock`
+// belongs to the enclosing transaction layer.
 
 #[path = "audit/audit.rs"]
 mod audit;

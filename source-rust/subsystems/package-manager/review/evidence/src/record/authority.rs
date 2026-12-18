@@ -1,12 +1,4 @@
-// Dangerous-authority audit classes, slack records, installation reach, crash
-// routes, and termination premises for reviewed packages.
-//
-// Core dangerous-authority classes require exact toolchain provenance, while
-// `ConsumerAudit` requires an executed root registration for the exact boundary
-// identity. Neither classifies exercised physical authority or grants
-// permission. `PackageReviewDangerousAuthoritySlack` records a dangerous
-// service present in a callable's published ceiling but absent from its checked
-// transitive body reach.
+// Dangerous-authority audit classes, ceiling slack records, installation reach, crash causes, and progress subjects for reviewed packages.
 
 use super::PackageReviewNominalIdentity;
 pub(crate) use super::authority_expressions::{
@@ -37,12 +29,14 @@ pub enum PackageReviewDangerousAuthorityClass {
     ForeignCodeExecution,
 }
 
+// Core classes require exact toolchain provenance; `ConsumerAudit` requires a root registration for the exact boundary identity. Neither grants permission.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewDangerousAuthority {
     pub(crate) class: PackageReviewDangerousAuthorityClass,
     pub(crate) service: PackageReviewServiceIdentity,
 }
 
+// Records a dangerous service present in a callable's published ceiling but absent from its checked transitive body reach.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewDangerousAuthoritySlack {
     pub(crate) class: PackageReviewDangerousAuthorityClass,

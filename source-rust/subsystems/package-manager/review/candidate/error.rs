@@ -1,13 +1,4 @@
-/*
-    We define `CompileResolvedPackageReviewsError` for failures encountered
-    while staging build sessions, verifying source custody, resolving semantic
-    bindings, compiling occurrences, and projecting normalized policy rows.
-
-    Pending restricted build consent (`CompileFailure::BuildConsentRequired`) is
-    preserved at the package boundary via `from_compilation` rather than parsed
-    from diagnostic strings, and `render_package_diagnostics` bounds displayed
-    package names and compiler diagnostics.
-*/
+// Defines `CompileResolvedPackageReviewsError`, preserving typed review causes, pending build-consent requests, and bounded diagnostic formatting alongside accumulated source-completion accounting.
 
 use super::PackageSourceVerificationPhase;
 use crate::declarations::PackageKey;
@@ -130,7 +121,7 @@ pub enum CompileResolvedPackageReviewCause {
 #[derive(Debug)]
 pub struct CompileResolvedPackageReviewsError {
     pub cause: CompileResolvedPackageReviewCause,
-    accounting: SourceCompletionAccounting,
+    accounting: SourceCompletionAccounting, // Actual work performed before failure; never treated as policy or cache input.
 }
 
 impl CompileResolvedPackageReviewsError {
@@ -171,6 +162,8 @@ impl CompileResolvedPackageReviewsError {
         })
     }
 
+    // Preserve pending restricted build consent as a typed cause rather than
+    // flattening it into diagnostic strings.
     pub(crate) fn from_compilation(
         package: PackageKey,
         context: PackageCheckedContext,

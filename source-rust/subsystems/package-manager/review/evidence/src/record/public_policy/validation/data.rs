@@ -1,4 +1,4 @@
-// Public data shape, invariant, member coordinate, and retired identity validation.
+// Structural validation for public data shapes, invariants, member coordinates, and retired identities.
 
 use super::{Result, Scope};
 use crate::record::PackagePolicyDataShape;
@@ -29,6 +29,8 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
         contracts::fact(fact, &scope, 0)?;
     }
     ordered(&value.retired_identities)?;
+    // Up to 8 members we scan linearly to avoid heap allocation; above that we precompute the
+    // earliest duplicate index so we still report duplicates in declaration order.
     let first_dup_member = if value.members.len() > 8 {
         earliest_duplicate_coordinate(value.members.iter().map(coordinate))
     } else {
@@ -95,6 +97,7 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
     Ok(())
 }
 
+// Endpoint probes short-circuit out-of-range and boundary hits before falling back to binary search.
 fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
     let first = slice.first()?;
     match first.cmp(target) {
@@ -120,6 +123,8 @@ fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
     }
 }
 
+// Returns the smallest declaration index that repeats an earlier name or numeric identity.
+// We first check strict monotonicity in a single allocation-free pass so canonical inputs return immediately.
 fn earliest_duplicate_coordinate<'a>(
     entries: impl ExactSizeIterator<Item = (&'a str, Option<u64>)> + Clone,
 ) -> Option<usize> {

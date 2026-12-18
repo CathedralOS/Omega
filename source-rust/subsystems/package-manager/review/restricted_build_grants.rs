@@ -1,14 +1,4 @@
-/*
-    We describe a restricted build request that the consuming project has not
-    granted. Review compiles are observational: private snapshot/staging builds
-    run without restricted authority, and a non-exempt request stops before
-    execution and remains available for a decision. The command reports each
-    stopped request with its package, checked context, normalized request
-    meaning and dependency path.
-
-    Root execution consumes the matching reviewed section for every selected
-    deployment after immutable source acquisition and compiler identity checks.
-*/
+// Restricted build grant projection and enforcement for ungranted review requests and shared root build execution.
 
 use semantic_vocabulary::PackageKeyIdentity;
 
@@ -84,7 +74,7 @@ impl std::fmt::Display for UngrantedRestrictedBuildRequest {
 pub(crate) struct OccurrenceBuildGrants {
     pub(crate) subject: package_compilation::RestrictedBuildSubject,
     pub(crate) phase: Option<crate::transaction::restricted_build::BuildPhaseGrants>,
-    deployments: Vec<(PackageKeyIdentity, PackageCheckedContext, Vec<String>)>,
+    deployments: Vec<(PackageKeyIdentity, PackageCheckedContext, Vec<String>)>, // Each inner Vec is sorted and deduped canonical request text.
 }
 
 impl OccurrenceBuildGrants {
@@ -121,6 +111,8 @@ impl OccurrenceBuildGrants {
                     && candidate.resolution() == origin.resolution
                     && source.package_navigation(candidate.key()) == Some(origin.navigation)
             });
+            // Fail closed if the acquired source matches more than one package
+            // in a section or disagrees on package name across deployments.
             let key = matching.next()?.key();
             if matching.next().is_some() || name.is_some_and(|n| n != key.name().as_str()) {
                 return None;
@@ -192,6 +184,8 @@ impl package_compilation::build_execution::RestrictedBuildGrants for OccurrenceB
     }
 }
 
+// Relies on `accepted` being sorted and deduplicated in `for_source`; checks
+// endpoints first to short-circuit common 1-2 entry lists and out-of-range keys.
 fn contains_accepted_request(accepted: &[String], target: &str) -> bool {
     let Some(first) = accepted.first() else {
         return false;

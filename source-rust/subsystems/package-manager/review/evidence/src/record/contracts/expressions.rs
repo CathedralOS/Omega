@@ -1,21 +1,21 @@
 // Denotational contract expression, static argument, evidence lane, and
-// operator overload vocabulary for package review.
+// operator overload vocabulary for package review. Every form here is a
+// target-neutral semantic term that can be structurally validated against a
+// binder telescope without re-parsing canonical type strings or replaying
+// compiler state.
 //
-// `PackageReviewCallableSupply` classifies callable supply on the callable
-// envelope while projecting external binding identity separately as an
-// executable-supply trust row. `PackageReviewContractStaticArgument` preserves
-// exact static arguments across generic type/const/machine binders, structured
-// const values, concrete machines, and lifetime-free closed conformance
-// applications. `PackageReviewContractCallTarget` distinguishes nominal
-// callables, root builtin-function slots, byte-sequence predicates, and
-// compiler-owned opaque `ProofView` atoms. `PackageReviewOperatorCoordinate`
-// identifies ordinary operator overloads by nominal path plus canonical
-// parameter and result dispatch identities. `PackageReviewContractExpression`
-// represents authenticated semantic contract expressions (layout queries,
-// static type equality, exact IEEE float bits, array/constructor/indexed/range
-// forms, raw byte sequences, built-in type members, case membership,
-// denotational references, atomic loads, zero values, collection
-// length/capacity, casts, calls, and first-match value dispatch).
+// `PackageReviewContractStaticArgument` preserves static arguments across
+// generic type/const/machine binders, structured const values, concrete
+// machines, and lifetime-free closed conformance applications.
+// `PackageReviewContractCallTarget` keeps nominal callables, root builtin
+// slots, byte-sequence predicates, and compiler-owned opaque `ProofView` atoms
+// in disjoint variants. `PackageReviewOperatorCoordinate` identifies operator
+// overloads by nominal path plus canonical parameter and result dispatch strings
+// (compared against framed policy requirements in `operator_policy`).
+
+// `PackageReviewCallableSupply` classifies how a callable is supplied on the
+// callable envelope, but intentionally does not carry external binding identity;
+// external bindings are projected separately as executable-supply trust rows.
 
 use crate::record::PackageReviewNominalIdentity;
 use crate::record::PackageReviewTypeIdentity;
@@ -175,8 +175,8 @@ impl PackageReviewContractEvidenceArgument {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewOperatorCoordinate {
     pub identity: PackageReviewNominalIdentity,
-    pub parameter_dispatch: String,
-    pub result_dispatch: String,
+    pub parameter_dispatch: String, // Non-empty canonical parameter dispatch string.
+    pub result_dispatch: String, // Empty when result type does not participate in overload dispatch.
 }
 
 impl PackageReviewOperatorCoordinate {
@@ -307,8 +307,8 @@ pub enum PackageReviewContractExpression {
         arms: Vec<PackageReviewMatchArm>,
     },
     SavedSubject {
-        depth: u32,
-        case_component: bool,
+        depth: u32, // Zero-based index into enclosing `Match` subject stack; must be < active subject count.
+        case_component: bool, // When true, `pattern_head` must be `Some`.
         pattern_head: Option<PackageReviewNominalIdentity>,
     },
 }
@@ -347,6 +347,8 @@ pub enum PackageReviewMatchFieldAction {
     Waive,
 }
 
+// Exact IEEE-754 bit patterns so float literals compare and hash deterministically
+// (including -0.0 and distinct NaN payloads) without `f32`/`f64` partial ordering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageReviewFloatLiteral {
     F32(u32),

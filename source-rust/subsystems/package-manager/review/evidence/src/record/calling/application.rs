@@ -1,9 +1,16 @@
-// Complete normalized calling application (`PackagePolicyCallingPlan`),
-// independent of realization receipts.
+// Complete normalized calling application (`PackagePolicyCallingPlan`) and its
+// semantic and native parameter catalogs.
 //
-// `PackagePolicyNativeParameter` positions in `native_parameters` define the
-// authored native ordinals; parameter names are nominal parameter coordinates
-// rather than physical shape identities.
+// `PackagePolicyCallingPlan` binds one calling ABI identity and target profile
+// to its boundary shape graph, semantic parameters, authored native parameters,
+// callback catalog, selected opaque uses, and physical calling contract.
+// Positions in `native_parameters` define the authored native ordinals, and
+// parameter names are nominal coordinates rather than physical shape
+// identities. Structural custody checks live in `validation`.
+
+// Scope boundary: this record is receipt-free and carries no realization
+// proofs; compiler certification and runtime admission happen outside this
+// crate.
 
 mod validation;
 
@@ -48,7 +55,7 @@ pub struct PackagePolicyCallingParameter {
     pub value_type: PackageReviewTypeIdentity,
     pub is_mutable: bool,
     pub is_const: bool,
-    pub shape_root: u16,
+    pub shape_root: u16, // Index into `PackagePolicyCallingPlan::shape_graph.shapes`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,13 +67,13 @@ pub struct PackagePolicyNativeParameter {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackagePolicyNativeParameterOrigin {
     SemanticFormal {
-        formal_ordinal: u32,
-        shape_root: u16,
+        formal_ordinal: u32, // Index into `PackagePolicyCallingPlan::semantic_parameters`.
+        shape_root: u16,     // Must match the referenced semantic formal's `shape_root`.
     },
     PrivateCallback {
-        binder_index: u32,
-        byte_size: u16,
-        alignment: u16,
+        binder_index: u32, // Index into `PackagePolicyCallbacks::binders`.
+        byte_size: u16,    // Must match `target.pointer_size`.
+        alignment: u16,    // Must match `target.pointer_alignment`.
     },
 }
 

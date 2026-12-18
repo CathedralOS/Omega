@@ -1,15 +1,4 @@
-// Compiler intrinsic execution, installation reach, provider grant selectors,
-// family coverage, and D29 boundary-application realization records.
-//
-// `PrimitiveIntegerComparison` retains the authored integer comparison token on
-// a fixed-width operand type with any swapped or negated Terminal emission
-// folded back into `operation`. `PackageReviewProviderFamilyCoverage` records
-// closed coverage for an atomic boundary-operator family while closed
-// applications remain a separate evidence axis under
-// `PackagePolicyBoundaryApplications::realizations` (`boundary_policy.rs`).
-// `PackagePolicyBoundaryRealization` keeps checked bodies and compiler
-// intrinsics as disjoint variants so absent fields are never mistaken for
-// evidence supplied by another role.
+// Compiler intrinsic execution tags, installation reach bounds, provider grant selectors, family coverage, and boundary application argument types.
 
 use super::super::signatures::PackageReviewTypeIdentity;
 use crate::record::PackageReviewServiceIdentity;
@@ -39,6 +28,8 @@ pub enum PackageReviewCompilerIntrinsicExecution {
         operation: native_intrinsics::CompilerPrimitiveFloatBinaryOperation,
         format: numeric_literals::FloatFormat,
     },
+    // Retains the authored integer comparison token on a fixed-width operand
+    // type, with any swapped or negated Terminal emission folded back into `operation`.
     PrimitiveIntegerComparison {
         operation: native_intrinsics::CompilerPrimitiveIntegerComparisonOperation,
         integer_type: native_intrinsics::CompilerNumericType,
@@ -53,8 +44,8 @@ pub enum PackageReviewCompilerIntrinsicExecution {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageReviewSelectedInstallationReach {
-    pub upper_bound: Vec<PackageReviewServiceIdentity>,
-    pub resolved: Vec<PackageReviewServiceIdentity>,
+    pub upper_bound: Vec<PackageReviewServiceIdentity>, // Strictly sorted superset of `resolved`.
+    pub resolved: Vec<PackageReviewServiceIdentity>,    // Strictly sorted subset of `upper_bound`.
 }
 
 impl PackageReviewSelectedInstallationReach {
@@ -76,6 +67,8 @@ pub enum PackageReviewProviderSelectionAuthority {
     TargetDefault,
 }
 
+// Closed coverage for an atomic boundary-operator family; concrete closed
+// applications are tracked separately in `PackagePolicyBoundaryApplications::realizations`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageReviewProviderFamilyCoverage {
     CompleteDeclarationFamily,
@@ -84,7 +77,7 @@ pub enum PackageReviewProviderFamilyCoverage {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageReviewBoundaryApplication {
     Empty,
-    Exact(Vec<PackageReviewBoundaryApplicationArgument>),
+    Exact(Vec<PackageReviewBoundaryApplicationArgument>), // Non-empty, declaration-ordered by `binder_ordinal`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

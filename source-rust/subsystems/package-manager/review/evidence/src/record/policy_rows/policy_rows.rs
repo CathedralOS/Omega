@@ -1,9 +1,12 @@
-// Complete, inert comparison rows (`PackagePolicyRow` and `PackagePolicyRowKind`).
+// Complete, inert comparison rows (`PackagePolicyRow` and
+// `PackagePolicyRowKind`) used to diff package policies and drive `omega.lock`
+// acceptance and audit prompts.
 //
-// `PACKAGE_POLICY_ROW_VERSION` is the single current comparison row
-// schema version. `tag_and_name` pairs each `PackagePolicyRowKind` with its
-// persisted byte tag and authored spelling in one table so wire and text
-// representations cannot drift.
+// `PACKAGE_POLICY_ROW_VERSION` pins the single active comparison row schema
+// version. `PackagePolicyRowKind::tag_and_name` pairs each variant with its
+// persisted byte tag and authored text spelling in one table so wire and text
+// representations cannot drift. Resource ceilings and usage counters live in
+// `limits`.
 
 use crate::record::accessors::field_projection_accessors;
 mod limits;
@@ -58,6 +61,8 @@ impl PackagePolicyRowKind {
         initial || matches!(self, Self::DomainIssuance)
     }
 
+    // @Volatile: byte tags are persisted in policy row wire encodings and
+    // `omega.lock` baselines; never renumber existing variants.
     pub const fn tag_and_name(self) -> (u8, &'static str) {
         match self {
             Self::Header => (0, "header"),
@@ -142,9 +147,9 @@ impl PackagePolicyRowKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyRow {
     pub(crate) kind: PackagePolicyRowKind,
-    pub(crate) key_bytes: Vec<u8>,
-    pub(crate) canonical_bytes: Vec<u8>,
-    pub(crate) canonical_text: String,
+    pub(crate) key_bytes: Vec<u8>, // Unique sort key within a policy row set.
+    pub(crate) canonical_bytes: Vec<u8>, // Binary payload hashed and diffed across revisions.
+    pub(crate) canonical_text: String, // Human-readable canonical rendering for review diffs.
     pub(crate) initial_requires_decision: bool,
     pub(crate) audit_recommended_when_present: bool,
 }

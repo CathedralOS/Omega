@@ -1,13 +1,5 @@
-/*
-Immutable source resolutions (`ImmutableSourceResolution`) and typed Git object
-identifiers (`GitCommitId`, `GitTreeId`, `GitObjectIdAlgorithm`).
-
-`ImmutableSourceResolution::git_recovery_owned_bytes` computes the exact
-payload/capacity allowance for `ImmutableSourceResolution::git`'s tree hex
-temporary and fixed-capacity domain-separated content-evidence buffer.
-`derive_git_tree_content` bounds its evidence buffer by the largest supported
-Git object ID (one format tag plus at most 64 lowercase hexadecimal bytes).
-*/
+// Immutable source resolutions (`ImmutableSourceResolution`) and typed Git
+// object identifiers (`GitCommitId`, `GitTreeId`) for the `identity` module.
 
 use super::{
     IdentityError, SourceContentDigest, SourceLineage, encode_hex, encode_hex_into, hex_value,
@@ -42,6 +34,8 @@ pub enum ImmutableSourceResolution {
 }
 
 impl ImmutableSourceResolution {
+    // Computes the payload/capacity allowance for `Self::git`'s tree hex
+    // temporary and fixed-capacity domain-separated content-evidence buffer.
     #[doc(hidden)]
     pub fn git_recovery_owned_bytes(tree: &GitTreeId) -> usize {
         let hexadecimal = match tree.algorithm() {
@@ -115,6 +109,8 @@ impl ImmutableSourceResolution {
     }
 }
 
+// Stack-sized to the largest supported Git object ID: domain prefix, 1-byte
+// algorithm tag, and at most 64 lowercase hexadecimal bytes (SHA-256).
 fn derive_git_tree_content(tree: &GitTreeId) -> SourceContentDigest {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     const DOMAIN_LEN: usize = GIT_TREE_CONTENT_EVIDENCE_DOMAIN.len();
@@ -230,6 +226,7 @@ impl GitObjectId {
     }
 }
 
+// @Cleanup: identical to `super::decode_hex_fixed`; we can reuse it directly.
 fn decode_hex_array<const N: usize>(value: &str) -> Option<[u8; N]> {
     let bytes = value.as_bytes();
     if bytes.len() != N * 2 {

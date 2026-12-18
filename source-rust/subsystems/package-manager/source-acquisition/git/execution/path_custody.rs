@@ -63,6 +63,8 @@ pub(crate) fn require_lexically_canonical_bounded_path(path: &Path, name: &str) 
     }
 }
 
+// Reject trailing slashes, empty segments (`//`), `.`, and `..` purely from
+// raw Unix path bytes without touching the filesystem.
 #[cfg(unix)]
 fn is_lexically_canonical_unix_bytes(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes == b"/" {

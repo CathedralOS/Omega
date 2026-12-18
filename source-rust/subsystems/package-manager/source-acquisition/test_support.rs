@@ -1,13 +1,4 @@
-/*
-Shared fixture construction for owner-local package-source tests.
-
-`temp_root_at` pairs the system clock with a monotonic atomic counter so
-parallel fixtures never share a directory, and avoids `canonicalize()` on
-Windows because Git for Windows does not consistently accept the verbatim
-`\\?\` prefix through configuration variables and `-C`. `remove_fixture` tears
-down the source tree first and then makes the published read-only storage base
-writable before removal.
-*/
+// Shared temporary-fixture and Git-repository helpers for owner-local source-acquisition tests.
 
 use crate::source_acquisition::PrimaryGitChoices;
 use crate::source_acquisition::SourceResolver;
@@ -38,6 +29,9 @@ pub(crate) fn temp_root(name: &str) -> PathBuf {
     temp_root_at(name, stamp)
 }
 
+// Pair the system clock with a monotonic counter so parallel tests never collide,
+// and skip `canonicalize()` on Windows because Git for Windows inconsistently rejects
+// verbatim `\\?\` paths passed through config variables and `-C`.
 fn temp_root_at(name: &str, stamp: u128) -> PathBuf {
     static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
     let ordinal = NEXT_ROOT.fetch_add(1, Ordering::Relaxed);
@@ -76,6 +70,8 @@ fn private_directory_builder(recursive: bool) -> std::fs::DirBuilder {
     builder
 }
 
+// Tear down the mutable source tree first, then restore write permissions on the
+// read-only published storage base before removing it.
 pub(crate) fn remove_fixture(source_root: &Path, storage_base: &Path) {
     let _ = std::fs::remove_dir_all(source_root);
     make_tree_owner_writable(storage_base);

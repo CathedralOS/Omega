@@ -1,7 +1,23 @@
-// Recover the snapshot published for this origin and content pin. A package
-// review can still read the baseline after the author moves or deletes the
-// live directory. The selected cache entry must pass the same custody and
-// content checks as a live acquisition.
+// We recover a previously published local snapshot directly from its canonical
+// live origin and content digest (`recover_cached_local_source_in_lane`), so a
+// package review can still read its baseline after the live directory moves or
+// disappears.
+//
+// Lookup is direct-addressed via `LocalSnapshotAddress`: we open
+// `LOCAL_CACHE_SNAPSHOTS` with `nofollow`, check the expected publication
+// directory without following symlinks, read its routing identity, acquire the
+// per-entry `StorageEntryLock`, and run the same custody and full content
+// verification used for live snapshots. Before and after verification, we check
+// that the lane and collection directory still refer to the same underlying
+// filesystem identity so a concurrent directory swap fails closed.
+//
+// Scope boundary: we never fall back to scanning retired cache keys, never
+// create the snapshot collection on a miss, and never repair a corrupted
+// snapshot — any tampering or origin mismatch is rejected outright.
+//
+// Companion files:
+// - `timings.rs`: opt-in `OMEGA_REVIEW_TIMINGS` phase counters and clocks.
+// - `tests.rs`: historical recovery, origin isolation, corruption, and limits.
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::lock::StorageEntryLock;
@@ -153,6 +169,8 @@ fn verify_selected_snapshot(
     source
 }
 
+// Re-opens the collection with `nofollow` and compares capability file identity
+// against the retained `Dir` handle to catch directory swaps during lookup.
 fn verify_collection(
     lane: &RetainedStorageLane,
     collection: &Path,

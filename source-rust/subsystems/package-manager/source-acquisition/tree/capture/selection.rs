@@ -1,10 +1,4 @@
-//! Select and capture the requested source namespace in a single scoped pass.
-//!
-//! Explicitly named paths from a scoped `SourceCaptureRequest` are resolved
-//! without enumerating unselected siblings; selected directories and their
-//! files are then traversed through a shared `WorkQueue` inside one scoped
-//! worker pool so there are no per-level thread-spawn barriers, while opening
-//! regular files and subdirectories directly with no-follow handles.
+// Scoped source-namespace selection and single-pool parallel tree capture over a shared `WorkQueue`.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -31,9 +25,9 @@ use crate::source_acquisition::tree::filesystem::{
 
 struct SharedBudget<'a> {
     root: &'a Path,
-    reads: Option<crate::source_acquisition::capture::reads::SourceReads>,
+    reads: Option<crate::source_acquisition::capture::reads::SourceReads>, // Present only for `LocalPackage` captures to reuse already-verified `.omg` text.
     max_entries: usize,
-    row_limit: usize,
+    row_limit: usize, // `max_entries + 1` because the root occupies row 0.
     path_byte_limit: usize,
     rows: AtomicUsize,
     path_bytes: AtomicUsize,
@@ -140,10 +134,10 @@ fn selection_io_error(root: &Path, reason: SourceSelectionError) -> SourceResolv
 
 struct ActiveDirectory {
     relative_path: PathBuf,
-    relative_bytes: Vec<u8>,
-    depth: usize,
+    relative_bytes: Vec<u8>, // Canonical `/`-separated relative path bytes.
+    depth: usize,            // 0 at the capture root; checked against `limits.max_depth`.
     directory: Arc<CapabilityDirectory>,
-    metadata: platform_custody::capability::fs::Metadata,
+    metadata: platform_custody::capability::fs::Metadata, // Opening metadata verified during the closing sweep.
 }
 
 #[derive(Clone, Copy)]
@@ -160,8 +154,8 @@ struct ChildWork {
     relative_bytes: Vec<u8>,
     depth: usize,
     leaf_name: OsString,
-    hint: ChildKindHint,
-    expected_opening: Option<platform_custody::capability::fs::Metadata>,
+    hint: ChildKindHint, // Best-effort `d_type` hint from `read_dir`; `Other` falls back to `symlink_metadata`.
+    expected_opening: Option<platform_custody::capability::fs::Metadata>, // Set for explicitly requested leaves already `lstat`'d during scope setup.
 }
 
 enum CaptureTask {
@@ -176,6 +170,9 @@ struct WorkerOutput {
     members: Vec<CapturedMemberObservation>,
 }
 
+// Sorted flat map of `(canonical_relative_path, is_partial_ancestor)` used while
+// resolving explicit scoped requests without enumerating unselected siblings.
+// Checking the tail and head first avoids binary search when requests arrive sorted.
 struct SeenScopedPaths<'a> {
     entries: Vec<(&'a [u8], bool)>,
 }

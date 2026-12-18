@@ -1,12 +1,11 @@
-// Resolved package source bindings indexed by the resolver's package positions.
-// Compiler frontiers and judgments belong to the compiler invocation rather than these source bindings.
+// Holds resolved package source bindings indexed by closure package position without retaining compiler frontiers or judgments.
 
 use crate::resolution::graph::ResolvedPackageSourceClosure;
 
 #[derive(Default)]
 pub struct PackageSourceBindings {
     pub(crate) collect_timings: bool,
-    pub(crate) root_bindings: Vec<Option<package_compilation::PackageSourceBinding>>,
+    pub(crate) root_bindings: Vec<Option<package_compilation::PackageSourceBinding>>, // Indexed by `closure.graph().package_position(..)`; resized on closure switch.
 }
 
 impl PackageSourceBindings {

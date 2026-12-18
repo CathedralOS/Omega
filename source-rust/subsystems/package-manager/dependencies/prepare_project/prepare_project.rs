@@ -1,33 +1,29 @@
-/*
-    We prepare one local `build.omg` project for package-aware compilation. The
-    source closure is shared across requested product targets: an accepted
-    lock's target sections pin the same immutable source subject, and an
-    unlocked graph resolves the same way for any product target. What stays
-    per-target is only the accepted policy section that arms each target's own
-    restricted-request checkpoint.
+// We prepare one local `build.omg` project for package-aware compilation. The
+// source closure is shared across requested product targets: an accepted
+// lock's target sections pin the same immutable source subject, and an
+// unlocked graph resolves the same way for any product target. Only the
+// accepted policy section that arms each target's restricted-request
+// checkpoint stays per-target.
+//
+// Beginning preparation recovers pending file transactions and validates
+// accepted target policy and compiler identity before opening source storage.
+// A deleted `build.omg` during a pending transaction is a recovery conflict,
+// not permission to bypass package preparation as standalone. A single-target
+// request refuses immediately when its accepted section is missing or
+// unreadable; multi-target requests retain the error on that target's row so
+// sibling targets can still compile. Completing source resolution re-reads
+// `build.omg` and `omega.lock` to reject concurrent edits and routes the entry
+// through invocation-owned source inputs. When a lock is present,
+// `source_acquisitions` holds every Build activation and dependency request to
+// the lock's exact sources so an edited or switched Build never runs effects
+// ahead of a stale-lock refusal.
 
-    Beginning local project preparation recovers transactions and selects
-    accepted target policy before acquiring an anonymous source, without
-    parsing `Build` declarations, invoking a compiler, or granting restricted
-    execution. A deleted declaration during a pending transaction is a recovery
-    conflict, not permission to bypass package preparation as standalone. A
-    single-target request rejects preparation immediately when its accepted
-    section is missing or unreadable; multi-target requests retain the error on
-    that target's row so sibling targets still compile. Completing source
-    resolution verifies that neither `build.omg` nor `omega.lock` changed
-    concurrently and routes the authored entry through invocation-owned source
-    inputs without live-read permission or persistent snapshot copies.
+// Scope boundary: beginning preparation never parses `Build` declarations,
+// invokes a compiler, or grants restricted execution. It only establishes
+// transaction custody, per-target policy rows, and lazy source storage.
 
-    With a lock, opening source acquisitions refuses a changed compiler before
-    any Build runs, and the acquisitions hold every Build activation and
-    dependency request to the lock's exact sources. An edited or switched Build
-    therefore never runs its effects ahead of the stale-lock refusal.
-*/
-
-/*
-    Package-owned project preparation and lock-baseline verification belong to
-    the package manager's operations boundary (`operations/prepare_project.rs`).
-*/
+// Unit tests for lifecycle, transaction exclusion, import-scoped capture, and
+// lock recovery gating live in `tests.rs`.
 
 use crate::lock::{PackageLock, PackageLockRecoveryLimits, PackageLockTarget};
 use crate::lockfile::publication::{
@@ -56,13 +52,13 @@ pub const LOCAL_PROJECT_CONTEXT: &[u8] = b"omega-local-project-v1";
 
 pub struct PreparedLocalProject {
     accepted: Option<PackageLock>,
-    entry_path: PathBuf,
+    entry_path: PathBuf, // Entry path inside the resolved snapshot root, not the live checkout.
     source_closure: Arc<ResolvedPackageSourceClosure>,
-    targets: Vec<PreparedProjectTarget>,
+    targets: Vec<PreparedProjectTarget>, // Non-empty; per-target policy errors stay on their row for multi-target runs.
 }
 
 pub(crate) struct LazyProjectStorage {
-    canonical_root: PathBuf,
+    canonical_root: PathBuf, // Excluded from controlled Git roots when `SourceResolver` initializes lazily.
     cell: std::sync::OnceLock<Result<SourceResolver, SourceResolveError>>,
 }
 
@@ -92,11 +88,11 @@ impl LazyProjectStorage {
 }
 
 pub struct LocalProjectPreparation {
-    transaction: Option<(PackageFileTransaction, ProjectFiles)>,
+    transaction: Option<(PackageFileTransaction, ProjectFiles)>, // Held open until `complete` to detect concurrent edits.
     accepted: Option<PackageLock>,
-    targets: Vec<PreparedProjectTarget>,
+    targets: Vec<PreparedProjectTarget>, // Non-empty; single-target errors already returned in `begin_*`.
     canonical_root: PathBuf,
-    entry_relative: PathBuf,
+    entry_relative: PathBuf, // Relative to `canonical_root`.
     storage: LazyProjectStorage,
     offline: bool,
 }

@@ -1,16 +1,15 @@
-/*
-    We turn checked `build.omg` declarations into an exact immutable package
-    closure and independently validated compiler inputs. `source` binds declared
-    local, workspace, and Git locations to source custody, `graph` follows those
-    bindings, rejects conflicts, and gives the complete closure a canonical
-    review subject, and `compiler_input` revalidates that custody at the
-    compiler handoff.
-*/
+// We turn checked `build.omg` declarations into an exact immutable package
+// closure and independently validated compiler inputs. `declarations` reads
+// and edits dependency declarations; `source` binds local, workspace, bundled,
+// and Git locations to immutable source custody; `graph` reconciles those
+// bindings into one conflict-free closure and canonical review subject;
+// `compiler_input` revalidates custody at the compiler handoff;
+// `prepare_project` orchestrates local project preparation and lock-baseline
+// verification; and `reviewed_host_packages` pins a host-approved lock for
+// saved Psi programs.
 
-/*
-    `package_manager.rs` re-exports `graph` and `source` through its
-    `resolution` module for Build and review callers.
-*/
+// `package_manager.rs` re-exports `graph` and `source` through its
+// `resolution` module for Build and review callers.
 
 mod compiler_input;
 #[path = "graph/graph.rs"]

@@ -1,3 +1,4 @@
+// Bounded in-memory reuse of encoded dependency Build handoffs across a single offline check batch.
 //! One offline check batch may reuse target handoffs. Every root still runs
 //! Build, opens its own Products, settles rechecks and validates the final graph.
 //! Keep only bounded encoded handoffs, never live compiler sessions or approvals.
@@ -59,9 +60,9 @@ pub(super) struct Handoffs {
 
 #[derive(Default)]
 struct State {
-    entries: VecDeque<(Key, Box<[u8]>)>,
-    bytes: usize,
-    published: usize,
+    entries: VecDeque<(Key, Box<[u8]>)>, // Prefix `[..published]` is visible to later roots; suffix `[published..]` is staged for the current root.
+    bytes: usize, // Sum of encoded payload lengths across all entries (bounded by `MAX_BYTES`).
+    published: usize, // Count of committed entries at the front of `entries`; decremented on front eviction.
 }
 
 impl State {

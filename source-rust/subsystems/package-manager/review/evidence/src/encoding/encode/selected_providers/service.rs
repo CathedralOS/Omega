@@ -1,4 +1,5 @@
-// Canonical encoding for provider service methods, entry/result claims, termination premises, and calling applications.
+// Encodes provider service methods, domain memberships, entry/result claims,
+// termination premises, and calling applications for `selected_providers`.
 
 use super::{Encoder, PackageReviewEncodingError, encode_nominal};
 use crate::encoding::encode::{

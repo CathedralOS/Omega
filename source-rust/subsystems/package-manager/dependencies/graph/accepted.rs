@@ -1,4 +1,4 @@
-// Accepted-source comparisons over executed graphs (`admit_locked_build_activation`, `admit_locked_source_request`, `admit_locked_issued_source_request`, and `mutable_local_graph_matches`) without performing source acquisition.
+// Compares executed dependency graphs and Build activations against retained lock subjects without performing source acquisition.
 
 use crate::declarations::PackageKey;
 use crate::declarations::dependencies::read::{DependencyPurpose, DependencySourceRequest};
@@ -57,6 +57,9 @@ pub(crate) fn admit_locked_issued_source_request(
             package.key().source_lineage() == origin.lineage
                 && &graph.package_navigations[*index] == origin.navigation
         });
+    // A requesting source absent from every execution graph's package list can still be a
+    // catalog-only observer (e.g. a workspace root), which is admitted only for `Build`
+    // requests matching its recorded catalog dependency entry.
     let Some((graph, _, expected)) = matching.next() else {
         let dependency = subject
             .catalog_dependencies()
@@ -246,6 +249,8 @@ fn local_root_context_matches(
     ) if source_context == actual)
 }
 
+// Allows the local root's own content digest to differ from the lock while requiring every
+// non-root package's resolution, navigation, projections, and requests to match exactly.
 pub(crate) fn mutable_local_graph_matches(
     recorded: &CanonicalSourceClosureSubject,
     closure: &ResolvedPackageSourceClosure,

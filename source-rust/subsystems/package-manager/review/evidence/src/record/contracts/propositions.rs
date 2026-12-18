@@ -1,6 +1,4 @@
-// Public proposition declarations, binders, evidence interfaces, and
-// applications (`PackageReviewPropositionShape` and
-// `PackageReviewPropositionApplication`).
+// Public proposition declarations, binder telescopes, evidence interfaces, and proposition applications.
 
 use crate::record::PackageReviewContractExpression;
 use crate::record::PackageReviewDataProperties;
@@ -101,8 +99,8 @@ impl PackageReviewPropositionShape {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewPropositionApplication {
     pub(crate) declaration: PackageReviewNominalIdentity,
-    pub(crate) binders: Vec<PackageReviewPropositionBinder>,
-    pub(crate) parameter_types: Vec<PackageReviewTypeIdentity>,
+    pub(crate) binders: Vec<PackageReviewPropositionBinder>, // Same length and kind order as `binder_arguments`.
+    pub(crate) parameter_types: Vec<PackageReviewTypeIdentity>, // Same length as `arguments`.
     pub(crate) binder_arguments: Vec<PackageReviewPropositionBinderArgument>,
     pub(crate) arguments: Vec<PackageReviewContractExpression>,
 }
@@ -111,7 +109,7 @@ impl PackageReviewPropositionApplication {}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewPropositionParameterApplication {
-    pub(crate) binder_ordinal: u32,
+    pub(crate) binder_ordinal: u32, // Must resolve to a `BinderKind::Proposition` in the enclosing scope.
     pub(crate) arguments: Vec<PackageReviewContractExpression>,
 }
 

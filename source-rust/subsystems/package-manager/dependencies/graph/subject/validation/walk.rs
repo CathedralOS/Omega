@@ -7,9 +7,9 @@ use super::super::{CanonicalSourceClosureSubjectError as Error, usage::Budget};
 
 #[derive(Clone, Copy)]
 struct WalkFrame {
-    package: u32,
-    next_edge: u32,
-    end_edge: u32,
+    package: u32,   // Dense package index into `edge_ranges`.
+    next_edge: u32, // Next unread edge index in `edge_targets`.
+    end_edge: u32,  // Exclusive end of this package's slice in `edge_targets`.
 }
 
 pub(super) fn validate(
@@ -32,6 +32,7 @@ pub(super) fn validate(
     {
         return Err(invalid());
     }
+    // DFS mark per package: 0 = unvisited, 1 = on active stack (cycle if re-entered), 2 = finished.
     let mut states = budget.reserve::<u8>(package_count)?;
     states.resize(package_count, 0);
     let mut stack = budget.reserve::<WalkFrame>(package_count)?;

@@ -1,4 +1,4 @@
-// Exact scalar expression recovery sharing Boolean recursion and allocation accounting.
+// Support module recovering structural scalar expressions while sharing Boolean recursion depth and allocation accounting.
 
 use crate::encoding::recovery::policy::structural_expressions::Reader;
 use crate::encoding::recovery::policy::structural_expressions::boolean_expression;

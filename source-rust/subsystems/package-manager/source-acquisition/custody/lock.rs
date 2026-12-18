@@ -1,14 +1,4 @@
-/*
-Per-entry cache lock acquisition and path-identity verification (`StorageEntryLock`
-and `CacheLockBudget`).
-
-`open_verified_cache_lock` opens or creates the lock file beneath its retained
-parent via `open_or_create_lock_file` (tolerating cold-key creation races on
-macOS without following symbolic links) and proves the opened handle matches
-the regular, private file currently named by the parent. `Drop` unlocks the
-file without unlinking the inode so concurrent waiters never lock a displaced
-inode while newcomers lock a replacement.
-*/
+// Per-entry advisory lock custody (`StorageEntryLock`, `CacheLockBudget`) bound to a retained capability parent handle.
 
 use super::platform::{
     same_capability_file_identity, verify_capability_cache_node_owner_and_mode,
@@ -170,6 +160,9 @@ impl StorageEntryLock {
     }
 }
 
+// Opens or creates the lock beneath `parent` without following symlinks
+// (tolerating cold-key creation races on macOS) and proves the handle still
+// matches the regular, private entry named by `parent`.
 fn open_verified_cache_lock(
     kind: StorageCustodyKind,
     path: &Path,
@@ -309,6 +302,8 @@ pub(crate) fn verify_cache_lock_path_identity_for_test(
     verify_cache_lock_path_identity(kind, &canonical_path, &parent, lock_name, file)
 }
 
+// Unlocks without unlinking the inode so concurrent waiters never hold a lock
+// on a displaced inode while newcomers create and lock a replacement.
 impl Drop for StorageEntryLock {
     fn drop(&mut self) {
         let _ = self.file.unlock();

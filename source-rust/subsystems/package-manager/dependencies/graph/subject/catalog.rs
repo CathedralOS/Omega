@@ -1,7 +1,4 @@
-// We project and validate catalog execution sources beside, never inside,
-// `Product` routing. Nested catalog provider closures are flattened into a
-// strictly ordered list and verified for consistent immutable custody across
-// catalog and `Product` packages.
+// Projects and validates flattened catalog execution provider graphs beside `Product` routing.
 
 use super::usage::Budget;
 use super::validation::validate_package_navigation;
@@ -152,6 +149,8 @@ fn record_catalog_inputs<'a>(
     Ok(())
 }
 
+// Walks `pending` closures breadth-first, flattening nested catalog provider graphs into a
+// single coordinate-sorted list and rejecting disagreeing custody at the same coordinate.
 pub(super) fn project(
     target: &ExactTargetPackageSourceClosure<'_>,
     limits: Limits,
@@ -331,6 +330,10 @@ fn graph_matches_member_ledger(
         })
 }
 
+// Verifies that every catalog provider is a flat closed package graph at the same target,
+// coordinates are strictly ordered, workspace observers anchor to at least one `Member`
+// navigation at the same `(lineage, resolution)`, member ledgers agree, and no `PackageKey`
+// carries conflicting custody across catalog and `Product` graphs.
 pub(super) fn validate(
     subject: &CanonicalSourceClosureSubject,
     dependencies: &[CanonicalCatalogDependency],

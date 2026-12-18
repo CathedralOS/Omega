@@ -1,9 +1,4 @@
-// Callable contract facts, outcome-specific result-arm coordinates, and
-// synchronous invocation targets.
-//
-// `PackageReviewResultCaseIdentity` names the exact nominal
-// result-arm coordinate guarding an outcome-specific guarantee (`None` for
-// unconditional `requires`/`ensures` rows).
+// Callable contract clauses, outcome-specific result-arm coordinates, and synchronous invocation aliases.
 
 use crate::record::PackageReviewContractExpression;
 use crate::record::PackageReviewContractKind;
@@ -29,7 +24,7 @@ pub enum PackageReviewContractFact {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewResultCaseIdentity {
     pub result_data: PackageReviewNominalIdentity,
-    pub result_case: PackageReviewNominalIdentity,
+    pub result_case: PackageReviewNominalIdentity, // Must share `result_data.owner`.
 }
 
 impl PackageReviewResultCaseIdentity {
@@ -40,8 +35,8 @@ impl PackageReviewResultCaseIdentity {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewCallableContract {
     pub kind: PackageReviewContractKind,
-    pub result_case: Option<PackageReviewResultCaseIdentity>,
-    pub binding: Option<String>,
+    pub result_case: Option<PackageReviewResultCaseIdentity>, // `None` for unconditional `requires`/`ensures`; only valid on `Ensures` with a return type.
+    pub binding: Option<String>, // Retired on `Requires`; rejected during structural validation if set there.
     pub fact: PackageReviewContractFact,
 }
 

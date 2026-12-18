@@ -1,4 +1,4 @@
-// Structural associations for inert provider policy plans, rows, and families without compiler replay.
+// Canonical structure validation for selected provider plans, realization rows, and provider families without compiler replay.
 use super::binding_validation::matches_owner;
 use crate::record::PackagePolicyProviderPlan;
 use crate::record::PackagePolicySelectedProviders;
@@ -6,6 +6,8 @@ use crate::record::package::callable_policy::validation::service_set;
 use crate::record::validation::{is_sorted_subset, ordered, ordered_by};
 use std::cmp::Ordering;
 
+// A lifetime partition is alpha-normalized when each new equivalence class
+// introduces the next consecutive integer starting from 0 (no skipped IDs).
 fn is_normalized_lifetime_partition(partition: &[u32]) -> bool {
     let mut next_fresh = 0u32;
     for &ordinal in partition {
@@ -196,6 +198,9 @@ impl PackagePolicySelectedProviders {
                     b.coverage,
                 ))
         })?;
+        // When a package has more than 4 plans, build a sorted index keyed by
+        // `(schema_declaration, provider_type_declaration)` so family coverage
+        // checks partition-point into matching plans instead of scanning every plan.
         let indexed_plans = if self.plans.len() > 4 {
             let mut entries = self
                 .plans
@@ -357,6 +362,8 @@ fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) ->
     1 + slice[1..last_index].partition_point(is_less)
 }
 
+// :EndpointFirstBinarySearch
+// @Copypasta: duplicated from `boundary_policy/validation.rs`.
 fn lookup_sorted_by<T>(
     slice: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,

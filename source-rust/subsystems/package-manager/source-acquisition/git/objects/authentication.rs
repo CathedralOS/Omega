@@ -1,13 +1,5 @@
 // Cryptographic commit, tree-graph, and blob-payload authentication against
 // declared Git object IDs.
-//
-// `authenticate_git_commit` verifies the commit object's hash and checks that
-// its `tree <oid>` header matches the selected root tree.
-// `authenticate_git_tree_graph` reconstructs the canonical Git tree object
-// hierarchy bottom-up (sorting entries by Git's tree-entry ordering where
-// subdirectories sort as if suffixed with `/`) and verifies every child and
-// root tree hash without needing to open every blob first. Any blob that is
-// later consumed or materialized must then pass `authenticate_git_tree_payloads`.
 
 use std::cmp::Ordering;
 use std::ffi::OsStr;
@@ -39,7 +31,9 @@ const GIT_DIRECTORY_INDEX_THRESHOLD: usize = 8;
 
 #[derive(Debug, Default)]
 struct AuthenticatedGitDirectory<'a> {
-    entries: Vec<(&'a [u8], AuthenticatedGitTreeNode<'a>)>,
+    entries: Vec<(&'a [u8], AuthenticatedGitTreeNode<'a>)>, // Insertion-ordered until sorted for hashing.
+    // Lazily built once `entries.len() > GIT_DIRECTORY_INDEX_THRESHOLD` so small
+    // directories stay allocation-free while large ones avoid quadratic lookups.
     entry_indices_by_name: Option<Vec<(&'a [u8], usize)>>,
 }
 
@@ -325,6 +319,8 @@ fn authenticate_git_directory(
     payload_scratch: &mut Vec<u8>,
     mismatch_message: &'static str,
 ) -> Result<(), SourceResolveError> {
+    // Drop the name-lookup index before sorting `entries` into Git tree order,
+    // which would invalidate its stored indices anyway.
     directory.entry_indices_by_name = None;
     if !directory
         .entries
@@ -381,6 +377,9 @@ fn authenticate_git_directory(
     )
 }
 
+// Git's canonical tree sort compares directory names as if followed by `/` and
+// non-directories as if followed by NUL; matching this exact byte order is
+// required to reproduce Git's tree object hash.
 fn git_tree_entry_order(
     left: &(&[u8], AuthenticatedGitTreeNode<'_>),
     right: &(&[u8], AuthenticatedGitTreeNode<'_>),

@@ -1,5 +1,5 @@
-// Unit tests for GitHub/GitLab/generic Git locator normalization, workspace
-// and external-local lineages, and Git object / content digest derivation.
+// Unit tests for the `identity` module covering Git locator normalization,
+// workspace/external-local lineages, and Git object/content digest derivation.
 
 use super::{
     ExternalLocalLineage, ExternalSourceContext, GitCommitId, GitObjectIdAlgorithm, GitTreeId,

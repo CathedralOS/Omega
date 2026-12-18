@@ -1,4 +1,5 @@
-//! Derive a package acquisition and its content identity from a frozen directory.
+// Projects workspace members and constructs `CapturedLocalSource` values from
+// already-frozen in-memory source trees for the `local` module.
 use super::resolution_observations::CapturedLocalSource;
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
@@ -86,6 +87,9 @@ impl CapturedLocalSource {
         }
         let tree = CapturedSourceTree::new(entries.into_iter().map(|(_, path, node)| (path, node)))
             .map_err(|error| io_error(&root, error))?;
+        // Re-canonicalize every symlink inside the projected tree so links
+        // that were valid within a larger workspace catalog cannot escape the
+        // narrower member root.
         if has_symlink {
             for (path, node) in tree.entries() {
                 if matches!(node, CapturedSourceNode::Symlink { .. }) {

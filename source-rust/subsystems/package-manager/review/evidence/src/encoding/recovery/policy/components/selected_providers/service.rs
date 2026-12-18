@@ -1,5 +1,4 @@
-// Bounded recovery for selected-provider service methods, entry/result claims, and carry policies.
-// Interned route identities in `method` rebuild from the same canonical texts they encoded; mint order is record-local and never part of the persisted bytes.
+// Bounded recovery of selected-provider service methods, domain memberships, and carry policies.
 
 use super::{Error, Reader, nominal};
 use crate::encoding::recovery::policy::calling_application;
@@ -22,6 +21,7 @@ use service_surface::{
 pub(in crate::encoding::recovery) fn method(
     reader: &mut Reader<'_>,
 ) -> Result<PackagePolicyServiceMethod, Error> {
+    // Interned route identities rebuild from their canonical texts; mint order is record-local and never persisted.
     let mut identities = service_surface::identities::ProviderIdentityTable::default();
     Ok(PackagePolicyServiceMethod {
         name: reader.string()?,
@@ -96,6 +96,7 @@ pub(in crate::encoding::recovery) fn method(
     })
 }
 
+// Subject tags 3 and 4 are optional prefixes valid only at position 0; they share the encoded sequence count without allocating a projection step.
 fn membership(reader: &mut Reader<'_>) -> Result<ServiceDomainMembership, Error> {
     use service_surface::ServiceMembershipSubject;
     let mut subject = ServiceMembershipSubject::NormalResult;

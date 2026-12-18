@@ -1,6 +1,4 @@
-// We capture verified package source snapshots from in-memory captures or
-// physical custody roots, classify entries as model-readable text or binary
-// payloads requiring standalone audit, and render fixed snapshot metadata.
+// Captures verified source snapshots from in-memory trees or physical custody roots, classifies model-readable text vs binary entries, and renders snapshot metadata.
 
 use super::{
     BoundedOutput, DiffBudget, MAXIMUM_BYTES_PER_SNAPSHOT, MAXIMUM_ENTRIES_PER_SNAPSHOT,
@@ -413,6 +411,8 @@ pub(super) fn classify_file_content_review(
     }
 }
 
+// Reject NUL bytes in addition to invalid UTF-8 so binary payloads containing
+// only ASCII/valid UTF-8 plus NUL terminators still require standalone audit.
 pub(super) fn is_model_text(bytes: &[u8]) -> bool {
     !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
 }

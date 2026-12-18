@@ -1,7 +1,4 @@
-// We build one borrowed predecessor tree over an immutable source closure for a
-// batch of package explanation paths. Entries name graph-owned edges; package
-// keys and aliases are copied only into requested output paths, and authored
-// edge order decides shortest-path ties independent of query order.
+// Builds a compact BFS predecessor tree over a `ResolvedPackageSourceClosure` for deterministic shortest root-to-package explanation paths.
 
 use super::ResolvedPackageSourceClosure;
 use crate::declarations::dependencies::read::DependencyPurpose;
@@ -52,10 +49,13 @@ fn compact_index(index: usize) -> Option<u32> {
 pub(crate) struct DependencyRequestPaths<'closure> {
     closure: &'closure ResolvedPackageSourceClosure,
     root_position: u32,
-    predecessors: Vec<(u32, u32)>,
+    predecessors: Vec<(u32, u32)>, // Indexed by package slot: `(requester_position, edge_slot)`, or `NO_PREDECESSOR`.
 }
 
 impl<'closure> DependencyRequestPaths<'closure> {
+    // Runs one BFS in authored edge order so shortest-path ties break deterministically
+    // independent of query order. When `stop_position` is set, single-target lookups stop
+    // as soon as that node is reached.
     pub(super) fn new_with_stop_position(
         closure: &'closure ResolvedPackageSourceClosure,
         stop_position: Option<usize>,

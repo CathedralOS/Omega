@@ -1,17 +1,4 @@
-/*
-    We validate consumer-scoped semantic-binding policy inputs
-    (`semantic_bindings_by_consumer`) and derive non-authoritative semantic
-    binding proposals (`candidate_semantic_binding_inputs`) from the preliminary
-    discovery review pass for the bound recompilation pass.
-
-    Only the closure's Product root occurrence may carry terminal-authority
-    permission proposals (for `ProcessExit` / `Console` exit-binding leaves or
-    settled `FilesystemHost` / `TimeHost` cohort permission tables) into root
-    policy, because permissions are the consuming project's decision and every
-    package's open permissions propagate into one root policy where duplicate
-    rows would be rejected. Non-root or Build occurrences have their proposed
-    terminal-authority permissions cleared before recompilation.
-*/
+// Validates consumer-scoped semantic-binding policy inputs and derives non-authoritative binding proposals from the discovery review pass.
 
 use super::{CompileResolvedPackageReviewsError, CompilerIssuedPackageReviewSet};
 use crate::declarations::{DependencyPurpose, PackageKey};
@@ -173,6 +160,11 @@ pub(super) fn candidate_semantic_binding_inputs(
     let mut inputs = Vec::new();
     let mut empty_identities: Option<terminal_psi::TerminalIdentityTable> = None;
     for review in preliminary.reviews() {
+        // Only the closure's Product root carries terminal-authority permission
+        // proposals into root policy: permissions are the consuming project's
+        // decision and every package's open permissions merge into one root
+        // policy where duplicate rows would be rejected. Non-root or Build
+        // occurrences clear their proposed permissions before recompilation.
         let is_root_product = review.key() == root
             && review.checked_context().purpose() == DependencyPurpose::Product;
         for candidate in &review.semantic_binding_candidates {

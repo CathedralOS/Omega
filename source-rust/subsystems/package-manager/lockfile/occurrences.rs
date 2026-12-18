@@ -1,5 +1,5 @@
-// Occurrence coverage derived from the canonical source closure.
-// Inside one closure the selected target and build execution profile are section-level facts, so occurrence identity reduces to `(package, purpose)`: the root occurs at `Product`, a `Product` edge propagates every purpose its requester holds, and a `Build` edge contributes `Build` for its selected package.
+// We derive the canonical `(package, purpose)` occurrence roster from a source
+// closure by propagating `Product` and `Build` reachability from the root.
 
 use crate::declarations::PackageKey;
 use crate::declarations::dependencies::DependencyPurpose;
@@ -41,7 +41,11 @@ const PRODUCT_ONLY: &[DependencyPurpose] = &[DependencyPurpose::Product];
 const BUILD_ONLY: &[DependencyPurpose] = &[DependencyPurpose::Build];
 const PRODUCT_AND_BUILD: &[DependencyPurpose] =
     &[DependencyPurpose::Product, DependencyPurpose::Build];
+// High bit of each `purposes` byte tracks worklist membership so fixed-point
+// propagation needs no separate `visited` bitmap.
 const IN_PENDING_MASK: u8 = 0x80;
+// Sentinel for lazily cached target indices in `edge_targets` so repeated
+// fixed-point visits avoid re-searching `packages`.
 const UNRESOLVED_TARGET: u32 = u32::MAX;
 
 pub(crate) const fn purposes_for_mask(mask: u8) -> &'static [DependencyPurpose] {

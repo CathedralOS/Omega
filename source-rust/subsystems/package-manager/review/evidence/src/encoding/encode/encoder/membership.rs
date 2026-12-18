@@ -1,4 +1,5 @@
-// Encoder membership-observer mode for traversing nominal and type identities across a package policy baseline.
+// Implements `Encoder`'s membership-observer mode and identity observation
+// hooks for traversing a package policy baseline without emitting bytes.
 
 use super::{Encoder, PackageReviewEncodingError};
 use crate::encoding::encode::membership::{Observer, PackagePolicyMembershipError};
@@ -18,6 +19,8 @@ impl<'identity> Encoder<'identity> {
         self.membership_error
     }
 
+    // First error wins so subsequent unwinding hooks cannot overwrite the
+    // originating membership failure.
     pub(super) fn record_membership_result(
         &mut self,
         result: Result<(), PackagePolicyMembershipError>,

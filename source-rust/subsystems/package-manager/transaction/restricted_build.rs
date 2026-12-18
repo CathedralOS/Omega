@@ -1,6 +1,4 @@
-//! A package may ask for a restricted operation before it has declared its
-//! package name or dependencies. Review that checked Build first. The normal
-//! graph and Product review publishes the resulting named policy later.
+// Pre-action restricted Build review (`review-build.txt`), request keying, and `BuildPhaseGrants` admission before graph/Product review.
 use super::{PackageCommandError, failure};
 use package_compilation::build_execution::{
     RestrictedBuildGrants, RestrictedBuildRequest, RestrictedBuildSite,
@@ -129,9 +127,9 @@ pub(super) fn merge_requests(rows: &mut Requests, incoming: Requests) {
 /// gate only on that root's Build, including its selected successor entries.
 #[derive(Clone)]
 pub(crate) struct BuildPhaseGrants {
-    context: Key,
-    targets: Vec<TargetProfile>,
-    accepted: Requests,
+    context: Key, // Domain-separated BLAKE3 digest binding root path, staged source identity, compiler inputs, and target set.
+    targets: Vec<TargetProfile>, // Every target must have an accepted grant for `admits` to return `true`.
+    accepted: Requests, // Sorted `(key, description)` pairs approved in `review-build.txt`.
 }
 
 /// Use the same immutable occurrence for pre-action acceptance and later review.
@@ -339,6 +337,8 @@ pub(super) fn render(rows: &Requests, accepted: &[Key]) -> Result<String, Packag
     Ok(text)
 }
 
+// Parse `review-build.txt` strictly against the exact rendered findings so any edit
+// outside the `accept`/`pending`/`reject` decision words is refused fail-closed.
 pub(super) fn decisions(rows: &Requests, edited: &str) -> Result<Vec<Key>, PackageCommandError> {
     if edited.len() > super::state::LIMITS.maximum_bytes {
         return Err(failure("Build review exceeds its byte limit"));

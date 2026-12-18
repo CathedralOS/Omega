@@ -1,4 +1,5 @@
-// Policy-row projections for terminal permissions and representation policy components.
+// Projects terminal-permission and representation policy components into
+// `PackagePolicyRow` entries for `policy_rows`.
 
 use super::super::declarations::encode_type_identity;
 use super::super::{

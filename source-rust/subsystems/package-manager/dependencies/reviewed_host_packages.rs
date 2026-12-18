@@ -1,3 +1,7 @@
+// We load a host-pinned application package lock under an approved BLAKE3
+// digest and project its Product native and semantic providers for saved Psi
+// programs.
+
 use crate::lock::{PackageLock, PackageLockError, PackageLockRecoveryLimits};
 
 /// A host can pin an existing application package lock for saved Psi programs.
@@ -5,7 +9,7 @@ use crate::lock::{PackageLock, PackageLockError, PackageLockRecoveryLimits};
 /// contents play no part in selecting an installation.
 pub struct ReviewedHostPackages {
     lock: PackageLock,
-    approved_digest: [u8; 32],
+    approved_digest: [u8; 32], // Verified against the exact bytes parsed into `lock`, never reopened from disk.
 }
 
 impl ReviewedHostPackages {
@@ -125,7 +129,7 @@ impl ReviewedHostPackages {
 
 #[derive(Default)]
 struct SeenRoleBitset {
-    words: [u64; 4],
+    words: [u64; 4], // 256-bit set indexed by `u8` canonical semantic role tag.
 }
 
 impl SeenRoleBitset {

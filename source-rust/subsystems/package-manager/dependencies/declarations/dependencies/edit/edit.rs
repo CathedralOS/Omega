@@ -1,14 +1,18 @@
-/*
-Digest-bound, conservative edit plans for `build.omg` dependency declarations.
+// Digest-bound, conservative edit plans for `build.omg` dependency declarations.
+//
+// Given a command-owned `build.omg` source string, `planning` projects its current
+// dependency rows, locates an unconditional insertion or revision-literal span via `layout`,
+// renders escaped Omega statements via `rendering`, and re-projects the edited source to
+// verify the exact expected row sequence. Results classify as `Unchanged`,
+// `Automatic(BuildFileReplacement)`, or `Manual(BuildDependencyManualPatch)`. Every
+// proposed statement escapes caller-controlled strings as Omega literals so user input
+// cannot inject syntax or comments.
 
-`BuildDependencyEditPlan` distinguishes unchanged sources, automatic
-digest-bound replacements (`BuildFileReplacement`), and manual patch guidance
-(`BuildDependencyManualPatch`) when `build.omg` uses noncanonical signatures,
-inline insertion layouts or ambiguous revisions.
-Every proposed statement escapes caller-controlled strings as Omega literals,
-and executed Build discovery plus Product review validate the resulting meaning
-before publication.
-*/
+// This module never reads or writes the filesystem and never attempts heuristic rewrites of
+// noncanonical build signatures, inline closing-brace layouts, ambiguous matches, or
+// preparing-Build rows; those cases fall back to `Manual` patch guidance. Even after an
+// automatic edit is applied, executed Build discovery and Product review still validate the
+// final meaning before publication.
 
 mod layout;
 mod planning;
@@ -32,7 +36,7 @@ pub(crate) enum BuildDependencyEditPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BuildFileReplacement {
     build_path: PathBuf,
-    expected_sha256: [u8; 32],
+    expected_sha256: [u8; 32], // Digest of the exact input source; callers must verify before writing.
     replacement_source: String,
 }
 
@@ -65,7 +69,7 @@ impl BuildFileReplacement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BuildDependencyManualPatch {
     build_path: PathBuf,
-    expected_sha256: [u8; 32],
+    expected_sha256: [u8; 32], // Digest of the input source this guidance was computed against.
     reason: BuildDependencyManualReason,
     current_statement: Option<String>,
     proposed_statement: String,

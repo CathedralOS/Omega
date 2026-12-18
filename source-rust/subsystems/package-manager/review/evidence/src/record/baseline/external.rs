@@ -1,9 +1,4 @@
-// Validates that each external callable has one exact executable binding and a
-// matching public or private-external callable surface.
-//
-// The checked external owner admits one exact realization edge per machine;
-// full-row ordering alone would permit conflicting bindings for the same
-// callable coordinate, so we reject adjacent duplicate callable coordinates.
+// Validates one-to-one correspondence between external executable supplies and their saved callable surfaces.
 
 use crate::record::PackagePolicyBaseline;
 use crate::record::PackagePolicyCallableRole;
@@ -12,6 +7,7 @@ use crate::record::PackageReviewCallableSupply;
 
 impl PackagePolicyBaseline {
     pub(super) fn validate_external_associations(&self) -> Result<(), &'static str> {
+        // Full-row ordering alone would permit two different bindings for the same callable coordinate; reject adjacent duplicates.
         if self
             .external_supplies
             .windows(2)
@@ -74,6 +70,7 @@ impl PackagePolicyBaseline {
                 }
             }
         }
+        // Both `callables` and `external_supplies` are sorted by callable identity, so one forward cursor checks complete coverage.
         let mut supply_cursor = 0usize;
         for callable in &self.callables.callables {
             if callable.supply != PackageReviewCallableSupply::ExternalRealization {

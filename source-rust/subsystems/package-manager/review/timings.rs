@@ -1,11 +1,4 @@
-/*
-    We emit stage start notes and completion durations (`stage=<name>
-    micros=<elapsed>`) immediately on drop whenever `OMEGA_REVIEW_TIMINGS` is
-    set or a compile/check requests `--timings` through `requested`. Emitting
-    each stage immediately ensures that an interrupted or timed-out package
-    command retains completed stage timings and identifies which stage was still
-    running when the process terminated.
-*/
+// Unbuffered per-stage timing guards emitted to stderr when `OMEGA_REVIEW_TIMINGS` or `--timings` is active.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -72,6 +65,10 @@ impl StageTiming {
     }
 }
 
+// Emits immediately on drop rather than buffering so an interrupted or
+// timed-out command still leaves completed timings and the last `stage_started`
+// line on stderr. `ACTIVE` tracks nesting depth so `run_micros` fires only when
+// the outermost guard finishes.
 impl Drop for StageTiming {
     fn drop(&mut self) {
         let microseconds = u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX);

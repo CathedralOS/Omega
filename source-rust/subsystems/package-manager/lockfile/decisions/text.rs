@@ -1,4 +1,5 @@
-//! Encode and recover the bounded decision record for one source graph and comparison.
+// We encode and recover the bounded `omega-policy-decisions 2` text record for
+// one source graph and comparison.
 
 use super::{
     HistoricalPackagePolicyDecision, HistoricalPackagePolicyDecisionSubject as Subject,
@@ -141,6 +142,8 @@ impl HistoricalPackagePolicyDecisions {
         if count > limits.maximum_decisions {
             return Err(Error::DecisionLimitExceeded);
         }
+        // Reject impossible counts before allocating `decisions`: every decision
+        // line is at least as long as `"decision root-role accept\n"`.
         if count > body.len() / "decision root-role accept\n".len() {
             return Err(Error::InvalidFraming);
         }
@@ -209,6 +212,8 @@ fn parse_number(text: &str) -> Result<usize, Error> {
     if bytes.is_empty() || bytes.len() > 20 || (bytes.len() > 1 && bytes[0] == b'0') {
         return Err(Error::InvalidFraming);
     }
+    // Up to 19 decimal digits cannot overflow a 64-bit `usize`, avoiding
+    // checked arithmetic per digit; 20-digit inputs fall through to checked math.
     if usize::BITS >= 64 && bytes.len() <= 19 {
         let mut value = 0usize;
         for &byte in bytes {

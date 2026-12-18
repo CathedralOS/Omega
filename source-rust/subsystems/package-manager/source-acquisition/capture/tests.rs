@@ -1,3 +1,5 @@
+// Integration tests for `SourceFileSystem` capture joining, host symlink aliasing, and Windows verbatim prefix routing.
+
 use super::{CapturedSourceNode, CapturedSourceTree, SourceFileSystem};
 #[cfg(unix)]
 use std::path::Path;

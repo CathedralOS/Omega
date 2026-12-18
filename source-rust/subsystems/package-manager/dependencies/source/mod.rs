@@ -1,22 +1,22 @@
-/*
-    We resolve immutable source custody into one declared package source,
-    binding executed declarations and historical recovery behind this facade.
-    Each acquisition selects its entry from the captured tree.
+// We resolve immutable source custody into one declared package source, binding
+// executed declarations and historical recovery behind this facade. Each
+// acquisition selects its entry from the captured tree and pairs it with
+// recheckable selection evidence so later validation can verify the same
+// package root without re-fetching.
+//
+// We also define the shared value and error types for source custody:
+// `ResolvePackageSourceError` for resolution and Git-pin retention failures,
+// `PackageSourceMaterialization` for the exact package subtree exposed to
+// compilation (which may differ from the repository root when multiple
+// workspace members share one commit tree), and `PackageSourceNavigation`
+// (`Root` or `Member`) for navigating from an authenticated acquisition root
+// to a package root without embedding navigation into `PackageKey` or source
+// lineage identity.
 
-    We also define the core value and error types shared across source custody:
-    `ResolvePackageSourceError` for source resolution and Git-pin retention
-    failures, `PackageSourceMaterialization` for the exact package subtree
-    exposed to compilation (which may differ from the repository root when
-    multiple workspace members share one commit tree), and
-    `PackageSourceNavigation` (`Root` or `Member`) for operational navigation
-    from an authenticated acquisition root to a package root without embedding
-    navigation into `PackageKey` or source lineage identity.
-*/
-
-/*
-    Package source custody and acquisition belong to the package manager's
-    source resolution boundary (`resolution/source/mod.rs`).
-*/
+// Scope boundary: this module owns source acquisition, workspace catalog
+// selection, and custody retention. It does not parse lockfiles or decide
+// dependency graph reconciliation; callers hand us concrete source requests and
+// receive authenticated captures.
 
 mod acquisition;
 pub(crate) use acquisition::LocalWorkspaceMembers;
@@ -91,7 +91,7 @@ impl From<SourceResolveError> for ResolvePackageSourceError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageSourceMaterialization {
-    content: SourceContentDigest,
+    content: SourceContentDigest, // Digest over the exposed package subtree, not necessarily the repo root.
     file_count: usize,
     byte_count: u64,
 }

@@ -1,5 +1,4 @@
-// Named-text recovery restoring bounded typed policy meaning.
-// `PackagePolicyTextRecoveryLimits` pairs a text-expansion byte ceiling with the underlying policy owned-storage budget (shared by reconstructed binary storage, typed allocations, and canonical verification scratch while input and text verification stay borrowed).
+// Named-text policy framing scanner and binary-stream reconstructor sharing the caller's owned-storage budget.
 
 use crate::encoding::encode::encoder::text::{
     HEADER, MAXIMUM_MARKUP_DEPTH, MAXIMUM_TEXT_BYTES, Writer, label, render,
@@ -13,8 +12,8 @@ use std::str::FromStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackagePolicyTextRecoveryLimits {
-    maximum_text_bytes: usize,
-    policy: PackagePolicyRecoveryLimits,
+    maximum_text_bytes: usize, // Clamped to `MAXIMUM_TEXT_BYTES` at recovery entry.
+    policy: PackagePolicyRecoveryLimits, // Owned-storage budget shared across binary reconstruction, typed decode, and canonical scratch.
 }
 
 impl PackagePolicyTextRecoveryLimits {
@@ -42,6 +41,8 @@ impl PackagePolicyBaseline {
             return Err(PackagePolicyRecoveryError::InputTooLarge);
         }
         let mut policy_limits = limits.policy.bounded();
+        // Subtract the reconstructed binary buffer's reserved capacity from the owned-storage budget before decoding,
+        // then rerender against the borrowed input text so renamed fields or altered container shapes cannot pass.
         let (binary, reserved) = binary(text, policy_limits)?;
         policy_limits.maximum_owned_bytes = policy_limits
             .maximum_owned_bytes
@@ -116,6 +117,7 @@ impl<'text> Tokens<'text> {
         self.remaining.is_empty()
     }
 
+    // Borrows the raw quoted slice and computes its unescaped length in one pass so callers skip escape decoding when `decoded_len == encoded.len()`.
     pub(in crate::encoding::recovery) fn quoted(&mut self) -> Result<(&'text [u8], usize), Error> {
         self.whitespace();
         if self.remaining.first() != Some(&b'"') {
@@ -237,6 +239,7 @@ impl Reader<'_> {
             return Err(Error::AllocationLimitExceeded);
         }
         if required > self.reserved {
+            // Double capacity up to the tighter of `maximum_bytes` and `maximum_owned_bytes` so `try_reserve_exact` never exceeds caller limits.
             let desired = self
                 .reserved
                 .saturating_mul(2)

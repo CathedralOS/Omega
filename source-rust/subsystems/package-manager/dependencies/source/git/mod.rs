@@ -1,14 +1,12 @@
-/*
-    We resolve one Git request into exact package source custody: `request`
-    owns the acquisition and selection input, `recorded` recovers historical
-    revisions under accepted metadata, and `workspace` applies Omega
-    declaration semantics for named workspace members.
-*/
+// We resolve a Git package request into exact `PackageSourceCustody`:
+// `request` pairs a validated `GitSourceRequest` with its `PackageSelection`,
+// `recorded` recovers historical Git bytes under accepted lock metadata
+// without re-running `Build`, and `workspace` derives and revalidates
+// `GitWorkspaceSelectionPlan` commitments from executed workspace declarations.
 
-/*
-    Git package source resolution belongs to the package source boundary
-    (`resolution/source/git/mod.rs`).
-*/
+// Scope boundary: this module never executes `Build` or speaks to Git beyond
+// `build_consent::source_acquisition` APIs; live workspace execution and
+// per-operation caching live in `dependencies::source::acquisition`.
 
 mod recorded;
 mod request;

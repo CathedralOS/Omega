@@ -1,21 +1,16 @@
-// Complete selected conformance application (`PackagePolicyClosedConformanceApplication`),
-// independent of compiler replay receipts.
-//
-// Lifetime ordinals refer to the containing policy's ordered binder telescope,
-// and static argument categories preserve their order within the named
-// declaration's telescope (including independently typed const carriers).
+// Data model for closed conformance applications, const argument encodings, and realization rows.
 
 use crate::record::{PackageReviewNominalIdentity, PackageReviewTypeIdentity};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyClosedConformanceApplication {
     pub declaration: PackageReviewNominalIdentity,
-    pub lifetime_arguments: Vec<u32>,
-    pub type_arguments: Vec<PackageReviewTypeIdentity>,
-    pub const_arguments: Vec<PackagePolicyConformanceConstArgument>,
+    pub lifetime_arguments: Vec<u32>, // Ordinals into the containing policy's ordered binder telescope.
+    pub type_arguments: Vec<PackageReviewTypeIdentity>, // Declaration telescope order.
+    pub const_arguments: Vec<PackagePolicyConformanceConstArgument>, // Declaration telescope order, keeping independent const carriers.
     pub machine_arguments: Vec<PackageReviewNominalIdentity>,
     pub trait_identity: PackageReviewNominalIdentity,
-    pub trait_lifetime_arguments: Vec<u32>,
+    pub trait_lifetime_arguments: Vec<u32>, // Ordinals into the containing policy's ordered binder telescope.
     pub trait_arguments: Vec<PackageReviewTypeIdentity>,
     pub rows: Vec<PackagePolicyConformanceRow>,
 }

@@ -1,8 +1,9 @@
-// Closed structural identity of executable code supplied outside Omega, including foreign locators and evaluated import/syscall receipts.
+// Foreign executable locators (PE, ELF, Mach-O, Wasm) and external callable parameter records.
 
 use crate::record::PackageReviewTypeIdentity;
 use crate::record::accessors::field_projection_accessors;
 
+// Raw byte vectors preserve exact OS library and symbol names without forcing UTF-8 lossiness.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageReviewForeignLocator {
     PeByName {

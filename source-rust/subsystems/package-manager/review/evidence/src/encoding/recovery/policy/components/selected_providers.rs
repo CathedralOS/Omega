@@ -1,4 +1,13 @@
-// Full typed selected-provider recovery with one aggregate reader budget.
+// Bounded recovery of selected-provider plans, rows, and declaration families.
+//
+// `PackagePolicySelectedProviders` enters through `recover_canonical_component!`
+// with structural validation on one shared `Reader` budget. This file decodes
+// the package/target envelope, provider plans, per-method rows, and complete
+// declaration families, while its submodules decode service method entries
+// (`service`), method signatures (`signature`), service authority/progress
+// premises (`authority`), and target bindings (`bindings`). `target` validates
+// the profile identity string directly against `TargetProfile::ALL` before
+// returning.
 
 use crate::encoding::recovery::policy::identity::service;
 use crate::record::{

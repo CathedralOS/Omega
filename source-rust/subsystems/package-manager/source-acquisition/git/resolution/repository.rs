@@ -1,11 +1,5 @@
-// Commit and root-tree selection, bounded fetching, and commit authentication
-// (`inspect_verified_git_cache_entry`) inside a verified Git cache entry.
-//
-// For unpinned full-OID requests on an existing cache entry, we probe exact
-// object availability first because an earlier failed fetch may have left a
-// healthy empty repository. Before running `git fetch`, we snapshot the
-// canonical `config` bytes and restore them afterward (even if `fetch` fails)
-// so Git's internal config writes never poison a reusable cache entry.
+// Selects, optionally fetches, and authenticates the target commit and root
+// tree inside a verified Git cache entry for `git::resolution`.
 
 use crate::source_acquisition::error::SourceResolveError;
 use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
@@ -60,6 +54,8 @@ pub(super) fn inspect_verified_git_cache_entry<Evidence>(
         GitRevisionSelection::Exact(revision) => {
             exact_revision_needs_fetch(executor, &repository, canonical_config, revision, limits)?
         }
+        // Probe exact object availability for unpinned full-OID requests on an
+        // existing cache because an earlier failed fetch may have left an empty repo.
         GitRevisionSelection::Ordinary(None) if !fetch_remote && is_object_id(requested_rev) => {
             needs_verify_after_probe = true;
             matches!(
@@ -76,6 +72,8 @@ pub(super) fn inspect_verified_git_cache_entry<Evidence>(
         if let Err(error @ SourceResolveError::GitCleanupFailed { .. }) = fetched {
             return Err(error);
         }
+        // Restore the canonical `config` even when `git fetch` fails so Git's
+        // internal config writes never poison a reusable cache entry.
         repository.restore_canonical_config(canonical_config)?;
         fetched?;
         repository.verify_current(limits)?;

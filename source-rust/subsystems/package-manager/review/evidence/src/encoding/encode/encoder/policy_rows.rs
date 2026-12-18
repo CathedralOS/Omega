@@ -1,4 +1,5 @@
-// Allocation-free sizing and exact-reservation dual row output for package policy rows.
+// Implements allocation-free sizing (`row_measure`) and exact-reservation dual
+// binary/text emission (`row_output`) on `Encoder` for package policy rows.
 use super::{Encoder, PackageReviewEncodingError, text::Writer};
 
 impl Encoder<'_> {

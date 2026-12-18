@@ -1,6 +1,33 @@
 //! Review the packages in one resolved source closure. The first pass discovers consumer
 //! bindings and the second records evidence against those bindings. Both share the same accounting.
 
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We drive two-pass candidate review (`review_resolved_packages`) over one
+// `ExactTargetPackageSourceClosure` using a single `PackageBuildSession` so
+// resource accounting accumulates across both passes:
+//   1. Discovery pass: derives the `PackageOccurrenceRoster` and reviews every
+//      package occurrence in dependency-first order (`occurrences.rs` /
+//      `occurrences/fresh.rs`), retaining checked source reviews and products
+//      for potential reuse.
+//   2. Bound pass: extracts non-authoritative semantic-binding proposals from
+//      the discovery pass (`semantic_bindings.rs`). If no bindings were
+//      discovered, discovery's reviews are final. Otherwise we run a second
+//      pass with those bindings attached, carrying forward unchanged
+//      occurrences and reusing discovery's checked source judgment whenever
+//      only downstream bindings changed.
+//
+// Eligible immutable bundled dependencies (`bundled_review_store.rs`) can hit
+// `bundled-review-store/v1` and skip live Product review after full custody,
+// digest, and canonical-policy verification.
+
+// Scope Boundary
+//
+// This module produces a fresh `CompilerIssuedPackageReviewSet` bound to
+// resolver-owned source custody (`custody.rs`, `review_set.rs`). It does not
+// compare candidate reviews against an accepted lockfile baseline
+// (`review/compare`) or resolve user accept/reject decisions (`review/decision`).
+
 mod bundled_review_store;
 mod custody;
 mod error;
@@ -32,7 +59,7 @@ pub(crate) use crate::build_session::PackageSourceBindings;
 #[derive(Clone, Copy)]
 pub(crate) struct CandidateReview<'request, 'closure> {
     pub target_closure: &'request ExactTargetPackageSourceClosure<'closure>,
-    pub root_build_snapshot: Option<&'request BuildSnapshotRequest>,
+    pub root_build_snapshot: Option<&'request BuildSnapshotRequest>, // Applied only to the closure root; dependencies always use activation snapshots.
 }
 
 pub(crate) fn review_resolved_packages(

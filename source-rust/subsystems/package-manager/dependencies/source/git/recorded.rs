@@ -17,6 +17,8 @@ use build_consent::source_acquisition::{
 };
 use std::sync::Arc;
 
+// Accepted metadata from the lock/subject; verified against the recovered
+// snapshot before `PackageSourceCustody` is returned.
 pub(crate) struct RecordedGitPackage<'record> {
     pub key: &'record PackageKey,
     pub resolution: &'record ImmutableSourceResolution,

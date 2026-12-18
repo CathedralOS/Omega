@@ -1,6 +1,4 @@
-//! A pending package command retains its staged declaration, input selection
-//! and editable Build-review findings. Once the Build has returned, the same
-//! record also pins its resolved source graph for Product review and publication.
+// Canonical serialization and recovery for `PendingPackageChange` (`build/package-manager/proposal`).
 
 use super::PackageCommandKind;
 use crate::hex_digest;
@@ -38,7 +36,7 @@ fn read_digest(text: &str) -> Result<[u8; 32], String> {
     hex_digest(text).ok_or("package proposal digest must be 64 lowercase hexadecimal digits".into())
 }
 
-const HEADER: &str = "omega-package-proposal 3";
+const HEADER: &str = "omega-package-proposal 3"; // @Volatile: bump version if proposal framing fields or order change.
 const MAXIMUM_TEXT_BYTES: usize = 128 * 1024 * 1024;
 const MAXIMUM_TARGETS: usize = 32;
 const MAXIMUM_BUILD_INPUTS: usize =
@@ -48,15 +46,15 @@ const MAXIMUM_BUILD_INPUT_PATH_BYTES: usize =
 
 pub(super) struct PendingPackageChange {
     pub kind: PackageCommandKind,
-    pub before_build: [u8; 32],
-    pub before_lock: Option<[u8; 32]>,
-    pub original_content: [u8; 32],
+    pub before_build: [u8; 32], // Content digest of `build.omg` when the proposal was created.
+    pub before_lock: Option<[u8; 32]>, // Content digest of `omega.lock`, or `None` when no accepted lock existed.
+    pub original_content: [u8; 32],    // Content digest of the pre-edit project source tree.
     pub proposed_build: String,
-    pub source: Option<CanonicalSourceClosureSubject>,
-    pub refresh: Option<Vec<[u8; 32]>>,
-    pub build_requests: super::restricted_build::Requests,
-    pub targets: Vec<TargetProfile>,
-    pub build_inputs: Option<BuildSourceCaptureRequest>,
+    pub source: Option<CanonicalSourceClosureSubject>, // `None` during a pre-action Build-review pause; `Some` once graph resolution completes.
+    pub refresh: Option<Vec<[u8; 32]>>, // `None` refreshes all pins; `Some(sorted digests)` refreshes only those packages (must be `Some([])` once `source` is `Some`).
+    pub build_requests: super::restricted_build::Requests, // Sorted `(key, description)` restricted Build findings already surfaced.
+    pub targets: Vec<TargetProfile>, // Canonically name-sorted target set; `targets[0]` is the source-closure target.
+    pub build_inputs: Option<BuildSourceCaptureRequest>, // Scoped root build-input selection pinned so `--resume` never widens it.
 }
 
 impl PendingPackageChange {

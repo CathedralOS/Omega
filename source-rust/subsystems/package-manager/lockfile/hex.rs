@@ -1,9 +1,12 @@
-// Shared lowercase-hex display wrapper (`Hex`) and 64-digit SHA-256 hex parser (`hex_digest`) for reports and lockfile text.
+// We provide the lowercase-hex display wrapper (`Hex`) and strict lowercase
+// SHA-256 hex encoders/decoders shared by reports and lockfile text.
 
 use std::fmt;
 
 const LOWER_HEX: &[u8; 16] = b"0123456789abcdef";
 
+// Sentinel `0xff` marks invalid bytes (including uppercase hex) so
+// `(high | low) & 0xf0 != 0` validates a whole nibble pair in one branch.
 const LOWER_HEX_NIBBLE: [u8; 256] = {
     let mut table = [0xffu8; 256];
     let mut digit = 0usize;

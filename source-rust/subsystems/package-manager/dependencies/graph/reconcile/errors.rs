@@ -1,3 +1,5 @@
+// Defines traversal limits, custody conflict records, and resolution error types for source-closure reconciliation.
+
 use super::DependencyRequestPath;
 #[cfg(test)]
 use crate::declarations::dependencies::read::DependencySourceRequest;
@@ -23,9 +25,9 @@ pub(crate) struct PackageSourceClosureConflict {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PackageSourceClosureLimits {
-    pub max_packages: usize,
-    pub max_dependency_requests: usize,
-    pub max_depth: usize,
+    pub max_packages: usize, // Ceiling on distinct accepted packages in the closure.
+    pub max_dependency_requests: usize, // Ceiling on total dependency edges requested across all packages.
+    pub max_depth: usize,               // Maximum root-to-package dependency hop depth.
 }
 
 impl Default for PackageSourceClosureLimits {

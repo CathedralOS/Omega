@@ -1,5 +1,10 @@
-// Git source acquisition tests organized by resolver invariant, binding
-// fixture storage to the selected system Git executable for deterministic runs.
+// Integration test suite for Git source acquisition, partitioned by resolver
+// invariant (`exact_revision`, `exact_workspace`, `request`, `root_pin`,
+// `snapshot`, `tree_session`, `validation`, and `workspace`).
+//
+// `fixture_storage` binds each test's hardened `SourceResolver` base to the
+// explicitly selected system Git executable so every test runs deterministically
+// against the same Git binary without probing ambient PATH state.
 
 use super::cache::identity::*;
 use super::executable::test_system_git_executor;

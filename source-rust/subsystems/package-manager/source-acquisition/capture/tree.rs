@@ -1,4 +1,4 @@
-//! A package-relative source tree with explicit parents and contained link resolution.
+// Package-relative immutable source tree (`CapturedSourceTree`) with explicit parent directories, contained symlink resolution, and lazily cached UTF-8 views.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -15,7 +15,7 @@ pub enum CapturedSourceNode {
 
 #[derive(Default)]
 pub struct CapturedSourceTree {
-    entries: Vec<(PathBuf, CapturedSourceNode)>,
+    entries: Vec<(PathBuf, CapturedSourceNode)>, // Strictly sorted unique canonical relative paths; every ancestor is an explicit `Directory`.
     // Lazily validated UTF-8 views indexed alongside `entries` so repeated
     // reads share one `Arc<str>` without re-validating or copying bytes.
     utf8_views: Box<[OnceLock<Option<Arc<str>>>]>,
@@ -345,6 +345,8 @@ impl CapturedSourceTree {
         }
     }
 
+    // Caller must pass an `Arc<str>` backed by the exact same allocation as the
+    // stored `File` bytes (asserted below) so `utf8_views` never diverges from `entries`.
     pub(crate) fn retain_text(&self, path: &Path, text: Arc<str>) {
         let index = self.get_index(path).expect("selected file");
         let CapturedSourceNode::File { bytes, .. } = &self.entries[index].1 else {

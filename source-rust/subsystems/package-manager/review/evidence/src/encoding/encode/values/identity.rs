@@ -1,5 +1,4 @@
-// Canonical encoding for nominal identities, selection owners, callable supply tags, and target contexts.
-// `encode_selection_owner` encodes the wire shape shared by calling-opaque and representation policies (identical owner tags, differing only in the unresolved-ownership context label), while `encode_target_context` records authored scope as inert disclosure independent of selected-provider authority.
+// Support module encoding nominal identities, applied service/provider receivers, selection owners, callable supplies, and target contexts.
 
 use super::super::encoder::Encoder;
 use crate::encoding::PackageReviewEncodingError;
@@ -33,7 +32,7 @@ pub(crate) fn encode_nominal(
     encoder.field("path", |encoder| encoder.string(&identity.path))
 }
 
-/// Plain services use the nominal encoding. Tag 2
+/// Plain services use the nominal encoding (owner tags 0 and 1). Tag 2
 /// introduces an applied service and frames its original declaration separately.
 pub(crate) fn encode_service(
     encoder: &mut Encoder,
@@ -57,8 +56,8 @@ pub(crate) fn encode_service_receiver(
     }
 }
 
-/// Plain providers keep the nominal encoding. Tag 2 frames an applied provider
-/// declaration alongside its complete static arguments.
+/// Plain providers keep the nominal encoding (owner tags 0 and 1). Tag 2 frames
+/// an applied provider declaration alongside its complete static arguments.
 pub(crate) fn encode_provider_receiver(
     encoder: &mut Encoder,
     declaration: &PackageReviewNominalIdentity,
@@ -74,6 +73,7 @@ pub(crate) fn encode_provider_receiver(
     }
 }
 
+// Shared by calling-opaque and representation policies: identical owner wire tags, differing only in the unresolved-ownership error label.
 pub(in crate::encoding) fn encode_selection_owner(
     encoder: &mut Encoder,
     owner: &PackageReviewNominalOwner,
@@ -117,6 +117,7 @@ pub(crate) fn encode_supply(
     Ok(())
 }
 
+// Target context records authored scope as inert disclosure, independent of selected-provider authority.
 pub(in crate::encoding::encode) fn encode_target_context(
     encoder: &mut Encoder,
     context: &crate::record::PackagePolicyTargetContext,

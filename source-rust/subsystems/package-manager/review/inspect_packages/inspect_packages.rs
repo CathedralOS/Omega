@@ -1,13 +1,17 @@
-/*
-Observational project package inspection (`omega packages`).
-
-`PackageInspectionTransaction` holds the original project file transaction throughout
-inspection without recovering pending publications or altering proposal files.
-`PreparedPackageInspection` acquires the shared source graph once across all admitted
-targets, compares each target's fresh compiler findings against its accepted baseline
-in `omega.lock`, and verifies at `finish` that neither `build.omg` nor `omega.lock`
-changed while inspection ran.
-*/
+// Observational project package inspection (`omega packages`).
+//
+// We drive inspection through a strict two-phase transaction:
+// `PackageInspectionTransaction::prepare` reads `(build.omg, omega.lock)` upfront
+// and selects the ordered target list, then `PreparedPackageInspection` acquires
+// the shared source graph once across all admitted targets, tags it with an
+// `Arc<InspectionIdentity>` token so sources from another inspection cannot be
+// mixed in, steps through each target in order via `review_target` while staying
+// under `MAXIMUM_REPORT_BYTES`, and re-reads `(build.omg, omega.lock)` at `finish`
+// to reject concurrent edits that happened while inspection ran.
+//
+// Scope boundary: this module is strictly observational. It never recovers
+// pending publications, alters proposal or lock files, refreshes Git selectors,
+// or resolves review decisions (`requires_decision` is reported only).
 
 use crate::dependencies::LOCAL_PROJECT_CONTEXT;
 use package_compilation::build_execution::{BuildSnapshotCapture, BuildSnapshotRequest};
@@ -115,14 +119,14 @@ impl PackageInspectionTransaction {
 }
 
 pub struct PreparedPackageInspection<'inspection> {
-    identity: Arc<InspectionIdentity>,
+    identity: Arc<InspectionIdentity>, // Pointer-compared against `PackageInspectionSources` to prevent cross-session mixups.
     transaction: &'inspection PackageInspectionTransaction,
-    before: (Vec<u8>, Option<Vec<u8>>),
+    before: (Vec<u8>, Option<Vec<u8>>), // Snapshot of `(build.omg, omega.lock)` bytes verified unchanged in `finish`.
     accepted: Option<PackageLock>,
-    targets: Vec<TargetProfile>,
+    targets: Vec<TargetProfile>, // Ordered, deduplicated targets that `review_target` must visit sequentially.
     storage: Result<CommandStorage<'inspection>, PackageInspectionError>,
     build_snapshot: Option<BuildSnapshotRequest>,
-    completed_targets: usize,
+    completed_targets: usize, // Cursor into `targets`; must reach `targets.len()` before `finish`.
     outcome: PackageInspectionOutcome,
 }
 

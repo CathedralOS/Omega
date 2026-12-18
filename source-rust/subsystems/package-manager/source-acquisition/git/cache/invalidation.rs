@@ -67,6 +67,7 @@ pub(crate) fn invalidate_git_cache_entry_from_open_parent(
             "Git cache entry changed while opening it for invalidation",
         ));
     }
+    // Treat an already-absent metadata record as already invalidated.
     match entry_directory.remove_file(GIT_CACHE_METADATA) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

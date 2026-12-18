@@ -1,5 +1,5 @@
-//! Resolve a full commit, optionally checking its tree against an independent record.
-//! Online resolution fetches the commit when missing. Offline resolution uses retained objects.
+// Exposes exact-commit Git resolution with offline or fetch-on-miss acquisition
+// for `git::resolution`.
 
 use crate::source_acquisition::error::SourceResolveError;
 use crate::source_acquisition::git::executable::selection::PrimaryGitSelection;
@@ -14,8 +14,8 @@ use super::selection::{ExactGitRevision, GitRevisionSelection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitExactRevisionAcquisition {
-    Offline,
-    AllowFetch,
+    Offline,    // Use retained objects only; fail with `GitExactRevisionUnavailable` if missing.
+    AllowFetch, // Fetch the recorded commit when missing from the retained repository.
 }
 
 pub fn resolve_git_source_at_revision_in_lane(

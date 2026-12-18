@@ -1,4 +1,5 @@
-// Canonical wire framing and resource budget for the composed package policy baseline.
+// Encodes the composed `PackagePolicyBaseline` wire framing, semantic
+// dependencies, boundary applications, and restricted build requests.
 
 use super::encoder::Encoder;
 use super::{
@@ -236,7 +237,8 @@ pub(super) fn native_application(
     Ok(())
 }
 
-// Canonical baseline verification encoding using preallocated recovery scratch capacity.
+// Re-encodes a recovered baseline into an exact-capacity buffer so recovery
+// verification catches any byte-length or canonical-encoding drift immediately.
 
 #[cfg(any(test, feature = "full-policy-recovery"))]
 impl PackagePolicyBaseline {
@@ -497,9 +499,12 @@ pub(in crate::encoding::encode::baseline) fn profile(
     })
 }
 
+// Formats `SocketAddr` into a fixed stack buffer so encoding datagram peers
+// never allocates on the heap; 64 bytes covers the longest IPv6 bracketed
+// address plus 5-digit port (47 bytes max).
 struct SocketAddressBuffer {
     bytes: [u8; 64],
-    len: usize,
+    len: usize, // Valid UTF-8 prefix length written by the most recent `format` call.
 }
 
 impl SocketAddressBuffer {

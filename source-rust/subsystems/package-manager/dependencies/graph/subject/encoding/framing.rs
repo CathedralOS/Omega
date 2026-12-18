@@ -1,5 +1,5 @@
-// We provide canonical byte framing, hexadecimal conversion, and
-// domain-separated subject fingerprinting under a bounded allocation budget.
+// We provide bounded canonical byte framing and domain-separated subject
+// fingerprinting under a shared allocation budget.
 
 use super::super::SOURCE_CLOSURE_SUBJECT_FINGERPRINT_DOMAIN;
 use super::super::usage::Budget;
@@ -13,13 +13,13 @@ pub(in super::super) fn fingerprint(bytes: &[u8]) -> CanonicalSourceClosureSubje
 }
 
 pub(super) struct Encoder<'budget> {
-    bytes: Vec<u8>,
-    length: usize,
+    bytes: Vec<u8>, // Empty when `counting` is true.
+    length: usize,  // Logical byte count emitted so far, tracked even in `counting` mode.
     budget: &'budget mut Budget,
-    maximum: usize,
-    reserved: usize,
-    counting: bool,
-    failed: bool,
+    maximum: usize,  // Hard record-byte ceiling checked before every write.
+    reserved: usize, // Capacity already charged to `budget` and reserved in `bytes`.
+    counting: bool,  // Dry-run mode: checks length bounds without allocating or charging `budget`.
+    failed: bool, // Sticky latch so callers can stream fixed fields and `check()` once at the end.
 }
 
 impl<'budget> Encoder<'budget> {

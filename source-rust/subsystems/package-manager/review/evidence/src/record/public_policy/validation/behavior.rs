@@ -1,4 +1,4 @@
-// Public API operational behavior, crash route, reach, invocation, and termination validation.
+// Structural validation for public API crash routes, service reach, synchronous invocations, and termination premises.
 
 use super::{Result, Scope};
 use crate::record::PackagePolicyCrashGuard;
@@ -60,12 +60,15 @@ pub(super) fn crash(
     nesting: usize,
 ) -> Result {
     ordered_by(routes, |a, b| a.cause.cmp(&b.cause))?;
+    // Crash routes guard abnormal exits before any return value exists, so `result` is out of scope.
     let scope = Scope {
         result: false,
         ..*scope
     };
     for route in routes {
         ordered(&route.alternative_guards)?;
+        // `alternative_guards` is sorted and `Truth` orders first, so a leading `Truth` alongside
+        // other alternatives means those extra guards are redundant.
         if route.alternative_guards.is_empty()
             || (route.alternative_guards.len() != 1
                 && matches!(

@@ -1,10 +1,5 @@
-// Opaque final provenance observation for one local-source resolution.
-//
-// `issue_local_source_resolution_observation` hashes the domain tag, schema
-// version, snapshot and custody policies, requested/canonical/publication/
-// snapshot roots, file and byte counts, content identity, limits, and custody
-// identity. On Windows, `hash_path` length-frames the UTF-16 wide unit count as
-// a canonical little-endian `u64` before hashing each unit.
+// Computes the opaque provenance digest (`LocalSourceResolutionObservation`)
+// for one completed local-source snapshot resolution in the `local` module.
 
 use std::path::Path;
 
@@ -86,6 +81,8 @@ fn hash_path(
         use std::os::windows::ffi::OsStrExt;
         hash_field(hasher, b"windows-path");
         let units = path.as_os_str().encode_wide().collect::<Vec<_>>();
+        // Length-frame the UTF-16 wide unit count as canonical little-endian
+        // `u64` before hashing each unit so adjacent paths cannot collide.
         hash_u64(
             hasher,
             u64::try_from(units.len()).expect("compiler-owned source ceilings fit canonical u64"),

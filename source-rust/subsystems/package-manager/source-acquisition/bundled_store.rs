@@ -1,7 +1,4 @@
-/*
-Custody-verified private store for immutable bundled Build/Product records and
-pre-checked core state beneath `<current_user_cache_base()>/CathedralOS/Omega/`.
-*/
+// Custody-verified private artifact store (`PrivateArtifactStoreRoot`) with atomic staging and bounded LRU eviction under `<current_user_cache_base()>/CathedralOS/Omega/`.
 
 use super::SourceResolveError;
 use super::custody::platform::verify_capability_cache_node_owner_and_mode;
@@ -77,9 +74,9 @@ pub fn format_hex_digest(digest: &[u8; 32]) -> String {
 
 /// Private, custody-verified directory under `<current_user_cache_base()>/CathedralOS/Omega/<lane>`.
 pub struct PrivateArtifactStoreRoot {
-    root: PathBuf,
-    dir: CapabilityDirectory,
-    max_bytes: u64,
+    root: PathBuf, // Canonical lane directory path used for diagnostics and custody re-checks.
+    dir: CapabilityDirectory, // Retained capability handle bound to `root` at open time.
+    max_bytes: u64, // LRU eviction cap in bytes; `u64::MAX` disables pruning.
 }
 
 impl PrivateArtifactStoreRoot {
@@ -416,6 +413,7 @@ fn parse_cache_max_bytes(raw: Option<&str>) -> u64 {
         .unwrap_or(DEFAULT_CACHE_MAX_BYTES)
 }
 
+// Computes `floor(max_bytes * 3 / 4)` without overflowing `u64` on large caps.
 const fn cache_high_water_bytes(max_bytes: u64) -> u64 {
     (max_bytes / CACHE_HIGH_WATER_DENOMINATOR) * CACHE_HIGH_WATER_NUMERATOR
         + ((max_bytes % CACHE_HIGH_WATER_DENOMINATOR) * CACHE_HIGH_WATER_NUMERATOR)

@@ -10,6 +10,8 @@ pub(crate) enum PackageSourceSelectionEvidence {
     Root,
     GitWorkspace(GitWorkspaceSelectionEvidence),
     HistoricalGit {
+        // Kept alive for the lifetime of the selection so historical old-source
+        // comparisons retain custody of the resolved Git checkout.
         _source: std::sync::Arc<build_consent::source_acquisition::ResolvedGitSource>,
     },
 }

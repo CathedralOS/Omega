@@ -1,16 +1,4 @@
-/*
-Capability-rooted cache tree and ancestry verification (`StorageCustodyKind`,
-`StorageCustodyMeasurement`, `verify_cache_custody`, and
-`verify_retained_cache_custody_root`).
-
-`verify_retained_cache_custody_root` uses a single no-follow open to reconcile
-classification metadata, macOS extended ACL facts, and the retained directory
-identity so no replacement can land between separate opens. `verify_cache_ancestry`
-walks from the filesystem/drive root down, opening each ancestor from its
-already-verified parent handle. `verify_cache_custody_from_open_root` enforces
-entry (`CACHE_CUSTODY_ENTRY_LIMIT`), depth (`CACHE_CUSTODY_DEPTH_LIMIT`), and
-logical resident byte ceilings across the entire cache tree.
-*/
+// Capability-rooted cache ancestry and tree custody verification enforcing entry, depth, and resident-byte ceilings.
 
 use super::lock::same_classified_file_identity;
 use super::platform::ClassifiedMetadata;
@@ -166,6 +154,9 @@ pub(crate) fn verify_cache_custody_root(
     verify_windows_open_cache_directory_identity(kind, root, &metadata)
 }
 
+// Reconciles classification metadata, macOS extended ACLs, and retained
+// directory identity through one no-follow open so no swap can land between
+// separate opens.
 pub(crate) fn verify_retained_cache_custody_root(
     root: &Path,
     kind: StorageCustodyKind,
@@ -245,6 +236,9 @@ fn verify_retained_cache_directory(
     Ok(())
 }
 
+// Walks from `/` down so every ancestor is verified to be a concrete directory
+// owned by the effective user or root and not group/other-writable without the
+// sticky bit (`0o1000`).
 #[cfg(unix)]
 fn verify_cache_ancestry(kind: StorageCustodyKind, root: &Path) -> Result<(), SourceResolveError> {
     use std::os::unix::fs::MetadataExt;

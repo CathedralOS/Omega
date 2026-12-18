@@ -1,8 +1,19 @@
-/*
-Canonical package-review framing and semantic row encoding.
+// Canonical package-review framing, semantic row projection, and membership
+// traversal over `crate::record` policy structures.
+//
+// All persistence and validation outputs — binary baselines, canonical text,
+// receipt-free policy rows, and source-graph package membership checks — walk
+// the exact same encoder functions through `encoder::Encoder`. That single
+// traversal guarantees every output shares one field order, tag numbering, and
+// aggregate byte/element/depth budget. Subordinate encoders split by evidence
+// family (`declarations`, `public_api`, `callable_policy`, `selected_providers`,
+// `calling`, `representation`, `terminal_permissions`, and `values`), while
+// `type_identity_in_scope` threads enclosing lifetime binder counts into the
+// membership observer when encoding declaration signatures.
 
-We coordinate deterministic binary and text emission for the package policy baseline, component policies, and receipt-free review rows (`policy_rows`). Subordinate evidence-family encoders live under `values` and `declarations` so every persistence product shares one canonical field ordering and resource budget.
-*/
+// Scope boundary: this module only encodes and validates already-constructed
+// `crate::record` values. Wire decoding lives in sibling `decode`, and review
+// decision rendering or acceptance policy lives outside `evidence`.
 
 mod baseline;
 mod callable_policy;

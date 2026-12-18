@@ -1,15 +1,19 @@
-/*
-Source-scoped historical policy decisions and their bounded text representation.
+// We record source-scoped historical policy decisions and their bounded
+// canonical text representation for one exact source subject (including its
+// target). Complete-policy subjects (`RootRole`, `SourceReplacement`, and
+// `Row`) are keyed by comparison digests rather than candidate-graph indices so
+// removed packages and replaced roots need no invented owner.
+//
+// `capture_policy` in `policy.rs` snapshots a complete `PackagePolicyResolution`
+// under the byte and count ceilings, and `text.rs` serializes and recovers the
+// `omega-policy-decisions 2` text framing while enforcing strict ascending
+// subject order and bounded owned-byte usage.
 
-`HistoricalPackagePolicyDecisions` records inert policy history for one exact
-source subject, including its target. Recovery trusts the project's authors to
-record decisions and validates structure and source association rather than
-whether an audit occurred. Complete-policy subjects (`RootRole`,
-`SourceReplacement`, and `Row`) do not index the candidate graph so removed
-packages and replaced roots need no invented owner. There is deliberately no
-conversion to a fresh root-policy resolution: rejections remain rejections and
-merely recording one cannot permit its publication.
-*/
+// Scope boundary: this module stores inert historical intent only. Recovery
+// validates structure and source association rather than whether an audit
+// occurred, and we deliberately provide no conversion back to a fresh
+// root-policy resolution — rejections stay rejections, and recording a decision
+// cannot by itself authorize publication.
 
 mod policy;
 mod text;
@@ -36,7 +40,7 @@ pub(crate) struct HistoricalPackagePolicyDecisions {
     source_subject: CanonicalSourceClosureSubjectFingerprint,
     baseline_source_subject: Option<[u8; 32]>,
     comparison: [u8; 32],
-    decisions: Vec<HistoricalPackagePolicyDecision>,
+    decisions: Vec<HistoricalPackagePolicyDecision>, // Strictly sorted by `subject` with no duplicates.
 }
 
 impl HistoricalPackagePolicyDecisions {

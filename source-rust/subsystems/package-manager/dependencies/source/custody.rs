@@ -22,14 +22,14 @@ use std::sync::{Arc, OnceLock};
 pub(crate) struct PackageSourceCustody {
     key: PackageKey,
     role: BuildDeclarationKind,
-    resolution: ImmutableSourceResolution,
+    resolution: ImmutableSourceResolution, // Must match `key.source_lineage()`; asserted in `from_resolved_parts`.
     materialization: PackageSourceMaterialization,
     pub(crate) snapshot_root: PathBuf,
     captured_source: Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     // Derived from the immutable capture. Clones used to re-root the same
     // resolved graph share the canonical metadata, never a live path lookup.
     captured_binding: Arc<OnceLock<PackageSourceBinding>>,
-    preparing_source: Option<package_compilation::CapturedLocalSource>,
+    preparing_source: Option<package_compilation::CapturedLocalSource>, // Set when `captured_source` came from a successor Build so `matches_acquisition` still checks the original acquisition.
     pub(crate) build_entries: package_compilation::PackageBuildEntries,
     navigation: PackageSourceNavigation,
     selection_evidence: PackageSourceSelectionEvidence,

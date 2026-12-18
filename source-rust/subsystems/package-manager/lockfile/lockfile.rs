@@ -1,12 +1,22 @@
-/*
-Persistent project consent and its exact accepted compilation inputs.
+// We own `PackageLock`, the persistent project consent record (`omega.lock`)
+// and its accepted compilation inputs. Each `PackageLockTarget` section retains
+// one immutable source closure, compact occurrence acceptance rows,
+// occurrence-scoped semantic and native bindings, compiler identity, and
+// historical policy decisions. Validation enforces strict canonical target
+// ordering, identical source graphs across every target section, exact
+// occurrence coverage derived from the source closure, and aggregate resource
+// ceilings across all sections.
+//
+// Submodules split the work into acceptance rows (`acceptance.rs`), accepted
+// compilation inputs (`compilation.rs`), historical decisions (`decisions/`),
+// closure-derived occurrence rosters (`occurrences.rs`), text framing
+// (`text/`), structural validation (`validation.rs`), and journaled on-disk
+// publication (`publication/`).
 
-Each target section in `PackageLock` (`PackageLockTarget`) retains the immutable
-source graph, compact exact acceptance rows, occurrence-scoped semantic bindings,
-compiler identity, and historical policy decisions. Recovery validates these records
-without source acquisition or compiler execution; ordinary compilation must verify
-source and compiler identity before admitting the retained inputs.
-*/
+// Scope boundary: recovery validates structural integrity and cross-target
+// agreement without acquiring sources or running the compiler. Ordinary
+// compilation must still verify live source custody and compiler identity
+// before admitting any retained inputs from a recovered lock.
 
 mod acceptance;
 mod compilation;
@@ -235,7 +245,7 @@ impl PackageLockTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageLock {
-    targets: Vec<PackageLockTarget>,
+    targets: Vec<PackageLockTarget>, // Nonempty, strictly ascending by target identity, sharing one source graph.
 }
 
 impl PackageLock {
@@ -340,6 +350,8 @@ impl PackageLock {
     }
 }
 
+// Check endpoints first so 1-2 element slices and out-of-range keys return
+// immediately without entering `binary_search_by`.
 fn find_sorted_by_key<T, K: Ord>(
     entries: &[T],
     target: &K,

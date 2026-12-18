@@ -281,6 +281,9 @@ pub(super) fn read_lineage(
         }
         _ => return Err(Error::new("unknown text source lineage")),
     };
+    // Reconstruct the canonical locator string and re-parse it through
+    // `SourceLineage::git` so every transport, host, port, and path rule is
+    // re-checked on recovery.
     reader.budget.charge(
         SourceLineage::git_recovery_owned_bytes(&locator)
             .ok_or_else(|| Error::new("Git lineage recovery allowance overflow"))?,

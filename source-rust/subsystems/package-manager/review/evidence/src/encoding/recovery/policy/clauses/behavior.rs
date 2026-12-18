@@ -1,4 +1,4 @@
-// Bounded recovery for synchronous invocation summaries.
+// Support module recovering synchronous invocation summaries and projected parameter paths under the shared reader budget.
 
 use super::{Error, reader::Reader};
 use crate::encoding::recovery::policy::identity::service;

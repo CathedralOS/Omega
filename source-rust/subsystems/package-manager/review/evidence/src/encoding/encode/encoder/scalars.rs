@@ -1,4 +1,5 @@
-// Scalar field forms and little-endian primitive/byte/string payload writers for `Encoder`.
+// Implements scalar field wrappers and little-endian primitive, byte, and
+// length-prefixed string writers on `Encoder`.
 
 use super::{Encoder, PackageReviewEncodingError};
 use semantic_vocabulary::PackageKeyIdentity;

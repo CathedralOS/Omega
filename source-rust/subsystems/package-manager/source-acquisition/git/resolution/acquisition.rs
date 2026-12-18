@@ -1,16 +1,5 @@
-// Retained Git cache entry acquisition, reuse, error reconciliation, and lane
-// custody verification.
-//
-// `resolve_git_source_from_retained_cache` holds the bare repository cache
-// entry in the first retained lane while verifying every participating lane's
-// path identity before and after the resolution (so a lane that moved mid-run
-// outranks the resolution result). `with_git_repository_from_retained_cache`
-// runs under a single bounded `GitExecutor` and `StorageEntryLock`: it discards
-// incomplete entries when new acquisition is permitted, opens or creates the
-// verified repository, delegates commit/tree inspection to `repository`, and
-// preserves healthy caches on transient transport/process failures
-// (`may_preserve_cache`) or offline exact-revision misses while invalidating
-// entries that fail custody or object authentication.
+// Acquires, locks, and reconciles retained Git cache entries and lane custody
+// for `git::resolution`.
 
 use crate::source_acquisition::custody::lock::StorageEntryLock;
 use crate::source_acquisition::custody::publication::{
@@ -67,6 +56,8 @@ pub(super) fn resolve_git_source_from_retained_cache(
     let package_controlled_roots = resolver_package_controlled_roots(
         &lanes.iter().map(|lane| lane.path()).collect::<Vec<_>>(),
     )?;
+    // Verify every participating lane before and after resolution so a lane that
+    // moved mid-run outranks the resolution result.
     verify_retained_lane_custody(lanes)?;
     let outcome = with_git_repository_from_retained_cache(
         primary_git,
@@ -260,6 +251,8 @@ pub(super) fn with_git_repository_from_retained_cache<Evidence, Output>(
             }
             Err(error) => {
                 if namespace_result.is_ok() {
+                    // Keep healthy caches on offline exact-revision misses and transient
+                    // transport/process failures; invalidate everything else.
                     if matches!(selection, GitRevisionSelection::Exact(_))
                         && matches!(
                             error,

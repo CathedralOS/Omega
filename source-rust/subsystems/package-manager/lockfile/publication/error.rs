@@ -1,4 +1,5 @@
-// Error vocabulary (`PackagePublicationError`) for project file transaction locking, journaling, and atomic pair publication.
+// We define `PackagePublicationError` for project file transaction locking,
+// journaling, and atomic pair publication.
 
 use std::fmt;
 use std::path::PathBuf;

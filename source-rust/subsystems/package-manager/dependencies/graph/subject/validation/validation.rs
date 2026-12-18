@@ -1,4 +1,17 @@
-//! Check the complete source closure before it can enter a package review or lock.
+// We validate a complete `CanonicalSourceClosureSubject` before it can enter a
+// package review, lock, or canonical encoding. `validate_subject` checks
+// package and edge counts against caller limits and `u32` CSR index bounds,
+// validates every package identity, navigation, and authored dependency
+// projection (`source`, `dependency`), verifies strict canonical ordering of
+// packages and edges, checks root selection (`root`), checks per-edge
+// requester/projection/alias/kind consistency, enforces per-requester alias
+// uniqueness within each `DependencyPurpose` (skipping scratch allocation when
+// a purpose has at most two aliases), and finally runs the iterative CSR DFS
+// (`walk::validate`) to prove the graph is one closed, reachable, acyclic DAG.
+
+// Scope boundary: this module checks only the closed structural and identity
+// invariants of a subject. It never reads disk, executes `Build`, or checks
+// lockfile compiler or policy freshness.
 
 mod dependency;
 mod root;

@@ -1,8 +1,4 @@
-// Exact D29 declaration joins across inert package baselines.
-//
-// Checks package-owned symbolic boundary demands against their retained
-// declaration owners in the same target section. Toolchain declarations have no
-// managed-package baseline to look up.
+// Cross-package declaration owner validation for symbolic boundary application demands.
 
 use crate::record::PackagePolicyBaseline;
 use crate::record::PackagePolicyBoundaryApplicationDemand;
@@ -27,6 +23,7 @@ impl PackagePolicyBaseline {
                     }
                     owner
                 }
+                // Toolchain declarations have no managed-package baseline to join against.
                 PackageReviewNominalOwner::ToolchainSource(_) => continue,
                 PackageReviewNominalOwner::Unresolved => {
                     return Err("symbolic demand has an unresolved operator owner");

@@ -1,4 +1,4 @@
-// Canonical encoding for contract expressions, static arguments, and operator meanings.
+// Support module encoding contract expressions, match patterns, evidence arguments, and static arguments.
 
 use super::super::declarations::encode_type_identity;
 use super::super::encoder::Encoder;
@@ -16,6 +16,7 @@ use crate::record::{
     PackageReviewReferenceAccess,
 };
 
+// We wrap recursive expression and pattern encoding in `encoder.nested` so nesting stays within the shared depth ceiling.
 pub(crate) fn encode_contract_expression(
     encoder: &mut Encoder,
     expression: &PackageReviewContractExpression,
@@ -37,8 +38,7 @@ pub(crate) fn encode_contract_operator_meaning(
     Ok(())
 }
 
-// Canonical encoding for contract expression bodies across literals, constructors, references, casts, and calls.
-
+// @Volatile: numeric variant tags are wire-committed and non-contiguous where later variants were appended; keep in sync with `recovery/policy/clauses/expressions.rs`.
 fn encode_contract_expression_body(
     encoder: &mut Encoder,
     expression: &PackageReviewContractExpression,
@@ -461,8 +461,7 @@ fn encode_match_field(
     })
 }
 
-// Canonical encoding for contract evidence arguments and their source/parameter lane coordinates.
-
+// Evidence arguments record both the supplying source lane and the target parameter lane for each obligation coordinate.
 fn encode_contract_evidence_argument(
     encoder: &mut Encoder,
     argument: &PackageReviewContractEvidenceArgument,
@@ -488,8 +487,7 @@ fn encode_contract_evidence_argument(
     Ok(())
 }
 
-// Canonical encoding for contract static arguments (types, generic binders, constants, machines, and conformances).
-
+// Static arguments can nest inside generic types and conformance applications, so we enter a nested depth frame here too.
 pub(crate) fn encode_contract_static_argument(
     encoder: &mut Encoder,
     argument: &PackageReviewContractStaticArgument,

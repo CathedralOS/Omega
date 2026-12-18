@@ -1,7 +1,4 @@
-// We merge sorted baseline and candidate acceptance rows (`append_rows`) into
-// `PackagePolicyRowChange` records, keeping both sides visible when an
-// occurrence context (`baseline_context` vs `candidate_context`) changed even
-// if the row text is identical.
+// Merges sorted baseline and candidate acceptance rows into `PackagePolicyRowChange` deltas, preserving both sides whenever the occurrence context changed.
 
 use super::{
     PackagePolicyChangeError as Error, PackagePolicyChangeFingerprint, PackagePolicyChangeKind,
@@ -24,6 +21,8 @@ pub(super) fn append_rows(
     if !occurrence_changed && baseline == candidate.as_slice() {
         return Ok(());
     }
+    // Count changed rows and their exact byte cost before reserving so budget
+    // failures abort prior to any allocation.
     let mut count = 0usize;
     let mut bytes = 0usize;
     walk(baseline, &candidate, |old, new| {

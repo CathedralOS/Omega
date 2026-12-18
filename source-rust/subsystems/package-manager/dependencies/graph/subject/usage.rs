@@ -6,7 +6,7 @@ use super::CanonicalSourceClosureSubjectError as Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct CanonicalSourceClosureSubjectRecoveryUsage {
-    pub(super) owned_bytes: usize,
+    pub(super) owned_bytes: usize, // Monotone total; never decremented when scratch buffers drop.
     pub(super) packages: usize,
     pub(super) authored_dependency_requests: usize,
     pub(super) dependency_requests: usize,
@@ -28,7 +28,7 @@ impl CanonicalSourceClosureSubjectRecoveryUsage {
 }
 
 pub(super) struct Budget {
-    maximum: usize,
+    maximum: usize, // Hard ceiling on `usage.owned_bytes` enforced on every `charge`.
     pub(super) usage: CanonicalSourceClosureSubjectRecoveryUsage,
 }
 

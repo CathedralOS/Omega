@@ -1,5 +1,4 @@
-// Inert baseline recovery under one shared reader and allocation budget.
-// `recover_canonical` restores comparison meaning without old source, proof, or native replay.
+// Support module recovering the composed `PackagePolicyBaseline` envelope, native bindings, boundary applications, authority disclosures, semantic dependencies, and restricted build requests.
 
 use super::identity::{nominal, operator_coordinate, package, type_identity};
 use super::reader::Reader;
@@ -66,6 +65,8 @@ impl PackagePolicyBaseline {
         policy
             .validate_canonical_structure()
             .map_err(|_| Error::InvalidValue)?;
+        // Re-encode the validated baseline into a scratch buffer bounded by `bytes.len()` and
+        // require byte-for-byte equality so non-canonical inputs fail closed.
         reader.canonical_scratch(bytes.len())?;
         if policy
             .canonical_bytes_for_recovery(bytes.len())
@@ -107,8 +108,6 @@ fn native_binding(reader: &mut Reader<'_>) -> Result<PackagePolicyNativeBinding,
         binding: selected_providers::bindings::binding(reader)?,
     })
 }
-
-// Bounded recovery for boundary application demands and realizations in policy baselines.
 
 pub(in crate::encoding::recovery) fn applications(
     reader: &mut Reader<'_>,
@@ -173,8 +172,6 @@ pub(in crate::encoding::recovery) fn application(
         })?),
     }))
 }
-
-// Bounded recovery for dangerous authorities, authority slack, and semantic dependencies in policy baselines.
 
 pub(in crate::encoding::recovery) fn dangerous_authority(
     reader: &mut Reader<'_>,
@@ -255,9 +252,10 @@ pub(in crate::encoding::recovery) fn authority_class(
     }))
 }
 
-// Restricted build-host request recovery under the shared reader budget.
-// Minimum-encoded-byte constants bound sequence reservation before element decoding: `REQUEST_MINIMUM_BYTES` (operation tag + two grant sequence counts + bounds + two profile option tags), `GRANT_MINIMUM_BYTES` (root tag + narrowed flag + captured flag), and `REQUIRED_OUTPUT_MINIMUM_BYTES` (length-prefixed byte string length).
-
+// Minimum wire-byte counts per element used to bound sequence pre-allocation before decoding:
+// - `REQUEST_MINIMUM_BYTES`: operation tag (1) + two grant counts (8+8) + bounds (11) + two option tags (1+1).
+// - `GRANT_MINIMUM_BYTES`: root tag (1) + narrowed bool (1) + captured bool (1).
+// - `REQUIRED_OUTPUT_MINIMUM_BYTES`: 8-byte length prefix.
 pub(in crate::encoding::recovery::policy::components::baseline) const REQUEST_MINIMUM_BYTES: usize =
     1 + 8 + 8 + 11 + 1 + 1;
 pub(in crate::encoding::recovery::policy::components::baseline) const GRANT_MINIMUM_BYTES: usize =
@@ -269,6 +267,7 @@ fn datagram_peer(reader: &mut Reader<'_>) -> Result<build_consent::BuildNetworkP
     let maximum = u16::try_from(reader.u32()?).map_err(|_| Error::InvalidValue)?;
     let peer =
         build_consent::BuildNetworkPeer::new(address, maximum).map_err(|_| Error::InvalidValue)?;
+    // The serialized disposition classes must match what `peer` itself requires, never widen or narrow them.
     if terminal_permissions::disposition(reader)?.classes() != peer.physical_authority() {
         return Err(Error::InvalidValue);
     }

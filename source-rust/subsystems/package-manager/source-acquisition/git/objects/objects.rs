@@ -1,6 +1,25 @@
 // In-process Git object-graph parsing, SHA-1/SHA-256 cryptographic
 // authentication, selective member projection, and bounded `cat-file --batch`
 // transfer.
+//
+// We authenticate a Git tree in two phases so workspace resolution does not
+// have to read every blob in a repository before knowing which member it needs.
+// First, `inspect_git_tree_graph` runs `git ls-tree --full-tree -r -t -l -z`,
+// parses the listing (`tree`), and reconstructs every child and root tree hash
+// bottom-up in `AuthenticatedGitTreeGraph` (`authentication`) without fetching
+// any blob payloads. Next, callers use `AuthenticatedGitTreeInspection` to read
+// either the full catalog (`open_catalog_inventory`, filtering out inert
+// `Gitlink` edges), exact declaration files (`open_regular_files`), or a
+// workspace-member subtree (`project`), fetching only the selected blobs in one
+// bounded `cat-file --batch` call (`batch`) and verifying each blob's digest
+// before returning.
+
+// Scope boundary:
+//
+// This module authenticates commits, tree graphs, and blob payloads in memory
+// and rejects submodules/gitlinks in source projections. Materializing
+// authenticated bytes into read-only on-disk snapshot directories belongs to
+// `snapshot`.
 
 pub(crate) mod authentication;
 #[path = "batch/batch.rs"]
@@ -35,14 +54,10 @@ use projection::AuthenticatedGitTreeProjection;
 use projection::{GitTreeProjectionPlan, select_regular_files};
 use tree::{parse_git_tree_entries, parse_git_tree_graph_entries};
 
-// Authenticated, payload-free view (`AuthenticatedGitTreeGraph`) of one
-// complete recursive Git tree graph, supporting binary-search lookup by exact
-// slash-separated path bytes.
-
 #[derive(Debug)]
 struct AuthenticatedGitTreeGraph {
-    root_tree_oid: String,
-    entries: Vec<GitTreeEntry>,
+    root_tree_oid: String, // 40- or 64-hex OID already verified against `entries`.
+    entries: Vec<GitTreeEntry>, // Sorted lexicographically by `relative_bytes` for binary search.
 }
 
 impl AuthenticatedGitTreeGraph {
@@ -65,6 +80,8 @@ impl AuthenticatedGitTreeGraph {
         &self.entries
     }
 
+    // Check the first and last entries before binary searching so out-of-range
+    // and boundary lookups short-circuit without dividing the slice.
     pub(super) fn entry(&self, exact_path: &[u8]) -> Option<&GitTreeEntry> {
         let first = self.entries.first()?;
         match first.relative_bytes.as_slice().cmp(exact_path) {
@@ -92,18 +109,9 @@ impl AuthenticatedGitTreeGraph {
     }
 }
 
-// Whole-tree and selective graph inspection over a retained Git repository.
-//
-// `AuthenticatedGitTreeInspection` holds a payload-free authenticated tree
-// graph (`AuthenticatedGitTreeGraph`) across declaration discovery and workspace
-// member selection so callers can inspect root declarations, derive member
-// declaration paths, and batch-read only the selected payload closure without
-// repeating graph authentication. `open_catalog_inventory` filters out inert
-// foreign `Gitlink` edges while authenticating all supported repository blobs.
-
 #[derive(Debug)]
 pub(crate) struct AuthenticatedGitTreeInspection {
-    graph: AuthenticatedGitTreeGraph,
+    graph: AuthenticatedGitTreeGraph, // Payload-free authenticated graph reused across declaration and member reads.
 }
 
 impl AuthenticatedGitTreeInspection {

@@ -1,5 +1,5 @@
-// Canonical lock serialization with verbatim length-delimited child sections and single-pass recoverability accounting.
-// Each child section is decoded once against `Budget` and immediately dropped so only records recoverable under the active ceilings can be emitted.
+// We serialize `PackageLock` into canonical `omega_lock 4` text while proving
+// recoverability against the active `Budget` in a single pass.
 
 use super::super::PackageLockTarget;
 use super::super::{
@@ -25,6 +25,9 @@ impl PackageLock {
     ) -> Result<String, Error> {
         let limits = limits.bounded();
         self.validate(limits)?;
+        // Decode and immediately drop each serialized child section against
+        // `Budget` so we never emit a lockfile that would exceed recovery
+        // ceilings when read back.
         let mut budget = Budget::new(limits);
         budget.entries::<PackageLockTarget>(self.targets.len())?;
         let mut writer = Writer::new(&LOCK, limits.maximum_bytes);

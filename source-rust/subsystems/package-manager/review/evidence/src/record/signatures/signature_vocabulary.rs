@@ -1,4 +1,4 @@
-// Canonical type identities, proposition/signature parameters and conformance bounds.
+// Canonical type identities, signature and callback parameters, and declaration-ordered conformance bounds.
 
 use crate::record::PackageReviewNominalIdentity;
 
@@ -6,7 +6,7 @@ use crate::record::accessors::field_projection_accessors;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewTypeIdentity {
-    pub canonical: String,
+    pub canonical: String, // Length-prefixed canonical type-identity encoding.
 }
 
 impl PackageReviewTypeIdentity {
@@ -45,9 +45,9 @@ impl PackageReviewSignatureParameter {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewNativeCallbackParameter {
-    pub name: String,
+    pub name: String, // Must not collide with ordinary formal parameter names.
     pub binder: String,
-    pub native_ordinal: u32,
+    pub native_ordinal: u32, // Zero-based position in the native ABI parameter list.
 }
 
 impl PackageReviewNativeCallbackParameter {
@@ -64,7 +64,7 @@ impl PackageReviewNativeCallbackParameter {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewConformanceBound {
-    pub binder_ordinal: u32,
+    pub binder_ordinal: u32, // Dense, declaration-ordered starting at 0.
     pub trait_identity: PackageReviewNominalIdentity,
     pub trait_lifetime_arguments: Vec<u32>,
     pub arguments: Vec<PackageReviewTypeIdentity>,

@@ -1,4 +1,22 @@
-// Source-graph package membership verification across retained semantic package owners without admission or declaration claims.
+// Source-graph package membership verification across every package owner
+// retained inside a `PackagePolicyBaseline`.
+//
+// `PackagePolicyBaseline::validate_package_membership` walks the entire policy
+// through `baseline::framed_policy` using `Encoder::policy_membership` so every
+// encoded field — direct `PackageKeyIdentity` digests and owners embedded in
+// rendered identity strings — is visited in one pass. This file owns the
+// `Observer` trait, the length-framed `<len>:<payload>` decoder (`Fields`) for
+// `signature-type`, `conformance-callable`, `conformance-caller-binder`, and
+// topology/constraint wrappers, and the budget/excerpt types; canonical type
+// and static-argument parsing is bridged in `visitor`.
+
+// Scope boundary: this module checks only identity well-formedness and that
+// every referenced package owner satisfies the caller's `contains` predicate
+// within `PackagePolicyMembershipLimits`. It does not verify admission claims,
+// declaration existence, or semantic compatibility.
+
+// Provenance: unit tests for identity descent, limit exhaustion, const
+// operands, lifetime scoping, and malformed excerpts live in sibling `tests.rs`.
 
 #[cfg(test)]
 mod tests;
@@ -274,9 +292,9 @@ impl<Contains: FnMut(PackageKeyIdentity) -> bool> Visitor<Contains> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackagePolicyMembershipLimits {
-    pub(super) maximum_owned_bytes: usize,
-    pub(super) maximum_identity_nodes: usize,
-    pub(super) maximum_depth: usize,
+    pub(super) maximum_owned_bytes: usize, // Hard-clamped to 64 MiB by `bounded()`.
+    pub(super) maximum_identity_nodes: usize, // Hard-clamped to 256 Mi nodes by `bounded()`.
+    pub(super) maximum_depth: usize,       // Hard-clamped to 128 levels by `bounded()`.
 }
 
 impl PackagePolicyMembershipLimits {
@@ -349,7 +367,7 @@ impl std::error::Error for PackagePolicyMembershipError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyMembershipFailure {
     error: PackagePolicyMembershipError,
-    identity: Option<MalformedIdentityExcerpt>,
+    identity: Option<MalformedIdentityExcerpt>, // Retained only when `error == MalformedIdentity`.
 }
 
 impl PackagePolicyMembershipFailure {
@@ -388,12 +406,12 @@ impl std::error::Error for PackagePolicyMembershipFailure {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MalformedIdentityExcerpt {
-    field: &'static str,
-    length: usize,
-    start: usize,
-    end: usize,
-    stopped: Option<usize>,
-    text: String,
+    field: &'static str, // Which observer entry point or grammar layer rejected the identity.
+    length: usize,       // Full byte length of the rejected identity before windowing.
+    start: usize, // Inclusive UTF-8 char-boundary offset of `text` within the original identity.
+    end: usize,   // Exclusive UTF-8 char-boundary offset of `text` within the original identity.
+    stopped: Option<usize>, // Byte offset where the type-identity grammar stopped, if known.
+    text: String, // At most `WINDOW` (256) bytes around `stopped`, with control chars replaced by `?`.
 }
 
 impl MalformedIdentityExcerpt {

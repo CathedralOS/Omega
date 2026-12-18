@@ -1,6 +1,4 @@
-// Internal entry and tree observations (`SourceEntry`, `CapturedLocalTree`,
-// `CapturedLocalEntry`) and capture exclusion policy (`SourceTreePolicy`)
-// produced while traversing a source tree.
+// Internal tree-capture entry records (`CapturedLocalTree`, `CapturedLocalEntry`, `FileBytes`) and exclusion policy (`SourceTreePolicy`).
 
 use std::path::PathBuf;
 
@@ -13,20 +11,20 @@ pub(super) type SourceEntryKind = CapturedLocalEntryKind;
 pub(crate) struct CapturedLocalTree {
     pub(crate) normalized: ResolvedLocalSource,
     pub(crate) selected: crate::source_acquisition::selection::SourceCaptureRequest,
-    pub(crate) entries: Vec<CapturedLocalEntry>,
+    pub(crate) entries: Vec<CapturedLocalEntry>, // Sorted by `relative_bytes` before hashing.
 }
 
 #[derive(Debug)]
 pub(crate) struct CapturedLocalEntry {
     pub(crate) relative_path: PathBuf,
-    pub(crate) relative_bytes: Vec<u8>,
+    pub(crate) relative_bytes: Vec<u8>, // Canonical `/`-separated relative path bytes used for sorting and hashing.
     pub(crate) kind: CapturedLocalEntryKind,
 }
 
 #[derive(Debug)]
 pub(crate) enum FileBytes {
     Owned(Vec<u8>),
-    Text(std::sync::Arc<str>),
+    Text(std::sync::Arc<str>), // Shared UTF-8 `.omg` buffer reused with `SourceReads` to avoid re-reading.
 }
 
 impl std::ops::Deref for FileBytes {

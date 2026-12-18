@@ -1,8 +1,6 @@
-// Length-delimited ASCII rows and sections shared by `omega.lock` and pending
-// package proposals. Each format keeps its own refusal for every failure point
-// (`FramingErrors`) and chooses whether a section payload ends with an LF, so
-// one reader and writer serve both without changing either file's bytes or
-// messages.
+// We provide the length-delimited ASCII row and section framing shared by
+// `omega.lock` and pending package proposals, parameterized by each format's
+// own error table and optional section-trailing LF.
 
 use std::fmt::{self, Write};
 
@@ -34,9 +32,9 @@ const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
 pub(crate) struct Writer<E: Clone + 'static> {
     output: String,
-    maximum: usize,
+    maximum: usize, // Hard byte ceiling enforced before every append or reserve.
     framing: &'static Framing<E>,
-    error: Option<E>,
+    error: Option<E>, // Latches the first failure from `fmt::Write::write_str`, since `fmt::Error` carries no payload.
 }
 
 impl<E: Clone + 'static> Writer<E> {
@@ -257,6 +255,10 @@ impl<'text, E: Clone + 'static> Reader<'text, E> {
         if bytes.len() > 20 || (bytes.len() > 1 && bytes[0] == b'0') {
             return Err(errors.noncanonical_count.clone());
         }
+        // Up to 19 decimal digits cannot overflow a 64-bit `usize`, so we parse
+        // them without per-digit checked arithmetic; 20-digit inputs fall
+        // through to checked math so `u64::MAX` succeeds while true overflows
+        // report `count_overflow`.
         let mut parsed = if usize::BITS >= 64 && bytes.len() <= 19 {
             let mut value = 0usize;
             for &byte in bytes {

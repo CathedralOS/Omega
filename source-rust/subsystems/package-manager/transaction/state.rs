@@ -1,4 +1,4 @@
-// Retained-root record helpers for command proposals (`proposal`) and editable review documents (`review-<target>.txt`) inside `build/package-manager`.
+// Retained-root record helpers for command proposals (`proposal`) and review documents inside `build/package-manager`.
 
 use super::{PackageCommandError, PackageCommandOutcome, PackageCommandStatus, failure};
 use crate::lockfile::publication::{PackageFileTransaction, PackagePublicationError};
@@ -75,6 +75,8 @@ pub(super) fn state_document_path(transaction: &PackageFileTransaction, name: &s
     state_document_path_for_root(transaction.project_root(), name)
 }
 
+// Remove only the pending `proposal` record; diagnostic review documents stay on disk
+// for inspection, and accepted `build.omg`/`omega.lock` files are never rolled back.
 pub(super) fn discard(
     transaction: &PackageFileTransaction,
 ) -> Result<PackageCommandOutcome, PackageCommandError> {

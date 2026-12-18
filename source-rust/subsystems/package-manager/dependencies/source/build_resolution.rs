@@ -16,6 +16,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct DeclaredBuildSource {
     pub(super) custody: PackageSourceCustody,
+    // Sorted by `(DependencyPurpose, ordinal)` for binary search in `PendingBuildSource::backing`.
     pub(super) backings: Vec<(
         (
             package_compilation::build_declarations::DependencyPurpose,

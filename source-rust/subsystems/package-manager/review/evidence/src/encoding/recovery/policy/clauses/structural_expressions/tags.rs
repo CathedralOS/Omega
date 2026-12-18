@@ -1,4 +1,4 @@
-// Inverses of the shared structural-expression closed vocabulary for primitive types and integer binary operators.
+// Support module decoding the closed primitive-type and integer-binary operator tag tables shared by structural expressions.
 
 use crate::encoding::recovery::policy::structural_expressions::Reader;
 use crate::record::PackageReviewIntegerBinaryKind;

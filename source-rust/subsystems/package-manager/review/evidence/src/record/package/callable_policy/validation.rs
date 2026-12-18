@@ -1,4 +1,14 @@
-// Structural policy consistency for callable policy rows, without compiler proof or acceptance authority.
+// Structural policy consistency validation for `PackagePolicyCallables` and
+// each `PackagePolicyCallable`. We verify canonical ordering, package
+// ownership, role-to-supply compatibility, authority ceilings (service reach,
+// synchronous invocations, suspension/blocking, termination), capability flow
+// subset closure, and crash/structural runtime requirements.
+//
+// Signature telescope, contract, expression, and structural-predicate checks
+// are delegated to the sibling `signature*` and `structural` submodules.
+
+// This module checks structural consistency of the inert policy record only;
+// it carries no compiler proof obligation or package acceptance authority.
 
 use crate::record::validation::{is_sorted_subset, is_sorted_subset_by, ordered, ordered_by};
 use crate::record::{
@@ -131,8 +141,10 @@ pub(in crate::record) fn service_set(
     Ok(())
 }
 
-// Exact authority sets and entry-rooted operational declarations for callable policy. Inferred crash summaries exist only on callables with checked bodies or portable target-family heads (`Requirement`).
-
+// Validates exact authority sets, capability flow closure, termination
+// premises, and crash summaries for a single callable. Inferred crash summaries
+// are only valid on callables with checked bodies or portable target-family
+// heads (`Requirement`) that publish no explicit crash routes.
 fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
     if let Some(ceiling) = &callable.declared_service_reach {
         service_set(ceiling)?;

@@ -1,15 +1,4 @@
-/*
-Canonical snapshot modes, immutable-tree verification, and cleanup permissions.
-
-`verify_open_snapshot_tree_modes` verifies that every directory (`0555` on Unix)
-and regular file (`0444`/`0555` on Unix, `readonly` on Windows) retains its
-capability file identity and canonical read-only mode. On Windows, opening a
-non-readonly file requests `write(true)` when needed to update attributes, while
-already-sealed files require only a read handle. `make_open_tree_owner_writable`
-and `make_tree_owner_writable` clear the read-only attribute on Windows
-(`#[allow(clippy::permissions_set_readonly_false)]`) or restore `0700`/`0600` on
-Unix so `remove_unpublished` and test teardowns can delete sealed trees.
-*/
+// Canonical read-only snapshot modes, immutable-tree verification, and owner-writable cleanup helpers.
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::platform::same_capability_file_identity;
@@ -71,6 +60,8 @@ fn verify_open_snapshot_tree_modes_with_metadata(
             let mut options = CapabilityOpenOptions::new();
             options.read(true).follow(FollowSymlinks::No);
             #[cfg(not(unix))]
+            // On Windows, updating attributes on a still-writable file requires write access,
+            // while already-sealed files only need a read handle.
             if !metadata.permissions().readonly() {
                 options.write(true);
             }
@@ -241,6 +232,8 @@ pub(crate) fn make_open_snapshot_root_read_only(
     set_open_snapshot_directory_read_only(root, display_root)
 }
 
+// macOS refuses to rename a read-only (`0555`) directory into its final slot,
+// so we temporarily restore owner write access on the stage root before renaming.
 #[cfg(target_os = "macos")]
 pub(crate) fn make_open_snapshot_root_publishable(
     root: &CapabilityDirectory,
@@ -304,6 +297,7 @@ pub(crate) fn make_snapshot_read_only(root: &Path) -> Result<(), SourceResolveEr
             }
         }
     }
+    // Seal directories bottom-up so we don't lock ourselves out of descending into children.
     for directory in directories.into_iter().rev() {
         set_snapshot_directory_read_only(&directory)?;
     }
@@ -322,6 +316,7 @@ fn set_snapshot_directory_read_only(_path: &Path) -> Result<(), SourceResolveErr
     Ok(())
 }
 
+// Restore owner write bits (or clear Windows `readonly`) so teardown can remove sealed trees.
 #[allow(clippy::permissions_set_readonly_false)]
 pub(crate) fn make_open_tree_owner_writable(root: &CapabilityDirectory) {
     #[cfg(unix)]

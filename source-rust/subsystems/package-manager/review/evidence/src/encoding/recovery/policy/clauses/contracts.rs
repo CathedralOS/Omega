@@ -1,4 +1,4 @@
-// Recovery of contract meaning and proposition interfaces without discharges.
+// Support module recovering callable contracts, contract facts, proposition applications, and evidence interfaces without discharges.
 
 use super::Error;
 use super::expressions::expression;
@@ -29,6 +29,7 @@ pub(in crate::encoding::recovery) fn callable_contract(
         ),
     });
     let binding = reader.option(|reader| reader.string())?;
+    // Result bindings only belong to `ensures` postconditions; fail closed if a `requires` wire record carries one.
     if kind == PackageReviewContractKind::Requires && binding.is_some() {
         return Err(Error::InvalidValue);
     }

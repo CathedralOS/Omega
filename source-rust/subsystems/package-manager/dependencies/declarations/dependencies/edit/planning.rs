@@ -1,5 +1,4 @@
-// Pure source-level planning for `build.omg` dependency additions and replacements.
-// Both planners operate on command-owned source strings without reading or writing the filesystem, binding any automatic edit or manual patch to the exact input SHA-256 digest and re-projecting the generated source to verify that the edit produced the exact expected row sequence.
+// Plans pure source-level `build.omg` dependency additions and Git revision updates without filesystem I/O.
 
 use crate::declarations::dependencies::edit::layout::discover_build_layout;
 use crate::declarations::dependencies::edit::rendering::{
@@ -55,6 +54,8 @@ pub(crate) fn plan_dependency_addition_from_source(
     let replacement = import.include_in(replacement);
     let mut expected = requests;
     expected.push(request.clone());
+    // Re-project the generated source before returning an automatic edit so any subtle
+    // syntax or aliasing mismatch degrades to manual guidance instead of corrupting `build.omg`.
     if extract_requests_from_source(&replacement).ok().as_ref() != Some(&expected) {
         return patch(BuildDependencyManualReason::GeneratedEditRejected);
     }
@@ -109,6 +110,8 @@ pub(crate) fn plan_git_revision_from_source(
             proposal.clone(),
         )
     };
+    // Preparing-Build dependencies live in the preparing Build rather than the root `build.omg`,
+    // so we emit manual guidance pointing at that preparing Build instead of editing the root file.
     if !purpose.is_product() {
         return Ok(patch(BuildDependencyManualReason::AcceptedRequestMissing));
     }

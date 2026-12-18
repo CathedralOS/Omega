@@ -1,6 +1,5 @@
-// We construct, validate, and finalize `CanonicalSourceClosureSubject` from
-// resolved target closures and recheck caller recovery limits over retained
-// typed fields without re-parsing or cloning a second subject.
+// We construct and finalize `CanonicalSourceClosureSubject` from resolved
+// target closures and recheck caller recovery limits over retained typed fields.
 
 use super::{
     CanonicalDependencySourceSelection, CanonicalRootSourceSelection,
@@ -63,6 +62,10 @@ impl CanonicalSourceClosureSubject {
             &mut budget,
         )?;
         let dependencies = super::catalog::project(target_closure, limits)?;
+        // :DeferredCanonicalEncode — We assemble the subject with empty catalog
+        // and byte fields first because `catalog::validate` checks catalog
+        // dependencies against the subject's own packages and navigations;
+        // canonical bytes and fingerprint are computed only after that passes.
         let mut subject = Self {
             target_profile: target_closure.target_profile(),
             root,
@@ -229,6 +232,7 @@ impl CanonicalSourceClosureSubject {
             limits,
             budget,
         )?;
+        // :DeferredCanonicalEncode
         let mut subject = Self {
             target_profile,
             root,

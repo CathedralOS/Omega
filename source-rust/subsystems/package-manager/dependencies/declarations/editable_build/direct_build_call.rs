@@ -1,7 +1,4 @@
-// Validates the canonical direct `Build::<operation>(builder, ...)` call shape
-// for editable dependency registrations: a static `Build` owner whose
-// explicit first operand names the root entry's Build parameter, with no
-// generic, evidence, or operational modifiers.
+// Validates canonical static `Build::<operation>(builder, ...)` call shapes for editable dependency rows.
 
 use package_compilation::build_declarations::BUILD_MODULE_NAME;
 use syntax_trees::SyntaxTrees;

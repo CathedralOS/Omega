@@ -1,20 +1,14 @@
-/*
-    We define `CanonicalSourceClosureSubject`, the canonical, recoverable,
-    non-admitting subject of one complete resolved source closure, together
-    with its requests, selections, resource limits, domain-separated
-    fingerprint, and recovery error.
+// Canonical, recoverable, non-admitting subject of one complete resolved source closure.
+//
+// `CanonicalSourceClosureSubject` binds a target profile, exact root request/selection,
+// sorted package identities with parallel navigation and dependency-projection vectors,
+// requester-local dependency selections, and execution-only catalog provider graphs into
+// canonical wire bytes (`encoding`) and a domain-separated BLAKE3 fingerprint. Every
+// catalog dependency also records its `DependencyPurpose` and optional preparation stage.
 
-    The subject binds every package key and immutable resolution, the exact
-    root request, every requester-local dependency request occurrence, and
-    execution-only catalog provider graphs. Snapshot roots, cache paths,
-    transport execution observations, compiler evidence, proof evidence,
-    decisions, and artifacts are intentionally absent. Every catalog dependency records its purpose.
-*/
-
-/*
-    Canonical source-closure subject representation belongs to the package
-    graph boundary (`resolution/graph/subject.rs`).
-*/
+// Snapshot roots, cache paths, transport observations, compiler/proof evidence, review
+// decisions, and build artifacts are intentionally excluded so the subject captures only
+// pure source-closure identity.
 
 mod catalog;
 mod construction;
@@ -47,11 +41,11 @@ pub(super) const SOURCE_CLOSURE_SUBJECT_FINGERPRINT_DOMAIN: &[u8] =
 pub(crate) struct CanonicalSourceClosureSubject {
     pub(super) target_profile: TargetProfile,
     pub(super) root: CanonicalRootSourceSelection,
-    pub(super) packages: Vec<ResolvedSourceIdentity>,
-    pub(super) package_navigations: Vec<PackageSourceNavigation>,
-    pub(super) package_dependency_projections: Vec<DependencyProjections>,
-    pub(super) dependency_requests: Vec<CanonicalDependencySourceSelection>,
-    pub(super) catalog_dependencies: Vec<CanonicalCatalogDependency>,
+    pub(super) packages: Vec<ResolvedSourceIdentity>, // Strictly sorted by `PackageKey`.
+    pub(super) package_navigations: Vec<PackageSourceNavigation>, // Parallel to `packages`.
+    pub(super) package_dependency_projections: Vec<DependencyProjections>, // Parallel to `packages`.
+    pub(super) dependency_requests: Vec<CanonicalDependencySourceSelection>, // Sorted by `(requester, purpose, dependency_index)`.
+    pub(super) catalog_dependencies: Vec<CanonicalCatalogDependency>, // Flattened, strictly sorted by catalog coordinate.
     pub(super) canonical_bytes: Vec<u8>,
     pub(super) fingerprint: CanonicalSourceClosureSubjectFingerprint,
 }
@@ -330,6 +324,7 @@ impl Default for CanonicalSourceClosureSubjectLimits {
 }
 
 impl CanonicalSourceClosureSubjectLimits {
+    // Clamps caller-supplied limits to the `ABSOLUTE_*` ceilings so recovery stays bounded.
     pub(super) fn compiler_bounded(self) -> Self {
         Self {
             maximum_record_bytes: self.maximum_record_bytes.min(ABSOLUTE_RECORD_BYTE_LIMIT),

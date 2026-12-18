@@ -35,6 +35,9 @@ impl PackagePolicyExternalExecutableSupply {
                         "external requirement lifetime partition differs from its actual arguments",
                     );
                 }
+                // Verify that `requirement_lifetime_partition` is the canonical first-occurrence
+                // numbering of `trait_lifetime_arguments`; a 32-slot stack buffer avoids heap
+                // allocation for ordinary lifetime telescopes.
                 let mut stack_seen = [u32::MAX; 32];
                 let mut heap_seen;
                 let seen_partition: &mut [u32] = if self.signature.lifetime_parameter_count <= 32 {

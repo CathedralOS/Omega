@@ -1,5 +1,12 @@
-// Exact service-schema permissions (`PackagePolicyTerminalPermissions`),
-// recording review policy rather than exercised authority or admission.
+// Exact service-schema terminal permissions (`PackagePolicyTerminalPermissions`)
+// for a package and target profile. Each `PackagePolicyTerminalService` retains
+// the complete declared method schema in original declaration order alongside
+// its sorted `permissions` subset, and `validate_canonical_structure` verifies
+// that every permission targets a declared method and that generic service
+// telescopes stay attached (`generics::validate`).
+
+// These records capture review policy only — not exercised runtime authority or
+// package admission.
 
 use crate::record::PackageReviewServiceIdentity;
 mod generics;
@@ -40,6 +47,11 @@ impl PackagePolicyTerminalPermissions {
             ordered_by(&service.permissions, |a, b| {
                 a.requirement.cmp(&b.requirement)
             })?;
+            // Match sorted `permissions` against `methods` without quadratic scans:
+            // when `methods` arrived in ascending requirement order we either do a
+            // linear merge (when permissions cover at least 25% of methods) or
+            // cursor-advanced binary search; when `methods` is unsorted, >16 methods
+            // sort a temporary reference slice while smaller schemas scan linearly.
             if methods_strictly_ascending {
                 let mut method_cursor = 0usize;
                 let linear_merge =
@@ -126,7 +138,7 @@ pub struct PackagePolicyTerminalService {
     pub static_parameters: Vec<PackagePolicyTypeParameter>,
     pub lifetime_parameter_count: u32,
     pub methods: Vec<PackagePolicyServiceMethod>, // Complete schema in original declaration order, including unpermitted methods.
-    pub permissions: Vec<PackagePolicyTerminalPermission>,
+    pub permissions: Vec<PackagePolicyTerminalPermission>, // Non-empty, strictly sorted by `requirement`; every entry must exist in `methods`.
 }
 
 impl PackagePolicyTerminalService {
@@ -174,6 +186,8 @@ fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
     }
 }
 
+// :EndpointFirstBinarySearch
+// @Copypasta: duplicated from `boundary_policy/validation.rs`.
 fn lookup_sorted_by<T>(
     slice: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,

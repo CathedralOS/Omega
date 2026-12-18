@@ -1,4 +1,4 @@
-// Regression tests verifying that trait requirement contract binders start at declared statics without an implicit subject binder.
+// Regression tests for public-policy trait, witness, and contract binder validation.
 
 use crate::record::{
     PackagePolicyPublicApi, PackagePolicyTermination, PackagePolicyTraitRequirement,

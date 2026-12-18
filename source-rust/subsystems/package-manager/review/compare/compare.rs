@@ -1,22 +1,26 @@
-/*
-    We compare one complete fresh candidate review set against retained lock
-    policy or an explicit empty initial baseline (`compare_package_policy_changes`),
-    producing a normalized `PackagePolicyChangeSet` without reacquiring old
-    sources or replaying the compiler.
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We compare one complete fresh `CompilerIssuedPackageReviewSet` against an
+// accepted `PackageLockTarget` baseline (or an explicit empty initial baseline)
+// via `compare_package_policy_changes`, producing a normalized
+// `PackagePolicyChangeSet` without reacquiring old sources or re-running the
+// compiler.
+//
+// Comparison validates and projects candidate rows (`projection.rs`), walks the
+// sorted union of baseline and candidate packages per purpose (`assembly.rs`,
+// `merge.rs`), binds both inert policy rows and fresh issuer provenance into
+// domain-separated BLAKE3 `PackagePolicyChangeFingerprint`s (`fingerprints.rs`),
+// derives shortest canonical dependency paths (`paths.rs`), and detects
+// root-role contract breaks (`ReviewOnlyRootRoleChange`) and requester-local
+// source replacements (`replacements.rs`) under aggregate `Budget` ceilings
+// (`limits.rs`).
 
-    Comparison binds both inert policy rows and fresh issuer provenance into
-    domain-separated `PackagePolicyChangeFingerprint`s (`fingerprints`), merges
-    baseline and candidate occurrences per package and purpose (`assembly`,
-    `merge`, `projection`), derives shortest canonical dependency paths
-    (`paths`), and identifies root-role contract breaks (`ReviewOnlyRootRoleChange`)
-    and requester-local source replacements (`replacements`) under aggregate
-    `Budget` ceilings (`limits`).
-*/
-
-/*
-    Policy comparison belongs to the package review comparison boundary
-    (`review/compare/compare.rs`).
-*/
+// Scope Boundary
+//
+// This module computes deterministic policy diffs and decision subjects from
+// already-checked reviews and retained lock baselines. It does not execute
+// Builds, render editable review documents, or resolve user accept/reject
+// choices (`review/decision`).
 
 mod assembly;
 mod fingerprints;
@@ -269,14 +273,14 @@ impl PackagePolicyChangeFingerprint {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackagePolicyRowChange {
-    baseline_context: Option<PackageCheckedContext>,
-    candidate_context: Option<PackageCheckedContext>,
+    baseline_context: Option<PackageCheckedContext>, // Present iff `baseline` is `Some`.
+    candidate_context: Option<PackageCheckedContext>, // Present iff `candidate` is `Some`.
     baseline: Option<PackageAcceptanceRow>,
     candidate: Option<PackageAcceptanceRow>,
     change: PackagePolicyChangeKind,
     requires_decision: bool,
     audit_recommended: bool,
-    fingerprint: PackagePolicyChangeFingerprint,
+    fingerprint: PackagePolicyChangeFingerprint, // Populated in `fingerprints::finish_package` after the comparison context finalizes.
 }
 impl PackagePolicyRowChange {
     pub const fn baseline_context(&self) -> Option<PackageCheckedContext> {
@@ -414,10 +418,10 @@ impl PackagePolicyPackageChange {
 pub(crate) struct PackagePolicyChangeSet {
     baseline_source_subject: Option<CanonicalSourceClosureSubjectFingerprint>,
     candidate_source_subject: CanonicalSourceClosureSubjectFingerprint,
-    fingerprint: PackagePolicyChangeFingerprint,
+    fingerprint: PackagePolicyChangeFingerprint, // Domain-separated BLAKE3 over both source subjects, all occurrences, and issuer provenance.
     root_changed: bool,
     source_subject_changed: bool,
-    root_role_change: Option<ReviewOnlyRootRoleChange>,
+    root_role_change: Option<ReviewOnlyRootRoleChange>, // Only emitted when the root key is unchanged but its package/application role flipped.
     source_replacements: Vec<PackagePolicySourceReplacement>,
     packages: Vec<PackagePolicyPackageChange>,
 }

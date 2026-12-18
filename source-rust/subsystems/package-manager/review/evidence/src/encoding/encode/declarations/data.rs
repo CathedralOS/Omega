@@ -1,4 +1,5 @@
-// Canonical encoding for data properties, members, fields, type identities, and binding relevance.
+// Encodes data multiplicity properties, struct/enum members, fields, and
+// binding relevance for `declarations`.
 
 use super::super::PackageReviewEncodingError;
 use super::super::encoder::Encoder;
@@ -17,7 +18,8 @@ pub(crate) fn encode_data_properties(
         };
         Ok(())
     });
-    // Existing package evidence encodes an absent policy after the multiplicity.
+    // @Volatile: existing package evidence and its decoder expect an explicit
+    // `carry: none` (tag 0) field immediately after `multiplicity`.
     let _ = encoder.field("carry", |encoder| {
         encoder.tag("none", 0);
         Ok(())

@@ -1,11 +1,14 @@
-/*
-Canonical byte production and bounded recovery for package-review evidence.
+// Canonical byte production and bounded recovery for package-review evidence.
+//
+// We own stable binary and text framing across the composed package policy baseline and its
+// six individual policy components (`external-supply`, `calling`, `representation`,
+// `selected-provider`, `terminal-permission`, and `callable`). Each policy envelope carries
+// its own NUL-terminated magic header, while all components and normalized rows share one
+// schema version (`PACKAGE_POLICY_BASELINE_VERSION`) and one set of recovery limits.
 
-We own stable binary and text framing across the composed package policy baseline and its individual policy components (`external-supply`, `calling`, `representation`, `selected-provider`, `terminal-permission`, and `callable`). Our encoders and recovery readers consume and produce inert evidence under explicit byte, sequence-element, and nesting budgets without inspecting live compiler state or deciding admission authority.
-*/
-/*
-Each policy envelope has its own magic header. Components and normalized rows share one schema version.
-*/
+// Our encoders and recovery readers only consume and produce inert evidence under explicit
+// byte, sequence-element, owned-storage, and nesting budgets. We never inspect live compiler
+// state or decide admission authority here.
 
 #[path = "encode/encode.rs"]
 mod encode;

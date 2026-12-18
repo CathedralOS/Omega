@@ -1,13 +1,16 @@
 // Snapshot publication for one declared member of an authenticated Git
-// workspace (`materialize_member`), after `GitWorkspaceSession` has read the
-// root and requested member declarations (`declarations`).
+// workspace (`materialize_member`).
 //
-// Both the bare-repository `git_lane` and the `member_lane` prove their path
-// identities around the resolution. Because identical Git member subtrees can
-// belong to distinct package lineages that require disjoint physical source
-// roots, `materialize_member` scopes the member publication beneath a
-// repository-specific child directory (`member_lane.retain_child(repository_namespace)`)
-// rather than sharing a content-only member namespace.
+// After `GitWorkspaceSession` opens the root and requested member declarations
+// through `declarations`, `materialize_member` projects only the selected member
+// subtree from the authenticated tree graph, records `GitWorkspaceProjectionCustody`,
+// and publishes the read-only member snapshot into `member_lane`.
+
+// Why we scope member publication by repository namespace instead of content alone:
+// Identical Git member subtrees can belong to distinct package lineages that
+// require disjoint physical source roots, so we retain a repository-specific
+// child directory (`member_lane.retain_child(repository_namespace)`) rather than
+// sharing a content-only member namespace.
 
 use super::GitMaterializedSource;
 use crate::source_acquisition::error::SourceResolveError;

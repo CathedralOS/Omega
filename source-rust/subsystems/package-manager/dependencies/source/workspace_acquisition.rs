@@ -1,9 +1,5 @@
-// We execute a verified Git repository catalog before selecting one `Product`
-// source. Acquisition supplies immutable code while the application returns
-// compiler-authenticated declarations; unselected members supply catalog
-// observations only, and authenticated member captures are retained before
-// their `Build` invocations execute so repository-relative selection has the
-// complete catalog.
+// We drive multi-step Git workspace catalog acquisition, retaining
+// authenticated root and member captures before selecting one package source.
 
 use super::acquisition::{AcquiredSourceSelection, SourceAcquisitionOrigin, git_resolution};
 use super::workspace_path::source_relative_path;
@@ -142,6 +138,9 @@ impl AcquiredWorkspaceBuild {
         let mut members = Vec::with_capacity(workspace.members.len());
         let mut entries = 0usize;
         let mut bytes = 0u64;
+        // Re-project each member's subtree directly from the authenticated root
+        // capture and compare it against the materialized member checkout so a
+        // workspace member cannot diverge from the root commit tree.
         for (path, relative_member_path) in workspace.members.iter().zip(paths) {
             let prefix = Path::new(path.as_str());
             let mut found_dir = false;

@@ -1,4 +1,4 @@
-// Address each local snapshot by the canonical origin and the selected content digest.
+// Deterministic custody addressing for published local snapshots in `local::snapshot`.
 
 use crate::source_acquisition::identity::SourceContentDigest;
 use crate::source_acquisition::identity::digest::format_sha256;
@@ -6,7 +6,7 @@ use crate::source_acquisition::limits::LOCAL_SNAPSHOT_CUSTODY_POLICY;
 use std::path::Path;
 
 pub(crate) struct LocalSnapshotAddress {
-    custody_identity: String,
+    custody_identity: String, // Hex digest of policy, canonical origin bytes, and content digest.
 }
 
 impl LocalSnapshotAddress {

@@ -13,12 +13,14 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitRetainedStorageCustody {
     pub(crate) root: PathBuf,
+    // Enforced compiler ceilings for this cache custody pass.
     pub(crate) entry_limit: usize,
     pub(crate) byte_limit: u64,
     pub(crate) depth_limit: usize,
-    pub(crate) entry_count: usize,
-    pub(crate) logical_bytes: u64,
-    pub(crate) maximum_depth: usize,
+    // Observed measurements from the final capability-rooted traversal.
+    pub(crate) entry_count: usize, // Must be > 0 and <= `entry_limit`.
+    pub(crate) logical_bytes: u64, // Must be <= `byte_limit`.
+    pub(crate) maximum_depth: usize, // Must be <= `depth_limit`.
 }
 
 impl GitRetainedStorageCustody {

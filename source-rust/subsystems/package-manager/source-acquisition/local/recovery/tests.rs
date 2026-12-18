@@ -1,12 +1,5 @@
 // Unit tests for historical local snapshot recovery, origin isolation,
-// corruption rejection, and source limits.
-//
-// In `byte_identical_content_does_not_cross_local_origins`, we construct the
-// parent-traversal path using `MAIN_SEPARATOR_STR` rather than `Path::join`:
-// on Windows, `fs::canonicalize` returns a verbatim (`\\?\`) path where `/` is
-// treated as a literal filename character rather than a separator, so
-// `join("../source")` would miss the `ParentDir` component gate unless spelled
-// with the platform separator.
+// corruption rejection, and source limits in `local::recovery`.
 
 use super::{
     LOCAL_CACHE_SNAPSHOTS, LocalSourceLimits, Path, SourceContentDigest,
@@ -177,6 +170,10 @@ fn byte_identical_content_does_not_cross_local_origins() {
         )
         .is_err()
     );
+    // Construct the traversal with `MAIN_SEPARATOR_STR` rather than `Path::join`:
+    // on Windows, `fs::canonicalize` returns a verbatim (`\\?\`) path where `/`
+    // is a literal filename character, so `join("../source")` would miss the
+    // `ParentDir` component check.
     let traversal = {
         let mut spelling = other.as_os_str().to_os_string();
         spelling.push(std::path::MAIN_SEPARATOR_STR);

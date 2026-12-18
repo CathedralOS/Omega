@@ -1,8 +1,5 @@
-// Whole-repository Git resolution reusing an operation-local `GitAcquisitionPin`
-// (`resolve_git_source_from_pin_in_lane`).
-//
-// When `pin` is `Some`, it must match the exact request and retained commit/root
-// tree in the cache without fetching; `None` performs ordinary resolution.
+// Resolves a whole Git repository by reusing an operation-local
+// `GitAcquisitionPin` without fetching for `git::resolution`.
 
 use super::acquisition::resolve_whole_git_source_from_retained_lanes;
 use super::selection::GitRevisionSelection;

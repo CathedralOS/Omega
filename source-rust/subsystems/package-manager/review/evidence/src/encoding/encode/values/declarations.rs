@@ -1,5 +1,4 @@
-// Canonical encoding for proposition shapes, constant shapes, operator coordinates, and evidence interfaces.
-// Equal scalar layout answers on `u8` (`size` and `alignment` both equal 1) must retain distinct public dependencies in target-dependent constant shapes.
+// Support module encoding proposition shapes, constant shapes, operator coordinates, and evidence interfaces.
 
 use super::super::declarations::{encode_data_properties, encode_type_identity};
 use super::super::encoder::Encoder;
@@ -41,6 +40,8 @@ pub(crate) fn encode_const_shape(
     encoder.field_by("meaning", &shape.meaning, encode_const_meaning)
 }
 
+// Target-dependent constants keep their unevaluated initializer expression rather than a folded scalar
+// so distinct queries with equal values on a given target (like `size(u8)` and `alignment(u8)`) keep distinct public dependencies.
 pub(super) fn encode_const_meaning(
     encoder: &mut Encoder,
     meaning: &PackageReviewConstMeaning,

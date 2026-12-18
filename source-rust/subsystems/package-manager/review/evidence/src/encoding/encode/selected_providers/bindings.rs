@@ -1,9 +1,12 @@
-// Canonical encoding for selected provider binding mechanisms.
+// Encodes selected-provider binding mechanisms (function fields, syscalls,
+// compiler intrinsics, checked adapters, and imports) for `selected_providers`.
 
 use super::{Encoder, PackageReviewEncodingError};
 use crate::encoding::encode::values::external_policy::{encode_locator, encode_producer};
 use crate::record::PackagePolicyProviderBinding;
 
+// @Volatile: binding variant tags (`0, 1, 5, 6, 7`) have gaps from retired
+// variants and must stay in sync with existing baselines and `decode`.
 pub(in crate::encoding) fn binding(
     encoder: &mut Encoder,
     binding: &PackagePolicyProviderBinding,

@@ -1,16 +1,16 @@
-// Aggregate resource ceilings for complete package lock recovery, never reset per target or child section.
-// Input remains borrowed while owned storage counts requested recovery allocations and verification scratch; `maximum_identity_nodes` scales with the byte ceiling at two productions per byte because a 17-package application exceeded a fixed 1,048,576 node limit.
+// We define the aggregate resource ceilings for complete package lock recovery,
+// shared across all targets and child sections without per-section resets.
 
 use crate::resolution::graph::CanonicalSourceClosureSubjectLimits;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PackageLockRecoveryLimits {
     pub maximum_bytes: usize,
-    pub maximum_owned_bytes: usize,
+    pub maximum_owned_bytes: usize, // Counts requested recovery allocations and verification scratch while input stays borrowed.
     pub maximum_targets: usize,
     pub maximum_packages: usize,
     pub maximum_dependency_requests: usize,
     pub maximum_policy_elements: usize,
-    pub maximum_identity_nodes: usize,
+    pub maximum_identity_nodes: usize, // Scales at 2 productions/byte because a 17-package application exceeded a fixed 1,048,576-node cap.
     pub maximum_decisions: usize,
 }
 

@@ -1,5 +1,4 @@
-// Verify that accepted lock records match the current source closure and loaded compiler/toolchain identity. `require_current_compiler` also runs before any Build activation; `require_current_acceptance` runs at admission once the executed graph is closed.
-// Request-path spellings (`.` vs. an absolute path) are navigation rather than compiler input, whereas package identity, immutable resolution, root role, dependency selections, and every occurrence's compiler identity must match exactly.
+// Verifies that accepted lock records still match the current source closure and loaded compiler/toolchain identity.
 
 use crate::lock::PackageLockTarget;
 use crate::resolution::graph::{
@@ -17,6 +16,10 @@ pub(crate) fn compiler_input_identity() -> Result<[u8; 32], String> {
     Ok(digest.finish())
 }
 
+// Runs at admission once the executed graph is closed. Request-path spellings (`.` vs. an
+// absolute path) are normalized out as navigation, whereas package identity, immutable
+// resolution, root role, dependency selections, and every occurrence's compiler identity
+// must match the accepted lock exactly.
 pub(super) fn require_current_acceptance(
     closure: &ExactTargetPackageSourceClosure<'_>,
     accepted: &PackageLockTarget,

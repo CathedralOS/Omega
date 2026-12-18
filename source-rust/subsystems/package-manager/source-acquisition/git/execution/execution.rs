@@ -1,33 +1,28 @@
-/*
-Process custody for compiler-owned package-source resolution.
+// Process custody for compiler-owned package-source resolution.
+//
+// We freeze one absolute, lexically canonical resolver executable path outside
+// all package-controlled roots before any package input can influence command
+// construction, checking both the authored path and its canonical target so a
+// symlink in a host directory cannot redirect execution into a package tree.
+// Each `ResolverExecutionPhase` is then prepared as a `BoundedProcessPrepared`
+// invocation bound to one validated working root with fixed resource limits.
 
-We freeze one absolute, lexically canonical resolver executable path outside
-all package-controlled roots before any package input can influence command
-construction, then prepare per-phase `BoundedProcessPrepared` invocations bound
-to one validated working directory.
+// Why we delegate child lifecycle and resource ceilings to `bounded-process`:
+//
+// Resolver execution needs the exact same process-group / Windows Job Object
+// containment, descriptor hygiene, and CPU/memory/file ceilings as other
+// bounded helper processes, while keeping executable custody and working-root
+// separation specific to source-resolution phases (`TransportDiscovery`,
+// `RepositoryInitialization`, `Fetch`, `RepositoryInspection`).
 
-Why delegate child lifecycle and resource ceilings to `bounded-process`?
-Resolver execution needs the exact same process-group / Windows Job Object
-containment, descriptor hygiene, and CPU/memory/file ceilings as other bounded
-helper processes, while keeping executable custody and working-root separation
-specific to source-resolution phases (`TransportDiscovery`,
-`RepositoryInitialization`, `Fetch`, `RepositoryInspection`). Nothing in this
-module produces canonical package evidence; git command policy belongs to
-`git_command`.
-*/
+// Scope boundary:
+//
+// Nothing in this module produces canonical package evidence or sets Git `-c`
+// flags; sealed Git command policy and error projection belong to
+// `git_command`.
 
 mod path_custody;
 pub use path_custody::canonicalize_exclusion_root;
-
-// Freezes the resolver executable path outside package-controlled roots, then
-// prepares each `ResolverExecutionPhase` at one exact absolute working root
-// with fixed `BoundedProcessLimits` (120s CPU, 8 GiB address space, 1 GiB file
-// size, 256 open files, 16 active processes, 2 GiB per-process memory, 4 GiB
-// aggregate memory).
-//
-// Both the authored executable path and its canonicalized target are checked
-// against `package_controlled_roots` so a symlink in a host directory cannot
-// redirect execution into a package-controlled tree.
 
 use bounded_process::BoundedProcessLimits;
 use bounded_process::BoundedProcessPrepared;
@@ -49,7 +44,7 @@ pub enum ResolverExecutionPhase {
 
 #[derive(Debug)]
 pub struct ResolverExecutionBackend {
-    executable: PathBuf,
+    executable: PathBuf, // Canonical absolute path verified outside all package-controlled roots.
 }
 
 impl ResolverExecutionBackend {
@@ -111,13 +106,13 @@ impl ResolverExecutionBackend {
 
 fn resolver_process_limits() -> BoundedProcessLimits {
     BoundedProcessLimits::new(
-        120,
-        8 * 1024 * 1024 * 1024,
-        1024 * 1024 * 1024,
-        256,
-        16,
-        2 * 1024 * 1024 * 1024,
-        4 * 1024 * 1024 * 1024,
+        120,                    // CPU seconds
+        8 * 1024 * 1024 * 1024, // 8 GiB address space
+        1024 * 1024 * 1024,     // 1 GiB file size
+        256,                    // open files
+        16,                     // active processes
+        2 * 1024 * 1024 * 1024, // 2 GiB per-process memory
+        4 * 1024 * 1024 * 1024, // 4 GiB aggregate memory
     )
 }
 

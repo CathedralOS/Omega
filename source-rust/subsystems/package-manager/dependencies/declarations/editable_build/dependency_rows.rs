@@ -1,31 +1,4 @@
-/*
-Direct dependency rows of the canonical root `Build` entry.
-
-Package tooling edits `build.omg` when it persists a dependency change, so it
-must read and rewrite the literal registrations an author wrote. The
-interpreted Build result, not this projection, decides the requested graph:
-acquisition follows the `BuildRequest::Dependency` rows an activation actually
-issues. This module only recognizes the canonical editable spellings of the
-registration journey from
-[scoped execution](wiki/spec/build/scoped_execution.md#dependency-declarations-and-binding):
-
-```omega
-let math: DependencyRegistration = Build::dependency(builder, Source::Path { location: "math" });
-
-mutable host: DependencyDescription = |dependency|::from_source(Source::Path { location: "host" });
-|dependency|::with_alias(@mutable host, "host");
-let host_registration: DependencyRegistration = Build::dependency(builder, host);
-```
-
-A registration returns a `DependencyRegistration`; its statement binds it, as
-tooling writes, or discards it with `_ =`. An unaliased product registration
-can pass its Source literal directly or wrap it in a fresh description. An
-aliased row is exactly three consecutive statements: a mutable description
-local, its one alias configuration, and its registration. Every other use of
-the dependency vocabulary (a conditional registration, a helper, a reused or
-re-aliased description) is ordinary Build code the editor does not rewrite;
-callers reject it as an unprojected shape rather than guess its meaning.
-*/
+// Recognizes canonical editable `Build::dependency` statement patterns inside the root `build` entry.
 
 use std::fmt;
 use syntax_trees::SyntaxTrees;
@@ -46,8 +19,8 @@ pub const DEPENDENCY_DESCRIPTION_TYPE_NAME: &str = "DependencyDescription";
 pub struct DependencyRow {
     alias: Option<ExpressionHandle>,
     source: ExpressionHandle,
-    calls: [ExpressionHandle; 3],
-    call_count: u8,
+    calls: [ExpressionHandle; 3], // Inline storage for up to 3 call handles (`from_source`, `with_alias`, `Build::dependency`).
+    call_count: u8,               // Active prefix length in `calls` (1..=3).
 }
 
 impl DependencyRow {
@@ -86,6 +59,9 @@ impl fmt::Display for DependencyRowError {
 
 impl std::error::Error for DependencyRowError {}
 
+// Scans entry statements in order for either a single-statement unaliased registration
+// (taking a literal `Source` or fresh `from_source(Source)`) or a 3-statement aliased
+// journey (`mutable d = from_source(s); with_alias(@mutable d, a); Build::dependency(b, d);`).
 pub fn project_dependency_rows(
     syntax_trees: &SyntaxTrees,
     build: &BuildEntrySyntaxProjection,

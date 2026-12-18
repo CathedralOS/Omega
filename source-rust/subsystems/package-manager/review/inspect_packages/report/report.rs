@@ -1,4 +1,18 @@
-// Bounded text report rendering for observational package inspection (`omega packages`), contrasting accepted lock history with fresh compiler findings and build-snapshot settlements.
+// Bounded text report rendering for observational package inspection (`omega packages`).
+//
+// Before emitting any text, `render` cross-checks that the accepted lock target,
+// fresh source closure, compiler-issued review set, and policy change set all
+// agree on the target, fingerprints, and per-occurrence contexts. It then writes
+// into a byte-capped `Output` buffer (failing closed on overflow or allocation
+// error) using three lookup helpers that avoid hash maps: `PackageDisplayIndex`
+// scans canonical `PackageKey` runs once to flag duplicate package names so
+// `Name` prints digests only when needed, while `AcceptedOccurrenceLookup` and
+// `ReviewLookup` adapt between linear scan (below threshold), direct binary
+// search (when already sorted), and an indirect sorted index table.
+//
+// Scope boundary: this module only renders observational text from already-checked
+// inputs. It never mutates lock state or falls back to unverified formatting when
+// cross-checks fail.
 
 use crate::Hex;
 use crate::declarations::PackageKey;
@@ -458,8 +472,8 @@ fn path(
 
 struct Output {
     text: String,
-    maximum_bytes: usize,
-    error: Option<&'static str>,
+    maximum_bytes: usize, // Hard byte cap enforced on every `write_str` call.
+    error: Option<&'static str>, // First sticky failure reason; subsequent writes short-circuit.
 }
 
 impl Output {
@@ -754,7 +768,7 @@ impl ReviewLookup {
 pub(super) struct PackageDisplayEntry<'a> {
     identity: PackageKeyIdentity,
     name: &'a str,
-    ambiguous_name: bool,
+    ambiguous_name: bool, // True when another package in the same closure shares `name` with a different identity.
 }
 
 impl<'a> PackageDisplayEntry<'a> {
@@ -764,8 +778,8 @@ impl<'a> PackageDisplayEntry<'a> {
 }
 
 pub(super) struct PackageDisplayIndex<'a> {
-    source_identities: Vec<PackageKeyIdentity>,
-    by_identity: Vec<PackageDisplayEntry<'a>>,
+    source_identities: Vec<PackageKeyIdentity>, // Indexed in `source.packages()` order.
+    by_identity: Vec<PackageDisplayEntry<'a>>,  // Sorted by `identity` for binary search.
 }
 
 impl<'a> PackageDisplayIndex<'a> {

@@ -1,5 +1,4 @@
-// Structural validation for `PackagePolicyBoundaryApplications` against the
-// package's selected provider plans.
+// Structural validation for `PackagePolicyBoundaryApplications` against the package's selected provider plans.
 
 use crate::record::PackagePolicyBoundaryApplicationRealization;
 use crate::record::PackagePolicyBoundaryApplications;
@@ -71,6 +70,10 @@ impl PackagePolicyBoundaryApplications {
         ordered_by(&self.realizations, |a, b| {
             a.application_key().cmp(&b.application_key())
         })?;
+        // Realizations are sorted by `(operator_coordinate, requirement_identity, application)`.
+        // When consecutive realizations hit the same plan and operator, we either reuse the
+        // previous row index directly or resume searching strictly after `previous_row_index`
+        // instead of binary-searching the whole plan from scratch.
         let mut last_matched: Option<(usize, usize)> = None;
         for (realization_index, realization) in self.realizations.iter().enumerate() {
             realization
@@ -245,6 +248,11 @@ fn validate_application(
     Ok(())
 }
 
+// :EndpointFirstBinarySearch
+// Check the first and last elements before invoking `binary_search_by` so
+// cursor-resumed scans and 1-2 element plans resolve in 1-2 comparisons without
+// midpoint arithmetic.
+// @Copypasta: duplicated in `provider_policy/validation.rs` and `terminal_permissions.rs`.
 fn lookup_sorted_by<T>(
     slice: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,

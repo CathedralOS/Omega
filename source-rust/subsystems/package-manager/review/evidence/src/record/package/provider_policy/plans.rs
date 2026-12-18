@@ -12,8 +12,8 @@ use target::TargetProfile;
 pub struct PackagePolicySelectedProviders {
     pub package: PackageKeyIdentity,
     pub target: TargetProfile,
-    pub plans: Vec<PackagePolicyProviderPlan>,
-    pub families: Vec<PackagePolicyProviderFamily>,
+    pub plans: Vec<PackagePolicyProviderPlan>, // Strictly sorted by `PackagePolicyProviderPlan::compare_canonical`.
+    pub families: Vec<PackagePolicyProviderFamily>, // Strictly sorted by `(family_identity, provider_type_declaration, target, authority, coverage)`.
 }
 
 impl PackagePolicySelectedProviders {
@@ -25,16 +25,16 @@ impl PackagePolicySelectedProviders {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyProviderPlan {
     pub plan_name: String,
-    pub realizing_package: Option<PackageKeyIdentity>,
+    pub realizing_package: Option<PackageKeyIdentity>, // `None` for toolchain-settled plans.
     pub schema_declaration: PackageReviewNominalIdentity,
     pub schema_application: Option<crate::record::PackageReviewTypeIdentity>,
     pub provider_type: String,
     pub provider_type_declaration: Option<PackageReviewNominalIdentity>,
-    pub provider_application: Option<crate::record::PackageReviewTypeIdentity>,
-    pub target: String,
-    pub methods: Vec<PackagePolicyServiceMethod>,
-    pub rows: Vec<PackagePolicyProviderRow>,
-    pub grants: Vec<PackageReviewProviderGrantSelectorKind>,
+    pub provider_application: Option<crate::record::PackageReviewTypeIdentity>, // Requires `provider_type_declaration.is_some()`.
+    pub target: String, // Must match `PackagePolicySelectedProviders::target.target_name()`.
+    pub methods: Vec<PackagePolicyServiceMethod>, // Non-empty; 1:1 with `rows` by requirement identity.
+    pub rows: Vec<PackagePolicyProviderRow>,      // Strictly sorted by `requirement`.
+    pub grants: Vec<PackageReviewProviderGrantSelectorKind>, // Strictly sorted.
 }
 
 impl PackagePolicyProviderPlan {

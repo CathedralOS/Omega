@@ -1,8 +1,13 @@
-// Receipt-free D29 boundary application demands and selected application
-// relationships (`PackagePolicyBoundaryApplications`).
+// Receipt-free D29 boundary application demands and selected realizations
+// (`PackagePolicyBoundaryApplications`). Demands capture symbolic type-binder
+// applications produced by generic callables; realizations pair a concrete
+// operator coordinate and application key with its selected provider plan and
+// realization mechanism.
 //
-// `selected_plan_index` in `PackagePolicyBoundaryApplicationRealization`
-// indexes into the normalized aggregate's canonical plan order.
+// `PackagePolicyBoundaryRealization` keeps checked bodies and compiler
+// intrinsics as disjoint variants so an absent field is never mistaken for
+// evidence supplied by another role. Validation against the package's selected
+// provider plans lives in `validation`.
 
 mod validation;
 
@@ -15,8 +20,8 @@ use crate::record::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyBoundaryApplications {
-    pub demands: Vec<PackagePolicyBoundaryApplicationDemand>,
-    pub realizations: Vec<PackagePolicyBoundaryApplicationRealization>,
+    pub demands: Vec<PackagePolicyBoundaryApplicationDemand>, // Strictly sorted by canonical `Ord`.
+    pub realizations: Vec<PackagePolicyBoundaryApplicationRealization>, // Strictly sorted by `application_key()`.
 }
 
 impl PackagePolicyBoundaryApplications {
@@ -27,8 +32,8 @@ impl PackagePolicyBoundaryApplications {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyBoundaryApplicationDemand {
     pub(crate) operator_coordinate: PackageReviewOperatorCoordinate,
-    pub(crate) producer_callable: PackageReviewNominalIdentity,
-    pub(crate) arguments: Vec<PackageReviewSymbolicBoundaryApplicationArgument>,
+    pub(crate) producer_callable: PackageReviewNominalIdentity, // Must be owned by the baseline package.
+    pub(crate) arguments: Vec<PackageReviewSymbolicBoundaryApplicationArgument>, // Non-empty, declaration-ordered by `requirement_binder_ordinal`.
 }
 
 impl PackagePolicyBoundaryApplicationDemand {
@@ -40,9 +45,9 @@ impl PackagePolicyBoundaryApplicationDemand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyBoundaryApplicationRealization {
     pub operator_coordinate: PackageReviewOperatorCoordinate,
-    pub requirement_identity: String,
-    pub application: PackageReviewBoundaryApplication,
-    pub selected_plan_index: u32,
+    pub requirement_identity: String, // Must match `operator_coordinate.matches_policy_requirement`.
+    pub application: PackageReviewBoundaryApplication, // `Empty` for nongeneric/intrinsic, `Exact` for specialized.
+    pub selected_plan_index: u32, // Indexes into `PackagePolicySelectedProviders::plans` in canonical order.
     pub realization: PackagePolicyBoundaryRealization,
 }
 

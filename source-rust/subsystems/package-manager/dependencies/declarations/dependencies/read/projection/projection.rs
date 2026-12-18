@@ -1,9 +1,12 @@
-/*
-Editable dependency projection from parsed `build.omg` syntax trees.
+// Editable dependency projection from parsed `build.omg` syntax trees.
+//
+// We parse `build.omg`, locate its free `build` entry via `editable_build`, project
+// unconditional direct Product registrations in source order via `calls`, and then sweep
+// the entire expression arena with `reject_unprojected_dependency_syntax` so no conditional
+// or computed dependency calls slip past the editor.
 
-The editor projects unconditional, direct Product registrations in source
-order. The returned Build plan decides the actual dependencies.
-*/
+// This projection exists only to find conservative edit windows and verify automated edits;
+// the executed Build plan decides the actual dependencies during resolution and compilation.
 
 use super::DependencySourceRequest;
 use super::error::DependencyProjectionError;
@@ -16,7 +19,7 @@ mod calls;
 
 pub(crate) struct EditableDependency {
     pub request: DependencySourceRequest,
-    pub source: ExpressionHandle,
+    pub source: ExpressionHandle, // AST handle of the `Source::...` literal, used for targeted span edits like Git revision updates.
 }
 
 pub(crate) struct EditableSource<'a> {
@@ -66,6 +69,8 @@ fn project_entry(
     match editable_build::project_build_entry_syntax(syntax_trees) {
         Ok(projection) => Ok(projection),
         Err(error @ DependencyProjectionError::MissingBuildMachine) => {
+            // Even without a `build` machine, reject stray dependency literals or calls
+            // so callers see `UnsupportedDependencyShape` rather than a misleading missing-entry error.
             reject_unprojected_dependency_syntax(syntax_trees, &[], &[])?;
             Err(error)
         }

@@ -1,11 +1,5 @@
-// Retained, custody-verified bare Git repository (`VerifiedGitRepository`).
-//
-// Holds open capability handles and device/inode identities for the cache
-// parent, entry directory, bare `repository` directory, and `objects`
-// directory. Every operation verifies handle identity before and after running
-// sealed Git commands or opening the `snapshots/` collection, and
-// `verify_current` checks metadata, repository tree custody, absence of
-// `alternates`/`commondir` indirection, and exact canonical `config` bytes.
+// Retained, custody-verified bare Git repository handle (`VerifiedGitRepository`)
+// for running sealed Git commands and opening the `snapshots/` collection.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -48,20 +42,27 @@ use super::snapshots::RetainedGitSnapshots;
 use crate::source_acquisition::error::cache_invalid;
 
 pub(crate) struct VerifiedGitRepository {
+    // Expected paths and exact resolver-owned metadata for this cache slot.
     pub(crate) entry_root: PathBuf,
     pub(crate) repository_path: PathBuf,
     pub(crate) objects_path: PathBuf,
     pub(crate) entry_name: OsString,
     pub(crate) expected_metadata: Vec<u8>,
+
+    // Open capability handles pinned across the repository's lifetime.
     pub(crate) cache_parent: CapabilityDirectory,
     pub(crate) entry: CapabilityDirectory,
     pub(crate) repository: CapabilityDirectory,
     pub(crate) objects: CapabilityDirectory,
+
+    // Device/inode snapshots taken at open time to detect directory swaps.
     pub(crate) entry_identity: CapabilityMetadata,
     pub(crate) repository_identity: CapabilityMetadata,
     pub(crate) objects_identity: CapabilityMetadata,
 }
 
+// Verify handle identity both before and after launching Git so a directory
+// displaced while the child ran is caught before any output is trusted.
 macro_rules! cache_git {
     ($method:ident, $result:ty, $runner:ident, $phase:expr) => {
         pub(crate) fn $method<I, S>(
@@ -216,6 +217,8 @@ impl VerifiedGitRepository {
             ));
         }
         verify_git_repository_tree_from_open_root(&self.repository, &self.repository_path)?;
+        // Reject external object indirection so Git cannot read outside this
+        // custody-verified repository directory.
         reject_retained_git_path(&self.objects, &self.objects_path, &["info", "alternates"])?;
         reject_retained_git_path(
             &self.objects,

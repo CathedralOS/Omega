@@ -1,4 +1,4 @@
-// Normalized public API meaning recovery sharing its enclosing baseline budget.
+// Bounded recovery of normalized public API declarations sharing the enclosing baseline reader budget.
 
 use super::behavior::synchronous_invocation;
 use super::callable_policy::{crash_route, termination};
@@ -250,6 +250,7 @@ pub(in crate::encoding::recovery) fn data_shape(
 ) -> Result<PackagePolicyDataShape, Error> {
     let identity = nominal(reader)?;
     let tag = reader.byte()?;
+    // Tag 2 prefixes an optional cleanup nominal ahead of the ordinary/quotient kind tag.
     let (tag, cleanup) = if tag == 2 {
         let cleanup = nominal(reader)?;
         (reader.byte()?, Some(cleanup))

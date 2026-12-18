@@ -1,4 +1,4 @@
-//! Read a public trait through the same binary and text formats used for saved reviews.
+// Round-trip binary and text recovery tests for structural parameters, domains, providers, and boundary callables.
 use super::{BYTES_OF_COUNT, U64, api, identity, objective_c, package, type_identity};
 use crate::encoding::{PACKAGE_POLICY_BASELINE_VERSION, PackagePolicyRecoveryError};
 use crate::record::*;

@@ -1,14 +1,13 @@
-// Bounded binary reader for policy recovery with element, depth, and owned-storage accounting.
-// `canonical_scratch` charges canonical round-trip verification output against the same caller-owned storage budget as the recovered value.
+// Bounded binary reader for policy recovery with element, nesting-depth, and owned-storage accounting.
 
 use super::{Error, PackagePolicyRecoveryLimits, PackagePolicyRecoveryUsage};
 
 pub(in crate::encoding::recovery) struct Reader<'a> {
     remaining: &'a [u8],
     limits: PackagePolicyRecoveryLimits,
-    remaining_elements: usize,
-    remaining_owned_bytes: usize,
-    depth: usize,
+    remaining_elements: usize, // Decremented on every sequence length and nested frame.
+    remaining_owned_bytes: usize, // Shared ceiling for owned allocations and canonical round-trip scratch.
+    depth: usize, // Current `nested` recursion depth; must stay below `limits.maximum_depth`.
 }
 
 impl<'a> Reader<'a> {
@@ -44,6 +43,7 @@ impl<'a> Reader<'a> {
         }
     }
 
+    // Charges canonical round-trip re-encoding against the same caller-owned byte budget as recovered fields.
     pub(in crate::encoding::recovery) fn canonical_scratch(
         &mut self,
         bytes: usize,
@@ -197,6 +197,7 @@ impl<'a> Reader<'a> {
             return Ok((0, Vec::new()));
         }
         self.elements(count)?;
+        // Reject bogus length prefixes that cannot fit in the remaining bytes before charging or reserving memory.
         if count
             .checked_mul(minimum_encoded_bytes)
             .is_none_or(|needed| needed > self.remaining.len())

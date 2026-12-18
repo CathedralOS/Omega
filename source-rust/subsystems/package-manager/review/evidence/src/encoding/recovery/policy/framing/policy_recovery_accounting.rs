@@ -1,20 +1,11 @@
-/*
-Resource accounting and fixed diagnostics for untrusted policy recovery.
-
-`PackagePolicyRecoveryUsage` tracks resource charges incurred by one successful
-policy recovery (requested owned allocations, verification scratch, and
-aggregate sequence/expression entries), not evidence of acceptance or compiler
-validation; callers subtract both charges from an enclosing budget before
-recovering its next child. `PackagePolicyRecoveryError` uses fixed
-diagnostics that never echo untrusted record fields.
-*/
+// Resource usage counters and fixed non-echoing diagnostics for untrusted policy recovery.
 
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PackagePolicyRecoveryUsage {
-    pub(in crate::encoding) owned_bytes: usize,
-    pub(in crate::encoding) sequence_elements: usize,
+    pub(in crate::encoding) owned_bytes: usize, // Owned allocations plus canonical verification scratch; subtract from enclosing budget.
+    pub(in crate::encoding) sequence_elements: usize, // Aggregate sequence and nested expression entries consumed.
 }
 
 impl PackagePolicyRecoveryUsage {
@@ -27,6 +18,7 @@ impl PackagePolicyRecoveryUsage {
     }
 }
 
+// Fixed static error variants so recovery diagnostics never echo untrusted record bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackagePolicyRecoveryError {
     InputTooLarge,

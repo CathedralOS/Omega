@@ -1,4 +1,14 @@
-// Local-source behavior tests grouped by resolver responsibility.
+// We group local-source tests by resolver responsibility so each suite can
+// share imports from `local` and `source_acquisition::test_support`.
+//
+// Submodules:
+// - `capture`: Unix `nofollow` resistance against mid-capture symlink swaps.
+// - `limits`: entry, byte, depth, and compiler-bounded ceiling enforcement.
+// - `observation`: resolution observation stability and domain separation.
+// - `path_policy`: exclusions, symlinks, and non-portable path handling.
+// - `selected`: selective capture membership and obligation checks.
+// - `snapshots`: snapshot publication, reuse, custody, and topology checks.
+// - `staging`: single-file candidate staging without mutating the live root.
 
 use super::{operations::*, resolution_observations::*, snapshot::*};
 use crate::source_acquisition::error::SourceResolveError;

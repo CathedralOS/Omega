@@ -78,6 +78,8 @@ fn compute_git_object_digest(
     let length = format_decimal_usize(payload.len(), &mut digits);
     match algorithm {
         GitObjectIdAlgorithm::Sha1 => {
+            // Use collision-detecting SHA-1 so SHAttered-style collision
+            // payloads are rejected even when the digest matches.
             let mut hasher = CheckedSha1::new();
             hasher.update(kind);
             hasher.update(b" ");
@@ -107,6 +109,8 @@ fn compute_git_object_digest(
     }
 }
 
+// Format decimal object lengths into a stack buffer to avoid per-object heap
+// allocations when hashing every entry in a tree.
 fn format_decimal_usize(mut value: usize, digits: &mut [u8; 20]) -> &[u8] {
     let mut cursor = digits.len();
     loop {

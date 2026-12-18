@@ -1,4 +1,16 @@
-//! Dependency rows that package commands can edit in place.
+// Syntax-level recognition of the `build.omg` dependency rows that package commands can edit in place.
+//
+// `project_build_entry_syntax` rejects package-authored toolchain vocabulary and locates
+// the single free, ordinary, bodyful `build` machine taking one `@mutable BuildPlan`
+// parameter. From that entry, `dependency_rows` recognizes direct `Build::dependency`
+// registrations (validated via `direct_build_call`) and `{omega}/build/dependency.omg`
+// helper imports (resolved via `dependency_import`), returning exact AST handles for the
+// source-level planner and unprojected-syntax policy sweep.
+
+// This module only recognizes canonical editable spellings of unconditional root Build
+// registrations. Conditional registrations, helper indirections, reused or re-aliased
+// descriptions, and operational modifiers are ordinary Build code that we refuse to rewrite
+// rather than guess their meaning; executed Build discovery always decides the actual graph.
 
 use crate::declarations::dependencies::read::{
     DependencyProjectionError, reject_authored_toolchain_vocabulary,
@@ -62,8 +74,8 @@ pub(crate) fn expression_owner(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildEntrySyntaxProjection {
-    build_entry: StateHandle,
-    builder_parameter: StateParameterHandle,
+    build_entry: StateHandle, // Entry state of the single free `build` machine.
+    builder_parameter: StateParameterHandle, // Its sole `@mutable BuildPlan` parameter.
 }
 
 impl BuildEntrySyntaxProjection {

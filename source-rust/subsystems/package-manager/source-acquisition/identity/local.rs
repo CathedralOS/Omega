@@ -1,15 +1,6 @@
-/*
-Workspace-member and external-local source lineages (`WorkspaceMemberLineage`,
-`SourceRelativePath`, `ExternalLocalLineage`) and domain digests
-(`WorkspaceLineageIdentity`, `ExternalSourceContext`, `SourceContentDigest`).
-
-`ExternalLocalLineage::recovery_owned_bytes` budgets lexical recovery's
-normalized `PathBuf` and possible error path copy (allowing 2 bytes per input
-byte for UTF-16 host path representations plus fixed error text, while the moved
-canonical UTF-8 input is charged by the caller). `from_canonical_path` binds an
-already-canonical path from source acquisition or a bounded review baseline by
-validating the lexical invariant without re-consulting the live filesystem.
-*/
+// Workspace-member and external-local source lineages (`WorkspaceMemberLineage`,
+// `SourceRelativePath`, `ExternalLocalLineage`) plus their domain-separated
+// digests.
 
 use super::{IdentityError, SourceLineage, decode_hex_fixed, encode_hex, hash_field};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
@@ -17,8 +8,8 @@ use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorkspaceMemberLineage {
-    pub(super) workspace_identity: WorkspaceLineageIdentity,
-    pub(super) member_path: SourceRelativePath,
+    pub(super) workspace_identity: WorkspaceLineageIdentity, // Derived from the root source lineage; never recursive.
+    pub(super) member_path: SourceRelativePath, // Normalized POSIX-style relative path under the workspace root.
 }
 
 impl WorkspaceMemberLineage {
@@ -70,8 +61,8 @@ fn is_portable_path_byte(byte: u8) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ExternalLocalLineage {
-    pub(super) canonical_path: String,
-    pub(super) source_context: ExternalSourceContext,
+    pub(super) canonical_path: String, // Absolute, normalized, NUL-free UTF-8 host path.
+    pub(super) source_context: ExternalSourceContext, // Binds host-local paths to their lock or review context.
 }
 
 impl Record for ExternalLocalLineage {
@@ -93,6 +84,9 @@ impl Record for ExternalLocalLineage {
 }
 
 impl ExternalLocalLineage {
+    // Budgets lexical recovery's normalized `PathBuf` and possible error path
+    // copy (2 bytes per input byte each for UTF-16 host paths, plus fixed error
+    // text); the moved canonical UTF-8 input is charged by the caller.
     #[doc(hidden)]
     pub fn recovery_owned_bytes(path: &str) -> Option<usize> {
         path.len()
@@ -130,6 +124,8 @@ impl ExternalLocalLineage {
         })
     }
 
+    // Reconstructs an already-canonical path from storage or a review baseline
+    // by checking lexical normalization without re-consulting the live filesystem.
     #[doc(hidden)]
     pub fn from_canonical_path(
         canonical_path: String,

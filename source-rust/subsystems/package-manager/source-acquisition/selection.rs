@@ -1,8 +1,6 @@
-//! Caller-selected source namespace shared by acquisition and Build snapshots.
-//!
-//! Selection owns canonical paths, nonoverlapping obligations and namespace
-//! budgets. Callbacks supply member metadata and direct child names; the
-//! selector does not open host files or grant access beyond the request.
+// Caller-selected source namespace (`SourceCaptureRequest`,
+// `select_source_members`) shared by source acquisition and Build snapshots;
+// callbacks supply metadata and child names without granting ambient host access.
 
 #![forbid(unsafe_code)]
 
@@ -116,6 +114,9 @@ impl SourceCaptureRequest {
                                 top
                             ));
                         }
+                        // ASCII `-` (45) and `.` (46) sort before `/` (47), so
+                        // entries like `a-b` or `a.c` appear between `a` and
+                        // `a/d`. Keep `top` on the stack until we pass `/`.
                         if next_byte < b'/' {
                             break;
                         }
@@ -197,8 +198,8 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 /// Flat open-addressed path table backed by a dense `Vec<(Vec<u8>, Member)>` and
 /// a power-of-two FNV-1a index table (`u32::MAX` = empty slot).
 struct SelectedPathTable<Member> {
-    rows: Vec<(Vec<u8>, Member)>,
-    slots: Vec<u32>,
+    rows: Vec<(Vec<u8>, Member)>, // Dense insertion-order storage; sorted once on `into_sorted_vec`.
+    slots: Vec<u32>, // Power-of-two linear-probing index into `rows`; `u32::MAX` is empty, grown at >50% load.
 }
 
 impl<Member> SelectedPathTable<Member> {

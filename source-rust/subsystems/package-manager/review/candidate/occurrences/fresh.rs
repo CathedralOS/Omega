@@ -1,3 +1,4 @@
+// Checks a single occurrence's planned Product, verifies its source-consumption and handoff commitments, and encodes its canonical policy.
 //! Review the Product selected by this package Build.
 use super::{
     BuildSnapshotRequest, CompileResolvedPackageReviewsError, CompletedOccurrence,
@@ -58,6 +59,9 @@ impl PackageReviewRound<'_> {
         let build = &evaluated.configuration;
         let source_consumption_commitment = subject.source_consumption_commitment();
         let handoff_source_consumption_commitment = handoff_subject.source_consumption_commitment();
+        // Verify both the compiled subject and handoff subject match the expected
+        // package, target, purpose, execution profile, and observation summary
+        // before accepting the review or caching it in `bundled-review-store/v1`.
         if subject.root() != key.identity()
             || handoff_subject.root() != subject.root()
             || (occurrence.purpose.is_product()

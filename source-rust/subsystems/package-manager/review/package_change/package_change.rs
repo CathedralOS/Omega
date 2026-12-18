@@ -1,13 +1,17 @@
-/*
-Candidate checking, project policy comparison, and proposed target lock section construction.
-
-`review_package_change_reusing` checks a resolved source closure for one target profile
-using the shared `PackageBuildSession` and compares its compiler-issued policy baselines
-against the accepted target section in `omega.lock`. `PackageChangeReview::propose_lock_target`
-verifies that all required policy changes were accepted, re-verifies transitive source
-custody and compiler input identity, and assembles the proposed `PackageLockTarget`
-without writing `build.omg` or `omega.lock`.
-*/
+// We run candidate checking, policy comparison, and proposed lock target
+// construction for a single target profile. `review_package_change_reusing`
+// snapshots `compiler_input_identity` before compiling the exact target closure
+// through the shared `PackageBuildSession`, re-checks compiler identity once
+// compilation returns so toolchain drift during review cannot slip through, and
+// compares the resulting compiler-issued policy rows against the accepted
+// `omega.lock` target section. `PackageChangeReview::propose_lock_target` then
+// re-verifies compiler identity, confirms the resolution matches the comparison
+// fingerprint with all required changes accepted, re-checks transitive source
+// custody after compilation, and assembles the proposed `PackageLockTarget`.
+//
+// We intentionally keep this step pure with respect to project files: we return
+// a proposed `PackageLockTarget` in memory and leave writing `build.omg` and
+// `omega.lock` to the caller's transaction commit.
 
 use crate::build_session::PackageBuildSession;
 use package_compilation::build_execution::BuildSnapshotRequest;
@@ -36,7 +40,7 @@ pub struct PackageChangeReview {
     reviews: CompilerIssuedPackageReviewSet,
     changes: PackagePolicyChangeSet,
     target: TargetProfile,
-    compiler_identity: [u8; 32],
+    compiler_identity: [u8; 32], // Captured before compilation and re-checked after compile and before lock proposal.
 }
 
 impl PackageChangeReview {

@@ -1,3 +1,4 @@
+// Runs full-package Product checks for every dependency a Build explicitly marked for validation.
 //! Check the complete inventory of each dependency the Build explicitly selected.
 use super::services::HandoffSources;
 use diagnostics::Diagnostic;
@@ -13,6 +14,8 @@ impl HandoffSources<'_> {
         parent_products: &mut super::services::DependencyProducts,
     ) -> Result<(), CompileFailure> {
         for subject in &settled.evaluated().dependency_validation {
+            // Match by `Arc::ptr_eq` on the evaluated configuration plus exact inputs
+            // so validation always checks the specific Build execution the parent selected.
             let supplier = self
                 .settled
                 .iter()

@@ -1,5 +1,6 @@
-// Forward-completing two-file transaction guard (`PackageFileTransaction`) for `build.omg` and `omega.lock`.
-// The persistent lock file is never unlinked (its OS lock represents an active operation), and once the commit-intent journal is written any interrupted publication rolls forward on recovery after verifying that neither file contains unexpected third-party edits.
+// We implement the forward-completing two-file transaction guard
+// (`PackageFileTransaction`) and read-only inspector (`ProjectFileInspection`)
+// for `build.omg` and `omega.lock`.
 
 use platform_custody::record_file::{RecordFileLock, RecordFileRoot, RootRecordRead};
 use std::path::Path;
@@ -26,7 +27,7 @@ pub struct PackageFileTransaction {
     directories: ProjectDirectories,
     project: RecordFileRoot,
     journal: RecordFileRoot,
-    lock: RecordFileLock,
+    lock: RecordFileLock, // Persistent OS lock file, never unlinked; holding it represents an active operation.
     limits: PackagePublicationLimits,
 }
 
@@ -169,6 +170,8 @@ impl PackageFileTransaction {
                 .ok_or(PackagePublicationError::ConcurrentEdit {
                     file: PROPOSAL_FILE,
                 })?;
+        // Once the journal write may have reached disk, wrap the failure in
+        // `Pending` so callers recover forward instead of assuming no mutation.
         self.journal
             .write_new(Path::new(JOURNAL_FILE), &encoded, self.limits.journal())
             .map_err(|error| {

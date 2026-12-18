@@ -1,9 +1,22 @@
-// Inert package policy composition (`PackagePolicyBaseline`), independent of
-// compiler replay evidence.
+// Inert package policy baseline (`PackagePolicyBaseline`), component
+// assumptions, and native binding inventory for one reviewed package in one
+// exact target activation.
 //
-// `PackagePolicyBaseline` records one reviewed package in one exact target
-// activation for comparison, not an acceptance decision or compiler
-// proof evidence.
+// `PackagePolicyBaseline` composes the public API, callable facts, selected
+// providers, terminal permissions, opaque representations, native bindings,
+// external supplies, dangerous-capability findings, semantic dependencies,
+// boundary applications, and component assumptions into one canonical record.
+// `apply_service_audit_policy` and `apply_service_classes` derive
+// `dangerous_capabilities` and `slack_uses` from the stored callable reach
+// facts; when there are more than 2 queries and more than 4 callables, we build
+// a sorted `ServiceAuditIndex` once instead of linearly scanning every callable
+// per service.
+
+// Scope boundary: `PackagePolicyBaseline` is an inert comparison record, never
+// an acceptance decision or compiler proof. Cross-component structural
+// validation lives in `validation.rs` and `external.rs`, cross-package boundary
+// owner joins live in `boundary_owners.rs`, and read-only projections live in
+// `getters.rs`.
 
 use crate::record::accessors::field_projection_accessors;
 use crate::record::{
@@ -24,9 +37,9 @@ mod validation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyBaseline {
-    pub schema_version: u16,
-    pub package: PackageKeyIdentity,
-    pub target: TargetProfile,
+    pub schema_version: u16, // Must match `PACKAGE_POLICY_BASELINE_VERSION`.
+    pub package: PackageKeyIdentity, // Exact package activation; sub-components must agree.
+    pub target: TargetProfile, // Exact target activation; sub-components must agree.
     pub public_api: PackagePolicyPublicApi,
     pub callables: PackagePolicyCallables,
     pub selected_providers: PackagePolicySelectedProviders,
@@ -239,6 +252,7 @@ fn push_slack_if_unused(
     }
 }
 
+// Checks first and last elements before binary-searching the interior so boundary hits and out-of-range targets exit in O(1).
 fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
     let first = slice.first()?;
     match first.cmp(target) {
@@ -323,9 +337,9 @@ fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) ->
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyComponentAssumption {
-    pub component: PackageKeyIdentity,
-    pub assumption: [u8; 32],
-    pub bound_rows: Vec<String>,
+    pub component: PackageKeyIdentity, // Verified donor component package owning this environmental premise.
+    pub assumption: [u8; 32], // Content digest of the assumption row in the component roster.
+    pub bound_rows: Vec<String>, // Non-empty, strictly sorted description rows bound by this assumption.
 }
 
 impl PackagePolicyComponentAssumption {
@@ -480,6 +494,7 @@ impl PackagePolicyNativeBinding {
                         &[],
                     )?
                 } else if calling.callbacks.binders.len() <= 16 {
+                    // Use a fixed stack buffer for up to 16 callback binders to avoid a per-binding heap allocation.
                     let mut omitted_callbacks = [0usize; 16];
                     for (slot, binder) in
                         omitted_callbacks.iter_mut().zip(&calling.callbacks.binders)

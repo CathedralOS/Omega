@@ -1,4 +1,5 @@
-// Stage an automatic `build.omg` dependency replacement into a private candidate snapshot (`stage_build_dependency_edit`) without mutating the live project checkout.
+// We stage an automatic `build.omg` dependency replacement into a private
+// candidate snapshot without mutating the live project checkout.
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -27,6 +28,8 @@ pub fn stage_build_dependency_edit(
         SourceRelativePath::parse("build.omg")
             .expect("the compiler build filename is a portable source path")
     });
+    // Verify storage path identity both before and after staging so a concurrent
+    // swap of the external-local storage directory cannot slip past us.
     storage.verify_path_identity()?;
     let discovered;
     let capture_request = match selected {
@@ -49,6 +52,8 @@ pub fn stage_build_dependency_edit(
         limits,
         capture_request,
     );
+    // Verify storage path identity both before and after staging so a concurrent
+    // swap of the external-local storage directory cannot slip past us.
     storage.verify_path_identity()?;
     result
 }

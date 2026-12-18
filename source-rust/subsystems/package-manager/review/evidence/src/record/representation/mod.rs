@@ -1,4 +1,17 @@
-// Stable representation trust evidence for opaque types, boundary shapes, physical movement, and target geometry.
+// Stable representation trust evidence for opaque types, boundary shapes,
+// physical ABI movement, and target geometry.
+//
+// We split representation evidence into three layers: `target` freezes the
+// target profile and pointer geometry, `movement` records exact ABI value
+// placements and carrier paths across boundary calls, and `policy` ties a
+// package's opaque declarations, producer availability, selected carriers, and
+// calling demands together. This anchor also defines the flat
+// `PackageReviewBoundaryShapeGraph`, where fields, parameters, and results
+// reference entries in `shapes` by dense `u16` ordinals.
+//
+// Scope boundary: this module retains compiler-projected ABI facts and validates
+// their internal associations offline. It never re-runs target lowering or reads
+// source files.
 
 mod movement;
 mod policy;
@@ -45,8 +58,8 @@ pub type PackageReviewBoundaryShapeClass = calling_conventions::BoundaryValueCla
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewBoundaryShape {
     pub class: PackageReviewBoundaryShapeClass,
-    pub byte_size: u16,
-    pub alignment: u16,
+    pub byte_size: u16, // Layout size in bytes on the recorded target.
+    pub alignment: u16, // Required power-of-two alignment in bytes.
 }
 
 impl PackageReviewBoundaryShape {
@@ -56,8 +69,8 @@ impl PackageReviewBoundaryShape {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewBoundaryShapeField {
-    pub shape: u16,
-    pub byte_offset: u16,
+    pub shape: u16,       // Index into `PackageReviewBoundaryShapeGraph::shapes`.
+    pub byte_offset: u16, // Field offset in bytes from the enclosing record start.
 }
 
 impl PackageReviewBoundaryShapeField {
@@ -68,8 +81,8 @@ impl PackageReviewBoundaryShapeField {
 pub struct PackageReviewBoundaryShapeGraph {
     pub shapes: Vec<PackageReviewBoundaryShape>,
     pub fields: Vec<PackageReviewBoundaryShapeField>,
-    pub parameters: Vec<u16>,
-    pub result: Option<u16>,
+    pub parameters: Vec<u16>, // Indices into `shapes` for each boundary parameter.
+    pub result: Option<u16>,  // Index into `shapes` for the return value, if any.
 }
 
 impl PackageReviewBoundaryShapeGraph {

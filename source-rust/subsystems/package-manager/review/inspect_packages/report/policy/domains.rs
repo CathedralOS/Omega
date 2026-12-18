@@ -1,4 +1,4 @@
-//! Show which domains and issuer routes a checked public domain requires.
+// Summary rendering for public domain issuance routes, access plans, and boundary/service usage findings.
 use super::{Names, Output};
 use review_evidence::record::{
     PackagePolicyDomainShape, PackageReviewDomainAccessCallerRule,
@@ -75,6 +75,8 @@ impl Names<'_> {
                 )?;
             }
         }
+        // Surface two review-relevant regressions directly in the summary: unrestricted issuance
+        // exposed on a boundary/service interface, and loosening a previously restricted domain.
         if !is_restricted && has_boundary_or_service {
             writeln!(
                 output,

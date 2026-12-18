@@ -1,4 +1,4 @@
-// Canonical encoding for semantic conformance applications without compiler receipts.
+// Support module encoding closed semantic conformance applications and their const arguments without compiler receipts.
 
 use super::super::type_identity;
 use super::identity::encode_nominal;

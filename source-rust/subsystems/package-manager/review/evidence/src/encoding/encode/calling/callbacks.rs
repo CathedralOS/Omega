@@ -1,4 +1,5 @@
-// Canonical encoding for calling-policy callback binders, demands, materializations, and layouts.
+// Encodes calling-policy callback binders, demands, materializations, and
+// terminal/composed layout placements for `calling`.
 
 use super::{Encoder, PackageReviewEncodingError, type_identity};
 use crate::encoding::encode::values::conformance_policy::encode_application;

@@ -1,15 +1,4 @@
-/*
-Host-specific cache ownership, permission-mode, file-identity, and macOS
-extended ACL custody checks.
-
-Unix cache nodes must be owned by the effective user and never writable by group
-or others. Non-Unix targets enforce portable kind, handle identity, and bounded
-topology checks without promoting host ACLs into resolver isolation evidence. On
-macOS, `verify_macos_cache_ancestor_acl_custody` steps down the ancestry walk by
-opening each directory from its verified parent handle, reconciling identity
-with its classification, and checking extended ACL allow entries through that
-same handle.
-*/
+// Host-specific cache ownership, permission-mode, file-identity, and macOS extended ACL custody checks.
 
 #[cfg(any(target_os = "macos", windows))]
 use super::lock::same_classified_file_identity;
@@ -341,6 +330,9 @@ pub(crate) fn verify_macos_open_cache_directory_acl_custody(
     Ok(())
 }
 
+// Steps down the ancestry walk by opening each directory from its verified
+// parent handle, reconciling identity with its classification, and checking
+// extended ACL allow entries through that same handle.
 #[cfg(target_os = "macos")]
 pub(crate) fn verify_macos_cache_ancestor_acl_custody(
     kind: StorageCustodyKind,

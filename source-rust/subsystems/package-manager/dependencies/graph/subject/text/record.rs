@@ -1,5 +1,6 @@
-//! The canonical package graph records a purpose on every edge. Recovery checks
-//! field limits, total allocation and byte-for-byte canonical re-emission.
+// We emit and recover top-level canonical source-closure text records,
+// enforcing field limits, allocation budgets, and byte-for-byte canonical
+// re-emission.
 
 use super::super::CatalogObserver;
 use super::super::{
@@ -237,6 +238,8 @@ impl CanonicalSourceClosureSubject {
             let purpose = read_purpose(reader)?;
             let request = read_request(reader, limits)?;
             let max_reach = read_reach(reader, limits)?;
+            // Provider graphs flatten their catalog observations at the outer
+            // level, so pass `allow_catalog = false` to bound recursion to two levels.
             let provider = Self::read_text(reader, limits, false)?;
             catalog_dependencies.push(super::super::CanonicalCatalogDependency {
                 observer,
@@ -312,6 +315,9 @@ fn read_reach(reader: &mut Reader<'_>, limits: Limits) -> Result<DependencyReach
     let count = reader.count(limits.maximum_record_bytes)?;
     let mut identities = reader.budget.reserve::<String>(count)?;
     let mut pending_start = None;
+    // Checked `service` rows must precede `deferred-service` rows, and each
+    // section must be strictly ordered so deferred paths cannot masquerade as
+    // admitted service identities.
     for position in 0..count {
         match reader.atom()? {
             "service" if pending_start.is_none() => {}

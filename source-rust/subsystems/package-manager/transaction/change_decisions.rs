@@ -14,11 +14,11 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 pub(super) struct Choices<'a> {
-    pub blocked: bool,
-    pub resolutions: Vec<PackagePolicyResolution>,
-    pub reads: Vec<RootRecordRead<'a>>,
+    pub blocked: bool, // True if any required change is still pending or explicitly rejected.
+    pub resolutions: Vec<PackagePolicyResolution>, // Parallel to `reviews`; only complete when `!blocked`.
+    pub reads: Vec<RootRecordRead<'a>>, // Retained handles re-verified right before publication.
     pub report: String,
-    pub paths: Vec<PathBuf>,
+    pub paths: Vec<PathBuf>, // User-facing paths to `build/package-manager/review-<target>.txt`.
 }
 
 fn append_missing_baseline_note(report: &mut String) {

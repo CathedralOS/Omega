@@ -41,6 +41,8 @@ pub(super) fn verify_git_executable_launchability(path: &Path) -> Result<(), Sou
     Ok(())
 }
 
+// Reject `.cmd`/`.bat` wrappers on Windows because they launch `cmd.exe` and
+// re-parse arguments under shell rules.
 #[cfg(any(windows, test))]
 pub(crate) fn is_direct_windows_git_executable(path: &Path) -> bool {
     path.file_name()

@@ -1,4 +1,14 @@
-// Recoverable journaled publication (`PackageFileTransaction` and `publish_reviewed_package_change`) for the two accepted project files (`build.omg` and `omega.lock`).
+// We coordinate recoverable journaled publication of the two accepted project
+// files (`build.omg` and `omega.lock`). `PackageFileTransaction` acquires an
+// exclusive `build/package-manager/transaction.lock` over capability-checked
+// directory handles (`directory.rs`), writes a length-framed before/after
+// commit-intent journal (`journal.rs`), and commits or recovers the pair
+// without clobbering unrelated concurrent edits (`transaction.rs`).
+// `checked/checked.rs` layers pre-commit review and source-freshness checks on
+// top before publishing.
+
+// Provenance: transaction, recovery, and concurrent-edit tests live in
+// `tests.rs`.
 
 #[path = "checked/checked.rs"]
 mod checked;
@@ -17,7 +27,7 @@ pub(crate) use transaction::{PackageFileTransaction, ProjectFileInspection, Proj
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackagePublicationLimits {
     pub maximum_file_bytes: usize,
-    pub maximum_journal_bytes: usize,
+    pub maximum_journal_bytes: usize, // Default 512 MiB + 256 fits four 128 MiB payloads plus framing.
 }
 
 impl Default for PackagePublicationLimits {

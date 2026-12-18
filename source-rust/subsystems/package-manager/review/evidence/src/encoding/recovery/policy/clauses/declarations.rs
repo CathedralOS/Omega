@@ -1,4 +1,4 @@
-// Full public declaration vocabulary recovery under the enclosing policy reader.
+// Support module recovering public declaration shapes (data members, establishment routes, trait parents, propositions, constants, and operator spellings).
 
 use super::Error;
 use super::contracts::proposition_binder;
@@ -10,8 +10,6 @@ use crate::record::{
     PackageReviewPublicPropositionBody, PackageReviewTraitCompositionKind,
     PackageReviewTraitParent,
 };
-
-// Bounded recovery for data members, variants, and fields in public declarations.
 
 pub(in crate::encoding::recovery) fn data_member(
     reader: &mut Reader<'_>,
@@ -41,9 +39,8 @@ pub(in crate::encoding::recovery) fn data_field(
     })
 }
 
-// Bounded recovery for domain establishment routes.
-// `establishment_route` requires at least 42 bytes per route (tag + nominal owner tag/digest + empty path length); requirement variants additionally carry a second nominal.
-
+// Every route consumes at least 42 bytes on the wire (1-byte tag + 33-byte nominal owner + 8-byte empty path length);
+// requirement variants carry a second nominal on top of that.
 pub(in crate::encoding::recovery) fn establishment_route(
     reader: &mut Reader<'_>,
 ) -> Result<PackageReviewDomainEstablishmentRoute, Error> {
@@ -62,8 +59,6 @@ pub(in crate::encoding::recovery) fn establishment_route(
     }))
 }
 
-// Bounded recovery for trait parent composition bounds and arguments.
-
 pub(in crate::encoding::recovery) fn trait_parent(
     reader: &mut Reader<'_>,
 ) -> Result<PackageReviewTraitParent, Error> {
@@ -77,8 +72,6 @@ pub(in crate::encoding::recovery) fn trait_parent(
         arguments: reader.sequence(8, type_identity)?,
     })
 }
-
-// Bounded recovery for proposition shapes, constant shapes, and operator spellings.
 
 pub(in crate::encoding::recovery) fn proposition_shape(
     reader: &mut Reader<'_>,

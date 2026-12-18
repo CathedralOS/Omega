@@ -1,4 +1,4 @@
-// Bounded recovery for calling-plan opaque representation uses and movement occurrences.
+// Support module decoding calling-plan opaque representation uses and their parameter/result movement occurrences.
 
 use super::{Error, Reader};
 use crate::encoding::recovery::policy::physical_calling_policy::value_placement;

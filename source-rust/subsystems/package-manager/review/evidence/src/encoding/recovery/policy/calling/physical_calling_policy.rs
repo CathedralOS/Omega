@@ -1,4 +1,4 @@
-// Inert physical calling-contract recovery without validator or native custody.
+// Support module recovering inert physical calling contracts, state plans, boundary value placements, and machine registers.
 
 use super::Error;
 use super::reader::Reader;
@@ -43,8 +43,6 @@ pub(in crate::encoding::recovery) fn policy(
         9 => PackageReviewBoundaryCallingPolicy::Alpha,
     }))
 }
-
-// Bounded recovery for physical entry control, machine regimes, state sets, stacks, and preemption plans.
 
 pub(in crate::encoding::recovery) fn entry_control(
     reader: &mut Reader<'_>,
@@ -110,6 +108,7 @@ pub(in crate::encoding::recovery) fn state_set(
             7 => PackagePolicyMachineState::DebugState,
             8 => PackagePolicyMachineState::ExtendedState,
         });
+        // Enforce strict ascending tag order while decoding so unsorted or duplicate state sets fail as non-canonical.
         if previous.is_some_and(|prior| prior >= state) {
             return Err(Error::NonCanonicalEncoding);
         }
@@ -118,8 +117,6 @@ pub(in crate::encoding::recovery) fn state_set(
     })?;
     PackagePolicyMachineStateSet::from_canonical(states).ok_or(Error::NonCanonicalEncoding)
 }
-
-// Bounded recovery for boundary value placements, System V eightbyte classes, and machine registers.
 
 pub(in crate::encoding::recovery) fn value_placement(
     reader: &mut Reader<'_>,

@@ -1,18 +1,16 @@
-/*
-Complete dependency-graph construction, validation, and canonical source-closure identity.
+// Complete dependency-graph construction, validation, and canonical source-closure identity.
+//
+// `reconcile` drives bounded source-closure traversal and custody reconciliation into a
+// `ResolvedPackageClosure`. `ResolvedPackageClosure::new` validates that the graph is
+// finite, reachable from the root, acyclic, free of duplicate `(purpose, alias)` bindings
+// per requester, and free of conflicting source resolutions for any `PackageKey`, pre-resolving
+// all edges once into a flat CSR adjacency table (`edge_offsets` / `edge_targets`) shared by
+// reachability DFS and cycle detection. Sibling submodules project validated closures into
+// `CanonicalSourceClosureSubject` (`subject`), compare executed graphs against retained locks
+// (`accepted`), and preserve unselected Git repository pins during selective updates (`git_pins`).
 
-Source acquisition executes declarations before `reconcile` builds the complete
-dependency closure. `ResolvedPackageClosure` validates that the graph is finite,
-reachable from the root, acyclic, free of duplicate `(purpose, alias)` bindings per
-requester, and free of conflicting source resolutions for any `PackageKey`.
-*/
-
-/*
-`accepted` compares executed closures against retained lock subjects without source
-acquisition, `git_pins` enforces repository-level pin preservation during selective
-updates, and `subject` projects the validated closure into a canonical review subject
-(`CanonicalSourceClosureSubject`).
-*/
+// This module validates and indexes graphs over already-acquired source declarations; it does
+// not perform transport acquisition or Build execution itself.
 
 mod accepted;
 mod git_pins;
@@ -43,7 +41,7 @@ pub(crate) use subject::{
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ResolvedSourceIdentity {
     key: PackageKey,
-    resolution: ImmutableSourceResolution,
+    resolution: ImmutableSourceResolution, // Invariant: `resolution.matches_lineage(key.source_lineage())`.
 }
 
 impl ResolvedSourceIdentity {
@@ -177,6 +175,8 @@ pub(crate) struct ResolvedPackageClosure {
     package_indices: Vec<u32>,
 }
 
+// Binary-searches `packages` directly when already strictly sorted (`package_indices` empty),
+// or through the indirection table otherwise, checking endpoints first to skip search on small graphs.
 fn lookup_package_position(
     packages: &[ResolvedPackageNode],
     package_indices: &[u32],
@@ -622,6 +622,7 @@ fn find_dependency_cycle(
     None
 }
 
+// Three-color DFS cycle detector: `states` uses 0 = unvisited, 1 = on active `stack`, 2 = finished.
 fn visit_for_cycle(
     index: u32,
     packages: &[ResolvedPackageNode],

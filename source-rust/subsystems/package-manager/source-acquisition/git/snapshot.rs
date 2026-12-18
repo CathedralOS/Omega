@@ -1,16 +1,5 @@
-// Authenticated Git tree materialization and immutable snapshot verification.
-//
-// `resolve_git_snapshot` and `publish_git_member_snapshot` preflight an
-// authenticated `GitTreeEntry` list (`preflight_git_snapshot`) to compute the
-// expected `GitSnapshotMetadata` before touching the snapshot collection. When
-// `tree-<object_id>` already exists on disk, we release the in-memory blob
-// payloads and re-verify the published snapshot's metadata, permissions,
-// directory/leaf shape, and content identity (`verify_git_snapshot`). When
-// materializing a new snapshot, we release the in-memory blob payloads before
-// re-reading the staged tree so verification never retains two package-sized
-// copies in memory, drop the open `source_directory` handle before atomic
-// publication so Windows permits the directory rename, and compute the
-// returned identity from the atomically published tree.
+// Materializes authenticated Git trees into read-only snapshots and verifies
+// published snapshot integrity for `git`.
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::lock::StorageEntryLock;
@@ -151,6 +140,8 @@ fn resolve_git_snapshot_in_collection(
         None => snapshot_publication_exists(kind, collection, publication_name, &publication)?,
     };
     if publication_exists {
+        // Drop in-memory blob payloads before re-reading the published tree from disk
+        // so verification never retains two package-sized copies in memory at once.
         release_git_blob_payloads(&mut entries);
         return verify_git_snapshot(kind, &publication, expected, &entries, limits);
     }
@@ -206,6 +197,8 @@ fn resolve_git_snapshot_in_collection(
         }
     }
 
+    // Drop in-memory blob payloads before re-reading the staged tree from disk so
+    // verification never retains two package-sized copies in memory at once.
     release_git_blob_payloads(&mut entries);
     let staged = capture_exact_materialized(&source, &source_directory, limits)?.normalized;
     if staged.file_count != expected.file_count
@@ -236,6 +229,8 @@ fn resolve_git_snapshot_in_collection(
             "finalized snapshot did not preserve the authenticated Git tree exactly",
         ));
     }
+    // Close the open directory handle before renaming the staging directory;
+    // Windows refuses to rename a directory while a child handle remains open.
     drop(source_directory);
     pending.publish(collection_path, &publication)?;
 
@@ -380,6 +375,9 @@ fn verify_git_snapshot(
     Ok((source, local))
 }
 
+// Cursor-assisted lookup: when disk capture arrives in the same sorted order as
+// Git's tree listing, the cursor hits in O(1); otherwise we check endpoints and
+// binary-search the interior.
 fn find_expected_directory(
     expected_directories: &[&[u8]],
     cursor: &mut usize,

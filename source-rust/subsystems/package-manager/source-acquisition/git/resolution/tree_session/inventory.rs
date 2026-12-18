@@ -1,13 +1,5 @@
-// In-memory catalog inventory capture (`GitWorkspaceSession::capture_inventory`)
-// for root `Build` evaluation.
-//
-// Captures the complete authenticated repository inventory into an in-memory
-// `CapturedLocalSource` under `GIT_TREE_GRAPH_ENTRY_LIMIT` and
-// `SOURCE_BYTE_ABSOLUTE_LIMIT` (applying `SourceTreePolicy::LocalPackage`
-// control/output exclusions after graph and blob authentication) without
-// writing a disk snapshot or widening a selected member package's source
-// budget. The retained `catalog-<namespace>/<commit>` directory serves only as
-// a routing identity for the in-memory tree.
+// Captures the authenticated repository inventory into an in-memory
+// `CapturedLocalSource` for root `Build` evaluation in `tree_session`.
 
 use super::GitWorkspaceSession;
 use crate::source_acquisition::git::cache::identity::git_cache_identity;
@@ -45,6 +37,8 @@ impl GitWorkspaceSession {
             self.request.requested_revision(),
             self.request.execution_transport(),
         );
+        // Retained only as a routing identity for the in-memory tree; no snapshot
+        // files are written to disk here.
         let route = storage
             .workspace_members()
             .retain_child(&format!("catalog-{namespace}"))?
@@ -62,6 +56,8 @@ impl GitWorkspaceSession {
                 let mut entries =
                     self.inspection
                         .open_catalog_inventory(executor, repository, catalog_limits)?;
+                // Apply `LocalPackage` control/output exclusions only after graph and
+                // blob authentication so the full commit tree is still verified first.
                 entries.retain(|entry| !catalog_entry_excluded_bytes(&entry.relative_bytes));
                 let mut identity = SourceIdentityHasher::new(entries.len());
                 let mut file_count = 0;

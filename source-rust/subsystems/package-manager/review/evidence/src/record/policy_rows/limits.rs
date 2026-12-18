@@ -1,4 +1,4 @@
-// Aggregate row, byte, sequence, and depth limits and usage counters for package policy projections.
+// Aggregate row, byte, sequence, and depth limits and usage counters for package policy row projections.
 use crate::record::accessors::field_projection_accessors;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackagePolicyRowLimits {
@@ -26,6 +26,8 @@ impl Default for PackagePolicyRowLimits {
 }
 
 impl PackagePolicyRowLimits {
+    // Clamp caller-supplied limits to the built-in hard ceiling so no caller
+    // can weaken resource bounds past `Default::default()`.
     pub(crate) fn bounded(self) -> Self {
         let hard = Self::default();
         Self {

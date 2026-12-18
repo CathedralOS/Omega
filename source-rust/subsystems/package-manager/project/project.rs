@@ -1,4 +1,35 @@
 //! Resolves package dependencies and runs each declaration's Build.
+
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We drive the Build-to-Product opening pipeline for a local project, workspace
+// catalog, or package-review transaction. `SourceHost` executes each package's
+// Build stages (`stages.rs`), satisfies suspended dependency queries
+// (`services.rs`), forwards ordinary dependency registrations across successor
+// entries (`successor_inputs.rs`), and joins independent registrations of the
+// same source (`dependency_executions.rs`) into one `ResolvedProject`.
+//
+// For immutable bundled toolchain packages (`{system}`, `{core}`, `{allocation}`,
+// `{allocation_bump}`), we check the custody-verified `bundled-build-store/v1`
+// (`bundled_store.rs`) before running a live Build. Restored entries skip Build
+// execution until a caller needs a live planning stage (for example, on a
+// `bundled-review-store/v1` miss or when a lockfile/validation pass requires
+// live sources), at which point we materialize the live Build and verify its
+// normalized product digest against the restored record.
+//
+// `open_products` runs the root Build once for all requested targets, settles
+// lockfile deployment policies, validates explicitly selected dependencies
+// (`validation.rs`), forms dependency Build handoffs (optionally reusing
+// bounded offline check handoffs from `check_handoffs.rs`), and returns a
+// `ProjectProducts` bundle whose pending Build rechecks settle before reporting.
+
+// Scope Boundary
+//
+// This module owns Build execution, source-graph joining, and opening planned
+// Products. It does not compile Product code to Psi/native images, decide
+// package review policies (`crate::review`), or mutate lockfiles
+// (`crate::transaction`). Workspace catalogs are admitted only through the
+// check entry points (`workspace_check.rs`), never `open_products`.
 mod bundled_store;
 mod check_handoffs;
 pub use check_handoffs::OfflineCheckBatch;
@@ -34,7 +65,7 @@ use target::TargetProfile;
 struct ResolvedProject {
     sources: ResolvedBuildSources,
     root: ReturnedPlanningStage,
-    inputs: PackageCompilationInputs,
+    inputs: PackageCompilationInputs, // Root compilation inputs joined with the resolved source graph.
 }
 
 /// Completed Build executions from one package transaction; each Product opens
@@ -48,13 +79,13 @@ pub(crate) struct PackageReviewBuilds(Vec<PackageReviewBuildEntry>);
 
 pub(crate) struct BundledReviewBuildContext {
     source: AcquiredBuildSource,
-    bundled_store_key: [u8; 32],
-    profile: TargetProfile,
+    bundled_store_key: [u8; 32], // Domain-separated key into `bundled-build-store/v1`.
+    profile: TargetProfile,      // Host Build profile used if live materialization is needed.
 }
 
 struct PackageReviewBuildEntry {
-    build: std::sync::Mutex<project_build::SettledDependency>,
-    bundled_context: Option<BundledReviewBuildContext>,
+    build: std::sync::Mutex<project_build::SettledDependency>, // Upgraded in place from restored to live on a review-store miss.
+    bundled_context: Option<BundledReviewBuildContext>, // Present only for eligible immutable bundled dependencies.
 }
 
 /// Resolved package graph and the Build results that produced it.
@@ -454,27 +485,28 @@ impl ExecutedBuild {
 type BuildLogSink<'a> = &'a dyn Fn(&[u8]) -> std::io::Result<()>;
 
 struct SourceHost<'session, 'policy> {
-    staged: bool,
-    keep_live_bundled_builds: bool,
+    // Invocation configuration and root grants.
+    staged: bool, // True when running source-based without consulting a neighboring lockfile.
+    keep_live_bundled_builds: bool, // Retain live planning stages even after writing to `bundled-build-store/v1`.
     check_log: Option<BuildLogSink<'session>>,
     root_programs: package_compilation::build_execution::BuildProgramInvocation,
     root_network: package_compilation::build_execution::BuildNetworkInvocation,
     diagnostic_sink: DiagnosticSinkGrant,
     session: &'session mut PackageBuildSession,
     acquisitions: &'session mut BuildSourceAcquisitions<'policy>,
-    profile: TargetProfile,
+    profile: TargetProfile, // Host profile executing Build programs.
     timings: bool,
+    target_profiles: Vec<TargetProfile>, // Canonical sorted, deduplicated deployment targets.
+
+    // Per-walk mutable state.
     preparation: project_build::SourcePreparation,
-    // Keep workspace member Builds run during name discovery so selection can reuse them.
-    observed: Vec<(AcquiredBuildSource, ExecutedBuild)>,
-    // Speculatively pre-executed independent local-path Product dependency Builds.
-    pre_executed: Vec<(AcquiredBuildSource, ExecutedBuild)>,
-    active: Vec<AcquiredBuildSource>,
-    settled: Vec<SettledSource>,
-    target_profiles: Vec<TargetProfile>,
+    observed: Vec<(AcquiredBuildSource, ExecutedBuild)>, // Workspace member Builds run during name discovery so selection can reuse them.
+    pre_executed: Vec<(AcquiredBuildSource, ExecutedBuild)>, // Speculatively pre-executed independent local-path Product dependency Builds.
+    active: Vec<AcquiredBuildSource>, // Current descent stack for cycle detection.
+    settled: Vec<SettledSource>,      // Deduplicated settled dependency Builds in settlement order.
     project_core: package_compilation::source_assembly::ProjectCore,
-    toolchain_identity_slot: Option<(String, std::path::PathBuf)>,
-    active_bundled_children: bundled_store::BundledChildStack,
+    toolchain_identity_slot: Option<(String, std::path::PathBuf)>, // Cached once per host so all store keys share one toolchain identity.
+    active_bundled_children: bundled_store::BundledChildStack, // Tracks transitive bundled children for the currently executing Build frame.
 }
 
 impl SourceHost<'_, '_> {

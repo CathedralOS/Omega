@@ -34,7 +34,7 @@ use std::sync::Arc;
 /// Only an authored dependency request can install a member in a subject's own graph.
 pub(crate) struct LocalWorkspaceMembers {
     pub(crate) catalog: CapturedLocalSource,
-    pub(crate) members: Vec<(PathBuf, AcquiredBuildSource)>,
+    pub(crate) members: Vec<(PathBuf, AcquiredBuildSource)>, // Sorted by path for binary search in `get`.
 }
 
 impl LocalWorkspaceMembers {
@@ -88,15 +88,15 @@ pub struct BuildSourceAcquisitions<'operation> {
     pub(super) storage: AcquisitionStorage<'operation>,
     pub(super) options: GitResolutionOptions<'operation>,
     root_request: PackageRootSourceRequest,
-    locked_source: Option<&'operation CanonicalSourceClosureSubject>,
+    locked_source: Option<&'operation CanonicalSourceClosureSubject>, // When `Some`, every dependency request must match a locked edge.
     pub(crate) phase_grants: Option<crate::transaction::restricted_build::BuildPhaseGrants>,
     pub(crate) root_policies: Vec<&'operation crate::lock::PackageLockTarget>,
     // Compilation also holds every Build activation, the root's included, to
     // the lock's exact source content. Inspection leaves the root mutable.
     locked_activations: bool,
     pub(crate) local_members: Option<Arc<LocalWorkspaceMembers>>,
-    git_sources: Vec<(GitSourceRequest, ResolvedGitSource)>,
-    pub(super) sources: Vec<AcquiredBuildSource>,
+    git_sources: Vec<(GitSourceRequest, ResolvedGitSource)>, // Memoized per-operation Git acquisitions so reuse never re-fetches.
+    pub(super) sources: Vec<AcquiredBuildSource>, // Sorted by `(lineage, navigation)` for binary search; capped at `max_packages`.
     pub(super) bundled: Option<super::bundled::BundledPackages>,
     pub(super) workspaces: Vec<super::workspace_acquisition::ExecutedWorkspace>,
 }
@@ -591,8 +591,8 @@ pub(crate) struct SourceAcquisitionOrigin<'source> {
 
 #[derive(Clone)]
 pub struct AcquiredBuildSource {
-    pub(super) capture: CapturedLocalSource,
-    pub(super) successor_capture: Option<CapturedLocalSource>,
+    pub(super) capture: CapturedLocalSource, // Initial immutable acquisition of this source.
+    pub(super) successor_capture: Option<CapturedLocalSource>, // Set only when a preparing Build produced a distinct successor tree; `source_capture()` prefers this.
     pub(super) lineage: SourceLineage,
     pub(super) limits: LocalSourceLimits,
     pub(super) resolution: ImmutableSourceResolution,

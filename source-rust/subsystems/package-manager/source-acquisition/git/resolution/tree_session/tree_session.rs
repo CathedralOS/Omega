@@ -3,9 +3,18 @@
 //
 // Build execution may pause between reading the root `build.omg` catalog,
 // requesting member declarations, and materializing a selected member package.
-// `GitWorkspaceSession` holds the authenticated payload-free tree graph and
-// root declaration so only metadata and requested member declarations cross
-// those pauses while unselected package payloads remain unopened.
+// `GitWorkspaceSession::open` (or `open_at_revision`) pins one authenticated
+// commit and root tree, holds the payload-free `AuthenticatedGitTreeInspection`
+// graph and root declaration, and lets `open_members` read only the requested
+// `<member>/build.omg` blobs offline against that pinned revision. Once the
+// caller chooses a member from the resulting `GitWorkspaceCatalog`,
+// `materialize` projects and publishes only that member through
+// `workspace_member`.
+
+// Scope boundary: staged sessions keep unselected package payloads unopened
+// across build pauses. When root `Build` evaluation needs the full repository
+// inventory, `inventory::capture_inventory` reads it into memory without
+// writing a disk snapshot or widening any selected member's source budget.
 
 use super::GitExactRevisionAcquisition;
 use super::acquisition::{
@@ -31,18 +40,18 @@ mod inventory;
 #[derive(Debug)]
 pub struct GitWorkspaceSession {
     request: GitSourceRequest,
-    commit: String,
-    tree: String,
-    inspection: AuthenticatedGitTreeInspection,
-    root: GitWorkspaceDeclaration,
-    limits: LocalSourceLimits,
+    commit: String, // Authenticated hex commit OID pinned by `open` or `open_at_revision`.
+    tree: String,   // Authenticated root tree OID corresponding to `commit`.
+    inspection: AuthenticatedGitTreeInspection, // Payload-free tree graph; blobs stay unopened until explicitly requested.
+    root: GitWorkspaceDeclaration,              // Authenticated root `build.omg` declaration.
+    limits: LocalSourceLimits, // Compiler-bounded source limits applied to member materialization.
     declaration_limits: GitWorkspaceDeclarationLimits,
 }
 
 #[derive(Debug)]
 pub struct GitWorkspaceCatalog {
     session: GitWorkspaceSession,
-    members: Vec<GitWorkspaceDeclaration>,
+    members: Vec<GitWorkspaceDeclaration>, // Authenticated `<member>/build.omg` roster; `materialize` only accepts members in this list.
 }
 
 impl GitWorkspaceSession {

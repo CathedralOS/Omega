@@ -28,12 +28,14 @@ impl Reader<'_> {
 
     pub(super) fn relative_path(&mut self, maximum: usize) -> Result<SourceRelativePath, Error> {
         let value = self.string(maximum)?;
+        // Pre-charge the owned string that `SourceRelativePath::parse` allocates.
         self.budget.charge(value.len())?;
         SourceRelativePath::parse(&value).map_err(|_| Error::new("invalid text relative path"))
     }
 
     pub(super) fn hex_string(&mut self, maximum: usize) -> Result<String, Error> {
         let value = self.string(maximum)?;
+        // Pre-charge the decoded binary digest bytes (two hex chars per byte).
         self.budget.charge(value.len() / 2)?;
         Ok(value)
     }

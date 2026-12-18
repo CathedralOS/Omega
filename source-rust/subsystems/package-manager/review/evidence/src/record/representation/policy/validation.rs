@@ -1,4 +1,4 @@
-// Offline association checks for representation availability, selections, and demands without compiler replay or source access.
+// Offline structural and cross-table association validation for representation availability, selections, and demands.
 
 use super::PackagePolicyRepresentation;
 use crate::record::validation::{ordered, ordered_by};
@@ -58,6 +58,8 @@ impl PackagePolicyRepresentation {
 
     fn validate_selections(&self) -> Result<(), &'static str> {
         ordered_by(&self.selected_availability, |a, b| a.opaque.cmp(&b.opaque))?;
+        // Both `selected_availability` and `declarations` are sorted by opaque identity,
+        // so advancing `declaration_cursor` keeps local-ownership lookups amortized linear.
         let mut declaration_cursor = 0usize;
         for selection in &self.selected_availability {
             selection.opaque.validate_resolved()?;
@@ -105,6 +107,9 @@ impl PackagePolicyRepresentation {
 
     fn validate_demands(&self) -> Result<(), &'static str> {
         ordered_by(&self.demands, |a, b| a.compare_application(b))?;
+        // Demands are ordered by `(calling_application, opaque)`, so every demand for the same
+        // boundary call forms one contiguous slice that must agree on its full `PackagePolicyCallingPlan`
+        // and cover `calling.opaque_uses` 1:1 in order.
         let mut remaining = self.demands.as_slice();
         while let Some(first) = remaining.first() {
             let count = 1 + remaining[1..]

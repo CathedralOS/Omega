@@ -1,5 +1,4 @@
-// Recover baseline `PackageSourceCustody` for source-diff comparison through existing local or Git custody issuers.
-// Relative workspace dependencies share repository lineage with a recorded Git request and are recovered at that exact pin rather than inferring package identity from a name or decoding a lock path.
+// Baseline `PackageSourceCustody` recovery for source-diff comparison via cached local snapshots or recorded Git pins.
 
 use crate::declarations::BuildDeclarationKind;
 use crate::resolution::graph::{
@@ -52,6 +51,9 @@ pub(super) fn recover(
     } else {
         match expected.resolution() {
             ImmutableSourceResolution::Git { .. } => {
+                // Relative workspace members share repository lineage with a recorded Git
+                // request; recover at that exact pin rather than inferring identity from a
+                // package name or decoding a lock path.
                 let (repository, revision) = subject
                     .dependency_requests()
                     .iter()

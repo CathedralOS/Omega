@@ -1,15 +1,15 @@
-//! Canonical policy encoding and recovery share the same format ceilings.
+// Support module defining the shared byte, sequence, owned-storage, and nesting ceilings for canonical policy encoding and recovery.
 
 /// Recovery clamps each caller-supplied ceiling to its format default. Input,
 /// field and owned storage each allow up to 64 MiB so retained package
 /// policies can carry large semantic dependency lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackagePolicyRecoveryLimits {
-    pub(in crate::encoding) maximum_bytes: usize,
-    pub(in crate::encoding) maximum_field_bytes: usize,
-    pub(in crate::encoding) maximum_sequence_elements: usize,
-    pub(in crate::encoding) maximum_owned_bytes: usize,
-    pub(in crate::encoding) maximum_depth: usize,
+    pub(in crate::encoding) maximum_bytes: usize, // Input bytes; clamped to 64 MiB.
+    pub(in crate::encoding) maximum_field_bytes: usize, // Field bytes; clamped to 64 MiB.
+    pub(in crate::encoding) maximum_sequence_elements: usize, // Elements; clamped to 65,536.
+    pub(in crate::encoding) maximum_owned_bytes: usize, // Owned bytes; clamped to 64 MiB.
+    pub(in crate::encoding) maximum_depth: usize, // Nesting depth; clamped to 128.
 }
 
 impl PackagePolicyRecoveryLimits {
@@ -29,6 +29,7 @@ impl PackagePolicyRecoveryLimits {
         }
     }
 
+    // Callers may tighten any ceiling below the format default, but `min` prevents raising a limit above it.
     #[cfg(any(test, feature = "full-policy-recovery"))]
     pub(in crate::encoding) fn bounded(self) -> Self {
         let default = Self::default();
