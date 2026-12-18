@@ -756,7 +756,7 @@ struct InlinedPlan {
     reg_map: FlatIdMap<VirtualRegisterId, VirtualRegisterId>,
     arg_copies: Vec<ParamCopySpec>,
     /// Copies from each callee return block's return registers into the call's result registers.
-    ret_copies: Vec<Option<Vec<(VirtualRegisterId, VirtualRegisterId)>>>,
+    ret_copies: ReturnCopyRanges,
     /// Non-tail call specs for callee `TailCall` terminators demoted at a body call site.
     demoted_tail_calls: Vec<Option<DemotedTailCallSpec>>,
     multi_pred_joins: Vec<MultiPredJoinSpec>,
@@ -1683,7 +1683,14 @@ fn check_inline_eligibility(
         return None;
     }
     // Match return registers by `fixed_view`; each return block copies into the call results.
-    let mut ret_copies = vec![None; callee.blocks.len()];
+    let mut ret_copies = if tail_return_edge.is_none() && !call_defs.is_empty() {
+        ReturnCopyRanges::with_block_count(
+            callee.blocks.len(),
+            return_block_indices.len().saturating_mul(call_defs.len()),
+        )
+    } else {
+        ReturnCopyRanges::empty()
+    };
     if tail_return_edge.is_none() && !call_defs.is_empty() {
         for &return_block in &return_block_indices {
             let ret_inst = terminator_instruction(&callee.blocks[return_block].terminator);
@@ -1696,7 +1703,7 @@ fn check_inline_eligibility(
                     }
                 }
             }
-            let mut copies = Vec::with_capacity(call_defs.len());
+            let start = ret_copies.begin_block();
             for call_def in &call_defs {
                 let caller_def_reg = caller
                     .virtual_registers
@@ -1709,9 +1716,9 @@ fn check_inline_eligibility(
                 if ret_op.class != call_def.class {
                     return None;
                 }
-                copies.push((ret_op.virtual_register, call_def.virtual_register));
+                ret_copies.push_pair(ret_op.virtual_register, call_def.virtual_register);
             }
-            ret_copies[return_block] = Some(copies);
+            ret_copies.finish_block(return_block, start);
         }
     }
 
@@ -2350,8 +2357,8 @@ fn apply_inline(
                 }
             }
             SelectedTerminator::Return { instruction, .. } => {
-                if let Some(copies) = ret_copies[callee_block_idx].take() {
-                    for (callee_ret_src, caller_def_dst) in copies {
+                if let Some(copies) = ret_copies.take_range(callee_block_idx) {
+                    for &(callee_ret_src, caller_def_dst) in copies {
                         let mapped_src = plan.reg_map[&callee_ret_src];
                         let scalar_type =
                             caller.virtual_registers[caller_def_dst.0 as usize].scalar_type;
@@ -3017,6 +3024,57 @@ pub(crate) use cfg_cleanup::{
 };
 use cfg_cleanup::{cancel_float_bit_roundtrips, fold_branchless_float_minmax_diamonds};
 
+/// Flat 2-allocation storage for per-return-block register copy lists,
+/// replacing `Vec<Option<Vec<(VirtualRegisterId, VirtualRegisterId)>>>`.
+struct ReturnCopyRanges {
+    ranges: Vec<(u32, u32)>,
+    pairs: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+}
+
+impl ReturnCopyRanges {
+    const NONE: (u32, u32) = (u32::MAX, u32::MAX);
+
+    fn empty() -> Self {
+        Self {
+            ranges: Vec::new(),
+            pairs: Vec::new(),
+        }
+    }
+
+    fn with_block_count(block_count: usize, estimated_pairs: usize) -> Self {
+        Self {
+            ranges: vec![Self::NONE; block_count],
+            pairs: Vec::with_capacity(estimated_pairs),
+        }
+    }
+
+    fn begin_block(&self) -> u32 {
+        self.pairs.len() as u32
+    }
+
+    fn push_pair(&mut self, src: VirtualRegisterId, dst: VirtualRegisterId) {
+        self.pairs.push((src, dst));
+    }
+
+    fn finish_block(&mut self, block_idx: usize, start: u32) {
+        let end = self.pairs.len() as u32;
+        self.ranges[block_idx] = (start, end);
+    }
+
+    fn take_range(
+        &mut self,
+        block_idx: usize,
+    ) -> Option<&[(VirtualRegisterId, VirtualRegisterId)]> {
+        let range = self.ranges.get_mut(block_idx)?;
+        if *range == Self::NONE {
+            return None;
+        }
+        let (start, end) = *range;
+        *range = Self::NONE;
+        Some(&self.pairs[start as usize..end as usize])
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -3077,5 +3135,40 @@ mod flat_id_table_tests {
             assert!(collected.contains(&value));
         }
         assert!(!collected.contains(&24));
+    }
+
+    #[test]
+    fn return_copy_ranges_commits_and_takes_once_per_return_block() {
+        let mut empty = ReturnCopyRanges::empty();
+        assert_eq!(empty.take_range(0), None);
+
+        let mut ranges = ReturnCopyRanges::with_block_count(4, 3);
+        let s1 = ranges.begin_block();
+        ranges.push_pair(VirtualRegisterId(10), VirtualRegisterId(1));
+        ranges.push_pair(VirtualRegisterId(11), VirtualRegisterId(2));
+        ranges.finish_block(1, s1);
+
+        let s3 = ranges.begin_block();
+        ranges.push_pair(VirtualRegisterId(20), VirtualRegisterId(1));
+        ranges.finish_block(3, s3);
+
+        assert_eq!(ranges.take_range(0), None);
+        assert_eq!(
+            ranges.take_range(1),
+            Some(
+                &[
+                    (VirtualRegisterId(10), VirtualRegisterId(1)),
+                    (VirtualRegisterId(11), VirtualRegisterId(2)),
+                ][..]
+            )
+        );
+        assert_eq!(ranges.take_range(1), None);
+        assert_eq!(ranges.take_range(2), None);
+        assert_eq!(
+            ranges.take_range(3),
+            Some(&[(VirtualRegisterId(20), VirtualRegisterId(1))][..])
+        );
+        assert_eq!(ranges.take_range(3), None);
+        assert_eq!(ranges.take_range(9), None);
     }
 }

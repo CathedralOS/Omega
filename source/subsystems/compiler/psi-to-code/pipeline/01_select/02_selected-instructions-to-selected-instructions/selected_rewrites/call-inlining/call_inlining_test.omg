@@ -1602,3 +1602,56 @@ public machine test_wired_all_call_inlining_entrypoints()
     let haz: |ip|::CopyHazardSummary = |cie|::ci_analyze_parallel_copy_hazards(@swap_pairs[..], 2u64);
     require_true(haz.temp_count == 2u64 && haz.total_copies == 4u64);
 }
+
+public machine test_return_copy_ranges_pool_and_fail_closed()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    mutable ranges: [|elig|::ReturnCopyRange; 4] = zero_value::<[|elig|::ReturnCopyRange; 4]>();
+    mutable pool: [|elig|::ReturnCopyPair; 3] = zero_value::<[|elig|::ReturnCopyPair; 3]>();
+
+    require_true(|elig|::init_return_copy_ranges(@mutable ranges[..], 4u64));
+    require_true(!|elig|::init_return_copy_ranges(@mutable ranges[..], 5u64));
+
+    let b1_pairs: [|elig|::ReturnCopyPair; 2] = [
+        |elig|::ReturnCopyPair { src_reg: 10u32, dst_reg: 1u32 },
+        |elig|::ReturnCopyPair { src_reg: 11u32, dst_reg: 2u32 }
+    ];
+    let c1: |elig|::ReturnCopyCommitOutcome = |elig|::commit_return_copy_block(@mutable ranges[..], @mutable pool[..], 0u64, 1u64, @b1_pairs[..], 2u64);
+    require_true(c1.ok && c1.next_pair_len == 2u64);
+
+    let b3_pairs: [|elig|::ReturnCopyPair; 1] = [|elig|::ReturnCopyPair { src_reg: 20u32, dst_reg: 1u32 }];
+    let c3: |elig|::ReturnCopyCommitOutcome = |elig|::commit_return_copy_block(
+        @mutable ranges[..],
+        @mutable pool[..],
+        c1.next_pair_len,
+        3u64,
+        @b3_pairs[..],
+        1u64
+    );
+    require_true(c3.ok && c3.next_pair_len == 3u64);
+
+    let t0: |elig|::ReturnCopyTakeOutcome = |elig|::take_return_copy_block(@mutable ranges[..], 4u64, 0u64);
+    require_true(!t0.found);
+    let t1a: |elig|::ReturnCopyTakeOutcome = |elig|::take_return_copy_block(@mutable ranges[..], 4u64, 1u64);
+    require_true(t1a.found && t1a.start == 0u32 && t1a.end == 2u32);
+    require_true(pool[0].src_reg == 10u32 && pool[0].dst_reg == 1u32 && pool[1].src_reg == 11u32 && pool[1].dst_reg == 2u32);
+    let t1b: |elig|::ReturnCopyTakeOutcome = |elig|::take_return_copy_block(@mutable ranges[..], 4u64, 1u64);
+    require_true(!t1b.found);
+
+    let t3: |elig|::ReturnCopyTakeOutcome = |elig|::take_return_copy_block(@mutable ranges[..], 4u64, 3u64);
+    require_true(t3.found && t3.start == 2u32 && t3.end == 3u32 && pool[2].src_reg == 20u32);
+
+    // Fail-closed twins: pool overflow and out-of-range block index.
+    let ovf: |elig|::ReturnCopyCommitOutcome = |elig|::commit_return_copy_block(
+        @mutable ranges[..],
+        @mutable pool[..],
+        c3.next_pair_len,
+        2u64,
+        @b3_pairs[..],
+        1u64
+    );
+    require_true(!ovf.ok && ovf.next_pair_len == 3u64);
+    let bad_take: |elig|::ReturnCopyTakeOutcome = |elig|::take_return_copy_block(@mutable ranges[..], 4u64, 9u64);
+    require_true(!bad_take.found);
+}
