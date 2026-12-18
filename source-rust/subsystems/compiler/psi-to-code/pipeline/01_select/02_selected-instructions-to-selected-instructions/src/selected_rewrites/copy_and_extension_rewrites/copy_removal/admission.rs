@@ -283,12 +283,44 @@ pub(crate) fn admit<'source>(
     {
         return Err(CopyRemovalError::UnsupportedUse);
     }
+    let source_value_of = |origin: VirtualRegisterOrigin| match origin {
+        VirtualRegisterOrigin::EntryParameter { source_value, .. }
+        | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+        | VirtualRegisterOrigin::InstructionResult { source_value, .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { source_value, .. } => Some(source_value),
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::AbiTransport { .. } => None,
+    };
+    let output_source_value = source_value_of(function.virtual_registers[register_index].origin);
+    let input_source_value = source_value_of(input_register.origin);
+    let preserves_exact_source_value =
+        output_source_value.is_none() || output_source_value == input_source_value;
     let mut uses = Vec::new();
     for (current_index, current) in function.blocks.iter().enumerate() {
         for (position, instruction) in block_instructions(current).enumerate() {
             if instruction_slot_mentions(instruction, output) {
                 return Err(CopyRemovalError::UnsupportedUse);
             }
+            let is_exact_arithmetic = matches!(
+                instruction.kind,
+                SelectedInstructionKind::ExactAddI64 { .. }
+                    | SelectedInstructionKind::ExactSubtractI64 { .. }
+                    | SelectedInstructionKind::ExactMultiplyI64 { .. }
+                    | SelectedInstructionKind::ExactAddI64Immediate { .. }
+                    | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+                    | SelectedInstructionKind::ExactMultiplyI64Immediate { .. }
+                    | SelectedInstructionKind::ExactDivideU64 { .. }
+                    | SelectedInstructionKind::ExactDivideI64 { .. }
+                    | SelectedInstructionKind::ExactRemainderU64 { .. }
+                    | SelectedInstructionKind::ExactRemainderI64 { .. }
+                    | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+                    | SelectedInstructionKind::ExactShiftRightI64 { .. }
+                    | SelectedInstructionKind::ExactShiftRightU64 { .. }
+            );
             for (operand_index, operand) in instruction.operands.iter().enumerate() {
                 if operand.virtual_register != output {
                     continue;
@@ -303,6 +335,7 @@ pub(crate) fn admit<'source>(
                     || operand.tied_to.is_some()
                     || operand.early_clobber
                     || operand.class != input_register.class
+                    || (is_exact_arithmetic && !preserves_exact_source_value)
                 {
                     return Err(CopyRemovalError::UnsupportedUse);
                 }

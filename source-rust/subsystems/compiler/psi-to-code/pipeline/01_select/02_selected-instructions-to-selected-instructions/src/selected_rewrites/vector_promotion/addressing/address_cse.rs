@@ -563,11 +563,35 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         }
     };
 
+    let mut source_value_table = vec![None::<semantic_vocabulary::ValueId>; max_vreg + 1];
     for reg in &function.virtual_registers {
+        let idx = reg.id.0 as usize;
+        if idx < source_value_table.len() {
+            source_value_table[idx] = match reg.origin {
+                VirtualRegisterOrigin::EntryParameter { source_value, .. }
+                | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+                | VirtualRegisterOrigin::InstructionResult { source_value, .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { source_value, .. } => {
+                    Some(source_value)
+                }
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. } => None,
+            };
+        }
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
             mark_nonlocal(&mut use_scope, register);
         }
     }
+    let source_value_of = |register: VirtualRegisterId| {
+        source_value_table
+            .get(register.0 as usize)
+            .copied()
+            .flatten()
+    };
     for slot in &function.local_storage_slots {
         if let LocalStorageSlotId::Spill { register } = slot.id {
             mark_nonlocal(&mut use_scope, register);
@@ -579,11 +603,34 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         }
     }
 
+    let mut used_by_exact_arithmetic = vec![false; max_vreg + 1];
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
+            let is_exact_arithmetic = matches!(
+                inst.kind,
+                SelectedInstructionKind::ExactAddI64 { .. }
+                    | SelectedInstructionKind::ExactSubtractI64 { .. }
+                    | SelectedInstructionKind::ExactMultiplyI64 { .. }
+                    | SelectedInstructionKind::ExactAddI64Immediate { .. }
+                    | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+                    | SelectedInstructionKind::ExactMultiplyI64Immediate { .. }
+                    | SelectedInstructionKind::ExactDivideU64 { .. }
+                    | SelectedInstructionKind::ExactDivideI64 { .. }
+                    | SelectedInstructionKind::ExactRemainderU64 { .. }
+                    | SelectedInstructionKind::ExactRemainderI64 { .. }
+                    | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+                    | SelectedInstructionKind::ExactShiftRightI64 { .. }
+                    | SelectedInstructionKind::ExactShiftRightU64 { .. }
+            );
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def) {
                     record_block_use(&mut use_scope, op.virtual_register, b_idx);
+                    if is_exact_arithmetic {
+                        let idx = op.virtual_register.0 as usize;
+                        if idx < used_by_exact_arithmetic.len() {
+                            used_by_exact_arithmetic[idx] = true;
+                        }
+                    }
                 }
             }
         }
@@ -714,10 +761,17 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                     if let Some(entry) = seen.get_mut(&k) {
                         let local_only = b_idx < USE_SCOPE_NONLOCAL as usize
                             && use_scope.get(dst.0 as usize).copied() == Some(b_idx as u32);
+                        let exact_provenance_compatible = !used_by_exact_arithmetic
+                            .get(dst.0 as usize)
+                            .copied()
+                            .unwrap_or(false)
+                            || source_value_of(dst).is_none()
+                            || source_value_of(dst) == source_value_of(entry.0);
                         if local_only
                             && (dst.0 as usize) <= max_vreg
                             && i - entry.1 <= max_dist
                             && !other_origin_depends(inst.id, dst)
+                            && exact_provenance_compatible
                         {
                             repl_map.insert(dst.0, entry.0);
                             block_replaced = true;
