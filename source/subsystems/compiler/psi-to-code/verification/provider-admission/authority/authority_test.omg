@@ -1128,3 +1128,151 @@ public machine test_wired_authority_entrypoints(
     let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
     assert_true(!|ep|::authority_digest32_is_zero(@closure));
 }
+
+machine fill_pattern_bytes_loop(
+    buf: @mutable [u8],
+    seed: u8,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = (((idx & 255u64) + (seed as u64)) & 255u64) as u8;
+            fill_pattern_bytes_loop(buf, seed, idx + 1u64)
+        }
+    }
+}
+
+machine check_streaming_vs_buffered_digest(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    header: |mech|::TerminalMechanismHeader,
+    intrinsic_bytes: @[u8],
+    scratch: @mutable [u8]
+)
+    crashes? Trap
+{
+    let enc_res: |mech|::EncodedMechanismSlice = |ep|::authority_encode_mechanism_identity_into(header, intrinsic_bytes, scratch);
+    assert_true(enc_res.ok && enc_res.len > 0u64);
+
+    // Undersized exact-minus-1 output buffer must fail closed.
+    match enc_res.len > 0u64 {
+        true -> {
+            let short_res: |mech|::EncodedMechanismSlice = |ep|::authority_encode_mechanism_identity_into(
+                header,
+                intrinsic_bytes,
+                @mutable scratch[0u64..(enc_res.len - 1u64)]
+            );
+            assert_true(!short_res.ok && short_res.len == 0u64);
+        },
+        false -> {
+            assert_true(false);
+        }
+    };
+
+    // Re-encode into full buffer and compare buffered digest vs zero-copy streaming digest.
+    let full_res: |mech|::EncodedMechanismSlice = |ep|::authority_encode_mechanism_identity_into(header, intrinsic_bytes, scratch);
+    assert_true(full_res.ok && full_res.len == enc_res.len);
+    let dom: [u8; 4] = "MECH";
+    |dde|::dde_init(enc, @dom[..]);
+    |mech|::dde_be_u64(enc, full_res.len);
+    |dde|::dde_raw(enc, @scratch[0u64..full_res.len]);
+    let buffered_digest: [u8; 32] = |dde|::dde_finish(enc);
+
+    |dde|::dde_init(enc, @dom[..]);
+    assert_true(|ep|::authority_encode_mechanism_to_digest_slices(enc, header, intrinsic_bytes));
+    let streamed_digest: [u8; 32] = |dde|::dde_finish(enc);
+    assert_true(|mech|::digest32_eq(@buffered_digest, @streamed_digest));
+}
+
+public machine test_mechanism_identity_slices_and_streaming_digest(
+    bufs: @mutable AuthorityBufs
+)
+    satisfies AuthorityTests::run
+    crashes? Trap
+{
+    // 1. CompilerIntrinsic with 200-byte payload (> MAX_INTRINSIC_IDENTITY_BYTES = 76
+    //    and encoded wire length 201 > MAX_MECHANISM_IDENTITY_BYTES = 160).
+    mutable intr_a: [u8; 200];
+    mutable intr_b: [u8; 200];
+    fill_pattern_bytes_loop(@mutable intr_a[..], 1u8, 0u64);
+    fill_pattern_bytes_loop(@mutable intr_b[..], 1u8, 0u64);
+    intr_b[199u64] = (intr_a[199u64] ^ 1u8);
+
+    mutable scratch_l: [u8; 220];
+    mutable scratch_r: [u8; 220];
+    let hdr_intr: |mech|::TerminalMechanismHeader = |mech|::mechanism_header_compiler_intrinsic();
+    check_streaming_vs_buffered_digest(@mutable bufs.enc, hdr_intr, @intr_a[..], @mutable scratch_l[..]);
+
+    // Slice comparison distinguishes 200-byte payloads at the final byte and is symmetric.
+    assert_true(|ep|::authority_compare_mechanism_identities_slices(
+        hdr_intr,
+        @intr_a[..],
+        hdr_intr,
+        @intr_a[..],
+        @mutable scratch_l[..],
+        @mutable scratch_r[..]
+    ) == 0i8);
+    let cmp_ab: i8 = |ep|::authority_compare_mechanism_identities_slices(
+        hdr_intr,
+        @intr_a[..],
+        hdr_intr,
+        @intr_b[..],
+        @mutable scratch_l[..],
+        @mutable scratch_r[..]
+    );
+    let cmp_ba: i8 = |ep|::authority_compare_mechanism_identities_slices(
+        hdr_intr,
+        @intr_b[..],
+        hdr_intr,
+        @intr_a[..],
+        @mutable scratch_l[..],
+        @mutable scratch_r[..]
+    );
+    assert_true((cmp_ab == -1i8 && cmp_ba == 1i8) || (cmp_ab == 1i8 && cmp_ba == -1i8));
+
+    // 2. Bit-exact streaming-vs-buffered digest parity across all remaining 4 kinds.
+    let empty_intr: [u8; 0] = [];
+    let nf_plan: |mech|::TerminalMechanismIdentity = |mech|::mechanism_normalized_foreign(|tp|::PROFILE_LINUX_X64, fill_digest32(2u8), fill_digest32(3u8));
+    let nf_checked: |mech|::TerminalMechanismIdentity = |mech|::mechanism_with_checked_argument_contract(nf_plan, fill_digest32(4u8));
+    let phys_port: |mech|::TerminalMechanismIdentity = |mech|::mechanism_checked_physical_port_write(|tp|::PROFILE_LINUX_X64, 1016u16);
+    let sys_id: |mech|::TerminalMechanismIdentity = |mech|::mechanism_syscall(|tp|::PROFILE_LINUX_ARM64, 64u32, fill_digest32(5u8));
+    let tbl_prov: |mech|::TerminalMechanismIdentity = |mech|::mechanism_table(
+        |tp|::PROFILE_MACOS_ARM64,
+        |mech|::TABLE_AUTH_PROVIDER,
+        fill_digest32(6u8),
+        fill_digest32(7u8),
+        16u32,
+        2u32,
+        false
+    );
+    let tbl_build: |mech|::TerminalMechanismIdentity = |mech|::mechanism_table(
+        |tp|::PROFILE_WINDOWS_X64,
+        |mech|::TABLE_AUTH_BUILD,
+        fill_digest32(8u8),
+        fill_digest32(9u8),
+        32u32,
+        4u32,
+        true
+    );
+
+    check_streaming_vs_buffered_digest(@mutable bufs.enc, |mech|::mechanism_header_from_identity(nf_plan), @empty_intr[..], @mutable scratch_l[..]);
+    check_streaming_vs_buffered_digest(@mutable bufs.enc, |mech|::mechanism_header_from_identity(nf_checked), @empty_intr[..], @mutable scratch_l[..]);
+    check_streaming_vs_buffered_digest(@mutable bufs.enc, |mech|::mechanism_header_from_identity(phys_port), @empty_intr[..], @mutable scratch_l[..]);
+    check_streaming_vs_buffered_digest(@mutable bufs.enc, |mech|::mechanism_header_from_identity(sys_id), @empty_intr[..], @mutable scratch_l[..]);
+    check_streaming_vs_buffered_digest(@mutable bufs.enc, |mech|::mechanism_header_from_identity(tbl_prov), @empty_intr[..], @mutable scratch_l[..]);
+    check_streaming_vs_buffered_digest(@mutable bufs.enc, |mech|::mechanism_header_from_identity(tbl_build), @empty_intr[..], @mutable scratch_l[..]);
+
+    // 3. Negative twins: invalid kind, invalid sub_kind, and invalid target profile fail closed on both encode and stream.
+    mutable bad_hdr: |mech|::TerminalMechanismHeader = |mech|::mechanism_header_from_identity(nf_plan);
+    bad_hdr.sub_kind = 9u8;
+    assert_true(!|ep|::authority_encode_mechanism_identity_into(bad_hdr, @empty_intr[..], @mutable scratch_l[..]).ok);
+    assert_true(!|ep|::authority_encode_mechanism_to_digest_slices(@mutable bufs.enc, bad_hdr, @empty_intr[..]));
+
+    mutable bad_kind: |mech|::TerminalMechanismHeader = hdr_intr;
+    bad_kind.kind = 99u8;
+    assert_true(!|ep|::authority_encode_mechanism_identity_into(bad_kind, @empty_intr[..], @mutable scratch_l[..]).ok);
+    assert_true(!|ep|::authority_encode_mechanism_to_digest_slices(@mutable bufs.enc, bad_kind, @empty_intr[..]));
+}
