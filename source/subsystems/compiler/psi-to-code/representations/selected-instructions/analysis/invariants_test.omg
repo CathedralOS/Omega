@@ -617,3 +617,211 @@ public machine test_unbounded_invariants_flat_slices_past_all_caps(
     require_true(|inv|::verify_selected_plan_value_ranges_from(@plan_entries[..], 24u64).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
     |inv|::invariant_scratch_reset(@mutable bufs.scratch);
 }
+
+machine seed_10_deferred_vregs(
+    vregs: @mutable [|inv|::InvariantVreg],
+    insts: @mutable [|inv|::FlatInvariantInstruction],
+    operands: @mutable [|inv|::InvariantOperand],
+    idx: u64
+)
+    requires vregs.length >= 10u64 && insts.length >= 2u64 && operands.length >= 20u64 && idx <= 10u64
+    terminates by 10u64 - idx
+{
+    transition idx < 10u64 {
+        false -> {},
+        true -> {
+            vregs[idx] = |inv|::InvariantVreg {
+                id: idx as u32,
+                is_entry_defined: false,
+                has_entry_fixed_view: false,
+                has_origin_inst: true,
+                origin_inst: 1u32,
+                has_origin_block: false,
+                origin_block: 0u32
+            };
+            // Block 0 inst 0 reads all 10 vregs before block 1 inst 1 defines them.
+            operands[idx] = |inv|::InvariantOperand { vreg: idx as u32, access: |inv|::OP_ACCESS_USE };
+            operands[10u64 + idx] = |inv|::InvariantOperand { vreg: idx as u32, access: |inv|::OP_ACCESS_DEF };
+            seed_10_deferred_vregs(vregs, insts, operands, idx + 1u64)
+        }
+    }
+}
+
+public machine test_invariants_deferred_reads_and_precedence(
+    bufs: @mutable InvariantsTestBufs
+)
+    satisfies InvariantsTests::run
+    crashes? Trap
+{
+    // 1. Fixed path: Block 0 reads v0 before Block 1 defines v0 (deferred_reads fast path).
+    seed_minimal_valid_function(@mutable bufs.func);
+    bufs.func.block_count = 2u64;
+    bufs.func.blocks[0u64].inst_start = 0u64;
+    bufs.func.blocks[0u64].inst_count = 1u64;
+    bufs.func.blocks[0u64].succ_count = 0u64;
+    bufs.func.blocks[1u64].id = 1u32;
+    bufs.func.blocks[1u64].inst_start = 1u64;
+    bufs.func.blocks[1u64].inst_count = 1u64;
+    bufs.func.blocks[1u64].succ_count = 0u64;
+    // Inst 0 (block 0): USE v0; Inst 1 (block 1): DEF v0.
+    bufs.func.inst_count = 2u64;
+    bufs.func.insts[0u64].id = 0u32;
+    bufs.func.insts[0u64].slot_ref_kind = |inv|::SLOT_REF_NONE;
+    bufs.func.insts[0u64].operand_count = 1u64;
+    bufs.func.insts[0u64].operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_USE };
+    bufs.func.insts[1u64].id = 1u32;
+    bufs.func.insts[1u64].slot_ref_kind = |inv|::SLOT_REF_NONE;
+    bufs.func.insts[1u64].operand_count = 1u64;
+    bufs.func.insts[1u64].operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_DEF };
+    bufs.func.vregs[0u64].origin_inst = 1u32;
+    require_true(|inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_OK);
+
+    // Negative twin 1: drop DEF on inst 1 -> cold Pass 3 reports INV_ERR_UNDEFINED_VREG_USE.
+    bufs.func.insts[1u64].operand_count = 0u64;
+    let err_undef: |inv|::SelectedInvariantError = |inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch);
+    require_true(err_undef.kind == |inv|::INV_ERR_UNDEFINED_VREG_USE && err_undef.inst_or_block == 0u32 && err_undef.slot_or_reg == 0u64);
+
+    // Negative twin 2: both Pass 2 dangling origin AND Pass 3 undeclared vreg -> Pass 2 wins.
+    bufs.func.vregs[0u64].origin_inst = 99u32;
+    bufs.func.insts[0u64].operand_count = 2u64;
+    bufs.func.insts[0u64].operands[1u64] = |inv|::InvariantOperand { vreg: 77u32, access: |inv|::OP_ACCESS_USE };
+    let err_prec: |inv|::SelectedInvariantError = |inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch);
+    require_true(err_prec.kind == |inv|::INV_ERR_DANGLING_VREG_ORIGIN && err_prec.inst_or_block == 99u32);
+
+    // 2. Flat-slice path: 10 deferred reads in block 0 (overflows 8-slot inline deferred buffer)
+    // all defined in block 1 -> passes via Pass 3 fallback; dropping the 10th def rejects v9.
+    mutable local_slots: [u64; 1];
+    mutable outgoing_slots: [u64; 1];
+    mutable vregs: [|inv|::InvariantVreg; 10];
+    mutable blocks: [|inv|::FlatInvariantBlock; 2];
+    mutable insts: [|inv|::FlatInvariantInstruction; 2];
+    mutable operands: [|inv|::InvariantOperand; 20];
+    mutable succs: [|inv|::FlatInvariantSuccessor; 1];
+    mutable val_bindings: [|inv|::InvariantValueBinding; 1];
+    mutable struct_bindings: [|inv|::InvariantStructuralBinding; 1];
+    mutable case_payloads: [|inv|::InvariantCasePayload; 1];
+
+    seed_10_deferred_vregs(@mutable vregs[..], @mutable insts[..], @mutable operands[..], 0u64);
+    blocks[0u64] = |inv|::FlatInvariantBlock {
+        id: 0u32,
+        inst_start: 0u64,
+        inst_count: 1u64,
+        succ_start: 0u64,
+        succ_count: 0u64
+    };
+    blocks[1u64] = |inv|::FlatInvariantBlock {
+        id: 1u32,
+        inst_start: 1u64,
+        inst_count: 1u64,
+        succ_start: 0u64,
+        succ_count: 0u64
+    };
+    insts[0u64] = |inv|::FlatInvariantInstruction {
+        id: 0u32,
+        slot_ref_kind: |inv|::SLOT_REF_NONE,
+        slot_id: 0u64,
+        operand_start: 0u64,
+        operand_count: 10u64
+    };
+    insts[1u64] = |inv|::FlatInvariantInstruction {
+        id: 1u32,
+        slot_ref_kind: |inv|::SLOT_REF_NONE,
+        slot_id: 0u64,
+        operand_start: 10u64,
+        operand_count: 10u64
+    };
+
+    mutable local_scratch: [u64; 1];
+    mutable out_scratch: [u64; 1];
+    mutable lb_stamps: [u32; 16];
+    mutable lb_ov: [u32; 4];
+    mutable lb_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable lb_ov[..]);
+    mutable li_stamps: [u32; 16];
+    mutable li_ov: [u32; 4];
+    mutable li_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable li_ov[..]);
+    mutable dec_stamps: [u32; 16];
+    mutable dec_ov: [u32; 4];
+    mutable dec_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable dec_ov[..]);
+    mutable def_stamps: [u32; 16];
+    mutable def_ov: [u32; 4];
+    mutable def_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable def_ov[..]);
+    mutable ref_stamps: [u32; 16];
+    mutable ref_ov: [u32; 4];
+    mutable ref_state: |sc|::StampSetState = |sc|::stamp_set_state_init(@mutable ref_ov[..]);
+
+    let header: |inv|::FlatInvariantHeader = |inv|::FlatInvariantHeader {
+        machine: 99u64,
+        ids_are_positions: true,
+        local_slot_count: 0u64,
+        outgoing_slot_count: 0u64,
+        vreg_count: 10u64,
+        block_count: 2u64,
+        inst_count: 2u64
+    };
+    let ok_10: |inv|::SelectedInvariantError = |inv|::verify_selected_function_invariants_from(
+        header,
+        @local_slots[..],
+        @outgoing_slots[..],
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @succs[..],
+        @val_bindings[..],
+        @struct_bindings[..],
+        @case_payloads[..],
+        @mutable local_scratch[..],
+        @mutable out_scratch[..],
+        @mutable lb_state,
+        @mutable lb_stamps[..],
+        @mutable lb_ov[..],
+        @mutable li_state,
+        @mutable li_stamps[..],
+        @mutable li_ov[..],
+        @mutable dec_state,
+        @mutable dec_stamps[..],
+        @mutable dec_ov[..],
+        @mutable def_state,
+        @mutable def_stamps[..],
+        @mutable def_ov[..],
+        @mutable ref_state,
+        @mutable ref_stamps[..],
+        @mutable ref_ov[..]
+    );
+    require_true(ok_10.kind == |inv|::INV_OK);
+
+    // Drop the 10th def (v9) -> overflow fallback to Pass 3 reports v9 undefined.
+    insts[1u64].operand_count = 9u64;
+    let err_v9: |inv|::SelectedInvariantError = |inv|::verify_selected_function_invariants_from(
+        header,
+        @local_slots[..],
+        @outgoing_slots[..],
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @succs[..],
+        @val_bindings[..],
+        @struct_bindings[..],
+        @case_payloads[..],
+        @mutable local_scratch[..],
+        @mutable out_scratch[..],
+        @mutable lb_state,
+        @mutable lb_stamps[..],
+        @mutable lb_ov[..],
+        @mutable li_state,
+        @mutable li_stamps[..],
+        @mutable li_ov[..],
+        @mutable dec_state,
+        @mutable dec_stamps[..],
+        @mutable dec_ov[..],
+        @mutable def_state,
+        @mutable def_stamps[..],
+        @mutable def_ov[..],
+        @mutable ref_state,
+        @mutable ref_stamps[..],
+        @mutable ref_ov[..]
+    );
+    require_true(err_v9.kind == |inv|::INV_ERR_UNDEFINED_VREG_USE && err_v9.slot_or_reg == 9u64);
+    |inv|::invariant_scratch_reset(@mutable bufs.scratch);
+}

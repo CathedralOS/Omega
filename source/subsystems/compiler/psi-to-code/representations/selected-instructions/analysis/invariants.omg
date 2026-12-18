@@ -322,14 +322,128 @@ machine backfill_live_insts_loop(
     }
 }
 
+const PASS1_FLAG_CONTIGUOUS: u64 = 1u64;
+const PASS1_FLAG_ANY_UNDECLARED: u64 = 2u64;
+const PASS1_FLAG_DEFERRED_OVERFLOW: u64 = 4u64;
+const PASS1_MAX_DEFERRED_READS: u64 = 8u64;
+
 data Pass1Acc [copy] {
-    inst_ids_contiguous: bool;
     seen_insts: u64;
+    deferred_count: u64;
+    flags: u64;
+    deferred_reads: [u32; 8];
+}
+
+machine pass1_acc_init(
+) -> Pass1Acc {
+    Pass1Acc {
+        seen_insts: 0u64,
+        deferred_count: 0u64,
+        flags: PASS1_FLAG_CONTIGUOUS,
+        deferred_reads: [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32]
+    }
+}
+
+machine pass1_inst_ids_contiguous(
+    acc: @Pass1Acc
+) -> bool {
+    (acc.flags & PASS1_FLAG_CONTIGUOUS) != 0u64
+}
+
+machine pass1_clear_contiguous(
+    acc: @mutable Pass1Acc
+) {
+    acc.flags = acc.flags & (18446744073709551615u64 - PASS1_FLAG_CONTIGUOUS);
+}
+
+machine pass1_mark_undeclared(
+    acc: @mutable Pass1Acc
+) {
+    acc.flags = acc.flags | PASS1_FLAG_ANY_UNDECLARED;
+}
+
+machine pass1_record_deferred_read(
+    acc: @mutable Pass1Acc,
+    reg: u32
+) {
+    match acc.deferred_count < PASS1_MAX_DEFERRED_READS {
+        true -> {
+            acc.deferred_reads[acc.deferred_count] = reg;
+            acc.deferred_count = acc.deferred_count + 1u64;
+        },
+        false -> {
+            acc.flags = acc.flags | PASS1_FLAG_DEFERRED_OVERFLOW;
+        }
+    }
+}
+
+machine pass1_deferred_defined_fixed_loop(
+    acc: @Pass1Acc,
+    scratch: @SelectedInvariantScratch,
+    idx: u64
+) -> bool
+    requires idx <= PASS1_MAX_DEFERRED_READS
+    terminates by PASS1_MAX_DEFERRED_READS - idx
+{
+    match idx >= acc.deferred_count || idx >= PASS1_MAX_DEFERRED_READS {
+        true -> true,
+        false ->
+            match !|sc|::stamp_set_contains(@scratch.defined_vregs, acc.deferred_reads[idx]) {
+                true -> false,
+                false -> pass1_deferred_defined_fixed_loop(acc, scratch, idx + 1u64)
+            }
+    }
+}
+
+machine pass1_can_skip_pass3_fixed(
+    acc: @Pass1Acc,
+    scratch: @SelectedInvariantScratch
+) -> bool {
+    match (acc.flags & (PASS1_FLAG_ANY_UNDECLARED | PASS1_FLAG_DEFERRED_OVERFLOW)) != 0u64 {
+        true -> false,
+        false -> pass1_deferred_defined_fixed_loop(acc, scratch, 0u64)
+    }
+}
+
+machine pass1_deferred_defined_slice_loop(
+    acc: @Pass1Acc,
+    defined_state: @|sc|::StampSetState,
+    defined_stamps: @[u32],
+    defined_overflow: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= PASS1_MAX_DEFERRED_READS && defined_state.dense_len <= defined_stamps.length
+    terminates by PASS1_MAX_DEFERRED_READS - idx
+{
+    match idx >= acc.deferred_count || idx >= PASS1_MAX_DEFERRED_READS {
+        true -> true,
+        false ->
+            match !|sc|::stamp_set_contains_from(defined_state, defined_stamps, defined_overflow, acc.deferred_reads[idx]) {
+                true -> false,
+                false -> pass1_deferred_defined_slice_loop(acc, defined_state, defined_stamps, defined_overflow, idx + 1u64)
+            }
+    }
+}
+
+machine pass1_can_skip_pass3_slice(
+    acc: @Pass1Acc,
+    defined_state: @|sc|::StampSetState,
+    defined_stamps: @[u32],
+    defined_overflow: @[u32]
+) -> bool
+    requires defined_state.dense_len <= defined_stamps.length
+{
+    match (acc.flags & (PASS1_FLAG_ANY_UNDECLARED | PASS1_FLAG_DEFERRED_OVERFLOW)) != 0u64 {
+        true -> false,
+        false -> pass1_deferred_defined_slice_loop(acc, defined_state, defined_stamps, defined_overflow, 0u64)
+    }
 }
 
 machine pass1_operands_loop(
+    func: @InvariantFunctionSpec,
     inst: @InvariantInstruction,
     scratch: @mutable SelectedInvariantScratch,
+    acc: @mutable Pass1Acc,
     idx: u64
 ) -> u8
     requires idx <= MAX_OPERANDS
@@ -340,13 +454,25 @@ machine pass1_operands_loop(
         false -> {
             let op: InvariantOperand = inst.operands[idx];
             _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, op.vreg);
+            match !is_vreg_declared(func, scratch, op.vreg) {
+                true -> {
+                    pass1_mark_undeclared(acc);
+                },
+                false -> {}
+            };
             match op_writes(op.access) {
                 true -> {
                     _ = |sc|::stamp_set_insert(@mutable scratch.defined_vregs, op.vreg);
                 },
                 false -> {}
             };
-            pass1_operands_loop(inst, scratch, idx + 1u64)
+            match op_reads(op.access) && !|sc|::stamp_set_contains(@scratch.defined_vregs, op.vreg) {
+                true -> {
+                    pass1_record_deferred_read(acc, op.vreg);
+                },
+                false -> {}
+            };
+            pass1_operands_loop(func, inst, scratch, acc, idx + 1u64)
         }
     }
 }
@@ -371,11 +497,11 @@ machine pass1_block_insts_loop(
             let inst_id: u32 = func.insts[pos].id;
             let sref: u8 = func.insts[pos].slot_ref_kind;
             let sid: u64 = func.insts[pos].slot_id;
-            match acc.inst_ids_contiguous {
+            match pass1_inst_ids_contiguous(acc) {
                 true ->
                     match (inst_id as u64) != acc.seen_insts {
                         true -> {
-                            acc.inst_ids_contiguous = false;
+                            pass1_clear_contiguous(acc);
                             let prev_seen: u64 = acc.seen_insts;
                             let prep_len: u64 = match prev_seen < MAX_INSTS {
                                 true -> prev_seen + 1u64,
@@ -427,7 +553,7 @@ machine pass1_block_insts_loop(
             match slot_err.kind != INV_OK {
                 true -> slot_err,
                 false -> {
-                    _ = pass1_operands_loop(@func.insts[pos], scratch, 0u64);
+                    _ = pass1_operands_loop(func, @func.insts[pos], scratch, acc, 0u64);
                     pass1_block_insts_loop(func, use_local_scratch, use_out_scratch, scratch, acc, start, count, off + 1u64)
                 }
             }
@@ -436,8 +562,10 @@ machine pass1_block_insts_loop(
 }
 
 machine pass1_val_bindings_loop(
+    func: @InvariantFunctionSpec,
     succ: @InvariantSuccessor,
     scratch: @mutable SelectedInvariantScratch,
+    acc: @mutable Pass1Acc,
     idx: u64
 ) -> u8
     requires idx <= MAX_BINDINGS
@@ -451,11 +579,23 @@ machine pass1_val_bindings_loop(
                 true -> {
                     _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, b.argument);
                     _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, b.parameter);
+                    match !is_vreg_declared(func, scratch, b.argument) || !is_vreg_declared(func, scratch, b.parameter) {
+                        true -> {
+                            pass1_mark_undeclared(acc);
+                        },
+                        false -> {}
+                    };
                     _ = |sc|::stamp_set_insert(@mutable scratch.defined_vregs, b.parameter);
+                    match !|sc|::stamp_set_contains(@scratch.defined_vregs, b.argument) {
+                        true -> {
+                            pass1_record_deferred_read(acc, b.argument);
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
-            pass1_val_bindings_loop(succ, scratch, idx + 1u64)
+            pass1_val_bindings_loop(func, succ, scratch, acc, idx + 1u64)
         }
     }
 }
@@ -466,6 +606,7 @@ machine pass1_struct_bindings_loop(
     use_local_scratch: bool,
     succ: @InvariantSuccessor,
     scratch: @mutable SelectedInvariantScratch,
+    acc: @mutable Pass1Acc,
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_BINDINGS
@@ -477,7 +618,7 @@ machine pass1_struct_bindings_loop(
             let sb: InvariantStructuralBinding = succ.struct_bindings[idx];
             let k: u8 = sb.transport_kind;
             match k == STRANS_UNUSED {
-                true -> pass1_struct_bindings_loop(func, block_id, use_local_scratch, succ, scratch, idx + 1u64),
+                true -> pass1_struct_bindings_loop(func, block_id, use_local_scratch, succ, scratch, acc, idx + 1u64),
                 false ->
                     match !has_local_slot(func, scratch, use_local_scratch, sb.destination_slot) {
                         true ->
@@ -498,11 +639,23 @@ machine pass1_struct_bindings_loop(
                                                 inst_or_block: block_id,
                                                 slot_or_reg: sb.base_slot
                                             },
-                                        false -> pass1_struct_bindings_loop(func, block_id, use_local_scratch, succ, scratch, idx + 1u64)
+                                        false -> pass1_struct_bindings_loop(func, block_id, use_local_scratch, succ, scratch, acc, idx + 1u64)
                                     },
                                 false -> {
                                     _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, sb.reg);
-                                    pass1_struct_bindings_loop(func, block_id, use_local_scratch, succ, scratch, idx + 1u64)
+                                    match !is_vreg_declared(func, scratch, sb.reg) {
+                                        true -> {
+                                            pass1_mark_undeclared(acc);
+                                        },
+                                        false -> {}
+                                    };
+                                    match !|sc|::stamp_set_contains(@scratch.defined_vregs, sb.reg) {
+                                        true -> {
+                                            pass1_record_deferred_read(acc, sb.reg);
+                                        },
+                                        false -> {}
+                                    };
+                                    pass1_struct_bindings_loop(func, block_id, use_local_scratch, succ, scratch, acc, idx + 1u64)
                                 }
                             }
                     }
@@ -512,8 +665,10 @@ machine pass1_struct_bindings_loop(
 }
 
 machine pass1_case_payloads_loop(
+    func: @InvariantFunctionSpec,
     succ: @InvariantSuccessor,
     scratch: @mutable SelectedInvariantScratch,
+    acc: @mutable Pass1Acc,
     idx: u64
 ) -> u8
     requires idx <= MAX_PAYLOADS
@@ -527,18 +682,36 @@ machine pass1_case_payloads_loop(
                 true -> {
                     _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, p.argument);
                     _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, p.parameter);
+                    match !is_vreg_declared(func, scratch, p.argument) || !is_vreg_declared(func, scratch, p.parameter) {
+                        true -> {
+                            pass1_mark_undeclared(acc);
+                        },
+                        false -> {}
+                    };
                     _ = |sc|::stamp_set_insert(@mutable scratch.defined_vregs, p.parameter);
+                    match !|sc|::stamp_set_contains(@scratch.defined_vregs, p.argument) {
+                        true -> {
+                            pass1_record_deferred_read(acc, p.argument);
+                        },
+                        false -> {}
+                    };
                 },
                 false ->
                     match p.transport_kind == CPAYLOAD_UNMATERIALIZED {
                         true -> {
                             _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, p.parameter);
+                            match !is_vreg_declared(func, scratch, p.parameter) {
+                                true -> {
+                                    pass1_mark_undeclared(acc);
+                                },
+                                false -> {}
+                            };
                             _ = |sc|::stamp_set_insert(@mutable scratch.defined_vregs, p.parameter);
                         },
                         false -> {}
                     }
             };
-            pass1_case_payloads_loop(succ, scratch, idx + 1u64)
+            pass1_case_payloads_loop(func, succ, scratch, acc, idx + 1u64)
         }
     }
 }
@@ -548,6 +721,7 @@ machine pass1_succs_loop(
     block: @InvariantBlock,
     use_local_scratch: bool,
     scratch: @mutable SelectedInvariantScratch,
+    acc: @mutable Pass1Acc,
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_SUCCS
@@ -556,8 +730,8 @@ machine pass1_succs_loop(
     match idx >= block.succ_count || idx >= MAX_SUCCS {
         true -> ok_inv(),
         false -> {
-            _ = pass1_val_bindings_loop(@block.succs[idx], scratch, 0u64);
-            let sb_err: SelectedInvariantError = pass1_struct_bindings_loop(func, block.id, use_local_scratch, @block.succs[idx], scratch, 0u64);
+            _ = pass1_val_bindings_loop(func, @block.succs[idx], scratch, acc, 0u64);
+            let sb_err: SelectedInvariantError = pass1_struct_bindings_loop(func, block.id, use_local_scratch, @block.succs[idx], scratch, acc, 0u64);
             match sb_err.kind != INV_OK {
                 true -> sb_err,
                 false -> {
@@ -577,7 +751,20 @@ machine pass1_succs_loop(
                         false -> {
                             match csk == CASE_SRC_BORROWED {
                                 true -> {
-                                    _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, block.succs[idx].case_source_reg);
+                                    let ptr_reg: u32 = block.succs[idx].case_source_reg;
+                                    _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, ptr_reg);
+                                    match !is_vreg_declared(func, scratch, ptr_reg) {
+                                        true -> {
+                                            pass1_mark_undeclared(acc);
+                                        },
+                                        false -> {}
+                                    };
+                                    match !|sc|::stamp_set_contains(@scratch.defined_vregs, ptr_reg) {
+                                        true -> {
+                                            pass1_record_deferred_read(acc, ptr_reg);
+                                        },
+                                        false -> {}
+                                    };
                                 },
                                 false -> {}
                             };
@@ -587,8 +774,8 @@ machine pass1_succs_loop(
                     match cs_err.kind != INV_OK {
                         true -> cs_err,
                         false -> {
-                            _ = pass1_case_payloads_loop(@block.succs[idx], scratch, 0u64);
-                            pass1_succs_loop(func, block, use_local_scratch, scratch, idx + 1u64)
+                            _ = pass1_case_payloads_loop(func, @block.succs[idx], scratch, acc, 0u64);
+                            pass1_succs_loop(func, block, use_local_scratch, scratch, acc, idx + 1u64)
                         }
                     }
                 }
@@ -624,7 +811,7 @@ machine pass1_blocks_loop(
             match i_err.kind != INV_OK {
                 true -> i_err,
                 false -> {
-                    let s_err: SelectedInvariantError = pass1_succs_loop(func, @func.blocks[idx], use_local_scratch, scratch, 0u64);
+                    let s_err: SelectedInvariantError = pass1_succs_loop(func, @func.blocks[idx], use_local_scratch, scratch, acc, 0u64);
                     match s_err.kind != INV_OK {
                         true -> s_err,
                         false -> pass1_blocks_loop(func, use_local_scratch, use_out_scratch, scratch, acc, idx + 1u64)
@@ -1047,15 +1234,19 @@ public machine verify_selected_function_invariants_with_scratch(
     |sc|::stamp_set_prepare_len(@mutable scratch.referenced_vregs, func.vreg_count);
     _ = seed_vregs_loop(func, func.ids_are_positions, scratch, 0u64);
 
-    mutable acc: Pass1Acc = Pass1Acc { inst_ids_contiguous: true, seen_insts: 0u64 };
+    mutable acc: Pass1Acc = pass1_acc_init();
     let e1: SelectedInvariantError = pass1_blocks_loop(func, use_local_scratch, use_out_scratch, scratch, @mutable acc, 0u64);
     match e1.kind != INV_OK {
         true -> e1,
         false -> {
-            let e2: SelectedInvariantError = pass2_vreg_origins_loop(func, scratch, acc.inst_ids_contiguous, acc.seen_insts, 0u64);
+            let e2: SelectedInvariantError = pass2_vreg_origins_loop(func, scratch, pass1_inst_ids_contiguous(@acc), acc.seen_insts, 0u64);
             match e2.kind != INV_OK {
                 true -> e2,
-                false -> pass3_blocks_loop(func, scratch, 0u64)
+                false ->
+                    match pass1_can_skip_pass3_fixed(@acc, scratch) {
+                        true -> ok_inv(),
+                        false -> pass3_blocks_loop(func, scratch, 0u64)
+                    }
             }
         }
     }
@@ -1366,11 +1557,11 @@ machine record_live_inst_into(
     requires live_insts_state.dense_len <= live_insts_stamps.length && live_insts_state.overflow_occupied <= live_insts_overflow.length
     ensures live_insts_state.dense_len <= live_insts_stamps.length && live_insts_state.overflow_occupied <= live_insts_overflow.length
 {
-    match acc.inst_ids_contiguous {
+    match pass1_inst_ids_contiguous(acc) {
         true ->
             match (inst_id as u64) != acc.seen_insts {
                 true -> {
-                    acc.inst_ids_contiguous = false;
+                    pass1_clear_contiguous(acc);
                     let prev_seen: u64 = match acc.seen_insts <= 4294967295u64 {
                         true -> acc.seen_insts,
                         false -> 4294967295u64
@@ -1387,20 +1578,26 @@ machine record_live_inst_into(
 }
 
 machine pass1_operands_slice(
+    header: FlatInvariantHeader,
     operands: @[InvariantOperand],
     op_start: u64,
     op_count: u64,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     defined_state: @mutable |sc|::StampSetState,
     defined_stamps: @mutable [u32],
     defined_overflow: @mutable [u32],
     referenced_state: @mutable |sc|::StampSetState,
     referenced_stamps: @mutable [u32],
     referenced_overflow: @mutable [u32],
+    acc: @mutable Pass1Acc,
     off: u64
 )
     requires op_start <= operands.length
         && op_count <= operands.length - op_start
         && off <= op_count
+        && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
@@ -1416,17 +1613,34 @@ machine pass1_operands_slice(
         true -> {
             let op: InvariantOperand = operands[op_start + off];
             _ = |sc|::stamp_set_insert_into(referenced_state, referenced_stamps, referenced_overflow, op.vreg);
+            match !is_vreg_declared_slice(header, declared_state, declared_stamps, declared_overflow, op.vreg) {
+                true -> {
+                    pass1_mark_undeclared(acc);
+                },
+                false -> {}
+            };
             maybe_stamp_insert_into(op_writes(op.access), defined_state, defined_stamps, defined_overflow, op.vreg);
+            match op_reads(op.access) && !|sc|::stamp_set_contains_from(defined_state, @defined_stamps[..], @defined_overflow[..], op.vreg) {
+                true -> {
+                    pass1_record_deferred_read(acc, op.vreg);
+                },
+                false -> {}
+            };
             pass1_operands_slice(
+                header,
                 operands,
                 op_start,
                 op_count,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
                 defined_state,
                 defined_stamps,
                 defined_overflow,
                 referenced_state,
                 referenced_stamps,
                 referenced_overflow,
+                acc,
                 off + 1u64
             )
         }
@@ -1434,17 +1648,23 @@ machine pass1_operands_slice(
 }
 
 machine pass1_operands_range(
+    header: FlatInvariantHeader,
     operands: @[InvariantOperand],
     op_start: u64,
     op_count: u64,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     defined_state: @mutable |sc|::StampSetState,
     defined_stamps: @mutable [u32],
     defined_overflow: @mutable [u32],
     referenced_state: @mutable |sc|::StampSetState,
     referenced_stamps: @mutable [u32],
-    referenced_overflow: @mutable [u32]
+    referenced_overflow: @mutable [u32],
+    acc: @mutable Pass1Acc
 )
-    requires defined_state.dense_len <= defined_stamps.length
+    requires declared_state.dense_len <= declared_stamps.length
+        && defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
@@ -1457,15 +1677,20 @@ machine pass1_operands_range(
         true -> {
             let op_len: u64 = clamp_subrange_len(op_start, op_count, operands.length);
             pass1_operands_slice(
+                header,
                 operands,
                 op_start,
                 op_len,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
                 defined_state,
                 defined_stamps,
                 defined_overflow,
                 referenced_state,
                 referenced_stamps,
                 referenced_overflow,
+                acc,
                 0u64
             )
         },
@@ -1483,6 +1708,9 @@ machine pass1_block_insts_slice(
     use_local_scratch: bool,
     outgoing_slot_scratch: @[u64],
     use_out_scratch: bool,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     live_insts_state: @mutable |sc|::StampSetState,
     live_insts_stamps: @mutable [u32],
     live_insts_overflow: @mutable [u32],
@@ -1503,6 +1731,7 @@ machine pass1_block_insts_slice(
         && start <= header.inst_count
         && count <= header.inst_count - start
         && off <= count
+        && declared_state.dense_len <= declared_stamps.length
         && live_insts_state.dense_len <= live_insts_stamps.length
         && live_insts_state.overflow_occupied <= live_insts_overflow.length
         && defined_state.dense_len <= defined_stamps.length
@@ -1561,15 +1790,20 @@ machine pass1_block_insts_slice(
                 true -> slot_err,
                 false -> {
                     pass1_operands_range(
+                        header,
                         operands,
                         inst.operand_start,
                         inst.operand_count,
+                        declared_state,
+                        declared_stamps,
+                        declared_overflow,
                         defined_state,
                         defined_stamps,
                         defined_overflow,
                         referenced_state,
                         referenced_stamps,
-                        referenced_overflow
+                        referenced_overflow,
+                        acc
                     );
                     pass1_block_insts_slice(
                         header,
@@ -1581,6 +1815,9 @@ machine pass1_block_insts_slice(
                         use_local_scratch,
                         outgoing_slot_scratch,
                         use_out_scratch,
+                        declared_state,
+                        declared_stamps,
+                        declared_overflow,
                         live_insts_state,
                         live_insts_stamps,
                         live_insts_overflow,
@@ -1611,6 +1848,9 @@ machine pass1_block_insts_range(
     use_local_scratch: bool,
     outgoing_slot_scratch: @[u64],
     use_out_scratch: bool,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     live_insts_state: @mutable |sc|::StampSetState,
     live_insts_stamps: @mutable [u32],
     live_insts_overflow: @mutable [u32],
@@ -1627,6 +1867,7 @@ machine pass1_block_insts_range(
     requires header.local_slot_count <= local_slots.length
         && header.outgoing_slot_count <= outgoing_slots.length
         && header.inst_count <= insts.length
+        && declared_state.dense_len <= declared_stamps.length
         && live_insts_state.dense_len <= live_insts_stamps.length
         && live_insts_state.overflow_occupied <= live_insts_overflow.length
         && defined_state.dense_len <= defined_stamps.length
@@ -1653,6 +1894,9 @@ machine pass1_block_insts_range(
                 use_local_scratch,
                 outgoing_slot_scratch,
                 use_out_scratch,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
                 live_insts_state,
                 live_insts_stamps,
                 live_insts_overflow,
@@ -1673,20 +1917,26 @@ machine pass1_block_insts_range(
 }
 
 machine pass1_val_bindings_slice(
+    header: FlatInvariantHeader,
     val_bindings: @[InvariantValueBinding],
     start: u64,
     count: u64,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     defined_state: @mutable |sc|::StampSetState,
     defined_stamps: @mutable [u32],
     defined_overflow: @mutable [u32],
     referenced_state: @mutable |sc|::StampSetState,
     referenced_stamps: @mutable [u32],
     referenced_overflow: @mutable [u32],
+    acc: @mutable Pass1Acc,
     off: u64
 )
     requires start <= val_bindings.length
         && count <= val_bindings.length - start
         && off <= count
+        && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
@@ -1704,16 +1954,44 @@ machine pass1_val_bindings_slice(
             maybe_stamp_insert_into(b.is_registers, referenced_state, referenced_stamps, referenced_overflow, b.argument);
             maybe_stamp_insert_into(b.is_registers, referenced_state, referenced_stamps, referenced_overflow, b.parameter);
             maybe_stamp_insert_into(b.is_registers, defined_state, defined_stamps, defined_overflow, b.parameter);
+            match b.is_registers {
+                true -> {
+                    match !is_vreg_declared_slice(header, declared_state, declared_stamps, declared_overflow, b.argument) || !is_vreg_declared_slice(
+                            header,
+                            declared_state,
+                            declared_stamps,
+                            declared_overflow,
+                            b.parameter
+                        ) {
+                        true -> {
+                            pass1_mark_undeclared(acc);
+                        },
+                        false -> {}
+                    };
+                    match !|sc|::stamp_set_contains_from(defined_state, @defined_stamps[..], @defined_overflow[..], b.argument) {
+                        true -> {
+                            pass1_record_deferred_read(acc, b.argument);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
             pass1_val_bindings_slice(
+                header,
                 val_bindings,
                 start,
                 count,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
                 defined_state,
                 defined_stamps,
                 defined_overflow,
                 referenced_state,
                 referenced_stamps,
                 referenced_overflow,
+                acc,
                 off + 1u64
             )
         }
@@ -1721,17 +1999,23 @@ machine pass1_val_bindings_slice(
 }
 
 machine pass1_val_bindings_range(
+    header: FlatInvariantHeader,
     val_bindings: @[InvariantValueBinding],
     start: u64,
     count: u64,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     defined_state: @mutable |sc|::StampSetState,
     defined_stamps: @mutable [u32],
     defined_overflow: @mutable [u32],
     referenced_state: @mutable |sc|::StampSetState,
     referenced_stamps: @mutable [u32],
-    referenced_overflow: @mutable [u32]
+    referenced_overflow: @mutable [u32],
+    acc: @mutable Pass1Acc
 )
-    requires defined_state.dense_len <= defined_stamps.length
+    requires declared_state.dense_len <= declared_stamps.length
+        && defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
@@ -1744,15 +2028,20 @@ machine pass1_val_bindings_range(
         true -> {
             let vb_len: u64 = clamp_subrange_len(start, count, val_bindings.length);
             pass1_val_bindings_slice(
+                header,
                 val_bindings,
                 start,
                 vb_len,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
                 defined_state,
                 defined_stamps,
                 defined_overflow,
                 referenced_state,
                 referenced_stamps,
                 referenced_overflow,
+                acc,
                 0u64
             )
         },
@@ -1769,15 +2058,24 @@ machine pass1_struct_bindings_slice(
     struct_bindings: @[InvariantStructuralBinding],
     start: u64,
     count: u64,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
+    defined_state: @|sc|::StampSetState,
+    defined_stamps: @[u32],
+    defined_overflow: @[u32],
     referenced_state: @mutable |sc|::StampSetState,
     referenced_stamps: @mutable [u32],
     referenced_overflow: @mutable [u32],
+    acc: @mutable Pass1Acc,
     off: u64
 ) -> SelectedInvariantError
     requires header.local_slot_count <= local_slots.length
         && start <= struct_bindings.length
         && count <= struct_bindings.length - start
         && off <= count
+        && declared_state.dense_len <= declared_stamps.length
+        && defined_state.dense_len <= defined_stamps.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
     ensures referenced_state.dense_len <= referenced_stamps.length && referenced_state.overflow_occupied <= referenced_overflow.length
@@ -1799,9 +2097,16 @@ machine pass1_struct_bindings_slice(
                         struct_bindings,
                         start,
                         count,
+                        declared_state,
+                        declared_stamps,
+                        declared_overflow,
+                        defined_state,
+                        defined_stamps,
+                        defined_overflow,
                         referenced_state,
                         referenced_stamps,
                         referenced_overflow,
+                        acc,
                         off + 1u64
                     ),
                 false ->
@@ -1834,14 +2139,33 @@ machine pass1_struct_bindings_slice(
                                                 struct_bindings,
                                                 start,
                                                 count,
+                                                declared_state,
+                                                declared_stamps,
+                                                declared_overflow,
+                                                defined_state,
+                                                defined_stamps,
+                                                defined_overflow,
                                                 referenced_state,
                                                 referenced_stamps,
                                                 referenced_overflow,
+                                                acc,
                                                 off + 1u64
                                             )
                                     },
                                 false -> {
                                     _ = |sc|::stamp_set_insert_into(referenced_state, referenced_stamps, referenced_overflow, sb.reg);
+                                    match !is_vreg_declared_slice(header, declared_state, declared_stamps, declared_overflow, sb.reg) {
+                                        true -> {
+                                            pass1_mark_undeclared(acc);
+                                        },
+                                        false -> {}
+                                    };
+                                    match !|sc|::stamp_set_contains_from(defined_state, defined_stamps, defined_overflow, sb.reg) {
+                                        true -> {
+                                            pass1_record_deferred_read(acc, sb.reg);
+                                        },
+                                        false -> {}
+                                    };
                                     pass1_struct_bindings_slice(
                                         header,
                                         block_id,
@@ -1851,9 +2175,16 @@ machine pass1_struct_bindings_slice(
                                         struct_bindings,
                                         start,
                                         count,
+                                        declared_state,
+                                        declared_stamps,
+                                        declared_overflow,
+                                        defined_state,
+                                        defined_stamps,
+                                        defined_overflow,
                                         referenced_state,
                                         referenced_stamps,
                                         referenced_overflow,
+                                        acc,
                                         off + 1u64
                                     )
                                 }
@@ -1873,11 +2204,20 @@ machine pass1_struct_bindings_range(
     struct_bindings: @[InvariantStructuralBinding],
     start: u64,
     count: u64,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
+    defined_state: @|sc|::StampSetState,
+    defined_stamps: @[u32],
+    defined_overflow: @[u32],
     referenced_state: @mutable |sc|::StampSetState,
     referenced_stamps: @mutable [u32],
-    referenced_overflow: @mutable [u32]
+    referenced_overflow: @mutable [u32],
+    acc: @mutable Pass1Acc
 ) -> SelectedInvariantError
     requires header.local_slot_count <= local_slots.length
+        && declared_state.dense_len <= declared_stamps.length
+        && defined_state.dense_len <= defined_stamps.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
     ensures referenced_state.dense_len <= referenced_stamps.length && referenced_state.overflow_occupied <= referenced_overflow.length
@@ -1894,9 +2234,16 @@ machine pass1_struct_bindings_range(
                 struct_bindings,
                 start,
                 sb_len,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
+                defined_state,
+                defined_stamps,
+                defined_overflow,
                 referenced_state,
                 referenced_stamps,
                 referenced_overflow,
+                acc,
                 0u64
             )
         },
@@ -1905,20 +2252,26 @@ machine pass1_struct_bindings_range(
 }
 
 machine pass1_case_payloads_slice(
+    header: FlatInvariantHeader,
     case_payloads: @[InvariantCasePayload],
     start: u64,
     count: u64,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     defined_state: @mutable |sc|::StampSetState,
     defined_stamps: @mutable [u32],
     defined_overflow: @mutable [u32],
     referenced_state: @mutable |sc|::StampSetState,
     referenced_stamps: @mutable [u32],
     referenced_overflow: @mutable [u32],
+    acc: @mutable Pass1Acc,
     off: u64
 )
     requires start <= case_payloads.length
         && count <= case_payloads.length - start
         && off <= count
+        && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
@@ -1938,16 +2291,54 @@ machine pass1_case_payloads_slice(
             maybe_stamp_insert_into(is_regs, referenced_state, referenced_stamps, referenced_overflow, p.argument);
             maybe_stamp_insert_into(defines_param, referenced_state, referenced_stamps, referenced_overflow, p.parameter);
             maybe_stamp_insert_into(defines_param, defined_state, defined_stamps, defined_overflow, p.parameter);
+            match is_regs {
+                true -> {
+                    match !is_vreg_declared_slice(header, declared_state, declared_stamps, declared_overflow, p.argument) || !is_vreg_declared_slice(
+                            header,
+                            declared_state,
+                            declared_stamps,
+                            declared_overflow,
+                            p.parameter
+                        ) {
+                        true -> {
+                            pass1_mark_undeclared(acc);
+                        },
+                        false -> {}
+                    };
+                    match !|sc|::stamp_set_contains_from(defined_state, @defined_stamps[..], @defined_overflow[..], p.argument) {
+                        true -> {
+                            pass1_record_deferred_read(acc, p.argument);
+                        },
+                        false -> {}
+                    };
+                },
+                false ->
+                    match defines_param {
+                        true ->
+                            match !is_vreg_declared_slice(header, declared_state, declared_stamps, declared_overflow, p.parameter) {
+                                true -> {
+                                    pass1_mark_undeclared(acc);
+                                },
+                                false -> {}
+                            },
+                        false -> {}
+                    }
+            };
             pass1_case_payloads_slice(
+                header,
                 case_payloads,
                 start,
                 count,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
                 defined_state,
                 defined_stamps,
                 defined_overflow,
                 referenced_state,
                 referenced_stamps,
                 referenced_overflow,
+                acc,
                 off + 1u64
             )
         }
@@ -1955,17 +2346,23 @@ machine pass1_case_payloads_slice(
 }
 
 machine pass1_case_payloads_range(
+    header: FlatInvariantHeader,
     case_payloads: @[InvariantCasePayload],
     start: u64,
     count: u64,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     defined_state: @mutable |sc|::StampSetState,
     defined_stamps: @mutable [u32],
     defined_overflow: @mutable [u32],
     referenced_state: @mutable |sc|::StampSetState,
     referenced_stamps: @mutable [u32],
-    referenced_overflow: @mutable [u32]
+    referenced_overflow: @mutable [u32],
+    acc: @mutable Pass1Acc
 )
-    requires defined_state.dense_len <= defined_stamps.length
+    requires declared_state.dense_len <= declared_stamps.length
+        && defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
@@ -1978,15 +2375,20 @@ machine pass1_case_payloads_range(
         true -> {
             let cp_len: u64 = clamp_subrange_len(start, count, case_payloads.length);
             pass1_case_payloads_slice(
+                header,
                 case_payloads,
                 start,
                 cp_len,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
                 defined_state,
                 defined_stamps,
                 defined_overflow,
                 referenced_state,
                 referenced_stamps,
                 referenced_overflow,
+                acc,
                 0u64
             )
         },
@@ -2006,18 +2408,23 @@ machine pass1_succs_slice(
     case_payloads: @[InvariantCasePayload],
     start: u64,
     count: u64,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     defined_state: @mutable |sc|::StampSetState,
     defined_stamps: @mutable [u32],
     defined_overflow: @mutable [u32],
     referenced_state: @mutable |sc|::StampSetState,
     referenced_stamps: @mutable [u32],
     referenced_overflow: @mutable [u32],
+    acc: @mutable Pass1Acc,
     off: u64
 ) -> SelectedInvariantError
     requires header.local_slot_count <= local_slots.length
         && start <= succs.length
         && count <= succs.length - start
         && off <= count
+        && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
@@ -2033,15 +2440,20 @@ machine pass1_succs_slice(
         true -> {
             let succ: FlatInvariantSuccessor = succs[start + off];
             pass1_val_bindings_range(
+                header,
                 val_bindings,
                 succ.val_binding_start,
                 succ.val_binding_count,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
                 defined_state,
                 defined_stamps,
                 defined_overflow,
                 referenced_state,
                 referenced_stamps,
-                referenced_overflow
+                referenced_overflow,
+                acc
             );
             let sb_err: SelectedInvariantError = pass1_struct_bindings_range(
                 header,
@@ -2052,9 +2464,16 @@ machine pass1_succs_slice(
                 struct_bindings,
                 succ.struct_binding_start,
                 succ.struct_binding_count,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
+                defined_state,
+                @defined_stamps[..],
+                @defined_overflow[..],
                 referenced_state,
                 referenced_stamps,
-                referenced_overflow
+                referenced_overflow,
+                acc
             );
             match sb_err.kind != INV_OK {
                 true -> sb_err,
@@ -2066,6 +2485,23 @@ machine pass1_succs_slice(
                         referenced_overflow,
                         succ.case_source_reg
                     );
+                    match succ.case_source_kind == CASE_SRC_BORROWED {
+                        true -> {
+                            match !is_vreg_declared_slice(header, declared_state, declared_stamps, declared_overflow, succ.case_source_reg) {
+                                true -> {
+                                    pass1_mark_undeclared(acc);
+                                },
+                                false -> {}
+                            };
+                            match !|sc|::stamp_set_contains_from(defined_state, @defined_stamps[..], @defined_overflow[..], succ.case_source_reg) {
+                                true -> {
+                                    pass1_record_deferred_read(acc, succ.case_source_reg);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     let cs_bad: bool = succ.case_source_kind == CASE_SRC_LOCAL && !has_slot_slice(
                         local_slots,
                         header.local_slot_count,
@@ -2083,15 +2519,20 @@ machine pass1_succs_slice(
                             },
                         false -> {
                             pass1_case_payloads_range(
+                                header,
                                 case_payloads,
                                 succ.case_payload_start,
                                 succ.case_payload_count,
+                                declared_state,
+                                declared_stamps,
+                                declared_overflow,
                                 defined_state,
                                 defined_stamps,
                                 defined_overflow,
                                 referenced_state,
                                 referenced_stamps,
-                                referenced_overflow
+                                referenced_overflow,
+                                acc
                             );
                             pass1_succs_slice(
                                 header,
@@ -2105,12 +2546,16 @@ machine pass1_succs_slice(
                                 case_payloads,
                                 start,
                                 count,
+                                declared_state,
+                                declared_stamps,
+                                declared_overflow,
                                 defined_state,
                                 defined_stamps,
                                 defined_overflow,
                                 referenced_state,
                                 referenced_stamps,
                                 referenced_overflow,
+                                acc,
                                 off + 1u64
                             )
                         }
@@ -2133,14 +2578,19 @@ machine pass1_succs_range(
     case_payloads: @[InvariantCasePayload],
     start: u64,
     count: u64,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     defined_state: @mutable |sc|::StampSetState,
     defined_stamps: @mutable [u32],
     defined_overflow: @mutable [u32],
     referenced_state: @mutable |sc|::StampSetState,
     referenced_stamps: @mutable [u32],
-    referenced_overflow: @mutable [u32]
+    referenced_overflow: @mutable [u32],
+    acc: @mutable Pass1Acc
 ) -> SelectedInvariantError
     requires header.local_slot_count <= local_slots.length
+        && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
@@ -2165,12 +2615,16 @@ machine pass1_succs_range(
                 case_payloads,
                 start,
                 slen,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
                 defined_state,
                 defined_stamps,
                 defined_overflow,
                 referenced_state,
                 referenced_stamps,
                 referenced_overflow,
+                acc,
                 0u64
             )
         },
@@ -2193,6 +2647,9 @@ machine pass1_blocks_slice(
     use_local_scratch: bool,
     outgoing_slot_scratch: @[u64],
     use_out_scratch: bool,
+    declared_state: @|sc|::StampSetState,
+    declared_stamps: @[u32],
+    declared_overflow: @[u32],
     live_insts_state: @mutable |sc|::StampSetState,
     live_insts_stamps: @mutable [u32],
     live_insts_overflow: @mutable [u32],
@@ -2209,6 +2666,7 @@ machine pass1_blocks_slice(
     blocks.length
         && header.inst_count <= insts.length
         && idx <= header.block_count
+        && declared_state.dense_len <= declared_stamps.length
         && live_insts_state.dense_len <= live_insts_stamps.length
         && live_insts_state.overflow_occupied <= live_insts_overflow.length
         && defined_state.dense_len <= defined_stamps.length
@@ -2237,6 +2695,9 @@ machine pass1_blocks_slice(
                 use_local_scratch,
                 outgoing_slot_scratch,
                 use_out_scratch,
+                declared_state,
+                declared_stamps,
+                declared_overflow,
                 live_insts_state,
                 live_insts_stamps,
                 live_insts_overflow,
@@ -2265,12 +2726,16 @@ machine pass1_blocks_slice(
                         case_payloads,
                         blk.succ_start,
                         blk.succ_count,
+                        declared_state,
+                        declared_stamps,
+                        declared_overflow,
                         defined_state,
                         defined_stamps,
                         defined_overflow,
                         referenced_state,
                         referenced_stamps,
-                        referenced_overflow
+                        referenced_overflow,
+                        acc
                     );
                     match s_err.kind != INV_OK {
                         true -> s_err,
@@ -2290,6 +2755,9 @@ machine pass1_blocks_slice(
                                 use_local_scratch,
                                 outgoing_slot_scratch,
                                 use_out_scratch,
+                                declared_state,
+                                declared_stamps,
+                                declared_overflow,
                                 live_insts_state,
                                 live_insts_stamps,
                                 live_insts_overflow,
@@ -3190,7 +3658,7 @@ public machine verify_selected_function_invariants_from(
         0u64
     );
 
-    mutable acc: Pass1Acc = Pass1Acc { inst_ids_contiguous: true, seen_insts: 0u64 };
+    mutable acc: Pass1Acc = pass1_acc_init();
     let e1: SelectedInvariantError = pass1_blocks_slice(
         header,
         local_slots,
@@ -3206,6 +3674,9 @@ public machine verify_selected_function_invariants_from(
         use_local_scratch,
         @outgoing_slot_scratch[..],
         use_out_scratch,
+        declared_vregs_state,
+        @declared_vregs_stamps[..],
+        @declared_vregs_overflow[..],
         live_insts_state,
         live_insts_stamps,
         live_insts_overflow,
@@ -3233,30 +3704,34 @@ public machine verify_selected_function_invariants_from(
                 referenced_vregs_state,
                 @referenced_vregs_stamps[..],
                 @referenced_vregs_overflow[..],
-                acc.inst_ids_contiguous,
+                pass1_inst_ids_contiguous(@acc),
                 acc.seen_insts,
                 0u64
             );
             match e2.kind != INV_OK {
                 true -> e2,
                 false ->
-                    pass3_blocks_slice(
-                        header,
-                        blocks,
-                        insts,
-                        operands,
-                        succs,
-                        val_bindings,
-                        struct_bindings,
-                        case_payloads,
-                        declared_vregs_state,
-                        @declared_vregs_stamps[..],
-                        @declared_vregs_overflow[..],
-                        defined_vregs_state,
-                        @defined_vregs_stamps[..],
-                        @defined_vregs_overflow[..],
-                        0u64
-                    )
+                    match pass1_can_skip_pass3_slice(@acc, defined_vregs_state, @defined_vregs_stamps[..], @defined_vregs_overflow[..]) {
+                        true -> ok_inv(),
+                        false ->
+                            pass3_blocks_slice(
+                                header,
+                                blocks,
+                                insts,
+                                operands,
+                                succs,
+                                val_bindings,
+                                struct_bindings,
+                                case_payloads,
+                                declared_vregs_state,
+                                @declared_vregs_stamps[..],
+                                @declared_vregs_overflow[..],
+                                defined_vregs_state,
+                                @defined_vregs_stamps[..],
+                                @defined_vregs_overflow[..],
+                                0u64
+                            )
+                    }
             }
         }
     }
