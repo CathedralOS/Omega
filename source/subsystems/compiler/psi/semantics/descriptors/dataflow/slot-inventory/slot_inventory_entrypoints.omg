@@ -42,6 +42,40 @@ public machine sseg_field(
     |wto|::sseg_field(id)
 }
 
+public machine sseg_fixed(
+    idx: u64
+) -> |wto|::StructSeg {
+    |wto|::sseg_fixed(idx)
+}
+
+public machine sseg_runtime(
+    sel: u64
+) -> |wto|::StructSeg {
+    |wto|::sseg_runtime(sel)
+}
+
+public machine sseg_repr_view(
+    ty: u64
+) -> |wto|::StructSeg {
+    |wto|::sseg_repr_view(ty)
+}
+
+public machine destination_overwrites_resident_slices(
+    dest: @[|wto|::StructSeg],
+    res: @[|wto|::StructSeg]
+) -> bool {
+    |wto|::destination_overwrites_resident_slices(dest, res)
+}
+
+public machine write_target_contains_slices(
+    outer: |wto|::WriteTargetHeader,
+    outer_segs: @[u64],
+    inner: |wto|::WriteTargetHeader,
+    inner_segs: @[u64]
+) -> bool {
+    |wto|::write_target_contains_slices(outer, outer_segs, inner, inner_segs)
+}
+
 public machine step_inline(
 ) -> |wto|::PathAccessStep {
     |wto|::step_inline()
@@ -51,6 +85,13 @@ public machine step_referent(
     ref_access: u64
 ) -> |wto|::PathAccessStep {
     |wto|::step_referent(ref_access)
+}
+
+public machine path_is_writable_slice(
+    root_access: u64,
+    steps: @[|wto|::PathAccessStep]
+) -> bool {
+    |wto|::path_is_writable_slice(root_access, steps)
 }
 
 public machine path_is_writable(

@@ -43,26 +43,22 @@ machine seg_overwrite_matches(
     (dest.kind == res.kind && dest.val == res.val) || (dest.kind == 2u64 && res.kind == 1u64)
 }
 
-machine overwrite_overlap_loop(
-    dest: [StructSeg; 8],
-    dest_len: u64,
-    res: [StructSeg; 8],
-    res_len: u64,
+machine overwrite_overlap_slice_loop(
+    dest: @[StructSeg],
+    res: @[StructSeg],
     idx: u64
 ) -> bool
-    requires dest_len <= 8u64
-    requires res_len <= 8u64
-    requires idx <= dest_len
-    terminates by dest_len - idx
+    requires idx <= dest.length
+    terminates by dest.length - idx
 {
-    transition (idx < dest_len) {
+    transition (idx < dest.length) {
         false -> true,
         true -> {
             let d: StructSeg = dest[idx];
             transition (d.kind == 3u64 || d.kind > 4u64) {
                 true -> true,
                 false -> {
-                    transition (idx < res_len) {
+                    transition (idx < res.length) {
                         false -> false,
                         true -> {
                             let r: StructSeg = res[idx];
@@ -71,7 +67,7 @@ machine overwrite_overlap_loop(
                                 false -> {
                                     transition (seg_overwrite_matches(d, r)) {
                                         false -> false,
-                                        true -> overwrite_overlap_loop(dest, dest_len, res, res_len, idx + 1u64)
+                                        true -> overwrite_overlap_slice_loop(dest, res, idx + 1u64)
                                     }
                                 }
                             }
@@ -83,6 +79,13 @@ machine overwrite_overlap_loop(
     }
 }
 
+public machine destination_overwrites_resident_slices(
+    dest: @[StructSeg],
+    res: @[StructSeg]
+) -> bool {
+    overwrite_overlap_slice_loop(dest, res, 0u64)
+}
+
 public machine destination_overwrites_resident(
     dest: [StructSeg; 8],
     dest_len: u64,
@@ -92,10 +95,15 @@ public machine destination_overwrites_resident(
     requires dest_len <= 8u64
     requires res_len <= 8u64
 {
-    overwrite_overlap_loop(dest, dest_len, res, res_len, 0u64)
+    destination_overwrites_resident_slices(@dest[0u64..dest_len], @res[0u64..res_len])
 }
 
-// StorageWriteTarget tags: 0 = Storage(root, len, segs), 1 = NativeAddress(id), 2 = Unlocated
+// StorageWriteTarget tags: 0 = Storage(root, segs), 1 = NativeAddress(id), 2 = Unlocated
+public data WriteTargetHeader [copy] {
+    kind: u64;
+    id: u64;
+}
+
 public data WriteTarget [copy] {
     kind: u64;
     id: u64;
@@ -103,39 +111,37 @@ public data WriteTarget [copy] {
     segs: [u64; 4];
 }
 
-machine prefix_u64_loop(
-    a: [u64; 4],
-    b: [u64; 4],
-    count: u64,
+machine prefix_u64_slice_loop(
+    a: @[u64],
+    b: @[u64],
     idx: u64
 ) -> bool
-    requires count <= 4u64
-    requires idx <= count
-    terminates by count - idx
+    requires a.length <= b.length
+    requires idx <= a.length
+    terminates by a.length - idx
 {
-    transition (idx < count) {
+    transition (idx < a.length) {
         false -> true,
         true -> {
             transition (a[idx] == b[idx]) {
                 false -> false,
-                true -> prefix_u64_loop(a, b, count, idx + 1u64)
+                true -> prefix_u64_slice_loop(a, b, idx + 1u64)
             }
         }
     }
 }
 
-public machine write_target_contains(
-    outer: WriteTarget,
-    inner: WriteTarget
-) -> bool
-    requires outer.path_len <= 4u64
-    requires inner.path_len <= 4u64
-{
+public machine write_target_contains_slices(
+    outer: WriteTargetHeader,
+    outer_segs: @[u64],
+    inner: WriteTargetHeader,
+    inner_segs: @[u64]
+) -> bool {
     transition (outer.kind == 0u64 && inner.kind == 0u64) {
         true -> {
-            transition (outer.id == inner.id && outer.path_len <= inner.path_len) {
+            transition (outer.id == inner.id && outer_segs.length <= inner_segs.length) {
                 false -> false,
-                true -> prefix_u64_loop(outer.segs, inner.segs, outer.path_len, 0u64)
+                true -> prefix_u64_slice_loop(outer_segs, inner_segs, 0u64)
             }
         },
         false -> {
@@ -149,6 +155,21 @@ public machine write_target_contains(
             }
         }
     }
+}
+
+public machine write_target_contains(
+    outer: WriteTarget,
+    inner: WriteTarget
+) -> bool
+    requires outer.path_len <= 4u64
+    requires inner.path_len <= 4u64
+{
+    write_target_contains_slices(
+        WriteTargetHeader { kind: outer.kind, id: outer.id },
+        @outer.segs[0u64..outer.path_len],
+        WriteTargetHeader { kind: inner.kind, id: inner.id },
+        @inner.segs[0u64..inner.path_len]
+    )
 }
 
 // StructuralAccess tags:
@@ -175,34 +196,42 @@ machine is_exclusive_borrow(
     access == 2u64 || access == 3u64 || access == 4u64
 }
 
-machine writable_path_loop(
-    steps: [PathAccessStep; 8],
-    len: u64,
+machine writable_path_slice_loop(
+    steps: @[PathAccessStep],
     idx: u64,
     external: bool,
     permission: u64
 ) -> bool
-    requires len <= 8u64
-    requires idx <= len
-    terminates by len - idx
+    requires idx <= steps.length
+    terminates by steps.length - idx
 {
-    transition (idx < len) {
+    transition (idx < steps.length) {
         false -> {
             external && is_exclusive_borrow(permission)
         },
         true -> {
             let st: PathAccessStep = steps[idx];
             transition (st.is_referent) {
-                false -> writable_path_loop(steps, len, idx + 1u64, external, permission),
+                false -> writable_path_slice_loop(steps, idx + 1u64, external, permission),
                 true -> {
                     let can_cross: bool = (permission == 0u64 || permission == 2u64 || permission == 4u64) && st.ref_access <= 4u64;
                     transition (can_cross) {
                         false -> false,
-                        true -> writable_path_loop(steps, len, idx + 1u64, true, st.ref_access)
+                        true -> writable_path_slice_loop(steps, idx + 1u64, true, st.ref_access)
                     }
                 }
             }
         }
+    }
+}
+
+public machine path_is_writable_slice(
+    root_access: u64,
+    steps: @[PathAccessStep]
+) -> bool {
+    transition (root_access > 4u64 || root_access == 1u64) {
+        true -> false,
+        false -> writable_path_slice_loop(steps, 0u64, root_access != 0u64, root_access)
     }
 }
 
@@ -213,8 +242,5 @@ public machine path_is_writable(
 ) -> bool
     requires len <= 8u64
 {
-    transition (root_access > 4u64 || root_access == 1u64) {
-        true -> false,
-        false -> writable_path_loop(steps, len, 0u64, root_access != 0u64, root_access)
-    }
+    path_is_writable_slice(root_access, @steps[0u64..len])
 }
