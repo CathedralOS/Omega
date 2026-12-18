@@ -164,6 +164,8 @@ lengths, domain facts and data members. The evaluator runs this step before
 evaluating the next argument, and specialization runs it on expressions copied
 into concrete machines.
 
+Specialization associates each constant argument with its parameter symbol. An expression can read that argument only through a reference to the same parameter.
+
 An array type like `[u8; WIDTH]` references the constant supplying its length;
 preparation reads the evaluated value whether the initializer is a literal or a
 machine call. Literal extents like `[u8; 4]` store their length directly.

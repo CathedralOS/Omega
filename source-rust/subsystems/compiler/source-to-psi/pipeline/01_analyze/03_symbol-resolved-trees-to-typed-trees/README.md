@@ -4,6 +4,8 @@ This stage implements [build execution](../../../../../../../wiki/spec/build/exe
 
 ## Source layout
 
+Array lengths use the symbols selected by Stage 02. When `EDGES = LIMIT * 2` depends on a constant that has yet to fold, the typer retries that declaration on a later pass. A missing binding cannot supply a value from another package.
+
 The [side-table typer](src/side_table.rs) takes a case's data declaration from Stage 02. An expected type can supply generic arguments only when it belongs to that declaration. Two packages can declare identical case names and payloads while keeping distinct types.
 
 [`src/lib.rs`](src/lib.rs) exposes the stage API. [`src/lowerer/lowerer.rs`](src/lowerer/lowerer.rs)

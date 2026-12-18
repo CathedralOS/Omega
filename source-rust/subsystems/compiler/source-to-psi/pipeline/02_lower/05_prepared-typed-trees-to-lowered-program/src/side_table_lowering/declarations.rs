@@ -3834,24 +3834,15 @@ fn register_specialized_generic_boundary_methods(
                     Vec::new()
                 };
 
-            let caller_type_param_names: Vec<(String, bool)> = spec_opt
-                .and_then(|s| context.prepared.specs.get(s.zero_based_index()))
+            let caller_parameters = spec_opt
+                .and_then(|spec| context.prepared.specs.get(spec.zero_based_index()))
                 .and_then(|entry| context.machine_source_for_symbol(entry.declaration_symbol_id))
                 .and_then(|source| context.machine_decl(source))
-                .map(|decl| {
+                .map(|declaration| {
                     context
                         .syntax
                         .items
-                        .type_parameters(decl.type_parameters)
-                        .iter()
-                        .map(|tp| {
-                            let is_const = matches!(
-                                tp.kind,
-                                syntax_trees::item::TypeParameterKind::Const { .. }
-                            );
-                            (tp.name.as_str(context.syntax).to_owned(), is_const)
-                        })
-                        .collect()
+                        .type_parameters(declaration.type_parameters)
                 })
                 .unwrap_or_default();
 
@@ -3937,24 +3928,15 @@ fn register_specialized_generic_boundary_methods(
                         continue;
                     }
                 }
-                // Static argument spelled as a bare identifier/path (`::<Maximum>`, `::<identity>`,
-                // `::<Callback>`) or unresolved `Named` type reference.
-                let arg_ident_name: Option<&str> = if static_arg.path.len() == 1 {
-                    Some(static_arg.path[0].as_str(context.syntax))
-                } else if static_arg.type_reference.is_valid()
-                    && let syntax_trees::types::TypeReferenceNode::Named(name) = context
-                        .syntax
-                        .type_references
-                        .type_reference(static_arg.type_reference)
-                {
-                    Some(name.as_str(context.syntax))
-                } else {
-                    None
-                };
-                if let Some(name) = arg_ident_name
-                    && let Some(caller_idx) = caller_type_param_names
-                        .iter()
-                        .position(|(param_name, _)| param_name == name)
+                if let Some(symbol) = context
+                    .resolved
+                    .static_argument_symbol(context.dense_index, static_arg)
+                    && let Some(caller_idx) = caller_parameters.iter().position(|parameter| {
+                        context
+                            .resolved
+                            .parameter_symbol(parameter.name.source_span())
+                            == Some(symbol)
+                    })
                     && let Some(&caller_raw) = caller_spec_args.get(caller_idx)
                 {
                     if is_const_param {
@@ -4064,15 +4046,16 @@ fn register_specialized_generic_boundary_methods(
                                     type_args[idx] = actual_row.data_first;
                                 }
                             }
-                            if matches!(
-                                context.typed.type_pool.array_extent(param_inner),
-                                typed_trees::side_table::FixedArrayExtent::ConstParameter { .. }
-                            ) && let typed_trees::side_table::FixedArrayExtent::Literal(len) =
-                                context.typed.type_pool.array_extent(actual_ty)
-                                && let Some(const_slot) = (0..total_params).find(|&i| {
-                                    type_args[i] == 0
-                                        && !const_overrides.iter().any(|&(ci, _)| ci == i)
-                                })
+                            if let typed_trees::side_table::FixedArrayExtent::ConstParameter {
+                                symbol_slot,
+                            } = context.typed.type_pool.array_extent(param_inner)
+                                && let typed_trees::side_table::FixedArrayExtent::Literal(len) =
+                                    context.typed.type_pool.array_extent(actual_ty)
+                                && let Some(symbol) = SymbolId::new(symbol_slot)
+                                && let Some(const_slot) =
+                                    context.boundary_extent_index(sig_handle, symbol, total_params)
+                                && type_args[const_slot] == 0
+                                && !const_overrides.iter().any(|&(slot, _)| slot == const_slot)
                             {
                                 if let Some(const_ty) = find_interned_const_u64(context.typed, len)
                                 {

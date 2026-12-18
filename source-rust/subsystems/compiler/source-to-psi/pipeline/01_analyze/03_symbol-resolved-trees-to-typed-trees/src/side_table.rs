@@ -265,7 +265,6 @@ fn new_typer<'input>(
         active_lifetimes: Vec::new(),
         state_parameter_lifetimes: Vec::new(),
         state_return_lifetime: None,
-        const_values: Vec::new(),
         const_values_by_symbol: vec![None; counts.symbol_count],
         const_symbols: vec![false; counts.symbol_count],
         inferred_constants: Vec::new(),
@@ -431,12 +430,6 @@ struct ConformanceKeyEntry {
 }
 
 #[derive(Debug, Clone)]
-struct ConstValueEntry {
-    name: String,
-    value: u64,
-}
-
-#[derive(Debug, Clone)]
 struct CaseTypeEquationEntry {
     owner_symbol: u32,
     variant_name: String,
@@ -469,7 +462,7 @@ struct SideTableTyper<'input> {
     active_generic_params: Vec<ActiveGenericParam>,
     type_aliases: Vec<TypeAliasEntry>,
     active_alias_stack: Vec<u32>,
-    active_const_param_values: Vec<(String, u64)>,
+    active_const_param_values: Vec<(SymbolId, u64)>,
     type_argument_depth: usize,
     type_argument_owner: Option<u32>,
     conformance_owners: Vec<u32>,
@@ -484,7 +477,6 @@ struct SideTableTyper<'input> {
     active_lifetimes: Vec<String>,
     state_parameter_lifetimes: Vec<(String, Option<LifetimeBinding>)>,
     state_return_lifetime: Option<LifetimeBinding>,
-    const_values: Vec<ConstValueEntry>,
     const_values_by_symbol: Vec<Option<u64>>,
     const_symbols: Vec<bool>,
     inferred_constants: Vec<(SymbolId, ItemHandle, bool)>,
@@ -946,13 +938,14 @@ impl<'input> SideTableTyper<'input> {
         else {
             return None;
         };
-        let mut local_types: Vec<(&str, TypeReferenceHandle)> = Vec::new();
+        let mut local_types: Vec<(SymbolId, TypeReferenceHandle)> = Vec::new();
         for &stmt_handle in prefix {
             let StatementNode::LocalData(local) = self.ast.statements.statement(stmt_handle) else {
                 return None;
             };
             if local.type_reference.is_valid() {
-                local_types.push((local.name.as_str(self.ast), local.type_reference));
+                let symbol = self.resolved.local_symbol(self.dense_index, stmt_handle)?;
+                local_types.push((symbol, local.type_reference));
             }
         }
         self.eval_const_u64_with_locals(*result_expr, &local_types, depth + 1)
@@ -961,7 +954,7 @@ impl<'input> SideTableTyper<'input> {
     fn eval_const_u64_with_locals(
         &self,
         handle: ExpressionHandle,
-        local_types: &[(&str, TypeReferenceHandle)],
+        local_types: &[(SymbolId, TypeReferenceHandle)],
         depth: usize,
     ) -> Option<u64> {
         if !handle.is_valid() || depth >= 32 {
@@ -978,7 +971,7 @@ impl<'input> SideTableTyper<'input> {
     fn eval_const_array_length_of_expr(
         &self,
         handle: ExpressionHandle,
-        local_types: &[(&str, TypeReferenceHandle)],
+        local_types: &[(SymbolId, TypeReferenceHandle)],
         depth: usize,
     ) -> Option<u64> {
         if !handle.is_valid() || depth >= 32 {
@@ -992,11 +985,14 @@ impl<'input> SideTableTyper<'input> {
         };
         match length {
             FixedArrayLength::Literal(count) => Some(*count as u64),
-            FixedArrayLength::ConstParameter(ident) => {
-                let param_name = ident.as_str(self.ast);
+            FixedArrayLength::ConstParameter(_) => {
+                let symbol = self.resolved.type_symbol(self.dense_index, type_ref)?;
+                if let Some(value) = self.const_value_for_symbol(symbol) {
+                    return Some(value);
+                }
                 let arg_ref = subst
                     .iter()
-                    .find(|(name, _)| *name == param_name)
+                    .find(|(parameter, _)| *parameter == symbol)
                     .map(|(_, arg)| *arg)?;
                 match self.ast.type_references.type_reference(arg_ref) {
                     TypeReferenceNode::ConstExpression(expr) => {
@@ -1020,20 +1016,16 @@ impl<'input> SideTableTyper<'input> {
     fn resolve_const_expr_type_ref(
         &self,
         handle: ExpressionHandle,
-        local_types: &[(&str, TypeReferenceHandle)],
+        local_types: &[(SymbolId, TypeReferenceHandle)],
         depth: usize,
-    ) -> Option<(TypeReferenceHandle, Vec<(&str, TypeReferenceHandle)>)> {
+    ) -> Option<(TypeReferenceHandle, Vec<(SymbolId, TypeReferenceHandle)>)> {
         if !handle.is_valid() || depth >= 32 {
             return None;
         }
         match self.ast.expressions.expression(handle) {
-            ExpressionNode::Name { members, .. } => {
-                let parts = self.ast.expressions.identifier_path_members(*members);
-                if parts.len() != 1 {
-                    return None;
-                }
-                let name = parts[0].as_str(self.ast);
-                let &(_, type_ref) = local_types.iter().rev().find(|(n, _)| *n == name)?;
+            ExpressionNode::Name { .. } => {
+                let symbol = self.resolved.expression_symbol(self.dense_index, handle)?;
+                let &(_, type_ref) = local_types.iter().find(|(local, _)| *local == symbol)?;
                 Some((type_ref, Vec::new()))
             }
             ExpressionNode::Member(member) => {
@@ -1069,13 +1061,19 @@ impl<'input> SideTableTyper<'input> {
                         }
                         _ => None,
                     })?;
-                let subst: Vec<(&str, TypeReferenceHandle)> = self
+                let subst: Vec<(SymbolId, TypeReferenceHandle)> = self
                     .ast
                     .items
                     .type_parameters(data_def.type_parameters)
                     .iter()
                     .zip(arg_handles.iter())
-                    .map(|(param, &arg)| (param.name.as_str(self.ast), arg))
+                    .filter_map(|(parameter, &argument)| {
+                        Some((
+                            self.resolved
+                                .parameter_symbol(parameter.name.source_span())?,
+                            argument,
+                        ))
+                    })
                     .collect();
                 Some((field_type, subst))
             }
@@ -1090,15 +1088,10 @@ impl<'input> SideTableTyper<'input> {
             .flatten()
     }
 
-    fn record_const_value(&mut self, name: String, symbol_id: Option<SymbolId>, value: u64) {
-        if let Some(symbol) = symbol_id
-            && let Some(slot) = self
-                .const_values_by_symbol
-                .get_mut(symbol.zero_based_index())
-        {
-            *slot = Some(value);
-        }
-        self.const_values.push(ConstValueEntry { name, value });
+    fn const_parameter(&self, symbol: SymbolId) -> Option<&ActiveGenericParam> {
+        self.active_generic_params
+            .iter()
+            .find(|entry| entry.is_const && entry.param_symbol == Some(symbol))
     }
 
     fn eval_const_u64(&self, handle: ExpressionHandle, depth: usize) -> Option<u64> {
@@ -1123,47 +1116,14 @@ impl<'input> SideTableTyper<'input> {
                 }
                 self.eval_const_u64_machine_call(handle, call, depth + 1)
             }
-            ExpressionNode::Name { members, .. } => {
-                let resolved_sym = self.resolved.expression_symbol(self.dense_index, handle);
-                let parts = self.ast.expressions.identifier_path_members(*members);
-                let leaf_name = parts.last().map_or("", |ident| ident.as_str(self.ast));
-                if let Some(sym) = resolved_sym {
-                    let resolved_val = self.const_value_for_symbol(sym);
-                    let is_const_item = self
-                        .const_symbols
-                        .get(sym.zero_based_index())
-                        .copied()
-                        .unwrap_or(false)
-                        || resolved_val.is_some();
-                    if parts.len() == 1
-                        && !is_const_item
-                        && let Some(&(_, value)) = self
-                            .active_const_param_values
-                            .iter()
-                            .rev()
-                            .find(|(param_name, _)| param_name == leaf_name)
-                    {
-                        return Some(value);
-                    }
-                    // Never fall back to bare-name matching when Stage 02 already
-                    // resolved the symbol: another module's same-named constant
-                    // would hijack a derived constant whose dependency has not
-                    // folded yet in pass 1.
-                    return resolved_val;
-                }
-                if parts.len() == 1
-                    && let Some(&(_, value)) = self
-                        .active_const_param_values
+            ExpressionNode::Name { .. } => {
+                // A missing binding or a dependency still waiting to fold has no value yet.
+                let symbol = self.resolved.expression_symbol(self.dense_index, handle)?;
+                self.const_value_for_symbol(symbol).or_else(|| {
+                    self.active_const_param_values
                         .iter()
-                        .rev()
-                        .find(|(param_name, _)| param_name == leaf_name)
-                {
-                    return Some(value);
-                }
-                self.const_values
-                    .iter()
-                    .find(|entry| entry.name == leaf_name)
-                    .map(|entry| entry.value)
+                        .find_map(|&(parameter, value)| (parameter == symbol).then_some(value))
+                })
             }
             ExpressionNode::Binary(binary) => {
                 let left = self.eval_const_u64(binary.left, depth + 1)?;
@@ -1213,17 +1173,11 @@ impl<'input> SideTableTyper<'input> {
             return false;
         }
         match self.ast.expressions.expression(handle) {
-            ExpressionNode::Name { members, .. } => {
-                let leaf = self
-                    .ast
-                    .expressions
-                    .identifier_path_members(*members)
-                    .last()
-                    .map_or("", |ident| ident.as_str(self.ast));
-                self.active_generic_params
-                    .iter()
-                    .any(|param| param.is_const && param.param_name == leaf)
-            }
+            ExpressionNode::Name { .. } => self
+                .resolved
+                .expression_symbol(self.dense_index, handle)
+                .and_then(|symbol| self.const_parameter(symbol))
+                .is_some(),
             ExpressionNode::Binary(binary) => {
                 self.expression_references_const_generic_param(binary.left, depth + 1)
                     || self.expression_references_const_generic_param(binary.right, depth + 1)
@@ -1986,6 +1940,7 @@ impl<'input> SideTableTyper<'input> {
                 });
             }
             self.active_generic_params.push(ActiveGenericParam {
+                param_symbol: self.resolved.parameter_symbol(parameter.name.source_span()),
                 owner_symbol,
                 param_index,
                 param_name,
@@ -2026,6 +1981,7 @@ impl<'input> SideTableTyper<'input> {
                 });
             }
             self.active_generic_params.push(ActiveGenericParam {
+                param_symbol: self.resolved.parameter_symbol(parameter.name.source_span()),
                 owner_symbol,
                 param_index,
                 param_name,
@@ -2043,6 +1999,7 @@ impl<'input> SideTableTyper<'input> {
             .iter()
             .filter(|entry| entry.owner_symbol == owner_symbol)
             .map(|entry| ActiveGenericParam {
+                param_symbol: entry.param_symbol,
                 owner_symbol: entry.owner_symbol,
                 param_index: entry.param_index,
                 param_name: entry.param_name.clone(),
@@ -2305,14 +2262,8 @@ impl<'input> SideTableTyper<'input> {
                         if !constant.type_reference.is_valid() {
                             self.inferred_constants.push((symbol, item_handle, false));
                         }
-                    }
-                    let init = constant.value();
-                    if let Some(value) = self.eval_const_u64(init, 0) {
-                        self.record_const_value(
-                            constant.name.as_str(self.ast).to_owned(),
-                            symbol,
-                            value,
-                        );
+                        self.const_values_by_symbol[symbol.zero_based_index()] =
+                            self.eval_const_u64(constant.value(), 0);
                     }
                 }
                 _ => {}
@@ -2327,22 +2278,13 @@ impl<'input> SideTableTyper<'input> {
         for _ in 0..8 {
             let mut made_progress = false;
             for &item_handle in &self.ast.roots.items {
-                if let Item::Const(constant) = self.ast.items.item(item_handle) {
-                    let const_name = constant.name.as_str(self.ast);
-                    let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
-                    let already_recorded = match symbol {
-                        Some(sym) => self.const_value_for_symbol(sym).is_some(),
-                        None => self
-                            .const_values
-                            .iter()
-                            .any(|entry| entry.name == const_name),
-                    };
-                    if !already_recorded
-                        && let Some(value) = self.eval_const_u64(constant.value(), 0)
-                    {
-                        self.record_const_value(const_name.to_owned(), symbol, value);
-                        made_progress = true;
-                    }
+                if let Item::Const(constant) = self.ast.items.item(item_handle)
+                    && let Some(symbol) = self.resolved.item_symbol(self.dense_index, item_handle)
+                    && self.const_value_for_symbol(symbol).is_none()
+                    && let Some(value) = self.eval_const_u64(constant.value(), 0)
+                {
+                    self.const_values_by_symbol[symbol.zero_based_index()] = Some(value);
+                    made_progress = true;
                 }
             }
             if !made_progress {
@@ -2503,7 +2445,7 @@ impl<'input> SideTableTyper<'input> {
         lowered_args: &[u32],
         span: SourceSpan,
     ) -> Option<TypeId> {
-        let const_bindings: Vec<(String, u64)> = self
+        let const_bindings: Vec<(SymbolId, u64)> = self
             .generic_params
             .iter()
             .filter(|entry| entry.owner_symbol == owner_symbol_id && entry.is_const)
@@ -2511,7 +2453,7 @@ impl<'input> SideTableTyper<'input> {
                 let arg_raw = *lowered_args.get(entry.param_index as usize)?;
                 let arg_ty = TypeId::new(arg_raw)?;
                 let value = self.typed.type_pool.const_u64_value(arg_ty)?;
-                Some((entry.param_name.clone(), value))
+                Some((entry.param_symbol?, value))
             })
             .collect();
         if !const_bindings.is_empty() {
@@ -2731,6 +2673,7 @@ impl<'input> SideTableTyper<'input> {
                                 const_type: None,
                             });
                             self.active_generic_params.push(ActiveGenericParam {
+                                param_symbol: None,
                                 owner_symbol: owner_symbol.raw(),
                                 param_index: witness_index,
                                 param_name: field_name.clone(),
@@ -3721,25 +3664,12 @@ impl<'input> SideTableTyper<'input> {
             return false;
         }
         match self.ast.expressions.expression(expr) {
-            ExpressionNode::Name { members, .. } => {
-                let name = self
-                    .ast
-                    .expressions
-                    .identifier_path_members(*members)
-                    .last()
-                    .map_or("", |ident| ident.as_str(self.ast));
-                if let Some(active) = self
-                    .active_generic_params
-                    .iter()
-                    .rev()
-                    .find(|param| param.is_const && param.param_name == name)
-                {
-                    return active
-                        .const_type
-                        .is_some_and(|ty| !self.is_unsigned_integer_type(ty));
-                }
-                false
-            }
+            ExpressionNode::Name { .. } => self
+                .resolved
+                .expression_symbol(self.dense_index, expr)
+                .and_then(|symbol| self.const_parameter(symbol))
+                .and_then(|parameter| parameter.const_type)
+                .is_some_and(|ty| !self.is_unsigned_integer_type(ty)),
             ExpressionNode::Boolean(_) | ExpressionNode::Float(_) | ExpressionNode::String(_) => {
                 true
             }
@@ -4047,18 +3977,10 @@ impl<'input> SideTableTyper<'input> {
                             }
                         }
                     }
-                    ExpressionNode::Name { members, .. } => {
-                        let name = self
-                            .ast
-                            .expressions
-                            .identifier_path_members(*members)
-                            .last()
-                            .map_or("", |ident| ident.as_str(self.ast));
-                        if let Some(active) = self
-                            .active_generic_params
-                            .iter()
-                            .rev()
-                            .find(|param| param.is_const && param.param_name == name)
+                    ExpressionNode::Name { .. } => {
+                        let resolved = self.resolved.expression_symbol(self.dense_index, expr);
+                        if let Some(active) =
+                            resolved.and_then(|symbol| self.const_parameter(symbol))
                         {
                             if let (Some(expected), Some(actual)) =
                                 (expected_type, active.const_type)
@@ -4072,28 +3994,17 @@ impl<'input> SideTableTyper<'input> {
                                 );
                                 return false;
                             }
-                        } else if !is_value_param {
-                            let resolved_sym =
-                                self.resolved.expression_symbol(self.dense_index, expr);
-                            let is_const = match resolved_sym {
-                                Some(sym) => {
-                                    self.const_symbols
-                                        .get(sym.zero_based_index())
-                                        .copied()
-                                        .unwrap_or(false)
-                                        || self.const_value_for_symbol(sym).is_some()
-                                }
-                                None => self.const_values.iter().any(|entry| entry.name == name),
-                            };
-                            if !is_const {
-                                self.record_refusal(
-                                    TypeRefusalKind::TypeMismatch,
-                                    span,
-                                    expected_type,
-                                    None,
-                                );
-                                return false;
-                            }
+                        } else if !is_value_param
+                            && !resolved
+                                .is_some_and(|symbol| self.const_symbols[symbol.zero_based_index()])
+                        {
+                            self.record_refusal(
+                                TypeRefusalKind::TypeMismatch,
+                                span,
+                                expected_type,
+                                None,
+                            );
+                            return false;
                         }
                     }
                     ExpressionNode::Call(_) if self.eval_const_u64(expr, 0).is_none() => {
@@ -4110,13 +4021,8 @@ impl<'input> SideTableTyper<'input> {
                 true
             }
             TypeReferenceNode::Named(identifier) => {
-                let name = identifier.as_str(self.ast);
-                if let Some(active) = self
-                    .active_generic_params
-                    .iter()
-                    .rev()
-                    .find(|param| param.is_const && param.param_name == name)
-                {
+                let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
+                if let Some(active) = resolved_sym.and_then(|symbol| self.const_parameter(symbol)) {
                     if let (Some(expected), Some(actual)) = (expected_type, active.const_type)
                         && !self.types_compatible_with_generic_expected(expected, actual, 0)
                     {
@@ -4130,10 +4036,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                     return true;
                 }
-                let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
                 if resolved_sym.is_some_and(|symbol| self.const_symbols[symbol.zero_based_index()])
-                    || (resolved_sym.is_none()
-                        && self.const_values.iter().any(|entry| entry.name == name))
                 {
                     if let (Some(expected), Some(sym)) = (expected_type, resolved_sym)
                         && let Some(actual) = self.typed.symbol_type(sym.raw().saturating_sub(1))
@@ -4280,7 +4183,13 @@ impl<'input> SideTableTyper<'input> {
                         .active_generic_params
                         .iter()
                         .rev()
-                        .find(|param| param.param_name == spelling)
+                        .find(|param| {
+                            if param.is_const {
+                                param.param_symbol == Some(symbol)
+                            } else {
+                                param.param_name == spelling
+                            }
+                        })
                         .cloned()
                     {
                         let mut canonical_sym = symbol;
@@ -4719,27 +4628,25 @@ impl<'input> SideTableTyper<'input> {
                     };
                     // The value expression has the carrier type, but a forwarded
                     // const argument in a type application names its binder.
-                    let argument_type = if owner_params
-                        .get(arg_index)
-                        .is_some_and(|parameter| parameter.is_const && !parameter.is_value_param)
-                        && let TypeReferenceNode::Named(name) =
-                            self.ast.type_references.type_reference(argument_ref)
-                        && let Some(binder) =
-                            self.active_generic_params.iter().rev().find(|parameter| {
-                                parameter.is_const && parameter.param_name == name.as_str(self.ast)
-                            })
-                        && let Some(symbol) =
+                    let argument_type =
+                        if owner_params.get(arg_index).is_some_and(|parameter| {
+                            parameter.is_const && !parameter.is_value_param
+                        }) && matches!(
+                            self.ast.type_references.type_reference(argument_ref),
+                            TypeReferenceNode::Named(_)
+                        ) && let Some(symbol) =
                             self.resolved.type_symbol(self.dense_index, argument_ref)
-                    {
-                        self.typed.type_pool.intern(
-                            TypeKind::GenericParam,
-                            symbol.raw(),
-                            binder.param_index,
-                            0,
-                        )
-                    } else {
-                        argument_type
-                    };
+                            && let Some(binder) = self.const_parameter(symbol)
+                        {
+                            self.typed.type_pool.intern(
+                                TypeKind::GenericParam,
+                                symbol.raw(),
+                                binder.param_index,
+                                0,
+                            )
+                        } else {
+                            argument_type
+                        };
                     lowered_arguments.push(argument_type.raw());
                 }
                 self.type_argument_depth -= 1;

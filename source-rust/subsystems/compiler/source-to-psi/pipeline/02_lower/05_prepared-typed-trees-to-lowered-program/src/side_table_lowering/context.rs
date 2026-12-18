@@ -551,9 +551,9 @@ pub(crate) struct SideTableContext<'a> {
     /// Active machine's generic type parameters while lowering its signature (before
     /// `machine_plans.push`).
     pub(crate) active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
-    /// Declaration-owned `(param_name, value)` const bindings while expanding a generic
+    /// Declaration-owned `(parameter symbol, value)` const bindings while expanding a generic
     /// `Item::TypeAlias` whose RHS computes a `FixedArrayExtent::Expression`.
-    active_alias_const_params: Vec<(String, u64)>,
+    active_alias_const_params: Vec<(SymbolId, u64)>,
     /// Data records declared with `dropped by <cleanup>` waiting for machine signatures to finish.
     pub(crate) pending_cleanups: Vec<(StructuralTypeId, SymbolId, source_text::SourceSpan)>,
 }
@@ -950,41 +950,23 @@ impl<'a> SideTableContext<'a> {
         }
         match self.syntax.expressions.expression(expr_handle) {
             syntax_trees::expression::ExpressionNode::Integer(lit) => lit.value_u64(),
-            syntax_trees::expression::ExpressionNode::Name { members, .. } => {
-                if let Some(sym) = self
+            syntax_trees::expression::ExpressionNode::Name { .. } => {
+                let symbol = self
                     .resolved
-                    .expression_symbol(self.dense_index, expr_handle)
+                    .expression_symbol(self.dense_index, expr_handle)?;
+                if let Some(value) = self.prepared.symbol_const_value(symbol.raw()) {
+                    return from_prepared(value);
+                }
+                if let Some(item) = self.item_for_symbol(symbol.raw())
+                    && let Item::Const(constant) = self.syntax.items.item(item)
                 {
-                    if let Some(val) = self
-                        .prepared
-                        .symbol_const_value(sym.raw())
-                        .and_then(from_prepared)
-                    {
-                        return Some(val);
-                    }
-                    if let Some(item_handle) = self.item_for_symbol(sym.raw())
-                        && let Item::Const(const_def) = self.syntax.items.item(item_handle)
-                    {
-                        return self.evaluate_const_u64_expression(
-                            const_def.value(),
-                            false,
-                            depth + 1,
-                        );
-                    }
+                    return self.evaluate_const_u64_expression(constant.value(), false, depth + 1);
                 }
                 if use_alias_const_params {
-                    let parts = self.syntax.expressions.identifier_path_members(*members);
-                    if let [ident] = parts {
-                        let name = ident.as_str(self.syntax);
-                        if let Some(&(_, value)) = self
-                            .active_alias_const_params
-                            .iter()
-                            .rev()
-                            .find(|(param_name, _)| param_name == name)
-                        {
-                            return Some(value);
-                        }
-                    }
+                    return self
+                        .active_alias_const_params
+                        .iter()
+                        .find_map(|&(parameter, value)| (parameter == symbol).then_some(value));
                 }
                 None
             }
@@ -4191,28 +4173,27 @@ impl<'a> SideTableContext<'a> {
                 let mut instance_args = Vec::with_capacity(raw_instance_args.len());
                 let mut substituted_any = false;
                 for (arg_ref, raw_arg) in arg_refs.into_iter().zip(raw_instance_args) {
-                    let arg_param_name = match self.syntax.type_references.type_reference(arg_ref) {
-                        syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                            Some(ident.as_str(self.syntax))
+                    let argument_symbol = match self.syntax.type_references.type_reference(arg_ref)
+                    {
+                        syntax_trees::types::TypeReferenceNode::Named(_) => {
+                            self.resolved.type_symbol(self.dense_index, arg_ref)
                         }
-                        syntax_trees::types::TypeReferenceNode::ConstExpression(expr) => {
-                            if let syntax_trees::expression::ExpressionNode::Name {
-                                members, ..
-                            } = self.syntax.expressions.expression(*expr)
-                            {
-                                let idents =
-                                    self.syntax.expressions.identifier_path_members(*members);
-                                (idents.len() == 1).then(|| idents[0].as_str(self.syntax))
-                            } else {
-                                None
-                            }
+                        syntax_trees::types::TypeReferenceNode::ConstExpression(expression)
+                            if matches!(
+                                self.syntax.expressions.expression(*expression),
+                                syntax_trees::expression::ExpressionNode::Name { .. }
+                            ) =>
+                        {
+                            self.resolved
+                                .expression_symbol(self.dense_index, *expression)
                         }
                         _ => None,
                     };
-                    if let Some(param_name) = arg_param_name
-                        && let Some(tp_index) = machine_tparams
-                            .iter()
-                            .position(|tp| tp.name.as_str(self.syntax) == param_name)
+                    if let Some(symbol) = argument_symbol
+                        && let Some(tp_index) = machine_tparams.iter().position(|parameter| {
+                            self.resolved.parameter_symbol(parameter.name.source_span())
+                                == Some(symbol)
+                        })
                         && let Some(&concrete_raw) = spec_type_args.get(tp_index)
                     {
                         instance_args.push(concrete_raw);
@@ -4258,25 +4239,11 @@ impl<'a> SideTableContext<'a> {
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::Array
         {
-            let parameter = if let syntax_trees::types::FixedArrayLength::ConstParameter(name) =
-                length
-                && let Some(parameters) = self.active_type_parameters
-            {
-                self.syntax
-                    .items
-                    .type_parameters(parameters)
-                    .iter()
-                    .position(|parameter| {
-                        parameter.name.as_str(self.syntax) == name.as_str(self.syntax)
-                    })
-            } else {
-                None
-            };
             return self.lower_fixed_array(
                 machine_id,
                 type_id,
                 row.data_first,
-                Some((element_type, parameter)),
+                Some(element_type),
                 spec_type_args,
             );
         }
@@ -4999,9 +4966,10 @@ impl<'a> SideTableContext<'a> {
                                     | syntax_trees::item::TypeParameterKind::Value { .. }
                             ) && let Some(&raw_arg) = instance_args.get(param_index)
                                 && let Some(value) = self.resolve_raw_const_arg_u64(raw_arg)
+                                && let Some(parameter) =
+                                    self.resolved.parameter_symbol(param.name.source_span())
                             {
-                                alias_const_params
-                                    .push((param.name.as_str(self.syntax).to_owned(), value));
+                                alias_const_params.push((parameter, value));
                             }
                         }
                         let saved_alias_const_params = std::mem::replace(
@@ -5212,6 +5180,85 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    // Boundary specializations store receiver arguments before method arguments.
+    pub(super) fn boundary_extent_index(
+        &self,
+        signature: syntax_trees::item::StateSignatureHandle,
+        symbol: SymbolId,
+        argument_count: usize,
+    ) -> Option<usize> {
+        let parameters = self
+            .syntax
+            .items
+            .type_parameters(self.syntax.items.state_signature(signature).type_parameters);
+        let receiver_count = argument_count.checked_sub(parameters.len())?;
+        if let Some(index) = parameters.iter().position(|parameter| {
+            self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
+        }) {
+            return Some(receiver_count + index);
+        }
+        if receiver_count == 0 {
+            return None;
+        }
+        let member = self.resolved.boundary_member(signature)?;
+        let (owner, _) = self.resolved.trait_method(member)?;
+        let Item::Trait(definition) = self.syntax.root_item(self.item_for_symbol(owner.raw())?)
+        else {
+            return None;
+        };
+        let receiver = self
+            .syntax
+            .items
+            .type_parameters(definition.type_parameters);
+        if receiver.len() != receiver_count {
+            return None;
+        }
+        receiver.iter().position(|parameter| {
+            self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
+        })
+    }
+
+    pub(super) fn extent_for_symbol(
+        &self,
+        machine_id: MachineId,
+        symbol: SymbolId,
+        spec_type_args: &[u32],
+    ) -> Option<u64> {
+        if let Some(value) = self.prepared.symbol_const_value(symbol.raw()) {
+            return match value {
+                PreparedConstValue::Uint(length) => Some(length),
+                PreparedConstValue::Int(length) => u64::try_from(length).ok(),
+                _ => None,
+            };
+        }
+        let index = if let Some(signature) = self.boundary_method {
+            self.boundary_extent_index(signature, symbol, spec_type_args.len())?
+        } else {
+            let parameters = self.active_type_parameters.or_else(|| {
+                let plan = self
+                    .machine_plans
+                    .iter()
+                    .find(|plan| plan.machine_id == machine_id)?;
+                Some(self.effective_machine_type_parameters(self.machine_decl(plan.source)?))
+            })?;
+            self.syntax
+                .items
+                .type_parameters(parameters)
+                .iter()
+                .position(|parameter| {
+                    self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
+                })?
+        };
+        spec_type_args
+            .get(index)
+            .and_then(|&argument| self.resolve_raw_const_arg_u64(argument))
+            .or_else(|| {
+                self.active_const_overrides
+                    .iter()
+                    .find_map(|&(slot, value)| (slot == index).then_some(value))
+            })
+    }
+
     // A canonical array TypeId omits the element's authored arithmetic policy.
     // Keep that reference through extent specialization and out of the TypeId-only cache.
     fn lower_fixed_array(
@@ -5219,7 +5266,7 @@ impl<'a> SideTableContext<'a> {
         machine_id: MachineId,
         type_id: TypeId,
         element_type: u32,
-        element_reference: Option<(TypeReferenceHandle, Option<usize>)>,
+        element_reference: Option<TypeReferenceHandle>,
         spec_type_args: &[u32],
     ) -> Checked<Option<ValueType>> {
         if element_reference.is_none()
@@ -5235,50 +5282,11 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("array type missing element TypeId"),
             )
         })?;
-        let extent_value = match (
-            self.typed.type_pool.array_extent(type_id),
-            element_reference,
-        ) {
-            (FixedArrayExtent::Literal(length), _) => length,
-            (FixedArrayExtent::ConstParameter { .. }, Some((_, Some(index)))) => {
-                // Each field uses its own const parameter, even when several
-                // parameters of this application have the same scalar type.
-                spec_type_args
-                    .get(index)
-                    .and_then(|&argument| self.resolve_raw_const_arg_u64(argument))
-                    .or_else(|| {
-                        self.active_const_overrides
-                            .iter()
-                            .find(|(slot, _)| *slot == index)
-                            .map(|&(_, value)| value)
-                    })
-                    .ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("missing array extent argument"),
-                        )
-                    })?
-            }
-            (FixedArrayExtent::ConstParameter { symbol_slot }, _) => {
-                let resolved_const = self
-                    .prepared
-                    .symbol_const_value(symbol_slot)
-                    .or_else(|| {
-                        self.prepared
-                            .symbol_const_value(symbol_slot.saturating_add(1))
-                    })
-                    .and_then(|val| match val {
-                        PreparedConstValue::Uint(length) => Some(length),
-                        PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
-                        _ => None,
-                    })
-                    .or_else(|| {
-                        spec_type_args
-                            .iter()
-                            .find_map(|&argument| self.resolve_raw_const_arg_u64(argument))
-                    })
-                    .or_else(|| self.active_const_overrides.first().map(|&(_, value)| value));
+        let extent_value = match self.typed.type_pool.array_extent(type_id) {
+            FixedArrayExtent::Literal(length) => length,
+            FixedArrayExtent::ConstParameter { symbol_slot } => {
+                let resolved_const = SymbolId::new(symbol_slot)
+                    .and_then(|symbol| self.extent_for_symbol(machine_id, symbol, spec_type_args));
                 resolved_const.ok_or_else(|| {
                     refuse(
                         machine_id,
@@ -5287,12 +5295,9 @@ impl<'a> SideTableContext<'a> {
                     )
                 })?
             }
-            (
-                FixedArrayExtent::Expression {
-                    expression_slot, ..
-                },
-                _,
-            ) => {
+            FixedArrayExtent::Expression {
+                expression_slot, ..
+            } => {
                 let resolved_expr = self
                     .prepared
                     .expression_const_value(expression_slot)
@@ -5325,7 +5330,7 @@ impl<'a> SideTableContext<'a> {
             }
         };
         let element_value = match element_reference {
-            Some((reference, _)) => self.lower_type_for_reference(
+            Some(reference) => self.lower_type_for_reference(
                 machine_id,
                 reference,
                 element_type_id,

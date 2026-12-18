@@ -6457,35 +6457,11 @@ fn resolve_array_extent_u64(
 
     match context.typed.type_pool.array_extent(type_id) {
         FixedArrayExtent::Literal(length) => Some(length),
-        FixedArrayExtent::ConstParameter { symbol_slot } => context
-            .prepared
-            .symbol_const_value(symbol_slot)
-            .or_else(|| {
-                context
-                    .prepared
-                    .symbol_const_value(symbol_slot.saturating_add(1))
-            })
-            .and_then(|val| match val {
-                PreparedConstValue::Uint(length) => Some(length),
-                PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
-                _ => None,
-            })
-            .or_else(|| {
-                scope
-                    .const_bindings
-                    .iter()
-                    .find_map(|(_, term, _)| match term {
-                        ScalarTerm::Integer {
-                            value: IntegerValue::Unsigned(v),
-                            ..
-                        } => u64::try_from(*v).ok(),
-                        ScalarTerm::Integer {
-                            value: IntegerValue::Signed(v),
-                            ..
-                        } if *v >= 0 => u64::try_from(*v).ok(),
-                        _ => None,
-                    })
-            }),
+        FixedArrayExtent::ConstParameter { symbol_slot } => context.extent_for_symbol(
+            scope.machine_id,
+            symbol_resolved_trees::side_table::SymbolId::new(symbol_slot)?,
+            scope.spec_type_args,
+        ),
         FixedArrayExtent::Expression {
             expression_slot, ..
         } => match context.prepared.expression_const_value(expression_slot)? {
@@ -6709,28 +6685,13 @@ fn try_compare_fixed_array_type_expr(
     let lhs_len = resolve_array_extent_u64(context, scope, lhs_ty)?;
     let rhs_len = match length {
         syntax_trees::types::FixedArrayLength::Literal(n) => u64::try_from(*n).ok()?,
-        syntax_trees::types::FixedArrayLength::ConstParameter(ident) => {
-            let name = ident.as_str(context.syntax);
-            scope
-                .const_bindings
-                .iter()
-                .find_map(|(binding_name, term, _)| {
-                    if binding_name != name {
-                        return None;
-                    }
-                    match term {
-                        ScalarTerm::Integer {
-                            value: IntegerValue::Unsigned(v),
-                            ..
-                        } => u64::try_from(*v).ok(),
-                        ScalarTerm::Integer {
-                            value: IntegerValue::Signed(v),
-                            ..
-                        } if *v >= 0 => u64::try_from(*v).ok(),
-                        _ => None,
-                    }
-                })?
-        }
+        syntax_trees::types::FixedArrayLength::ConstParameter(_) => context.extent_for_symbol(
+            scope.machine_id,
+            context
+                .resolved
+                .type_symbol(context.dense_index, *array_ref)?,
+            scope.spec_type_args,
+        )?,
         syntax_trees::types::FixedArrayLength::Expression(len_ref) => {
             match context.syntax.type_references.type_reference(*len_ref) {
                 syntax_trees::types::TypeReferenceNode::ConstExpression(len_expr) => {
@@ -6747,28 +6708,13 @@ fn try_compare_fixed_array_type_expr(
                         _ => return None,
                     }
                 }
-                syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                    let name = ident.as_str(context.syntax);
-                    scope
-                        .const_bindings
-                        .iter()
-                        .find_map(|(binding_name, term, _)| {
-                            if binding_name != name {
-                                return None;
-                            }
-                            match term {
-                                ScalarTerm::Integer {
-                                    value: IntegerValue::Unsigned(v),
-                                    ..
-                                } => u64::try_from(*v).ok(),
-                                ScalarTerm::Integer {
-                                    value: IntegerValue::Signed(v),
-                                    ..
-                                } if *v >= 0 => u64::try_from(*v).ok(),
-                                _ => None,
-                            }
-                        })?
-                }
+                syntax_trees::types::TypeReferenceNode::Named(_) => context.extent_for_symbol(
+                    scope.machine_id,
+                    context
+                        .resolved
+                        .type_symbol(context.dense_index, *len_ref)?,
+                    scope.spec_type_args,
+                )?,
                 _ => return None,
             }
         }

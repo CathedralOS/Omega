@@ -701,7 +701,7 @@ impl<'a> PreparationInputs<'a> {
 struct ConstEvalContext<'a> {
     require_const: bool,
     owner_symbol_id: u32,
-    spec_const_env: &'a [(&'a str, ConstValueId)],
+    spec_const_env: &'a [(SymbolId, ConstValueId)],
 }
 
 #[derive(Clone, Copy)]
@@ -731,7 +731,7 @@ struct StaticCallArguments<'a> {
 struct ActiveSpecializationScope<'a> {
     caller_type_params: &'a [TypeParameter],
     active_spec_args: &'a [u32],
-    spec_const_env: &'a [(&'a str, ConstValueId)],
+    spec_const_env: &'a [(SymbolId, ConstValueId)],
     owner_symbol_id: u32,
 }
 
@@ -2848,24 +2848,16 @@ fn evaluate_const_expression_inner(
             }
             return None;
         }
-        ExpressionNode::Name { members, .. } => {
-            if !spec_const_env.is_empty() {
-                let path_members = syntax.expressions.identifier_path_members(*members);
-                if path_members.len() == 1 {
-                    let ident_name = path_members[0].as_str(syntax);
-                    if let Some(&(_, bound_const_id)) = spec_const_env
-                        .iter()
-                        .find(|&&(param_name, _)| param_name == ident_name)
-                    {
-                        return Some(bound_const_id);
-                    }
-                }
+        ExpressionNode::Name { .. } => {
+            let symbol = resolved.expression_symbol(dense_index, expression)?;
+            if let Some(&(_, value)) = spec_const_env
+                .iter()
+                .find(|(parameter, _)| *parameter == symbol)
+            {
+                return Some(value);
             }
-            let target_symbol = resolved_expression_symbol_by_slot(resolved, expression_slot)
-                .unwrap_or(NONE_SENTINEL);
-            if target_symbol == NONE_SENTINEL {
-                None
-            } else if index.const_by_symbol(target_symbol).is_some() {
+            let target_symbol = symbol.raw();
+            if index.const_by_symbol(target_symbol).is_some() {
                 let value_id = evaluate_const_symbol(
                     syntax,
                     dense_index,
@@ -4222,7 +4214,7 @@ fn close_specializations(
         effective_caller_type_params.extend_from_slice(enclosing_conf_params);
         effective_caller_type_params.extend_from_slice(machine_type_params);
         let spec_const_env = build_spec_const_env(
-            syntax,
+            resolved,
             typed,
             prepared,
             enclosing_conf_params,
@@ -5151,14 +5143,14 @@ fn close_specializations(
     }
 }
 
-fn build_spec_const_env<'a>(
-    syntax: &'a SyntaxTrees,
+fn build_spec_const_env(
+    resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
     prepared: &mut PreparedSideTable,
-    enclosing_conf_params: &'a [TypeParameter],
-    machine_type_params: &'a [TypeParameter],
+    enclosing_conf_params: &[TypeParameter],
+    machine_type_params: &[TypeParameter],
     active_spec_args: &[u32],
-) -> Vec<(&'a str, ConstValueId)> {
+) -> Vec<(SymbolId, ConstValueId)> {
     let mut env = Vec::new();
     let total_params = enclosing_conf_params.len() + machine_type_params.len();
     if total_params == 0 || active_spec_args.is_empty() {
@@ -5174,9 +5166,11 @@ fn build_spec_const_env<'a>(
         ) {
             continue;
         }
-        let param_name = param.name.as_str(syntax);
+        let Some(parameter) = resolved.parameter_symbol(param.name.source_span()) else {
+            continue;
+        };
         if let Some(const_id) = decode_spec_const_value(raw_arg) {
-            env.push((param_name, const_id));
+            env.push((parameter, const_id));
             continue;
         }
         // Forward a named implementation as its descriptor. Treating its
@@ -5203,12 +5197,12 @@ fn build_spec_const_env<'a>(
                 PreparedConstValue::Uint(raw_bits)
             };
             let const_id = prepared.push_const_value(const_val);
-            env.push((param_name, const_id));
+            env.push((parameter, const_id));
             continue;
         }
         if (raw_arg & 0xc000_0000) == 0 && raw_arg != 0 {
             let const_id = prepared.push_const_value(PreparedConstValue::Uint(u64::from(raw_arg)));
-            env.push((param_name, const_id));
+            env.push((parameter, const_id));
         }
     }
     env
@@ -5218,7 +5212,7 @@ fn evaluate_static_const_arg(
     inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
     static_arg: &StaticMachineArgument,
-    spec_const_env: &[(&str, ConstValueId)],
+    spec_const_env: &[(SymbolId, ConstValueId)],
     owner_symbol_id: u32,
 ) -> Option<ConstValueId> {
     let IndexedPreparationInputs {
@@ -5257,16 +5251,12 @@ fn evaluate_static_const_arg(
             return Some(prepared.push_const_value(PreparedConstValue::Int(signed_val)));
         }
     }
-    if static_arg.path.len() == 1 {
-        let name = static_arg.path[0].as_str(syntax);
-        if let Some(&(_, bound_id)) = spec_const_env
-            .iter()
-            .find(|&&(param_name, _)| param_name == name)
-        {
-            return Some(bound_id);
-        }
-    }
-    None
+    let symbol = inputs
+        .resolved
+        .static_argument_symbol(dense_index, static_arg)?;
+    spec_const_env
+        .iter()
+        .find_map(|&(parameter, value)| (parameter == symbol).then_some(value))
 }
 
 /// Validates that applied conformance arguments (such as `Selected<([Base, Base + 3])>`)
@@ -5278,7 +5268,7 @@ fn validate_applied_conformance_const_arguments(
     callee_machine: &Machine,
     static_args: &[StaticMachineArgument],
     call_type_args: &[u32],
-    spec_const_env: &[(&str, ConstValueId)],
+    spec_const_env: &[(SymbolId, ConstValueId)],
     owner_symbol_id: u32,
 ) -> Option<PrepareRefusalKind> {
     let syntax = inputs.syntax;
@@ -5484,13 +5474,17 @@ fn collect_static_call_args(
             continue;
         }
         if static_arg.type_reference.is_valid()
-            && let TypeReferenceNode::Named(ident) = syntax
-                .type_references
-                .type_reference(static_arg.type_reference)
+            && matches!(
+                syntax
+                    .type_references
+                    .type_reference(static_arg.type_reference),
+                TypeReferenceNode::Named(_)
+            )
         {
-            let raw_name = ident.as_str(syntax);
-            if let Some(&(_, const_id)) =
-                spec_const_env.iter().find(|(param, _)| *param == raw_name)
+            if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg)
+                && let Some(&(_, const_id)) = spec_const_env
+                    .iter()
+                    .find(|(parameter, _)| *parameter == symbol)
             {
                 out.push(encode_spec_const_value(const_id));
                 continue;
@@ -5541,8 +5535,10 @@ fn collect_static_call_args(
             if static_arg.path.len() == 1 && matches!(name, "true" | "false") {
                 let constant = prepared.push_const_value(PreparedConstValue::Bool(name == "true"));
                 out.push(encode_spec_const_value(constant));
-            } else if let Some(&(_, const_id)) =
-                spec_const_env.iter().find(|(param, _)| *param == name)
+            } else if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg)
+                && let Some(&(_, const_id)) = spec_const_env
+                    .iter()
+                    .find(|(parameter, _)| *parameter == symbol)
             {
                 out.push(encode_spec_const_value(const_id));
             } else if let Some(resolved_arg) = resolve_static_type_argument(
