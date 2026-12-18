@@ -1470,3 +1470,267 @@ public machine test_component_preparation_unbounded_slices()
     );
     assert_true(bad_leaf.error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
 }
+
+public machine test_prepare_component_binding_and_dispatch_indexed()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    // 122 component records:
+    //   slot 0: inactive duplicate of root (id 1000) with invalid authority_subject (must be skipped)
+    //   slot 1: active root (id 1000) with 8 direct children (ids 1001..1008)
+    //   slots 2..120: 119 descendants organized as 8 branches (depth up to 15 > 8)
+    //   slot 121: later active duplicate of root (id 1000) with invalid authority_subject (first-active-match must keep slot 1)
+    mutable components: [|comp|::RuntimeComponentSliceRecord; 122];
+    mutable child_ids: [u64; 119];
+    fill_component_tree120(@mutable components[..], @mutable child_ids[..], 0u64);
+
+    mutable work_stack: [|comp|::ComponentWorkEntry; 128];
+    mutable ref_bound: [u64; 8];
+    let ref_ok: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_slices(
+        @components[..],
+        122u64,
+        @child_ids[..],
+        1000u64,
+        true,
+        24u64,
+        256u64,
+        @mutable work_stack[..],
+        @mutable ref_bound[..]
+    );
+    assert_true(ref_ok.error_code == |hb|::RUNTIME_ERR_OK && ref_ok.visited_component_count == 120u64);
+    assert_true(ref_ok.binding.bound_child_count == 8u64 && ref_bound[0u64] == 1001u64 && ref_bound[7u64] == 1008u64);
+
+    // Indexed path on dirty prime-sized hash table (131 slots).
+    mutable prime_slots: [u64; 131];
+    dirty_u64_table(@mutable prime_slots[..], 0u64);
+    mutable idx_bound: [u64; 8];
+    let prime_ok: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_indexed(
+        @components[..],
+        122u64,
+        @child_ids[..],
+        1000u64,
+        true,
+        24u64,
+        256u64,
+        @mutable prime_slots[..],
+        @mutable work_stack[..],
+        @mutable idx_bound[..]
+    );
+    assert_true(prime_ok.error_code == |hb|::RUNTIME_ERR_OK && prime_ok.visited_component_count == 120u64);
+    assert_true(prime_ok.binding.component_id == ref_ok.binding.component_id && prime_ok.binding.installed_provider_id == ref_ok.binding.installed_provider_id);
+    assert_true(u64_slices_match(@ref_bound[..], @idx_bound[..], 0u64));
+
+    // Indexed path at 100% load (122 slots for 122 records) on dirty scratch.
+    mutable full_slots: [u64; 122];
+    dirty_u64_table(@mutable full_slots[..], 0u64);
+    let full_ok: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_indexed(
+        @components[..],
+        122u64,
+        @child_ids[..],
+        1000u64,
+        true,
+        24u64,
+        256u64,
+        @mutable full_slots[..],
+        @mutable work_stack[..],
+        @mutable idx_bound[..]
+    );
+    assert_true(full_ok.error_code == |hb|::RUNTIME_ERR_OK && full_ok.visited_component_count == 120u64);
+    assert_true(u64_slices_match(@ref_bound[..], @idx_bound[..], 0u64));
+
+    // End-to-end indexed preparation + canonical call/component boundary dispatch + return contract.
+    let call_req: |disp|::CallAndComponentDispatchRequest = valid_call_and_component_request();
+    let ret_check: |decl_inst|::ComponentReturnCheckInput = valid_component_return_check();
+    let disp_ok: |comp|::ComponentCallDispatchSliceOutcome = |ife|::facade_prepare_and_dispatch_component_call_indexed(
+        @components[..],
+        122u64,
+        @child_ids[..],
+        1000u64,
+        true,
+        24u64,
+        256u64,
+        @mutable prime_slots[..],
+        @mutable work_stack[..],
+        @mutable idx_bound[..],
+        @call_req,
+        ret_check
+    );
+    assert_true(disp_ok.error_code == |hb|::RUNTIME_ERR_OK && disp_ok.dispatch_status == |disp|::DISPATCH_OK && disp_ok.return_contract_status == |decl_inst|::COMPONENT_RETURN_OK
+        && disp_ok.visited_component_count == 120u64);
+
+    // Negative twin 1: rejected return contract fails closed after indexed preparation.
+    mutable bad_ret: |decl_inst|::ComponentReturnCheckInput = ret_check;
+    bad_ret.live_claims_empty = false;
+    let disp_bad_ret: |comp|::ComponentCallDispatchSliceOutcome = |ife|::facade_prepare_and_dispatch_component_call_indexed(
+        @components[..],
+        122u64,
+        @child_ids[..],
+        1000u64,
+        true,
+        24u64,
+        256u64,
+        @mutable prime_slots[..],
+        @mutable work_stack[..],
+        @mutable idx_bound[..],
+        @call_req,
+        bad_ret
+    );
+    assert_true(disp_bad_ret.error_code == |hb|::RUNTIME_ERR_COMPONENT_BINDING && disp_bad_ret.return_contract_status == |decl_inst|::COMPONENT_RETURN_UNFINISHED_CUSTODY);
+
+    // Negative twin 2: undersized component_slots (121 < 122) fails closed with RUNTIME_ERR_COMPONENT_BINDING.
+    let short_slots: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_indexed(
+        @components[..],
+        122u64,
+        @child_ids[..],
+        1000u64,
+        true,
+        24u64,
+        256u64,
+        @mutable full_slots[0u64..121u64],
+        @mutable work_stack[..],
+        @mutable idx_bound[..]
+    );
+    assert_true(short_slots.error_code == |hb|::RUNTIME_ERR_COMPONENT_BINDING);
+
+    // Negative twin 3: missing root ID fails closed with RUNTIME_ERR_INVALID_PROVISION_COMPANION.
+    let missing_root: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_indexed(
+        @components[..],
+        122u64,
+        @child_ids[..],
+        99999u64,
+        true,
+        24u64,
+        256u64,
+        @mutable prime_slots[..],
+        @mutable work_stack[..],
+        @mutable idx_bound[..]
+    );
+    assert_true(missing_root.error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
+
+    // Negative twin 4: empty component list with empty slots fails closed cleanly.
+    let empty_comp: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_indexed(
+        @components[0u64..0u64],
+        0u64,
+        @child_ids[..],
+        1000u64,
+        true,
+        24u64,
+        256u64,
+        @mutable full_slots[0u64..0u64],
+        @mutable work_stack[..],
+        @mutable idx_bound[..]
+    );
+    assert_true(empty_comp.error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
+
+    // Negative twin 5: deep leaf companion mismatch (slot 120) is caught by indexed traversal.
+    components[120u64].authority_subject = 888888u64;
+    let bad_deep_leaf: |comp|::PrepareComponentSliceOutcome = |ife|::facade_prepare_component_binding_indexed(
+        @components[..],
+        122u64,
+        @child_ids[..],
+        1000u64,
+        true,
+        24u64,
+        256u64,
+        @mutable prime_slots[..],
+        @mutable work_stack[..],
+        @mutable idx_bound[..]
+    );
+    assert_true(bad_deep_leaf.error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
+
+    machine fill_component_tree120(
+        comps: @mutable [|comp|::RuntimeComponentSliceRecord],
+        children: @mutable [u64],
+        idx: u64
+    )
+        requires comps.length == 122u64 && children.length == 119u64 && idx <= 122u64
+        terminates by 122u64 - idx
+    {
+        transition idx < 122u64 {
+            false -> {},
+            true -> {
+                match idx == 0u64 {
+                    true -> {
+                        mutable bad_inactive: |comp|::RuntimeComponentSliceRecord = make_valid_component_slice_record(1000u64, 5000u64, 0u64, 0u64);
+                        bad_inactive.active = false;
+                        bad_inactive.authority_subject = 777777u64;
+                        comps[0u64] = bad_inactive;
+                    },
+                    false ->
+                        match idx == 1u64 {
+                            true -> {
+                                comps[1u64] = make_valid_component_slice_record(1000u64, 5000u64, 0u64, 8u64);
+                            },
+                            false ->
+                                match idx == 121u64 {
+                                    true -> {
+                                        mutable bad_dup: |comp|::RuntimeComponentSliceRecord = make_valid_component_slice_record(1000u64, 5000u64, 0u64, 0u64);
+                                        bad_dup.authority_subject = 666666u64;
+                                        comps[121u64] = bad_dup;
+                                    },
+                                    false -> {
+                                        // idx in 2..120 represents node k = idx - 1 (k in 1..119), id = 1000 + k.
+                                        // Parent edges:
+                                        //   root (k=0) has 8 children: k=1..8 at children[0..8].
+                                        //   each k in 1..111 has 1 child (k + 8) at children[k + 7].
+                                        //   leaves k in 112..119 have 0 children.
+                                        let k: u64 = idx - 1u64;
+                                        match k <= 8u64 {
+                                            true -> {
+                                                children[k - 1u64] = 1000u64 + k;
+                                            },
+                                            false -> {}
+                                        };
+                                        match k <= 111u64 {
+                                            true -> {
+                                                let edge_pos: u64 = k + 7u64;
+                                                children[edge_pos] = 1000u64 + k + 8u64;
+                                                comps[idx] = make_valid_component_slice_record(1000u64 + k, 5000u64 + k, edge_pos, 1u64);
+                                            },
+                                            false -> {
+                                                comps[idx] = make_valid_component_slice_record(1000u64 + k, 5000u64 + k, 0u64, 0u64);
+                                            }
+                                        };
+                                    }
+                                }
+                        }
+                };
+                fill_component_tree120(comps, children, idx + 1u64)
+            }
+        }
+    }
+
+    machine dirty_u64_table(
+        slots: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        transition idx < slots.length {
+            false -> {},
+            true -> {
+                slots[idx] = ((idx % 17u64) * 3u64) % 17u64;
+                dirty_u64_table(slots, idx + 1u64)
+            }
+        }
+    }
+
+    machine u64_slices_match(
+        a: @[u64],
+        b: @[u64],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length && idx <= a.length
+        terminates by a.length - idx
+    {
+        transition idx < a.length {
+            false -> true,
+            true ->
+                match a[idx] == b[idx] {
+                    false -> false,
+                    true -> u64_slices_match(a, b, idx + 1u64)
+                }
+        }
+    }
+}
