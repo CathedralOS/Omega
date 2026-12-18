@@ -43,6 +43,8 @@ use semantic_vocabulary::{
 };
 use terminal_psi::StructuralAccess;
 
+#[cfg(test)]
+mod narrow_integer_tests;
 mod saturating;
 mod unroll;
 
@@ -4550,23 +4552,26 @@ mod tests {
         }
     }
 
-    // Substitute the live-in scalar bound for an array operand. The index
-    // still comes from the loop's backedge and the scalar tail is unchanged.
-    fn set_uniform_operand(
-        function: &mut SelectedFunction,
-        side: usize,
-        source: VirtualRegisterId,
-    ) -> &mut SelectedInstruction {
+    pub(super) fn stored_operation(function: &mut SelectedFunction) -> &mut SelectedInstruction {
         let body = &mut function.blocks[1].instructions;
         let store = body
             .iter()
             .find(|inst| matches!(inst.kind, SelectedInstructionKind::Store { .. }))
             .unwrap();
         let result = store.operands[1].virtual_register;
-        let instruction = body
-            .iter_mut()
+        body.iter_mut()
             .find(|inst| inst.vreg_defs().any(|id| id == result))
-            .unwrap();
+            .unwrap()
+    }
+
+    // Substitute the live-in scalar bound for an array operand. The index
+    // still comes from the loop's backedge and the scalar tail is unchanged.
+    pub(super) fn set_uniform_operand(
+        function: &mut SelectedFunction,
+        side: usize,
+        source: VirtualRegisterId,
+    ) -> &mut SelectedInstruction {
+        let instruction = stored_operation(function);
         instruction.operands[side].virtual_register = source;
         let operation = instruction.provenance.operations[0];
         instruction
