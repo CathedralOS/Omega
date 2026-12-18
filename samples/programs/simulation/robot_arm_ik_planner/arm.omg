@@ -1,0 +1,208 @@
+use {omega}/language/core/math/math.omg;
+
+public data Vector [copy] {
+    east: f64;
+    north: f64;
+    up: f64;
+}
+
+public machine combine(
+    first: Vector,
+    first_scale: f64,
+    second: Vector,
+    second_scale: f64
+) -> Vector {
+    Vector {
+        east: first.east * first_scale + second.east * second_scale,
+        north: first.north * first_scale + second.north * second_scale,
+        up: first.up * first_scale + second.up * second_scale
+    }
+}
+
+public machine difference(
+    first: Vector,
+    second: Vector
+) -> Vector {
+    combine(first, 1.0, second, -1.0)
+}
+
+public machine dot(
+    first: Vector,
+    second: Vector
+) -> f64 {
+    first.east * second.east + first.north * second.north + first.up * second.up
+}
+
+machine cross(
+    axis: Vector,
+    offset: Vector
+) -> Vector {
+    Vector {
+        east: axis.north * offset.up - axis.up * offset.north,
+        north: axis.up * offset.east - axis.east * offset.up,
+        up: axis.east * offset.north - axis.north * offset.east
+    }
+}
+
+public data Arm {
+    angles: [f64; 6];
+    points: [Vector; 7];
+    axes: [Vector; 6];
+}
+
+data Frame {
+    forward: Vector;
+    left: Vector;
+    vertical: Vector;
+}
+
+// Rotate the local basis in the plane of motion. Positive pitch lifts the tool.
+machine rotate(
+    frame: @mutable Frame,
+    angle: f64,
+    pitch: bool
+) -> Vector {
+    let cosine: f64 = |math|::cos(angle);
+    let sine: f64 = |math|::sin(angle);
+    let forward: Vector = frame.forward;
+    transition pitch {
+        true -> elevate(frame, forward, cosine, sine),
+        false -> turn(frame, forward, cosine, sine)
+    }
+    machine elevate(
+        frame: @mutable Frame,
+        forward: Vector,
+        cosine: f64,
+        sine: f64
+    ) -> Vector {
+        frame.forward = combine(forward, cosine, frame.vertical, sine);
+        frame.vertical = combine(frame.vertical, cosine, forward, -sine);
+        combine(frame.left, -1.0, forward, 0.0)
+    }
+    machine turn(
+        frame: @mutable Frame,
+        forward: Vector,
+        cosine: f64,
+        sine: f64
+    ) -> Vector {
+        frame.forward = combine(forward, cosine, frame.left, sine);
+        frame.left = combine(frame.left, cosine, forward, -sine);
+        frame.vertical
+    }
+}
+
+public machine forward(
+    arm: @mutable Arm
+)
+    terminates?
+{
+    mutable frame: Frame;
+    frame.forward.east = 1.0;
+    frame.left.north = 1.0;
+    frame.vertical.up = 1.0;
+    transition {
+        _ -> link(arm, @mutable frame, 0)
+    }
+    machine link(
+        arm: @mutable Arm,
+        frame: @mutable Frame,
+        joint: i32
+    )
+        requires joint >= 0 && joint < 6
+        terminates?
+    {
+        let lengths: [f64; 6] = [0.4, 0.35, 0.3, 0.25, 0.2, 0.15];
+        arm.axes[joint] = rotate(frame, arm.angles[joint], joint % 2 == 1);
+        arm.points[joint + 1] = combine(arm.points[joint], 1.0, frame.forward, lengths[joint]);
+        transition joint < 5 {
+            true -> link(arm, frame, joint + 1),
+            false -> done()
+        }
+    }
+    machine done()
+        terminates?
+    {
+    }
+}
+
+// Keep the six three-component Jacobian columns live across the symmetric
+// Gram matrix and its cofactor solve. Damping adds 0.05 squared to the diagonal.
+machine solve(
+    first: Vector,
+    second: Vector,
+    third: Vector,
+    fourth: Vector,
+    fifth: Vector,
+    sixth: Vector,
+    error: Vector
+) -> Vector {
+    let east_east: f64 = first.east * first.east + second.east * second.east + third.east * third.east + fourth.east * fourth.east + fifth.east * fifth.east + sixth.east * sixth.east + 0.0025;
+    let east_north: f64 = first.east * first.north + second.east * second.north + third.east * third.north + fourth.east * fourth.north + fifth.east * fifth.north + sixth.east * sixth.north;
+    let east_up: f64 = first.east * first.up + second.east * second.up + third.east * third.up + fourth.east * fourth.up + fifth.east * fifth.up + sixth.east * sixth.up;
+    let north_north: f64 = first.north * first.north + second.north * second.north + third.north * third.north + fourth.north * fourth.north + fifth.north * fifth.north + sixth.north * sixth.north + 0.0025;
+    let north_up: f64 = first.north * first.up + second.north * second.up + third.north * third.up + fourth.north * fourth.up + fifth.north * fifth.up + sixth.north * sixth.up;
+    let up_up: f64 = first.up * first.up + second.up * second.up + third.up * third.up + fourth.up * fourth.up + fifth.up * fifth.up + sixth.up * sixth.up + 0.0025;
+    let minor_east: f64 = north_north * up_up - north_up * north_up;
+    let minor_north: f64 = east_east * up_up - east_up * east_up;
+    let minor_up: f64 = east_east * north_north - east_north * east_north;
+    let coupled_horizontal: f64 = east_up * north_up - east_north * up_up;
+    let coupled_east: f64 = east_north * north_up - east_up * north_north;
+    let coupled_north: f64 = east_north * east_up - east_east * north_up;
+    let determinant: f64 = east_east * minor_east + east_north * coupled_horizontal + east_up * coupled_east;
+    Vector {
+        east: (minor_east * error.east + coupled_horizontal * error.north + coupled_east * error.up) / determinant,
+        north: (coupled_horizontal * error.east + minor_north * error.north + coupled_north * error.up) / determinant,
+        up: (coupled_east * error.east + coupled_north * error.north + minor_up * error.up) / determinant
+    }
+}
+
+machine column(
+    arm: @Arm,
+    joint: i32
+) -> Vector
+    requires joint >= 0 && joint < 6
+{
+    cross(arm.axes[joint], difference(arm.points[6], arm.points[joint]))
+}
+
+public machine step(
+    arm: @mutable Arm,
+    target: Vector
+)
+    terminates?
+{
+    let columns: [Vector; 6] = [
+        column(arm, 0),
+        column(arm, 1),
+        column(arm, 2),
+        column(arm, 3),
+        column(arm, 4),
+        column(arm, 5)
+    ];
+    let correction: Vector = solve(columns[0], columns[1], columns[2], columns[3], columns[4], columns[5], difference(target, arm.points[6]));
+    transition {
+        _ -> update(arm, @columns, correction, 0)
+    }
+    machine update(
+        arm: @mutable Arm,
+        columns: @[Vector; 6],
+        correction: Vector,
+        joint: i32
+    )
+        requires joint >= 0 && joint < 6
+        terminates?
+    {
+        let limits: [f64; 6] = [1.5, 1.2, 1.4, 1.3, 1.1, 1.0];
+        let delta: f64 = |math|::clamp_f64(dot(columns[joint], correction), -0.2, 0.2);
+        let limit: f64 = limits[joint];
+        arm.angles[joint] = |math|::max_f64(-limit, |math|::min_f64(limit, arm.angles[joint] + delta));
+        transition joint < 5 {
+            true -> update(arm, columns, correction, joint + 1),
+            false -> done()
+        }
+    }
+    machine done()
+        terminates?
+    {
+    }
+}
