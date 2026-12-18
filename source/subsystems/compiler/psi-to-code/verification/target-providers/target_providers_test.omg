@@ -2475,3 +2475,294 @@ public machine test_heapsort_and_buffered_compaction_48(
     require_true(dep_st == |comp|::COMP_OK && pre_count == 16u64);
     verify_sorted_preimages_16(@bufs.preimages[..], 0u64);
 }
+
+machine fill_unbounded_sync_fixture(
+    plans: @mutable [|si|::ProviderPlanSpec],
+    receivers: @mutable [|si|::ReceiverApplicationSpec],
+    methods: @mutable [|si|::ServiceMethodSpec],
+    rows: @mutable [|si|::PlanRowSpec],
+    checked_row_facts: @mutable [|si|::RowFactsSlice],
+    checked_targets: @mutable [|si|::SynchronousBoundaryTarget],
+    plan_index: u64
+)
+    requires plans.length >= 80u64 && receivers.length >= 80u64 && methods.length >= 320u64
+    requires rows.length >= 320u64 && checked_row_facts.length >= 320u64 && checked_targets.length >= 80u64
+    requires plan_index <= 80u64
+    terminates by 80u64 - plan_index
+{
+    transition plan_index < 80u64 {
+        false -> {},
+        true -> {
+            let trait_id: u64 = 10000u64 + plan_index;
+            let row_base: u64 = plan_index * 4u64;
+            let pd: |si|::Digest32 = |si|::digest_from_u64(30000u64 + plan_index);
+            plans[plan_index] = |si|::ProviderPlanSpec {
+                name_id: 20000u64 + plan_index,
+                target_id: TGT_LINUX_X86_64,
+                provider_type_id: 40000u64 + plan_index,
+                has_provider_declaration: true,
+                provider_declaration_id: 41000u64 + plan_index,
+                has_provider_type_package: false,
+                provider_type_package_key: |si|::digest_zero(),
+                has_application_identity: false,
+                application_identity: 0u64,
+                has_origin_package: false,
+                origin_package_key: |si|::digest_zero(),
+                plan_digest: pd,
+                report_fingerprint: pd,
+                plan_identity_preimage: pd,
+                schema_trait_name_id: trait_id,
+                has_schema_trait_package: false,
+                schema_trait_package_key: |si|::digest_zero(),
+                schema_slot_digest: pd,
+                schema_surface_digest: pd,
+                receivers_start: plan_index,
+                receivers_len: 1u64,
+                methods_start: row_base,
+                methods_len: 4u64,
+                rows_start: row_base,
+                rows_len: 4u64
+            };
+            receivers[plan_index] = |si|::ReceiverApplicationSpec {
+                application_id: trait_id,
+                trait_name_id: trait_id,
+                has_trait_package: false,
+                trait_package_key: |si|::digest_zero(),
+                arg_count: 0u64,
+                lifetime_arg_count: 0u64,
+                req_start: 0u64,
+                req_len: 0u64
+            };
+            fill_four_rows(methods, rows, checked_row_facts, plan_index, row_base, 0u64);
+            match plan_index < 79u64 {
+                true -> {
+                    checked_targets[plan_index] = |si|::SynchronousBoundaryTarget {
+                        kind: |si|::TARGET_APPLICATION,
+                        declaration_id: 10000u64 + plan_index + 1u64,
+                        has_package: false,
+                        package_key: |si|::digest_zero(),
+                        has_application: false,
+                        application_id: 0u64,
+                        plan_digest: |si|::digest_zero(),
+                        has_requirement: false,
+                        requirement_id: 0u64,
+                        label_id: 0u64
+                    };
+                    checked_row_facts[row_base] = |si|::RowFactsSlice {
+                        targets_start: plan_index,
+                        targets_len: 1u64,
+                        entries_start: 0u64,
+                        entries_len: 0u64
+                    };
+                },
+                false -> {
+                    checked_row_facts[row_base] = |si|::RowFactsSlice {
+                        targets_start: 0u64,
+                        targets_len: 0u64,
+                        entries_start: 0u64,
+                        entries_len: 1u64
+                    };
+                }
+            };
+            fill_unbounded_sync_fixture(plans, receivers, methods, rows, checked_row_facts, checked_targets, plan_index + 1u64)
+        }
+    }
+
+    machine fill_four_rows(
+        methods: @mutable [|si|::ServiceMethodSpec],
+        rows: @mutable [|si|::PlanRowSpec],
+        checked_row_facts: @mutable [|si|::RowFactsSlice],
+        plan_index: u64,
+        row_base: u64,
+        slot_offset: u64
+    )
+        requires plan_index < 80u64 && row_base <= 316u64 && methods.length >= 320u64 && rows.length >= 320u64 && checked_row_facts.length >= 320u64
+        requires slot_offset <= 4u64
+        terminates by 4u64 - slot_offset
+    {
+        transition slot_offset < 4u64 {
+            false -> {},
+            true -> {
+                let row_slot: u64 = row_base + slot_offset;
+                let req_id: u64 = 60000u64 + row_slot;
+                let method_name: u64 = 70000u64 + slot_offset;
+                methods[row_slot] = |si|::ServiceMethodSpec {
+                    name_id: method_name,
+                    requirement_owner_id: 10000u64 + plan_index,
+                    requirement_identity: req_id,
+                    parameter_count: 0u64,
+                    invocations_start: 0u64,
+                    invocations_len: 1u64
+                };
+                rows[row_slot] = |si|::PlanRowSpec {
+                    method_name_id: method_name,
+                    requirement_identity: req_id,
+                    declared_requirement_identity: req_id,
+                    binding_kind: |si|::BINDING_CHECKED_ADAPTER,
+                    machine_identity: 80000u64 + row_slot,
+                    has_machine_package: false,
+                    machine_package_key: |si|::digest_zero()
+                };
+                checked_row_facts[row_slot] = |si|::RowFactsSlice {
+                    targets_start: 0u64,
+                    targets_len: 0u64,
+                    entries_start: 0u64,
+                    entries_len: 0u64
+                };
+                fill_four_rows(methods, rows, checked_row_facts, plan_index, row_base, slot_offset + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_unbounded_synchronous_composition_slices(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+{
+    require_true(bufs.preimages.length == 16u64);
+
+    // 80 plans (> 64 legacy SyncScratch cap) and 320 row nodes (> 256 legacy SyncScratch cap).
+    mutable plans: [|si|::ProviderPlanSpec; 80];
+    mutable receivers: [|si|::ReceiverApplicationSpec; 80];
+    mutable methods: [|si|::ServiceMethodSpec; 320];
+    mutable rows: [|si|::PlanRowSpec; 320];
+    mutable checked_row_facts: [|si|::RowFactsSlice; 320];
+    mutable checked_targets: [|si|::SynchronousBoundaryTarget; 80];
+    mutable checked_entries: [|si|::SynchronousEntryIdentity; 1];
+    let invocations: [|si|::ServiceSynchronousInvocation; 1] = [|si|::ServiceSynchronousInvocation { kind: |si|::INVOCATION_SERVICE, service_id: 50000u64, parameter_index: 0u64, path_len: 0u64, path_hash: 0u64 }];
+
+    fill_unbounded_sync_fixture(
+        @mutable plans[..],
+        @mutable receivers[..],
+        @mutable methods[..],
+        @mutable rows[..],
+        @mutable checked_row_facts[..],
+        @mutable checked_targets[..],
+        0u64
+    );
+    checked_entries[0u64] = |si|::SynchronousEntryIdentity {
+        application_id: 50000u64,
+        has_declaration: false,
+        declaration_id: 0u64,
+        has_package: false,
+        package_key: |si|::digest_zero()
+    };
+
+    mutable plan_edge_starts: [u64; 80];
+    mutable plan_edge_lens: [u64; 80];
+    mutable plan_edges: [u64; 320];
+    mutable plan_row_node_starts: [u64; 80];
+    mutable plan_row_node_lens: [u64; 80];
+    mutable row_edges: [|si|::RowEdge; 320];
+    mutable authored_targets: [|si|::SynchronousBoundaryTarget; 320];
+    mutable authored_entries: [|si|::SynchronousEntryIdentity; 320];
+    mutable row_nodes: [|si|::RowCompositionNode; 320];
+    mutable color: [u8; 80];
+    mutable dfs_nodes: [u64; 80];
+    mutable dfs_edge_pos: [u64; 80];
+    mutable visited: [u8; 320];
+    mutable stack: [u64; 640];
+
+    // 1. Valid 80-plan / 320-row chain passes via entrypoint slice API.
+    let ok_res: |si|::SyncValidationResult = |ep|::target_providers_validate_selected_synchronous_composition_slices(
+        @plans[..],
+        @receivers[..],
+        @methods[..],
+        @invocations[..],
+        @rows[..],
+        @checked_row_facts[..],
+        @checked_targets[0u64..79u64],
+        @checked_entries[..],
+        @mutable plan_edge_starts[..],
+        @mutable plan_edge_lens[..],
+        @mutable plan_edges[..],
+        @mutable plan_row_node_starts[..],
+        @mutable plan_row_node_lens[..],
+        @mutable row_edges[..],
+        @mutable authored_targets[..],
+        @mutable authored_entries[..],
+        @mutable row_nodes[..],
+        @mutable color[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_edge_pos[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    );
+    require_true(ok_res.status == |si|::SYNC_OK);
+
+    // 2. Uncovered deep leaf entry at plan 79 triggers SYNC_ERR_CEILING_EXCEEDED across 320 rows.
+    checked_entries[0u64].application_id = 50001u64;
+    let ceiling_res: |si|::SyncValidationResult = |ep|::target_providers_validate_selected_synchronous_composition_slices(
+        @plans[..],
+        @receivers[..],
+        @methods[..],
+        @invocations[..],
+        @rows[..],
+        @checked_row_facts[..],
+        @checked_targets[0u64..79u64],
+        @checked_entries[..],
+        @mutable plan_edge_starts[..],
+        @mutable plan_edge_lens[..],
+        @mutable plan_edges[..],
+        @mutable plan_row_node_starts[..],
+        @mutable plan_row_node_lens[..],
+        @mutable row_edges[..],
+        @mutable authored_targets[..],
+        @mutable authored_entries[..],
+        @mutable row_nodes[..],
+        @mutable color[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_edge_pos[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    );
+    require_true(ceiling_res.status == |si|::SYNC_ERR_CEILING_EXCEEDED && ceiling_res.detail_id == 50001u64);
+
+    // 3. Closing an 80-plan cycle (plan 79 -> plan 0) triggers SYNC_ERR_CYCLE.
+    checked_entries[0u64].application_id = 50000u64;
+    checked_targets[79u64] = |si|::SynchronousBoundaryTarget {
+        kind: |si|::TARGET_APPLICATION,
+        declaration_id: 10000u64,
+        has_package: false,
+        package_key: |si|::digest_zero(),
+        has_application: false,
+        application_id: 0u64,
+        plan_digest: |si|::digest_zero(),
+        has_requirement: false,
+        requirement_id: 0u64,
+        label_id: 0u64
+    };
+    checked_row_facts[316u64] = |si|::RowFactsSlice {
+        targets_start: 79u64,
+        targets_len: 1u64,
+        entries_start: 0u64,
+        entries_len: 1u64
+    };
+    let cycle_res: |si|::SyncValidationResult = |ep|::target_providers_validate_selected_synchronous_composition_slices(
+        @plans[..],
+        @receivers[..],
+        @methods[..],
+        @invocations[..],
+        @rows[..],
+        @checked_row_facts[..],
+        @checked_targets[..],
+        @checked_entries[..],
+        @mutable plan_edge_starts[..],
+        @mutable plan_edge_lens[..],
+        @mutable plan_edges[..],
+        @mutable plan_row_node_starts[..],
+        @mutable plan_row_node_lens[..],
+        @mutable row_edges[..],
+        @mutable authored_targets[..],
+        @mutable authored_entries[..],
+        @mutable row_nodes[..],
+        @mutable color[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_edge_pos[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    );
+    require_true(cycle_res.status == |si|::SYNC_ERR_CYCLE);
+}
