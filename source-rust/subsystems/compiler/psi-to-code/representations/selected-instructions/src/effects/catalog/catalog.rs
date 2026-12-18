@@ -1476,6 +1476,68 @@ pub enum MachineAlternativeFamily {
     TailCall,
 }
 
+impl MachineAlternativeFamily {
+    /// Whether this instruction family carries an external hardware, MMIO,
+    /// `PortIo`, atomic, fence, privileged, hosted-I/O, floating-control,
+    /// crash, or call barrier that post-allocation peepholes, pairing,
+    /// reload-forwarding, and local schedulers must never fold, eliminate,
+    /// pair, or reorder across.
+    pub const fn is_external_effect_barrier(self) -> bool {
+        matches!(
+            self,
+            Self::GlobalDescriptorTableLoad
+                | Self::GlobalDescriptorTableStore
+                | Self::FxStateSave
+                | Self::FxStateRestore
+                | Self::PrivilegeInterruptReturn
+                | Self::PrivilegeInterruptReturnFullContext
+                | Self::PrivilegeSystemReturn
+                | Self::PrivilegeSystemReturnFullContext
+                | Self::TaskRegisterActivate
+                | Self::TaskRegisterRead
+                | Self::InstalledInterruptCpuCheck
+                | Self::InstalledInterruptTaskCommit
+                | Self::InstalledInterruptTablePublication
+                | Self::CodeSegmentReload
+                | Self::DataSegmentReload
+                | Self::SegmentSelectorRead
+                | Self::ControlRegisterRead
+                | Self::ControlRegisterWrite
+                | Self::PortWrite
+                | Self::SystemRegisterRead
+                | Self::SystemRegisterWrite
+                | Self::PortRegisterRead
+                | Self::PortRegisterWrite
+                | Self::ModelSpecificRead
+                | Self::ModelSpecificWrite
+                | Self::ProcessorHalt
+                | Self::SwapGsBase
+                | Self::CpuFeatureProbe
+                | Self::TimeStampCounterRead
+                | Self::SoftwareInterrupt
+                | Self::InterruptControl
+                | Self::MemoryFence
+                | Self::CpuPause
+                | Self::PrefetchRead
+                | Self::AtomicFence
+                | Self::AtomicAccess(_)
+                | Self::AccessorScalarAccess(_)
+                | Self::Crash
+                | Self::PrivilegedCrash
+                | Self::HostedWriteByteI32
+                | Self::HostedExitProcessI32
+                | Self::SaveFloatingControl
+                | Self::RestoreFloatingControl
+                | Self::CallUnit
+                | Self::CallScalar
+                | Self::CallAggregate
+                | Self::NormalizedForeignCall
+                | Self::InvokeNoNormal
+                | Self::TailCall
+        )
+    }
+}
+
 impl From<MachineSemanticKind> for MachineAlternativeFamily {
     fn from(value: MachineSemanticKind) -> Self {
         match value {

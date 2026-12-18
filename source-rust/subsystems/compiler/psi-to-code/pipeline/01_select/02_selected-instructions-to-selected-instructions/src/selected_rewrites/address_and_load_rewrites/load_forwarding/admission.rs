@@ -1161,6 +1161,30 @@ mod barrier_tests {
                 target: SelectedCallTarget::Machine(machine),
             },
             SelectedInstructionKind::AtomicFence,
+            SelectedInstructionKind::AccessorScalarAccess {
+                form: selected_instructions::AccessorScalarForm {
+                    write: false,
+                    bytes: 4,
+                },
+                contract: [0; 32],
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::AccessorScalarAccess {
+                form: selected_instructions::AccessorScalarForm {
+                    write: true,
+                    bytes: 4,
+                },
+                contract: [0; 32],
+                byte_offset: 4,
+            },
+            SelectedInstructionKind::PortWrite {
+                service: semantic_vocabulary::ServiceId::new(1).unwrap(),
+                port: 0x3f8,
+                value: 0x55,
+            },
+            SelectedInstructionKind::RegisterAccess {
+                operation: selected_instructions::RegisterOperation::PortWrite,
+            },
             SelectedInstructionKind::SaveFloatingControl { slot },
             SelectedInstructionKind::RestoreFloatingControl { slot },
             SelectedInstructionKind::Crash,

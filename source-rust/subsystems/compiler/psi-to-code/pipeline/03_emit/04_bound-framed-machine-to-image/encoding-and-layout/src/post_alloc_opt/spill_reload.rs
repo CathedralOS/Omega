@@ -605,6 +605,7 @@ fn is_rewritable_row(
         && row.normalized_foreign_call_fixup.is_none()
         && row.image_address_fixup.is_none()
         && matches!(row.control, FunctionFragmentControlProvenance::None)
+        && !row.alternative.family.is_external_effect_barrier()
         && (foreign_sites.is_empty() || !foreign_sites.matches_row(row))
 }
 
@@ -628,6 +629,10 @@ fn step_row_analyze(
             state.clear();
             return;
         }
+    }
+    if row.alternative.family.is_external_effect_barrier() {
+        state.clear();
+        return;
     }
     if row.bytes.is_empty() {
         return;
@@ -664,6 +669,10 @@ fn step_row_rewrite(
             state.clear();
             return false;
         }
+    }
+    if row.alternative.family.is_external_effect_barrier() {
+        state.clear();
+        return false;
     }
     if row.bytes.is_empty() {
         return false;
