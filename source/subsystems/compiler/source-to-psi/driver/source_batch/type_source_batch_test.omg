@@ -315,15 +315,18 @@ public machine test_record_additions_keep_each_selected_domain_until_preparation
     mutable workspace: |envelope|::Stage04Workspace;
     let source: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Owned } }";
     let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
-    check(outcome in |envelope|::ParseThroughPrepareResult::PrepareRefused);
-    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
+    check(outcome in |envelope|::ParseThroughPrepareResult::Complete);
     let owned: u32 = workspace.resolved.domains[0].symbol;
     let vacant: u32 = workspace.resolved.domains[1].symbol;
     check(owned != 0 && vacant != 0 && owned != vacant);
-    check(workspace.prepared.refusal.related_symbol == vacant);
     let end: u64 = workspace.parsed.roots.tables.expressions.count;
     check(end >= 3 && end <= workspace.typed.membership_domains.length);
     check(workspace.typed.membership_domains[end - 3] == vacant && workspace.typed.membership_domains[end - 2] == owned);
+    let restricted: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant requires self.size == 0; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Owned } }";
+    let refused: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(restricted, @mutable workspace);
+    check(refused in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
+    check(workspace.prepared.refusal.related_symbol == workspace.resolved.domains[1].symbol && workspace.prepared.refusal.related_symbol != 0);
 }
 
 public machine test_record_additions_match_the_receiving_field()
@@ -414,14 +417,18 @@ public machine test_record_result_casts_retain_their_domains_until_preparation()
     mutable workspace: |envelope|::Stage04Workspace;
     let source: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Vacant +Owned }";
     let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
-    check(outcome in |envelope|::ParseThroughPrepareResult::PrepareRefused);
-    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
+    check(outcome in |envelope|::ParseThroughPrepareResult::Complete);
     let owned: u32 = workspace.resolved.domains[0].symbol;
     let vacant: u32 = workspace.resolved.domains[1].symbol;
     check(owned != 0 && vacant != 0 && owned != vacant);
     let end: u64 = workspace.parsed.roots.tables.expressions.count;
     check(end >= 2 && end <= workspace.typed.membership_domains.length);
     check(workspace.typed.membership_domains[end - 2] == vacant && workspace.typed.membership_domains[end - 1] == owned);
+    let restricted: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant requires self.size == 0; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Vacant +Owned }";
+    let refused: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(restricted, @mutable workspace);
+    check(refused in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
+    check(workspace.prepared.refusal.related_symbol == workspace.resolved.domains[1].symbol && workspace.prepared.refusal.related_symbol != 0);
 }
 
 public machine test_record_domain_additions_match_machine_and_transition_results()
@@ -998,6 +1005,23 @@ public machine test_patterns_check_fields_even_when_the_binding_is_unused()
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     let rest: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool { match x { A::Item { .. } -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(rest, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+}
+
+public machine test_a_case_pattern_checks_the_discriminant_without_constructing_a_value()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let borrowed: @[u8] = "data Mode { case Plain; case Call(n: u64); } machine f(x: @Mode) -> bool { transition x { Mode::Call -> true, _ -> false } }";
+    check(|envelope|::parse_resolve_and_type_text(borrowed, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let tuple: @[u8] = "data A { case Hit(n: u64); case Miss; } machine f(x: A, y: bool) -> bool { match (x, y) { (A::Hit, true) -> true, _ -> false } }";
+    check(|envelope|::parse_resolve_and_type_text(tuple, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let wrong: @[u8] = "data A { case Hit(n: u64); } data B { case Hit(n: u64); } machine f(x: A) -> bool { match x { B::Hit -> true, _ -> false } }";
+    check(|envelope|::parse_resolve_and_type_text(wrong, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    let construct: @[u8] = "data A { case Hit(n: u64); } machine f() -> A { A::Hit }";
+    check(|envelope|::parse_resolve_and_type_text(construct, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH);
 }
 
 public machine test_each_match_value_uses_its_subject_type()
