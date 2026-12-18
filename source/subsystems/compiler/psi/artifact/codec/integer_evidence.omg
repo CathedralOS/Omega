@@ -2135,106 +2135,62 @@ machine lex_compare_slices_at(
     }
 }
 
-machine insert_sorted_prop_index(
-    pool: @[u8],
-    starts: @[u64; 32],
-    lens: @[u64; 32],
-    order: @mutable [u64; 32],
-    filled: u64,
-    candidate: u64,
-    pos: u64
-) -> bool
-    requires filled < 32u64, candidate < 32u64, pos <= filled
-    terminates by filled - pos
-{
-    let cand_start: u64 = starts[candidate];
-    let cand_len: u64 = lens[candidate];
-    let cand_end: u64 = cand_start +| cand_len;
-    transition {
-        cand_end < cand_start || cand_end > pool.length -> false,
-        pos == filled -> {
-            order[filled] = candidate;
-            true
-        },
-        _ -> {
-            let cur: u64 = order[pos];
-            transition cur < 32u64 {
-                false -> false,
-                true -> {
-                    let cur_start: u64 = starts[cur];
-                    let cur_len: u64 = lens[cur];
-                    let cur_end: u64 = cur_start +| cur_len;
-                    transition cur_end >= cur_start && cur_end <= pool.length {
-                        false -> false,
-                        true -> {
-                            let cmp: i8 = lex_compare_slices_at(@pool[cand_start..cand_end], @pool[cur_start..cur_end], 0u64);
-                            transition {
-                                cmp == 0i8 -> false,
-                                cmp > 0i8 -> insert_sorted_prop_index(pool, starts, lens, order, filled, candidate, pos + 1u64),
-                                _ -> {
-                                    shift_order_right(order, filled, pos);
-                                    order[pos] = candidate;
-                                    true
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+const PROP_ORDER_STRICTLY_ASCENDING: u8 = 0u8;
+const PROP_ORDER_DUPLICATE: u8 = 1u8;
+const PROP_ORDER_UNSORTED: u8 = 2u8;
 
-    machine shift_order_right(
-        order: @mutable [u64; 32],
-        slot: u64,
-        stop: u64
-    )
-        requires stop <= slot, slot < 32u64
-        terminates by slot - stop
-    {
-        transition slot == stop {
-            true -> {},
-            false -> {
-                order[slot] = order[slot - 1u64];
-                shift_order_right(order, slot - 1u64, stop)
-            }
-        }
+machine compare_prop_slots(
+    pool: @[u8],
+    starts: @[u64],
+    lens: @[u64],
+    a: u64,
+    b: u64
+) -> i8
+    requires a < starts.length && a < lens.length && b < starts.length && b < lens.length
+{
+    let a_start: u64 = starts[a];
+    let a_len: u64 = lens[a];
+    let b_start: u64 = starts[b];
+    let b_len: u64 = lens[b];
+    let a_end: u64 = a_start +| a_len;
+    let b_end: u64 = b_start +| b_len;
+    match a_end >= a_start && a_end <= pool.length && b_end >= b_start && b_end <= pool.length {
+        false -> 0i8,
+        true -> lex_compare_slices_at(@pool[a_start..a_end], @pool[b_start..b_end], 0u64)
     }
 }
 
-machine encode_and_sort_props(
+machine encode_props_into_pool(
     props: @[ScalarContractProp],
-    pool: @mutable [u8; 2048],
+    scratch: @mutable Payload,
+    pool: @mutable [u8],
     pool_pos: u64,
-    starts: @mutable [u64; 32],
-    lens: @mutable [u64; 32],
-    order: @mutable [u64; 32],
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    order: @mutable [u64],
     index: u64
 ) -> bool
-    requires index <= props.length, props.length <= 32u64, pool_pos <= 2048u64
+    requires props.length <= starts.length && props.length <= lens.length && props.length <= order.length
+    requires index <= props.length && pool_pos <= pool.length
     terminates by props.length - index
 {
-    transition index == props.length {
-        true -> true,
-        false -> {
-            mutable scratch: Payload;
+    transition index < props.length {
+        false -> true,
+        true -> {
             scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
-            let encoded: bool = encode_scalar_contract_prop(@mutable scratch, props[index]);
+            let encoded: bool = encode_scalar_contract_prop(scratch, props[index]);
             let size: u64 = scratch.cursor.next_pos;
-            transition encoded && size > 0u64 && size <= scratch.bytes.length && size <= 2048u64 - pool_pos {
+            match encoded && size > 0u64 && size <= scratch.bytes.length && size <= pool.length - pool_pos {
                 false -> false,
                 true -> {
-                    let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable pool[..], pool_pos, @scratch.bytes[..size]);
-                    transition copied.ok && copied.next_pos == pool_pos + size {
+                    let copied: |bytes|::WriteResult = |bytes|::write_bytes(pool, pool_pos, @scratch.bytes[..size]);
+                    match copied.ok && copied.next_pos == pool_pos + size {
                         false -> false,
                         true -> {
                             starts[index] = pool_pos;
                             lens[index] = size;
-                            let inserted: bool = insert_sorted_prop_index(@pool[..], starts, lens, order, index, index, 0u64);
-                            transition inserted {
-                                true -> encode_and_sort_props(props, pool, pool_pos + size, starts, lens, order, index + 1u64),
-                                false -> false
-                            }
+                            order[index] = index;
+                            encode_props_into_pool(props, scratch, pool, pool_pos + size, starts, lens, order, index + 1u64)
                         }
                     }
                 }
@@ -2243,36 +2199,266 @@ machine encode_and_sort_props(
     }
 }
 
-machine write_sorted_props_loop(
+machine classify_prop_order(
+    pool: @[u8],
+    starts: @[u64],
+    lens: @[u64],
+    order: @[u64],
+    n: u64,
+    index: u64
+) -> u8
+    requires n <= starts.length && n <= lens.length && n <= order.length && n > 1u64 && index <= n - 1u64
+    terminates by n - 1u64 - index
+{
+    transition index < n - 1u64 {
+        false -> PROP_ORDER_STRICTLY_ASCENDING,
+        true -> {
+            let left_slot: u64 = order[index];
+            let right_slot: u64 = order[index + 1u64];
+            match left_slot < n && right_slot < n {
+                false -> PROP_ORDER_DUPLICATE,
+                true -> {
+                    let cmp: i8 = compare_prop_slots(pool, starts, lens, left_slot, right_slot);
+                    match cmp < 0i8 {
+                        true -> classify_prop_order(pool, starts, lens, order, n, index + 1u64),
+                        false ->
+                            match cmp == 0i8 {
+                                true -> PROP_ORDER_DUPLICATE,
+                                false -> PROP_ORDER_UNSORTED
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sift_down_prop_order(
+    pool: @[u8],
+    starts: @[u64],
+    lens: @[u64],
+    order: @mutable [u64],
+    n: u64,
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires n <= starts.length && n <= lens.length && n <= order.length
+    requires heap_len <= n && root_index < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let left_slot: u64 = order[left_child];
+                    let largest_child: u64 = match right_child < heap_len {
+                        false -> left_child,
+                        true -> {
+                            let right_slot: u64 = order[right_child];
+                            match left_slot < n && right_slot < n && compare_prop_slots(pool, starts, lens, left_slot, right_slot) < 0i8 {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        }
+                    };
+                    let root_slot: u64 = order[root_index];
+                    let child_slot: u64 = order[largest_child];
+                    match root_slot < n && child_slot < n && compare_prop_slots(pool, starts, lens, root_slot, child_slot) < 0i8 {
+                        false -> {},
+                        true -> {
+                            order[root_index] = child_slot;
+                            order[largest_child] = root_slot;
+                            sift_down_prop_order(pool, starts, lens, order, n, heap_len, largest_child, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_prop_heap(
+    pool: @[u8],
+    starts: @[u64],
+    lens: @[u64],
+    order: @mutable [u64],
+    n: u64,
+    remaining: u64
+)
+    requires n <= starts.length && n <= lens.length && n <= order.length && remaining <= n
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_prop_order(pool, starts, lens, order, n, n, node_index, n);
+            build_prop_heap(pool, starts, lens, order, n, node_index)
+        }
+    }
+}
+
+machine extract_prop_heap(
+    pool: @[u8],
+    starts: @[u64],
+    lens: @[u64],
+    order: @mutable [u64],
+    n: u64,
+    heap_len: u64
+)
+    requires n <= starts.length && n <= lens.length && n <= order.length && heap_len <= n
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_slot: u64 = order[0u64];
+            order[0u64] = order[last_index];
+            order[last_index] = top_slot;
+            sift_down_prop_order(pool, starts, lens, order, n, last_index, 0u64, last_index);
+            extract_prop_heap(pool, starts, lens, order, n, last_index)
+        }
+    }
+}
+
+machine sort_prop_order_heapsort(
+    pool: @[u8],
+    starts: @[u64],
+    lens: @[u64],
+    order: @mutable [u64],
+    n: u64
+)
+    requires n <= starts.length && n <= lens.length && n <= order.length
+{
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_prop_heap(pool, starts, lens, order, n, n / 2u64);
+            extract_prop_heap(pool, starts, lens, order, n, n)
+        }
+    }
+}
+
+machine has_duplicate_prop_order(
+    pool: @[u8],
+    starts: @[u64],
+    lens: @[u64],
+    order: @[u64],
+    n: u64,
+    index: u64
+) -> bool
+    requires n <= starts.length && n <= lens.length && n <= order.length && n > 1u64 && index <= n - 1u64
+    terminates by n - 1u64 - index
+{
+    transition index < n - 1u64 {
+        false -> false,
+        true -> {
+            let left_slot: u64 = order[index];
+            let right_slot: u64 = order[index + 1u64];
+            match left_slot < n && right_slot < n {
+                false -> true,
+                true ->
+                    match compare_prop_slots(pool, starts, lens, left_slot, right_slot) == 0i8 {
+                        true -> true,
+                        false -> has_duplicate_prop_order(pool, starts, lens, order, n, index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine write_sorted_props_slice_loop(
     out: @mutable [u8],
     offset: u64,
     pool: @[u8],
-    starts: @[u64; 32],
-    lens: @[u64; 32],
-    order: @[u64; 32],
+    starts: @[u64],
+    lens: @[u64],
+    order: @[u64],
     count: u64,
     index: u64
 ) -> |bytes|::WriteResult
-    requires index <= count, count <= 32u64
+    requires count <= starts.length && count <= lens.length && count <= order.length && index <= count
     terminates by count - index
 {
     transition index < count {
         false -> |bytes|::WriteResult { ok: true, next_pos: offset },
         true -> {
             let slot: u64 = order[index];
-            transition slot < 32u64 {
+            match slot < count {
                 false -> |bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
                     let start: u64 = starts[slot];
                     let length: u64 = lens[slot];
                     let end: u64 = start +| length;
-                    transition end >= start && end <= pool.length {
+                    match end >= start && end <= pool.length {
                         false -> |bytes|::WriteResult { ok: false, next_pos: offset },
                         true -> {
                             let step: |bytes|::WriteResult = |bytes|::write_bytes(out, offset, @pool[start..end]);
-                            transition step.ok {
-                                true -> write_sorted_props_loop(out, step.next_pos, pool, starts, lens, order, count, index + 1u64),
+                            match step.ok {
+                                true -> write_sorted_props_slice_loop(out, step.next_pos, pool, starts, lens, order, count, index + 1u64),
                                 false -> step
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded canonical contract-requires writer using caller-provided scratch
+// slices, an O(N) already-sorted fast path, and O(N log N) heapsort fallback.
+// Lifts both `MAX_MACHINE_CONTRACT_PROPS = 32` and the fixed 2048-byte pool cap
+// while rejecting duplicate encoded propositions and undersized scratch buffers.
+public machine write_contract_requires_list_with_scratch(
+    out: @mutable [u8],
+    offset: u64,
+    props: @[ScalarContractProp],
+    pool: @mutable [u8],
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    order: @mutable [u64]
+) -> |bytes|::WriteResult {
+    let n: u64 = props.length;
+    transition {
+        n == 0u64 -> |bytes|::write_u32(out, offset, 0u32),
+        n > 4294967295u64 || n > starts.length || n > lens.length || n > order.length -> |bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            mutable scratch: Payload;
+            let encoded_ok: bool = encode_props_into_pool(props, @mutable scratch, pool, 0u64, starts, lens, order, 0u64);
+            match !encoded_ok {
+                true -> |bytes|::WriteResult { ok: false, next_pos: offset },
+                false -> {
+                    let order_ok: bool = match n <= 1u64 {
+                        true -> true,
+                        false -> {
+                            let state: u8 = classify_prop_order(@pool[..], @starts[..], @lens[..], @order[..], n, 0u64);
+                            match state == PROP_ORDER_STRICTLY_ASCENDING {
+                                true -> true,
+                                false ->
+                                    match state == PROP_ORDER_DUPLICATE {
+                                        true -> false,
+                                        false -> {
+                                            sort_prop_order_heapsort(@pool[..], @starts[..], @lens[..], order, n);
+                                            !has_duplicate_prop_order(@pool[..], @starts[..], @lens[..], @order[..], n, 0u64)
+                                        }
+                                    }
+                            }
+                        }
+                    };
+                    match !order_ok {
+                        true -> |bytes|::WriteResult { ok: false, next_pos: offset },
+                        false -> {
+                            let hdr: |bytes|::WriteResult = |bytes|::write_u32(out, offset, n as u32);
+                            match hdr.ok {
+                                true -> write_sorted_props_slice_loop(out, hdr.next_pos, @pool[..], @starts[..], @lens[..], @order[..], n, 0u64),
+                                false -> hdr
                             }
                         }
                     }
@@ -2295,17 +2481,15 @@ public machine write_contract_requires_list(
             mutable starts: [u64; 32];
             mutable lens: [u64; 32];
             mutable order: [u64; 32];
-            let sorted_ok: bool = encode_and_sort_props(props, @mutable pool, 0u64, @mutable starts, @mutable lens, @mutable order, 0u64);
-            transition sorted_ok {
-                false -> |bytes|::WriteResult { ok: false, next_pos: offset },
-                true -> {
-                    let hdr: |bytes|::WriteResult = |bytes|::write_u32(out, offset, props.length as u32);
-                    transition hdr.ok {
-                        true -> write_sorted_props_loop(out, hdr.next_pos, @pool[..], @starts, @lens, @order, props.length, 0u64),
-                        false -> hdr
-                    }
-                }
-            }
+            write_contract_requires_list_with_scratch(
+                out,
+                offset,
+                props,
+                @mutable pool[..],
+                @mutable starts[..],
+                @mutable lens[..],
+                @mutable order[..]
+            )
         }
     }
 }
@@ -2314,17 +2498,17 @@ machine write_contract_ensures_loop(
     out: @mutable [u8],
     offset: u64,
     props: @[ScalarContractProp],
+    scratch: @mutable Payload,
     index: u64
 ) -> |bytes|::WriteResult
-    requires index <= props.length
+    requires index <= props.length && props.length <= 4294967295u64
     terminates by props.length - index
 {
     transition index == props.length {
         true -> |bytes|::WriteResult { ok: true, next_pos: offset },
         false -> {
-            mutable scratch: Payload;
             scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
-            let encoded: bool = encode_scalar_contract_prop(@mutable scratch, props[index]);
+            let encoded: bool = encode_scalar_contract_prop(scratch, props[index]);
             let size: u64 = scratch.cursor.next_pos;
             transition encoded && size > 0u64 && size <= scratch.bytes.length {
                 false -> |bytes|::WriteResult { ok: false, next_pos: offset },
@@ -2335,11 +2519,34 @@ machine write_contract_ensures_loop(
                         true -> {
                             let body: |bytes|::WriteResult = |bytes|::write_bytes(out, ob_id.next_pos, @scratch.bytes[..size]);
                             transition body.ok {
-                                true -> write_contract_ensures_loop(out, body.next_pos, props, index + 1u64),
+                                true -> write_contract_ensures_loop(out, body.next_pos, props, scratch, index + 1u64),
                                 false -> body
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded canonical contract-ensures writer, lifting `MAX_MACHINE_CONTRACT_PROPS = 32`
+// up to `u32::MAX` while reusing a single stack `Payload` scratch buffer across propositions.
+public machine write_contract_ensures_list_unbounded(
+    out: @mutable [u8],
+    offset: u64,
+    props: @[ScalarContractProp]
+) -> |bytes|::WriteResult {
+    transition {
+        props.length == 0u64 -> |bytes|::write_u32(out, offset, 0u32),
+        props.length > 4294967295u64 -> |bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            let hdr: |bytes|::WriteResult = |bytes|::write_u32(out, offset, props.length as u32);
+            match hdr.ok {
+                false -> hdr,
+                true -> {
+                    mutable scratch: Payload;
+                    write_contract_ensures_loop(out, hdr.next_pos, props, @mutable scratch, 0u64)
                 }
             }
         }
@@ -2352,14 +2559,7 @@ public machine write_contract_ensures_list(
     props: @[ScalarContractProp]
 ) -> |bytes|::WriteResult {
     transition {
-        props.length == 0u64 -> |bytes|::write_u32(out, offset, 0u32),
         props.length > MAX_MACHINE_CONTRACT_PROPS -> |bytes|::WriteResult { ok: false, next_pos: offset },
-        _ -> {
-            let hdr: |bytes|::WriteResult = |bytes|::write_u32(out, offset, props.length as u32);
-            transition hdr.ok {
-                true -> write_contract_ensures_loop(out, hdr.next_pos, props, 0u64),
-                false -> hdr
-            }
-        }
+        _ -> write_contract_ensures_list_unbounded(out, offset, props)
     }
 }

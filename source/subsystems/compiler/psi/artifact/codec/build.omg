@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use codec_test.omg as ctest;
+use integer_evidence_test.omg as itest;
 use measured_index_evidence_test.omg as measured;
 use subslice_evidence_test.omg as suffix;
 use inspection/module_inspection_test.omg as mitest;
@@ -35,6 +36,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire/codecs/machines/terminator_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire/foundation_validation/values/value_foundations" }));
     _ = builder.tests.group::<|ctest|::CodecTests::run, |ctest|::with_codec_bufs>();
+    _ = builder.tests.group::<|itest|::IntegerEvidenceTests::run>();
     _ = builder.tests.group::<|ctest|::PublishTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|ctest|::ScalarViewTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|ctest|::CanonicalPublishSealTests::run, |ctest|::with_publish_bufs>();
