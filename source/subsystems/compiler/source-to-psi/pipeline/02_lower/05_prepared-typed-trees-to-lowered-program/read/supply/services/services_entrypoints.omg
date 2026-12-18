@@ -76,7 +76,7 @@ public machine propagate_binder_depends_worklist(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires machine_count <= 256u64
+    requires machine_count <= 4294967295u64
     requires machine_count + 1u64 <= reverse_offsets.length
     requires machine_count <= allowed_masks.length
     requires machine_count <= depends.length
@@ -95,7 +95,7 @@ public machine propagate_service_envelopes_worklist(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires machine_count <= 256u64
+    requires machine_count <= 4294967295u64
     requires machine_count + 1u64 <= reverse_offsets.length
     requires machine_count <= policies.length
     requires machine_count <= rows.length

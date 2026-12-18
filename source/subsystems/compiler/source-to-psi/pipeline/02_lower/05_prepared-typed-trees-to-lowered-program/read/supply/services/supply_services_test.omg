@@ -884,3 +884,143 @@ public machine test_policy_union_heapsort_compaction_and_rollback()
         }
     }
 }
+
+data LargeSupplyServicesScratch {
+    reverse_offsets: [u32; 401];
+    binder_edges: [|env|::ForwardedBinderEdge; 399];
+    allowed_masks: [|env|::BinderAxisMasks; 400];
+    depends: [|env|::BinderAxisMasks; 400];
+    reverse_callers: [u32; 399];
+    policies: [|env|::EnvelopePolicyRow; 400];
+    rows: [|env|::ServiceEnvelopeRow; 400];
+    in_worklist: [bool; 400];
+    worklist: [u32; 400];
+}
+
+public machine test_lifted_envelopes_worklists_400_machines_and_fail_closed()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeSupplyServicesScratch;
+    init_400_chain(
+        @mutable scratch.reverse_offsets[..],
+        @mutable scratch.binder_edges[..],
+        @mutable scratch.allowed_masks[..],
+        @mutable scratch.reverse_callers[..],
+        @mutable scratch.rows[..],
+        0u64
+    );
+    scratch.reverse_offsets[400u64] = 399u32;
+    scratch.depends[399u64] = |env|::BinderAxisMasks {
+        suspend_mask: 1u64,
+        block_mask: 0u64,
+        trap_mask: 1u64,
+        abort_mask: 0u64
+    };
+    scratch.rows[399u64] = |env|::ServiceEnvelopeRow { service_reach_mask: 5u64, ops_mask: 3u8, known_mask: 3u8 };
+
+    let binder_status: u64 = |ep|::propagate_binder_depends_worklist(
+        400u64,
+        @scratch.reverse_offsets[..],
+        @scratch.binder_edges[..],
+        @scratch.allowed_masks[..],
+        @mutable scratch.depends[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    expect_true(binder_status == 0u64);
+    expect_true(scratch.depends[0u64].suspend_mask == 1u64);
+    expect_true(scratch.depends[0u64].trap_mask == 1u64);
+    expect_true(scratch.depends[200u64].suspend_mask == 1u64);
+
+    let env_status: u64 = |ep|::propagate_service_envelopes_worklist(
+        400u64,
+        @scratch.reverse_offsets[..],
+        @scratch.reverse_callers[..],
+        @scratch.policies[..],
+        @mutable scratch.rows[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    expect_true(env_status == 0u64);
+    expect_true(scratch.rows[0u64].service_reach_mask == 5u64);
+    expect_true(scratch.rows[0u64].ops_mask == 3u8);
+    expect_true(scratch.rows[0u64].known_mask == 3u8);
+
+    // Negative twin: out-of-bounds caller fails closed on binder-depends worklist.
+    scratch.binder_edges[398u64] = |env|::ForwardedBinderEdge {
+        caller_index: 400u32,
+        callee_binder_pos: 0u8,
+        caller_binder_pos: 0u8
+    };
+    let bad_binder: u64 = |ep|::propagate_binder_depends_worklist(
+        400u64,
+        @scratch.reverse_offsets[..],
+        @scratch.binder_edges[..],
+        @scratch.allowed_masks[..],
+        @mutable scratch.depends[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    expect_true(bad_binder != 0u64);
+
+    // Negative twin: reversed CSR offset fails closed on service-envelopes worklist.
+    scratch.reverse_offsets[399u64] = 399u32;
+    scratch.reverse_offsets[400u64] = 398u32;
+    let bad_env: u64 = |ep|::propagate_service_envelopes_worklist(
+        400u64,
+        @scratch.reverse_offsets[..],
+        @scratch.reverse_callers[..],
+        @scratch.policies[..],
+        @mutable scratch.rows[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    expect_true(bad_env != 0u64);
+
+    machine init_400_chain(
+        reverse_offsets: @mutable [u32],
+        binder_edges: @mutable [|env|::ForwardedBinderEdge],
+        allowed_masks: @mutable [|env|::BinderAxisMasks],
+        reverse_callers: @mutable [u32],
+        rows: @mutable [|env|::ServiceEnvelopeRow],
+        machine_index: u64
+    )
+        requires reverse_offsets.length == 401u64
+        requires binder_edges.length == 399u64
+        requires allowed_masks.length == 400u64
+        requires reverse_callers.length == 399u64
+        requires rows.length == 400u64
+        requires machine_index <= 400u64
+        terminates by 400u64 - machine_index
+    {
+        transition machine_index < 400u64 {
+            false -> {},
+            true -> {
+                allowed_masks[machine_index] = |env|::BinderAxisMasks {
+                    suspend_mask: 1u64,
+                    block_mask: 0u64,
+                    trap_mask: 1u64,
+                    abort_mask: 0u64
+                };
+                rows[machine_index] = |env|::ServiceEnvelopeRow { service_reach_mask: 0u64, ops_mask: 0u8, known_mask: 3u8 };
+                match machine_index == 0u64 {
+                    true -> {
+                        reverse_offsets[0u64] = 0u32;
+                    },
+                    false -> {
+                        let edge_slot: u64 = machine_index - 1u64;
+                        reverse_offsets[machine_index] = edge_slot as u32;
+                        reverse_callers[edge_slot] = edge_slot as u32;
+                        binder_edges[edge_slot] = |env|::ForwardedBinderEdge {
+                            caller_index: edge_slot as u32,
+                            callee_binder_pos: 0u8,
+                            caller_binder_pos: 0u8
+                        };
+                    }
+                };
+                init_400_chain(reverse_offsets, binder_edges, allowed_masks, reverse_callers, rows, machine_index + 1u64)
+            }
+        }
+    }
+}
