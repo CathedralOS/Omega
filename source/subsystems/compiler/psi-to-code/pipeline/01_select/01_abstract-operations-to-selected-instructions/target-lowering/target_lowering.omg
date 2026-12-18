@@ -273,6 +273,66 @@ public machine stage01_build_dominator_tree(
     )
 }
 
+public machine stage01_build_dominator_tree_csr_into(
+    block_count: u64,
+    entry: u64,
+    incoming_offsets: @[u32],
+    incoming_targets: @[u32],
+    outgoing_offsets: @[u32],
+    outgoing_targets: @[u32],
+    idoms_out: @mutable [u32],
+    rpo_out: @mutable [u32],
+    rpo_rank_out: @mutable [u32],
+    child_offsets_out: @mutable [u32],
+    child_targets_out: @mutable [u32],
+    preorder_out: @mutable [|tl_dt|::PreorderEntry],
+    tin_out: @mutable [u32],
+    tout_out: @mutable [u32],
+    visited_scratch: @mutable [bool],
+    dfs_stack_scratch: @mutable [u32],
+    cursor_scratch: @mutable [u32],
+    aux_scratch: @mutable [u32]
+) -> |tl_dt|::DomTreeSummary {
+    |tl_dt|::build_dominator_tree_csr_into(
+        block_count,
+        entry,
+        incoming_offsets,
+        incoming_targets,
+        outgoing_offsets,
+        outgoing_targets,
+        idoms_out,
+        rpo_out,
+        rpo_rank_out,
+        child_offsets_out,
+        child_targets_out,
+        preorder_out,
+        tin_out,
+        tout_out,
+        visited_scratch,
+        dfs_stack_scratch,
+        cursor_scratch,
+        aux_scratch
+    )
+}
+
+public machine stage01_dominates_euler(
+    tin: @[u32],
+    tout: @[u32],
+    dominator: u64,
+    target: u64
+) -> bool {
+    |tl_dt|::dominates_euler(tin, tout, dominator, target)
+}
+
+public machine stage01_strictly_dominates_euler(
+    tin: @[u32],
+    tout: @[u32],
+    dominator: u64,
+    target: u64
+) -> bool {
+    |tl_dt|::strictly_dominates_euler(tin, tout, dominator, target)
+}
+
 public machine stage01_validate_settlement_roster(
     settlements: @[u32],
     calls: @[|tl_dt|::BoundaryCallSite]
