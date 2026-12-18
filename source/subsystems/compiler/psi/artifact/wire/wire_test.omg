@@ -1005,6 +1005,17 @@ machine check_boundary_scope(
     require_true(|bytes|::write_bytes(@mutable data [..], 333, @source[217..]).ok);
     require_true(read(@data [..], graph));
     require_true(graph.count == 1 && graph.rows[0].decl.machine == 1 && graph.rows[0].owns_obligations);
+    // Proof ordinal 2 names boundary 1, not machine 1. Reusing the
+    // graph for a direct call must also discard the previous binding.
+    mutable calls: [u8; 437];
+    require_true(|bytes|::write_bytes(@mutable calls[..], 0, @data [..]).ok);
+    calls[401] = 1;
+    calls[409] = 2;
+    require_true(read(@calls[..], graph) && graph.call_count == 1 && graph.sites[0].boundary == 1 && graph.sites[0].callee == 0);
+    calls[409] = 3;
+    require_true(!read(@calls[..], graph));
+    calls[409] = 1;
+    require_true(read(@calls[..], graph) && graph.sites[0].boundary == 0 && graph.sites[0].callee == 1);
     data [325] = 2; // Missing boundary.
     require_true(!read(@data [..], graph));
     data [325] = 1;

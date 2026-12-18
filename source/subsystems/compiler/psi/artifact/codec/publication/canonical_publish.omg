@@ -1604,9 +1604,13 @@ public data IdentityLink [copy] {
     declared_type: bool;
 }
 
-// Retain the first occurrence of each direct edge in the order of the
-// unoptimized behavior rows. No caller can reach more than all machines.
-public data BehaviorCalls {
+// Proof summaries retain every call to a declared owner. Behavior and
+// formation rows cover all runtime calls, even undeclared external ones.
+public data PublishedCalls {
+    boundary_declarations: [u64; CANONICAL_MAX_BOUNDARY_MACHINES];
+    summary_count: u64;
+    direct_count: u64;
+    // Provenance retains just the first occurrence of each direct edge.
     edges: [|provenance|::BehaviorEdge; CANONICAL_MAX_MACHINES * CANONICAL_MAX_MACHINES];
     count: u64;
     caller: u64;
@@ -1614,7 +1618,7 @@ public data BehaviorCalls {
 }
 
 machine record_call(
-    calls: @mutable BehaviorCalls,
+    calls: @mutable PublishedCalls,
     target: u64
 ) -> bool {
     let slot: u64 = calls.count;
@@ -1636,7 +1640,7 @@ machine record_call(
 }
 
 public data CanonicalPublishScratch {
-    behavior: BehaviorCalls;
+    calls: PublishedCalls;
     schema_keys: |interfaces|::SchemaKeys;
     candidate_keys: [|candidates|::Keys; |candidates|::CAPACITY];
     calling_keys: |policies|::IdentityKeys;
@@ -1669,7 +1673,7 @@ public data CanonicalPublishScratch {
     boundary_owner_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
     root_reach_dep_id_idx: [u32; 32];
     structural_record_count: u64;
-    call_count: [u64; 128];
+    direct_call_count: [u64; CANONICAL_MAX_MACHINES];
     crash_count: [u64; 128];
     obligation_owners: [u64; 128];
     ext_exit_count: [u64; 128];
@@ -6190,6 +6194,7 @@ machine intern_boundary(
                     scratch.boundary_sources[slot].source.has_specialization = false;
                     scratch.boundary_sources[slot].source.crypto_round = |machine_decl|::CRYPTO_ROUND_NONE;
                     scratch.checked_boundaries[at] = slot;
+                    scratch.calls.boundary_declarations[slot] = input.machine_count +| at +| 1;
                     scratch.checked_boundary_count = at + 1;
                     true
                 }
@@ -7845,6 +7850,7 @@ machine build_identities(
                                 let owner_id: u32 = intern_identity(scratch, @input.name_pool[os..os + ol]);
                                 let dup: bool = has_duplicate_u32(@scratch.boundary_id_idx[..], 0u64, bm_index, name_id);
                                 scratch.boundary_sources[bm_index].present = false;
+                                scratch.calls.boundary_declarations[bm_index] = 0;
                                 scratch.boundary_id_idx[bm_index] = name_id;
                                 scratch.boundary_owner_idx[bm_index] = owner_id;
                                 transition name_id != 0u32 && owner_id != 0u32 && !dup && validate_boundary_params_and_requires(input, spec) && validate_boundary_service_reach(
@@ -8045,7 +8051,6 @@ machine build_identities(
                             false -> intern_scalar_type(scratch, spec.result.scalar_type)
                         };
                         scratch.result_type_idx[machine_index] = res_idx;
-                        scratch.call_count[machine_index] = count_calls_in_machine(input, spec, 0, 0);
                         scratch.crash_count[machine_index] = count_crashes_in_machine(input, spec, 0, 0);
                         // A machine can also own obligations for results, operations or argument transfers.
                         scratch.obligation_owners[machine_index] = match spec.contract_ensure_count != 0 || has_result_bound(
@@ -10683,58 +10688,6 @@ machine count_crashes_in_machine(
     }
 }
 
-machine count_calls_in_machine(
-    input: @CanonicalPublishInput,
-    spec: PublishedMachineSpec,
-    index: u64,
-    acc: u64
-) -> u64
-    requires index <= spec.block_count
-    terminates by spec.block_count - index
-{
-    transition {
-        index == spec.block_count -> acc,
-        spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> (CANONICAL_MAX_OPS + 1),
-        _ -> {
-            let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + index];
-            let first: u64 = row.first_op;
-            let n: u64 = row.op_count;
-            transition first <= CANONICAL_MAX_OPS && n <= CANONICAL_MAX_OPS - first {
-                false -> (CANONICAL_MAX_OPS + 1),
-                _ -> {
-                    let count: u64 = count_calls_in_block(input, first, n, 0u64, 0u64);
-                    transition count <= CANONICAL_MAX_OPS && acc <= CANONICAL_MAX_OPS - count {
-                        true -> count_calls_in_machine(input, spec, index + 1, acc + count),
-                        _ -> (CANONICAL_MAX_OPS + 1)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine count_calls_in_block(
-    input: @CanonicalPublishInput,
-    first_op: u64,
-    count: u64,
-    op_offset: u64,
-    acc: u64
-) -> u64
-    requires op_offset <= count, first_op <= CANONICAL_MAX_OPS, count <= CANONICAL_MAX_OPS - first_op, acc <= op_offset
-    terminates by count - op_offset
-{
-    transition op_offset == count {
-        true -> acc,
-        _ -> {
-            let next_acc: u64 = match direct_call_callee(input, input.ops[first_op + op_offset]) != 0u64 && acc < CANONICAL_MAX_OPS {
-                true -> acc + 1u64,
-                _ -> acc
-            };
-            count_calls_in_block(input, first_op, count, op_offset + 1u64, next_acc)
-        }
-    }
-}
-
 machine write_zero_u32s(
     out: @mutable [u8],
     offset: u64,
@@ -12822,31 +12775,37 @@ machine encode_semantic_module(
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let spec: PublishedMachineSpec = input.machines[machine_index];
-                let calls: u64 = scratch.call_count[machine_index];
-                transition calls > CANONICAL_MAX_OPS {
+                scratch.calls.summary_count = 0;
+                scratch.calls.direct_count = 0;
+                let out: @mutable [u8] = @mutable scratch.semantic_bytes[..];
+                let owner: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (machine_index + 1) as u32);
+                transition !owner.ok || owner.next_pos > out.length || out.length - owner.next_pos < 4 {
                     true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
-                    _ -> {
-                        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
-                            @mutable scratch.semantic_bytes[..],
-                            offset,
-                            (machine_index + 1u64) as u32
+                    false -> {
+                        // Fill the count from the emitted calls, in the same pass
+                        // that counts direct sites for the other two sections.
+                        let rows: |codec_bytes|::WriteResult = write_blocks(
+                            input,
+                            @mutable scratch.calls,
+                            out,
+                            owner.next_pos +| 4,
+                            spec,
+                            BLOCK_SECTION_SUMMARY,
+                            0
                         );
-                        let w1: |codec_bytes|::WriteResult = match w0.ok {
-                            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, calls as u32),
-                            _ -> w0
+                        let count: u64 = scratch.calls.summary_count;
+                        let tail: |codec_bytes|::WriteResult = match rows.ok && count <= CANONICAL_MAX_OPS && |codec_bytes|::write_u32(
+                                out,
+                                owner.next_pos,
+                                count as u32
+                            ).ok {
+                            true -> |codec_bytes|::write_u32(out, rows.next_pos, 0),
+                            false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
-                        let w2: |codec_bytes|::WriteResult = match w1.ok {
-                            true ->
-                                write_blocks(input, @mutable scratch.behavior, @mutable scratch.semantic_bytes[..], w1.next_pos, spec, BLOCK_SECTION_SUMMARY, 0),
-                            _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
-                        };
-                        let w3: |codec_bytes|::WriteResult = match w2.ok {
-                            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w2.next_pos, 0u32),
-                            _ -> w2
-                        };
-                        transition w3.ok {
-                            true -> write_summaries(input, scratch, w3.next_pos, machine_index + 1u64),
-                            _ -> w3
+                        scratch.direct_call_count[machine_index] = scratch.calls.direct_count;
+                        transition tail.ok {
+                            true -> write_summaries(input, scratch, tail.next_pos, machine_index + 1),
+                            false -> tail
                         }
                     }
                 }
@@ -12854,8 +12813,28 @@ machine encode_semantic_module(
         }
     }
 
+    // Declaration order follows machines, then checked boundaries. IDs
+    // can be sparse and not every boundary supplies a proof declaration.
+    machine boundary_declaration(
+        input: @CanonicalPublishInput,
+        graph: @PublishedCalls,
+        target: u64
+    ) -> u64 {
+        transition target == 0 || input.boundary_machine_count > CANONICAL_MAX_BOUNDARY_MACHINES {
+            true -> 0,
+            false -> {
+                let slot: u64 = find_boundary_by_id_top(input, target, 0);
+                match slot < input.boundary_machine_count && slot < graph.boundary_declarations.length {
+                    true -> graph.boundary_declarations[slot],
+                    false -> 0
+                }
+            }
+        }
+    }
+
     machine write_summary_calls(
         input: @CanonicalPublishInput,
+        graph: @mutable PublishedCalls,
         out: @mutable [u8],
         offset: u64,
         first_op: u64,
@@ -12869,27 +12848,35 @@ machine encode_semantic_module(
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
-                let callee: u64 = direct_call_callee(input, op);
-                transition callee == 0u64 {
-                    true -> write_summary_calls(input, out, offset, first_op, count, op_offset + 1u64),
+                let direct: u64 = direct_call_callee(input, op);
+                let ordinal: u64 = match direct != 0 {
+                    true -> direct,
+                    false -> boundary_declaration(input, graph, boundary_call_target(input, op))
+                };
+                transition {
+                    ordinal == 0 -> write_summary_calls(input, graph, out, offset, first_op, count, op_offset + 1),
+                    direct > input.machine_count || ordinal > 4294967295 || graph.summary_count >= CANONICAL_MAX_OPS ->
+                        |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     _ -> {
-                        transition callee > CANONICAL_MAX_MACHINES {
-                            true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
-                            _ -> {
-                                let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, 0u32);
-                                let w1: |codec_bytes|::WriteResult = match w0.ok {
-                                    true -> |codec_bytes|::write_u32(out, w0.next_pos, callee as u32),
-                                    _ -> w0
-                                };
-                                let w2: |codec_bytes|::WriteResult = match w1.ok {
-                                    true -> write_zero_u32s(out, w1.next_pos, 3u64),
-                                    _ -> w1
-                                };
-                                transition w2.ok {
-                                    true -> write_summary_calls(input, out, w2.next_pos, first_op, count, op_offset + 1u64),
-                                    _ -> w2
-                                }
-                            }
+                        let head: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, 0);
+                        let target: |codec_bytes|::WriteResult = match head.ok {
+                            true -> |codec_bytes|::write_u32(out, head.next_pos, ordinal as u32),
+                            false -> head
+                        };
+                        let tail: |codec_bytes|::WriteResult = match target.ok {
+                            true -> write_zero_u32s(out, target.next_pos, 3),
+                            false -> target
+                        };
+                        graph.summary_count = graph.summary_count +| 1;
+                        match direct != 0 {
+                            true -> {
+                                graph.direct_count = graph.direct_count +| 1;
+                            },
+                            false -> {}
+                        };
+                        transition tail.ok {
+                            true -> write_summary_calls(input, graph, out, tail.next_pos, first_op, count, op_offset + 1),
+                            false -> tail
                         }
                     }
                 }
@@ -12910,8 +12897,8 @@ machine encode_semantic_module(
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let spec: PublishedMachineSpec = input.machines[machine_index];
-                scratch.behavior.caller = spec.id;
-                let calls: u64 = scratch.call_count[machine_index];
+                scratch.calls.caller = spec.id;
+                let calls: u64 = scratch.direct_call_count[machine_index];
                 let crashes: u64 = scratch.crash_count[machine_index];
                 let ext_exits: u64 = scratch.ext_exit_count[machine_index];
                 transition calls > CANONICAL_MAX_OPS || crashes > CANONICAL_MAX_OPS || ext_exits > CANONICAL_MAX_OPS || input.block_ext_count > CANONICAL_MAX_BLOCK_EXTS
@@ -12926,15 +12913,7 @@ machine encode_semantic_module(
                         };
                         let w2: |codec_bytes|::WriteResult = match w1.ok {
                             true ->
-                                write_blocks(
-                                    input,
-                                    @mutable scratch.behavior,
-                                    @mutable scratch.semantic_bytes[..],
-                                    w1.next_pos,
-                                    spec,
-                                    BLOCK_SECTION_BEHAVIOR,
-                                    0
-                                ),
+                                write_blocks(input, @mutable scratch.calls, @mutable scratch.semantic_bytes[..], w1.next_pos, spec, BLOCK_SECTION_BEHAVIOR, 0),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
                         transition w2.ok {
@@ -12949,7 +12928,7 @@ machine encode_semantic_module(
 
     machine write_behavior_rows(
         input: @CanonicalPublishInput,
-        graph: @mutable BehaviorCalls,
+        graph: @mutable PublishedCalls,
         out: @mutable [u8],
         offset: u64,
         entry_block: u64,
@@ -13627,7 +13606,7 @@ machine encode_semantic_module(
 
     machine write_nominal_cleanup_behaviors_slice(
         input: @CanonicalPublishInput,
-        graph: @mutable BehaviorCalls,
+        graph: @mutable PublishedCalls,
         out: @mutable [u8],
         offset: u64,
         block_id: u64,
@@ -13667,7 +13646,7 @@ machine encode_semantic_module(
 
     machine write_nominal_cleanup_behaviors_cases(
         input: @CanonicalPublishInput,
-        graph: @mutable BehaviorCalls,
+        graph: @mutable PublishedCalls,
         out: @mutable [u8],
         offset: u64,
         block_id: u64,
@@ -13712,7 +13691,7 @@ machine encode_semantic_module(
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let spec: PublishedMachineSpec = input.machines[machine_index];
-                let calls: u64 = scratch.call_count[machine_index];
+                let calls: u64 = scratch.direct_call_count[machine_index];
                 let ext_exits: u64 = scratch.ext_exit_count[machine_index];
                 transition calls > CANONICAL_MAX_OPS || ext_exits > CANONICAL_MAX_OPS {
                     true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
@@ -13764,15 +13743,7 @@ machine encode_semantic_module(
                         };
                         let w3: |codec_bytes|::WriteResult = match w2.ok {
                             true ->
-                                write_blocks(
-                                    input,
-                                    @mutable scratch.behavior,
-                                    @mutable scratch.semantic_bytes[..],
-                                    w2.next_pos,
-                                    spec,
-                                    BLOCK_SECTION_FORMATIONS,
-                                    0
-                                ),
+                                write_blocks(input, @mutable scratch.calls, @mutable scratch.semantic_bytes[..], w2.next_pos, spec, BLOCK_SECTION_FORMATIONS, 0),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
                         // Fields 8..10: loan_completions, content_reshuffles, content_partitions (0, 0, 0)
@@ -13782,7 +13753,7 @@ machine encode_semantic_module(
                         };
                         // Fields 11..12: entry + blocks
                         let w5: |codec_bytes|::WriteResult = match w4.ok {
-                            true -> write_machine_blocks(input, @mutable scratch.behavior, @mutable scratch.semantic_bytes[..], w4.next_pos, spec),
+                            true -> write_machine_blocks(input, @mutable scratch.calls, @mutable scratch.semantic_bytes[..], w4.next_pos, spec),
                             _ -> w4
                         };
                         // Field 13: contract
@@ -14850,7 +14821,7 @@ machine encode_semantic_module(
 
     machine write_machine_blocks(
         input: @CanonicalPublishInput,
-        graph: @mutable BehaviorCalls,
+        graph: @mutable PublishedCalls,
         out: @mutable [u8],
         offset: u64,
         spec: PublishedMachineSpec
@@ -14870,7 +14841,7 @@ machine encode_semantic_module(
     // direct call belongs to the block containing it, even after a branch.
     machine write_blocks(
         input: @CanonicalPublishInput,
-        graph: @mutable BehaviorCalls,
+        graph: @mutable PublishedCalls,
         out: @mutable [u8],
         offset: u64,
         spec: PublishedMachineSpec,
@@ -14915,7 +14886,7 @@ machine encode_semantic_module(
                         let next: |codec_bytes|::WriteResult = match {
                             section == BLOCK_SECTION_BODY && missing_route && (guard.value == 0 || bext_idx < input.block_ext_count || floating_parameters(input, row.first_param, row.param_count) || block_requirements(input, first, n, 0, false).extended) ->
                                 fail,
-                            section == BLOCK_SECTION_SUMMARY -> write_summary_calls(input, out, offset, first, n, 0),
+                            section == BLOCK_SECTION_SUMMARY -> write_summary_calls(input, graph, out, offset, first, n, 0),
                             section == BLOCK_SECTION_BEHAVIOR -> {
                                 let after_calls: |codec_bytes|::WriteResult = write_behavior_rows(input, graph, out, offset, row.id, first, n, 0);
                                 let after_term: |codec_bytes|::WriteResult = match !after_calls.ok {
@@ -15819,7 +15790,7 @@ machine collect_edges(
 
 machine publish_provenance(
     input: @CanonicalPublishInput,
-    graph: @BehaviorCalls,
+    graph: @PublishedCalls,
     metadata: @mutable |pub_entry|::PublishedEntryMetadata
 ) -> bool
     requires input.machine_count <= CANONICAL_MAX_MACHINES
@@ -16176,8 +16147,8 @@ machine encode_publication(
     transition !prepared {
         true -> fail,
         _ -> {
-            scratch.behavior.count = 0;
-            clear_seen(@mutable scratch.behavior.seen[..], 0);
+            scratch.calls.count = 0;
+            clear_seen(@mutable scratch.calls.seen[..], 0);
             let sem_res: |codec_bytes|::WriteResult = encode_semantic_module(input, scratch);
             transition !sem_res.ok || sem_res.next_pos > CANONICAL_MAX_SEMANTIC_BYTES {
                 true -> fail,
@@ -16196,7 +16167,7 @@ machine encode_publication(
                         true -> fail,
                         _ -> {
                             |pub_entry|::pub_init(@mutable scratch.metadata, false);
-                            transition input.machine_count > CANONICAL_MAX_MACHINES || !publish_provenance(input, @scratch.behavior, @mutable scratch.metadata)
+                            transition input.machine_count > CANONICAL_MAX_MACHINES || !publish_provenance(input, @scratch.calls, @mutable scratch.metadata)
                                     || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @scratch.calling_keys, @mutable scratch.metadata) {
                                 true -> fail,
                                 _ -> {

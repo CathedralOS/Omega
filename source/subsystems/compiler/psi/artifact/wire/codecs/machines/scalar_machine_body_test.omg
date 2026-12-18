@@ -99,7 +99,7 @@ machine read_tick(
     operations: @mutable [|body|::ScalarOperation],
     table: @mutable |body|::ScalarBlocks
 ) -> |body|::ScalarBodyResult {
-    mutable sites: [|body|::DirectCallSite; 1];
+    mutable sites: [|body|::CallSite; 1];
     mutable arguments: [u64; 1];
     |body|::reset_blocks(table);
     |body|::read(encoded, 63, id, 0, 63, types, parameters, operations, @sites[0..0], @mutable arguments[..], 0, table)
@@ -369,7 +369,7 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     ) -> |body|::ScalarBodyResult {
         mutable types: [u32; 1];
         mutable parameters: [|body|::ScalarValue; 0];
-        mutable sites: [|body|::DirectCallSite; 0];
+        mutable sites: [|body|::CallSite; 0];
         mutable arguments: [u64; 0];
         |body|::reset_blocks(table);
         |body|::read(raw, 59, 1, 0, 59, @mutable types[..], @mutable parameters[..], operations, @sites[..], @mutable arguments[..], 0, table)
@@ -1056,7 +1056,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
         mutable args: [u64; 1];
         mutable table: |body|::ScalarBlocks;
         mutable heads: [u64; 2];
-        let sites: [|body|::DirectCallSite; 1] = [|body|::DirectCallSite { block: 1, operation: 3, callee: 1 }];
+        let sites: [|body|::CallSite; 1] = [|body|::CallSite { block: 1, operation: 3, callee: 1, boundary: 0 }];
         transition caller {
             true ->
                 |body|::read_with_records(
@@ -1603,7 +1603,7 @@ public machine test_integer_operations_keep_their_safety_obligations()
     ) -> |body|::ScalarBodyResult {
         mutable types: [u32; 1];
         mutable parameters: [|body|::ScalarValue; 0];
-        mutable sites: [|body|::DirectCallSite; 0];
+        mutable sites: [|body|::CallSite; 0];
         mutable arguments: [u64; 0];
         mutable table: |body|::ScalarBlocks;
         |body|::reset_blocks(@mutable table);
@@ -1774,7 +1774,7 @@ public machine test_rust_folded_self_call()
         mutable types: [u32; 1];
         mutable params: [|body|::ScalarValue; 1];
         mutable ops: [|body|::ScalarOperation; 4];
-        mutable sites: [|body|::DirectCallSite; 0];
+        mutable sites: [|body|::CallSite; 0];
         mutable arguments: [u64; 2];
         mutable table: |body|::ScalarBlocks;
         |body|::reset_blocks(@mutable table);
@@ -1872,7 +1872,7 @@ public machine test_rust_folded_mutual_call()
         mutable types: [u32; 1];
         mutable params: [|body|::ScalarValue; 1];
         mutable ops: [|body|::ScalarOperation; 4];
-        mutable sites: [|body|::DirectCallSite; 0];
+        mutable sites: [|body|::CallSite; 0];
         mutable arguments: [u64; 3];
         mutable table: |body|::ScalarBlocks;
         |body|::reset_blocks(@mutable table);
@@ -2519,7 +2519,7 @@ public machine test_guarded_crash_requires_visible_boolean_values()
     ) -> |body|::ScalarBodyResult {
         mutable types: [u32; 1];
         mutable parameters: [|body|::ScalarValue; 0];
-        mutable sites: [|body|::DirectCallSite; 0];
+        mutable sites: [|body|::CallSite; 0];
         mutable arguments: [u64; 2];
         mutable operations: [|body|::ScalarOperation; 7];
         mutable heads: [u64; 0];

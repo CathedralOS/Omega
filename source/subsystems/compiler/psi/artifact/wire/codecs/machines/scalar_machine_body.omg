@@ -150,7 +150,10 @@ public machine leaf_arity(
     }
 }
 
-public data DirectCallSite [copy] {
+// A boundary site retains the logical target even when installation
+// later gives it an executable callee. A direct site has boundary zero.
+public data CallSite [copy] {
+    boundary: u64;
     block: u64;
     operation: u64;
     callee: u64;
@@ -1267,7 +1270,7 @@ machine read_operations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     rows: @mutable [ScalarOperation],
-    sites: @[DirectCallSite],
+    sites: @[CallSite],
     block_id: u64,
     body: @mutable ScalarBodyResult,
     records: @mutable |inputs|::Table,
@@ -1305,9 +1308,9 @@ machine read_operations(
                     };
                     let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
                     let next_site: u64 = body.site_count;
-                    let site: DirectCallSite = match next_site < sites.length {
+                    let site: CallSite = match next_site < sites.length {
                         true -> sites[next_site],
-                        _ -> DirectCallSite { block: 0, operation: 0, callee: 0 }
+                        _ -> CallSite { .. }
                     };
                     mutable op: ScalarOperation = ScalarOperation {
                         id: prefix.value.operation_id,
@@ -1634,7 +1637,7 @@ machine call_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     op: @mutable ScalarOperation,
-    site: DirectCallSite,
+    site: CallSite,
     records: @mutable |inputs|::Table,
     arguments: @mutable [u64],
     locals: @mutable |local_records|::Locals,
@@ -1655,7 +1658,7 @@ machine call_operands(
     op.callee = target.id;
     op.argument_count = target.count;
     transition {
-        target.id == 0 || target.id != site.callee || site.operation != op.id || (!compact && !empty_lists(bytes, pos, 2)) -> false,
+        site.boundary != 0 || target.id == 0 || target.id != site.callee || site.operation != op.id || (!compact && !empty_lists(bytes, pos, 2)) -> false,
         op.kind != SCALAR_CALL && (!record_arguments(bytes, pos, op, records, locals, entry) || !count_is(bytes, pos, 0)) -> false,
         !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
         _ -> {
@@ -1877,7 +1880,7 @@ machine read_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     op: @mutable ScalarOperation,
-    site: DirectCallSite,
+    site: CallSite,
     records: @mutable |inputs|::Table,
     arguments: @mutable [u64],
     locals: @mutable |local_records|::Locals,
@@ -2589,7 +2592,7 @@ machine read_blocks(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     ops: @mutable [ScalarOperation],
-    sites: @[DirectCallSite],
+    sites: @[CallSite],
     arguments: @mutable [u64],
     table: @mutable ScalarBlocks,
     body: @mutable ScalarBodyResult
@@ -2610,7 +2613,7 @@ machine read_blocks(
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
         ops: @mutable [ScalarOperation],
-        sites: @[DirectCallSite],
+        sites: @[CallSite],
         arguments: @mutable [u64],
         table: @mutable ScalarBlocks,
         body: @mutable ScalarBodyResult,
@@ -4937,7 +4940,7 @@ public machine read(
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
-    sites: @[DirectCallSite],
+    sites: @[CallSite],
     arguments: @mutable [u64],
     argument_start: u64,
     table: @mutable ScalarBlocks
@@ -4972,7 +4975,7 @@ public machine read_for_linking(
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
-    sites: @[DirectCallSite],
+    sites: @[CallSite],
     arguments: @mutable [u64],
     argument_start: u64,
     table: @mutable ScalarBlocks,
@@ -5007,7 +5010,7 @@ public machine read_for_target(
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
-    sites: @[DirectCallSite],
+    sites: @[CallSite],
     arguments: @mutable [u64],
     argument_start: u64,
     table: @mutable ScalarBlocks,
@@ -5057,7 +5060,7 @@ public machine read_with_records(
     parameter_types: @mutable [u32],
     parameters: @mutable [ScalarValue],
     operations: @mutable [ScalarOperation],
-    sites: @[DirectCallSite],
+    sites: @[CallSite],
     arguments: @mutable [u64],
     argument_start: u64,
     table: @mutable ScalarBlocks,
@@ -5139,7 +5142,7 @@ data TailSites {
 machine read_formations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    sites: @[DirectCallSite],
+    sites: @[CallSite],
     owner: u64,
     tails: @mutable TailSites
 ) -> bool {
@@ -5328,7 +5331,7 @@ machine local_formation(
 machine formations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    sites: @[DirectCallSite],
+    sites: @[CallSite],
     site_index: u64
 ) -> bool
     requires site_index <= sites.length

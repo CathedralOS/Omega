@@ -475,7 +475,7 @@ public data ScalarGraph {
     has_entry_requirements: bool;
     obligation_owner_count: u32;
     rows: [GraphMachine; CATALOG_MACHINE_CAPACITY];
-    sites: [|body|::DirectCallSite; 1024];
+    sites: [|body|::CallSite; 1024];
     // Closure selection compacts rows, never the spans they own.
     progress: [bool; 1024];
 }
@@ -802,12 +802,14 @@ public machine decode_declaration_graph(
             let machines: u32 = (total -| boundaries.length) as u32;
             graph.count = machines as u64;
             transition {
-                !count.ok || total < boundaries.length || graph.count > graph.rows.length || total > declared.length -> false,
+                !count.ok || total < boundaries.length || boundaries.length > scratch.length || graph.count > graph.rows.length || total > declared.length ->
+                    false,
                 !declarations(bytes, p, identities.length, parameters, graph, @mutable declared[..total], 0) || !count_is(bytes, p, count.value) -> false,
                 |foundation|::require_unique_nonempty_identities(@declared[..total], @mutable scratch[..]) != |foundation|::ERR_OK -> false,
                 !headers(bytes, p, graph, identities, @declared[..total], 0) || !count_is(bytes, p, count.value) -> false,
-                !associations(bytes, p, graph, boundaries, @mutable declared[..total], 0) || !proof_plan(bytes, p, machines, graph) -> false,
-                _ -> count_is(bytes, p, machines) && summaries(bytes, p, graph, 0) && progress_scope(bytes, p, graph)
+                !associations(bytes, p, graph, boundaries, @mutable declared[..total], @mutable scratch[..boundaries.length], 0) || !proof_plan(bytes, p, machines, graph) ->
+                    false,
+                _ -> count_is(bytes, p, machines) && summaries(bytes, p, graph, @scratch[..boundaries.length], 0) && progress_scope(bytes, p, graph)
             }
         }
     }
@@ -907,7 +909,7 @@ machine progress_scope(
                         let site: u64 = row.first_call +| ordinal.value as u64;
                         transition {
                             ordinal.value as u64 >= row.call_count || site >= graph.sites.length || site >= graph.progress.length -> false,
-                            graph.sites[site].callee != callee || graph.progress[site] -> false,
+                            graph.sites[site].boundary != 0 || graph.sites[site].callee != callee || graph.progress[site] -> false,
                             _ -> {
                                 graph.progress[site] = true;
                                 edges(bytes, p, graph, owners, component, remaining - 1)
@@ -1002,6 +1004,7 @@ machine associations(
     graph: @mutable ScalarGraph,
     boundaries: @[|access|::BoundaryMachineRow],
     declared: @mutable [u64],
+    boundary_ids: @mutable [u64],
     index: u64
 ) -> bool
     requires index <= declared.length
@@ -1017,20 +1020,37 @@ machine associations(
             transition {
                 !owner.ok || !kind.ok || !target.ok || ordinal == 0 || ordinal > declared.length || target.value == 0 -> false,
                 declared[ordinal - 1] == 0 -> false,
-                ordinal <= graph.count && (kind.value != 1 || target.value != ordinal || ordinal > graph.rows.length) -> false,
-                ordinal > graph.count && (kind.value != 2 || !boundary_owner(boundaries, target.value, declared[ordinal - 1], 0)) -> false,
+                !bind_owner(graph, boundaries, boundary_ids, ordinal, kind.value, target.value, declared[ordinal - 1]) -> false,
                 _ -> {
-                    match ordinal <= graph.count && ordinal <= graph.rows.length {
-                        true -> {
-                            graph.rows[ordinal - 1].decl.
-                            machine = target.value;
-                        },
-                        false -> {}
-                    };
                     declared[ordinal - 1] = 0;
-                    associations(bytes, p, graph, boundaries, declared, index + 1)
+                    associations(bytes, p, graph, boundaries, declared, boundary_ids, index + 1)
                 }
             }
+        }
+    }
+
+    machine bind_owner(
+        graph: @mutable ScalarGraph,
+        boundaries: @[|access|::BoundaryMachineRow],
+        boundary_ids: @mutable [u64],
+        ordinal: u64,
+        kind: u8,
+        id: u64,
+        callable: u64
+    ) -> bool {
+        let index: u64 = ordinal -| 1;
+        let slot: u64 = index -| graph.count;
+        transition {
+            ordinal > 0 && index < graph.count && kind == 1 && id == ordinal && index < graph.rows.length -> {
+                graph.rows[index].decl.
+                machine = id;
+                true
+            },
+            ordinal > graph.count && kind == 2 && boundary_owner(boundaries, id, callable, 0) && slot < boundary_ids.length -> {
+                boundary_ids[slot] = id;
+                true
+            },
+            _ -> false
         }
     }
 
@@ -1170,6 +1190,7 @@ machine summaries(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
+    boundary_ids: @[u64],
     row_index: u64
 ) -> bool
     requires row_index <= graph.count
@@ -1188,8 +1209,8 @@ machine summaries(
                     graph.rows[row_index].first_call = first;
                     graph.rows[row_index].call_count = count;
                     graph.call_count = first + count;
-                    transition summary_calls(bytes, p, graph, first, first + count) && count_is(bytes, p, 0) {
-                        true -> summaries(bytes, p, graph, row_index + 1),
+                    transition summary_calls(bytes, p, graph, boundary_ids, first, first + count) && count_is(bytes, p, 0) {
+                        true -> summaries(bytes, p, graph, boundary_ids, row_index + 1),
                         _ -> false
                     }
                 }
@@ -1204,6 +1225,7 @@ machine summary_calls(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
+    boundary_ids: @[u64],
     site_index: u64,
     end: u64
 ) -> bool
@@ -1216,13 +1238,26 @@ machine summary_calls(
         _ -> {
             let target: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
             let ordinal: u64 = target.value as u64;
+            let index: u64 = ordinal -| 1;
+            let slot: u64 = index -| graph.count;
             transition {
-                !target.ok || ordinal == 0 || ordinal > graph.count || ordinal > graph.rows.length || !empty_lists(bytes, p, 3) -> false,
+                !target.ok || ordinal == 0 || (index >= graph.count && slot >= boundary_ids.length) || !empty_lists(bytes, p, 3) -> false,
                 _ -> {
+                    // An association identifies a logical boundary only. A
+                    // provider installation must supply its executable callee.
                     graph.progress[site_index] = false;
-                    graph.sites[site_index].callee = graph.rows[ordinal - 1].decl.
-                    machine;
-                    summary_calls(bytes, p, graph, site_index + 1, end)
+                    graph.sites[site_index] = |body|::CallSite {
+                        callee: match index < graph.count && index < graph.rows.length {
+                            true -> graph.rows[index].decl.machine,
+                            false -> 0
+                        },
+                        boundary: match index >= graph.count && slot < boundary_ids.length {
+                            true -> boundary_ids[slot],
+                            false -> 0
+                        },
+                        ..
+                    };
+                    summary_calls(bytes, p, graph, boundary_ids, site_index + 1, end)
                 }
             }
         }
@@ -1301,7 +1336,7 @@ machine behavior_rows(
             let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, p);
             transition {
                 !tag.ok -> false,
-                tag.value == 0 -> {
+                tag.value == 0 || tag.value == 1 -> {
                     transition site_index >= end || site_index >= graph.sites.length {
                         true -> false,
                         _ -> {
@@ -1312,7 +1347,13 @@ machine behavior_rows(
                                     let operation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
                                     graph.sites[site_index].block = block.value;
                                     graph.sites[site_index].operation = operation.value;
-                                    transition operation.ok && operation.value > previous && id_is(bytes, p, graph.sites[site_index].callee) {
+                                    let site: |body|::CallSite = graph.sites[site_index];
+                                    let target: u64 = match site.boundary != 0 {
+                                        true -> site.boundary,
+                                        false -> site.callee
+                                    };
+                                    transition operation.ok && operation.value > previous && (tag.value == 1) == (site.boundary != 0) && target != 0
+                                            && id_is(bytes, p, target) {
                                         true -> behavior_rows(bytes, p, graph, site_index + 1, end, operation.value, remaining - 1),
                                         _ -> false
                                     }
