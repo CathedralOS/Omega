@@ -5,7 +5,7 @@
 //     `projected_loan_shape`, `resolve_borrowed_argument_shape`,
 //     `validate_borrowed_argument_source`, and `validate_borrowed_argument`
 
-use normalized_foreign.omg as nf;
+use abi/normalized_foreign.omg as nf;
 
 public const ARG_KIND_SCALAR: u8 = 0u8;
 public const ARG_KIND_STRUCTURAL: u8 = 1u8;
