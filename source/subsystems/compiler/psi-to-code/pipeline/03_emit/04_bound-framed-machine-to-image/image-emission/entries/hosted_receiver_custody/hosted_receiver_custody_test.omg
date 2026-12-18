@@ -1,8 +1,16 @@
 use hosted_receiver_custody.omg as hrc;
 
+public data HostedReceiverCustodyTestFn = machine() crashes? Trap;
+
 public trait HostedReceiverCustodyTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_hosted_receiver_custody_test<const Test: HostedReceiverCustodyTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(

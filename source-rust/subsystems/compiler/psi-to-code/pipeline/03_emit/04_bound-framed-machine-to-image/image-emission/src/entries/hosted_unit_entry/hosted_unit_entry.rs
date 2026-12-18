@@ -233,16 +233,49 @@ pub(crate) fn unique_region(
     output: &image::EmittedImageOutput,
 ) -> bool {
     let name = native_object::object_symbol_name(object, symbol);
-    output
-        .executable_regions
-        .regions
+    unique_region_in_slice(
+        &output.executable_regions.regions,
+        name,
+        offset,
+        byte_count,
+        |region| {
+            (
+                region.origin,
+                region.symbol.as_str(),
+                region.section_offset,
+                region.byte_count,
+            )
+        },
+    )
+}
+
+fn unique_region_in_slice<R>(
+    regions: &[R],
+    name: &str,
+    offset: usize,
+    byte_count: usize,
+    fields: impl Fn(&R) -> (image::FinalExecutableRegionOrigin, &str, usize, usize),
+) -> bool {
+    let matches = |region: &R| {
+        let (origin, symbol, section_offset, region_bytes) = fields(region);
+        origin == image::FinalExecutableRegionOrigin::CompilerFunction
+            && symbol == name
+            && section_offset == offset
+            && region_bytes == byte_count
+    };
+    if regions.is_sorted_by_key(|region| fields(region).2) {
+        let start = regions.partition_point(|region| fields(region).2 < offset);
+        return regions[start..]
+            .iter()
+            .take_while(|region| fields(region).2 == offset)
+            .filter(|region| matches(region))
+            .take(2)
+            .count()
+            == 1;
+    }
+    regions
         .iter()
-        .filter(|region| {
-            region.origin == image::FinalExecutableRegionOrigin::CompilerFunction
-                && region.symbol == name
-                && region.section_offset == offset
-                && region.byte_count == byte_count
-        })
+        .filter(|region| matches(region))
         .take(2)
         .count()
         == 1
@@ -509,3 +542,66 @@ pub(crate) fn main_points_to(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod unique_region_tests {
+    use super::unique_region_in_slice;
+    use image::FinalExecutableRegionOrigin;
+
+    type Row = (FinalExecutableRegionOrigin, &'static str, usize, usize);
+
+    fn fields(row: &Row) -> (FinalExecutableRegionOrigin, &str, usize, usize) {
+        (row.0, row.1, row.2, row.3)
+    }
+
+    #[test]
+    fn unique_region_in_slice_handles_sorted_duplicates_and_unsorted_tables() {
+        let sorted: [Row; 4] = [
+            (FinalExecutableRegionOrigin::CompilerFunction, "a", 0, 16),
+            (FinalExecutableRegionOrigin::ImportThunk, "entry", 16, 20),
+            (
+                FinalExecutableRegionOrigin::CompilerFunction,
+                "entry",
+                16,
+                20,
+            ),
+            (FinalExecutableRegionOrigin::CompilerFunction, "b", 64, 8),
+        ];
+        assert!(unique_region_in_slice(&sorted, "entry", 16, 20, fields));
+        assert!(!unique_region_in_slice(&sorted, "entry", 16, 24, fields));
+        assert!(!unique_region_in_slice(&sorted, "missing", 16, 20, fields));
+
+        let sorted_dup: [Row; 2] = [
+            (
+                FinalExecutableRegionOrigin::CompilerFunction,
+                "entry",
+                16,
+                20,
+            ),
+            (
+                FinalExecutableRegionOrigin::CompilerFunction,
+                "entry",
+                16,
+                20,
+            ),
+        ];
+        assert!(!unique_region_in_slice(
+            &sorted_dup,
+            "entry",
+            16,
+            20,
+            fields
+        ));
+
+        let unsorted: [Row; 2] = [
+            (FinalExecutableRegionOrigin::CompilerFunction, "b", 64, 8),
+            (
+                FinalExecutableRegionOrigin::CompilerFunction,
+                "entry",
+                16,
+                20,
+            ),
+        ];
+        assert!(unique_region_in_slice(&unsorted, "entry", 16, 20, fields));
+    }
+}

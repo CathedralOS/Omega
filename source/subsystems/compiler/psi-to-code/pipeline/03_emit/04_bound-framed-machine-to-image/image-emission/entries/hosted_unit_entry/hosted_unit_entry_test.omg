@@ -1,8 +1,16 @@
 use hosted_unit_entry.omg as hue;
 
+public data HostedUnitEntryTestFn = machine() crashes? Trap;
+
 public trait HostedUnitEntryTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_hosted_unit_entry_test<const Test: HostedUnitEntryTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(
@@ -325,4 +333,29 @@ public machine test_fail_closed_targets_and_binary_header_bounds()
     put_u64_le(@mutable elf[..], 80u64, |hue|::MAX_U64 - 8u64);
     put_u64_le(@mutable elf[..], 96u64, 8u64);
     assert_true(!|hue|::elf_entry_points_to(@elf[..], 62u16, |hue|::MAX_U64, 16u64, @elf_shim[..]));
+}
+
+public machine test_unique_compiler_region_soa()
+    satisfies HostedUnitEntryTests::run
+    crashes? Trap
+{
+    let origins: [u8; 4] = [1u8, 0u8, 1u8, 1u8];
+    let offsets: [u64; 4] = [0u64, 16u64, 16u64, 64u64];
+    let byte_counts: [u64; 4] = [16u64, 20u64, 20u64, 8u64];
+    let hashes: [u64; 4] = [10u64, 20u64, 20u64, 30u64];
+
+    assert_true(|hue|::regions_sorted_by_offset_soa(@offsets[..]));
+    assert_true(|hue|::has_unique_compiler_region_soa(@origins[..], @offsets[..], @byte_counts[..], @hashes[..], 16u64, 20u64, 20u64));
+    assert_true(!|hue|::has_unique_compiler_region_soa(@origins[..], @offsets[..], @byte_counts[..], @hashes[..], 16u64, 24u64, 20u64));
+    assert_true(!|hue|::has_unique_compiler_region_soa(@origins[..], @offsets[..], @byte_counts[..], @hashes[..], 32u64, 20u64, 20u64));
+
+    let dup_origins: [u8; 2] = [1u8, 1u8];
+    let dup_offsets: [u64; 2] = [16u64, 16u64];
+    let dup_counts: [u64; 2] = [20u64, 20u64];
+    let dup_hashes: [u64; 2] = [20u64, 20u64];
+    assert_true(!|hue|::has_unique_compiler_region_soa(@dup_origins[..], @dup_offsets[..], @dup_counts[..], @dup_hashes[..], 16u64, 20u64, 20u64));
+
+    let unsorted_offsets: [u64; 2] = [64u64, 16u64];
+    assert_true(!|hue|::regions_sorted_by_offset_soa(@unsorted_offsets[..]));
+    assert_true(!|hue|::has_unique_compiler_region_soa(@dup_origins[..], @unsorted_offsets[..], @dup_counts[..], @dup_hashes[..], 16u64, 20u64, 20u64));
 }

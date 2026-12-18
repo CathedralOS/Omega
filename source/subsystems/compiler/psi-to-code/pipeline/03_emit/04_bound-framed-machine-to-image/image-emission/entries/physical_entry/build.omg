@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_physical_entry" };
-    _ = builder.tests.group::<|petest|::PhysicalEntryTests::run>();
+    _ = builder.tests.group::<|petest|::PhysicalEntryTests::run, |petest|::run_physical_entry_test>();
 }

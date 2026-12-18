@@ -9,6 +9,39 @@ use diagnostics::Diagnostic;
 
 use super::{HostedEntryPartitions, invalid, recipe_index_for_runtime_position};
 
+fn resolve_import_thunk_addresses<R, const N: usize>(
+    regions: &[R],
+    text_address: u64,
+    names: &[String; N],
+    invalid: &dyn Fn() -> Diagnostic,
+    fields: impl Fn(&R) -> (image::FinalExecutableRegionOrigin, &str, usize),
+) -> Result<[u64; N], Diagnostic> {
+    let mut found = [None; N];
+    for region in regions {
+        let (origin, symbol, section_offset) = fields(region);
+        if origin != image::FinalExecutableRegionOrigin::ImportThunk {
+            continue;
+        }
+        for (slot, name) in found.iter_mut().zip(names.iter()) {
+            if symbol == *name {
+                if slot.is_some() {
+                    return Err(invalid());
+                }
+                *slot = Some(
+                    text_address
+                        .checked_add(section_offset as u64)
+                        .ok_or_else(invalid)?,
+                );
+            }
+        }
+    }
+    let mut addresses = [0u64; N];
+    for (slot, resolved) in addresses.iter_mut().zip(found) {
+        *slot = resolved.ok_or_else(invalid)?;
+    }
+    Ok(addresses)
+}
+
 fn windows_receiver_import_addresses(
     target: target::NativeTarget,
     output: &image::EmittedImageOutput,
@@ -16,24 +49,16 @@ fn windows_receiver_import_addresses(
 ) -> Result<[u64; machine_code::hosted_entry::WINDOWS_RECEIVER_IMPORTS.len()], Diagnostic> {
     let locators = machine_code::hosted_entry::windows_receiver_import_locators(target)
         .map_err(|_| invalid())?;
-    let mut addresses = [0u64; machine_code::hosted_entry::WINDOWS_RECEIVER_IMPORTS.len()];
-    for (slot, locator) in addresses.iter_mut().zip(locators) {
-        let name = native_object::normalized_foreign_import_symbol_name(&locator);
-        let mut matching = output.executable_regions.regions.iter().filter(|region| {
-            region.origin == image::FinalExecutableRegionOrigin::ImportThunk
-                && region.symbol == name
-        });
-        let region = matching.next().ok_or_else(invalid)?;
-        if matching.next().is_some() {
-            return Err(invalid());
-        }
-        *slot = output
-            .final_image_layout
-            .text_address
-            .checked_add(region.section_offset as u64)
-            .ok_or_else(invalid)?;
-    }
-    Ok(addresses)
+    let names = std::array::from_fn(|index| {
+        native_object::normalized_foreign_import_symbol_name(&locators[index])
+    });
+    resolve_import_thunk_addresses(
+        &output.executable_regions.regions,
+        output.final_image_layout.text_address,
+        &names,
+        invalid,
+        |region| (region.origin, region.symbol.as_str(), region.section_offset),
+    )
 }
 
 fn expected_addresses(
@@ -196,4 +221,49 @@ pub(super) fn validate_x86_64(
         return Err(invalid());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod import_lookup_tests {
+    use super::resolve_import_thunk_addresses;
+    use diagnostics::Diagnostic;
+    use image::FinalExecutableRegionOrigin;
+
+    type Row = (FinalExecutableRegionOrigin, &'static str, usize);
+
+    fn invalid() -> Diagnostic {
+        Diagnostic::error("invalid")
+    }
+
+    fn fields(row: &Row) -> (FinalExecutableRegionOrigin, &str, usize) {
+        (row.0, row.1, row.2)
+    }
+
+    #[test]
+    fn resolves_all_import_thunks_in_single_pass_and_rejects_missing_or_duplicates() {
+        let names = ["imp_a".to_string(), "imp_b".to_string()];
+        let regions: [Row; 3] = [
+            (FinalExecutableRegionOrigin::CompilerFunction, "imp_a", 0),
+            (FinalExecutableRegionOrigin::ImportThunk, "imp_b", 32),
+            (FinalExecutableRegionOrigin::ImportThunk, "imp_a", 16),
+        ];
+        assert_eq!(
+            resolve_import_thunk_addresses(&regions, 0x1000, &names, &invalid, fields).unwrap(),
+            [0x1010, 0x1020]
+        );
+
+        let missing: [Row; 1] = [(FinalExecutableRegionOrigin::ImportThunk, "imp_a", 16)];
+        assert!(
+            resolve_import_thunk_addresses(&missing, 0x1000, &names, &invalid, fields).is_err()
+        );
+
+        let duplicate: [Row; 3] = [
+            (FinalExecutableRegionOrigin::ImportThunk, "imp_a", 16),
+            (FinalExecutableRegionOrigin::ImportThunk, "imp_a", 24),
+            (FinalExecutableRegionOrigin::ImportThunk, "imp_b", 32),
+        ];
+        assert!(
+            resolve_import_thunk_addresses(&duplicate, 0x1000, &names, &invalid, fields).is_err()
+        );
+    }
 }

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_hosted_receiver_instructions" };
-    _ = builder.tests.group::<|hritest|::HostedReceiverInstructionsTests::run>();
+    _ = builder.tests.group::<|hritest|::HostedReceiverInstructionsTests::run, |hritest|::run_hosted_receiver_instructions_test>();
 }

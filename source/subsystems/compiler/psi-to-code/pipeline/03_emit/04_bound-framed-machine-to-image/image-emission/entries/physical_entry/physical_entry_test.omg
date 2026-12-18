@@ -1,8 +1,16 @@
 use physical_entry.omg as pe;
 
+public data PhysicalEntryTestFn = machine() crashes? Trap;
+
 public trait PhysicalEntryTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_physical_entry_test<const Test: PhysicalEntryTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(
