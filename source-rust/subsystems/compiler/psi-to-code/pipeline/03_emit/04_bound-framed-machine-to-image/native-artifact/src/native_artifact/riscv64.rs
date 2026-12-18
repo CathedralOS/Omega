@@ -5,6 +5,7 @@ use super::{FinishedNativeImage, NativeImageProviders, RequestedNativeArtifact};
 use crate::{TerminalRuntimeProvisions, native_artifact_error};
 use diagnostics::{Diagnostic, NativeRefusalKind};
 use std::sync::Arc;
+use target_vocabulary::publication::SemanticEmissionFacts;
 use terminal_codec::CanonicalTerminalArtifact;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +24,7 @@ pub struct Riscv64Executable {
     psi: Arc<CanonicalTerminalArtifact>,
     providers: NativeImageProviders,
     output: Box<image::ExecutableImageOutput>,
+    publication: Option<Box<SemanticEmissionFacts>>,
     identity: Riscv64ExecutableIdentity,
 }
 
@@ -42,6 +44,7 @@ impl FinishedNativeImage {
         text: Vec<u8>,
         providers: NativeImageProviders,
         runtime: Option<TerminalRuntimeProvisions>,
+        publication: Option<Box<SemanticEmissionFacts>>,
     ) -> Result<Self, Vec<Diagnostic>> {
         if providers.profile != target::TargetProfile::LinuxRiscv64
             || providers.psi != psi.view().identity()
@@ -67,6 +70,7 @@ impl FinishedNativeImage {
             psi,
             providers,
             output: Box::new(output),
+            publication,
             identity,
         };
         Ok(Self {
@@ -92,6 +96,10 @@ fn executable_identity(
 }
 
 impl Riscv64Executable {
+    pub fn audit_publication(&self) -> Option<&SemanticEmissionFacts> {
+        self.publication.as_deref()
+    }
+
     pub fn validate(&self) -> Result<(), Diagnostic> {
         let summary = image::verify_elf64_image(self.bytes()).map_err(|error| {
             Diagnostic::error(format!("invalid RISC-V executable: {error}"))

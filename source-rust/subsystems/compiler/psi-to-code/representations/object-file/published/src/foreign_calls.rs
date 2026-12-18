@@ -374,7 +374,8 @@ fn place_foreign_call_with_cache(
     let (x86_floating_control, aarch64_floating_control) = match section.target.architecture {
         target::Architecture::X86_64 => (control, None),
         target::Architecture::Aarch64 => (None, control),
-        target::Architecture::Riscv64 | target::Architecture::Alpha
+        target::Architecture::Riscv64
+        | target::Architecture::Alpha
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => (None, None),
     };

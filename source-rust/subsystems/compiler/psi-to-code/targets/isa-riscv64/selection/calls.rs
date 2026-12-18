@@ -173,6 +173,11 @@ impl Selector {
         }
         for argument in &call.structural_arguments {
             if binding.number != 64
+                || !matches!(
+                    argument.access,
+                    terminal_psi::StructuralAccess::SharedBorrow
+                        | terminal_psi::StructuralAccess::MutableBorrow
+                )
                 || !argument.indices.is_empty()
                 || !argument.path.is_empty()
                 || argument.source_byte_offset != 0
@@ -180,11 +185,20 @@ impl Selector {
             {
                 return Err("linux_riscv64 requires an unprojected scalar write buffer".into());
             }
-            self.unary(
-                Operation::AddressLocal(self.local(argument.place)?),
-                Fixed(A0 + 1),
+            let local = self.local(argument.place)?;
+            self.unary(Operation::AddressLocal(local), Fixed(A0 + 1), NONE);
+            // A borrowed scalar authorizes only its declared extent. A
+            // syscall count must never expose padding or the next frame slot.
+            let in_bounds = self.label();
+            self.constant(TEMP, i64::from(self.locals[local].1));
+            self.emit(
+                Operation::Branch(Condition::GreaterEqualUnsigned, in_bounds),
                 NONE,
+                TEMP,
+                Fixed(A0 + 2),
             );
+            self.simple(Operation::Trap);
+            self.simple(Operation::Label(in_bounds));
             assigned |= 2;
         }
         if assigned != (1 << expected) - 1

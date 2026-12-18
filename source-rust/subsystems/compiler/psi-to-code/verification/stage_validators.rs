@@ -66,7 +66,10 @@ impl StageValidator {
                     Diagnostic::error("missing retained RISC-V target operations")
                 })?;
                 let plan = original.target_for_correspondence().execution_plan().plan();
-                if plan.psi != executable.psi_artifact().view().identity()
+                if executable
+                    .audit_publication()
+                    .is_none_or(|facts| !original.belongs_to(facts))
+                    || plan.psi != executable.psi_artifact().view().identity()
                     || plan.entry != executable.entry()
                     || plan.target != target::NativeTarget::linux_riscv64()
                 {

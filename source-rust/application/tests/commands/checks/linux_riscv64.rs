@@ -5,6 +5,14 @@ use super::project;
 use std::fs;
 use std::path::Path;
 
+fn program_source(root: &Path) -> &'static str {
+    if root.join("build.omg").exists() {
+        "build.omg"
+    } else {
+        "main.omg"
+    }
+}
+
 fn build(root: &Path) -> std::process::Output {
     project::omega(
         root,
@@ -15,12 +23,12 @@ fn build(root: &Path) -> std::process::Output {
             "--every-validator",
             "--build-dir",
             "out",
-            "main.omg",
+            program_source(root),
         ],
     )
 }
 
-fn check_program(case: &str, files: &[(&str, &str)], stdout: &[u8]) {
+fn check_program(case: &str, files: &[(&str, &str)], stdout: &[u8], expected_exit: Option<i32>) {
     let directory = project::stage(case, files);
     let root = directory.path();
     let psi = project::omega(
@@ -33,16 +41,22 @@ fn check_program(case: &str, files: &[(&str, &str)], stdout: &[u8]) {
             "100000",
             "--outputs",
             "observed",
-            "main.omg",
+            program_source(root),
         ],
     );
     assert_eq!(psi.status.code(), Some(0), "{case}: {psi:?}");
     let observed = root.join("observed");
     let psi_stdout = fs::read(observed.join("stdout")).unwrap();
     let psi_stderr = fs::read(observed.join("stderr")).unwrap();
+    // With --outputs the CLI reports whether it wrote the observations. The
+    // guest's termination and exit status live in the observation itself.
+    let termination = match expected_exit {
+        Some(code) => format!("psi\texit\t{code}\n"),
+        None => "psi\treturn\n".to_owned(),
+    };
     assert_eq!(
         fs::read_to_string(observed.join("termination.tsv")).unwrap(),
-        "psi\treturn\n",
+        termination,
         "{case}: {psi:?}"
     );
     assert_eq!(psi_stdout, stdout, "{case}: {psi:?}");
@@ -50,6 +64,11 @@ fn check_program(case: &str, files: &[(&str, &str)], stdout: &[u8]) {
 
     let compiler = build(root);
     assert!(compiler.status.success(), "{case}: {compiler:?}");
+    assert!(
+        String::from_utf8_lossy(&compiler.stdout).lines().any(|line|
+            line == "stage validator TargetOperationCorrespondence (target linux_riscv64, stage target operations): passed"),
+        "{case}: {compiler:?}"
+    );
     let executable = root.join("out/omega-program");
     let bytes = fs::read(&executable).unwrap();
     assert_eq!(&bytes[..7], b"\x7fELF\x02\x01\x01");
@@ -68,7 +87,7 @@ fn check_program(case: &str, files: &[(&str, &str)], stdout: &[u8]) {
     if let Some(native) = execute(&executable) {
         assert_eq!(
             native.status.code(),
-            psi.status.code(),
+            Some(expected_exit.unwrap_or(0)),
             "{case}: {native:?}"
         );
         assert_eq!(native.stdout, psi_stdout, "{case}: {native:?}");
@@ -108,6 +127,7 @@ fn scalar_calls_branches_and_ranked_loop() {
             include_str!("../../fixtures/riscv64/positive/scalar/main.omg"),
         )],
         b"",
+        None,
     );
 }
 
@@ -120,6 +140,20 @@ fn lp64d_stack_arguments_and_signed_division() {
             include_str!("../../fixtures/riscv64/positive/stack_arguments/main.omg"),
         )],
         b"",
+        None,
+    );
+}
+
+#[test]
+fn unsigned_words_survive_spills_and_stack_arguments() {
+    check_program(
+        "riscv64-pressure",
+        &[(
+            "main.omg",
+            include_str!("../../fixtures/riscv64/positive/pressure/main.omg"),
+        )],
+        b"",
+        None,
     );
 }
 
@@ -138,6 +172,26 @@ fn linux_write_and_exit() {
             ),
         ],
         b"Hello, world!\n",
+        None,
+    );
+}
+
+#[test]
+fn process_exit_preserves_a_nonzero_status() {
+    check_program(
+        "riscv64-process-exit",
+        &[
+            (
+                "main.omg",
+                include_str!("../../fixtures/riscv64/positive/process_exit/main.omg"),
+            ),
+            (
+                "build.omg",
+                include_str!("../../fixtures/riscv64/positive/process_exit/build.omg"),
+            ),
+        ],
+        b"",
+        Some(23),
     );
 }
 

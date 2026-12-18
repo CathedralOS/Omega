@@ -1,0 +1,17 @@
+// Twelve simultaneously live parameters force a spill and four stack arguments.
+machine combine(
+    first: u32, second: u32, third: u32, fourth: u32,
+    fifth: u32, sixth: u32, seventh: u32, eighth: u32,
+    ninth: u32, tenth: u32, eleventh: u32, twelfth: u32
+) -> u32 {
+    first +% second +% third +% fourth +% fifth +% sixth
+        +% seventh +% eighth +% ninth +% tenth +% eleventh +% twelfth
+}
+
+machine main() crashes? Trap {
+    let total: u32 = combine(4294967295, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 2147483648);
+    transition total == 2147483712 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}

@@ -60,6 +60,8 @@ impl Options {
                             .into_iter()
                             .filter(|profile| {
                                 matches!(profile.platform_family(), Linux | Macos | Windows)
+                                    && target::NativeTarget::hosted_targets()
+                                        .contains(&profile.native_target())
                             })
                             .collect::<Vec<_>>(),
                     );

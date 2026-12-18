@@ -23,6 +23,11 @@ pub(super) fn produce<'contract>(
             "linux_riscv64 cannot link native providers or callbacks",
         )]);
     }
+    // Preserve the fresh publication origin only for an explicit stage audit.
+    let publication = root
+        .replay
+        .as_ref()
+        .map(|_| Box::new(root.plan.semantic_facts().clone()));
     let (framed, retained) = prepare_register_body(
         root,
         observation,
@@ -44,7 +49,13 @@ pub(super) fn produce<'contract>(
         }))
     });
     observation.enter(NativePipelineStage::ImageEmission);
-    let image = FinishedNativeImage::from_riscv64(Arc::clone(artifact), text, providers, runtime)?;
+    let image = FinishedNativeImage::from_riscv64(
+        Arc::clone(artifact),
+        text,
+        providers,
+        runtime,
+        publication,
+    )?;
     let inputs = RetainedStageInputs::from_scalar_target(retained);
     Ok(Produced::Image(image, inputs))
 }

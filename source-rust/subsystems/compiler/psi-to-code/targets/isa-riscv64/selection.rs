@@ -29,7 +29,7 @@ const SECOND: Register = Fixed(6);
 struct Selector {
     machine: MachineId,
     code: Vec<Selected>,
-    locals: Vec<PlaceId>,
+    locals: Vec<(PlaceId, u32)>,
     parallel_slots: usize,
     label_count: usize,
 }
@@ -83,7 +83,12 @@ impl Selector {
         let mut locals = function
             .instructions()
             .filter_map(|instruction| match &instruction.kind {
-                Kind::EstablishPrimitiveLocal { result, .. } => Some(result.place),
+                Kind::EstablishPrimitiveLocal { result, shape, .. }
+                | Kind::EstablishStructuralLocal { result, shape }
+                    if (1..=8).contains(&shape.byte_size) =>
+                {
+                    Some((result.place, shape.byte_size))
+                }
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -164,7 +169,7 @@ impl Selector {
 
     fn local(&self, place: PlaceId) -> Result<usize, String> {
         self.locals
-            .binary_search(&place)
+            .binary_search_by_key(&place, |&(identity, _)| identity)
             .map_err(|_| format!("unsupported linux_riscv64 storage for {place:?}"))
     }
 
@@ -206,6 +211,23 @@ impl Selector {
         match &instruction.kind {
             Kind::Call(call) => self.call(call, result)?,
             Kind::NormalizedForeignCall(call) => self.syscall(call, result)?,
+            // An uninitialized primitive owns one word of storage. Its first
+            // write can arrive separately when the address escapes to ecall.
+            Kind::EstablishStructuralLocal { shape, .. } if (1..=8).contains(&shape.byte_size) => {}
+            Kind::WriteOnlyPrimitiveStore {
+                destination,
+                path,
+                value,
+                byte_offset: 0,
+                byte_size,
+                indices,
+            } if path.is_empty() && indices.is_empty() => {
+                let local = self.local(destination.place())?;
+                if self.locals[local].1 != u32::from(*byte_size) {
+                    return Err("linux_riscv64 requires a whole scalar store".into());
+                }
+                self.emit(Operation::StoreLocal(local), NONE, NONE, Value(value.value));
+            }
             Kind::EstablishPrimitiveLocal { result, value, .. } => self.emit(
                 Operation::StoreLocal(self.local(result.place)?),
                 NONE,
@@ -328,6 +350,17 @@ impl Selector {
             }
             Terminator::InvokeNoNormal { call, .. } => {
                 self.call(call, None)?;
+                self.simple(Operation::Trap);
+            }
+            Terminator::ExternalCompletion {
+                binding: ExternalCompletionBinding::Checked { .. },
+                structural_arguments,
+                ..
+            } if structural_arguments.is_empty() => {
+                let call = terminator
+                    .checked_completion_call()
+                    .ok_or("missing checked process completion")?;
+                self.call(&call, None)?;
                 self.simple(Operation::Trap);
             }
             Terminator::ExternalCompletion {
