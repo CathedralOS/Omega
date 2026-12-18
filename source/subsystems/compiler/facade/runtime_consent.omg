@@ -99,6 +99,19 @@ public data AcceptedSemanticBinding [copy] {
     permissions: [ServiceTerminalAuthorityPermission; 8];
 }
 
+// Unbounded flat-CSR counterpart of `AcceptedSemanticBinding`: indexes
+// `permission_start..permission_start + permission_count` in a caller-owned
+// `ServiceTerminalAuthorityPermission` slice.
+public data AcceptedSemanticBindingSlice [copy] {
+    role: u8;
+    package_identity: Digest32;
+    declaration_path: TextSpan;
+    normalized_schema_digest: Digest32;
+    provider_plan_digest: Digest32;
+    permission_start: u64;
+    permission_count: u64;
+}
+
 public data ReviewedServiceDeclarationResult [copy] {
     ok: bool;
     symbol_id: u64;
@@ -181,6 +194,19 @@ public data RuntimeServiceDeclarationRecord [copy] {
     service_identity: PackageReviewNominalIdentity;
     requirement_count: u64;
     requirements: [RuntimeServiceRequirementRow; 8];
+}
+
+// Unbounded flat-CSR counterpart of `RuntimeServiceDeclarationRecord`: indexes
+// `requirement_start..requirement_start + requirement_count` in a caller-owned
+// `RuntimeServiceRequirementRow` slice.
+public data RuntimeServiceDeclarationSlice [copy] {
+    declaration_path: TextSpan;
+    package_identity: Digest32;
+    is_process_exit_service: bool;
+    has_service_identity: bool;
+    service_identity: PackageReviewNominalIdentity;
+    requirement_start: u64;
+    requirement_count: u64;
 }
 
 public data RuntimeServicePermission [copy] {
@@ -752,29 +778,39 @@ machine compare_realized_rows(
     }
 }
 
-// Build a sorted, duplicate-free receiver permission table from raw permission rows.
-public machine realized_service_permissions_new(
+// Build a sorted, duplicate-free receiver permission table into a caller-owned
+// slice with no fixed row cap; fails closed with
+// `CONSENT_ERROR_PERMISSIONS_CAPACITY_EXCEEDED` if `rows.length > output.length`.
+public machine realized_service_permissions_new_slice(
     rows: @[ServiceTerminalAuthorityPermission],
     identities: @[TextSpan],
     identity_text_pool: @[u8],
-    output: @mutable RealizedServicePermissions
+    output: @mutable [RealizedPermissionRow],
+    out_count: @mutable u64
 ) -> u32
     reaches none
 {
-    output.row_count = 0u64;
-    match rows.length <= MAX_REALIZED_PERMISSIONS {
+    $out_count = 0u64;
+    match rows.length <= output.length {
         false -> CONSENT_ERROR_PERMISSIONS_CAPACITY_EXCEEDED,
         true -> {
             let copy_status: u32 = populate_rows(rows, identities, 0u64, output);
             match copy_status == CONSENT_OK {
                 false -> copy_status,
                 true -> {
-                    let count: u64 = output.row_count;
-                    match count > 1u64 && count <= MAX_REALIZED_PERMISSIONS {
+                    let count: u64 = rows.length;
+                    let dup_status: u32 = match count > 1u64 {
                         false -> CONSENT_OK,
                         true -> {
                             sort_rows(output, identity_text_pool, 1u64, count);
-                            check_duplicates(output, identity_text_pool, 0u64, count)
+                            check_duplicates(output, identity_text_pool, 1u64, count)
+                        }
+                    };
+                    match dup_status == CONSENT_OK {
+                        false -> dup_status,
+                        true -> {
+                            $out_count = count;
+                            CONSENT_OK
                         }
                     }
                 }
@@ -786,11 +822,10 @@ public machine realized_service_permissions_new(
         input_rows: @[ServiceTerminalAuthorityPermission],
         identity_table: @[TextSpan],
         row_index: u64,
-        destination: @mutable RealizedServicePermissions
+        destination: @mutable [RealizedPermissionRow]
     ) -> u32
         reaches none
-        requires row_index <= input_rows.length && input_rows.length <= MAX_REALIZED_PERMISSIONS
-        requires destination.row_count == row_index
+        requires row_index <= input_rows.length && input_rows.length <= destination.length
         terminates by input_rows.length - row_index
     {
         match row_index < input_rows.length {
@@ -805,12 +840,11 @@ public machine realized_service_permissions_new(
                         match requirement_span.length == 0u32 {
                             true -> CONSENT_ERROR_MISSING_REQUIREMENT_ID,
                             false -> {
-                                destination.rows[row_index] = RealizedPermissionRow {
+                                destination[row_index] = RealizedPermissionRow {
                                     service_schema: permission.service_schema,
                                     requirement_text: requirement_span,
                                     permitted: permission.permitted
                                 };
-                                destination.row_count = row_index + 1u64;
                                 populate_rows(input_rows, identity_table, row_index + 1u64, destination)
                             }
                         }
@@ -821,13 +855,13 @@ public machine realized_service_permissions_new(
     }
 
     machine sort_rows(
-        table: @mutable RealizedServicePermissions,
+        table: @mutable [RealizedPermissionRow],
         text_pool: @[u8],
         sorted_count: u64,
         total_count: u64
     )
         reaches none
-        requires sorted_count <= total_count && total_count <= MAX_REALIZED_PERMISSIONS
+        requires sorted_count <= total_count && total_count <= table.length
         terminates by total_count - sorted_count
     {
         match sorted_count < total_count {
@@ -840,25 +874,25 @@ public machine realized_service_permissions_new(
     }
 
     machine sift_down(
-        table: @mutable RealizedServicePermissions,
+        table: @mutable [RealizedPermissionRow],
         text_pool: @[u8],
         cursor: u64
     )
         reaches none
-        requires cursor < MAX_REALIZED_PERMISSIONS
+        requires cursor < table.length
         terminates by cursor
     {
         match cursor > 0u64 {
             false -> {},
             true -> {
                 let previous_index: u64 = cursor - 1u64;
-                let previous_row: RealizedPermissionRow = table.rows[previous_index];
-                let current_row: RealizedPermissionRow = table.rows[cursor];
+                let previous_row: RealizedPermissionRow = table[previous_index];
+                let current_row: RealizedPermissionRow = table[cursor];
                 match compare_realized_rows(previous_row, current_row, text_pool) == ORDERING_GREATER {
                     false -> {},
                     true -> {
-                        table.rows[previous_index] = current_row;
-                        table.rows[cursor] = previous_row;
+                        table[previous_index] = current_row;
+                        table[cursor] = previous_row;
                         sift_down(table, text_pool, previous_index)
                     }
                 }
@@ -867,21 +901,20 @@ public machine realized_service_permissions_new(
     }
 
     machine check_duplicates(
-        table: @RealizedServicePermissions,
+        table: @[RealizedPermissionRow],
         text_pool: @[u8],
         pair_index: u64,
         total_count: u64
     ) -> u32
         reaches none
-        requires total_count >= 2u64 && total_count <= MAX_REALIZED_PERMISSIONS
-        requires pair_index <= total_count - 1u64
-        terminates by total_count - 1u64 - pair_index
+        requires total_count <= table.length && pair_index >= 1u64 && pair_index <= total_count
+        terminates by total_count - pair_index
     {
-        match pair_index < total_count - 1u64 {
+        match pair_index < total_count {
             false -> CONSENT_OK,
             true -> {
-                let first_row: RealizedPermissionRow = table.rows[pair_index];
-                let second_row: RealizedPermissionRow = table.rows[pair_index + 1u64];
+                let first_row: RealizedPermissionRow = table[pair_index - 1u64];
+                let second_row: RealizedPermissionRow = table[pair_index];
                 match compare_realized_rows(first_row, second_row, text_pool) == ORDERING_EQUAL {
                     true -> CONSENT_ERROR_DUPLICATE_RECEIVER_PERMISSION,
                     false -> check_duplicates(table, text_pool, pair_index + 1u64, total_count)
@@ -891,10 +924,26 @@ public machine realized_service_permissions_new(
     }
 }
 
-// 1:1 port of `lookup_realized_permission`: checks first, last, then binary
-// searches the interior slice.
-public machine lookup_realized_permission(
-    realized: @RealizedServicePermissions,
+// Build a sorted, duplicate-free receiver permission table from raw permission rows.
+public machine realized_service_permissions_new(
+    rows: @[ServiceTerminalAuthorityPermission],
+    identities: @[TextSpan],
+    identity_text_pool: @[u8],
+    output: @mutable RealizedServicePermissions
+) -> u32
+    reaches none
+{
+    mutable count: u64 = 0u64;
+    let status: u32 = realized_service_permissions_new_slice(rows, identities, identity_text_pool, @mutable output.rows[..], @mutable count);
+    output.row_count = count;
+    status
+}
+
+// Unbounded slice-backed lookup mirroring `lookup_realized_permission`: checks
+// first, last, then binary searches the interior slice.
+public machine lookup_realized_permission_slice(
+    rows: @[RealizedPermissionRow],
+    count: u64,
     realized_text_pool: @[u8],
     target_schema: Digest32,
     target_requirement_pool: @[u8],
@@ -902,14 +951,13 @@ public machine lookup_realized_permission(
 ) -> RealizedPermissionLookup
     reaches none
 {
-    let count: u64 = realized.row_count;
-    match count == 0u64 || count > MAX_REALIZED_PERMISSIONS {
+    match count == 0u64 || count > rows.length {
         true -> RealizedPermissionLookup {
                 found: false,
                 permitted: TerminalAuthorityDisposition { authority_mask: TERMINAL_AUTHORITY_NONE }
             },
         false -> {
-            let first_row: RealizedPermissionRow = realized.rows[0u64];
+            let first_row: RealizedPermissionRow = rows[0u64];
             let first_order: u8 = compare_row_against_target(first_row, realized_text_pool, target_schema, target_requirement_pool, target_requirement_span);
             match first_order == ORDERING_GREATER {
                 true -> RealizedPermissionLookup {
@@ -928,7 +976,7 @@ public machine lookup_realized_permission(
                                     },
                                 false -> {
                                     let last_index: u64 = count - 1u64;
-                                    let last_row: RealizedPermissionRow = realized.rows[last_index];
+                                    let last_row: RealizedPermissionRow = rows[last_index];
                                     let last_order: u8 = compare_row_against_target(
                                         last_row,
                                         realized_text_pool,
@@ -947,7 +995,7 @@ public machine lookup_realized_permission(
                                                 true -> RealizedPermissionLookup { found: true, permitted: last_row.permitted },
                                                 false ->
                                                     binary_search_middle(
-                                                        realized,
+                                                        rows,
                                                         realized_text_pool,
                                                         target_schema,
                                                         target_requirement_pool,
@@ -982,7 +1030,7 @@ public machine lookup_realized_permission(
     }
 
     machine binary_search_middle(
-        table: @RealizedServicePermissions,
+        table: @[RealizedPermissionRow],
         table_text_pool: @[u8],
         schema_key: Digest32,
         requirement_pool: @[u8],
@@ -992,7 +1040,7 @@ public machine lookup_realized_permission(
         remaining_steps: u64
     ) -> RealizedPermissionLookup
         reaches none
-        requires lower_bound <= upper_bound && upper_bound < MAX_REALIZED_PERMISSIONS
+        requires lower_bound <= upper_bound && upper_bound < table.length
         terminates by remaining_steps
     {
         match lower_bound < upper_bound && remaining_steps > 0u64 {
@@ -1008,7 +1056,7 @@ public machine lookup_realized_permission(
                             permitted: TerminalAuthorityDisposition { authority_mask: TERMINAL_AUTHORITY_NONE }
                         },
                     true -> {
-                        let middle_row: RealizedPermissionRow = table.rows[middle_index];
+                        let middle_row: RealizedPermissionRow = table[middle_index];
                         let middle_order: u8 = compare_row_against_target(middle_row, table_text_pool, schema_key, requirement_pool, requirement_span);
                         match middle_order == ORDERING_EQUAL {
                             true -> RealizedPermissionLookup { found: true, permitted: middle_row.permitted },
@@ -1045,19 +1093,41 @@ public machine lookup_realized_permission(
     }
 }
 
-// Check that a package-supplied permission matches the binding's schema, names
-// a non-empty requirement identity, and has its exact authority on this target.
-public machine realized_supplied_requirement(
+// 1:1 port of `lookup_realized_permission`: checks first, last, then binary
+// searches the interior slice.
+public machine lookup_realized_permission(
     realized: @RealizedServicePermissions,
     realized_text_pool: @[u8],
-    binding: AcceptedSemanticBinding,
+    target_schema: Digest32,
+    target_requirement_pool: @[u8],
+    target_requirement_span: TextSpan
+) -> RealizedPermissionLookup
+    reaches none
+{
+    lookup_realized_permission_slice(
+        @realized.rows[..],
+        realized.row_count,
+        realized_text_pool,
+        target_schema,
+        target_requirement_pool,
+        target_requirement_span
+    )
+}
+
+// Slice-backed check that a package-supplied permission matches the binding's
+// schema, names a non-empty requirement identity, and has its exact authority.
+public machine realized_supplied_requirement_slice(
+    realized_rows: @[RealizedPermissionRow],
+    realized_count: u64,
+    realized_text_pool: @[u8],
+    normalized_schema_digest: Digest32,
     binding_identities: @[TextSpan],
     binding_text_pool: @[u8],
     grant: ServiceTerminalAuthorityPermission
 ) -> SuppliedRequirementResult
     reaches none
 {
-    match digest32_equals(grant.service_schema, binding.normalized_schema_digest) {
+    match digest32_equals(grant.service_schema, normalized_schema_digest) {
         false ->
             SuppliedRequirementResult {
                 ok: false,
@@ -1083,8 +1153,9 @@ public machine realized_supplied_requirement(
                                 requirement_text: TextSpan { offset: 0u32, length: 0u32 }
                             },
                         false -> {
-                            let lookup: RealizedPermissionLookup = lookup_realized_permission(
-                                realized,
+                            let lookup: RealizedPermissionLookup = lookup_realized_permission_slice(
+                                realized_rows,
+                                realized_count,
                                 realized_text_pool,
                                 grant.service_schema,
                                 binding_text_pool,
@@ -1109,6 +1180,29 @@ public machine realized_supplied_requirement(
             }
         }
     }
+}
+
+// Check that a package-supplied permission matches the binding's schema, names
+// a non-empty requirement identity, and has its exact authority on this target.
+public machine realized_supplied_requirement(
+    realized: @RealizedServicePermissions,
+    realized_text_pool: @[u8],
+    binding: AcceptedSemanticBinding,
+    binding_identities: @[TextSpan],
+    binding_text_pool: @[u8],
+    grant: ServiceTerminalAuthorityPermission
+) -> SuppliedRequirementResult
+    reaches none
+{
+    realized_supplied_requirement_slice(
+        @realized.rows[..],
+        realized.row_count,
+        realized_text_pool,
+        binding.normalized_schema_digest,
+        binding_identities,
+        binding_text_pool,
+        grant
+    )
 }
 
 public machine compare_component_assumptions(
@@ -1140,27 +1234,30 @@ public machine compare_component_assumptions(
     }
 }
 
-// Project scoped, verified supplier premises into canonically sorted rows for
-// review and locked execution.
-public machine collect_component_assumptions(
+// Project scoped, verified supplier premises into a caller-owned canonically
+// sorted slice with no fixed row cap; fails closed with
+// `CONSENT_ERROR_COMPONENT_ASSUMPTIONS_CAPACITY` if `inputs.length > output.length`.
+public machine collect_component_assumptions_slice(
     inputs: @[ComponentAssumptionInput],
-    output: @mutable ComponentAssumptionList
+    output: @mutable [PackagePolicyComponentAssumption],
+    out_count: @mutable u64
 ) -> |outcome|::DiagnosticRecord
     reaches none
 {
-    output.row_count = 0u64;
-    match inputs.length <= MAX_COMPONENT_ASSUMPTIONS {
+    $out_count = 0u64;
+    match inputs.length <= output.length {
         false -> consent_error_diagnostic(CONSENT_ERROR_COMPONENT_ASSUMPTIONS_CAPACITY),
         true -> {
             let status: u32 = copy_assumptions(inputs, 0u64, output);
             match status == CONSENT_OK {
                 false -> consent_error_diagnostic(status),
                 true -> {
-                    let total: u64 = output.row_count;
-                    match total > 1u64 && total <= MAX_COMPONENT_ASSUMPTIONS {
+                    let total: u64 = inputs.length;
+                    match total > 1u64 {
                         true -> sort_assumptions(output, 1u64, total),
                         false -> {}
                     };
+                    $out_count = total;
                     |outcome|::diagnostic_note(CONSENT_OK)
                 }
             }
@@ -1170,11 +1267,10 @@ public machine collect_component_assumptions(
     machine copy_assumptions(
         entries: @[ComponentAssumptionInput],
         entry_index: u64,
-        destination: @mutable ComponentAssumptionList
+        destination: @mutable [PackagePolicyComponentAssumption]
     ) -> u32
         reaches none
-        requires entry_index <= entries.length && entries.length <= MAX_COMPONENT_ASSUMPTIONS
-        requires destination.row_count == entry_index
+        requires entry_index <= entries.length && entries.length <= destination.length
         terminates by entries.length - entry_index
     {
         match entry_index < entries.length {
@@ -1184,12 +1280,11 @@ public machine collect_component_assumptions(
                 match row.valid {
                     false -> CONSENT_ERROR_INVALID_COMPONENT_ASSUMPTION,
                     true -> {
-                        destination.rows[entry_index] = PackagePolicyComponentAssumption {
+                        destination[entry_index] = PackagePolicyComponentAssumption {
                             component: row.component,
                             assumption_id: row.assumption_id,
                             bound_rows_hash: row.bound_rows_hash
                         };
-                        destination.row_count = entry_index + 1u64;
                         copy_assumptions(entries, entry_index + 1u64, destination)
                     }
                 }
@@ -1198,12 +1293,12 @@ public machine collect_component_assumptions(
     }
 
     machine sort_assumptions(
-        list: @mutable ComponentAssumptionList,
+        list: @mutable [PackagePolicyComponentAssumption],
         sorted_count: u64,
         total_count: u64
     )
         reaches none
-        requires sorted_count <= total_count && total_count <= MAX_COMPONENT_ASSUMPTIONS
+        requires sorted_count <= total_count && total_count <= list.length
         terminates by total_count - sorted_count
     {
         match sorted_count < total_count {
@@ -1216,30 +1311,44 @@ public machine collect_component_assumptions(
     }
 
     machine sift_assumption(
-        list: @mutable ComponentAssumptionList,
+        list: @mutable [PackagePolicyComponentAssumption],
         cursor: u64
     )
         reaches none
-        requires cursor < MAX_COMPONENT_ASSUMPTIONS
+        requires cursor < list.length
         terminates by cursor
     {
         match cursor > 0u64 {
             false -> {},
             true -> {
                 let previous_index: u64 = cursor - 1u64;
-                let previous_row: PackagePolicyComponentAssumption = list.rows[previous_index];
-                let current_row: PackagePolicyComponentAssumption = list.rows[cursor];
+                let previous_row: PackagePolicyComponentAssumption = list[previous_index];
+                let current_row: PackagePolicyComponentAssumption = list[cursor];
                 match compare_component_assumptions(previous_row, current_row) == ORDERING_GREATER {
                     false -> {},
                     true -> {
-                        list.rows[previous_index] = current_row;
-                        list.rows[cursor] = previous_row;
+                        list[previous_index] = current_row;
+                        list[cursor] = previous_row;
                         sift_assumption(list, previous_index)
                     }
                 }
             }
         }
     }
+}
+
+// Project scoped, verified supplier premises into canonically sorted rows for
+// review and locked execution.
+public machine collect_component_assumptions(
+    inputs: @[ComponentAssumptionInput],
+    output: @mutable ComponentAssumptionList
+) -> |outcome|::DiagnosticRecord
+    reaches none
+{
+    mutable count: u64 = 0u64;
+    let diag: |outcome|::DiagnosticRecord = collect_component_assumptions_slice(inputs, @mutable output.rows[..], @mutable count);
+    output.row_count = count;
+    diag
 }
 
 // Verify every authored root provider grant names a selected provider for the target profile.
@@ -1300,6 +1409,428 @@ public machine verify_selected_provider_grants(
     }
 }
 
+machine consent_comparison_failure(
+    error_code: u32
+) -> ConsentComparisonResult
+    reaches none
+{
+    ConsentComparisonResult {
+        ok: false,
+        matched_permission_count: 0u64,
+        matched_assumption_count: 0u64,
+        diagnostic: consent_error_diagnostic(error_code)
+    }
+}
+
+machine verify_lock_match_slices(
+    lock_expected_package: Digest32,
+    lock_expected_target_profile_id: u64,
+    lock_permissions: @[RuntimeServicePermission],
+    lock_assumptions: @[PackagePolicyComponentAssumption],
+    lock_pool: @[u8],
+    package_id: Digest32,
+    profile_id: u64,
+    actual_permissions: @[RuntimeServicePermission],
+    actual_permission_count: u64,
+    actual_pool: @[u8],
+    actual_assumptions: @[PackagePolicyComponentAssumption]
+) -> ConsentComparisonResult
+    reaches none
+{
+    let header_ok: bool = digest32_equals(lock_expected_package, package_id) && lock_expected_target_profile_id == profile_id && lock_permissions.length == actual_permission_count
+        && actual_permission_count <= actual_permissions.length && lock_assumptions.length == actual_assumptions.length;
+    match header_ok {
+        false -> consent_comparison_failure(CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH),
+        true -> {
+            let permissions_match: bool = match_all_permissions(lock_permissions, lock_pool, actual_permissions, actual_pool, 0u64, actual_permission_count);
+            let assumptions_match: bool = match_all_assumptions(lock_assumptions, actual_assumptions, 0u64, actual_assumptions.length);
+            match permissions_match && assumptions_match {
+                false -> consent_comparison_failure(CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH),
+                true ->
+                    ConsentComparisonResult {
+                        ok: true,
+                        matched_permission_count: actual_permission_count,
+                        matched_assumption_count: actual_assumptions.length,
+                        diagnostic: |outcome|::diagnostic_note(CONSENT_OK)
+                    }
+            }
+        }
+    }
+
+    machine match_all_permissions(
+        lock_rows: @[RuntimeServicePermission],
+        lock_pool: @[u8],
+        actual_rows: @[RuntimeServicePermission],
+        actual_pool: @[u8],
+        permission_index: u64,
+        total_permissions: u64
+    ) -> bool
+        reaches none
+        requires permission_index <= total_permissions
+        requires total_permissions <= lock_rows.length
+        requires total_permissions <= actual_rows.length
+        terminates by total_permissions - permission_index
+    {
+        match permission_index < total_permissions {
+            false -> true,
+            true -> {
+                let actual_row: RuntimeServicePermission = actual_rows[permission_index];
+                let expected_row: RuntimeServicePermission = lock_rows[permission_index];
+                let row_equal: bool = nominal_identity_equals(actual_row.service_identity, actual_pool, expected_row.service_identity, lock_pool)
+                    && nominal_identity_equals(actual_row.requirement_identity, actual_pool, expected_row.requirement_identity, lock_pool) && actual_row.permitted.authority_mask == expected_row.permitted.authority_mask;
+                match row_equal {
+                    false -> false,
+                    true -> match_all_permissions(lock_rows, lock_pool, actual_rows, actual_pool, permission_index + 1u64, total_permissions)
+                }
+            }
+        }
+    }
+
+    machine match_all_assumptions(
+        lock_rows: @[PackagePolicyComponentAssumption],
+        actual_rows: @[PackagePolicyComponentAssumption],
+        assumption_index: u64,
+        total_assumptions: u64
+    ) -> bool
+        reaches none
+        requires assumption_index <= total_assumptions
+        requires total_assumptions <= lock_rows.length
+        requires total_assumptions <= actual_rows.length
+        terminates by total_assumptions - assumption_index
+    {
+        match assumption_index < total_assumptions {
+            false -> true,
+            true -> {
+                let actual_row: PackagePolicyComponentAssumption = actual_rows[assumption_index];
+                let expected_row: PackagePolicyComponentAssumption = lock_rows[assumption_index];
+                match compare_component_assumptions(actual_row, expected_row) == ORDERING_EQUAL {
+                    false -> false,
+                    true -> match_all_assumptions(lock_rows, actual_rows, assumption_index + 1u64, total_assumptions)
+                }
+            }
+        }
+    }
+}
+
+// Unbounded flat-CSR counterpart of `compare_runtime_consent`: accepts
+// arbitrary-length lock permissions/assumptions, binding grants, service
+// declarations/requirements, and caller-owned scratch slices with no fixed
+// 8-grant or 32-row caps.
+public machine compare_runtime_consent_slices(
+    accepted_expected_package: Digest32,
+    accepted_expected_target_profile_id: u64,
+    accepted_permissions: @[RuntimeServicePermission],
+    accepted_assumptions: @[PackagePolicyComponentAssumption],
+    accepted_text_pool: @[u8],
+    has_product_package: bool,
+    product_package: Digest32,
+    target_profile_id: u64,
+    selected_grants: @[RootProviderGrantRow],
+    authored_root_grants: @[RootProviderGrantRow],
+    proposal_permissions: @[ServiceTerminalAuthorityPermission],
+    proposal_identities: @[TextSpan],
+    proposal_text_pool: @[u8],
+    actual_assumptions: @[PackagePolicyComponentAssumption],
+    bindings: @[AcceptedSemanticBindingSlice],
+    binding_permissions: @[ServiceTerminalAuthorityPermission],
+    binding_identities: @[TextSpan],
+    binding_text_pool: @[u8],
+    service_declarations: @[RuntimeServiceDeclarationSlice],
+    service_requirements: @[RuntimeServiceRequirementRow],
+    declaration_text_pool: @[u8],
+    realized_scratch: @mutable [RealizedPermissionRow],
+    collected_scratch: @mutable [RuntimeServicePermission]
+) -> ConsentComparisonResult
+    reaches none
+{
+    match has_product_package {
+        false -> consent_comparison_failure(CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY),
+        true ->
+            match verify_selected_provider_grants(selected_grants, authored_root_grants, target_profile_id) {
+                false -> consent_comparison_failure(CONSENT_ERROR_ROOT_PROVIDER_GRANT_MISMATCH),
+                true -> {
+                    mutable realized_count: u64 = 0u64;
+                    let build_status: u32 = realized_service_permissions_new_slice(
+                        proposal_permissions,
+                        proposal_identities,
+                        proposal_text_pool,
+                        realized_scratch,
+                        @mutable realized_count
+                    );
+                    match build_status == CONSENT_OK {
+                        false -> consent_comparison_failure(build_status),
+                        true -> {
+                            mutable collected_count: u64 = 0u64;
+                            let collect_status: u32 = collect_binding_permissions_slice(
+                                realized_scratch,
+                                realized_count,
+                                proposal_text_pool,
+                                bindings,
+                                binding_permissions,
+                                binding_identities,
+                                binding_text_pool,
+                                service_declarations,
+                                service_requirements,
+                                declaration_text_pool,
+                                0u64,
+                                collected_scratch,
+                                @mutable collected_count
+                            );
+                            match collect_status == CONSENT_OK {
+                                false -> consent_comparison_failure(collect_status),
+                                true ->
+                                    verify_lock_match_slices(
+                                        accepted_expected_package,
+                                        accepted_expected_target_profile_id,
+                                        accepted_permissions,
+                                        accepted_assumptions,
+                                        accepted_text_pool,
+                                        product_package,
+                                        target_profile_id,
+                                        collected_scratch,
+                                        collected_count,
+                                        declaration_text_pool,
+                                        actual_assumptions
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine find_service_declaration_slice(
+        declarations: @[RuntimeServiceDeclarationSlice],
+        declaration_pool: @[u8],
+        binding: AcceptedSemanticBindingSlice,
+        binding_pool: @[u8],
+        declaration_index: u64
+    ) -> u64
+        reaches none
+        requires declaration_index <= declarations.length
+        terminates by declarations.length - declaration_index
+    {
+        match declaration_index < declarations.length {
+            false -> declarations.length,
+            true -> {
+                let candidate: RuntimeServiceDeclarationSlice = declarations[declaration_index];
+                let path_matches: bool = text_spans_equal(declaration_pool, candidate.declaration_path, binding_pool, binding.declaration_path);
+                let owner_matches: bool = match binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
+                    true -> candidate.is_process_exit_service,
+                    false -> digest32_equals(candidate.package_identity, binding.package_identity)
+                };
+                match path_matches && owner_matches && candidate.has_service_identity {
+                    true -> declaration_index,
+                    false -> find_service_declaration_slice(declarations, declaration_pool, binding, binding_pool, declaration_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_requirement_identity_slice(
+        requirements: @[RuntimeServiceRequirementRow],
+        declaration_pool: @[u8],
+        callable_pool: @[u8],
+        callable_span: TextSpan,
+        requirement_index: u64
+    ) -> u64
+        reaches none
+        requires requirement_index <= requirements.length
+        terminates by requirements.length - requirement_index
+    {
+        match requirement_index < requirements.length {
+            false -> requirements.length,
+            true -> {
+                let requirement_row: RuntimeServiceRequirementRow = requirements[requirement_index];
+                match text_spans_equal(declaration_pool, requirement_row.callable_text, callable_pool, callable_span) {
+                    true -> requirement_index,
+                    false -> find_requirement_identity_slice(requirements, declaration_pool, callable_pool, callable_span, requirement_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect_grants_for_binding_slice(
+        realized_rows: @[RealizedPermissionRow],
+        realized_count: u64,
+        realized_pool: @[u8],
+        normalized_schema_digest: Digest32,
+        grants: @[ServiceTerminalAuthorityPermission],
+        binding_identities: @[TextSpan],
+        binding_pool: @[u8],
+        service_identity: PackageReviewNominalIdentity,
+        requirements: @[RuntimeServiceRequirementRow],
+        declaration_pool: @[u8],
+        grant_index: u64,
+        collected: @mutable [RuntimeServicePermission],
+        collected_count: @mutable u64
+    ) -> u32
+        reaches none
+        requires grant_index <= grants.length
+        terminates by grants.length - grant_index
+    {
+        match grant_index < grants.length {
+            false -> CONSENT_OK,
+            true -> {
+                let grant: ServiceTerminalAuthorityPermission = grants[grant_index];
+                let supplied: SuppliedRequirementResult = realized_supplied_requirement_slice(
+                    realized_rows,
+                    realized_count,
+                    realized_pool,
+                    normalized_schema_digest,
+                    binding_identities,
+                    binding_pool,
+                    grant
+                );
+                match supplied.ok {
+                    false -> supplied.error_code,
+                    true -> {
+                        let requirement_slot: u64 = find_requirement_identity_slice(
+                            requirements,
+                            declaration_pool,
+                            binding_pool,
+                            supplied.requirement_text,
+                            0u64
+                        );
+                        match requirement_slot < requirements.length {
+                            false -> CONSENT_ERROR_REQUIREMENT_IDENTITY_LOOKUP_FAILED,
+                            true -> {
+                                let write_slot: u64 = $collected_count;
+                                match write_slot < collected.length {
+                                    false -> CONSENT_ERROR_RUNTIME_PERMISSIONS_CAPACITY,
+                                    true -> {
+                                        let requirement_row: RuntimeServiceRequirementRow = requirements[requirement_slot];
+                                        collected[write_slot] = RuntimeServicePermission {
+                                            service_identity: service_identity,
+                                            requirement_identity: requirement_row.requirement_identity,
+                                            permitted: grant.permitted
+                                        };
+                                        $collected_count = write_slot + 1u64;
+                                        collect_grants_for_binding_slice(
+                                            realized_rows,
+                                            realized_count,
+                                            realized_pool,
+                                            normalized_schema_digest,
+                                            grants,
+                                            binding_identities,
+                                            binding_pool,
+                                            service_identity,
+                                            requirements,
+                                            declaration_pool,
+                                            grant_index + 1u64,
+                                            collected,
+                                            collected_count
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_binding_permissions_slice(
+        realized_rows: @[RealizedPermissionRow],
+        realized_count: u64,
+        realized_pool: @[u8],
+        binding_entries: @[AcceptedSemanticBindingSlice],
+        all_binding_permissions: @[ServiceTerminalAuthorityPermission],
+        binding_identities: @[TextSpan],
+        binding_pool: @[u8],
+        declarations: @[RuntimeServiceDeclarationSlice],
+        all_service_requirements: @[RuntimeServiceRequirementRow],
+        declaration_pool: @[u8],
+        binding_index: u64,
+        collected: @mutable [RuntimeServicePermission],
+        collected_count: @mutable u64
+    ) -> u32
+        reaches none
+        requires binding_index <= binding_entries.length
+        terminates by binding_entries.length - binding_index
+    {
+        match binding_index < binding_entries.length {
+            false -> CONSENT_OK,
+            true -> {
+                let binding: AcceptedSemanticBindingSlice = binding_entries[binding_index];
+                match binding.permission_count == 0u64 {
+                    true ->
+                        collect_binding_permissions_slice(
+                            realized_rows,
+                            realized_count,
+                            realized_pool,
+                            binding_entries,
+                            all_binding_permissions,
+                            binding_identities,
+                            binding_pool,
+                            declarations,
+                            all_service_requirements,
+                            declaration_pool,
+                            binding_index + 1u64,
+                            collected,
+                            collected_count
+                        ),
+                    false ->
+                        match binding.permission_start <= all_binding_permissions.length && binding.permission_count <= all_binding_permissions.length - binding.permission_start {
+                            false -> CONSENT_ERROR_RUNTIME_PERMISSIONS_CAPACITY,
+                            true -> {
+                                let service_slot: u64 = find_service_declaration_slice(declarations, declaration_pool, binding, binding_pool, 0u64);
+                                match service_slot < declarations.length {
+                                    false -> CONSENT_ERROR_SERVICE_DECLARATION_LOOKUP_FAILED,
+                                    true -> {
+                                        let service: RuntimeServiceDeclarationSlice = declarations[service_slot];
+                                        match service.requirement_start <= all_service_requirements.length && service.requirement_count <= all_service_requirements.length - service.requirement_start {
+                                            false -> CONSENT_ERROR_REQUIREMENT_IDENTITY_LOOKUP_FAILED,
+                                            true -> {
+                                                let grants: @[ServiceTerminalAuthorityPermission] = @all_binding_permissions[binding.permission_start..binding.permission_start + binding.permission_count];
+                                                let reqs: @[RuntimeServiceRequirementRow] = @all_service_requirements[service.requirement_start..service.requirement_start + service.requirement_count];
+                                                let grant_status: u32 = collect_grants_for_binding_slice(
+                                                    realized_rows,
+                                                    realized_count,
+                                                    realized_pool,
+                                                    binding.normalized_schema_digest,
+                                                    grants,
+                                                    binding_identities,
+                                                    binding_pool,
+                                                    service.service_identity,
+                                                    reqs,
+                                                    declaration_pool,
+                                                    0u64,
+                                                    collected,
+                                                    collected_count
+                                                );
+                                                match grant_status == CONSENT_OK {
+                                                    false -> grant_status,
+                                                    true ->
+                                                        collect_binding_permissions_slice(
+                                                            realized_rows,
+                                                            realized_count,
+                                                            realized_pool,
+                                                            binding_entries,
+                                                            all_binding_permissions,
+                                                            binding_identities,
+                                                            binding_pool,
+                                                            declarations,
+                                                            all_service_requirements,
+                                                            declaration_pool,
+                                                            binding_index + 1u64,
+                                                            collected,
+                                                            collected_count
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
 // 1:1 port of `runtime_consent::compare`: validates product package identity,
 // selected root provider grants, realized receiver permissions, service and
 // requirement nominal identities, and exact lock agreement on runtime permissions
@@ -1325,15 +1856,15 @@ public machine compare_runtime_consent(
     reaches none
 {
     match has_product_package {
-        false -> consent_failure(CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY),
+        false -> consent_comparison_failure(CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY),
         true ->
             match verify_selected_provider_grants(selected_grants, authored_root_grants, target_profile_id) {
-                false -> consent_failure(CONSENT_ERROR_ROOT_PROVIDER_GRANT_MISMATCH),
+                false -> consent_comparison_failure(CONSENT_ERROR_ROOT_PROVIDER_GRANT_MISMATCH),
                 true -> {
                     mutable realized: RealizedServicePermissions;
                     let build_status: u32 = realized_service_permissions_new(proposal_permissions, proposal_identities, proposal_text_pool, @mutable realized);
                     match build_status == CONSENT_OK {
-                        false -> consent_failure(build_status),
+                        false -> consent_comparison_failure(build_status),
                         true -> {
                             mutable collected: CollectedRuntimePermissions;
                             collected.row_count = 0u64;
@@ -1349,35 +1880,31 @@ public machine compare_runtime_consent(
                                 @mutable collected
                             );
                             match collect_status == CONSENT_OK {
-                                false -> consent_failure(collect_status),
+                                false -> consent_comparison_failure(collect_status),
                                 true ->
-                                    verify_lock_match(
-                                        accepted,
-                                        accepted_text_pool,
-                                        product_package,
-                                        target_profile_id,
-                                        @collected,
-                                        declaration_text_pool,
-                                        components
-                                    )
+                                    match accepted.permission_count <= MAX_RUNTIME_SERVICE_PERMISSIONS && accepted.assumption_count <= MAX_COMPONENT_ASSUMPTIONS
+                                            && components.row_count <= MAX_COMPONENT_ASSUMPTIONS {
+                                        false -> consent_comparison_failure(CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH),
+                                        true ->
+                                            verify_lock_match_slices(
+                                                accepted.expected_package,
+                                                accepted.expected_target_profile_id,
+                                                @accepted.permissions[0u64..accepted.permission_count],
+                                                @accepted.assumptions[0u64..accepted.assumption_count],
+                                                accepted_text_pool,
+                                                product_package,
+                                                target_profile_id,
+                                                @collected.rows[..],
+                                                collected.row_count,
+                                                declaration_text_pool,
+                                                @components.rows[0u64..components.row_count]
+                                            )
+                                    }
                             }
                         }
                     }
                 }
             }
-    }
-
-    machine consent_failure(
-        error_code: u32
-    ) -> ConsentComparisonResult
-        reaches none
-    {
-        ConsentComparisonResult {
-            ok: false,
-            matched_permission_count: 0u64,
-            matched_assumption_count: 0u64,
-            diagnostic: consent_error_diagnostic(error_code)
-        }
     }
 
     machine find_service_declaration(
@@ -1574,89 +2101,6 @@ public machine compare_runtime_consent(
                                 }
                             }
                         }
-                }
-            }
-        }
-    }
-
-    machine verify_lock_match(
-        lock: @TerminalPermissionAcceptance,
-        lock_pool: @[u8],
-        package_id: Digest32,
-        profile_id: u64,
-        actual: @CollectedRuntimePermissions,
-        actual_pool: @[u8],
-        actual_assumptions: @ComponentAssumptionList
-    ) -> ConsentComparisonResult
-        reaches none
-    {
-        let actual_permission_count: u64 = actual.row_count;
-        let header_ok: bool = digest32_equals(lock.expected_package, package_id) && lock.expected_target_profile_id == profile_id && lock.permission_count == actual_permission_count
-            && lock.assumption_count == actual_assumptions.row_count && actual_permission_count <= MAX_RUNTIME_SERVICE_PERMISSIONS && actual_assumptions.row_count <= MAX_COMPONENT_ASSUMPTIONS;
-        match header_ok {
-            false -> consent_failure(CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH),
-            true -> {
-                let permissions_match: bool = match_all_permissions(lock, lock_pool, actual, actual_pool, 0u64, actual_permission_count);
-                let assumptions_match: bool = match_all_assumptions(lock, actual_assumptions, 0u64, actual_assumptions.row_count);
-                match permissions_match && assumptions_match {
-                    false -> consent_failure(CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH),
-                    true ->
-                        ConsentComparisonResult {
-                            ok: true,
-                            matched_permission_count: actual_permission_count,
-                            matched_assumption_count: actual_assumptions.row_count,
-                            diagnostic: |outcome|::diagnostic_note(CONSENT_OK)
-                        }
-                }
-            }
-        }
-    }
-
-    machine match_all_permissions(
-        lock: @TerminalPermissionAcceptance,
-        lock_pool: @[u8],
-        actual: @CollectedRuntimePermissions,
-        actual_pool: @[u8],
-        permission_index: u64,
-        total_permissions: u64
-    ) -> bool
-        reaches none
-        requires permission_index <= total_permissions && total_permissions <= MAX_RUNTIME_SERVICE_PERMISSIONS
-        terminates by total_permissions - permission_index
-    {
-        match permission_index < total_permissions {
-            false -> true,
-            true -> {
-                let actual_row: RuntimeServicePermission = actual.rows[permission_index];
-                let expected_row: RuntimeServicePermission = lock.permissions[permission_index];
-                let row_equal: bool = nominal_identity_equals(actual_row.service_identity, actual_pool, expected_row.service_identity, lock_pool)
-                    && nominal_identity_equals(actual_row.requirement_identity, actual_pool, expected_row.requirement_identity, lock_pool) && actual_row.permitted.authority_mask == expected_row.permitted.authority_mask;
-                match row_equal {
-                    false -> false,
-                    true -> match_all_permissions(lock, lock_pool, actual, actual_pool, permission_index + 1u64, total_permissions)
-                }
-            }
-        }
-    }
-
-    machine match_all_assumptions(
-        lock: @TerminalPermissionAcceptance,
-        actual_assumptions: @ComponentAssumptionList,
-        assumption_index: u64,
-        total_assumptions: u64
-    ) -> bool
-        reaches none
-        requires assumption_index <= total_assumptions && total_assumptions <= MAX_COMPONENT_ASSUMPTIONS
-        terminates by total_assumptions - assumption_index
-    {
-        match assumption_index < total_assumptions {
-            false -> true,
-            true -> {
-                let actual_row: PackagePolicyComponentAssumption = actual_assumptions.rows[assumption_index];
-                let expected_row: PackagePolicyComponentAssumption = lock.assumptions[assumption_index];
-                match compare_component_assumptions(actual_row, expected_row) == ORDERING_EQUAL {
-                    false -> false,
-                    true -> match_all_assumptions(lock, actual_assumptions, assumption_index + 1u64, total_assumptions)
                 }
             }
         }
