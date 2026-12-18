@@ -252,3 +252,121 @@ public machine cand_candidate_semantic_binding_inputs_slice(
 ) -> |sb|::CandidateInputsResult {
     |sb|::candidate_semantic_binding_inputs_slice(reviews, review_count, root_package_id, out)
 }
+
+public machine cand_lookup_consumer_semantic_bindings_slices(
+    groups: @[|sb|::ConsumerBindingGroup],
+    group_count: u64,
+    consumer: u32,
+    purpose: u8
+) -> |cand|::ConsumerBindingsLookup
+    reaches none
+{
+    |cand|::lookup_consumer_semantic_bindings_slices(groups, group_count, consumer, purpose)
+}
+
+public machine cand_admit_review_pass_slices(
+    packages: @[|cand|::CandidatePackageDescriptor],
+    root_idx: u64,
+    edges: @[|cand_ros|::DependencyEdge],
+    dep_first_order: @[u64],
+    target_profile_id: u32,
+    has_execution_profile: bool,
+    execution_profile_id: u32,
+    masks: @mutable [u8],
+    worklist: @mutable [u64],
+    out_occurrences: @mutable [|cand|::AdmittedOccurrencePlan],
+    out_roster_entries: @mutable [|sb|::OccurrenceRosterEntry],
+    out_occurrence_count: @mutable u64
+) -> |cand|::AdmitPassResult
+    requires packages.length <= masks.length
+    reaches none
+{
+    |cand|::admit_review_pass_slices(
+        packages,
+        root_idx,
+        edges,
+        dep_first_order,
+        target_profile_id,
+        has_execution_profile,
+        execution_profile_id,
+        masks,
+        worklist,
+        out_occurrences,
+        out_roster_entries,
+        out_occurrence_count
+    )
+}
+
+public machine cand_review_resolved_packages_two_pass_slices(
+    session_open: bool,
+    packages: @[|cand|::CandidatePackageDescriptor],
+    root_idx: u64,
+    edges: @[|cand_ros|::DependencyEdge],
+    dep_first_order: @[u64],
+    custody_entries: @[|rs|::SourceCustodyEntry],
+    custody_count: u64,
+    target_profile_id: u32,
+    has_execution_profile: bool,
+    execution_profile_id: u32,
+    discovery_observations: @[|cand|::OccurrenceCompileObservation],
+    bound_observations: @[|cand|::OccurrenceCompileObservation],
+    bundled_slots: @[|brs|::RetainedReviewSlot],
+    bundled_count: u64,
+    masks: @mutable [u8],
+    worklist: @mutable [u64],
+    plan_occurrences: @mutable [|cand|::AdmittedOccurrencePlan],
+    plan_roster_entries: @mutable [|sb|::OccurrenceRosterEntry],
+    plan_occurrence_count_out: @mutable u64,
+    binding_groups_out: @mutable [|sb|::ConsumerBindingGroup],
+    binding_group_count_out: @mutable u64,
+    discovered_scratch: @mutable [|sb|::ConsumerScopedSemanticBindingReviewInput],
+    pass1_reviews_scratch: @mutable [|rs|::CompilerIssuedPackageReview],
+    pass1_review_count_out: @mutable u64,
+    pass1_states_scratch: @mutable [|cand|::RetainedOccurrenceState],
+    pass2_reviews_scratch: @mutable [|rs|::CompilerIssuedPackageReview],
+    pass2_review_count_out: @mutable u64,
+    pass2_states_scratch: @mutable [|cand|::RetainedOccurrenceState],
+    final_reviews_out: @mutable [|rs|::CompilerIssuedPackageReview],
+    final_review_count_out: @mutable u64,
+    review_pos_product_scratch: @mutable [u64],
+    review_pos_build_scratch: @mutable [u64],
+    audit_summaries_scratch: @mutable [|occ|::RetainedReviewSummary]
+) -> |cand|::TwoPassReviewOutcome
+    reaches none
+{
+    |cand|::review_resolved_packages_two_pass_slices(
+        session_open,
+        packages,
+        root_idx,
+        edges,
+        dep_first_order,
+        custody_entries,
+        custody_count,
+        target_profile_id,
+        has_execution_profile,
+        execution_profile_id,
+        discovery_observations,
+        bound_observations,
+        bundled_slots,
+        bundled_count,
+        masks,
+        worklist,
+        plan_occurrences,
+        plan_roster_entries,
+        plan_occurrence_count_out,
+        binding_groups_out,
+        binding_group_count_out,
+        discovered_scratch,
+        pass1_reviews_scratch,
+        pass1_review_count_out,
+        pass1_states_scratch,
+        pass2_reviews_scratch,
+        pass2_review_count_out,
+        pass2_states_scratch,
+        final_reviews_out,
+        final_review_count_out,
+        review_pos_product_scratch,
+        review_pos_build_scratch,
+        audit_summaries_scratch
+    )
+}

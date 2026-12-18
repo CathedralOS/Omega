@@ -1763,3 +1763,226 @@ public machine test_unbounded_candidate_custody_store_and_bindings_slices(
     );
     assert_true(full_ins.status == |brs|::REVIEW_STORE_ERR_CAPACITY && full_ins.count == 40u64);
 }
+
+machine fill_unbounded_candidate_fixture_40(
+    packages: @mutable [|cand|::CandidatePackageDescriptor],
+    edges: @mutable [|cand_ros|::DependencyEdge],
+    dep_first_order: @mutable [u64],
+    custody_entries: @mutable [|rs|::SourceCustodyEntry],
+    discovery_obs: @mutable [|cand|::OccurrenceCompileObservation],
+    bound_obs: @mutable [|cand|::OccurrenceCompileObservation],
+    bundled_slots: @mutable [|brs|::RetainedReviewSlot],
+    package_index: u64
+)
+    requires packages.length >= 40u64 && edges.length >= 39u64 && dep_first_order.length >= 40u64
+    requires custody_entries.length >= 40u64 && discovery_obs.length >= 40u64 && bound_obs.length >= 40u64 && bundled_slots.length >= 40u64
+    requires package_index <= 40u64
+    terminates by 40u64 - package_index
+{
+    transition package_index < 40u64 {
+        false -> {},
+        true -> {
+            let package_id: u32 = 1000u32 + (package_index as u32);
+            packages[package_index] = |cand|::CandidatePackageDescriptor {
+                package_id: package_id,
+                custody_package_id: package_id,
+                coverage_package_id: package_id,
+                resolution_id: 5000u64 + package_index
+            };
+            custody_entries[package_index] = |rs|::SourceCustodyEntry {
+                package_id: package_id,
+                has_captured_source: true,
+                snapshot_valid: true,
+                selection_evidence_valid: true
+            };
+            match package_index < 39u64 {
+                true -> {
+                    edges[package_index] = |cand_ros|::DependencyEdge {
+                        requester_idx: package_index,
+                        selected_idx: package_index + 1u64,
+                        purpose: |cand_ros|::PURPOSE_PRODUCT
+                    };
+                },
+                false -> {}
+            };
+            // Dependency-first order: leaf (39) down to root (0).
+            let order_slot: u64 = 39u64 - package_index;
+            dep_first_order[order_slot] = package_index;
+
+            let tag_byte: u8 = (10u64 + package_index) as u8;
+            bundled_slots[package_index] = |brs|::RetainedReviewSlot {
+                key: cand_make_digest32(tag_byte),
+                record_handle: 2000u64 + package_index,
+                policy_bytes: 64u64,
+                policy_commitment: cand_make_digest32(tag_byte)
+            };
+
+            mutable disc_entry: |cand|::OccurrenceCompileObservation;
+            init_valid_obs(@mutable disc_entry, package_id, |rs|::PURPOSE_PRODUCT, 10u32, 20u32, 7000u64 + package_index, 555u64, 64u64, 64u64, tag_byte);
+            // Every non-leaf package depends on the next package in the chain (already reviewed earlier in dep-first order).
+            match package_index < 39u64 {
+                true -> {
+                    disc_entry.required_dep_count = 1u64;
+                    disc_entry.required_deps[0u64] = |cand|::RequiredDependencyRef {
+                        package_position: package_index + 1u64,
+                        package_id: 1000u32 + ((package_index + 1u64) as u32),
+                        purpose: |rs|::PURPOSE_PRODUCT
+                    };
+                },
+                false -> {}
+            };
+            // First 20 packages (indices 0..19) declare a candidate semantic binding (> 16 legacy CAND_MAX_DISCOVERED_BINDINGS cap).
+            match package_index < 20u64 {
+                true -> {
+                    disc_entry.candidate_count = 1u64;
+                    disc_entry.candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+                        binding: |rs|::SemanticBindingEntry {
+                            role: |rs|::ROLE_CONSOLE,
+                            provider_id: 1039u32,
+                            permission_count: 1u32,
+                            permission_hash: 900u64 + package_index
+                        },
+                        has_settled_permissions: false,
+                        settled_permission_count: 0u32,
+                        settled_permission_hash: 0u64
+                    };
+                },
+                false -> {}
+            };
+            // Half the occurrences carry forward in Pass 2; the leaf hits the 40-slot bundled store.
+            match package_index >= 20u64 {
+                true -> {
+                    disc_entry.bundled_eligible = true;
+                    disc_entry.has_bundled_store_key = true;
+                },
+                false -> {}
+            };
+            discovery_obs[order_slot] = disc_entry;
+            bound_obs[order_slot] = disc_entry;
+
+            fill_unbounded_candidate_fixture_40(
+                packages,
+                edges,
+                dep_first_order,
+                custody_entries,
+                discovery_obs,
+                bound_obs,
+                bundled_slots,
+                package_index + 1u64
+            )
+        }
+    }
+}
+
+public machine test_unbounded_candidate_two_pass_review_slices(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    assert_true(bufs.inputs.length == 16u64);
+
+    // 40 packages (> 32 CAND_MAX_PACKAGES / CAND_MAX_OCCURRENCES / MAX_CONSUMERS) and 20 discovered bindings (> 16 CAND_MAX_DISCOVERED_BINDINGS).
+    mutable packages: [|cand|::CandidatePackageDescriptor; 40];
+    mutable edges: [|cand_ros|::DependencyEdge; 39];
+    mutable dep_first_order: [u64; 40];
+    mutable custody_entries: [|rs|::SourceCustodyEntry; 40];
+    mutable discovery_obs: [|cand|::OccurrenceCompileObservation; 40];
+    mutable bound_obs: [|cand|::OccurrenceCompileObservation; 40];
+    mutable bundled_slots: [|brs|::RetainedReviewSlot; 40];
+    fill_unbounded_candidate_fixture_40(
+        @mutable packages[..],
+        @mutable edges[..],
+        @mutable dep_first_order[..],
+        @mutable custody_entries[..],
+        @mutable discovery_obs[..],
+        @mutable bound_obs[..],
+        @mutable bundled_slots[..],
+        0u64
+    );
+
+    mutable masks: [u8; 40];
+    mutable worklist: [u64; 80];
+    mutable plan_occurrences: [|cand|::AdmittedOccurrencePlan; 40];
+    mutable plan_roster_entries: [|sb|::OccurrenceRosterEntry; 40];
+    mutable plan_occurrence_count: u64 = 0u64;
+    mutable binding_groups: [|sb|::ConsumerBindingGroup; 40];
+    mutable binding_group_count: u64 = 0u64;
+    mutable discovered_scratch: [|sb|::ConsumerScopedSemanticBindingReviewInput; 20];
+    mutable pass1_reviews: [|rs|::CompilerIssuedPackageReview; 40];
+    mutable pass1_review_count: u64 = 0u64;
+    mutable pass1_states: [|cand|::RetainedOccurrenceState; 40];
+    mutable pass2_reviews: [|rs|::CompilerIssuedPackageReview; 40];
+    mutable pass2_review_count: u64 = 0u64;
+    mutable pass2_states: [|cand|::RetainedOccurrenceState; 40];
+    mutable final_reviews: [|rs|::CompilerIssuedPackageReview; 40];
+    mutable final_review_count: u64 = 0u64;
+    mutable review_pos_product: [u64; 40];
+    mutable review_pos_build: [u64; 40];
+    mutable audit_summaries: [|occ|::RetainedReviewSummary; 40];
+
+    let outcome: |cand|::TwoPassReviewOutcome = |ce|::cand_review_resolved_packages_two_pass_slices(
+        true,
+        @packages[..],
+        0u64,
+        @edges[..],
+        @dep_first_order[..],
+        @custody_entries[..],
+        40u64,
+        10u32,
+        true,
+        20u32,
+        @discovery_obs[..],
+        @bound_obs[..],
+        @bundled_slots[..],
+        40u64,
+        @mutable masks[..],
+        @mutable worklist[..],
+        @mutable plan_occurrences[..],
+        @mutable plan_roster_entries[..],
+        @mutable plan_occurrence_count,
+        @mutable binding_groups[..],
+        @mutable binding_group_count,
+        @mutable discovered_scratch[..],
+        @mutable pass1_reviews[..],
+        @mutable pass1_review_count,
+        @mutable pass1_states[..],
+        @mutable pass2_reviews[..],
+        @mutable pass2_review_count,
+        @mutable pass2_states[..],
+        @mutable final_reviews[..],
+        @mutable final_review_count,
+        @mutable review_pos_product[..],
+        @mutable review_pos_build[..],
+        @mutable audit_summaries[..]
+    );
+    assert_true(outcome.status == |cand|::CAND_OK);
+    assert_true(outcome.ran_bound_pass);
+    assert_true(outcome.occurrence_count == 40u64 && plan_occurrence_count == 40u64 && final_review_count == 40u64);
+    assert_true(outcome.discovered_binding_count == 20u64 && binding_group_count == 20u64);
+    assert_true(outcome.discovery_accounting.bundled_store_hits == 20u64 && outcome.discovery_accounting.fresh_compiled_occurrences == 20u64);
+    assert_true(outcome.bound_accounting.carried_occurrences == 40u64);
+
+    // Verify unbounded consumer semantic bindings lookup across the populated groups slice.
+    let hit_first: |cand|::ConsumerBindingsLookup = |ce|::cand_lookup_consumer_semantic_bindings_slices(
+        @binding_groups[..],
+        binding_group_count,
+        1000u32,
+        |rs|::PURPOSE_PRODUCT
+    );
+    let hit_last: |cand|::ConsumerBindingsLookup = |ce|::cand_lookup_consumer_semantic_bindings_slices(
+        @binding_groups[..],
+        binding_group_count,
+        1019u32,
+        |rs|::PURPOSE_PRODUCT
+    );
+    let miss: |cand|::ConsumerBindingsLookup = |ce|::cand_lookup_consumer_semantic_bindings_slices(
+        @binding_groups[..],
+        binding_group_count,
+        1039u32,
+        |rs|::PURPOSE_PRODUCT
+    );
+    assert_true(hit_first.found && hit_first.group_index == 0u64);
+    assert_true(hit_last.found && hit_last.group_index == 19u64);
+    assert_true(!miss.found);
+}
