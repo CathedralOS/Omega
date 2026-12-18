@@ -1,0 +1,112 @@
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {dispatch_protocol}/messages.omg as protocol;
+
+public ActualExecutor satisfies |protocol|::CommandExecutor {
+    machine execute(
+        request: @|protocol|::CommandRequest
+    ) -> |protocol|::CommandResponse {
+        transition request.command {
+            |protocol|::CommandKind::Scan -> run_command(request, 1u32, 3u64 as + |numeric_policy|::Wrapping),
+            |protocol|::CommandKind::Transform -> run_command(request, 2u32, 7u64 as + |numeric_policy|::Wrapping),
+            |protocol|::CommandKind::Digest -> run_command(request, 3u32, 13u64 as + |numeric_policy|::Wrapping)
+        }
+    }
+
+    machine run_command(
+        request: @|protocol|::CommandRequest,
+        status_code: u32,
+        mode_factor: u64 in |numeric_policy|::Wrapping
+    ) -> |protocol|::CommandResponse {
+        mutable response: |protocol|::CommandResponse;
+        response.status = status_code;
+        response.processed_count = 384u64;
+        fill_words(request, @mutable response, mode_factor, 0u64);
+        response
+    }
+
+    machine fill_words(
+        request: @|protocol|::CommandRequest,
+        response: @mutable |protocol|::CommandResponse,
+        mode_factor: u64 in |numeric_policy|::Wrapping,
+        index: u64
+    )
+        requires index <= 384u64
+        terminates by index -> Nat::IncreasingTo(384)
+    {
+        transition index < 384u64 {
+            true -> fill_one(request, response, mode_factor, index),
+            false -> done()
+        }
+    }
+
+    machine fill_one(
+        request: @|protocol|::CommandRequest,
+        response: @mutable |protocol|::CommandResponse,
+        mode_factor: u64 in |numeric_policy|::Wrapping,
+        index: u64
+    )
+        requires index < 384u64
+        terminates by index -> Nat::IncreasingTo(384)
+    {
+        let lane: u64 in |numeric_policy|::Wrapping = index as u64 + |numeric_policy|::Wrapping;
+        let transformed: u64 in |numeric_policy|::Wrapping = (request.words[index] * mode_factor) + (request.seed ^ (lane * request.stride)) + (mode_factor * 17u64);
+        response.words[index] = transformed;
+        response.checksum = (response.checksum * 31u64) + transformed;
+        fill_words(request, response, mode_factor, index + 1u64);
+    }
+
+    machine done() {
+    }
+}
+
+public machine build_request(
+    command: |protocol|::CommandKind,
+    seed: u64 in |numeric_policy|::Wrapping,
+    stride: u64 in |numeric_policy|::Wrapping
+) -> |protocol|::CommandRequest {
+    mutable request: |protocol|::CommandRequest;
+    request.command = command;
+    request.seed = seed;
+    request.stride = stride;
+    populate_words(@mutable request, 0u64);
+    request
+
+    machine populate_words(
+        request: @mutable |protocol|::CommandRequest,
+        index: u64
+    )
+        requires index <= 384u64
+        terminates by index -> Nat::IncreasingTo(384)
+    {
+        transition index < 384u64 {
+            true -> populate_one(request, index),
+            false -> done()
+        }
+    }
+
+    machine populate_one(
+        request: @mutable |protocol|::CommandRequest,
+        index: u64
+    )
+        requires index < 384u64
+        terminates by index -> Nat::IncreasingTo(384)
+    {
+        let lane: u64 in |numeric_policy|::Wrapping = index as u64 + |numeric_policy|::Wrapping;
+        request.words[index] = request.seed + (lane * request.stride) + 19u64;
+        populate_words(request, index + 1u64);
+    }
+
+    machine done() {
+    }
+}
+
+public machine dispatch_command(
+    command: |protocol|::CommandKind,
+    seed: u64 in |numeric_policy|::Wrapping,
+    stride: u64 in |numeric_policy|::Wrapping
+) -> |protocol|::CommandResponse
+    reaches |protocol|::CommandExecutor
+{
+    let request: |protocol|::CommandRequest = build_request(command, seed, stride);
+    |protocol|::CommandExecutor::execute(@request)
+}

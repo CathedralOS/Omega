@@ -1,0 +1,368 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {system}/console.omg;
+
+// Real-workload stress sample: high register pressure with 30 live mixed
+// u32/u64/i64/f32/f64 values spanning branches, a bounded loop, and multi-arg
+// helper + boundary provider calls to force heavy spilling on x86-64 and AArch64.
+// Expected exit: 0
+
+public boundary trait MixProvider {
+    machine combine(
+        wide_a: u64 in |numeric_policy|::Wrapping,
+        signed_a: i64 in |numeric_policy|::Wrapping,
+        narrow_a: u32 in |numeric_policy|::Wrapping,
+        wide_b: u64 in |numeric_policy|::Wrapping,
+        signed_b: i64 in |numeric_policy|::Wrapping,
+        narrow_b: u32 in |numeric_policy|::Wrapping,
+        double_a: f64,
+        single_a: f32,
+        double_b: f64,
+        single_b: f32
+    ) -> u64 in |numeric_policy|::Wrapping
+        reaches none;
+}
+
+machine float_bucket(
+    double_value: f64,
+    single_value: f32
+) -> u64 in |numeric_policy|::Wrapping {
+    let double_term: f64 = (double_value * 4.0) + ((single_value as f64) * 8.0);
+    transition double_term >= 16.0 {
+        true -> high_bucket(double_term),
+        false -> low_bucket(double_term)
+    }
+
+    machine high_bucket(
+        scaled: f64
+    ) -> u64 in |numeric_policy|::Wrapping {
+        transition scaled >= 32.0 {
+            true -> 41u64 as + |numeric_policy|::Wrapping,
+            false -> 29u64 as + |numeric_policy|::Wrapping
+        }
+    }
+
+    machine low_bucket(
+        scaled: f64
+    ) -> u64 in |numeric_policy|::Wrapping {
+        transition scaled >= 8.0 {
+            true -> 17u64 as + |numeric_policy|::Wrapping,
+            false -> 7u64 as + |numeric_policy|::Wrapping
+        }
+    }
+}
+
+public ActualMixProvider satisfies MixProvider {
+    machine combine(
+        wide_a: u64 in |numeric_policy|::Wrapping,
+        signed_a: i64 in |numeric_policy|::Wrapping,
+        narrow_a: u32 in |numeric_policy|::Wrapping,
+        wide_b: u64 in |numeric_policy|::Wrapping,
+        signed_b: i64 in |numeric_policy|::Wrapping,
+        narrow_b: u32 in |numeric_policy|::Wrapping,
+        double_a: f64,
+        single_a: f32,
+        double_b: f64,
+        single_b: f32
+    ) -> u64 in |numeric_policy|::Wrapping {
+        let int_mix: u64 in |numeric_policy|::Wrapping = (wide_a * 3u64) + (wide_b * 5u64) + ((narrow_a as u64 + |numeric_policy|::Wrapping) * 11u64) + ((narrow_b as u64 + |numeric_policy|::Wrapping) * 13u64);
+        let signed_diff: i64 in |numeric_policy|::Wrapping = (signed_a * 7) - (signed_b * 3);
+        let signed_part: u64 in |numeric_policy|::Wrapping = signed_to_u64(signed_diff);
+        let float_part_a: u64 in |numeric_policy|::Wrapping = float_bucket(double_a, single_a);
+        let float_part_b: u64 in |numeric_policy|::Wrapping = float_bucket(double_b, single_b);
+        (int_mix ^ signed_part) + (float_part_a * 19u64) + (float_part_b * 23u64)
+    }
+
+    machine signed_to_u64(
+        value: i64 in |numeric_policy|::Wrapping
+    ) -> u64 in |numeric_policy|::Wrapping {
+        transition value >= 0 {
+            true -> value as u64 + |numeric_policy|::Wrapping,
+            false -> negative_to_u64(value)
+        }
+    }
+
+    machine negative_to_u64(
+        value: i64 in |numeric_policy|::Wrapping
+    ) -> u64 in |numeric_policy|::Wrapping
+        requires value < 0
+    {
+        transition value > - 9223372036854775808 {
+            true -> ((0 - value) as u64 + |numeric_policy|::Wrapping) + 1000003u64,
+            false -> 9223372036854775808u64 as + |numeric_policy|::Wrapping
+        }
+    }
+}
+
+machine mix_lane(
+    wide_a: u64 in |numeric_policy|::Wrapping,
+    wide_b: u64 in |numeric_policy|::Wrapping,
+    signed_a: i64 in |numeric_policy|::Wrapping,
+    signed_b: i64 in |numeric_policy|::Wrapping,
+    narrow_a: u32 in |numeric_policy|::Wrapping,
+    narrow_b: u32 in |numeric_policy|::Wrapping,
+    double_a: f64,
+    double_b: f64,
+    single_a: f32,
+    single_b: f32
+) -> u64 in |numeric_policy|::Wrapping
+    reaches MixProvider
+{
+    let direct: u64 in |numeric_policy|::Wrapping = MixProvider::combine(
+        wide_a,
+        signed_a,
+        narrow_a,
+        wide_b,
+        signed_b,
+        narrow_b,
+        double_a,
+        single_a,
+        double_b,
+        single_b
+    );
+    let swapped: u64 in |numeric_policy|::Wrapping = MixProvider::combine(
+        wide_b,
+        signed_b,
+        narrow_b,
+        wide_a,
+        signed_a,
+        narrow_a,
+        double_b,
+        single_b,
+        double_a,
+        single_a
+    );
+    (direct * 17u64) ^ (swapped + 97u64)
+}
+
+machine iterate_rounds(
+    remaining: u64,
+    accumulator: u64 in |numeric_policy|::Wrapping,
+    wide_seed: u64 in |numeric_policy|::Wrapping,
+    signed_seed: i64 in |numeric_policy|::Wrapping,
+    narrow_seed: u32 in |numeric_policy|::Wrapping,
+    double_seed: f64,
+    single_seed: f32
+) -> u64 in |numeric_policy|::Wrapping
+    terminates by remaining
+    reaches MixProvider
+{
+    transition remaining == 0u64 {
+        true -> accumulator,
+        false -> step(remaining, accumulator, wide_seed, signed_seed, narrow_seed, double_seed, single_seed)
+    }
+
+    machine step(
+        remaining: u64,
+        accumulator: u64 in |numeric_policy|::Wrapping,
+        wide_seed: u64 in |numeric_policy|::Wrapping,
+        signed_seed: i64 in |numeric_policy|::Wrapping,
+        narrow_seed: u32 in |numeric_policy|::Wrapping,
+        double_seed: f64,
+        single_seed: f32
+    ) -> u64 in |numeric_policy|::Wrapping
+        requires remaining > 0u64
+        terminates by remaining
+        reaches MixProvider
+    {
+        let round_mix: u64 in |numeric_policy|::Wrapping = mix_lane(
+            wide_seed + (remaining as u64 + |numeric_policy|::Wrapping),
+            accumulator,
+            signed_seed - 5,
+            signed_seed + 9,
+            narrow_seed + 3u32,
+            narrow_seed * 2u32,
+            double_seed + 0.5,
+            double_seed + 1.25,
+            single_seed + 0.25,
+            single_seed + 0.75
+        );
+        let next_accumulator: u64 in |numeric_policy|::Wrapping = (accumulator * 31u64) + round_mix;
+        iterate_rounds(remaining - 1u64, next_accumulator, wide_seed + 13u64, signed_seed + 7, narrow_seed + 5u32, double_seed + 0.25, single_seed + 0.125)
+    }
+}
+
+machine run_spill_workload(
+    seed: u64 in |numeric_policy|::Wrapping
+) -> u64 in |numeric_policy|::Wrapping
+    reaches MixProvider
+{
+    // 30 live mixed values (6 u32, 6 u64, 6 i64, 6 f32, 6 f64) kept live across
+    // branches, bounded loop iterations, and multi-argument provider calls.
+    let narrow_0: u32 in |numeric_policy|::Wrapping = 11u32 as + |numeric_policy|::Wrapping;
+    let narrow_1: u32 in |numeric_policy|::Wrapping = 23u32 as + |numeric_policy|::Wrapping;
+    let narrow_2: u32 in |numeric_policy|::Wrapping = 37u32 as + |numeric_policy|::Wrapping;
+    let narrow_3: u32 in |numeric_policy|::Wrapping = 53u32 as + |numeric_policy|::Wrapping;
+    let narrow_4: u32 in |numeric_policy|::Wrapping = 71u32 as + |numeric_policy|::Wrapping;
+    let narrow_5: u32 in |numeric_policy|::Wrapping = 89u32 as + |numeric_policy|::Wrapping;
+
+    let wide_0: u64 in |numeric_policy|::Wrapping = seed + 101u64;
+    let wide_1: u64 in |numeric_policy|::Wrapping = seed + 211u64;
+    let wide_2: u64 in |numeric_policy|::Wrapping = seed + 307u64;
+    let wide_3: u64 in |numeric_policy|::Wrapping = seed + 401u64;
+    let wide_4: u64 in |numeric_policy|::Wrapping = seed + 503u64;
+    let wide_5: u64 in |numeric_policy|::Wrapping = seed + 601u64;
+
+    let signed_0: i64 in |numeric_policy|::Wrapping = 17 as + |numeric_policy|::Wrapping;
+    let signed_1: i64 in |numeric_policy|::Wrapping = -31 as + |numeric_policy|::Wrapping;
+    let signed_2: i64 in |numeric_policy|::Wrapping = 47 as + |numeric_policy|::Wrapping;
+    let signed_3: i64 in |numeric_policy|::Wrapping = -61 as + |numeric_policy|::Wrapping;
+    let signed_4: i64 in |numeric_policy|::Wrapping = 79 as + |numeric_policy|::Wrapping;
+    let signed_5: i64 in |numeric_policy|::Wrapping = -97 as + |numeric_policy|::Wrapping;
+
+    let single_0: f32 = 0.5;
+    let single_1: f32 = 1.25;
+    let single_2: f32 = 2.5;
+    let single_3: f32 = 3.75;
+    let single_4: f32 = 0.25;
+    let single_5: f32 = 1.5;
+
+    let double_0: f64 = 1.5;
+    let double_1: f64 = 2.25;
+    let double_2: f64 = 4.75;
+    let double_3: f64 = 8.125;
+    let double_4: f64 = 0.75;
+    let double_5: f64 = 3.5;
+
+    let wave_0: u64 in |numeric_policy|::Wrapping = mix_lane(wide_0, wide_1, signed_0, signed_1, narrow_0, narrow_1, double_0, double_1, single_0, single_1);
+    let wave_1: u64 in |numeric_policy|::Wrapping = iterate_rounds(16u64, wave_0, wide_2, signed_2, narrow_2, double_2, single_2);
+    let wave_2: u64 in |numeric_policy|::Wrapping = MixProvider::combine(
+        wide_3,
+        signed_3,
+        narrow_3,
+        wide_4,
+        signed_4,
+        narrow_4,
+        double_3,
+        single_3,
+        double_4,
+        single_4
+    );
+    let wave_3: u64 in |numeric_policy|::Wrapping = mix_lane(wide_5, wave_1, signed_5, signed_0, narrow_5, narrow_0, double_5, double_0, single_5, single_0);
+
+    // Branch using intermediate results while all 30 original locals remain live.
+    let branch_bonus: u64 in |numeric_policy|::Wrapping = select_branch(
+        (wave_1 & 1u64) == 0u64,
+        wide_0,
+        wide_3,
+        signed_1,
+        signed_4,
+        narrow_2,
+        narrow_5,
+        double_1,
+        double_4,
+        single_2,
+        single_5
+    );
+
+    // Final combination touches every one of the 30 live values after all calls and branches.
+    let tail_0: u64 in |numeric_policy|::Wrapping = MixProvider::combine(
+        wide_0 + wide_5,
+        signed_0 + signed_5,
+        narrow_0 + narrow_5,
+        wide_1 + wide_4,
+        signed_1 + signed_4,
+        narrow_1 + narrow_4,
+        double_0 + double_5,
+        single_0 + single_5,
+        double_1 + double_4,
+        single_1 + single_4
+    );
+    let tail_1: u64 in |numeric_policy|::Wrapping = MixProvider::combine(
+        wide_2 + wide_3,
+        signed_2 + signed_3,
+        narrow_2 + narrow_3,
+        wave_0 + wave_2,
+        signed_3 - signed_2,
+        narrow_3 + narrow_0,
+        double_2 + double_3,
+        single_2 + single_3,
+        double_4 + double_0,
+        single_4 + single_0
+    );
+    (wave_0 ^ wave_1) + (wave_2 * 3u64) + (wave_3 * 5u64) + branch_bonus + tail_0 + (tail_1 * 7u64)
+}
+
+machine select_branch(
+    take_primary: bool,
+    wide_a: u64 in |numeric_policy|::Wrapping,
+    wide_b: u64 in |numeric_policy|::Wrapping,
+    signed_a: i64 in |numeric_policy|::Wrapping,
+    signed_b: i64 in |numeric_policy|::Wrapping,
+    narrow_a: u32 in |numeric_policy|::Wrapping,
+    narrow_b: u32 in |numeric_policy|::Wrapping,
+    double_a: f64,
+    double_b: f64,
+    single_a: f32,
+    single_b: f32
+) -> u64 in |numeric_policy|::Wrapping
+    reaches MixProvider
+{
+    transition take_primary {
+        true -> MixProvider::combine(wide_a, signed_a, narrow_a, wide_b, signed_b, narrow_b, double_a, single_a, double_b, single_b),
+        false -> MixProvider::combine(wide_b, signed_b, narrow_b, wide_a, signed_a, narrow_a, double_b, single_b, double_a, single_a)
+    }
+}
+
+machine hex_digit(
+    nibble: u64
+) -> u8
+    requires nibble < 16u64
+{
+    transition nibble < 10u64 {
+        true -> (48u64 + nibble) as u8,
+        false -> (87u64 + nibble) as u8
+    }
+}
+
+machine write_hex_u64(
+    value: u64 in |numeric_policy|::Wrapping
+)
+    reaches |process_authority|::StandardOutput
+{
+    mutable digits: [u8; 16];
+    let raw: u64 = value as u64;
+    fill_digits(@mutable digits, raw, 0u64);
+    |console|::Console::write(@digits[..]);
+
+    machine fill_digits(
+        digits: @mutable [u8; 16],
+        raw: u64,
+        position: u64
+    )
+        requires position <= 16u64
+        terminates by position -> Nat::IncreasingTo(16)
+    {
+        transition position < 16u64 {
+            true -> write_one(digits, raw, position),
+            false -> done()
+        }
+    }
+
+    machine write_one(
+        digits: @mutable [u8; 16],
+        raw: u64,
+        position: u64
+    )
+        requires position < 16u64
+        terminates by position -> Nat::IncreasingTo(16)
+    {
+        let shift: u64 = (15u64 - position) * 4u64;
+        let nibble: u64 = (raw >> shift) & 15u64;
+        digits[position] = hex_digit(nibble);
+        fill_digits(digits, raw, position + 1u64);
+    }
+
+    machine done() {
+    }
+}
+
+machine entry_start()
+    reaches MixProvider + |process_authority|::StandardOutput
+{
+    let first: u64 in |numeric_policy|::Wrapping = run_spill_workload(17u64 as + |numeric_policy|::Wrapping);
+    let second: u64 in |numeric_policy|::Wrapping = run_spill_workload(first);
+    |console|::Console::write("spill_checksum=");
+    write_hex_u64(first ^ second);
+    |console|::Console::write_line("");
+}

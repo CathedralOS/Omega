@@ -1,0 +1,32 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {dispatch_protocol}/messages.omg as protocol;
+use {dispatch_executor}/dispatcher.omg as executor;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "multi_package_command_dispatch" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 1] = [Build::service::<|process_authority|::StandardOutput>(builder)];
+    _ = |dependency|::add(builder, system, @system_reach[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "protocol" }));
+    let executor_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "executor" });
+    let executor_reach: [BoundaryServiceReference; 1] = [Build::service::<|protocol|::CommandExecutor>(builder)];
+    _ = |dependency|::add(builder, executor_dep, @executor_reach[..]);
+    Build::select_provider::<|protocol|::CommandExecutor, |executor|::ActualExecutor>(builder, windows_x86_64);
+    Build::select_provider::<|protocol|::CommandExecutor, |executor|::ActualExecutor>(builder, windows_arm64);
+    Build::select_provider::<|protocol|::CommandExecutor, |executor|::ActualExecutor>(builder, linux_x86_64);
+    Build::select_provider::<|protocol|::CommandExecutor, |executor|::ActualExecutor>(builder, linux_arm64);
+    Build::select_provider::<|protocol|::CommandExecutor, |executor|::ActualExecutor>(builder, macos_arm64);
+    Build::select_provider::<|protocol|::CommandExecutor, |executor|::ActualExecutor>(builder, macos_x86_64);
+    Build::select_provider::<|protocol|::CommandExecutor, |executor|::ActualExecutor>(builder, cross_platform_cli);
+    Build::select_provider::<|protocol|::CommandExecutor, |executor|::ActualExecutor>(builder, local_unchecked);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+}
