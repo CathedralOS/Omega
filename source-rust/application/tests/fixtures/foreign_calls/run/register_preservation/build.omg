@@ -1,0 +1,122 @@
+use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/memory/unsafe.omg as trust;
+
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::SharedLibrary { name: "roundtrip" };
+    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(plan);
+    Build::export_native::<|app|::round_trip>(plan, linux_x86_64, |native|::ForeignExport::ElfVersioned { symbol: "round_trip", version: "", section: "" });
+    Build::bind_native::<|app|::Host::length>(
+        plan,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "strlen",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|app|::Host::access>(
+        plan,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "access",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|app|::Host::multiply_add>(
+        plan,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libm.so.6", symbol: "fma", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|app|::Host::witness>(
+        plan,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libwitness.so",
+                symbol: "witness",
+                version: "WITNESS_1"
+            }
+        }
+    );
+    Build::export_native::<|app|::round_trip>(plan, linux_arm64, |native|::ForeignExport::ElfVersioned { symbol: "round_trip", version: "", section: "" });
+    Build::bind_native::<|app|::Host::length>(
+        plan,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "strlen", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|app|::Host::access>(
+        plan,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "access", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|app|::Host::multiply_add>(
+        plan,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libm.so.6", symbol: "fma", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|app|::Host::witness>(
+        plan,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libwitness.so",
+                symbol: "witness",
+                version: "WITNESS_1"
+            }
+        }
+    );
+    Build::export_native::<|app|::round_trip>(plan, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_round_trip", section: "" });
+    Build::bind_native::<|app|::Host::length>(
+        plan,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_strlen"
+            }
+        }
+    );
+    Build::bind_native::<|app|::Host::access>(
+        plan,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_access"
+            }
+        }
+    );
+    Build::bind_native::<|app|::Host::multiply_add>(
+        plan,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fma" }
+        }
+    );
+    Build::bind_native::<|app|::Host::witness>(
+        plan,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@loader_path/libwitness.dylib",
+                symbol: "_witness"
+            }
+        }
+    );
+}

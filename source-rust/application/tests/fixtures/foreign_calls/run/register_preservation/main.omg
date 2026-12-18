@@ -1,0 +1,108 @@
+use {omega}/language/core/memory/unsafe.omg as trust;
+
+// Foreign leaves borrow fixed arrays so the NUL is part of the proved extent.
+public domain[u8; 6]::CString requires self [5] == 0;
+public domain[u8; 2]::Path requires self [1] == 0;
+
+public boundary trait Host {
+    machine length(
+        text: @[u8; 6] in CString
+    ) -> u64
+        requires text[5] == 0
+        reaches |trust|::ForeignCodeExecution;
+    machine access(
+        path: @[u8; 2] in Path,
+        mode: i32
+    ) -> i32
+        requires path[1] == 0
+        reaches |trust|::ForeignCodeExecution;
+    machine multiply_add(
+        left: f64,
+        right: f64,
+        offset: f64
+    ) -> f64
+        reaches |trust|::ForeignCodeExecution;
+    machine witness(
+        first: u64,
+        second: u64,
+        third: u64,
+        fourth: u64,
+        fifth: u64,
+        sixth: u64,
+        seventh: u64,
+        eighth: u64,
+        ninth: u64,
+        tenth: u64,
+        eleventh: u64,
+        twelfth: u64
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution;
+}
+
+machine check_views(
+    text: @[u8; 6] in CString,
+    path: @[u8; 2] in Path,
+    mode: i32,
+    left: f64,
+    right: f64,
+    offset: f64
+) -> bool
+    requires text[5] == 0 && path[1] == 0
+{
+    let count: u64 = Host::length(text);
+    let available: i32 = Host::access(path, mode);
+    let result: f64 = Host::multiply_add(left, right, offset);
+    count == 5u64 && available == 0 && result == 13.0
+}
+
+machine nested(
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
+    fifth: u64,
+    sixth: u64,
+    seventh: u64,
+    eighth: u64,
+    ninth: u64,
+    tenth: u64,
+    eleventh: u64,
+    twelfth: u64
+) -> u64 {
+    let c_string: [u8; 6] in CString = [79, 109, 101, 103, 97, 0] as + CString;
+    let path: [u8; 2] in Path = [47, 0] as + Path;
+    let valid: bool = check_views(@c_string, @path, 0, 3.0, 5.0, -2.0);
+    let observed: u64 = Host::witness(first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth);
+    transition valid {
+        true -> accepted(observed),
+        _ -> failed()
+    }
+    machine accepted(
+        value: u64
+    ) -> u64 {
+        value
+    }
+    machine failed(
+    ) -> u64 {
+        0u64
+    }
+}
+
+public machine round_trip(
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
+    fifth: u64,
+    sixth: u64,
+    seventh: u64,
+    eighth: u64,
+    ninth: u64,
+    tenth: u64,
+    eleventh: u64,
+    twelfth: u64
+) -> u64 {
+    let inner: u64 = nested(first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth);
+    let outer: u64 = Host::witness(first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth);
+    inner ^ outer
+}

@@ -1940,3 +1940,5 @@ machine build(builder: @mutable BuildPlan) {
         }
     }
 }
+
+mod register_preservation;
