@@ -580,9 +580,17 @@ public machine test_exclusions_and_receipts_unbounded_slices(
     ));
     require_true(lhs_counts.service_count == 32u64 && lhs_counts.absent_service_count == 24u64);
     require_true(lhs_counts.crash_mask == (|ex|::CRASH_BIT_TRAP | |ex|::CRASH_BIT_ABORT));
-    require_true(|ex|::excludes_service_slice(@lhs_svcs[..], lhs_counts.service_count, 1u64));
-    require_true(|ex|::excludes_service_slice(@lhs_svcs[..], lhs_counts.service_count, 32u64));
-    require_true(!|ex|::excludes_service_slice(@lhs_svcs[..], lhs_counts.service_count, 33u64));
+    require_true(|entry|::behavior_exclusions_excludes_service_slice(@lhs_svcs[..], lhs_counts.service_count, 1u64));
+    require_true(|entry|::behavior_exclusions_excludes_service_slice(@lhs_svcs[..], lhs_counts.service_count, 32u64));
+    require_true(!|entry|::behavior_exclusions_excludes_service_slice(@lhs_svcs[..], lhs_counts.service_count, 33u64));
+
+    mutable direct_sorted: [u64; 2] = zero_value::<[u64; 2]>();
+    let ins0: |ex|::InsertSortedResult = |entry|::behavior_exclusions_insert_sorted_unique_u64_into(@mutable direct_sorted[..], 0u64, 20u64);
+    let ins1: |ex|::InsertSortedResult = |entry|::behavior_exclusions_insert_sorted_unique_u64_into(@mutable direct_sorted[..], ins0.count, 10u64);
+    let ins_dup: |ex|::InsertSortedResult = |entry|::behavior_exclusions_insert_sorted_unique_u64_into(@mutable direct_sorted[..], ins1.count, 10u64);
+    let ins_full: |ex|::InsertSortedResult = |entry|::behavior_exclusions_insert_sorted_unique_u64_into(@mutable direct_sorted[..], ins1.count, 30u64);
+    require_true(ins0.ok && ins0.count == 1u64 && ins1.ok && ins1.count == 2u64 && direct_sorted[0u64] == 10u64 && direct_sorted[1u64] == 20u64
+        && ins_dup.ok && ins_dup.count == 2u64 && !ins_full.ok);
 
     // Fail-closed when destination slice is undersized for union:
     mutable tiny_svcs: [u64; 4] = zero_value::<[u64; 4]>();
@@ -642,6 +650,31 @@ public machine test_exclusions_and_receipts_unbounded_slices(
     );
     require_true(sealed.ok);
     require_true(!|rcpt|::digest32_eq(sealed.header.evidence_digest, |rcpt|::zero_digest32()));
+    let chk_digest: |rcpt|::ReceiptDigestResult = |entry|::behavior_exclusions_compute_receipt_digest_checked_slice(
+        @mutable bufs.enc,
+        draft_hdr,
+        @machines32[..],
+        @svc_spans[..],
+        @text_pool[..]
+    );
+    require_true(chk_digest.ok && |entry|::behavior_exclusions_digest32_eq(chk_digest.digest, sealed.header.evidence_digest));
+    require_true(|entry|::behavior_exclusions_receipt_verify_integrity_slice(@mutable bufs.enc, sealed.header, @machines32[..], @svc_spans[..], @text_pool[..]) == |rcpt|::RCPT_OK);
+    require_true(|entry|::behavior_exclusions_canonical_set_covers_slice(
+        sealed.header.exclusion_masks,
+        @svc_spans[..],
+        @text_pool[..],
+        |rcpt|::CanonicalExclusionMasks { crash_mask: |ex|::CRASH_BIT_TRAP, physical_mask: 1u16 },
+        @svc_spans[0u64..20u64],
+        @text_pool[..]
+    ));
+    require_true(!|entry|::behavior_exclusions_canonical_set_covers_slice(
+        sealed.header.exclusion_masks,
+        @svc_spans[0u64..20u64],
+        @text_pool[..],
+        sealed.header.exclusion_masks,
+        @svc_spans[..],
+        @text_pool[..]
+    ));
 
     let check_inputs: |rcpt|::SavedPublicationCheckHeader = |rcpt|::SavedPublicationCheckHeader {
         artifact_identity: art_id,
@@ -744,7 +777,7 @@ public machine test_exclusions_and_receipts_unbounded_slices(
     {
         transition cur < end {
             true -> {
-                require_true(|ex|::exclusions_with_absent_service_into(abs, counts, cur));
+                require_true(|entry|::behavior_exclusions_with_absent_service_into(abs, counts, cur));
                 insert_range_abs(abs, counts, cur + 1u64, end)
             },
             _ -> {}

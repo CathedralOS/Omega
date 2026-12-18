@@ -169,3 +169,58 @@ public machine behavior_exclusions_verify_saved_publication_claim_slice(
         text_pool
     )
 }
+
+public machine behavior_exclusions_excludes_service_slice(
+    services: @[u64],
+    service_count: u64,
+    service_id: u64
+) -> bool {
+    |ex|::excludes_service_slice(services, service_count, service_id)
+}
+
+public machine behavior_exclusions_insert_sorted_unique_u64_into(
+    arr: @mutable [u64],
+    count: u64,
+    value: u64
+) -> |ex|::InsertSortedResult {
+    |ex|::insert_sorted_unique_u64_into(arr, count, value)
+}
+
+public machine behavior_exclusions_with_absent_service_into(
+    absent_services: @mutable [u64],
+    counts: @mutable |ex|::ExclusionCounts,
+    identity_token: u64
+) -> bool {
+    |ex|::exclusions_with_absent_service_into(absent_services, counts, identity_token)
+}
+
+public machine behavior_exclusions_canonical_set_covers_slice(
+    super_masks: |rcpt|::CanonicalExclusionMasks,
+    super_spans: @[|rcpt|::ByteSpan],
+    super_pool: @[u8],
+    req_masks: |rcpt|::CanonicalExclusionMasks,
+    req_spans: @[|rcpt|::ByteSpan],
+    req_pool: @[u8]
+) -> bool {
+    |rcpt|::canonical_set_covers_slice(super_masks, super_spans, super_pool, req_masks, req_spans, req_pool)
+}
+
+public machine behavior_exclusions_compute_receipt_digest_checked_slice(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    header: |rcpt|::ReceiptHeader,
+    selected_machines: @[u64],
+    service_spans: @[|rcpt|::ByteSpan],
+    text_pool: @[u8]
+) -> |rcpt|::ReceiptDigestResult {
+    |rcpt|::compute_receipt_digest_checked_slice(enc, header, selected_machines, service_spans, text_pool)
+}
+
+public machine behavior_exclusions_receipt_verify_integrity_slice(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    header: |rcpt|::ReceiptHeader,
+    selected_machines: @[u64],
+    service_spans: @[|rcpt|::ByteSpan],
+    text_pool: @[u8]
+) -> u8 {
+    |rcpt|::receipt_verify_integrity_slice(enc, header, selected_machines, service_spans, text_pool)
+}
