@@ -38,9 +38,7 @@ public machine line_cursor_position(
 // returning its 1-based `(line, column)` position.
 //
 // - `\n` advances `line` by 1 and resets `column` to 1.
-// - `\r\n` advances `line` by 1 and resets `column` to 1 as a single line break;
-//   landing directly between `\r` and `\n` stays at the end of the current line
-//   without counting `\r` as a visible column.
+// - Like source_position_of, count CR as a column until LF resets it.
 // - UTF-8 continuation bytes (`(byte & 0xC0) == 0x80`) do not increment `column`.
 public machine line_cursor_advance_to(
     cursor: @mutable LineCursor,
@@ -70,26 +68,24 @@ public machine line_cursor_advance_to(
         source: @[u8],
         byte_index: u64,
         limit: u64,
-        cur_line: u64,
-        cur_col: u64
+        line_number: u64,
+        column_number: u64
     ) -> LineCursor
         requires byte_index <= limit && limit <= source.length
         terminates by limit - byte_index
     {
         transition byte_index >= limit {
-            true -> LineCursor { byte_offset: byte_index, line: cur_line, column: cur_col },
+            true -> LineCursor {
+                    byte_offset: byte_index,
+                    line: line_number,
+                    column: column_number
+                },
             false -> {
-                let byte_val: u8 = source[byte_index];
+                let source_byte: u8 = source[byte_index];
                 match {
-                    byte_val == 10u8 -> scan_forward(source, byte_index + 1u64, limit, cur_line +| 1u64, 1u64),
-                    byte_val == 13u8 && byte_index + 1u64 < source.length && source[byte_index + 1u64] == 10u8 -> {
-                        match byte_index + 1u64 < limit {
-                            true -> scan_forward(source, byte_index + 2u64, limit, cur_line +| 1u64, 1u64),
-                            false -> scan_forward(source, byte_index + 1u64, limit, cur_line, cur_col)
-                        }
-                    },
-                    (byte_val & 192u8) != 128u8 -> scan_forward(source, byte_index + 1u64, limit, cur_line, cur_col +| 1u64),
-                    _ -> scan_forward(source, byte_index + 1u64, limit, cur_line, cur_col)
+                    source_byte == 10u8 -> scan_forward(source, byte_index + 1u64, limit, line_number +| 1u64, 1u64),
+                    (source_byte & 192u8) != 128u8 -> scan_forward(source, byte_index + 1u64, limit, line_number, column_number +| 1u64),
+                    _ -> scan_forward(source, byte_index + 1u64, limit, line_number, column_number)
                 }
             }
         }
