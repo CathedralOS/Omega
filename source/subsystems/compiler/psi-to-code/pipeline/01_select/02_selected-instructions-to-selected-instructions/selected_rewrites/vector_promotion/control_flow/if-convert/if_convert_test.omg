@@ -579,13 +579,13 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     subst[70u64] = 120u32;
     subst[80u64] = 95u32;
     mutable target_flags: [bool; 128];
-    let ok_targets: bool = |ic|::collect_resolved_subst_targets_slice(@subst[..], 128u64, @mutable target_flags[..]);
+    let ok_targets: bool = |entry|::collect_resolved_subst_targets_slice(@subst[..], 128u64, @mutable target_flags[..]);
     require_true(ok_targets);
     require_true(target_flags[120u64] && target_flags[95u64]);
     require_true(!target_flags[10u64] && !target_flags[70u64] && !target_flags[80u64]);
 
     // Fail-closed twin: undersized out_is_target buffer (< 121) returns false.
-    let small_ok: bool = |ic|::collect_resolved_subst_targets_slice(@subst[..], 128u64, @mutable target_flags[0..100]);
+    let small_ok: bool = |entry|::collect_resolved_subst_targets_slice(@subst[..], 128u64, @mutable target_flags[0..100]);
     require_true(!small_ok);
 
     // 2. Unbounded arm shared-def lowering over 20 instructions (> MAX_ARM_INSTS=16) and vregs > MAX_VREGS=32.
@@ -649,7 +649,7 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
 
     // 2a. Empty shared_mdefs fast path copies all 20 instructions untouched.
     let empty_mdefs: [u32; 1] = [0u32];
-    let fast_sum: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+    let fast_sum: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
         @insts[..],
         20u64,
         @empty_mdefs[..],
@@ -666,7 +666,7 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
 
     // 2b. Full lowering with sorted shared_mdefs = [500, 1000].
     let shared_mdefs: [u32; 2] = [500u32, 1000u32];
-    let sum: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+    let sum: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
         @insts[..],
         20u64,
         @shared_mdefs[..],
@@ -689,7 +689,7 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
 
     // 2c. Fail-closed twins: unsorted shared_mdefs, undersized out_remaps, undersized out_insts, next_vreg_id == u32::MAX.
     let unsorted_mdefs: [u32; 2] = [1000u32, 500u32];
-    let bad_sort: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+    let bad_sort: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
         @insts[..],
         20u64,
         @unsorted_mdefs[..],
@@ -703,7 +703,7 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     );
     require_true(bad_sort.overflow_flag == 1u32);
 
-    let bad_remap_cap: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+    let bad_remap_cap: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
         @insts[..],
         20u64,
         @shared_mdefs[..],
@@ -717,7 +717,7 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     );
     require_true(bad_remap_cap.overflow_flag == 1u32);
 
-    let bad_out_cap: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+    let bad_out_cap: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
         @insts[..],
         20u64,
         @shared_mdefs[..],
@@ -731,7 +731,7 @@ public machine test_unbounded_subst_targets_and_arm_lowering_slices()
     );
     require_true(bad_out_cap.overflow_flag == 1u32);
 
-    let bad_vreg_max: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+    let bad_vreg_max: |al|::LowerArmSharedDefsSummary = |entry|::lower_arm_shared_defs_slice(
         @insts[..],
         20u64,
         @shared_mdefs[..],
