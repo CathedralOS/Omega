@@ -35,6 +35,57 @@ public machine psi_materialization_key_eq(
     |mrec|::mr_key_eq(left, right)
 }
 
+public machine psi_mr_index_supplied_fields_slice(
+    specs: @[|mrec|::LayoutMemberSpec],
+    by_key: @mutable [|mrec|::SuppliedFieldEntry],
+    by_name_id: @mutable [u32],
+    by_name_payload: @mutable [u32]
+) -> |mrec|::SuppliedIndexResult
+    reaches none
+{
+    |mrec|::mr_index_supplied_fields_slice(specs, by_key, by_name_id, by_name_payload)
+}
+
+public machine psi_mr_validate_supplied_coverage_slice(
+    layout_entries: @[|mrec|::LayoutMemberSpec],
+    by_key: @[|mrec|::SuppliedFieldEntry],
+    covered: @mutable [bool]
+) -> u8
+    reaches none
+{
+    |mrec|::mr_validate_supplied_coverage_slice(layout_entries, by_key, covered)
+}
+
+public machine psi_mr_validate_member_identities_slice(
+    entries: @[|mrec|::LayoutMemberSpec],
+    keys: @mutable [|mrec|::FieldIdentityKey],
+    key_names: @mutable [u32],
+    names: @mutable [u32],
+    name_keys: @mutable [|mrec|::FieldIdentityKey]
+) -> |mrec|::MemberIdentityCounts
+    reaches none
+{
+    |mrec|::mr_validate_member_identities_slice(entries, keys, key_names, names, name_keys)
+}
+
+public machine psi_mr_planned_entries_by_key_slice(
+    layout: @[|mrec|::LayoutMemberSpec],
+    rows: @mutable [|mrec|::PlannedEntryRow]
+) -> u8
+    reaches none
+{
+    |mrec|::mr_planned_entries_by_key_slice(layout, rows)
+}
+
+public machine psi_mr_planned_entries_range_slice(
+    rows: @[|mrec|::PlannedEntryRow],
+    target: |mrec|::FieldIdentityKey
+) -> |mrec|::PlannedEntryRange
+    reaches none
+{
+    |mrec|::mr_planned_entries_range_slice(rows, target)
+}
+
 public machine psi_overlay_bit_pos_u64(
     lo: u64
 ) -> |ovl|::BitPos {
