@@ -8203,3 +8203,221 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         "unsettled target profile must remain absent"
     );
 }
+
+#[test]
+fn boundary_service_fact_collects_authored_domain_memberships() {
+    use service_surface::{
+        ServiceDomainMembership, ServiceMembershipProjection, ServiceMembershipSubject,
+    };
+    use syntax_trees::item::{
+        CapabilityContract, CapabilityContractKind, DomainDefinition, ProofFact, StateSignature,
+        TraitDefinition,
+    };
+
+    let mut syntax = SyntaxTrees::default();
+    let make_path = |syntax: &mut SyntaxTrees, name: &str| {
+        let ident = make_ident(name, 1);
+        let handle = syntax.expressions.append_identifier_path_member(ident);
+        HandleSpan::from_parts(handle, 1)
+    };
+
+    let u64_name = make_ident("u64", 1);
+    let u64_ref = syntax
+        .type_references
+        .insert(syntax_trees::types::TypeReferenceNode::Named(u64_name));
+
+    let issued_name = make_ident("Ticket::Issued", 2);
+    let issued_item = syntax.push_root_item(Item::Domain(DomainDefinition {
+        name: issued_name,
+        target_type: u64_ref,
+        access_policy: Some(Box::new(
+            syntax_trees::expression::StaticMachineArgument::default(),
+        )),
+        ..Default::default()
+    }));
+    let plain_name = make_ident("Ticket::Plain", 3);
+    let plain_item = syntax.push_root_item(Item::Domain(DomainDefinition {
+        name: plain_name,
+        target_type: u64_ref,
+        ..Default::default()
+    }));
+
+    let param_0_name = make_ident("ticket", 4);
+    let param_1_name = make_ident("other", 5);
+    let param_0 = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: param_0_name,
+            type_reference: u64_ref,
+            ..Default::default()
+        });
+    let param_1 = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: param_1_name,
+            type_reference: u64_ref,
+            ..Default::default()
+        });
+    let param_slot_0 = syntax.items.append_state_parameter_handle(param_0);
+    let _param_slot_1 = syntax.items.append_state_parameter_handle(param_1);
+
+    let ticket_span = make_path(&mut syntax, "ticket");
+    let ticket_expr = syntax.expressions.insert(ExpressionNode::Name {
+        members: ticket_span,
+        application: None,
+    });
+    let issued_path_1 = make_path(&mut syntax, "Ticket::Issued");
+    let req_issued =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Membership(TableMembershipExpression {
+                value: ticket_expr,
+                domain: issued_path_1,
+                domain_arguments: Default::default(),
+            }));
+    let plain_path = make_path(&mut syntax, "Ticket::Plain");
+    let req_plain =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Membership(TableMembershipExpression {
+                value: ticket_expr,
+                domain: plain_path,
+                domain_arguments: Default::default(),
+            }));
+    let req_fact_0 = syntax
+        .items
+        .append_proof_fact(ProofFact::Expression(req_issued));
+    let _req_fact_1 = syntax
+        .items
+        .append_proof_fact(ProofFact::Expression(req_plain));
+
+    let other_span = make_path(&mut syntax, "other");
+    let other_expr = syntax.expressions.insert(ExpressionNode::Name {
+        members: other_span,
+        application: None,
+    });
+    let issued_path_2 = make_path(&mut syntax, "Ticket::Issued");
+    let ens_other =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Membership(TableMembershipExpression {
+                value: other_expr,
+                domain: issued_path_2,
+                domain_arguments: Default::default(),
+            }));
+
+    let result_span = make_path(&mut syntax, "result");
+    let result_expr = syntax.expressions.insert(ExpressionNode::Name {
+        members: result_span,
+        application: None,
+    });
+    let inner_ident = make_ident("inner", 6);
+    let result_inner = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: result_expr,
+            access_source_span: inner_ident.source_span(),
+            qualifier: None,
+            member: inner_ident,
+            position: None,
+            case_variant: None,
+        }));
+    let issued_path_3 = make_path(&mut syntax, "Ticket::Issued");
+    let ens_result =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Membership(TableMembershipExpression {
+                value: result_inner,
+                domain: issued_path_3,
+                domain_arguments: Default::default(),
+            }));
+    let ens_fact_0 = syntax
+        .items
+        .append_proof_fact(ProofFact::Expression(ens_other));
+    let _ens_fact_1 = syntax
+        .items
+        .append_proof_fact(ProofFact::Expression(ens_result));
+
+    let req_contract = syntax.items.append_capability_contract(CapabilityContract {
+        kind: CapabilityContractKind::Requires,
+        keyword_source_span: None,
+        binding: None,
+        facts: HandleSpan::from_parts(req_fact_0, 2),
+    });
+    let _ens_contract = syntax.items.append_capability_contract(CapabilityContract {
+        kind: CapabilityContractKind::Ensures,
+        keyword_source_span: None,
+        binding: None,
+        facts: HandleSpan::from_parts(ens_fact_0, 2),
+    });
+
+    let method_name = make_ident("transfer", 7);
+    let sig_handle = syntax.items.insert_state_signature(&StateSignature {
+        name: method_name,
+        parameters: HandleSpan::from_parts(param_slot_0, 2),
+        return_type: u64_ref,
+        contracts: HandleSpan::from_parts(req_contract, 2),
+        ..Default::default()
+    });
+    let sig_slot = syntax.items.append_state_signature_handle(sig_handle);
+    let trait_name = make_ident("Broker", 8);
+    let definition = TraitDefinition {
+        name: trait_name,
+        is_boundary: true,
+        is_public: true,
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::empty(),
+        conformance_bounds: Vec::new(),
+        parents: HandleSpan::empty(),
+        requires: HandleSpan::empty(),
+        machines: HandleSpan::from_parts(sig_slot, 1),
+        fields: HandleSpan::empty(),
+        requires_facts: HandleSpan::empty(),
+        refines: None,
+        refinement_clauses: Vec::new(),
+    };
+
+    let (dense, mut resolved, _, _) = build_side_tables(&syntax, 8);
+    let owner_symbol = SymbolId::new(1).expect("owner symbol");
+    let issued_symbol = SymbolId::new(2).expect("issued symbol");
+    let plain_symbol = SymbolId::new(3).expect("plain symbol");
+    resolved.bind_item_symbol(&dense, issued_item, issued_symbol);
+    resolved.bind_item_symbol(&dense, plain_item, plain_symbol);
+
+    let sources = source_symbol_table::source_inputs::SourceMap::from_files(Vec::new());
+    let fact = super::BoundaryServiceFact::new(
+        &syntax,
+        &dense,
+        &resolved,
+        &sources,
+        owner_symbol,
+        &definition,
+    )
+    .expect("boundary service fact");
+    let method = fact
+        .method(super::BoundaryRequirement {
+            owner: owner_symbol,
+            signature: sig_handle,
+        })
+        .expect("transfer method");
+
+    let mut expected = vec![
+        ServiceDomainMembership {
+            subject: ServiceMembershipSubject::Input(0),
+            path: Vec::new(),
+            domain: "Ticket::Issued".to_owned(),
+        },
+        ServiceDomainMembership {
+            subject: ServiceMembershipSubject::NormalInput(1),
+            path: Vec::new(),
+            domain: "Ticket::Issued".to_owned(),
+        },
+        ServiceDomainMembership {
+            subject: ServiceMembershipSubject::NormalResult,
+            path: vec![ServiceMembershipProjection::Field("inner".to_owned())],
+            domain: "Ticket::Issued".to_owned(),
+        },
+    ];
+    expected.sort_unstable();
+    assert_eq!(method.domain_memberships, expected);
+}

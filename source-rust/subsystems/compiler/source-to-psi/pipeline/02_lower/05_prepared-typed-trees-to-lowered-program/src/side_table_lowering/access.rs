@@ -65,7 +65,16 @@ pub(super) fn library_member(
     module: &[&str],
     member: &str,
 ) -> bool {
-    let syntax = context.syntax;
+    library_member_in_syntax(context.syntax, context.sources, path, module, member)
+}
+
+pub(super) fn library_member_in_syntax(
+    syntax: &syntax_trees::SyntaxTrees,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    path: &[syntax_trees::identifier::Identifier],
+    module: &[&str],
+    member: &str,
+) -> bool {
     use semantic_vocabulary::SourceLocator;
     let (alias, selected) = match path {
         [alias, selected] => {
@@ -101,8 +110,7 @@ pub(super) fn library_member(
             // package root. A user's lookalike relative import grants nothing.
             let expected = match import.root.as_ref() {
                 Some(root) if root.as_str(syntax) == "omega" => module,
-                None if context
-                    .sources
+                None if sources
                     .and_then(|sources| sources.get(import.span.source_id))
                     .is_some_and(|file| {
                         file.origin == source_admission::SourceOrigin::Toolchain
