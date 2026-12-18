@@ -537,9 +537,12 @@ public machine test_unbounded_alternate_slots_and_visible_parameter_projection_s
         }
     ];
 
-    // 6th alternate slot (beyond legacy MAX_ALTERNATE_SLOTS = 4) is found by name and boundary schema.
+    // 6th alternate slot (beyond legacy MAX_ALTERNATE_SLOTS = 4) is found by name, binding, and boundary schema.
     let found_sixth: |targets|::SlotLookupResult = |entry|::entry_targets_slot_named_in_slice(profile.primary_slot, @make_alt[..], 2006u64);
     require_true(found_sixth.found && found_sixth.slot.semantic_requirement_id == 206u64);
+    let found_binding: |targets|::SlotLookupResult = |entry|::entry_targets_slot_for_binding_in_slice(profile.primary_slot, @make_alt[..], 10u64, 2006u64);
+    require_true(found_binding.found && found_binding.slot.semantic_requirement_id == 206u64);
+    require_true(!|entry|::entry_targets_slot_for_binding_in_slice(profile.primary_slot, @make_alt[..], 99u64, 2006u64).found);
     require_true(|entry|::entry_targets_owns_boundary_schema_in_slice(profile.primary_slot, @make_alt[..], 606u64));
     require_true(!|entry|::entry_targets_owns_boundary_schema_in_slice(profile.primary_slot, @make_alt[..], 699u64));
 
@@ -607,4 +610,20 @@ public machine test_unbounded_alternate_slots_and_visible_parameter_projection_s
         @mutable out_symbols[..]
     );
     require_true(oob.status == |shapes|::SHAPE_PARAMETER_OUT_OF_RANGE);
+
+    // Direct project_visible_parameters_into positive and fail-closed capacity / range twins through entrypoint facade.
+    require_true(|entry|::entry_targets_project_visible_parameters_into(@ordinals[..], @req_symbols[..], @mutable out_ordinals[..], @mutable out_symbols[..]) == |shapes|::SHAPE_OK);
+    require_true(out_ordinals[0u64] == 9u64 && out_symbols[0u64] == 709u64 && out_symbols[9u64] == 700u64);
+    require_true(|entry|::entry_targets_project_visible_parameters_into(
+        @ordinals[..],
+        @req_symbols[..],
+        @mutable out_ordinals[0u64..8u64],
+        @mutable out_symbols[..]
+    ) == |shapes|::SHAPE_OUTPUT_CAPACITY_EXCEEDED);
+    require_true(|entry|::entry_targets_project_visible_parameters_into(
+        @ordinals[..],
+        @req_symbols[0u64..9u64],
+        @mutable out_ordinals[..],
+        @mutable out_symbols[..]
+    ) == |shapes|::SHAPE_PARAMETER_OUT_OF_RANGE);
 }
