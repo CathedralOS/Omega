@@ -126,6 +126,61 @@ public machine lp_edge_row_init(
     |sub|::lp_edge_row_init(row, source, destination);
 }
 
+public machine lp_edge_push_disposition_slice(
+    dispositions: @mutable [|lp_edges|::Disposition],
+    disposition_len: u64,
+    obligation: u64,
+    fate: |lp_edges|::Fate
+) -> |lp_edges|::PushSliceOutcome
+    ensures result.next_len <= dispositions.length || !result.ok
+{
+    |sub|::lp_edge_push_disposition_slice(dispositions, disposition_len, obligation, fate)
+}
+
+public machine lp_edge_contains_obligation_slice(
+    dispositions: @[|lp_edges|::Disposition],
+    disposition_len: u64,
+    obligation: u64
+) -> bool {
+    |sub|::lp_edge_contains_obligation_slice(dispositions, disposition_len, obligation)
+}
+
+public machine lp_edge_has_duplicate_obligation_indexed(
+    dispositions: @[|lp_edges|::Disposition],
+    disposition_len: u64,
+    slots: @mutable [u64]
+) -> u8 {
+    |sub|::lp_edge_has_duplicate_obligation_indexed(dispositions, disposition_len, slots)
+}
+
+public machine lp_edge_dispositions_match_destination_slice(
+    destination: |lp_edges|::Destination,
+    dispositions: @[|lp_edges|::Disposition],
+    disposition_len: u64
+) -> bool {
+    |sub|::lp_edge_dispositions_match_destination_slice(destination, dispositions, disposition_len)
+}
+
+public machine lp_invocation_push_actual_slice(
+    actuals: @mutable [|lp_edges|::Actual],
+    actual_len: u64,
+    actual: |lp_edges|::Actual
+) -> |lp_edges|::PushSliceOutcome
+    ensures result.next_len <= actuals.length || !result.ok
+{
+    |sub|::lp_invocation_push_actual_slice(actuals, actual_len, actual)
+}
+
+public machine lp_invocation_push_requirement_slice(
+    requirements: @mutable [u64],
+    requirement_len: u64,
+    obligation: u64
+) -> |lp_edges|::PushSliceOutcome
+    ensures result.next_len <= requirements.length || !result.ok
+{
+    |sub|::lp_invocation_push_requirement_slice(requirements, requirement_len, obligation)
+}
+
 public machine lp_unproved_cause_is_incomplete(
     cause: u8
 ) -> bool {
