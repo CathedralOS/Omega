@@ -17,7 +17,7 @@
 // - Zero heap allocations and zero hard caps; fails closed on buffer or scratch
 //   exhaustion.
 
-use diagnostics.omg as diag;
+use diagnostics/diagnostics.omg as diag;
 use summary.omg as sum;
 
 public const CAUSE_INLINE_LIMIT: u64 = 8u64;

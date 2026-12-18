@@ -25,7 +25,7 @@ use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {cli_options}/compile.omg;
 use {cli_options}/subcommands.omg as tokens;
-use {cli_inspection}/metrics.omg as report_metrics;
+use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;

@@ -1,5 +1,5 @@
 use {cli_command_policies}/policy.omg as cmd_policy;
-use {cli_inspection}/diagnostics.omg as diag_policy;
+use {cli_inspection}/diagnostics/diagnostics.omg as diag_policy;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega_source}/source.omg as src;
 use {psi_artifact_codec}/inspection/inspection_records.omg as records;
