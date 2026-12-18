@@ -2,7 +2,7 @@
 // `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/pressure_order/discovery.rs`:
 // read-only census of block-local associative reduction chains prior to rewriting.
 
-use pressure_order.omg as po;
+use reduction/reduction_model.omg as po;
 
 public const DISCOVERY_EXTENT_LIMIT: u64 = 262144u64;
 public const DISCOVERY_SITE_LIMIT: u64 = 256u64;
