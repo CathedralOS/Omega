@@ -866,48 +866,45 @@ machine sift_down_members_by_identity(
     sorted_members: @mutable [SchemaFieldRecord],
     schema_bytes: @[u8],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= sorted_members.length && root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= sorted_members.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < sorted_members.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < sorted_members.length {
-                        true ->
-                            match |reflection|::byte_spans_compare(
-                                    schema_bytes,
-                                    sorted_members[left_child].member_identity,
-                                    schema_bytes,
-                                    sorted_members[right_child].member_identity
-                                ) < 0i8 {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
                     match |reflection|::byte_spans_compare(
                             schema_bytes,
-                            sorted_members[root_index].member_identity,
+                            sorted_members[left_child].member_identity,
                             schema_bytes,
-                            sorted_members[best_child].member_identity
+                            sorted_members[right_child].member_identity
                         ) < 0i8 {
-                        false -> {},
-                        true -> {
-                            let saved_root: SchemaFieldRecord = sorted_members[root_index];
-                            sorted_members[root_index] = sorted_members[best_child];
-                            sorted_members[best_child] = saved_root;
-                            sift_down_members_by_identity(sorted_members, schema_bytes, best_child, heap_count, steps_remaining - 1u64)
-                        }
+                        true -> right_child,
+                        false -> left_child
                     }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && |reflection|::byte_spans_compare(
+                    schema_bytes,
+                    sorted_members[root_index].member_identity,
+                    schema_bytes,
+                    sorted_members[largest_child].member_identity
+                ) < 0i8 {
+                false -> {},
+                true -> {
+                    let saved_root: SchemaFieldRecord = sorted_members[root_index];
+                    sorted_members[root_index] = sorted_members[largest_child];
+                    sorted_members[largest_child] = saved_root;
+                    sift_down_members_by_identity(sorted_members, schema_bytes, largest_child, heap_size)
                 }
             }
         }
@@ -928,7 +925,7 @@ machine build_members_by_identity_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_members_by_identity(sorted_members, schema_bytes, root_index, member_count, 64u64);
+            sift_down_members_by_identity(sorted_members, schema_bytes, root_index, member_count);
             build_members_by_identity_heap(sorted_members, schema_bytes, root_index, member_count)
         }
     }
@@ -937,20 +934,20 @@ machine build_members_by_identity_heap(
 machine drain_members_by_identity_heap(
     sorted_members: @mutable [SchemaFieldRecord],
     schema_bytes: @[u8],
-    heap_count: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= sorted_members.length
-    terminates by heap_count
+    requires heap_size <= sorted_members.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_member: SchemaFieldRecord = sorted_members[0u64];
             sorted_members[0u64] = sorted_members[last_index];
             sorted_members[last_index] = top_member;
-            sift_down_members_by_identity(sorted_members, schema_bytes, 0u64, last_index, 64u64);
+            sift_down_members_by_identity(sorted_members, schema_bytes, 0u64, last_index);
             drain_members_by_identity_heap(sorted_members, schema_bytes, last_index)
         }
     }
@@ -3204,38 +3201,39 @@ machine sift_down_callers(
     callers: @mutable [|reflection|::CallableDescription],
     byte_pool: @[u8],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= callers.length && root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= callers.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < callers.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match |reflection|::callable_descriptions_compare(byte_pool, callers[left_child], callers[right_child]) < 0i8 {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && |reflection|::callable_descriptions_compare(
+                    byte_pool,
+                    callers[root_index],
+                    callers[largest_child]
+                ) < 0i8 {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < callers.length {
-                        true ->
-                            match |reflection|::callable_descriptions_compare(byte_pool, callers[left_child], callers[right_child]) < 0i8 {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match |reflection|::callable_descriptions_compare(byte_pool, callers[root_index], callers[best_child]) < 0i8 {
-                        false -> {},
-                        true -> {
-                            let saved_root: |reflection|::CallableDescription = callers[root_index];
-                            callers[root_index] = callers[best_child];
-                            callers[best_child] = saved_root;
-                            sift_down_callers(callers, byte_pool, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: |reflection|::CallableDescription = callers[root_index];
+                    callers[root_index] = callers[largest_child];
+                    callers[largest_child] = saved_root;
+                    sift_down_callers(callers, byte_pool, largest_child, heap_size)
                 }
             }
         }
@@ -3256,7 +3254,7 @@ machine build_callers_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_callers(callers, byte_pool, root_index, caller_count, 64u64);
+            sift_down_callers(callers, byte_pool, root_index, caller_count);
             build_callers_heap(callers, byte_pool, root_index, caller_count)
         }
     }
@@ -3265,20 +3263,20 @@ machine build_callers_heap(
 machine drain_callers_heap(
     callers: @mutable [|reflection|::CallableDescription],
     byte_pool: @[u8],
-    heap_count: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= callers.length
-    terminates by heap_count
+    requires heap_size <= callers.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_caller: |reflection|::CallableDescription = callers[0u64];
             callers[0u64] = callers[last_index];
             callers[last_index] = top_caller;
-            sift_down_callers(callers, byte_pool, 0u64, last_index, 64u64);
+            sift_down_callers(callers, byte_pool, 0u64, last_index);
             drain_callers_heap(callers, byte_pool, last_index)
         }
     }
@@ -3522,38 +3520,40 @@ machine sift_down_rule_rows(
     caller_pool: @[|reflection|::CallableDescription],
     byte_pool: @[u8],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= rows.length && root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= rows.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < rows.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match compare_caller_rule_rows(caller_pool, byte_pool, rows[left_child], rows[right_child]) < 0i8 {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && compare_caller_rule_rows(
+                    caller_pool,
+                    byte_pool,
+                    rows[root_index],
+                    rows[largest_child]
+                ) < 0i8 {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                        true ->
-                            match compare_caller_rule_rows(caller_pool, byte_pool, rows[left_child], rows[right_child]) < 0i8 {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match compare_caller_rule_rows(caller_pool, byte_pool, rows[root_index], rows[best_child]) < 0i8 {
-                        false -> {},
-                        true -> {
-                            let saved_root: CallerRuleRow = rows[root_index];
-                            rows[root_index] = rows[best_child];
-                            rows[best_child] = saved_root;
-                            sift_down_rule_rows(rows, caller_pool, byte_pool, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: CallerRuleRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_root;
+                    sift_down_rule_rows(rows, caller_pool, byte_pool, largest_child, heap_size)
                 }
             }
         }
@@ -3575,7 +3575,7 @@ machine build_rule_rows_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_rule_rows(rows, caller_pool, byte_pool, root_index, row_count, 64u64);
+            sift_down_rule_rows(rows, caller_pool, byte_pool, root_index, row_count);
             build_rule_rows_heap(rows, caller_pool, byte_pool, root_index, row_count)
         }
     }
@@ -3585,20 +3585,20 @@ machine drain_rule_rows_heap(
     rows: @mutable [CallerRuleRow],
     caller_pool: @[|reflection|::CallableDescription],
     byte_pool: @[u8],
-    heap_count: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= rows.length
-    terminates by heap_count
+    requires heap_size <= rows.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_row: CallerRuleRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_rule_rows(rows, caller_pool, byte_pool, 0u64, last_index, 64u64);
+            sift_down_rule_rows(rows, caller_pool, byte_pool, 0u64, last_index);
             drain_rule_rows_heap(rows, caller_pool, byte_pool, last_index)
         }
     }
@@ -3753,38 +3753,35 @@ machine validate_observations_against_members_loop(
 machine sift_down_observations(
     observations: @mutable [ObservationRow],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= observations.length && root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= observations.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < observations.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match compare_observation_rows(observations[left_child], observations[right_child]) < 0i8 {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && compare_observation_rows(observations[root_index], observations[largest_child]) < 0i8 {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < observations.length {
-                        true ->
-                            match compare_observation_rows(observations[left_child], observations[right_child]) < 0i8 {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match compare_observation_rows(observations[root_index], observations[best_child]) < 0i8 {
-                        false -> {},
-                        true -> {
-                            let saved_root: ObservationRow = observations[root_index];
-                            observations[root_index] = observations[best_child];
-                            observations[best_child] = saved_root;
-                            sift_down_observations(observations, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: ObservationRow = observations[root_index];
+                    observations[root_index] = observations[largest_child];
+                    observations[largest_child] = saved_root;
+                    sift_down_observations(observations, largest_child, heap_size)
                 }
             }
         }
@@ -3804,7 +3801,7 @@ machine build_observations_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_observations(observations, root_index, observation_count, 64u64);
+            sift_down_observations(observations, root_index, observation_count);
             build_observations_heap(observations, root_index, observation_count)
         }
     }
@@ -3812,20 +3809,20 @@ machine build_observations_heap(
 
 machine drain_observations_heap(
     observations: @mutable [ObservationRow],
-    heap_count: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= observations.length
-    terminates by heap_count
+    requires heap_size <= observations.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_row: ObservationRow = observations[0u64];
             observations[0u64] = observations[last_index];
             observations[last_index] = top_row;
-            sift_down_observations(observations, 0u64, last_index, 64u64);
+            sift_down_observations(observations, 0u64, last_index);
             drain_observations_heap(observations, last_index)
         }
     }
@@ -3881,38 +3878,35 @@ machine dedup_sorted_observations_loop(
 machine sift_down_services(
     services: @mutable [u64],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= services.length && root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= services.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < services.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match services[left_child] < services[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && services[root_index] < services[largest_child] {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < services.length {
-                        true ->
-                            match services[left_child] < services[right_child] {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match services[root_index] < services[best_child] {
-                        false -> {},
-                        true -> {
-                            let saved_root: u64 = services[root_index];
-                            services[root_index] = services[best_child];
-                            services[best_child] = saved_root;
-                            sift_down_services(services, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = services[root_index];
+                    services[root_index] = services[largest_child];
+                    services[largest_child] = saved_root;
+                    sift_down_services(services, largest_child, heap_size)
                 }
             }
         }
@@ -3932,7 +3926,7 @@ machine build_services_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_services(services, root_index, service_count, 64u64);
+            sift_down_services(services, root_index, service_count);
             build_services_heap(services, root_index, service_count)
         }
     }
@@ -3940,20 +3934,20 @@ machine build_services_heap(
 
 machine drain_services_heap(
     services: @mutable [u64],
-    heap_count: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= services.length
-    terminates by heap_count
+    requires heap_size <= services.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_service: u64 = services[0u64];
             services[0u64] = services[last_index];
             services[last_index] = top_service;
-            sift_down_services(services, 0u64, last_index, 64u64);
+            sift_down_services(services, 0u64, last_index);
             drain_services_heap(services, last_index)
         }
     }

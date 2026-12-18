@@ -1291,38 +1291,38 @@ machine candidate_index_entry_less(
 machine sift_down_candidate_index(
     candidate_index: @mutable [CandidateIndexEntry],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= candidate_index.length && root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= candidate_index.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < candidate_index.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match candidate_index_entry_less(candidate_index[left_child], candidate_index[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && candidate_index_entry_less(
+                    candidate_index[root_index],
+                    candidate_index[largest_child]
+                ) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < candidate_index.length {
-                        true ->
-                            match candidate_index_entry_less(candidate_index[left_child], candidate_index[right_child]) {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match candidate_index_entry_less(candidate_index[root_index], candidate_index[best_child]) {
-                        false -> {},
-                        true -> {
-                            let saved_root: CandidateIndexEntry = candidate_index[root_index];
-                            candidate_index[root_index] = candidate_index[best_child];
-                            candidate_index[best_child] = saved_root;
-                            sift_down_candidate_index(candidate_index, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: CandidateIndexEntry = candidate_index[root_index];
+                    candidate_index[root_index] = candidate_index[largest_child];
+                    candidate_index[largest_child] = saved_root;
+                    sift_down_candidate_index(candidate_index, largest_child, heap_size)
                 }
             }
         }
@@ -1342,7 +1342,7 @@ machine build_candidate_index_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_candidate_index(candidate_index, root_index, entry_count, 64u64);
+            sift_down_candidate_index(candidate_index, root_index, entry_count);
             build_candidate_index_heap(candidate_index, root_index, entry_count)
         }
     }
@@ -1350,20 +1350,20 @@ machine build_candidate_index_heap(
 
 machine drain_candidate_index_heap(
     candidate_index: @mutable [CandidateIndexEntry],
-    heap_count: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= candidate_index.length
-    terminates by heap_count
+    requires heap_size <= candidate_index.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_entry: CandidateIndexEntry = candidate_index[0u64];
             candidate_index[0u64] = candidate_index[last_index];
             candidate_index[last_index] = top_entry;
-            sift_down_candidate_index(candidate_index, 0u64, last_index, 64u64);
+            sift_down_candidate_index(candidate_index, 0u64, last_index);
             drain_candidate_index_heap(candidate_index, last_index)
         }
     }
