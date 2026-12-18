@@ -20,6 +20,7 @@ public const TARGET_WASM32_WASI: u64 = 6;
 public const TARGET_WASM64_WASI: u64 = 7;
 public const TARGET_WASM32_WASI_P2: u64 = 8;
 public const TARGET_WINDOWS_ARM64: u64 = 9;
+public const TARGET_LINUX_RISCV64: u64 = 10;
 
 // Terminal authority class bitmask flags.
 public const CLASS_NONE: u64 = 0;
@@ -178,8 +179,9 @@ machine descriptor_syscall_authority(
     number: u64,
     private_fs: u64
 ) -> ScopedAuthority {
-    let is_read: bool = (target == TARGET_LINUX_X64 && number == SYS_X64_READ) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_READ);
-    let is_write: bool = (target == TARGET_LINUX_X64 && number == SYS_X64_WRITE) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_WRITE);
+    let is_generic_linux: bool = target == TARGET_LINUX_ARM64 || target == TARGET_LINUX_RISCV64;
+    let is_read: bool = (target == TARGET_LINUX_X64 && number == SYS_X64_READ) || (is_generic_linux && number == SYS_ARM64_READ);
+    let is_write: bool = (target == TARGET_LINUX_X64 && number == SYS_X64_WRITE) || (is_generic_linux && number == SYS_ARM64_WRITE);
     match is_read {
         true ->
             ScopedAuthority {

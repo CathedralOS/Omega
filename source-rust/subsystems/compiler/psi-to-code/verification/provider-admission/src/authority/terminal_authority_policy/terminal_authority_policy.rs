@@ -22,7 +22,7 @@ mod host_cohorts;
 #[path = "posix_imports/posix_imports.rs"]
 pub(crate) mod posix_imports;
 mod posix_operations;
-pub(crate) use posix_operations::private_linux_syscall_authority;
+pub(crate) use posix_operations::private_linux_syscall_classes;
 mod windows_imports;
 
 use std::sync::OnceLock;

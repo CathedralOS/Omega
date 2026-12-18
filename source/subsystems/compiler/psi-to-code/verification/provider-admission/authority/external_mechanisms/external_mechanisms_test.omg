@@ -425,6 +425,25 @@ public machine test_unbounded_external_mechanisms_and_posix()
     );
     require_true(csr_ok.status == |em|::EM_OK && csr_ok.syscall_number == 64u64 && csr_ok.contract_commitment != 0u64);
 
+    let csr_rv_ok: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism_csr(
+        |em|::TARGET_LINUX_RISCV64,
+        64u64,
+        42u64,
+        42u64,
+        111u64,
+        @decls[..],
+        12u64,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
+        @calls[..],
+        20u64,
+        @accesses[..],
+        @types[..],
+        12u64
+    );
+    require_true(csr_rv_ok.status == |em|::EM_OK && csr_rv_ok.target == |em|::TARGET_LINUX_RISCV64 && csr_rv_ok.syscall_number == 64u64 && csr_rv_ok.contract_commitment != 0u64);
+
     // Negative twin: mismatched access at param index 9 (> MAX_PARAMS = 8) fails closed.
     accesses[9] = 1u64;
     require_true(|em|::conservative_syscall_terminal_mechanism_csr(

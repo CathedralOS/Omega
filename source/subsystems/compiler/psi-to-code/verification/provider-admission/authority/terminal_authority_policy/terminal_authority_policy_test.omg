@@ -526,4 +526,26 @@ public machine test_dedup_merge_and_verified_classify_48()
         @mutable order_scratch[..],
         @mutable merged_rows[..]
     ).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
+
+    // 5. Linux RISC-V 64 explicit syscall row is accepted alongside Linux x64 and Linux arm64.
+    mutable rv_rows: [|tap|::PolicyRow; 1];
+    rv_rows[0] = |tap|::PolicyRow {
+        mechanism: |tap|::MechanismIdentity {
+            kind: |tap|::MECH_SYSCALL,
+            canonical_key: 93u64,
+            target: |tap|::TARGET_LINUX_RISCV64,
+            intrinsic_family: 0u64,
+            signature_valid: 0u64,
+            impl_contract_nonzero: 0u64,
+            arg_contract_kind: 0u64,
+            arg_contract_nonzero: 1u64,
+            authority_commitment_nonzero: 0u64,
+            physical_op: 0u64,
+            locator_digest: 0u64
+        },
+        disposition_mask: |tap|::AUTH_PROCESS_TERMINATION
+    };
+    mutable rv_out: [|tap|::PolicyRow; 1];
+    let rv_hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::terminal_authority_policy_with_rows_into(@rv_rows[..], 1u64, @mutable rv_out[..]);
+    require_true(rv_hdr.status == |tap|::POLICY_OK && rv_hdr.row_count == 1u64);
 }

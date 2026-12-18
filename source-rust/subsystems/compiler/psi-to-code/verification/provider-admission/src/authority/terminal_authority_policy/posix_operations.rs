@@ -70,21 +70,21 @@ fn linux_filesystem_classes(operation: Op) -> Option<&'static [Class]> {
 /// An arbitrary descriptor has no host-independent filesystem classification.
 /// Inside the private namespace its only possible objects are this invocation's
 /// files, directories and captured pipes. Reuse the target's adapter table.
-pub(crate) fn private_linux_syscall_authority(
+pub(crate) fn private_linux_syscall_classes(
     call: SyscallTerminalMechanismIdentity,
-) -> Option<TerminalAuthorityDisposition> {
+) -> Option<&'static [Class]> {
     if call.checked_argument_contract().is_zero() {
         return None;
     }
     let target = call.target();
     let number = i64::from(call.number());
-    let classes: &[Class] = if let Some((_, operation)) = descriptor_system_call(target, number) {
-        match operation {
+    if let Some((_, operation)) = descriptor_system_call(target, number) {
+        Some(match operation {
             DescriptorOperation::Read => &[Class::FilesystemContentRead, Class::ProcessInput],
             DescriptorOperation::Write => &[Class::FilesystemContentWrite, Class::ProcessOutput],
-        }
+        })
     } else {
-        match Op::from_syscall(target, number)? {
+        Some(match Op::from_syscall(target, number)? {
             Op::Openat => &[
                 Class::FilesystemContentRead,
                 Class::FilesystemContentWrite,
@@ -96,11 +96,16 @@ pub(crate) fn private_linux_syscall_authority(
             Op::Pwrite64 => &[Class::FilesystemContentWrite],
             // These have host-independent classifications in the ordinary policy.
             other => linux_filesystem_classes(other)?,
-        }
-    };
-    Some(TerminalAuthorityDisposition::from_classes(
-        classes.iter().copied(),
-    ))
+        })
+    }
+}
+
+#[cfg(test)]
+fn private_linux_syscall_authority(
+    call: SyscallTerminalMechanismIdentity,
+) -> Option<TerminalAuthorityDisposition> {
+    private_linux_syscall_classes(call)
+        .map(|classes| TerminalAuthorityDisposition::from_classes(classes.iter().copied()))
 }
 
 struct PosixImport {
@@ -532,5 +537,30 @@ mod tests {
                 .is_none()
             );
         }
+        // LinuxRiscv64 models generic Linux descriptor read/write (63/64) via runtime_abi.
+        assert_eq!(
+            private_linux_syscall_classes(SyscallTerminalMechanismIdentity::new(
+                TargetProfile::LinuxRiscv64,
+                63,
+                checked,
+            )),
+            Some(&[Class::FilesystemContentRead, Class::ProcessInput][..]),
+        );
+        assert_eq!(
+            private_linux_syscall_classes(SyscallTerminalMechanismIdentity::new(
+                TargetProfile::LinuxRiscv64,
+                64,
+                checked,
+            )),
+            Some(&[Class::FilesystemContentWrite, Class::ProcessOutput][..]),
+        );
+        assert!(
+            private_linux_syscall_classes(SyscallTerminalMechanismIdentity::new(
+                TargetProfile::LinuxRiscv64,
+                63,
+                unchecked,
+            ))
+            .is_none()
+        );
     }
 }
