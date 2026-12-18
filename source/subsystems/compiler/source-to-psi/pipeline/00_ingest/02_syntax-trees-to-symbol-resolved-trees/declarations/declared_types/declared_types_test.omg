@@ -452,3 +452,179 @@ public machine test_wired_all_declared_types_entrypoints()
     assert_true(|entry|::declared_types_contains_u64(@vals[..], 9u64));
     assert_true(|entry|::declared_types_predicate_alias_needs_expansion(true, 1u64, false, true));
 }
+
+machine build_dense_cyclic_typeref_dag_128(
+    nodes: @mutable [|declared_types|::TypeRefNode],
+    idx: u64
+)
+    requires nodes.length == 128u64 && idx <= 128u64
+    terminates by 128u64 - idx
+{
+    transition idx < 128u64 {
+        true -> {
+            // 384 edges with dense diamonds and back-edges: (idx+1)%128, (idx+2)%128, alias (idx+7)%128.
+            nodes[idx] = |declared_types|::TypeRefNode {
+                has_primary: true,
+                primary_child: (idx + 1u64) % 128u64,
+                has_secondary: true,
+                secondary_child: (idx + 2u64) % 128u64,
+                has_alias_origin: true,
+                alias_origin: (idx + 7u64) % 128u64
+            };
+            build_dense_cyclic_typeref_dag_128(nodes, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine build_half_component_dag_128(
+    nodes: @mutable [|declared_types|::TypeRefNode],
+    idx: u64
+)
+    requires nodes.length == 128u64 && idx <= 128u64
+    terminates by 128u64 - idx
+{
+    transition idx < 128u64 {
+        true -> {
+            match idx < 64u64 {
+                true -> {
+                    nodes[idx] = |declared_types|::TypeRefNode {
+                        has_primary: true,
+                        primary_child: (idx + 1u64) % 64u64,
+                        has_secondary: true,
+                        secondary_child: (idx + 3u64) % 64u64,
+                        has_alias_origin: true,
+                        alias_origin: (idx + 5u64) % 64u64
+                    };
+                },
+                false -> {
+                    nodes[idx] = |declared_types|::TypeRefNode {
+                        has_primary: false,
+                        primary_child: 0u64,
+                        has_secondary: false,
+                        secondary_child: 0u64,
+                        has_alias_origin: false,
+                        alias_origin: 0u64
+                    };
+                }
+            };
+            build_half_component_dag_128(nodes, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine dirty_bools_true_loop(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = true;
+            dirty_bools_true_loop(buf, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine verify_sorted_0_to_n(
+    seen: @[u64],
+    marked: @[bool],
+    idx: u64,
+    reachable_limit: u64,
+    total_limit: u64
+) -> bool
+    requires reachable_limit <= seen.length && total_limit <= marked.length && reachable_limit <= total_limit && idx <= total_limit
+    terminates by total_limit - idx
+{
+    transition idx < total_limit {
+        false -> true,
+        true ->
+            match idx < reachable_limit {
+                true ->
+                    match seen[idx] == idx && marked[idx] {
+                        true -> verify_sorted_0_to_n(seen, marked, idx + 1u64, reachable_limit, total_limit),
+                        false -> false
+                    },
+                false ->
+                    match !marked[idx] {
+                        true -> verify_sorted_0_to_n(seen, marked, idx + 1u64, reachable_limit, total_limit),
+                        false -> false
+                    }
+            }
+    }
+}
+
+public machine test_header_reference_marking_dense_dag_scaling_and_fail_closed()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap
+{
+    // 1. 128-node, 384-edge dense cyclic diamond DAG on exact 128-slot stack & seen buffers
+    // with dirty `marked` scratch (all pre-set to `true`), starting at node 63 so DFS visits out of order.
+    mutable nodes: [|declared_types|::TypeRefNode; 128] = zero_value::<[|declared_types|::TypeRefNode; 128]>();
+    build_dense_cyclic_typeref_dag_128(@mutable nodes[..], 0u64);
+
+    mutable pending: [u64; 128] = zero_value::<[u64; 128]>();
+    mutable seen: [u64; 128] = zero_value::<[u64; 128]>();
+    mutable marked: [bool; 128] = zero_value::<[bool; 128]>();
+    dirty_bools_true_loop(@mutable marked[..], 0u64);
+
+    let full_res: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(
+        @nodes[..],
+        63u64,
+        @mutable pending[..],
+        @mutable seen[..],
+        @mutable marked[..]
+    );
+    assert_true(full_res.ok && full_res.visited_count == 128u64);
+    assert_true(verify_sorted_0_to_n(@seen[..], @marked[..], 0u64, 128u64, 128u64));
+
+    // 2. Disconnected 64-of-128 component clears unreachable dirty `marked[64..128]` to `false`.
+    build_half_component_dag_128(@mutable nodes[..], 0u64);
+    dirty_bools_true_loop(@mutable marked[..], 0u64);
+    let half_res: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(
+        @nodes[..],
+        31u64,
+        @mutable pending[..],
+        @mutable seen[..],
+        @mutable marked[..]
+    );
+    assert_true(half_res.ok && half_res.visited_count == 64u64);
+    assert_true(verify_sorted_0_to_n(@seen[..], @marked[..], 0u64, 64u64, 128u64));
+
+    // 3. Fail-closed negative twins: undersized `marked`, undersized `seen`, undersized `pending`.
+    build_dense_cyclic_typeref_dag_128(@mutable nodes[..], 0u64);
+    let bad_marked: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(
+        @nodes[..],
+        0u64,
+        @mutable pending[..],
+        @mutable seen[..],
+        @mutable marked[0u64..127u64]
+    );
+    let bad_seen: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(
+        @nodes[..],
+        0u64,
+        @mutable pending[..],
+        @mutable seen[0u64..127u64],
+        @mutable marked[..]
+    );
+    let bad_pending: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(
+        @nodes[..],
+        0u64,
+        @mutable pending[0u64..1u64],
+        @mutable seen[..],
+        @mutable marked[..]
+    );
+    assert_true(!bad_marked.ok && !bad_seen.ok && !bad_pending.ok);
+
+    // 4. Verify `insert_sorted_unique` ascending fast path via entrypoint.
+    mutable ubuf: [u64; 4] = zero_value::<[u64; 4]>();
+    let n1: u64 = |entry|::declared_types_insert_sorted_unique(@mutable ubuf[..], 0u64, 10u64);
+    let n2: u64 = |entry|::declared_types_insert_sorted_unique(@mutable ubuf[..], n1, 20u64);
+    let n3: u64 = |entry|::declared_types_insert_sorted_unique(@mutable ubuf[..], n2, 20u64);
+    let n4: u64 = |entry|::declared_types_insert_sorted_unique(@mutable ubuf[..], n3, 15u64);
+    assert_true(n1 == 1u64 && n2 == 2u64 && n3 == 2u64 && n4 == 3u64 && ubuf[0u64] == 10u64 && ubuf[1u64] == 15u64 && ubuf[2u64] == 20u64);
+}

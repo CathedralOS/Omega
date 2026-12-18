@@ -170,7 +170,8 @@ machine shift_right_step(
 }
 
 /*
-    Inserts `value` into sorted prefix `buf[0..len]` if absent.
+    Inserts `value` into sorted prefix `buf[0..len]` if absent, using an O(1)
+    ascending-append fast path before O(log N) binary search.
     Returns the new length (unchanged if already present or capacity reached).
 */
 public machine insert_sorted_unique(
@@ -181,21 +182,49 @@ public machine insert_sorted_unique(
     requires len <= buf.length
     ensures result <= buf.length
 {
-    let pos: u64 = lower_bound_u64(buf, len, value);
-    let already_present: bool = match pos < len {
-        true -> buf[pos] == value,
-        false -> false
-    };
-    match already_present {
-        true -> len,
-        false -> {
+    match len == 0u64 {
+        true ->
             match len < buf.length {
-                false -> len,
                 true -> {
-                    let _: u64 = shift_right_step(buf, pos, len);
-                    buf[pos] = value;
-                    len + 1u64
-                }
+                    buf[0u64] = value;
+                    1u64
+                },
+                false -> 0u64
+            },
+        false -> {
+            let last: u64 = buf[len - 1u64];
+            match last < value {
+                true ->
+                    match len < buf.length {
+                        true -> {
+                            buf[len] = value;
+                            len + 1u64
+                        },
+                        false -> len
+                    },
+                false ->
+                    match last == value {
+                        true -> len,
+                        false -> {
+                            let pos: u64 = lower_bound_u64(buf, len, value);
+                            let already_present: bool = match pos < len {
+                                true -> buf[pos] == value,
+                                false -> false
+                            };
+                            match already_present {
+                                true -> len,
+                                false ->
+                                    match len < buf.length {
+                                        false -> len,
+                                        true -> {
+                                            let _: u64 = shift_right_step(buf, pos, len);
+                                            buf[pos] = value;
+                                            len + 1u64
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -449,10 +478,305 @@ machine mark_header_worklist_step(
     }
 }
 
+public data HeaderMarkResult [copy] {
+    ok: bool;
+    visited_count: u64;
+}
+
+data PushChildState [copy] {
+    ok: bool;
+    pending_len: u64;
+    seen_len: u64;
+}
+
+machine dt_all_false_loop(
+    marked: @[bool],
+    idx: u64,
+    limit: u64
+) -> bool
+    requires limit <= marked.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> true,
+        true ->
+            match marked[idx] {
+                true -> false,
+                false -> dt_all_false_loop(marked, idx + 1u64, limit)
+            }
+    }
+}
+
+machine dt_clear_bools_loop(
+    marked: @mutable [bool],
+    idx: u64,
+    limit: u64
+)
+    requires limit <= marked.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            marked[idx] = false;
+            dt_clear_bools_loop(marked, idx + 1u64, limit)
+        }
+    }
+}
+
+machine dt_u64_strictly_ascending(
+    values: @[u64],
+    idx: u64,
+    len: u64
+) -> bool
+    requires len <= values.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true -> {
+            let next: u64 = idx + 1u64;
+            match next < len {
+                false -> true,
+                true ->
+                    match values[idx] < values[next] {
+                        true -> dt_u64_strictly_ascending(values, next, len),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine dt_sift_down_u64(
+    values: @mutable [u64],
+    root_index: u64,
+    heap_size: u64,
+    remaining_depth: u64
+)
+    requires heap_size <= values.length && root_index < heap_size
+    terminates by remaining_depth
+{
+    transition remaining_depth == 0u64 {
+        true -> {},
+        false -> {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            match root_index < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match values[right_child] > values[left_child] {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        },
+                        false -> left_child
+                    };
+                    match values[largest_child] > values[root_index] {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = values[root_index];
+                            values[root_index] = values[largest_child];
+                            values[largest_child] = tmp;
+                            dt_sift_down_u64(values, largest_child, heap_size, remaining_depth - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dt_heapify_u64(
+    values: @mutable [u64],
+    next_count: u64,
+    len: u64
+)
+    requires len <= values.length && next_count <= len
+    terminates by next_count
+{
+    transition next_count == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_count - 1u64;
+            dt_sift_down_u64(values, root, len, 64u64);
+            dt_heapify_u64(values, root, len)
+        }
+    }
+}
+
+machine dt_drain_heap_u64(
+    values: @mutable [u64],
+    heap_size: u64
+)
+    requires heap_size <= values.length
+    terminates by heap_size
+{
+    transition heap_size <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_size - 1u64;
+            let top: u64 = values[0u64];
+            values[0u64] = values[last];
+            values[last] = top;
+            dt_sift_down_u64(values, 0u64, last, 64u64);
+            dt_drain_heap_u64(values, last)
+        }
+    }
+}
+
+machine dt_sort_u64_slice(
+    values: @mutable [u64],
+    len: u64
+)
+    requires len <= values.length
+{
+    transition len > 1u64 {
+        true ->
+            match dt_u64_strictly_ascending(@values[..], 0u64, len) {
+                true -> {},
+                false -> {
+                    dt_heapify_u64(values, len / 2u64, len);
+                    dt_drain_heap_u64(values, len);
+                }
+            },
+        false -> {}
+    }
+}
+
+machine dt_push_unmarked_child(
+    node_count: u64,
+    pending: @mutable [u64],
+    seen: @mutable [u64],
+    marked: @mutable [bool],
+    state: PushChildState,
+    present: bool,
+    child: u64
+) -> PushChildState
+    requires node_count <= marked.length && state.pending_len <= pending.length && state.seen_len <= seen.length
+    ensures result.pending_len <= pending.length && result.seen_len <= seen.length
+{
+    match !state.ok || !present || child >= node_count {
+        true -> state,
+        false ->
+            match marked[child] {
+                true -> state,
+                false ->
+                    match state.pending_len < pending.length && state.seen_len < seen.length {
+                        false -> PushChildState {
+                                ok: false,
+                                pending_len: state.pending_len,
+                                seen_len: state.seen_len
+                            },
+                        true -> {
+                            marked[child] = true;
+                            pending[state.pending_len] = child;
+                            seen[state.seen_len] = child;
+                            PushChildState {
+                                ok: true,
+                                pending_len: state.pending_len + 1u64,
+                                seen_len: state.seen_len + 1u64
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine mark_header_push_marked_step(
+    nodes: @[TypeRefNode],
+    pending: @mutable [u64],
+    pending_len: u64,
+    seen: @mutable [u64],
+    seen_len: u64,
+    marked: @mutable [bool],
+    budget: u64
+) -> HeaderMarkResult
+    requires nodes.length <= marked.length && pending_len <= pending.length && seen_len <= seen.length
+    ensures result.visited_count <= seen.length
+    terminates by budget
+{
+    transition pending_len == 0u64 {
+        true -> HeaderMarkResult { ok: true, visited_count: seen_len },
+        false -> {
+            transition budget == 0u64 {
+                true -> HeaderMarkResult { ok: false, visited_count: seen_len },
+                false -> {
+                    let top_idx: u64 = pending_len - 1u64;
+                    let node_id: u64 = pending[top_idx];
+                    match node_id < nodes.length {
+                        false -> mark_header_push_marked_step(nodes, pending, top_idx, seen, seen_len, marked, budget - 1u64),
+                        true -> {
+                            let node: TypeRefNode = nodes[node_id];
+                            let s0: PushChildState = PushChildState { ok: true, pending_len: top_idx, seen_len: seen_len };
+                            let s1: PushChildState = dt_push_unmarked_child(nodes.length, pending, seen, marked, s0, node.has_primary, node.primary_child);
+                            let s2: PushChildState = dt_push_unmarked_child(nodes.length, pending, seen, marked, s1, node.has_secondary, node.secondary_child);
+                            let s3: PushChildState = dt_push_unmarked_child(nodes.length, pending, seen, marked, s2, node.has_alias_origin, node.alias_origin);
+                            match s3.ok {
+                                true -> mark_header_push_marked_step(nodes, pending, s3.pending_len, seen, s3.seen_len, marked, budget - 1u64),
+                                false -> HeaderMarkResult { ok: false, visited_count: s3.seen_len }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    O(V + K log K) transitive header-reference marking with push-time `marked`
+    deduplication (preventing duplicate worklist pushes on dense cyclic DAGs),
+    dirty `marked` clearing, in-place heapsort of `seen[0..visited_count]`, and
+    fail-closed capacity checks (`ok = false` if `marked`, `pending`, or `seen`
+    cannot hold the reachable subgraph).
+*/
+public machine mark_header_references_checked(
+    nodes: @[TypeRefNode],
+    root_id: u64,
+    pending: @mutable [u64],
+    seen: @mutable [u64],
+    marked: @mutable [bool]
+) -> HeaderMarkResult
+    ensures result.visited_count <= seen.length
+{
+    match marked.length < nodes.length {
+        true -> HeaderMarkResult { ok: false, visited_count: 0u64 },
+        false -> {
+            dt_clear_bools_loop(marked, 0u64, nodes.length);
+            match root_id >= nodes.length {
+                true -> HeaderMarkResult { ok: true, visited_count: 0u64 },
+                false ->
+                    match pending.length == 0u64 || seen.length == 0u64 {
+                        true -> HeaderMarkResult { ok: false, visited_count: 0u64 },
+                        false -> {
+                            marked[root_id] = true;
+                            pending[0u64] = root_id;
+                            seen[0u64] = root_id;
+                            let res: HeaderMarkResult = mark_header_push_marked_step(nodes, pending, 1u64, seen, 1u64, marked, nodes.length);
+                            match res.ok {
+                                true -> {
+                                    dt_sort_u64_slice(seen, res.visited_count);
+                                    res
+                                },
+                                false -> res
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 /*
     Transitively marks type references reachable from `root_id` (including
-    retained alias-application origins), using an O(log N) sorted `seen` buffer
-    instead of linear containment checks. Returns the count of distinct nodes visited.
+    retained alias-application origins), keeping `seen[0..visited]` strictly sorted.
+    Uses O(V + K log K) push-time `marked` deduplication + heapsort whenever `marked`
+    covers `nodes` cleanly, falling back to sorted-`seen` tracking otherwise.
 */
 public machine mark_header_references(
     nodes: @[TypeRefNode],
@@ -461,18 +785,25 @@ public machine mark_header_references(
     seen: @mutable [u64],
     marked: @mutable [bool]
 ) -> u64 {
-    match pending.length == 0u64 {
-        true -> 0u64,
-        false -> {
-            match nodes.length <= 1000000u64 {
-                false -> 0u64,
-                true -> {
-                    pending[0u64] = root_id;
-                    let budget: u64 = nodes.length * 4u64 + 1u64;
-                    mark_header_worklist_step(nodes, pending, 1u64, seen, 0u64, marked, budget)
+    match marked.length >= nodes.length && dt_all_false_loop(@marked[..], 0u64, nodes.length) {
+        true -> {
+            let checked: HeaderMarkResult = mark_header_references_checked(nodes, root_id, pending, seen, marked);
+            checked.visited_count
+        },
+        false ->
+            match pending.length == 0u64 {
+                true -> 0u64,
+                false -> {
+                    match nodes.length <= 1000000u64 {
+                        false -> 0u64,
+                        true -> {
+                            pending[0u64] = root_id;
+                            let budget: u64 = nodes.length * 4u64 + 1u64;
+                            mark_header_worklist_step(nodes, pending, 1u64, seen, 0u64, marked, budget)
+                        }
+                    }
                 }
             }
-        }
     }
 }
 
