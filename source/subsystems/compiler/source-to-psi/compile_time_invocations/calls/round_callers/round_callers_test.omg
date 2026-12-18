@@ -173,3 +173,92 @@ public machine test_rejects_unknown_publication_and_malformed_caller_span()
     let tk_bad_span: |rc|::TakeResult = |rc|::take_round_caller(@bad_span_groups[..], 1u64, @mutable callers[..], plan, |rc|::PUB_LAYOUT_POLICY_INVOCATION);
     require_true(!tk_bad_span.found);
 }
+
+machine fill_48_policy_plans(
+    plans: @mutable [|rc|::PlannedCallRow],
+    index: u64
+)
+    requires plans.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index
+{
+    transition index < 48u64 {
+        true -> {
+            let target_id: u64 = match index < 24u64 {
+                true -> 10u64,
+                false -> 20u64
+            };
+            plans[index] = make_plan(100u64 + index, 1000u64 + index, index, true, target_id, |rc|::PUB_LAYOUT_POLICY_INVOCATION, false, true);
+            fill_48_policy_plans(plans, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_round_callers_with_scratch_above_32_plans()
+    satisfies CompileTimeCallsRoundCallersTests::run
+    crashes? Trap
+{
+    mutable plans: [|rc|::PlannedCallRow; 48];
+    fill_48_policy_plans(@mutable plans[..], 0u64);
+
+    // 1. build_shared_layout_policies: legacy 32-plan wrapper fails closed, scratch handles 48 plans.
+    mutable shared_out: [|rc|::SharedPolicyRow; 48];
+    let sp_legacy: |rc|::SharedPolicyBuildResult = |rc|::build_shared_layout_policies(@plans[..], @mutable shared_out[..]);
+    require_true(!sp_legacy.ok && sp_legacy.count == 0u64);
+
+    mutable unique: [|rc|::PlannedCallRow; 48];
+    mutable sorted_indices: [u64; 48];
+    let sp_ok: |rc|::SharedPolicyBuildResult = |rc|::build_shared_layout_policies_with_scratch(
+        @plans[..],
+        @mutable unique[..],
+        @mutable sorted_indices[..],
+        @mutable shared_out[..]
+    );
+    require_true(sp_ok.ok && sp_ok.count == 48u64 && sp_ok.add_invocations == 48u64);
+    require_true(|rc|::covers_shared_policy(@shared_out[..], sp_ok.count, plans[0u64]));
+    require_true(|rc|::covers_shared_policy(@shared_out[..], sp_ok.count, plans[47u64]));
+
+    // Undersized scratch fails closed.
+    let sp_small: |rc|::SharedPolicyBuildResult = |rc|::build_shared_layout_policies_with_scratch(
+        @plans[..],
+        @mutable unique[0u64..47u64],
+        @mutable sorted_indices[..],
+        @mutable shared_out[..]
+    );
+    require_true(!sp_small.ok && sp_small.count == 0u64);
+
+    // 2. partition_and_freeze_round_callers: legacy 32-plan wrapper fails closed, scratch freezes 2 groups x 24 callers.
+    mutable groups: [|rc|::FrozenGroupRow; 4];
+    mutable callers: [|rc|::FrozenCallerRow; 48];
+    let fr_legacy: |rc|::FreezeRoundResult = |rc|::partition_and_freeze_round_callers(@plans[..], @mutable groups[..], @mutable callers[..]);
+    require_true(fr_legacy.group_count == 0u64 && fr_legacy.caller_count == 0u64);
+
+    mutable parts: [|rc|::PartitionMeta; 48];
+    mutable part_sorted: [u64; 48];
+    mutable members: [|rc|::MemberBucket; 48];
+    mutable member_sorted: [u64; 48];
+    let fr_ok: |rc|::FreezeRoundResult = |rc|::partition_and_freeze_round_callers_with_scratch(
+        @plans[..],
+        @mutable parts[..],
+        @mutable part_sorted[..],
+        @mutable members[..],
+        @mutable member_sorted[..],
+        @mutable groups[..],
+        @mutable callers[..]
+    );
+    require_true(fr_ok.group_count == 2u64 && fr_ok.caller_count == 48u64 && fr_ok.add_invocations == 48u64);
+    require_true(groups[0u64].caller_len == 24u64 && groups[1u64].caller_len == 24u64);
+    require_true(|rc|::take_round_caller(@groups[..], fr_ok.group_count, @mutable callers[..], plans[47u64], |rc|::PUB_LAYOUT_POLICY_INVOCATION).found);
+
+    // Undersized member scratch fails closed.
+    let fr_small: |rc|::FreezeRoundResult = |rc|::partition_and_freeze_round_callers_with_scratch(
+        @plans[..],
+        @mutable parts[..],
+        @mutable part_sorted[..],
+        @mutable members[0u64..47u64],
+        @mutable member_sorted[..],
+        @mutable groups[..],
+        @mutable callers[..]
+    );
+    require_true(fr_small.group_count == 0u64 && fr_small.caller_count == 0u64);
+}
