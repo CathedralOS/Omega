@@ -1,8 +1,45 @@
+// Unified package facade for `callables_packages_and_content_verifier`,
+// wiring all combined, projected, refusal, and unbounded slice-stage verifier entrypoints.
+
 use callables_packages_and_content_verifier.omg as combined;
 use callables_verifier.omg as cv;
 use membership_and_content_verifier.omg as mcv;
+use module_projection.omg as proj;
 use packages_and_supply_verifier.omg as psv;
 use refusals.omg;
+use {omega_bignum}/bignum.omg;
+use {callable_envelopes}/callable_envelopes.omg;
+use {callable_reachable}/callable_reachable.omg;
+use {callable_refinement}/callable_refinement.omg;
+use {callable_solver}/callable_solver.omg;
+use {caller_matching}/caller_matching.omg;
+use {psi_semantics_boundary_access_permissions}/boundary_access_rules.omg as boundary_access;
+use {psi_semantics_boundary_invocations}/boundary.omg as boundary_invocations;
+use {boundary_results}/boundary_results.omg;
+use {packages}/packages.omg as package_catalog;
+use {psi_semantics_package_construction}/construction.omg as package_construction;
+use {package_field_paths}/package_field_paths.omg;
+use {psi_semantics_package_opening}/versions.omg as package_versions;
+use {psi_semantics_package_restoration}/fields.omg as restoration_fields;
+use {psi_semantics_package_restoration}/restoration.omg as restoration_homes;
+use {psi_semantics_package_subjects_and_owned}/package_subjects_and_owned.omg as package_owned;
+use {package_witnesses}/package_witnesses.omg;
+use {psi_semantics_supply_contracts}/body_services.omg as supply_services;
+use {psi_semantics_supply_contracts}/domain_issuance.omg as supply_issuance;
+use {psi_semantics_supply_packages_and_issuance}/domain_issuance_and_conservation.omg as supply_package_issuance;
+use {psi_semantics_supply_packages_and_issuance}/package_requirements_and_owned.omg as supply_owned;
+use {membership_contracts}/membership_contracts.omg;
+use {membership_promises}/membership_promises.omg;
+use {membership_state}/membership_state.omg;
+use {membership_validation}/membership_validation.omg;
+use {psi_semantics_content_intervals_and_quotients}/interval_partition.omg as content_intervals;
+use {content_quotient_opacity}/content_quotient_opacity.omg as quotient_opacity;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
+use {psi_semantics_content_forwarding_and_shape}/content_shape_and_memberships.omg as content_shape;
+use {closed_conformances}/closed_conformances.omg;
+use {psi_closed_predicates}/budget.omg as predicate_budget;
+use {psi_closed_predicates}/ieee.omg as predicate_ieee;
+use {closed_reach}/closed_reach.omg;
 
 public machine callables_packages_and_content_verify_all(
     callable_bundle: @|cv|::CallableVerificationBundle,
@@ -13,11 +50,231 @@ public machine callables_packages_and_content_verify_all(
     |combined|::verify_callables_packages_and_content(callable_bundle, package_bundle, content_bundle, scratch)
 }
 
+public machine callables_packages_and_content_init_module_bundles(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool,
+    callable_bundle: @mutable |cv|::CallableVerificationBundle,
+    package_bundle: @mutable |psv|::PackageAndSupplyVerificationBundle,
+    content_bundle: @mutable |mcv|::MembershipAndContentVerificationBundle
+) {
+    |combined|::init_module_callables_packages_content_bundles(
+        entry_machine_id,
+        machine_count,
+        has_publication,
+        callable_bundle,
+        package_bundle,
+        content_bundle
+    );
+}
+
+public machine callables_packages_and_content_init_module_callable_bundle(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool,
+    bundle: @mutable |cv|::CallableVerificationBundle
+) {
+    |proj|::init_module_callable_bundle(entry_machine_id, machine_count, has_publication, bundle);
+}
+
+public machine callables_packages_and_content_init_module_package_bundle(
+    machine_count: u64,
+    has_publication: bool,
+    bundle: @mutable |psv|::PackageAndSupplyVerificationBundle
+) {
+    |proj|::init_module_package_bundle(machine_count, has_publication, bundle);
+}
+
+public machine callables_packages_and_content_init_module_content_bundle(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool,
+    bundle: @mutable |mcv|::MembershipAndContentVerificationBundle
+) {
+    |proj|::init_module_content_bundle(entry_machine_id, machine_count, has_publication, bundle);
+}
+
 public machine callables_packages_and_content_verify_callables(
     bundle: @|cv|::CallableVerificationBundle,
     scratch: @mutable |refusals|::VerifierScratch
 ) -> |refusals|::ClusterVerifyOutcome {
     |cv|::verify_callables_refinement_and_boundary(bundle, scratch)
+}
+
+public machine callables_packages_and_content_verify_envelope_and_reach_slices(
+    config: @|cv|::CallableEnvelopeAndReachScalarConfig,
+    envelope_types: @[|callable_envelopes|::StructuralTypeDecl],
+    envelope_fields: @[|callable_envelopes|::StructuralFieldDecl],
+    envelope_cases: @[|callable_envelopes|::StructuralCaseDecl],
+    envelope_domains: @[|callable_envelopes|::StructuralDomainDecl],
+    envelope_services: @[u64],
+    envelope_param_order: @[u32],
+    envelope_scalar_kinds: @[u32],
+    envelope_struct_types: @[u64],
+    envelope_required_services: @[u64],
+    envelope_selected_services: @[u64],
+    envelope_required_invocations: @[|callable_envelopes|::TerminalCallableInvocation],
+    envelope_required_inv_paths: @[|callable_envelopes|::PathStep],
+    envelope_selected_invocations: @[|callable_envelopes|::TerminalCallableInvocation],
+    envelope_selected_inv_paths: @[|callable_envelopes|::PathStep],
+    envelope_required_premises: @[|callable_envelopes|::TerminalCallableTerminationPremise],
+    envelope_required_premise_paths: @[|callable_envelopes|::PathStep],
+    envelope_selected_premises: @[|callable_envelopes|::TerminalCallableTerminationPremise],
+    envelope_selected_premise_paths: @[|callable_envelopes|::PathStep],
+    reachable_sites: @[|callable_reachable|::CallSiteDesc],
+    reachable_selected_masks: @mutable [u64],
+    reachable_unresolved_flags: @mutable [bool],
+    formal_desc_scratch: @mutable [u64],
+    formal_inputs_scratch: @mutable [u64],
+    formal_active_scratch: @mutable [bool],
+    formal_ceiling_scratch: @mutable [bool]
+) -> |refusals|::ClusterVerifyOutcome {
+    |cv|::verify_envelope_and_reach_slices(
+        config,
+        envelope_types,
+        envelope_fields,
+        envelope_cases,
+        envelope_domains,
+        envelope_services,
+        envelope_param_order,
+        envelope_scalar_kinds,
+        envelope_struct_types,
+        envelope_required_services,
+        envelope_selected_services,
+        envelope_required_invocations,
+        envelope_required_inv_paths,
+        envelope_selected_invocations,
+        envelope_selected_inv_paths,
+        envelope_required_premises,
+        envelope_required_premise_paths,
+        envelope_selected_premises,
+        envelope_selected_premise_paths,
+        reachable_sites,
+        reachable_selected_masks,
+        reachable_unresolved_flags,
+        formal_desc_scratch,
+        formal_inputs_scratch,
+        formal_active_scratch,
+        formal_ceiling_scratch
+    )
+}
+
+public machine callables_packages_and_content_verify_refinement_solver_and_terminal_slices(
+    config: @|cv|::CallableRefinementSolverScalarConfig,
+    refinement_req_param_order: @[u64],
+    refinement_sel_param_order: @[u64],
+    refinement_req_scalars: @[|callable_refinement|::ScalarFormal],
+    refinement_sel_scalars: @[|callable_refinement|::ScalarFormal],
+    refinement_req_erased_scalars: @[|callable_refinement|::ScalarFormal],
+    refinement_sel_erased_scalars: @[|callable_refinement|::ScalarFormal],
+    refinement_req_erased_proofs: @[u64],
+    refinement_sel_erased_proofs: @[u64],
+    refinement_req_structurals: @[|callable_refinement|::StructuralFormal],
+    refinement_sel_structurals: @[|callable_refinement|::StructuralFormal],
+    refinement_value_pairs_scratch: @mutable [|callable_refinement|::IdPair],
+    refinement_place_pairs_scratch: @mutable [|callable_refinement|::IdPair],
+    refinement_ensures_obligations: @[u64],
+    refinement_expected_lanes: @[|callable_refinement|::ExpectedEvidenceLane],
+    refinement_prop_decls: @[|callable_refinement|::PropDeclaration],
+    refinement_prop_apps: @[|callable_refinement|::PropApplication],
+    refinement_evidence_terms: @[|callable_refinement|::EvidenceTerm],
+    refinement_evidence_subjects: @[|callable_refinement|::EvidenceSubject],
+    refinement_all_lanes: @[|callable_refinement|::EvidenceLane],
+    refinement_actual_lanes_scratch: @mutable [|callable_refinement|::EvidenceLane],
+    solver_defs: @[|callable_solver|::QueryDef],
+    solver_sources: @[|callable_solver|::SourceRow],
+    solver_segs: @[|callable_solver|::PathSeg],
+    solver_slots_scratch: @mutable [|callable_solver|::QuerySlot],
+    solver_lookup_scratch: @mutable [u64],
+    solver_contract_types: @[|callable_solver|::ContractTypeRow],
+    solver_contract_fields: @[|callable_solver|::ContractFieldRow],
+    solver_contract_cases: @[|callable_solver|::ContractCaseRow],
+    solver_contract_path: @[|callable_solver|::PathSeg]
+) -> |refusals|::ClusterVerifyOutcome {
+    |cv|::verify_refinement_solver_and_terminal_slices(
+        config,
+        refinement_req_param_order,
+        refinement_sel_param_order,
+        refinement_req_scalars,
+        refinement_sel_scalars,
+        refinement_req_erased_scalars,
+        refinement_sel_erased_scalars,
+        refinement_req_erased_proofs,
+        refinement_sel_erased_proofs,
+        refinement_req_structurals,
+        refinement_sel_structurals,
+        refinement_value_pairs_scratch,
+        refinement_place_pairs_scratch,
+        refinement_ensures_obligations,
+        refinement_expected_lanes,
+        refinement_prop_decls,
+        refinement_prop_apps,
+        refinement_evidence_terms,
+        refinement_evidence_subjects,
+        refinement_all_lanes,
+        refinement_actual_lanes_scratch,
+        solver_defs,
+        solver_sources,
+        solver_segs,
+        solver_slots_scratch,
+        solver_lookup_scratch,
+        solver_contract_types,
+        solver_contract_fields,
+        solver_contract_cases,
+        solver_contract_path
+    )
+}
+
+public machine callables_packages_and_content_verify_caller_and_layout_slices(
+    config: @|cv|::CallableCallerAndLayoutScalarConfig,
+    caller_static_args: @[u64],
+    caller_telescope: @[|caller_matching|::TelescopeParamRow],
+    caller_domains: @[|caller_matching|::DomainDeclRow],
+    caller_req_edges: @[u64],
+    caller_required_seeds: @[u64],
+    caller_delivered_seeds: @[u64],
+    caller_required_closure_scratch: @mutable [u64],
+    caller_delivered_closure_scratch: @mutable [u64]
+) -> |refusals|::ClusterVerifyOutcome {
+    |cv|::verify_caller_and_layout_slices(
+        config,
+        caller_static_args,
+        caller_telescope,
+        caller_domains,
+        caller_req_edges,
+        caller_required_seeds,
+        caller_delivered_seeds,
+        caller_required_closure_scratch,
+        caller_delivered_closure_scratch
+    )
+}
+
+public machine callables_packages_and_content_verify_boundary_gates_slices(
+    config: @|cv|::CallableBoundaryGatesScalarConfig,
+    boundary_inline_decls: @[|boundary_access|::InlineTypeDecl],
+    boundary_inline_scheduled_scratch: @mutable [u64],
+    boundary_witness_ops: @[|boundary_access|::WitnessOpRow],
+    invocation_completion_args: @[|boundary_invocations|::CompletionArgRow],
+    invocation_provider_choices: @[|boundary_invocations|::ProviderChoiceRow],
+    result_param_accesses: @[u64],
+    result_ref_outputs: @[|boundary_results|::BoundaryRefOutputRow],
+    result_deps: @[|boundary_results|::BoundaryDepRow],
+    result_provider_anchors: @[|boundary_results|::ProviderAnchorRow],
+    result_provider_origins: @[|boundary_results|::ProviderOriginRow]
+) -> |refusals|::ClusterVerifyOutcome {
+    |cv|::verify_boundary_gates_slices(
+        config,
+        boundary_inline_decls,
+        boundary_inline_scheduled_scratch,
+        boundary_witness_ops,
+        invocation_completion_args,
+        invocation_provider_choices,
+        result_param_accesses,
+        result_ref_outputs,
+        result_deps,
+        result_provider_anchors,
+        result_provider_origins
+    )
 }
 
 public machine callables_packages_and_content_verify_packages_and_supply(
@@ -27,6 +284,140 @@ public machine callables_packages_and_content_verify_packages_and_supply(
     |psv|::verify_packages_opening_witnesses_and_supply(bundle, scratch)
 }
 
+public machine callables_packages_and_content_verify_catalog_construction_and_paths_slices(
+    config: @|psv|::PackageCatalogConstructionPathsScalarConfig,
+    catalog_types: @[|package_catalog|::TypeMeta],
+    catalog_schemas: @[|package_catalog|::PackageSchemaRow],
+    catalog_openings: @[|package_catalog|::PackageOpeningRow],
+    catalog_sites: @[|package_catalog|::PackageSiteRow],
+    catalog_witness_ids: @[u64],
+    catalog_opened_witnesses: @[u64],
+    catalog_subst_pairs: @[|package_catalog|::TypePair],
+    catalog_bound_public_scratch: @mutable [u64],
+    catalog_bound_actual_scratch: @mutable [u64],
+    catalog_op_checks: @[|package_catalog|::OperationCheckRow],
+    catalog_proj_machine_scratch: @mutable [u64],
+    catalog_proj_kind_scratch: @mutable [u8],
+    catalog_proj_id_scratch: @mutable [u64],
+    construction_witnesses: @[u64],
+    construction_witness_resolved: @[bool],
+    construction_abstract_types: @[u64],
+    construction_openings: @[|package_construction|::OpeningWitnessRow],
+    construction_declared_fields: @[|package_construction|::DeclaredFieldRow],
+    construction_supplied_inits: @[|package_construction|::SuppliedInitRow],
+    field_path_types: @[|package_field_paths|::TypeDecl],
+    field_path_fields: @[|package_field_paths|::FieldDecl],
+    field_path_active_public_scratch: @mutable [bool],
+    field_path_work_scratch: @mutable [|package_field_paths|::WorkFrame],
+    field_path_pairs_scratch: @mutable [|package_field_paths|::PathPair],
+    field_path_pool_scratch: @mutable [|package_field_paths|::PathSeg],
+    field_path_array_quals: @[|package_field_paths|::ProjectedQual],
+    field_path_common_domains_scratch: @mutable [bool],
+    field_path_index_domains_scratch: @mutable [bool]
+) -> |refusals|::ClusterVerifyOutcome {
+    |psv|::verify_catalog_construction_and_paths_slices(
+        config,
+        catalog_types,
+        catalog_schemas,
+        catalog_openings,
+        catalog_sites,
+        catalog_witness_ids,
+        catalog_opened_witnesses,
+        catalog_subst_pairs,
+        catalog_bound_public_scratch,
+        catalog_bound_actual_scratch,
+        catalog_op_checks,
+        catalog_proj_machine_scratch,
+        catalog_proj_kind_scratch,
+        catalog_proj_id_scratch,
+        construction_witnesses,
+        construction_witness_resolved,
+        construction_abstract_types,
+        construction_openings,
+        construction_declared_fields,
+        construction_supplied_inits,
+        field_path_types,
+        field_path_fields,
+        field_path_active_public_scratch,
+        field_path_work_scratch,
+        field_path_pairs_scratch,
+        field_path_pool_scratch,
+        field_path_array_quals,
+        field_path_common_domains_scratch,
+        field_path_index_domains_scratch
+    )
+}
+
+public machine callables_packages_and_content_verify_opening_restoration_and_owned_slices(
+    config: @|psv|::PackageOpeningRestorationOwnedScalarConfig,
+    opening_between_ops: @[|package_versions|::BetweenOpRow],
+    restoration_storage_uses: @[|restoration_fields|::StorageUseRow],
+    restoration_establish_sites: @[|restoration_homes|::EstablishSiteRow],
+    restoration_call_write_args: @[|restoration_homes|::CallWriteArgRow],
+    owned_reach_links: @[|package_owned|::ReachLink],
+    owned_seen_scratch: @mutable [bool]
+) -> |refusals|::ClusterVerifyOutcome {
+    |psv|::verify_opening_restoration_and_owned_slices(
+        config,
+        opening_between_ops,
+        restoration_storage_uses,
+        restoration_establish_sites,
+        restoration_call_write_args,
+        owned_reach_links,
+        owned_seen_scratch
+    )
+}
+
+public machine callables_packages_and_content_verify_witnesses_and_supply_slices(
+    config: @|psv|::PackageWitnessesAndSupplyScalarConfig,
+    witness_schemas: @[|package_witnesses|::SchemaRow],
+    witness_openings: @[|package_witnesses|::OpeningRow],
+    witness_pool: @[u64],
+    witness_occurrences_scratch: @mutable [|package_witnesses|::WitnessOccurrence],
+    witness_types_scratch: @mutable [u64],
+    witness_states_scratch: @mutable [|package_witnesses|::OpeningWitnessState],
+    witness_observations_scratch: @mutable [|package_witnesses|::AnchorObservation],
+    witness_opened_list: @[u64],
+    witness_known_types: @[u64],
+    witness_required_params: @[u64],
+    witness_supplied_params: @[u64],
+    witness_bindings_scratch: @mutable [|package_witnesses|::WitnessBinding],
+    supply_services: @[|supply_services|::ServiceDeclRow],
+    supply_call_edges: @[|supply_services|::CallEdgeRow],
+    supply_machine_initial_rows: @[u64],
+    supply_service_reach_rows_scratch: @mutable [u64],
+    supply_conformances: @[|supply_issuance|::ConformanceRow],
+    supply_candidates: @[|supply_issuance|::ProviderCandidateRow],
+    supply_formal_rows: @[|supply_package_issuance|::FormalParamRow],
+    supply_owned_nodes: @[|supply_owned|::OwnedOriginNode],
+    supply_owned_seen_scratch: @mutable [bool]
+) -> |refusals|::ClusterVerifyOutcome {
+    |psv|::verify_witnesses_and_supply_slices(
+        config,
+        witness_schemas,
+        witness_openings,
+        witness_pool,
+        witness_occurrences_scratch,
+        witness_types_scratch,
+        witness_states_scratch,
+        witness_observations_scratch,
+        witness_opened_list,
+        witness_known_types,
+        witness_required_params,
+        witness_supplied_params,
+        witness_bindings_scratch,
+        supply_services,
+        supply_call_edges,
+        supply_machine_initial_rows,
+        supply_service_reach_rows_scratch,
+        supply_conformances,
+        supply_candidates,
+        supply_formal_rows,
+        supply_owned_nodes,
+        supply_owned_seen_scratch
+    )
+}
+
 public machine callables_packages_and_content_verify_membership_and_content(
     bundle: @|mcv|::MembershipAndContentVerificationBundle,
     scratch: @mutable |refusals|::VerifierScratch
@@ -34,9 +425,148 @@ public machine callables_packages_and_content_verify_membership_and_content(
     |mcv|::verify_membership_content_and_closed_predicates(bundle, scratch)
 }
 
+public machine callables_packages_and_content_verify_membership_cluster_slices(
+    config: @|mcv|::MembershipClusterScalarConfig,
+    contract_domains: @[|membership_contracts|::DomainCarrier],
+    contract_scalar_from: @[u64],
+    contract_scalar_to: @[u64],
+    contract_bound_path_scratch: @mutable [u64],
+    contract_mutable_pairs: @[|membership_contracts|::MutableParamPair],
+    contract_whole_pool: @[u64],
+    contract_proj_quals: @[|membership_contracts|::ProjectedQual],
+    contract_path_segs: @[|membership_contracts|::PathSeg],
+    contract_restored_facts_scratch: @mutable [|membership_contracts|::EmittedFact],
+    promise_domains: @[|membership_promises|::DomainDecl],
+    promise_required_facts: @[|membership_promises|::RefinementFact],
+    promise_selected_explicit: @[|membership_promises|::RefinementFact],
+    promise_selected_declared: @[|membership_promises|::RefinementFact],
+    promise_domain_edges: @[|membership_promises|::DomainEdge],
+    promise_visited_scratch: @mutable [u64],
+    state_dep_pool: @[|membership_state|::DepItem],
+    state_writes: @[|membership_state|::LocPath],
+    validation_roster: @[|membership_validation|::RosterRow],
+    validation_domains: @[|membership_validation|::DomainDeclRow]
+) -> |refusals|::ClusterVerifyOutcome {
+    |mcv|::verify_membership_cluster_slices(
+        config,
+        contract_domains,
+        contract_scalar_from,
+        contract_scalar_to,
+        contract_bound_path_scratch,
+        contract_mutable_pairs,
+        contract_whole_pool,
+        contract_proj_quals,
+        contract_path_segs,
+        contract_restored_facts_scratch,
+        promise_domains,
+        promise_required_facts,
+        promise_selected_explicit,
+        promise_selected_declared,
+        promise_domain_edges,
+        promise_visited_scratch,
+        state_dep_pool,
+        state_writes,
+        validation_roster,
+        validation_domains
+    )
+}
+
+public machine callables_packages_and_content_verify_content_quotients_and_forwarding_slices(
+    config: @|mcv|::ContentQuotientsForwardingScalarConfig,
+    interval_inputs: @[|content_intervals|::HalfOpenInterval],
+    interval_outputs: @[|content_intervals|::HalfOpenInterval],
+    opacity_nodes: @[|quotient_opacity|::QuotientTypeNode],
+    opacity_edges: @[u64],
+    opacity_visited_scratch: @mutable [bool],
+    opacity_stack_scratch: @mutable [u64],
+    forwarding_entry_claims: @[|content_forwarding|::EntryClaimRow],
+    forwarding_ops: @[|content_forwarding|::ForwardingOp],
+    forwarding_blocks: @[|content_forwarding|::ForwardingBlockTerm],
+    shape_parent_operands: @[|content_shape|::OperandArg],
+    shape_inherited_memberships: @[|content_shape|::PathMembership],
+    shape_derived_memberships: @[|content_shape|::PathMembership],
+    shape_declared_memberships: @[|content_shape|::PathMembership]
+) -> |refusals|::ClusterVerifyOutcome {
+    |mcv|::verify_content_quotients_and_forwarding_slices(
+        config,
+        interval_inputs,
+        interval_outputs,
+        opacity_nodes,
+        opacity_edges,
+        opacity_visited_scratch,
+        opacity_stack_scratch,
+        forwarding_entry_claims,
+        forwarding_ops,
+        forwarding_blocks,
+        shape_parent_operands,
+        shape_inherited_memberships,
+        shape_derived_memberships,
+        shape_declared_memberships
+    )
+}
+
+public machine callables_packages_and_content_verify_closed_conformances_predicates_and_reach_slices(
+    config: @|mcv|::ClosedConformancesPredicatesReachScalarConfig,
+    conformance_param_kinds: @[u8],
+    conformance_expected_args: @[u64],
+    conformance_rows: @[|closed_conformances|::SchemaRowSummary],
+    predicate_props: @[|predicate_budget|::PropNode],
+    predicate_prop_children: @[u32],
+    predicate_scalars: @[|predicate_budget|::ScalarNode],
+    predicate_maths: @[|predicate_budget|::MathNode],
+    predicate_contents: @[|predicate_budget|::ContentNode],
+    predicate_content_children: @[u32],
+    predicate_wide: @[|bignum|::BigInt],
+    predicate_float_rows: @[|predicate_ieee|::FloatMeaningRow],
+    predicate_work_stack_scratch: @mutable [|predicate_budget|::BudgetWorkItem],
+    predicate_val_stack_scratch: @mutable [|bignum|::BigInt],
+    predicate_float_scratch: @mutable [|bignum|::ExactFloat],
+    reach_telescope_kinds: @[u8],
+    reach_telescope_params: @[|closed_reach|::TelescopeParam],
+    reach_services: @[|closed_reach|::ServiceDecl],
+    reach_parent_ids: @[u64],
+    reach_service_row: @[u64],
+    reach_callback_bindings: @[|closed_reach|::CallbackBinding],
+    reach_dependencies: @[u64],
+    reach_occurrences: @[u64]
+) -> |refusals|::ClusterVerifyOutcome {
+    |mcv|::verify_closed_conformances_predicates_and_reach_slices(
+        config,
+        conformance_param_kinds,
+        conformance_expected_args,
+        conformance_rows,
+        predicate_props,
+        predicate_prop_children,
+        predicate_scalars,
+        predicate_maths,
+        predicate_contents,
+        predicate_content_children,
+        predicate_wide,
+        predicate_float_rows,
+        predicate_work_stack_scratch,
+        predicate_val_stack_scratch,
+        predicate_float_scratch,
+        reach_telescope_kinds,
+        reach_telescope_params,
+        reach_services,
+        reach_parent_ids,
+        reach_service_row,
+        reach_callback_bindings,
+        reach_dependencies,
+        reach_occurrences
+    )
+}
+
 public machine callables_packages_and_content_cluster_admitted(
     subpackages: u64,
     checks: u64
 ) -> |refusals|::ClusterVerifyOutcome {
     |refusals|::cluster_admitted(subpackages, checks)
+}
+
+public machine callables_packages_and_content_cluster_refused(
+    code: u32,
+    detail: u64
+) -> |refusals|::ClusterVerifyOutcome {
+    |refusals|::cluster_refused(code, detail)
 }

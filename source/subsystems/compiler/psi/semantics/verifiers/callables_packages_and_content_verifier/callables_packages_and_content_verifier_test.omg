@@ -1656,6 +1656,35 @@ public machine test_wired_callables_packages_and_content_verifier_entrypoints(
         |ep|::callables_packages_and_content_verify_membership_and_content(@bad_m, scratch),
         |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING
     );
+
+    // Module bundle initializers & cluster_refused entrypoints (positive + fail-closed twins).
+    mutable proj_c: |callables_verifier|::CallableVerificationBundle = c_bundle;
+    mutable proj_p: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = p_bundle;
+    mutable proj_m: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = m_bundle;
+    |ep|::callables_packages_and_content_init_module_callable_bundle(1u64, 2u64, true, @mutable proj_c);
+    |ep|::callables_packages_and_content_init_module_package_bundle(2u64, true, @mutable proj_p);
+    |ep|::callables_packages_and_content_init_module_content_bundle(1u64, 2u64, true, @mutable proj_m);
+    let proj_ok: bool = match |ep|::callables_packages_and_content_verify_all(@proj_c, @proj_p, @proj_m, scratch) {
+        |refusals|::CombinedVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(proj_ok);
+    |ep|::callables_packages_and_content_init_module_bundles(1u64, 2u64, true, @mutable proj_c, @mutable proj_p, @mutable proj_m);
+    let mod_ok: bool = match |ep|::callables_packages_and_content_verify_all(@proj_c, @proj_p, @proj_m, scratch) {
+        |refusals|::CombinedVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(mod_ok);
+    |ep|::callables_packages_and_content_init_module_bundles(1u64, 2u64, false, @mutable proj_c, @mutable proj_p, @mutable proj_m);
+    let mod_unpub_refused: bool = match |ep|::callables_packages_and_content_verify_all(@proj_c, @proj_p, @proj_m, scratch) {
+        |refusals|::CombinedVerifyOutcome::Admitted { .. } -> false,
+        _ -> true
+    };
+    require_true(mod_unpub_refused);
+    expect_cluster_refusal(
+        |ep|::callables_packages_and_content_cluster_refused(|refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING, 7u64),
+        |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING
+    );
 }
 
 machine init_reachable_call_chain(
@@ -1816,7 +1845,7 @@ machine test_c1_stage1_2_envelope_reach_slices(
         reachable_expected_mask: expected_40
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_envelope_and_reach_slices(
+    let ok_res: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_envelope_and_reach_slices(
         @cfg,
         @env_types[..],
         @empty_fields[..],
@@ -1851,7 +1880,7 @@ machine test_c1_stage1_2_envelope_reach_slices(
     require_true(ok_adm);
 
     // Negative twin: undersized formal_desc scratch (32 < 40) fails closed.
-    let small_formal: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_envelope_and_reach_slices(
+    let small_formal: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_envelope_and_reach_slices(
         @cfg,
         @env_types[..],
         @empty_fields[..],
@@ -1882,7 +1911,7 @@ machine test_c1_stage1_2_envelope_reach_slices(
     expect_cluster_refusal(small_formal, |refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED);
 
     // Negative twin: dropping edge 38 -> 39 leaves machine 39 unreached.
-    let short_sites: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_envelope_and_reach_slices(
+    let short_sites: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_envelope_and_reach_slices(
         @cfg,
         @env_types[..],
         @empty_fields[..],
@@ -2096,7 +2125,7 @@ machine test_c1_stage3_5_refinement_solver_slices(
         terminal_cleanup_owned_type_matches: base.terminal_cleanup_owned_type_matches
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_refinement_solver_and_terminal_slices(
+    let ok_res: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_refinement_solver_and_terminal_slices(
         @cfg,
         @param_order[..],
         @param_order[..],
@@ -2135,7 +2164,7 @@ machine test_c1_stage3_5_refinement_solver_slices(
     require_true(ok_adm);
 
     // Negative twin: undersized refinement_value_pairs scratch (2 < 7) fails closed.
-    let small_pairs: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_refinement_solver_and_terminal_slices(
+    let small_pairs: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_refinement_solver_and_terminal_slices(
         @cfg,
         @param_order[..],
         @param_order[..],
@@ -2206,7 +2235,7 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
         layout_all_fields_relevant_and_typed: base.layout_all_fields_relevant_and_typed
     };
 
-    let caller_ok: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_caller_and_layout_slices(
+    let caller_ok: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_caller_and_layout_slices(
         @caller_cfg,
         @empty_static[..],
         @empty_tel[..],
@@ -2224,7 +2253,7 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
     require_true(caller_adm);
 
     // Negative twin: undersized req_closure scratch (8 < 20) fails closed.
-    let caller_small: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_caller_and_layout_slices(
+    let caller_small: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_caller_and_layout_slices(
         @caller_cfg,
         @empty_static[..],
         @empty_tel[..],
@@ -2239,7 +2268,7 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
 
     // Negative twin: unauthorized domain at depth 19 (beyond 16-entry scratch cap) is caught.
     domains[19u64].caller_authorized = false;
-    let caller_unauth: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_caller_and_layout_slices(
+    let caller_unauth: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_caller_and_layout_slices(
         @caller_cfg,
         @empty_static[..],
         @empty_tel[..],
@@ -2298,7 +2327,7 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
         result_output_access: base.result_output_access
     };
 
-    let bound_ok: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_boundary_gates_slices(
+    let bound_ok: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_boundary_gates_slices(
         @boundary_cfg,
         @inline_decls[..],
         @mutable inline_sched[..],
@@ -2318,7 +2347,7 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
     require_true(bound_adm);
 
     // Negative twin: undersized inline_sched scratch (16 < 36) fails closed.
-    let bound_small: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_boundary_gates_slices(
+    let bound_small: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_boundary_gates_slices(
         @boundary_cfg,
         @inline_decls[..],
         @mutable inline_sched[0u64..16u64],
@@ -2335,7 +2364,7 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
 
     // Negative twin: impure leaf at depth 35 (beyond legacy 32-type cap) fails closed.
     inline_decls[35u64].has_erased_lifetimes = true;
-    let bound_impure: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_boundary_gates_slices(
+    let bound_impure: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_boundary_gates_slices(
         @boundary_cfg,
         @inline_decls[..],
         @mutable inline_sched[..],
@@ -2573,7 +2602,7 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         field_path_domain_count: 70u64
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_catalog_construction_and_paths_slices(
+    let ok_res: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_catalog_construction_and_paths_slices(
         @cfg,
         @cat_types[..],
         @cat_schemas[..],
@@ -2611,7 +2640,7 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
     require_true(ok_adm);
 
     // Negative twin: undersized witness-substitution scratch (16 < 20) fails closed.
-    let small_subst: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_catalog_construction_and_paths_slices(
+    let small_subst: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_catalog_construction_and_paths_slices(
         @cfg,
         @cat_types[..],
         @cat_schemas[..],
@@ -2645,7 +2674,7 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
     expect_cluster_refusal(small_subst, |refusals|::REFUSAL_PACKAGE_WITNESS_SUBSTITUTION);
 
     // Negative twin: undersized projected-origin scratch (32 < 36) fails closed.
-    let small_proj: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_catalog_construction_and_paths_slices(
+    let small_proj: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_catalog_construction_and_paths_slices(
         @cfg,
         @cat_types[..],
         @cat_schemas[..],
@@ -2679,7 +2708,7 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
     expect_cluster_refusal(small_proj, |refusals|::REFUSAL_PACKAGE_SITE_INVALID);
 
     // Negative twin: undersized domain scratch (64 < 70) fails closed.
-    let small_dom: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_catalog_construction_and_paths_slices(
+    let small_dom: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_catalog_construction_and_paths_slices(
         @cfg,
         @cat_types[..],
         @cat_schemas[..],
@@ -2713,7 +2742,7 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
     expect_cluster_refusal(small_dom, |refusals|::REFUSAL_PACKAGE_ARRAY_MEMBERSHIPS_INVALID);
 
     // Negative twin: mismatched construction_witnesses / witness_resolved lengths fails closed.
-    let bad_len: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_catalog_construction_and_paths_slices(
+    let bad_len: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_catalog_construction_and_paths_slices(
         @cfg,
         @cat_types[..],
         @cat_schemas[..],
@@ -2831,7 +2860,7 @@ public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
         owned_expected_opening_index: 9u64
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_opening_restoration_and_owned_slices(
+    let ok_res: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_opening_restoration_and_owned_slices(
         @cfg,
         @base.opening_between_ops[0u64..1u64],
         @base.restoration_storage_uses[0u64..1u64],
@@ -2847,7 +2876,7 @@ public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
     require_true(ok_adm);
 
     // Negative twin: undersized seen scratch (16 < 36) fails closed.
-    let small_seen: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_opening_restoration_and_owned_slices(
+    let small_seen: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_opening_restoration_and_owned_slices(
         @cfg,
         @base.opening_between_ops[0u64..1u64],
         @base.restoration_storage_uses[0u64..1u64],
@@ -2865,7 +2894,7 @@ public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
         a: 5u64,
         b: 5u64
     };
-    let cycle_res: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_opening_restoration_and_owned_slices(
+    let cycle_res: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_opening_restoration_and_owned_slices(
         @cfg,
         @base.opening_between_ops[0u64..1u64],
         @base.restoration_storage_uses[0u64..1u64],
@@ -2920,7 +2949,7 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
         supply_owned_start_place: 20u64
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_witnesses_and_supply_slices(
+    let ok_res: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_witnesses_and_supply_slices(
         @cfg,
         @base.witness_schemas[0u64..1u64],
         @base.witness_openings[0u64..1u64],
@@ -2951,7 +2980,7 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
     require_true(ok_adm);
 
     // Negative twin: undersized reach_rows scratch (4 < 8) fails closed.
-    let small_reach: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_witnesses_and_supply_slices(
+    let small_reach: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_witnesses_and_supply_slices(
         @cfg,
         @base.witness_schemas[0u64..1u64],
         @base.witness_openings[0u64..1u64],
@@ -2978,7 +3007,7 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
     expect_cluster_refusal(small_reach, |refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED);
 
     // Negative twin: undersized supply_owned_seen scratch (16 < 20) fails closed.
-    let small_owned: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_witnesses_and_supply_slices(
+    let small_owned: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_witnesses_and_supply_slices(
         @cfg,
         @base.witness_schemas[0u64..1u64],
         @base.witness_openings[0u64..1u64],
@@ -3006,7 +3035,7 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
 
     // Negative twin: cycle in 20-node supply owned-origin chain (node 1 -> place 20) fails closed.
     owned_nodes[0u64] = |supply_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 20u64 };
-    let cycle_owned: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_witnesses_and_supply_slices(
+    let cycle_owned: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_witnesses_and_supply_slices(
         @cfg,
         @base.witness_schemas[0u64..1u64],
         @base.witness_openings[0u64..1u64],
@@ -3211,7 +3240,7 @@ public machine test_cluster3_stage1_4_membership_slices(
         validation_target_domain_id: base.validation_target_domain_id
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_membership_cluster_slices(
+    let ok_res: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_membership_cluster_slices(
         @cfg,
         @base.contract_domains[0u64..1u64],
         @empty_u64[..],
@@ -3240,7 +3269,7 @@ public machine test_cluster3_stage1_4_membership_slices(
     require_true(ok_adm);
 
     // Negative twin: undersized promise_visited_scratch (16 < 21) fails closed.
-    let small_vis: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_membership_cluster_slices(
+    let small_vis: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_membership_cluster_slices(
         @cfg,
         @base.contract_domains[0u64..1u64],
         @empty_u64[..],
@@ -3266,7 +3295,7 @@ public machine test_cluster3_stage1_4_membership_slices(
 
     // Negative twin: breaking edge 0 (13 -> 12) at depth 20 fails closed.
     edges[0u64].req_id = 999u64;
-    let broken_chain: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_membership_cluster_slices(
+    let broken_chain: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_membership_cluster_slices(
         @cfg,
         @base.contract_domains[0u64..1u64],
         @empty_u64[..],
@@ -3338,7 +3367,7 @@ public machine test_cluster3_stage5_7_content_quotients_slices(
         shape_result_place: base.shape_result_place
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_content_quotients_and_forwarding_slices(
+    let ok_res: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_content_quotients_and_forwarding_slices(
         @cfg,
         @iv_inputs[..],
         @iv_outputs[..],
@@ -3361,7 +3390,7 @@ public machine test_cluster3_stage5_7_content_quotients_slices(
     require_true(ok_adm);
 
     // Negative twin: undersized opacity_visited_scratch (16 < 20) fails closed.
-    let small_vis: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_content_quotients_and_forwarding_slices(
+    let small_vis: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_content_quotients_and_forwarding_slices(
         @cfg,
         @iv_inputs[..],
         @iv_outputs[..],
@@ -3380,7 +3409,7 @@ public machine test_cluster3_stage5_7_content_quotients_slices(
     expect_cluster_refusal(small_vis, |refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED);
 
     // Negative twin: dropping output interval 19 breaks partition conservation.
-    let bad_part: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_content_quotients_and_forwarding_slices(
+    let bad_part: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_content_quotients_and_forwarding_slices(
         @cfg,
         @iv_inputs[..],
         @iv_outputs[0u64..19u64],
@@ -3400,7 +3429,7 @@ public machine test_cluster3_stage5_7_content_quotients_slices(
 
     // Negative twin: opaque leaf at depth 19 (beyond legacy 16 fuel & 4 bundle cap) leaks.
     op_nodes[19u64].is_opaque_quotient = true;
-    let leak_res: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_content_quotients_and_forwarding_slices(
+    let leak_res: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_content_quotients_and_forwarding_slices(
         @cfg,
         @iv_inputs[..],
         @iv_outputs[..],
@@ -3467,7 +3496,7 @@ public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
         reach_published_ceiling_mask: base.reach_published_ceiling_mask
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_closed_conformances_predicates_and_reach_slices(
+    let ok_res: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_closed_conformances_predicates_and_reach_slices(
         @cfg,
         @empty_u8[..],
         @empty_u64[..],
@@ -3499,7 +3528,7 @@ public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
     require_true(ok_adm);
 
     // Negative twin: missing occurrence bit 70 in word 1 fails closed.
-    let missing_occ: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_closed_conformances_predicates_and_reach_slices(
+    let missing_occ: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_closed_conformances_predicates_and_reach_slices(
         @cfg,
         @empty_u8[..],
         @empty_u64[..],
@@ -3539,7 +3568,7 @@ public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
         reach_concrete_mask: base.reach_concrete_mask,
         reach_published_ceiling_mask: base.reach_published_ceiling_mask
     };
-    let bad_root: |refusals|::ClusterVerifyOutcome = |membership_and_content_verifier|::verify_closed_conformances_predicates_and_reach_slices(
+    let bad_root: |refusals|::ClusterVerifyOutcome = |ep|::callables_packages_and_content_verify_closed_conformances_predicates_and_reach_slices(
         @bad_root_cfg,
         @empty_u8[..],
         @empty_u64[..],
