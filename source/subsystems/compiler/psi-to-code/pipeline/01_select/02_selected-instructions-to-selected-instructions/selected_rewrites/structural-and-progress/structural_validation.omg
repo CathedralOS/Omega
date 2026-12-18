@@ -568,50 +568,87 @@ machine sort_u32_prefix(
 {
     match count <= 1u64 {
         true -> {},
-        false -> outer_pass(values, count, 1u64)
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
     }
 
-    machine outer_pass(
-        values: @mutable [u32],
-        count: u64,
-        item_index: u64
+    machine sift_down(
+        heap: @mutable [u32],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires count <= values.length && item_index >= 1u64 && item_index <= count
-        terminates by count - item_index
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition item_index < count {
+        transition remaining_depth > 0u64 {
             false -> {},
             true -> {
-                let key_value: u32 = values[item_index];
-                insert_sorted(values, item_index, key_value);
-                outer_pass(values, count, item_index + 1u64)
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child] < heap[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index] < heap[largest_child] {
+                            true -> {
+                                let saved: u32 = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
             }
         }
     }
 
-    machine insert_sorted(
-        values: @mutable [u32],
-        slot_index: u64,
-        key_value: u32
+    machine build_max_heap(
+        heap: @mutable [u32],
+        heap_size: u64,
+        parent_index: u64
     )
-        requires slot_index < values.length
-        terminates by slot_index
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
     {
-        transition slot_index > 0u64 {
-            false -> {
-                values[0u64] = key_value;
-            },
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [u32],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
             true -> {
-                let prev_value: u32 = values[slot_index - 1u64];
-                match prev_value > key_value {
-                    true -> {
-                        values[slot_index] = prev_value;
-                        insert_sorted(values, slot_index - 1u64, key_value)
-                    },
-                    false -> {
-                        values[slot_index] = key_value;
-                    }
-                }
+                let next_size: u64 = heap_size - 1u64;
+                let saved: u32 = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
             }
         }
     }
@@ -991,50 +1028,87 @@ machine sort_inlined_records_prefix(
 {
     transition count <= 1u64 {
         true -> {},
-        false -> outer_loop(records, count, 1u64)
+        false -> {
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(records, count, last_parent);
+            drain_max_heap(records, count);
+        }
     }
 
-    machine outer_loop(
-        records: @mutable [InlinedCalleeRecord],
-        count: u64,
-        idx: u64
+    machine sift_down(
+        heap: @mutable [InlinedCalleeRecord],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires count <= records.length && idx <= count
-        terminates by count - idx
+        requires heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition idx < count {
+        transition remaining_depth > 0u64 {
             false -> {},
             true -> {
-                let key: InlinedCalleeRecord = records[idx];
-                insert_record(records, idx, key);
-                outer_loop(records, count, idx + 1u64)
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match inlined_record_lt(heap[left_child], heap[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match inlined_record_lt(heap[root_index], heap[largest_child]) {
+                            true -> {
+                                let saved: InlinedCalleeRecord = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
             }
         }
     }
 
-    machine insert_record(
-        records: @mutable [InlinedCalleeRecord],
-        slot_index: u64,
-        key: InlinedCalleeRecord
+    machine build_max_heap(
+        heap: @mutable [InlinedCalleeRecord],
+        heap_size: u64,
+        parent_index: u64
     )
-        requires slot_index < records.length
-        terminates by slot_index
+        requires heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
     {
-        transition slot_index > 0u64 {
-            false -> {
-                records[0u64] = key;
-            },
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [InlinedCalleeRecord],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
             true -> {
-                let prev: InlinedCalleeRecord = records[slot_index - 1u64];
-                match inlined_record_lt(key, prev) {
-                    true -> {
-                        records[slot_index] = prev;
-                        insert_record(records, slot_index - 1u64, key)
-                    },
-                    false -> {
-                        records[slot_index] = key;
-                    }
-                }
+                let next_size: u64 = heap_size - 1u64;
+                let saved: InlinedCalleeRecord = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
             }
         }
     }
