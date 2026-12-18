@@ -1,0 +1,1479 @@
+//! Statement and transition-target lowering for Stage 05 machine bodies.
+
+use super::*;
+
+impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
+    pub(super) fn lower_statement(
+        &mut self,
+        statement_handle: StatementHandle,
+        is_tail: bool,
+        out: &mut Vec<Statement>,
+    ) -> Checked<()> {
+        let node = self
+            .context
+            .syntax
+            .statements
+            .statement(statement_handle)
+            .clone();
+        match node {
+            StatementNode::LocalData(local)
+                if local.role == language_core::LocalBindingRole::RecordPattern =>
+            {
+                // The parser emits the field bindings separately. The marker consumes
+                // the subject in place, without moving it to an unused temporary.
+                let subject = self.lower_expression(local.initial_value)?;
+                let Some(ValueType::Record(record, ..)) = subject.result else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("record pattern needs a record"),
+                    ));
+                };
+                let definition = self.context.records.get(record).ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("record pattern has no definition"),
+                    )
+                })?;
+                if !definition.is_copyable() {
+                    let roster = self
+                        .context
+                        .syntax
+                        .expressions
+                        .match_fields(local.pattern_fields);
+                    if !matches!(definition.shape, StorageShape::Record(_))
+                        || roster.len() != definition.fields().len()
+                        || !definition.fields().iter().all(|field| {
+                            roster
+                                .iter()
+                                .filter(|entry| {
+                                    entry.member.as_str(self.context.syntax) == field.identity
+                                })
+                                .count()
+                                == 1
+                        })
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            subject.source,
+                            "a consuming pattern must cover each record field exactly once",
+                        ));
+                    }
+                    out.push(Statement::Decompose { subject });
+                }
+                Ok(())
+            }
+            StatementNode::LocalData(local) => {
+                // A record pattern is a marker. The parser emits its bound
+                // fields as the following locals, reading the original place.
+                if local.role == language_core::LocalBindingRole::RecordPattern {
+                    let subject = self.lower_expression(local.initial_value)?;
+                    let mut place = &subject;
+                    while let ExpressionKind::Field { base, .. } = &place.kind {
+                        place = base;
+                    }
+                    if let ExpressionKind::Slot(slot) = place.kind
+                        && let Some(ValueType::Record(record_id, ..)) = subject.result
+                        && let Some(record) = self.context.records.get(record_id)
+                        && matches!(record.shape, StorageShape::Record(_))
+                    {
+                        let fields = self
+                            .context
+                            .syntax
+                            .expressions
+                            .match_fields(local.pattern_fields);
+                        let names = &self
+                            .context
+                            .record_metadata_for(record_id)
+                            .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Statement("missing pattern record"),
+                                )
+                            })?
+                            .field_names;
+                        if fields.len() != names.len()
+                            || names.iter().enumerate().any(|(index, name)| {
+                                fields
+                                    .iter()
+                                    .filter(|field| match field.selector {
+                                        language_core::PatternSelector::Name => {
+                                            field.member.as_str(self.context.syntax) == name
+                                        }
+                                        language_core::PatternSelector::Position(position) => {
+                                            position as usize == index
+                                        }
+                                        _ => false,
+                                    })
+                                    .count()
+                                    != 1
+                            })
+                        {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Statement("incomplete record pattern"),
+                            ));
+                        }
+                        if self.scope.borrowed_access(slot).is_none()
+                            && (!record.is_copyable() || record.cleanup.is_some())
+                        {
+                            out.push(Statement::Decompose { subject });
+                        }
+                        return Ok(());
+                    }
+                }
+                if super::super::indexed::family(self.context, local.type_reference).is_some() {
+                    if local.relevance != language_core::BindingRelevance::Erased
+                        || local.is_mutable
+                        || !local.initial_value.is_valid()
+                    {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Statement(
+                                "indexed evidence must be an immutable erased binding",
+                            ),
+                        ));
+                    }
+                    let applied = self.evidence.initialize(
+                        self.context,
+                        self.scope,
+                        self.machine_id,
+                        local.type_reference,
+                        local.initial_value,
+                    )?;
+                    let symbol = self
+                        .context
+                        .resolved
+                        .local_symbol(self.context.dense_index, statement_handle)
+                        .map(|symbol| symbol.raw());
+                    let ty = ValueType::plain(ScalarType::Boolean);
+                    let slot = self.scope.push_local(
+                        ty,
+                        symbol,
+                        local.name.as_str(self.context.syntax).to_owned(),
+                    );
+                    self.evidence.held.push((slot, applied));
+                    out.push(Statement::Witness {
+                        slot,
+                        term: Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Boolean(true),
+                            result: Some(ty),
+                            source: self.origin_for_expression(local.initial_value),
+                        },
+                    });
+                    return Ok(());
+                }
+                let raw_type_id = self
+                    .context
+                    .local_statement_type(statement_handle, local.type_reference)
+                    .or_else(|| {
+                        if local.initial_value.is_valid() {
+                            self.context
+                                .effective_expression_type(self.active_spec, local.initial_value)
+                        } else {
+                            None
+                        }
+                    })
+                    .ok_or_else(|| {
+                        refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Statement("local binding missing TypeId in TypedSideTable"),
+                        )
+                    })?;
+                let concrete_type_id =
+                    substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
+                let is_ref = self.context.reference_access(concrete_type_id).is_some();
+                let is_recast_init = is_ref
+                    && local.initial_value.is_valid()
+                    && matches!(
+                        self.context.syntax.expressions.expression(local.initial_value),
+                        ExpressionNode::Cast(cast) if cast.form.recast_access().is_some()
+                    );
+                let mut value_type = self
+                    .context
+                    .lower_type_for_reference(
+                        self.machine_id,
+                        local.type_reference,
+                        concrete_type_id,
+                        self.spec_type_args,
+                    )?
+                    .ok_or_else(|| {
+                        refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Statement("unit local binding not supported"),
+                        )
+                    })?;
+                let is_slice_view_local = matches!(
+                    value_type,
+                    ValueType::Record(rec_id, _, _)
+                        if matches!(
+                            self.context.records.get(rec_id).map(|rec| &rec.shape),
+                            Some(
+                                StorageShape::ByteSequence(
+                                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                                ) | StorageShape::ElementView { .. }
+                            )
+                        )
+                );
+                // A loan lives until the last use of its descriptor, even for
+                // a shared borrow under a domain cast. Views carry their own loan.
+                let borrows_place = is_ref && local.initial_value.is_valid() && {
+                    let expressions = &self.context.syntax.expressions;
+                    let mut initializer = expressions.expression(local.initial_value);
+                    while let ExpressionNode::Cast(cast) = initializer {
+                        initializer = expressions.expression(cast.value);
+                    }
+                    matches!(initializer, ExpressionNode::Borrow(_))
+                        || matches!(
+                            initializer,
+                            ExpressionNode::Call(_)
+                                if self.is_native_borrow_call_expr(local.initial_value)
+                        )
+                };
+                let declared_referent_type = value_type;
+                let is_stored_ref_local = is_ref
+                    && (local.is_mutable
+                        || (!is_slice_view_local && (is_recast_init || borrows_place)));
+                if is_stored_ref_local {
+                    let stored_access = if local.type_reference.is_valid()
+                        && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =
+                            self.context
+                                .syntax
+                                .type_references
+                                .type_reference(local.type_reference)
+                    {
+                        *access
+                    } else {
+                        self.context
+                            .reference_access(concrete_type_id)
+                            .unwrap_or(language_core::ReferenceAccess::Shared)
+                    };
+                    let structural_access = match stored_access {
+                        language_core::ReferenceAccess::Shared => {
+                            terminal_psi::StructuralAccess::SharedBorrow
+                        }
+                        language_core::ReferenceAccess::Mutable => {
+                            terminal_psi::StructuralAccess::MutableBorrow
+                        }
+                        language_core::ReferenceAccess::WriteOnly => {
+                            terminal_psi::StructuralAccess::WriteOnlyBorrow
+                        }
+                    };
+                    let ref_record_id = self.context.intern_reference_record(
+                        self.machine_id,
+                        value_type,
+                        structural_access,
+                    )?;
+                    let ref_qual = value_type.qualification();
+                    let ref_regions = match value_type {
+                        ValueType::Record(_, _, regions) => regions,
+                        _ => Default::default(),
+                    };
+                    value_type = ValueType::Record(ref_record_id, ref_qual, ref_regions);
+                }
+                let local_symbol = self
+                    .context
+                    .resolved
+                    .local_symbol(self.context.dense_index, statement_handle)
+                    .map(|symbol| symbol.raw());
+                let local_name = local.name.as_str(self.context.syntax).to_owned();
+                let needs_home = self
+                    .borrowed_local_names
+                    .iter()
+                    .any(|name| name == &local_name);
+                let slot = self.scope.push_local(value_type, local_symbol, local_name);
+                if local.is_mutable {
+                    self.scope.mark_mutable(slot);
+                }
+                let local_dom = self
+                    .context
+                    .semantic_domain_for_type_reference(local.type_reference);
+                self.scope.set_domain(slot, local_dom);
+                let regions = self.context.implementation_regions(local.type_reference);
+                if !regions.is_empty() {
+                    self.scope.implementation_regions.push((slot, regions));
+                }
+                if is_ref && !is_stored_ref_local {
+                    let access = if local.type_reference.is_valid()
+                        && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =
+                            self.context
+                                .syntax
+                                .type_references
+                                .type_reference(local.type_reference)
+                    {
+                        *access
+                    } else {
+                        self.context
+                            .reference_access(concrete_type_id)
+                            .unwrap_or(language_core::ReferenceAccess::Shared)
+                    };
+                    self.scope.mark_borrowed(slot, access);
+                }
+
+                let indexed = self.bind_marker(
+                    slot,
+                    local.type_reference,
+                    local.is_mutable,
+                    local.initial_value,
+                )?;
+                let local_is_erased = local.relevance == language_core::BindingRelevance::Erased;
+                if local_is_erased {
+                    self.scope.mark_erased(slot);
+                }
+                self.scope.set_lifetime(
+                    slot,
+                    reference_lifetime_name(self.context.syntax, local.type_reference),
+                );
+                if local.initial_value.is_valid() {
+                    let saved_erased_context = self.erased_context;
+                    if local_is_erased {
+                        self.erased_context = true;
+                    }
+                    let lowered_init = match indexed {
+                        Some(value) => Ok(value),
+                        None => self.lower_expression_into(
+                            local.initial_value,
+                            local.type_reference,
+                            Some(value_type),
+                            true,
+                        ),
+                    };
+                    self.erased_context = saved_erased_context;
+                    let mut init_expr = lowered_init?;
+                    if !local.type_reference.is_valid()
+                        && let Some(actual) = init_expr.result
+                        && !actual.qualification().domains.is_empty()
+                        && value_type.qualified(actual.qualification()) == Some(actual)
+                    {
+                        value_type = actual;
+                        self.scope.slots[slot] = actual;
+                    }
+                    let init_is_ref_descriptor_early = matches!(
+                        init_expr.result,
+                        Some(ValueType::Record(rec_id, _, _))
+                            if matches!(
+                                self.context.records.get(rec_id).map(|rec| &rec.shape),
+                                Some(StorageShape::Reference { .. })
+                            )
+                    );
+                    let expected_local_type =
+                        if is_stored_ref_local && !init_is_ref_descriptor_early {
+                            declared_referent_type
+                        } else {
+                            value_type
+                        };
+                    if let ValueType::Record(expected_record, expected, _) = expected_local_type
+                        && let Some(ValueType::Record(actual_record, actual, _)) = init_expr.result
+                        && expected_record == actual_record
+                        && expected.domains != actual.domains
+                    {
+                        let carrier = super::super::contracts::carrier_name_for_type_reference(
+                            self.context,
+                            local.type_reference,
+                        )
+                        .unwrap_or_else(|| "value".to_owned());
+                        let body_owner = &self.names.machine;
+                        let detail = match (actual.domains.is_empty(), expected.domains.is_empty())
+                        {
+                            (true, false) => format!(
+                                "this value's type carries no domain and the local it initializes declares {} while reading the body of `{body_owner}`",
+                                self.context.format_domain_set(expected.domains, &carrier),
+                            ),
+                            (false, true) => format!(
+                                "this value's type carries {} and the local it initializes declares no domain while reading the body of `{body_owner}`",
+                                self.context.format_domain_set(actual.domains, &carrier),
+                            ),
+                            _ => format!(
+                                "this value's type carries {} and the local it initializes declares {} while reading the body of `{body_owner}`",
+                                self.context.format_domain_set(actual.domains, &carrier),
+                                self.context.format_domain_set(expected.domains, &carrier),
+                            ),
+                        };
+                        return Err(crate::reject(self.machine_id, init_expr.source, detail));
+                    }
+                    if let ValueType::Record(record, ..) = value_type
+                        && self.context.records.get(record).is_some_and(|ty| {
+                            ty.erased
+                                .iter()
+                                .any(|field| field.value_parameter.is_some())
+                        })
+                        && !matches!(init_expr.kind, ExpressionKind::Record { .. })
+                    {
+                        let source = init_expr.source;
+                        let indices = self
+                            .record_witnesses(record, None, local.type_reference, None, source)?
+                            .into_iter()
+                            .map(|(field, term)| {
+                                (field, crate::body::ValueIndexExpectation::Expression(term))
+                            })
+                            .collect();
+                        init_expr = Expression {
+                            call_context: None,
+                            result: init_expr.result,
+                            source,
+                            kind: ExpressionKind::RequireValueIndices {
+                                operand: Box::new(init_expr),
+                                indices,
+                            },
+                        };
+                    }
+                    if let Some((_, expected)) = self
+                        .scope
+                        .implementation_regions
+                        .iter()
+                        .find(|(position, _)| *position == slot)
+                    {
+                        self.check_implementation_regions(&init_expr, expected)?;
+                    }
+                    let init_is_ref_descriptor = matches!(
+                        init_expr.result,
+                        Some(ValueType::Record(rec_id, _, _))
+                            if matches!(
+                                self.context.records.get(rec_id).map(|rec| &rec.shape),
+                                Some(StorageShape::Reference { .. })
+                            )
+                    );
+                    if is_slice_view_local {
+                        let source = init_expr.source;
+                        self.coerce_reference_field_value(&mut init_expr, value_type, source);
+                    }
+                    if let Some(ValueType::Scalar(carrier, qualification)) = init_expr.result
+                        && !qualification.domains.is_empty()
+                        && value_type.scalar() == Some(carrier)
+                    {
+                        // A binding aliases the produced scalar. Keep its exact
+                        // application until an explicit domain removal creates a new value.
+                        // Issued domains already have a closed identity on the
+                        // local type. Only resolve a resident application when
+                        // the type pool has supplied the bare carrier.
+                        let declared = if value_type.qualification().domains.is_empty() {
+                            self.context.resident_qualification(
+                                self.machine_id,
+                                carrier,
+                                local.type_reference,
+                                self.spec_type_args,
+                            )?
+                        } else {
+                            value_type.qualification()
+                        };
+                        if qualification != declared {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                init_expr.source,
+                                "local domain differs from the supplied scalar application",
+                            ));
+                        }
+                        value_type = ValueType::Scalar(carrier, declared);
+                        self.scope.slots[slot] = value_type;
+                    }
+                    if !is_ref
+                        && init_expr.result != Some(value_type)
+                        && !self.coerce_accessor_read(&mut init_expr, value_type)?
+                    {
+                        self.coerce_literal_expression(
+                            local.initial_value,
+                            &mut init_expr,
+                            value_type,
+                        );
+                    }
+                    if is_stored_ref_local {
+                        let init_source = init_expr.source;
+                        if let Some(span) = init_source.span() {
+                            let binder = self
+                                .names
+                                .intern_local_binder(local.name.as_str(self.context.syntax));
+                            self.names.push_binding(span, binder);
+                        }
+                        self.coerce_reference_field_value(&mut init_expr, value_type, init_source);
+                    }
+                    if local.relevance == language_core::BindingRelevance::Erased {
+                        out.push(Statement::Witness {
+                            slot,
+                            term: init_expr,
+                        });
+                    } else if is_ref && !is_stored_ref_local && init_is_ref_descriptor {
+                        let is_non_write_match = matches!(
+                            init_expr.kind,
+                            ExpressionKind::Match { .. }
+                        ) && matches!(
+                            init_expr.result,
+                            Some(ValueType::Record(ref_rec_id, _, _))
+                                if matches!(
+                                    self.context.records.get(ref_rec_id).map(|rec| &rec.shape),
+                                    Some(StorageShape::Reference { access, .. })
+                                        if *access != terminal_psi::StructuralAccess::WriteOnlyBorrow
+                                )
+                        );
+                        if is_non_write_match {
+                            let referent_expr = Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Referent(Box::new(init_expr)),
+                                result: Some(value_type),
+                                source: self.origin_for_expression(local.initial_value),
+                            };
+                            out.push(Statement::Observe {
+                                slot,
+                                value: referent_expr,
+                                home: None,
+                            });
+                        } else {
+                            if let Some(ref_ty) = init_expr.result {
+                                self.scope.slots[slot] = ref_ty;
+                            }
+                            self.scope.borrowed_slots[slot] = None;
+                            out.push(Statement::Bind {
+                                slot,
+                                value: init_expr,
+                            });
+                        }
+                    } else if is_ref
+                        && !is_stored_ref_local
+                        && let ExpressionKind::Slot(original) = init_expr.kind
+                    {
+                        out.push(Statement::CaptureReference { slot, original });
+                    } else if is_ref
+                        && !is_stored_ref_local
+                        && let ExpressionKind::Borrow { place, home, .. } = init_expr.kind
+                    {
+                        if let ExpressionKind::Slot(original) = place.kind {
+                            out.push(Statement::CaptureReference { slot, original });
+                        } else {
+                            out.push(Statement::Observe {
+                                slot,
+                                value: *place,
+                                home,
+                            });
+                        }
+                    } else if is_ref && !is_stored_ref_local {
+                        out.push(Statement::Observe {
+                            slot,
+                            value: init_expr,
+                            home: None,
+                        });
+                    } else if needs_home
+                        && let ValueType::Scalar(scalar, qualification) = value_type
+                    {
+                        self.scope.mark_homed(slot);
+                        if qualification.policy.is_some() {
+                            self.context
+                                .intern_scalar_element_record(scalar, qualification);
+                        }
+                        let home = Some(self.context.scalar_home_identity(scalar, qualification));
+                        let source = SourceOrigin::of(local.name.source_span());
+                        out.push(Statement::Declare {
+                            slot,
+                            home: home.clone(),
+                            source,
+                        });
+                        out.push(Statement::Store {
+                            slot_home: home,
+                            destination: Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Slot(slot),
+                                result: Some(value_type),
+                                source,
+                            },
+                            value: init_expr,
+                            source,
+                        });
+                    } else {
+                        if needs_home && matches!(value_type, ValueType::Record(..)) {
+                            self.scope.mark_homed(slot);
+                        }
+                        out.push(Statement::Bind {
+                            slot,
+                            value: init_expr,
+                        });
+                    }
+                } else {
+                    let home = match value_type {
+                        ValueType::Scalar(scalar, qualification) => {
+                            self.scope.mark_homed(slot);
+                            if qualification.policy.is_some() {
+                                self.context
+                                    .intern_scalar_element_record(scalar, qualification);
+                            }
+                            Some(self.context.scalar_home_identity(scalar, qualification))
+                        }
+                        ValueType::Record(..) | ValueType::Rigid(_) => None,
+                    };
+                    out.push(Statement::Declare {
+                        slot,
+                        home,
+                        source: SourceOrigin::of(local.name.source_span()),
+                    });
+                }
+                Ok(())
+            }
+            StatementNode::Assignment(assignment) => {
+                if let ExpressionNode::Name { members, .. } = *self
+                    .context
+                    .syntax
+                    .expressions
+                    .expression(assignment.target)
+                    && let [ident] = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(members)
+                    && ident.as_str(self.context.syntax) == "_"
+                {
+                    let value = self.lower_expression(assignment.value)?;
+                    out.push(Statement::Evaluate {
+                        expression: value,
+                        discards_result: true,
+                    });
+                    return Ok(());
+                }
+                let target_expr = self.lower_expression(assignment.target)?;
+                let mut value = self.lower_expression(assignment.value)?;
+                if let Some(accessor_stmt) = self.accessor_write_statement(
+                    target_expr.clone(),
+                    value.clone(),
+                    self.origin_for_expression(assignment.target),
+                )? {
+                    out.push(accessor_stmt);
+                    return Ok(());
+                }
+                if let Some(dest_ty) = target_expr.result {
+                    let value_source = self.origin_for_expression(assignment.value);
+                    if !self.coerce_reference_field_value(&mut value, dest_ty, value_source)
+                        && value.result != Some(dest_ty)
+                    {
+                        self.coerce_literal_expression(assignment.value, &mut value, dest_ty);
+                    }
+                    self.reject_local_borrow_escape(&target_expr, dest_ty, &value)?;
+                }
+                if let ExpressionKind::Slot(slot) = target_expr.kind {
+                    if matches!(
+                        self.context
+                            .syntax
+                            .expressions
+                            .expression(assignment.target),
+                        ExpressionNode::Name { .. }
+                    ) {
+                        if self.scope.is_borrowed(slot) {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                self.origin_for_expression(assignment.target),
+                                "this reference binding is immutable. A store through a writable reference uses `$`",
+                            ));
+                        }
+                        if !self.scope.is_mutable(slot) {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                self.origin_for_expression(assignment.target),
+                                "writing to an immutable owned binding requires `mutable`",
+                            ));
+                        }
+                    }
+                    if let Some((_, expected)) = self
+                        .scope
+                        .implementation_regions
+                        .iter()
+                        .find(|(position, _)| *position == slot)
+                    {
+                        self.check_implementation_regions(&value, expected)?;
+                    }
+                    if let Some(ValueType::Record(record, ..)) = target_expr.result
+                        && let Some(record) = self.context.records.get(record)
+                        && record
+                            .erased
+                            .iter()
+                            .any(|field| field.value_parameter.is_some())
+                    {
+                        let indices = record
+                            .erased
+                            .iter()
+                            .filter(|field| field.value_parameter.is_some())
+                            .map(|field| {
+                                (
+                                    field.id,
+                                    crate::body::ValueIndexExpectation::SameAsSlot(slot),
+                                )
+                            })
+                            .collect();
+                        value = Expression {
+                            call_context: None,
+                            source: value.source,
+                            result: value.result,
+                            kind: ExpressionKind::RequireValueIndices {
+                                operand: Box::new(value),
+                                indices,
+                            },
+                        };
+                    }
+                    let is_outer_scalar = self.block_floor.is_some_and(|floor| slot < floor)
+                        && matches!(target_expr.result, Some(ValueType::Scalar(..)));
+                    let is_record = matches!(target_expr.result, Some(ValueType::Record(..)));
+                    if self.scope.is_borrowed(slot)
+                        || self.scope.is_homed(slot)
+                        || is_record
+                        || is_outer_scalar
+                    {
+                        let slot_home = if (self.scope.is_homed(slot) || is_outer_scalar)
+                            && let Some(ValueType::Scalar(scalar, qualification)) =
+                                target_expr.result
+                        {
+                            Some(self.context.scalar_home_identity(scalar, qualification))
+                        } else {
+                            None
+                        };
+                        out.push(Statement::Store {
+                            slot_home,
+                            destination: target_expr,
+                            value,
+                            source: self.origin_for_expression(assignment.target),
+                        });
+                    } else {
+                        out.push(Statement::Bind { slot, value });
+                    }
+                } else {
+                    out.push(Statement::Store {
+                        slot_home: None,
+                        destination: target_expr,
+                        value,
+                        source: self.origin_for_expression(assignment.target),
+                    });
+                }
+                Ok(())
+            }
+            StatementNode::Call(call) => {
+                if super::super::build_ops::try_lower_designated_build_statement(
+                    self,
+                    call.expression,
+                    false,
+                    out,
+                )? {
+                    return Ok(());
+                }
+                if self.try_lower_reflection_field_visit(call.expression, out)? {
+                    return Ok(());
+                }
+                let expression = self.lower_suspension_root(call.expression)?;
+                let is_tail_unit_call = is_tail
+                    && !self.has_result
+                    && expression.result.is_none()
+                    && matches!(expression.kind, ExpressionKind::Call { .. });
+                if (is_tail && !call.discards_result && self.has_result) || is_tail_unit_call {
+                    let source = expression.source;
+                    out.push(Statement::Arm {
+                        guard: ArmGuard::Always,
+                        target: Target::Value(expression),
+                        source,
+                    });
+                } else {
+                    out.push(Statement::Evaluate {
+                        expression,
+                        discards_result: call.discards_result,
+                    });
+                }
+                Ok(())
+            }
+            StatementNode::ProofOutputBindingStatement(proof_stmt) => {
+                let expression = self.lower_suspension_root(proof_stmt.call)?;
+                out.push(Statement::Evaluate {
+                    expression,
+                    discards_result: false,
+                });
+                Ok(())
+            }
+            StatementNode::Expression(expr_handle) => {
+                if super::super::build_ops::try_lower_designated_build_statement(
+                    self,
+                    expr_handle,
+                    is_tail,
+                    out,
+                )? {
+                    return Ok(());
+                }
+                if self.try_lower_reflection_field_visit(expr_handle, out)? {
+                    return Ok(());
+                }
+                let expression = if is_tail
+                    && matches!(
+                        self.context.syntax.expressions.expression(expr_handle),
+                        ExpressionNode::StructLiteral(_)
+                    ) {
+                    self.lower_expression_into(
+                        expr_handle,
+                        self.return_type,
+                        self.result_type,
+                        true,
+                    )?
+                } else {
+                    self.lower_suspension_root(expr_handle)?
+                };
+                if is_tail {
+                    let source = expression.source;
+                    let target = if expression.result.is_some() {
+                        Target::Value(self.wrap_returned_reference(expression))
+                    } else {
+                        out.push(Statement::Evaluate {
+                            expression,
+                            discards_result: false,
+                        });
+                        Target::Unit
+                    };
+                    out.push(Statement::Arm {
+                        guard: ArmGuard::Always,
+                        target,
+                        source,
+                    });
+                } else {
+                    out.push(Statement::Evaluate {
+                        expression,
+                        discards_result: false,
+                    });
+                }
+                Ok(())
+            }
+            StatementNode::Transition(transition) => {
+                let guard = match transition.guard {
+                    TransitionGuardNode::Always => ArmGuard::Always,
+                    TransitionGuardNode::When(condition) => {
+                        let condition_expr = self.lower_expression(condition)?;
+                        if transition.ends_dispatch {
+                            ArmGuard::Final(condition_expr)
+                        } else {
+                            ArmGuard::When(condition_expr)
+                        }
+                    }
+                };
+                let target = match transition.exit {
+                    TransitionExit::Crash(cause) => Target::Crash(lower_crash_cause(cause)),
+                    TransitionExit::Ordinary => self.lower_transition_target(transition.target)?,
+                };
+                out.push(Statement::Arm {
+                    guard,
+                    target,
+                    source: SourceOrigin::of(transition.source_span),
+                });
+                Ok(())
+            }
+            StatementNode::Dispatch(dispatch_handle) => {
+                let dispatch = self
+                    .context
+                    .syntax
+                    .statements
+                    .dispatch(dispatch_handle)
+                    .clone();
+                let subjects: Vec<ExpressionHandle> = self
+                    .context
+                    .syntax
+                    .statements
+                    .expression_handles(dispatch.subjects)
+                    .to_vec();
+                if subjects.is_empty() {
+                    // Guard-only transition { cond -> target, _ -> fallback }
+                    let arm_count = dispatch.arms.len();
+                    for (arm_index, arm) in dispatch.arms.iter().enumerate() {
+                        let is_last = arm_index + 1 == arm_count;
+                        let (guard, taken_unconditionally) = match arm.guard {
+                            TransitionGuardNode::Always => (ArmGuard::Always, true),
+                            TransitionGuardNode::When(condition) => {
+                                let is_type_guard = self.is_compile_time_type_guard(condition);
+                                let cond_expr = self.lower_expression(condition)?;
+                                // Only compile-time type-equality guards (`T == u64` in generic
+                                // specializations) prune unreachable arms during Stage 05.
+                                // Runtime boolean guard arms (`false -> ...` or arms after
+                                // `true -> ...`) remain in unoptimized Psi so Stage 06 checks
+                                // the unoptimized program and optional CFG cleanup belongs to
+                                // `ControlFlowCleanup`.
+                                if is_type_guard
+                                    && matches!(cond_expr.kind, ExpressionKind::Boolean(false))
+                                {
+                                    continue;
+                                }
+                                if is_type_guard
+                                    && matches!(cond_expr.kind, ExpressionKind::Boolean(true))
+                                {
+                                    (ArmGuard::Always, true)
+                                } else if is_last {
+                                    (ArmGuard::Final(cond_expr), false)
+                                } else {
+                                    (ArmGuard::When(cond_expr), false)
+                                }
+                            }
+                        };
+                        let target = self.lower_transition_target(arm.target)?;
+                        out.push(Statement::Arm {
+                            guard,
+                            target,
+                            source: SourceOrigin::of(arm.source_span),
+                        });
+                        if taken_unconditionally {
+                            break;
+                        }
+                    }
+                    return Ok(());
+                }
+                if subjects.len() == 1 {
+                    let mut subject_expr = self.lower_suspension_root(subjects[0])?;
+                    if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result {
+                        if !matches!(subject_expr.kind, ExpressionKind::Slot(_)) {
+                            let subject_type = subject_expr.result.expect("record result type");
+                            let temp_slot = self.scope.push_local(
+                                subject_type,
+                                None,
+                                format!("__dispatch_subject_{}", self.scope.slots.len()),
+                            );
+                            // Freeze selectors without moving the selected storage.
+                            out.push(if is_place_expression(&subject_expr) {
+                                Statement::Observe {
+                                    slot: temp_slot,
+                                    value: subject_expr,
+                                    home: None,
+                                }
+                            } else {
+                                Statement::Bind {
+                                    slot: temp_slot,
+                                    value: subject_expr,
+                                }
+                            });
+                            subject_expr = Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Slot(temp_slot),
+                                result: Some(subject_type),
+                                source: SourceOrigin::of(dispatch.source_span),
+                            };
+                        }
+                        let mut arms = Vec::new();
+                        let mut default_arm = None;
+                        for arm in &dispatch.arms {
+                            let arm_origin = SourceOrigin::of(arm.source_span);
+                            let saved_subjects_len = self.saved_subjects.len();
+                            let first_pat = arm.patterns.first();
+                            let has_valid_capture =
+                                first_pat.is_some_and(|pat| pat.capture.is_valid());
+                            if let Some(pat) = first_pat
+                                && pat.capture.is_valid()
+                            {
+                                self.saved_subjects
+                                    .push((pat.capture, subject_expr.clone()));
+                            }
+                            match first_pat.map(|pat| pat.pattern) {
+                                None | Some(MatchPattern::Wildcard) => {
+                                    let target = self.lower_transition_target(arm.target)?;
+                                    default_arm = Some((target, arm_origin));
+                                }
+                                Some(MatchPattern::Destructure(destructure))
+                                    if !destructure.head.is_valid()
+                                        && destructure.subject_binding.is_valid() =>
+                                {
+                                    let saved_name_len = self.scope.name_slots.len();
+                                    let saved_sym_len = self.scope.symbol_slots.len();
+                                    let binding_stmt = self.bind_irrefutable_subject(
+                                        destructure.subject_binding,
+                                        &subject_expr,
+                                    )?;
+                                    let raw_target = self.lower_transition_target(arm.target)?;
+                                    self.scope.name_slots.truncate(saved_name_len);
+                                    self.scope.symbol_slots.truncate(saved_sym_len);
+                                    let target = wrap_target_with_bindings(
+                                        binding_stmt.into_iter().collect(),
+                                        raw_target,
+                                        arm_origin,
+                                    );
+                                    default_arm = Some((target, arm_origin));
+                                }
+                                Some(MatchPattern::Destructure(destructure)) => {
+                                    let case_index =
+                                        self.resolve_case_index(record_id, destructure.head)?;
+                                    let saved_name_len = self.scope.name_slots.len();
+                                    let saved_sym_len = self.scope.symbol_slots.len();
+                                    let prev_dispatch_case = self.active_dispatch_case;
+                                    self.active_dispatch_case = Some(case_index);
+                                    let (field_bindings, field_cond) = self
+                                        .lower_destructure_fields(
+                                            record_id,
+                                            case_index,
+                                            &subject_expr,
+                                            destructure,
+                                            arm_origin,
+                                            !has_valid_capture,
+                                        )?;
+                                    let guard_expr = self.combine_optional_guards(
+                                        field_cond,
+                                        destructure.guard,
+                                        arm_origin,
+                                    )?;
+                                    let raw_target = self.lower_transition_target(arm.target)?;
+                                    self.active_dispatch_case = prev_dispatch_case;
+                                    self.scope.name_slots.truncate(saved_name_len);
+                                    self.scope.symbol_slots.truncate(saved_sym_len);
+                                    let target = wrap_target_with_bindings(
+                                        field_bindings,
+                                        raw_target,
+                                        arm_origin,
+                                    );
+                                    arms.push((
+                                        CaseSelector {
+                                            case: case_index,
+                                            condition: guard_expr.map(Box::new),
+                                        },
+                                        target,
+                                        arm_origin,
+                                    ));
+                                }
+                                Some(MatchPattern::Value(pattern_expr)) => {
+                                    let case_index =
+                                        self.resolve_case_index(record_id, pattern_expr)?;
+                                    let target = self.lower_transition_target(arm.target)?;
+                                    arms.push((CaseSelector::tag(case_index), target, arm_origin));
+                                }
+                            }
+                            self.saved_subjects.truncate(saved_subjects_len);
+                        }
+                        if default_arm.is_none() {
+                            self.check_generic_coverage(
+                                subjects[0],
+                                &subject_expr,
+                                record_id,
+                                arms.iter().map(|(selector, _, _)| selector.case),
+                                SourceOrigin::of(dispatch.source_span),
+                            )?;
+                        }
+                        out.push(Statement::Dispatch {
+                            subject: subject_expr,
+                            arms,
+                            default: default_arm,
+                            source: SourceOrigin::of(dispatch.source_span),
+                        });
+                        return Ok(());
+                    }
+
+                    // A folded type test selects one carrier. Do not emit the
+                    // other widths as additional returns in this specialization.
+                    let selected_arm = if !self.spec_type_args.is_empty()
+                        && let ExpressionKind::Boolean(value) = subject_expr.kind
+                    {
+                        constant_boolean_arm(self.context.syntax, &dispatch.arms, value)
+                    } else {
+                        None
+                    };
+
+                    // Scalar dispatch: lower each arm as a guarded Statement::Arm, simplifying
+                    // boolean literal patterns (`true` / `false`) and closing the final arm.
+                    let arm_count = dispatch.arms.len();
+                    let exhaustive_bool_pair = if let [first, second] = dispatch.arms.as_ref()
+                        && matches!(first.guard, TransitionGuardNode::Always)
+                        && matches!(second.guard, TransitionGuardNode::Always)
+                        && let [first_pattern] = first.patterns.as_ref()
+                        && let [second_pattern] = second.patterns.as_ref()
+                    {
+                        self.complementary_boolean_patterns(
+                            first_pattern.pattern,
+                            second_pattern.pattern,
+                        )
+                    } else {
+                        false
+                    };
+                    for (arm_index, arm) in dispatch.arms.iter().enumerate() {
+                        if selected_arm.is_some_and(|selected| selected != arm_index) {
+                            continue;
+                        }
+                        let is_last = arm_index + 1 == arm_count;
+                        let saved_subjects_len = self.saved_subjects.len();
+                        if let Some(pat) = arm.patterns.first()
+                            && pat.capture.is_valid()
+                        {
+                            self.saved_subjects
+                                .push((pat.capture, subject_expr.clone()));
+                        }
+                        let target = self.lower_transition_target(arm.target)?;
+                        let arm_origin = SourceOrigin::of(arm.source_span);
+                        let guard = if selected_arm.is_some() || (is_last && exhaustive_bool_pair) {
+                            ArmGuard::Always
+                        } else {
+                            match arm.patterns.first().map(|pat| pat.pattern) {
+                                None | Some(MatchPattern::Wildcard) => match arm.guard {
+                                    TransitionGuardNode::Always => ArmGuard::Always,
+                                    TransitionGuardNode::When(condition) => {
+                                        let cond_expr = self.lower_expression(condition)?;
+                                        if is_last {
+                                            ArmGuard::Final(cond_expr)
+                                        } else {
+                                            ArmGuard::When(cond_expr)
+                                        }
+                                    }
+                                },
+                                Some(MatchPattern::Value(pattern_expr)) => {
+                                    let cond_expr = match self
+                                        .context
+                                        .syntax
+                                        .expressions
+                                        .expression(pattern_expr)
+                                    {
+                                        ExpressionNode::Boolean(true) => subject_expr.clone(),
+                                        ExpressionNode::Boolean(false) => Expression {
+                                            call_context: None,
+                                            kind: ExpressionKind::Not(Box::new(
+                                                subject_expr.clone(),
+                                            )),
+                                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                                            source: arm_origin,
+                                        },
+                                        _ => {
+                                            let mut rhs = self.lower_expression(pattern_expr)?;
+                                            if let Some(subject_ty) = subject_expr.result
+                                                && rhs.result != Some(subject_ty)
+                                            {
+                                                self.coerce_literal_expression(
+                                                    pattern_expr,
+                                                    &mut rhs,
+                                                    subject_ty,
+                                                );
+                                            }
+                                            Expression {
+                                                call_context: None,
+                                                kind: ExpressionKind::Strict {
+                                                    operation: Strict::Equal,
+                                                    policy: None,
+                                                    left: Box::new(subject_expr.clone()),
+                                                    right: Box::new(rhs),
+                                                },
+                                                result: Some(ValueType::plain(ScalarType::Boolean)),
+                                                source: arm_origin,
+                                            }
+                                        }
+                                    };
+                                    if is_last {
+                                        ArmGuard::Final(cond_expr)
+                                    } else {
+                                        ArmGuard::When(cond_expr)
+                                    }
+                                }
+                                Some(MatchPattern::Destructure(_)) => {
+                                    self.saved_subjects.truncate(saved_subjects_len);
+                                    return Err(refuse(
+                                        self.machine_id,
+                                        Construct::Machine,
+                                        Unserved::Transition(
+                                            "destructure pattern on scalar dispatch",
+                                        ),
+                                    ));
+                                }
+                            }
+                        };
+                        self.saved_subjects.truncate(saved_subjects_len);
+                        out.push(Statement::Arm {
+                            guard,
+                            target,
+                            source: arm_origin,
+                        });
+                    }
+                    return Ok(());
+                }
+                // Multi-subject dispatch: evaluate all subjects once, then lower each arm's
+                // per-subject patterns into a conjoined guard + payload bindings.
+                let mut lowered_subjects = Vec::with_capacity(subjects.len());
+                for subject_handle in subjects {
+                    lowered_subjects.push(self.lower_suspension_root(subject_handle)?);
+                }
+                let arm_count = dispatch.arms.len();
+                for (arm_index, arm) in dispatch.arms.iter().enumerate() {
+                    let is_last = arm_index + 1 == arm_count;
+                    let arm_origin = SourceOrigin::of(arm.source_span);
+                    let saved_name_len = self.scope.name_slots.len();
+                    let saved_sym_len = self.scope.symbol_slots.len();
+                    let mut arm_bindings = Vec::new();
+                    let mut arm_cond: Option<Expression> = None;
+
+                    let arm_target_expr = if arm.target.is_valid() {
+                        self.context
+                            .syntax
+                            .statements
+                            .transition_target(arm.target)
+                            .expression()
+                            .unwrap_or_else(ExpressionHandle::invalid)
+                    } else {
+                        ExpressionHandle::invalid()
+                    };
+                    let arm_guard_expr = match arm.guard {
+                        TransitionGuardNode::When(expr) => expr,
+                        _ => ExpressionHandle::invalid(),
+                    };
+                    for (subject_index, pat) in arm.patterns.iter().enumerate() {
+                        let Some(subject_expr) = lowered_subjects.get(subject_index) else {
+                            break;
+                        };
+                        let (bindings, pat_cond) = self.lower_subject_pattern_check(
+                            subject_expr,
+                            pat.pattern,
+                            arm_target_expr,
+                            arm_guard_expr,
+                            arm_origin,
+                        )?;
+                        arm_bindings.extend(bindings);
+                        arm_cond = conjoin_optional_expr(arm_cond, pat_cond, arm_origin);
+                    }
+                    if let TransitionGuardNode::When(guard_handle) = arm.guard {
+                        arm_cond =
+                            self.combine_optional_guards(arm_cond, guard_handle, arm_origin)?;
+                    }
+                    let raw_target = self.lower_transition_target(arm.target)?;
+                    self.scope.name_slots.truncate(saved_name_len);
+                    self.scope.symbol_slots.truncate(saved_sym_len);
+                    let target = wrap_target_with_bindings(arm_bindings, raw_target, arm_origin);
+                    let guard = match arm_cond {
+                        Some(cond_expr) if is_last => ArmGuard::Final(cond_expr),
+                        Some(cond_expr) => ArmGuard::When(cond_expr),
+                        None => ArmGuard::Always,
+                    };
+                    out.push(Statement::Arm {
+                        guard,
+                        target,
+                        source: arm_origin,
+                    });
+                }
+                Ok(())
+            }
+            StatementNode::RootBinding(root_binding) => {
+                let slot_path = root_binding
+                    .slot
+                    .iter()
+                    .map(|ident| ident.as_str(self.context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let implementation_path = root_binding
+                    .implementation
+                    .iter()
+                    .map(|ident| ident.as_str(self.context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let call_origin = SourceOrigin::of(root_binding.source_span);
+                super::super::build_ops::emit_root_binding(
+                    self,
+                    root_binding.receiver,
+                    slot_path,
+                    implementation_path,
+                    root_binding.implementation_operand,
+                    root_binding.source_span,
+                    call_origin,
+                    out,
+                )
+            }
+            StatementNode::Assembly(assembly_handle) => {
+                let graph = self
+                    .context
+                    .syntax
+                    .statements
+                    .assembly(assembly_handle)
+                    .clone();
+                let raw_blocks = self
+                    .context
+                    .syntax
+                    .statements
+                    .assembly_blocks(graph.blocks)
+                    .to_vec();
+                let block_labels: Vec<String> = raw_blocks
+                    .iter()
+                    .map(|block| block.label.as_str(self.context.syntax).to_owned())
+                    .collect();
+                let mut lowered_blocks = Vec::with_capacity(raw_blocks.len());
+                for (block_index, block) in raw_blocks.iter().enumerate() {
+                    let instr_handles: Vec<StatementHandle> = self
+                        .context
+                        .syntax
+                        .statements
+                        .assembly_instructions(block.instructions)
+                        .to_vec();
+                    let mut block_stmts = Vec::with_capacity(instr_handles.len());
+                    for instr_handle in instr_handles {
+                        self.lower_statement(instr_handle, false, &mut block_stmts)?;
+                    }
+                    let exit = match &block.exit {
+                        syntax_trees::statement::AssemblyExit::Fallthrough
+                        | syntax_trees::statement::AssemblyExit::Adjacent
+                        | syntax_trees::statement::AssemblyExit::EnclosingTransition => {
+                            AssemblyGraphExit::Fallthrough
+                        }
+                        syntax_trees::statement::AssemblyExit::Return => AssemblyGraphExit::Return,
+                        syntax_trees::statement::AssemblyExit::PrivilegeExit => {
+                            AssemblyGraphExit::PrivilegeExit
+                        }
+                        syntax_trees::statement::AssemblyExit::Jump(target_ident) => {
+                            let target_name = target_ident.as_str(self.context.syntax);
+                            let target_index = block_labels
+                                .iter()
+                                .position(|label| label == target_name)
+                                .unwrap_or(block_index);
+                            AssemblyGraphExit::Jump(target_index)
+                        }
+                        syntax_trees::statement::AssemblyExit::ZeroFlag(target_ident, when_set) => {
+                            let target_name = target_ident.as_str(self.context.syntax);
+                            let target_index = block_labels
+                                .iter()
+                                .position(|label| label == target_name)
+                                .unwrap_or(block_index);
+                            let zf_slot = self.scope.push_local(
+                                ValueType::plain(ScalarType::Boolean),
+                                None,
+                                format!("__zf_{block_index}"),
+                            );
+                            AssemblyGraphExit::ZeroFlag {
+                                zf_slot,
+                                target: target_index,
+                                when_set: *when_set,
+                            }
+                        }
+                    };
+                    lowered_blocks.push(AssemblyGraphBlock {
+                        label: block_labels[block_index].clone(),
+                        requires: Vec::new(),
+                        ranking: None,
+                        statements: block_stmts,
+                        ensures: Vec::new(),
+                        exit,
+                        source: SourceOrigin::of(block.label.source_span()),
+                    });
+                }
+                out.push(Statement::AssemblyGraph {
+                    hardware_entry: None,
+                    scratch_slots: Vec::new(),
+                    hardware_registers: Vec::new(),
+                    scalar_clause_slots: Vec::new(),
+                    structural_clause_slots: Vec::new(),
+                    result_type: if is_tail { self.result_type } else { None },
+                    blocks: lowered_blocks,
+                    source: SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                });
+                Ok(())
+            }
+            StatementNode::AuthoredAssembly(authored_handle) => {
+                super::super::authored_assembly::lower_authored_assembly(
+                    self,
+                    authored_handle,
+                    is_tail,
+                    out,
+                )
+            }
+            StatementNode::AssemblyFact(_) => Ok(()),
+        }
+    }
+
+    pub(super) fn lower_transition_target(
+        &mut self,
+        target_handle: syntax_trees::statement::TransitionTargetHandle,
+    ) -> Checked<Target> {
+        if !target_handle.is_valid() {
+            return Ok(Target::Unit);
+        }
+        let target_node = self
+            .context
+            .syntax
+            .statements
+            .transition_target(target_handle)
+            .clone();
+        match target_node {
+            TransitionTargetNode::Terminal => Ok(Target::Unit),
+            TransitionTargetNode::Value(expr_handle) => {
+                if !expr_handle.is_valid() {
+                    return Ok(Target::Unit);
+                }
+                let mut expr = self.lower_expression_into(
+                    expr_handle,
+                    self.return_type,
+                    self.result_type,
+                    true,
+                )?;
+                if let Some(expected_ret) = self
+                    .signatures
+                    .get(self.machine_id)
+                    .and_then(|sig| sig.result)
+                    && expr.result != Some(expected_ret)
+                {
+                    self.coerce_literal_expression(expr_handle, &mut expr, expected_ret);
+                }
+                if expr.result.is_none()
+                    && matches!(
+                        &expr.kind,
+                        ExpressionKind::Block {
+                            statements,
+                            value: None,
+                        } if statements.is_empty()
+                    )
+                {
+                    Ok(Target::Unit)
+                } else {
+                    Ok(Target::Value(self.wrap_returned_reference(expr)))
+                }
+            }
+            TransitionTargetNode::Named(expr_handle) => {
+                if !expr_handle.is_valid() {
+                    return Ok(Target::Unit);
+                }
+                // If the target is a bare state name (zero-arg transition to another state
+                // in this machine), emit a call to that state's MachineId so Stage 05's
+                // component analysis folds state cycles into canonical loops.
+                if let ExpressionNode::Name { members, .. } =
+                    *self.context.syntax.expressions.expression(expr_handle)
+                {
+                    let state_name = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(members)
+                        .last()
+                        .map(|ident| ident.as_str(self.context.syntax).to_owned());
+                    if let Some(name) = state_name
+                        && let Some(symbol) = self
+                            .context
+                            .resolved
+                            .expression_symbol(self.context.dense_index, expr_handle)
+                        && let Some(state_machine_id) =
+                            self.context
+                                .state_machine_for(self.source, self.active_spec, symbol)
+                    {
+                        let result_type = self.expression_value_type(expr_handle)?;
+                        let source = self.origin_for_expression(expr_handle);
+                        let span = self.context.syntax.expressions.source_span(expr_handle);
+                        self.collected_calls.push(SideTableCallSite {
+                            machine: self.machine_id,
+                            path: name,
+                            span,
+                        });
+                        let call_expr = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Call {
+                                callee: CallTarget::Machine(state_machine_id),
+                                required_contract: None,
+                                static_reach_binding: None,
+                                static_reach_arguments: Vec::new(),
+                                forwarded_binders: Vec::new(),
+                                proof_arguments: Vec::new(),
+                                arguments: Vec::new(),
+                                designated: None,
+                            },
+                            result: result_type,
+                            source,
+                        };
+                        return Ok(Target::Value(call_expr));
+                    }
+                }
+                let expr = self.lower_suspension_root(expr_handle)?;
+                if expr.result.is_none()
+                    && matches!(
+                        &expr.kind,
+                        ExpressionKind::Block {
+                            statements,
+                            value: None,
+                        } if statements.is_empty()
+                    )
+                {
+                    Ok(Target::Unit)
+                } else {
+                    Ok(Target::Value(self.wrap_returned_reference(expr)))
+                }
+            }
+        }
+    }
+}

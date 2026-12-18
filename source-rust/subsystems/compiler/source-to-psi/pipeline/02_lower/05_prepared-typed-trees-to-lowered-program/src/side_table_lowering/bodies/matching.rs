@@ -1,0 +1,1342 @@
+//! Pattern matching, destructuring, sum-case exclusion, and domain membership lowering.
+
+use super::*;
+
+impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
+    // Written expressions and proof facts own their paths in different arenas.
+    // Once resolved, the subject and predicate have identical executable semantics.
+    pub(super) fn lower_membership(
+        &mut self,
+        symbol: Option<symbol_resolved_trees::side_table::SymbolId>,
+        value: ExpressionHandle,
+        members: &[syntax_trees::identifier::Identifier],
+        has_arguments: bool,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        if has_arguments {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Expression("unresolved membership arguments"),
+            ));
+        }
+        let syntax = self.context.syntax;
+        let subject = self.lower_expression(value)?;
+        let path = members
+            .iter()
+            .map(|member| member.as_str(syntax))
+            .collect::<Vec<_>>()
+            .join("::");
+        if let Some(ValueType::Record(record, _, _)) = subject.result {
+            let target_record = match self.context.records.get(record).map(|entry| &entry.shape) {
+                Some(StorageShape::Reference { referent, .. }) => *referent,
+                _ => record,
+            };
+            if let Some(case) = self.context.case_index(target_record, symbol, &path) {
+                let (projected_subject, _) = self.project_record(subject, record);
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::IsCase {
+                        subject: Box::new(projected_subject),
+                        case,
+                    },
+                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                    source,
+                });
+            }
+        }
+        if let Some(predicate) = self.lower_domain_membership_predicate(subject, &path, source)? {
+            return Ok(predicate);
+        }
+        if self.context.is_declared_domain_name(&path) {
+            // Built-in arithmetic policies impose no value predicate.
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(true),
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source,
+            });
+        }
+        Err(refuse(
+            self.machine_id,
+            Construct::Machine,
+            Unserved::Expression("unknown sum case or domain in membership expression"),
+        ))
+    }
+
+    pub(super) fn lower_domain_membership_predicate(
+        &mut self,
+        subject: Expression,
+        domain_name: &str,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        let Some(domain_def) = self.context.domain_definition_by_name(domain_name) else {
+            return Ok(None);
+        };
+        if let Some(access_policy) = domain_def.access_policy.as_deref()
+            && !self.access_policy_is_unrestricted(access_policy)
+        {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "this executable membership test requires retained authorized provenance: the tested operand has no retained issuance on at least one incoming path",
+            ));
+        }
+        let syntax = self.context.syntax;
+        let domain_facts = syntax.items.proof_facts(domain_def.facts);
+        if domain_facts.is_empty() {
+            if domain_def.access_policy.is_none() {
+                return Err(refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("nominal domain membership without lowered carrier facts"),
+                ));
+            }
+            return Ok(Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(true),
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source,
+            }));
+        }
+        let name = domain_def.name.as_str(syntax);
+        if self.active_domains.contains(&name) || self.active_domains.len() >= 64 {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Expression("recursive or excessive domain membership expansion"),
+            ));
+        }
+        self.active_domains.push(name);
+        let previous_self = self.self_substitution.replace(subject);
+        let predicate = domain_facts.iter().try_fold(None, |combined, fact| {
+            let predicate = match fact {
+                syntax_trees::item::ProofFact::Expression(expression) => {
+                    self.lower_expression(*expression)?
+                }
+                syntax_trees::item::ProofFact::Membership(inner) => self.lower_membership(
+                    syntax
+                        .items
+                        .identifier_path_members(inner.domain)
+                        .last()
+                        .and_then(|member| self.context.proof_symbol(member.source_span())),
+                    inner.value,
+                    syntax.items.identifier_path_members(inner.domain),
+                    !inner.domain_arguments.is_empty(),
+                    source,
+                )?,
+            };
+            Ok(conjoin_optional_expr(combined, Some(predicate), source))
+        });
+        self.self_substitution = previous_self;
+        self.active_domains.pop();
+        predicate
+    }
+
+    // Preserve the callee's declared result for termination checking. An
+    // expression coerced from an empty type supplies no value to a block or join.
+    pub(super) fn normal_result(
+        &self,
+        handle: ExpressionHandle,
+        value: &Expression,
+    ) -> Option<ValueType> {
+        let result = value.result?;
+        let coercion = self
+            .context
+            .dense_index
+            .expression_slot(handle)
+            .and_then(|slot| self.context.typed.coercion_for_expression(slot));
+        match coercion.map(|entry| entry.kind) {
+            Some(typed_trees::side_table::CoercionKind::NeverToExpected) => None,
+            _ => Some(result),
+        }
+    }
+
+    pub(super) fn lower_match_arm(
+        &mut self,
+        handle: ExpressionHandle,
+        inferred_result: &mut Option<ValueType>,
+    ) -> Checked<Expression> {
+        let value = self.lower_expression(handle)?;
+        if inferred_result.is_none() {
+            *inferred_result = self.normal_result(handle, &value);
+        }
+        Ok(value)
+    }
+
+    pub(super) fn complementary_boolean_patterns(
+        &self,
+        first: MatchPattern,
+        second: MatchPattern,
+    ) -> bool {
+        let (MatchPattern::Value(first), MatchPattern::Value(second)) = (first, second) else {
+            return false;
+        };
+        let expressions = &self.context.syntax.expressions;
+        matches!(
+            (
+                expressions.expression(first),
+                expressions.expression(second)
+            ),
+            (
+                ExpressionNode::Boolean(true),
+                ExpressionNode::Boolean(false)
+            ) | (
+                ExpressionNode::Boolean(false),
+                ExpressionNode::Boolean(true)
+            )
+        )
+    }
+
+    pub(super) fn lower_match_expression(
+        &mut self,
+        match_expr: syntax_trees::expression::TableMatchExpression,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let capture_handles: Vec<Handle<MatchSubjectCapture>> = self
+            .context
+            .syntax
+            .expressions
+            .match_captures(match_expr)
+            .to_vec();
+        let arm_rows = self
+            .context
+            .syntax
+            .expressions
+            .match_arms(match_expr.arms)
+            .to_vec();
+
+        let saved_subjects_checkpoint = self.saved_subjects.len();
+        let mut lowered_subjects = Vec::with_capacity(capture_handles.len());
+        for capture_handle in &capture_handles {
+            let subject_handle = self
+                .context
+                .syntax
+                .expressions
+                .match_subject(*capture_handle)
+                .subject;
+            let operand = MatchOperand {
+                capture: arena::Handle::from_parts(
+                    capture_handle.arena_index(),
+                    capture_handle.generation(),
+                ),
+                value: self.lower_expression(subject_handle)?,
+            };
+            self.saved_subjects
+                .push((*capture_handle, saved_match_subject(&operand)));
+            lowered_subjects.push(operand);
+        }
+
+        let mut arms = Vec::new();
+        let mut default = None;
+        let mut inferred_result: Option<ValueType> = None;
+
+        if lowered_subjects.is_empty() {
+            // Subjectless match: `{ cond1 -> v1, cond2 -> v2, _ -> fallback }`
+            for arm in &arm_rows {
+                let arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
+                if arm.guard.is_valid() {
+                    let guard_expr = self.lower_expression(arm.guard)?;
+                    arms.push((Selector::Guard(guard_expr), arm_value));
+                } else {
+                    default = Some(Box::new(arm_value));
+                }
+            }
+        } else if let [operand] = lowered_subjects.as_slice() {
+            let subject_expr = saved_match_subject(operand);
+            let sum_record_id = match subject_expr.result {
+                Some(ValueType::Record(record_id, _, _))
+                    if self
+                        .context
+                        .record_metadata_for(record_id)
+                        .is_some_and(|meta| !meta.case_names.is_empty()) =>
+                {
+                    Some(record_id)
+                }
+                _ => None,
+            };
+            let mut named_domain_excluded = false;
+            let mut written_cases = Vec::new();
+
+            // The first literal's failure establishes its complement without
+            // reasoning about the arithmetic that produced the saved Boolean.
+            let expressions = &self.context.syntax.expressions;
+            let exhaustive_bool_pair = if let [first, second] = arm_rows.as_slice()
+                && !first.guard.is_valid()
+                && !second.guard.is_valid()
+                && subject_expr.result == Some(ValueType::plain(ScalarType::Boolean))
+                && let [first_pattern] = expressions.match_patterns(first.patterns)
+                && let [second_pattern] = expressions.match_patterns(second.patterns)
+            {
+                self.complementary_boolean_patterns(*first_pattern, *second_pattern)
+            } else {
+                false
+            };
+            for (arm_index, arm) in arm_rows.iter().enumerate() {
+                let arm_origin = SourceOrigin::of(arm.source_span);
+                let first_pattern = self
+                    .context
+                    .syntax
+                    .expressions
+                    .match_patterns(arm.patterns)
+                    .first()
+                    .copied();
+                match first_pattern {
+                    None | Some(MatchPattern::Wildcard) => {
+                        let arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
+                        if arm.guard.is_valid() {
+                            let guard_expr = self.lower_expression(arm.guard)?;
+                            arms.push((Selector::Guard(guard_expr), arm_value));
+                        } else {
+                            default = Some(Box::new(arm_value));
+                        }
+                    }
+                    Some(MatchPattern::Value(pattern_expr)) => {
+                        if let Some(record_id) = sum_record_id {
+                            let case_index = self.resolve_case_index(record_id, pattern_expr)?;
+                            if !self.spec_type_args.is_empty() {
+                                written_cases.push(case_index);
+                            }
+                            match self.sum_case_exclusion(record_id, &operand.value, case_index) {
+                                SumCaseExclusion::DefaultDomain => continue,
+                                SumCaseExclusion::NamedDomain => {
+                                    named_domain_excluded = true;
+                                    continue;
+                                }
+                                SumCaseExclusion::Live => {}
+                            }
+                            let prev_active_case = self.active_dispatch_case.replace(case_index);
+                            let arm_result =
+                                (|| -> Checked<(Option<Box<Expression>>, Expression)> {
+                                    let arm_value =
+                                        self.lower_match_arm(arm.value, &mut inferred_result)?;
+                                    let condition = if arm.guard.is_valid() {
+                                        Some(Box::new(self.lower_expression(arm.guard)?))
+                                    } else {
+                                        None
+                                    };
+                                    Ok((condition, arm_value))
+                                })();
+                            self.active_dispatch_case = prev_active_case;
+                            let (condition, arm_value) = arm_result?;
+                            arms.push((
+                                Selector::Case(CaseSelector {
+                                    case: case_index,
+                                    condition,
+                                }),
+                                arm_value,
+                            ));
+                        } else if let syntax_trees::expression::ExpressionNode::Name {
+                            members, ..
+                        } = *self.context.syntax.expressions.expression(pattern_expr)
+                            && let Some(domain_name) = self
+                                .context
+                                .syntax
+                                .expressions
+                                .identifier_path_members(members)
+                                .last()
+                                .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                            && let Some(domain_pred) = self.lower_domain_membership_predicate(
+                                subject_expr.clone(),
+                                &domain_name,
+                                arm_origin,
+                            )?
+                        {
+                            let selector_guard = if arm.guard.is_valid() {
+                                let guard_expr = self.lower_expression(arm.guard)?;
+                                Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::ShortCircuit {
+                                        conjunction: true,
+                                        left: Box::new(domain_pred),
+                                        right: Box::new(guard_expr),
+                                    },
+                                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                                    source: arm_origin,
+                                }
+                            } else {
+                                domain_pred
+                            };
+                            let arm_value =
+                                self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            arms.push((Selector::Guard(selector_guard), arm_value));
+                        } else {
+                            let arm_value =
+                                self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            let pattern_val = self.lower_expression(pattern_expr)?;
+                            if arm.guard.is_valid() {
+                                let guard_expr = self.lower_expression(arm.guard)?;
+                                let eq_expr = Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Strict {
+                                        operation: Strict::Equal,
+                                        policy: None,
+                                        left: Box::new(subject_expr.clone()),
+                                        right: Box::new(pattern_val),
+                                    },
+                                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                                    source: arm_origin,
+                                };
+                                let combined = Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::ShortCircuit {
+                                        conjunction: true,
+                                        left: Box::new(eq_expr),
+                                        right: Box::new(guard_expr),
+                                    },
+                                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                                    source: arm_origin,
+                                };
+                                arms.push((Selector::Guard(combined), arm_value));
+                            } else if exhaustive_bool_pair && arm_index == 1 {
+                                default = Some(Box::new(arm_value));
+                            } else {
+                                arms.push((Selector::Value(pattern_val), arm_value));
+                            }
+                        }
+                    }
+                    Some(MatchPattern::Destructure(destructure))
+                        if !destructure.head.is_valid()
+                            && destructure.subject_binding.is_valid() =>
+                    {
+                        let saved_name_len = self.scope.name_slots.len();
+                        let saved_sym_len = self.scope.symbol_slots.len();
+                        let binding_stmt = self
+                            .bind_irrefutable_subject(destructure.subject_binding, &subject_expr)?;
+                        let lowered_arm = (|| -> Checked<(Option<Expression>, Expression)> {
+                            let cond_after_pat =
+                                self.combine_optional_guards(None, destructure.guard, arm_origin)?;
+                            let final_cond = self.combine_optional_guards(
+                                cond_after_pat,
+                                arm.guard,
+                                arm_origin,
+                            )?;
+                            let raw_arm_value =
+                                self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            Ok((final_cond, raw_arm_value))
+                        })();
+                        self.scope.name_slots.truncate(saved_name_len);
+                        self.scope.symbol_slots.truncate(saved_sym_len);
+                        let (final_cond, raw_arm_value) = lowered_arm?;
+                        let arm_value = if let Some(stmt) = binding_stmt {
+                            let val_result = raw_arm_value.result;
+                            Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Block {
+                                    statements: vec![stmt],
+                                    value: Some(Box::new(raw_arm_value)),
+                                },
+                                result: val_result,
+                                source: arm_origin,
+                            }
+                        } else {
+                            raw_arm_value
+                        };
+                        if let Some(guard_expr) = final_cond {
+                            arms.push((Selector::Guard(guard_expr), arm_value));
+                        } else {
+                            default = Some(Box::new(arm_value));
+                        }
+                    }
+                    Some(MatchPattern::Destructure(destructure)) => {
+                        if let Some(record_id) = sum_record_id {
+                            let case_index =
+                                self.resolve_case_index(record_id, destructure.head)?;
+                            if !self.spec_type_args.is_empty() {
+                                written_cases.push(case_index);
+                            }
+                            match self.sum_case_exclusion(record_id, &operand.value, case_index) {
+                                SumCaseExclusion::DefaultDomain => continue,
+                                SumCaseExclusion::NamedDomain => {
+                                    named_domain_excluded = true;
+                                    continue;
+                                }
+                                SumCaseExclusion::Live => {}
+                            }
+                            let saved_name_len = self.scope.name_slots.len();
+                            let saved_sym_len = self.scope.symbol_slots.len();
+                            let emit_bindings = self.destructure_arm_needs_explicit_bindings(
+                                destructure,
+                                arm.value,
+                                arm.guard,
+                            );
+                            let (field_bindings, field_cond) = self.lower_destructure_fields(
+                                record_id,
+                                case_index,
+                                &subject_expr,
+                                destructure,
+                                arm_origin,
+                                emit_bindings,
+                            )?;
+                            let prev_active_case = self.active_dispatch_case.replace(case_index);
+                            let lowered_arm = (|| -> Checked<(Option<Expression>, Expression)> {
+                                let cond_after_pat = self.combine_optional_guards(
+                                    field_cond,
+                                    destructure.guard,
+                                    arm_origin,
+                                )?;
+                                let final_cond = self.combine_optional_guards(
+                                    cond_after_pat,
+                                    arm.guard,
+                                    arm_origin,
+                                )?;
+                                let raw_arm_value =
+                                    self.lower_match_arm(arm.value, &mut inferred_result)?;
+                                Ok((final_cond, raw_arm_value))
+                            })();
+                            self.active_dispatch_case = prev_active_case;
+                            self.scope.name_slots.truncate(saved_name_len);
+                            self.scope.symbol_slots.truncate(saved_sym_len);
+                            let (final_cond, raw_arm_value) = lowered_arm?;
+                            let arm_value = if field_bindings.is_empty() {
+                                raw_arm_value
+                            } else {
+                                let val_result = raw_arm_value.result;
+                                Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Block {
+                                        statements: field_bindings,
+                                        value: Some(Box::new(raw_arm_value)),
+                                    },
+                                    result: val_result,
+                                    source: arm_origin,
+                                }
+                            };
+                            arms.push((
+                                Selector::Case(CaseSelector {
+                                    case: case_index,
+                                    condition: final_cond.map(Box::new),
+                                }),
+                                arm_value,
+                            ));
+                        } else if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result
+                            && self
+                                .context
+                                .records
+                                .get(record_id)
+                                .is_some_and(|rec| matches!(rec.shape, StorageShape::Record(_)))
+                        {
+                            let saved_name_len = self.scope.name_slots.len();
+                            let saved_sym_len = self.scope.symbol_slots.len();
+                            let (field_bindings, field_cond) = self.lower_destructure_fields(
+                                record_id,
+                                0,
+                                &subject_expr,
+                                destructure,
+                                arm_origin,
+                                false,
+                            )?;
+                            let cond_after_pat = self.combine_optional_guards(
+                                field_cond,
+                                destructure.guard,
+                                arm_origin,
+                            )?;
+                            let final_cond = self.combine_optional_guards(
+                                cond_after_pat,
+                                arm.guard,
+                                arm_origin,
+                            )?;
+                            let raw_arm_value =
+                                self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            self.scope.name_slots.truncate(saved_name_len);
+                            self.scope.symbol_slots.truncate(saved_sym_len);
+                            let arm_value = if field_bindings.is_empty() {
+                                raw_arm_value
+                            } else {
+                                let val_result = raw_arm_value.result;
+                                Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Block {
+                                        statements: field_bindings,
+                                        value: Some(Box::new(raw_arm_value)),
+                                    },
+                                    result: val_result,
+                                    source: arm_origin,
+                                }
+                            };
+                            if let Some(cond) = final_cond {
+                                arms.push((Selector::Guard(cond), arm_value));
+                            } else if default.is_none() {
+                                default = Some(Box::new(arm_value));
+                            }
+                        } else {
+                            self.saved_subjects.truncate(saved_subjects_checkpoint);
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Expression("destructure match arm on non-sum subject"),
+                            ));
+                        }
+                    }
+                }
+            }
+            if default.is_none()
+                && let Some(record) = sum_record_id
+            {
+                let subject = expressions.match_subject(capture_handles[0]).subject;
+                self.check_generic_coverage(
+                    subject,
+                    &operand.value,
+                    record,
+                    written_cases.into_iter(),
+                    source,
+                )?;
+            }
+            let has_mixed_case_and_non_case = arms
+                .iter()
+                .any(|(selector, _)| matches!(selector, Selector::Case(_)))
+                && arms
+                    .iter()
+                    .any(|(selector, _)| !matches!(selector, Selector::Case(_)));
+            if named_domain_excluded || has_mixed_case_and_non_case {
+                for (selector, arm_value) in &mut arms {
+                    if let Selector::Case(case_sel) = selector {
+                        let case_test = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::IsCase {
+                                subject: Box::new(subject_expr.clone()),
+                                case: case_sel.case,
+                            },
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source: arm_value.source,
+                        };
+                        let guard_expr = match case_sel.condition.take() {
+                            Some(extra) => Expression {
+                                call_context: None,
+                                kind: ExpressionKind::ShortCircuit {
+                                    conjunction: true,
+                                    left: Box::new(case_test),
+                                    right: extra,
+                                },
+                                result: Some(ValueType::plain(ScalarType::Boolean)),
+                                source: arm_value.source,
+                            },
+                            None => case_test,
+                        };
+                        *selector = Selector::Guard(guard_expr);
+                    }
+                }
+            }
+        } else {
+            // Multi-subject match: combine per-subject pattern checks and payload bindings
+            // into `Selector::Guard` arms (all-wildcard arms lower to `default`).
+            for arm in &arm_rows {
+                let arm_origin = SourceOrigin::of(arm.source_span);
+                let arm_patterns: Vec<MatchPattern> = self
+                    .context
+                    .syntax
+                    .expressions
+                    .match_patterns(arm.patterns)
+                    .to_vec();
+                let saved_name_len = self.scope.name_slots.len();
+                let saved_sym_len = self.scope.symbol_slots.len();
+                let mut arm_bindings = Vec::new();
+                let mut arm_cond: Option<Expression> = None;
+
+                for (subject_index, &pattern) in arm_patterns.iter().enumerate() {
+                    let Some(operand) = lowered_subjects.get(subject_index) else {
+                        break;
+                    };
+                    let (bindings, pat_cond) = self.lower_subject_pattern_check(
+                        &saved_match_subject(operand),
+                        pattern,
+                        arm.value,
+                        arm.guard,
+                        arm_origin,
+                    )?;
+                    arm_bindings.extend(bindings);
+                    arm_cond = conjoin_optional_expr(arm_cond, pat_cond, arm_origin);
+                }
+                arm_cond = self.combine_optional_guards(arm_cond, arm.guard, arm_origin)?;
+                let raw_arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
+                self.scope.name_slots.truncate(saved_name_len);
+                self.scope.symbol_slots.truncate(saved_sym_len);
+
+                let arm_value = if arm_bindings.is_empty() {
+                    raw_arm_value
+                } else {
+                    let val_result = raw_arm_value.result;
+                    Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Block {
+                            statements: arm_bindings,
+                            value: Some(Box::new(raw_arm_value)),
+                        },
+                        result: val_result,
+                        source: arm_origin,
+                    }
+                };
+                match arm_cond {
+                    Some(cond_expr) => arms.push((Selector::Guard(cond_expr), arm_value)),
+                    None => default = Some(Box::new(arm_value)),
+                }
+            }
+        }
+
+        self.saved_subjects.truncate(saved_subjects_checkpoint);
+        fn unwrap_slice_view_borrow(expr: Expression) -> Expression {
+            if matches!(
+                expr.kind,
+                ExpressionKind::Borrow { ref place, .. }
+                    if matches!(
+                        place.kind,
+                        ExpressionKind::CollectionView { .. }
+                            | ExpressionKind::CollectionSubslice { .. }
+                    )
+            ) && let ExpressionKind::Borrow { place, .. } = expr.kind
+            {
+                *place
+            } else {
+                expr
+            }
+        }
+        for (_, arm_value) in &mut arms {
+            let taken = std::mem::replace(
+                arm_value,
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Boolean(false),
+                    result: None,
+                    source,
+                },
+            );
+            *arm_value = unwrap_slice_view_borrow(taken);
+        }
+        if let Some(default_box) = default.take() {
+            default = Some(Box::new(unwrap_slice_view_borrow(*default_box)));
+        }
+        let borrow_arm_access = arms
+            .iter()
+            .map(|(_, val)| val)
+            .chain(default.as_deref())
+            .find_map(|val| match &val.kind {
+                ExpressionKind::Borrow { access, .. } => Some(*access),
+                ExpressionKind::Block {
+                    value: Some(inner), ..
+                } => match &inner.kind {
+                    ExpressionKind::Borrow { access, .. } => Some(*access),
+                    _ => None,
+                },
+                _ => None,
+            });
+        if let Some(borrow_access) = borrow_arm_access
+            && let Some(referent_ty) = inferred_result.or(result_type)
+        {
+            let is_view_or_ref = matches!(
+                referent_ty,
+                ValueType::Record(rec_id, _, _)
+                    if matches!(
+                        self.context.records.get(rec_id).map(|rec| &rec.shape),
+                        Some(
+                            StorageShape::ByteSequence(_)
+                                | StorageShape::ElementView { .. }
+                                | StorageShape::Reference { .. }
+                        )
+                    )
+            );
+            if !is_view_or_ref {
+                let structural_access = match borrow_access {
+                    language_core::ReferenceAccess::Shared => {
+                        terminal_psi::StructuralAccess::SharedBorrow
+                    }
+                    language_core::ReferenceAccess::Mutable => {
+                        terminal_psi::StructuralAccess::MutableBorrow
+                    }
+                    language_core::ReferenceAccess::WriteOnly => {
+                        terminal_psi::StructuralAccess::WriteOnlyBorrow
+                    }
+                };
+                let ref_rec_id = self.context.intern_reference_record(
+                    self.machine_id,
+                    referent_ty,
+                    structural_access,
+                )?;
+                let ref_ty = ValueType::record(ref_rec_id);
+                for (_, arm_val) in &mut arms {
+                    if let ExpressionKind::Block {
+                        value: Some(inner), ..
+                    } = &mut arm_val.kind
+                    {
+                        self.coerce_reference_field_value(inner, ref_ty, inner.source);
+                        arm_val.result = Some(ref_ty);
+                    } else {
+                        self.coerce_reference_field_value(arm_val, ref_ty, arm_val.source);
+                    }
+                }
+                if let Some(default_val) = default.as_deref_mut() {
+                    if let ExpressionKind::Block {
+                        value: Some(inner), ..
+                    } = &mut default_val.kind
+                    {
+                        self.coerce_reference_field_value(inner, ref_ty, inner.source);
+                        default_val.result = Some(ref_ty);
+                    } else {
+                        self.coerce_reference_field_value(default_val, ref_ty, default_val.source);
+                    }
+                }
+                inferred_result = Some(ref_ty);
+            }
+        }
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::Match {
+                subjects: lowered_subjects,
+                arms,
+                default,
+            },
+            result: inferred_result.or(result_type),
+            source,
+        })
+    }
+
+    pub(super) fn sum_case_exclusion(
+        &self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        subject_expr: &Expression,
+        case_index: usize,
+    ) -> SumCaseExclusion {
+        let Some(record) = self.context.records.get(record_id) else {
+            return SumCaseExclusion::Live;
+        };
+        let Some(case_id) = record.cases().get(case_index).map(|variant| variant.id) else {
+            return SumCaseExclusion::Live;
+        };
+        if let Some(self_place) = crate::body::self_place()
+            && terminal_semantics::inhabitation::predicates_exclude_case(
+                &record.requires,
+                self_place,
+                case_id,
+            )
+        {
+            return SumCaseExclusion::DefaultDomain;
+        }
+        if let ExpressionKind::Slot(slot) = subject_expr.kind
+            && let Some(sig) = self.signatures.get(self.machine_id)
+            && slot < sig.parameters.len()
+        {
+            let mut structural_lane = 0u64;
+            for (param_index, param_ty) in sig.parameters.iter().enumerate() {
+                if matches!(param_ty, ValueType::Record(..)) {
+                    structural_lane += 1;
+                    if param_index == slot {
+                        if let Some(param_place) =
+                            semantic_vocabulary::PlaceId::new(structural_lane)
+                            && terminal_semantics::inhabitation::predicates_exclude_case(
+                                &sig.requires,
+                                param_place,
+                                case_id,
+                            )
+                        {
+                            return SumCaseExclusion::NamedDomain;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        SumCaseExclusion::Live
+    }
+
+    pub(super) fn lower_destructure_fields(
+        &mut self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        case_index: usize,
+        subject_expr: &Expression,
+        destructure: TableDestructurePattern,
+        arm_origin: SourceOrigin,
+        emit_bindings: bool,
+    ) -> Checked<(Vec<Statement>, Option<Expression>)> {
+        let match_fields = self
+            .context
+            .syntax
+            .expressions
+            .match_fields(destructure.fields)
+            .to_vec();
+        if match_fields.is_empty() {
+            return Ok((Vec::new(), None));
+        }
+        let payload_names = self
+            .context
+            .record_metadata_for(record_id)
+            .and_then(|meta| meta.case_field_names.get(case_index))
+            .map(<[String]>::to_vec)
+            .unwrap_or_default();
+        let payload_types: Vec<ValueType> = self
+            .context
+            .records
+            .get(record_id)
+            .and_then(|record| match &record.shape {
+                StorageShape::Sum(cases) => cases.get(case_index),
+                _ => None,
+            })
+            .map(|case_type| {
+                case_type
+                    .fields
+                    .iter()
+                    .map(|field| field.value_type)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut bindings = Vec::new();
+        let mut condition: Option<Expression> = None;
+
+        for (ordinal, field) in match_fields.iter().enumerate() {
+            let member_name = field.member.as_str(self.context.syntax);
+            let field_index = if !member_name.is_empty() {
+                payload_names
+                    .iter()
+                    .position(|name| name == member_name)
+                    .unwrap_or(ordinal)
+            } else {
+                ordinal
+            };
+            let field_type = payload_types.get(field_index).copied();
+            let payload_expr = Expression {
+                call_context: None,
+                kind: ExpressionKind::Payload {
+                    base: Box::new(subject_expr.clone()),
+                    case: case_index,
+                    field: field_index,
+                },
+                result: field_type,
+                source: arm_origin,
+            };
+            match &field.action {
+                MatchFieldAction::Bind(ident) => {
+                    if emit_bindings {
+                        let binding_name = ident.as_str(self.context.syntax).to_owned();
+                        let Some(value_type) = field_type else {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Expression(
+                                    "destructure payload binding missing field type",
+                                ),
+                            ));
+                        };
+                        let slot = self.scope.push_local(value_type, None, binding_name);
+                        bindings.push(Statement::Bind {
+                            slot,
+                            value: payload_expr,
+                        });
+                    }
+                }
+                MatchFieldAction::Equal(eq_handle) => {
+                    let rhs = self.lower_expression(*eq_handle)?;
+                    let eq_expr = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Strict {
+                            operation: Strict::Equal,
+                            policy: None,
+                            left: Box::new(payload_expr),
+                            right: Box::new(rhs),
+                        },
+                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                        source: arm_origin,
+                    };
+                    condition = Some(match condition {
+                        None => eq_expr,
+                        Some(existing) => Expression {
+                            call_context: None,
+                            kind: ExpressionKind::ShortCircuit {
+                                conjunction: true,
+                                left: Box::new(existing),
+                                right: Box::new(eq_expr),
+                            },
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source: arm_origin,
+                        },
+                    });
+                }
+                MatchFieldAction::Waive => {}
+            }
+        }
+        Ok((bindings, condition))
+    }
+
+    pub(super) fn destructure_arm_needs_explicit_bindings(
+        &self,
+        destructure: TableDestructurePattern,
+        arm_value: ExpressionHandle,
+        arm_guard: ExpressionHandle,
+    ) -> bool {
+        let syntax = self.context.syntax;
+        let match_fields = syntax.expressions.match_fields(destructure.fields);
+        let mut bound_names: Vec<&str> = Vec::new();
+        for field in match_fields {
+            if let MatchFieldAction::Bind(ident) = &field.action {
+                bound_names.push(ident.as_str(syntax));
+            }
+        }
+        if bound_names.is_empty() {
+            return false;
+        }
+        let mut expr_stack: Vec<ExpressionHandle> = Vec::new();
+        for root in [arm_value, arm_guard, destructure.guard] {
+            if root.is_valid() {
+                expr_stack.push(root);
+            }
+        }
+        let mut stmt_stack: Vec<StatementHandle> = Vec::new();
+        while !expr_stack.is_empty() || !stmt_stack.is_empty() {
+            if let Some(expr) = expr_stack.pop() {
+                if !expr.is_valid() {
+                    continue;
+                }
+                match syntax.expressions.expression(expr) {
+                    ExpressionNode::Name { members, .. } => {
+                        let idents = syntax.expressions.identifier_path_members(*members);
+                        if idents.len() == 1
+                            && self
+                                .context
+                                .resolved
+                                .expression_symbol(self.context.dense_index, expr)
+                                .is_none()
+                            && bound_names.contains(&idents[0].as_str(syntax))
+                        {
+                            return true;
+                        }
+                    }
+                    ExpressionNode::Borrow(borrow) => expr_stack.push(borrow.target),
+                    ExpressionNode::Binary(bin) => {
+                        expr_stack.push(bin.left);
+                        expr_stack.push(bin.right);
+                    }
+                    ExpressionNode::Unary(unary) => expr_stack.push(unary.operand),
+                    ExpressionNode::Cast(cast) => expr_stack.push(cast.value),
+                    ExpressionNode::Call(call) => {
+                        expr_stack.push(call.receiver);
+                        expr_stack.push(call.callee);
+                        expr_stack.extend_from_slice(
+                            syntax.expressions.expression_handles(call.arguments),
+                        );
+                    }
+                    ExpressionNode::Member(member) => expr_stack.push(member.receiver),
+                    ExpressionNode::Indexed(indexed) => {
+                        expr_stack.push(indexed.collection);
+                        expr_stack.push(indexed.index);
+                    }
+                    ExpressionNode::ArrayLiteral(elements) => {
+                        expr_stack
+                            .extend_from_slice(syntax.expressions.expression_handles(*elements));
+                    }
+                    ExpressionNode::StructLiteral(lit) => {
+                        for field in syntax.expressions.struct_fields(lit.fields) {
+                            expr_stack.push(field.value);
+                        }
+                    }
+                    ExpressionNode::Block(block) => {
+                        stmt_stack.extend_from_slice(
+                            syntax.statements.block_statements(block.statements),
+                        );
+                        expr_stack.push(block.tail);
+                    }
+                    ExpressionNode::Match(match_expr) => {
+                        for &capture_handle in syntax.expressions.match_captures(*match_expr) {
+                            expr_stack
+                                .push(syntax.expressions.match_subject(capture_handle).subject);
+                        }
+                        for nested_arm in syntax.expressions.match_arms(match_expr.arms) {
+                            expr_stack.push(nested_arm.guard);
+                            expr_stack.push(nested_arm.value);
+                        }
+                    }
+                    ExpressionNode::Membership(membership) => expr_stack.push(membership.value),
+                    ExpressionNode::Range(range) => {
+                        expr_stack.push(range.start);
+                        expr_stack.push(range.end);
+                    }
+                    _ => {}
+                }
+            } else if let Some(stmt) = stmt_stack.pop() {
+                if !stmt.is_valid() {
+                    continue;
+                }
+                match syntax.statements.statement(stmt) {
+                    StatementNode::LocalData(local) => expr_stack.push(local.initial_value),
+                    StatementNode::Assignment(assign) => {
+                        expr_stack.push(assign.target);
+                        expr_stack.push(assign.value);
+                    }
+                    StatementNode::Call(call) => expr_stack.push(call.expression),
+                    StatementNode::ProofOutputBindingStatement(proof_stmt) => {
+                        expr_stack.push(proof_stmt.call);
+                    }
+                    StatementNode::Expression(expr) => expr_stack.push(*expr),
+                    StatementNode::Transition(transition) => {
+                        if let TransitionGuardNode::When(expr) = transition.guard {
+                            expr_stack.push(expr);
+                        }
+                        if transition.target.is_valid()
+                            && let Some(expr) = syntax
+                                .statements
+                                .transition_target(transition.target)
+                                .expression()
+                        {
+                            expr_stack.push(expr);
+                        }
+                    }
+                    StatementNode::Dispatch(dispatch_handle) => {
+                        let dispatch = syntax.statements.dispatch(*dispatch_handle);
+                        expr_stack.extend_from_slice(
+                            syntax.statements.expression_handles(dispatch.subjects),
+                        );
+                        for arm in &dispatch.arms {
+                            if let TransitionGuardNode::When(expr) = arm.guard {
+                                expr_stack.push(expr);
+                            }
+                            if arm.target.is_valid()
+                                && let Some(expr) =
+                                    syntax.statements.transition_target(arm.target).expression()
+                            {
+                                expr_stack.push(expr);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
+    pub(super) fn lower_subject_pattern_check(
+        &mut self,
+        subject_expr: &Expression,
+        pattern: MatchPattern,
+        arm_value: ExpressionHandle,
+        arm_guard: ExpressionHandle,
+        arm_origin: SourceOrigin,
+    ) -> Checked<(Vec<Statement>, Option<Expression>)> {
+        let sum_record_id = match subject_expr.result {
+            Some(ValueType::Record(record_id, _, _))
+                if self
+                    .context
+                    .record_metadata_for(record_id)
+                    .is_some_and(|meta| !meta.case_names.is_empty()) =>
+            {
+                Some(record_id)
+            }
+            _ => None,
+        };
+        match pattern {
+            MatchPattern::Wildcard => Ok((Vec::new(), None)),
+            MatchPattern::Value(pattern_expr) => {
+                if let Some(record_id) = sum_record_id {
+                    let case_index = self.resolve_case_index(record_id, pattern_expr)?;
+                    Ok((
+                        Vec::new(),
+                        Some(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::IsCase {
+                                subject: Box::new(subject_expr.clone()),
+                                case: case_index,
+                            },
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source: arm_origin,
+                        }),
+                    ))
+                } else {
+                    let rhs = self.lower_expression(pattern_expr)?;
+                    Ok((
+                        Vec::new(),
+                        Some(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Strict {
+                                operation: Strict::Equal,
+                                policy: None,
+                                left: Box::new(subject_expr.clone()),
+                                right: Box::new(rhs),
+                            },
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source: arm_origin,
+                        }),
+                    ))
+                }
+            }
+            MatchPattern::Destructure(destructure)
+                if !destructure.head.is_valid() && destructure.subject_binding.is_valid() =>
+            {
+                let binding_stmt =
+                    self.bind_irrefutable_subject(destructure.subject_binding, subject_expr)?;
+                let combined = self.combine_optional_guards(None, destructure.guard, arm_origin)?;
+                let combined = self.combine_optional_guards(combined, arm_guard, arm_origin)?;
+                Ok((binding_stmt.into_iter().collect(), combined))
+            }
+            MatchPattern::Destructure(destructure) => {
+                let Some(record_id) = sum_record_id else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("destructure pattern on non-sum subject"),
+                    ));
+                };
+                let case_index = self.resolve_case_index(record_id, destructure.head)?;
+                let is_case = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::IsCase {
+                        subject: Box::new(subject_expr.clone()),
+                        case: case_index,
+                    },
+                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                    source: arm_origin,
+                };
+                let emit_bindings =
+                    self.destructure_arm_needs_explicit_bindings(destructure, arm_value, arm_guard);
+                let (bindings, field_cond) = self.lower_destructure_fields(
+                    record_id,
+                    case_index,
+                    subject_expr,
+                    destructure,
+                    arm_origin,
+                    emit_bindings,
+                )?;
+                let with_fields = conjoin_optional_expr(Some(is_case), field_cond, arm_origin);
+                let combined =
+                    self.combine_optional_guards(with_fields, destructure.guard, arm_origin)?;
+                Ok((bindings, combined))
+            }
+        }
+    }
+
+    pub(super) fn combine_optional_guards(
+        &mut self,
+        existing: Option<Expression>,
+        guard_handle: ExpressionHandle,
+        origin: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        if !guard_handle.is_valid() {
+            return Ok(existing);
+        }
+        let next = self.lower_expression(guard_handle)?;
+        Ok(Some(match existing {
+            None => next,
+            Some(prev) => Expression {
+                call_context: None,
+                kind: ExpressionKind::ShortCircuit {
+                    conjunction: true,
+                    left: Box::new(prev),
+                    right: Box::new(next),
+                },
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source: origin,
+            },
+        }))
+    }
+
+    pub(super) fn resolve_case_index(
+        &self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        pattern_expr: ExpressionHandle,
+    ) -> Checked<usize> {
+        let metadata = self.context.record_metadata_for(record_id).ok_or_else(|| {
+            refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Transition("missing sum metadata for dispatch case"),
+            )
+        })?;
+        if let ExpressionNode::Name { members, .. } =
+            self.context.syntax.expressions.expression(pattern_expr)
+        {
+            let path = self
+                .context
+                .syntax
+                .expressions
+                .identifier_path_members(*members);
+            if let Some(last) = path.last() {
+                if let Some((owner, ordinal)) = self
+                    .context
+                    .effective_expression_symbol(self.active_spec, pattern_expr)
+                    .and_then(|symbol| self.context.resolved.variant_owner(symbol))
+                {
+                    if metadata.owner == Some(owner)
+                        && (ordinal as usize) < metadata.case_names.len()
+                    {
+                        return Ok(ordinal as usize);
+                    }
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Transition(
+                            "sum case pattern owner does not match subject carrier",
+                        ),
+                    ));
+                }
+                if path.len() >= 2 {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Transition("qualified sum case has no resolved declaration"),
+                    ));
+                }
+                let case_name = last.as_str(self.context.syntax);
+                if let Some(index) = metadata
+                    .case_names
+                    .iter()
+                    .position(|name| name == case_name)
+                {
+                    return Ok(index);
+                }
+            }
+        }
+        let mut err = refuse(
+            self.machine_id,
+            Construct::Machine,
+            Unserved::Transition("unresolved sum case pattern in dispatch"),
+        );
+        err.source_span = Some(self.context.syntax.expressions.source_span(pattern_expr));
+        Err(err)
+    }
+
+    pub(super) fn bind_irrefutable_subject(
+        &mut self,
+        subject_binding: ExpressionHandle,
+        subject_expr: &Expression,
+    ) -> Checked<Option<Statement>> {
+        let ExpressionNode::Name { members, .. } =
+            self.context.syntax.expressions.expression(subject_binding)
+        else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Transition("irrefutable subject binding must be an identifier"),
+            ));
+        };
+        let Some(ident) = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(*members)
+            .first()
+        else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Transition("irrefutable subject binding has no identifier"),
+            ));
+        };
+        let binding_name = ident.as_str(self.context.syntax).to_owned();
+        if binding_name == "_" {
+            return Ok(None);
+        }
+        let Some(value_type) = subject_expr.result else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Transition("irrefutable subject binding missing subject type"),
+            ));
+        };
+        let symbol = self
+            .context
+            .effective_expression_symbol(self.active_spec, subject_binding)
+            .map(symbol_resolved_trees::side_table::SymbolId::raw);
+        let slot = self.scope.push_local(value_type, symbol, binding_name);
+        Ok(Some(Statement::Bind {
+            slot,
+            value: subject_expr.clone(),
+        }))
+    }
+}

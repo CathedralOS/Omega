@@ -1,0 +1,1326 @@
+//! Reference/borrow/lifetime checks, zero-value defaults, cast/domain
+//! coercion, literal coercion, call-argument adaptation, and return wrapping.
+
+use super::*;
+
+impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
+    pub(super) fn project_record(
+        &self,
+        base: Expression,
+        record_id: semantic_vocabulary::StructuralTypeId,
+    ) -> (Expression, semantic_vocabulary::StructuralTypeId) {
+        let Some(StorageShape::Reference { referent, .. }) = self
+            .context
+            .records
+            .get(record_id)
+            .map(|record| &record.shape)
+        else {
+            return (base, record_id);
+        };
+        let source = base.source;
+        let result = base.result.and_then(|ty| match ty {
+            ValueType::Record(_, qualification, regions) => {
+                Some(ValueType::Record(*referent, qualification, regions))
+            }
+            _ => None,
+        });
+        (
+            Expression {
+                call_context: None,
+                kind: ExpressionKind::Referent(Box::new(base)),
+                result,
+                source,
+            },
+            *referent,
+        )
+    }
+
+    pub(super) fn byte_element_record(&mut self) -> semantic_vocabulary::StructuralTypeId {
+        self.context.intern_scalar_element_record(
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8")),
+            crate::body::Qualification::NONE,
+        )
+    }
+
+    pub(super) fn mutable_slice_element(
+        &mut self,
+        parameter: semantic_vocabulary::StructuralTypeId,
+        descriptor: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<semantic_vocabulary::StructuralTypeId> {
+        use terminal_psi::ByteSequenceCarrier;
+
+        match (
+            &self.context.records.get(parameter)?.shape,
+            &self.context.records.get(descriptor)?.shape,
+        ) {
+            (
+                StorageShape::ElementView {
+                    element,
+                    qualification: held,
+                    access: None,
+                },
+                StorageShape::ElementView {
+                    element: wanted,
+                    qualification: requested,
+                    access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+                },
+            ) if element == wanted && held == requested => Some(*element),
+            (
+                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
+                StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+                }),
+            ) => Some(self.byte_element_record()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn reject_local_borrow_escape(
+        &self,
+        target: &Expression,
+        dest_ty: ValueType,
+        value: &Expression,
+    ) -> Checked<()> {
+        fn root_slot(expr: &Expression) -> Option<usize> {
+            match &expr.kind {
+                ExpressionKind::Slot(slot) => Some(*slot),
+                ExpressionKind::Field { base, .. }
+                | ExpressionKind::Payload { base, .. }
+                | ExpressionKind::Index { base, .. }
+                | ExpressionKind::ByteElement { base, .. }
+                | ExpressionKind::Referent(base) => root_slot(base),
+                _ => None,
+            }
+        }
+        fn borrowed_source_slot(expr: &Expression) -> Option<usize> {
+            match &expr.kind {
+                ExpressionKind::Borrow { place, .. } => root_slot(place),
+                ExpressionKind::CollectionView { base, .. }
+                | ExpressionKind::CollectionSubslice { base, .. } => root_slot(base),
+                _ => None,
+            }
+        }
+        fn find_qualified_name(
+            syntax: &syntax_trees::SyntaxTrees,
+            machine: &syntax_trees::item::Machine,
+            target_span: source_text::SourceSpan,
+            prefix: &str,
+        ) -> Option<String> {
+            let name = machine.name.as_str(syntax);
+            let full = if prefix.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{prefix}::{name}")
+            };
+            if machine.name.source_span() == target_span {
+                return Some(full);
+            }
+            for nested in machine.nested_machines.handles() {
+                if let syntax_trees::declarations::Item::Machine(child) = syntax.items.item(nested)
+                    && let Some(found) = find_qualified_name(syntax, child, target_span, &full)
+                {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        let Some(target_slot) = root_slot(target) else {
+            return Ok(());
+        };
+        // Only assignments into a caller-owned formal parameter can escape the call.
+        if target_slot >= self.names.formals.len() {
+            return Ok(());
+        }
+        let dest_carries_borrow = matches!(
+            dest_ty,
+            ValueType::Record(record_id, _, _)
+                if self.context.records.get(record_id).is_some_and(|record| matches!(
+                    record.shape,
+                    StorageShape::Reference { .. }
+                        | StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        )
+                ))
+        );
+        if !dest_carries_borrow {
+            return Ok(());
+        }
+        let Some(source_slot) = borrowed_source_slot(value) else {
+            return Ok(());
+        };
+        if source_slot < self.names.formals.len() || self.scope.is_borrowed(source_slot) {
+            return Ok(());
+        }
+        let source_is_ref_carrier = matches!(
+            self.scope.slots.get(source_slot),
+            Some(ValueType::Record(record_id, _, _))
+                if self.context.records.get(*record_id).is_some_and(|record| matches!(
+                    record.shape,
+                    StorageShape::Reference { .. }
+                        | StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        )
+                ))
+        );
+        if source_is_ref_carrier {
+            return Ok(());
+        }
+        let local_name = self
+            .scope
+            .name_slots
+            .iter()
+            .rev()
+            .find_map(|(name, slot)| (*slot == source_slot).then_some(name.as_str()))
+            .filter(|name| !name.is_empty())
+            .unwrap_or("local");
+        let body_owner = self
+            .names
+            .declared
+            .and_then(|target_span| {
+                self.context.syntax.roots.items.iter().find_map(|&handle| {
+                    let syntax_trees::declarations::Item::Machine(root_machine) =
+                        self.context.syntax.items.item(handle)
+                    else {
+                        return None;
+                    };
+                    find_qualified_name(self.context.syntax, root_machine, target_span, "")
+                })
+            })
+            .unwrap_or_else(|| self.names.machine.clone());
+        Err(crate::reject(
+            self.machine_id,
+            value.source,
+            format!(
+                "the place it is assigned to requires one of the machine's declared lifetimes. Storage for `{local_name}` does not outlive the call, so local storage cannot establish that promise while reading the body of `{body_owner}`"
+            ),
+        ))
+    }
+
+    pub(super) fn coerce_reference_field_value(
+        &mut self,
+        value: &mut Expression,
+        expected_ty: ValueType,
+        source: SourceOrigin,
+    ) -> bool {
+        let ValueType::Record(ref_rec_id, _, _) = expected_ty else {
+            return false;
+        };
+        // A mutable range/slice borrow (`@mutable a[..]` / `@mutable a[0..n]`)
+        // is wrapped in `ExpressionKind::Borrow` for call-argument lowering.
+        // When stored in a slice-view field, slot, or element, unwrap that
+        // outer wrapper so persistent lowering locates the slice descriptor
+        // directly.
+        if matches!(
+            self.context.records.get(ref_rec_id).map(|rec| &rec.shape),
+            Some(
+                StorageShape::ElementView { .. }
+                    | StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                    )
+            )
+        ) && matches!(
+            value.kind,
+            ExpressionKind::Borrow { ref place, .. }
+                if matches!(
+                    place.kind,
+                    ExpressionKind::CollectionView { .. }
+                        | ExpressionKind::CollectionSubslice { .. }
+                )
+        ) {
+            let dummy = Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(false),
+                result: None,
+                source,
+            };
+            if let ExpressionKind::Borrow { place, .. } = std::mem::replace(value, dummy).kind {
+                *value = *place;
+                return true;
+            }
+        }
+        // A direct mutable slice parameter carries permission on the slot.
+        // A stored view must carry it in the descriptor. Reborrow the exact
+        // element type so lowering emits the loan and its handback.
+        if let ExpressionKind::Slot(slot) = value.kind
+            && self.scope.borrowed_access(slot) == Some(language_core::ReferenceAccess::Mutable)
+            && let Some(ValueType::Record(actual, qualification, regions)) = value.result
+            && qualification == expected_ty.qualification()
+            && let Some(element) = self.mutable_slice_element(actual, ref_rec_id)
+        {
+            let base = Expression {
+                kind: ExpressionKind::Slot(slot),
+                result: value.result,
+                source: value.source,
+                call_context: value.call_context.take(),
+            };
+            value.kind = ExpressionKind::CollectionView {
+                base: Box::new(base),
+                access: language_core::ReferenceAccess::Mutable,
+                element,
+                contract: None,
+            };
+            value.result = Some(ValueType::Record(ref_rec_id, qualification, regions));
+            return true;
+        }
+        // A borrowed slice parameter is caller storage. A stored view must
+        // borrow that backing again, never move the caller's descriptor.
+        if value.result == Some(expected_ty)
+            && let ExpressionKind::Slot(slot) = value.kind
+            && let Some(access) = self.scope.borrowed_access(slot)
+            && let Some(StorageShape::ElementView { element, .. }) = self
+                .context
+                .records
+                .get(ref_rec_id)
+                .map(|record| &record.shape)
+        {
+            *value = Expression {
+                call_context: None,
+                kind: ExpressionKind::CollectionView {
+                    base: Box::new(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Slot(slot),
+                        result: value.result,
+                        source: value.source,
+                    }),
+                    access,
+                    element: *element,
+                    contract: None,
+                },
+                result: Some(expected_ty),
+                source,
+            };
+            return true;
+        }
+        let Some(StorageShape::Reference {
+            access: ref_access, ..
+        }) = self.context.records.get(ref_rec_id).map(|rec| &rec.shape)
+        else {
+            return false;
+        };
+        if matches!(value.kind, ExpressionKind::Borrow { .. }) {
+            value.result = Some(expected_ty);
+            return true;
+        }
+        if let ExpressionKind::Slot(slot) = value.kind
+            && self.scope.is_borrowed(slot)
+        {
+            let access = match *ref_access {
+                terminal_psi::StructuralAccess::SharedBorrow => {
+                    language_core::ReferenceAccess::Shared
+                }
+                terminal_psi::StructuralAccess::MutableBorrow => {
+                    language_core::ReferenceAccess::Mutable
+                }
+                terminal_psi::StructuralAccess::WriteOnlyBorrow => {
+                    language_core::ReferenceAccess::WriteOnly
+                }
+                terminal_psi::StructuralAccess::Owned => language_core::ReferenceAccess::Shared,
+            };
+            let inner = std::mem::replace(
+                value,
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(slot),
+                    result: None,
+                    source,
+                },
+            );
+            *value = Expression {
+                call_context: None,
+                kind: ExpressionKind::Borrow {
+                    access,
+                    place: Box::new(inner),
+                    home: None,
+                    window: None,
+                },
+                result: Some(expected_ty),
+                source,
+            };
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn type_has_zero_representation(&self, value_type: ValueType) -> bool {
+        self.zeroable_at_depth(value_type, 0)
+    }
+
+    pub(super) fn zeroable_at_depth(&self, value_type: ValueType, depth: usize) -> bool {
+        match value_type {
+            ValueType::Scalar(
+                ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
+                _,
+            ) => true,
+            ValueType::Scalar(ScalarType::Callable(_), _) | ValueType::Rigid(_) => false,
+            ValueType::Record(record_id, _, _) => {
+                self.record_has_zero_representation(record_id, depth)
+            }
+        }
+    }
+
+    pub(super) fn record_has_zero_representation(
+        &self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let Some(record) = self.context.records.get(record_id) else {
+            return false;
+        };
+        // Zero supplies storage only. The checker must still establish every
+        // predicate, including those of the first case of a zeroed sum.
+        let zero_case = (!record.cases().is_empty()).then_some(0);
+        if record.erased.iter().any(|field| field.case == zero_case) {
+            return false;
+        }
+        match &record.shape {
+            StorageShape::PrimitiveScalar {
+                scalar_type: ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
+                ..
+            } => true,
+            StorageShape::AtomicCell(_, qual) => qual.is_none(),
+            StorageShape::FixedArray { element, .. } => {
+                self.record_has_zero_representation(*element, depth + 1)
+            }
+            StorageShape::Record(_) | StorageShape::Sum(_) => record
+                .cases()
+                .first()
+                .map_or_else(|| record.fields(), |case| case.fields.as_slice())
+                .iter()
+                .all(|field| {
+                    field.byte_predicates.holds_for(&[])
+                        && self.zeroable_at_depth(field.value_type, depth + 1)
+                }),
+            _ => false,
+        }
+    }
+
+    pub(super) fn zero_default_expression(
+        &self,
+        value_type: ValueType,
+        source: SourceOrigin,
+    ) -> Expression {
+        if let ValueType::Scalar(scalar, qual) = value_type
+            && !qual.is_none()
+        {
+            return Expression {
+                call_context: None,
+                kind: ExpressionKind::Requalify(Box::new(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Zero,
+                    result: Some(ValueType::plain(scalar)),
+                    source,
+                })),
+                result: Some(value_type),
+                source,
+            };
+        }
+        Expression {
+            call_context: None,
+            kind: ExpressionKind::Zero,
+            result: Some(value_type),
+            source,
+        }
+    }
+
+    pub(super) fn cast_application(
+        &self,
+        cast: &syntax_trees::expression::TableCastExpression,
+        scalar: ScalarType,
+    ) -> Option<&crate::qualifications::ScalarApplication> {
+        if self.context.scalar_applications.is_empty() {
+            return None;
+        }
+        let name = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(cast.semantic_domain)
+            .last()?
+            .as_str(self.context.syntax);
+        let arguments = self
+            .context
+            .literal_arguments(cast.semantic_domain_arguments)?;
+        self.context.scalar_applications.iter().find(|application| {
+            application.name == name
+                && application.carrier == scalar
+                && application.arguments == arguments
+        })
+    }
+
+    pub(super) fn lower_domain_entry_clauses_for_cast(
+        &self,
+        cast: &syntax_trees::expression::TableCastExpression,
+        scalar_type: ScalarType,
+    ) -> Checked<Option<Vec<semantic_vocabulary::Proposition>>> {
+        let domain_name = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(cast.semantic_domain)
+            .last()
+            .map(|ident| ident.as_str(self.context.syntax).to_owned())
+            .unwrap_or_default();
+        if let Some(application) = self.cast_application(cast, scalar_type) {
+            return Ok(Some(application.clauses.clone()));
+        }
+        let Some(domain_def) = self.context.domain_definition_by_name(&domain_name) else {
+            return Ok(None);
+        };
+        let mut const_bindings = Vec::new();
+        let type_params = self
+            .context
+            .syntax
+            .items
+            .type_parameters(domain_def.type_parameters);
+        let domain_args = self
+            .context
+            .syntax
+            .type_references
+            .type_reference_handles(cast.semantic_domain_arguments);
+        for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
+            if let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) =
+                self.context.syntax.type_references.type_reference(arg_ref)
+                && let ExpressionNode::Integer(literal) =
+                    self.context.syntax.expressions.expression(*expr_handle)
+                && let Some(bignum_val) = literal.value_bignum()
+            {
+                let int_ty = match scalar_type {
+                    ScalarType::Integer(int_type) => int_type,
+                    _ => IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+                };
+                if let Ok(term) = ScalarTerm::integer_literal(int_ty, bignum_val) {
+                    const_bindings.push((
+                        param.name.as_str(self.context.syntax).to_owned(),
+                        term,
+                        ScalarType::Integer(int_ty),
+                    ));
+                }
+            }
+        }
+        let clauses = super::super::contracts::lower_domain_entry_clauses(
+            self.context,
+            self.machine_id,
+            self.spec_type_args,
+            domain_def,
+            scalar_type,
+            const_bindings,
+        )?;
+        Ok((!clauses.is_empty()).then_some(clauses))
+    }
+
+    pub(in super::super) fn coerce_literal_expression(
+        &mut self,
+        handle: ExpressionHandle,
+        expr: &mut Expression,
+        target_ty: ValueType,
+    ) {
+        match (
+            self.context.syntax.expressions.expression(handle),
+            target_ty,
+        ) {
+            (
+                ExpressionNode::Integer(literal),
+                ValueType::Scalar(scalar @ ScalarType::Integer(_), qual),
+            ) => {
+                if let Some(coerced) = integer_value_from_literal(literal, target_ty) {
+                    if qual.is_none() {
+                        expr.kind = ExpressionKind::Integer(coerced);
+                        expr.result = Some(target_ty);
+                    } else {
+                        let source = expr.source;
+                        expr.kind = ExpressionKind::Requalify(Box::new(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Integer(coerced),
+                            result: Some(ValueType::plain(scalar)),
+                            source,
+                        }));
+                        expr.result = Some(target_ty);
+                    }
+                }
+            }
+            (
+                ExpressionNode::Integer(literal),
+                ValueType::Scalar(ScalarType::IeeeFloat(fmt), _),
+            ) if literal.landing().is_none() => {
+                if let Some(ieee) = float_value_from_integer_literal(literal, fmt) {
+                    expr.kind = ExpressionKind::Float(ieee);
+                    expr.result = Some(ValueType::plain(ScalarType::IeeeFloat(fmt)));
+                }
+            }
+            (ExpressionNode::Float(spelling), ValueType::Scalar(ScalarType::IeeeFloat(fmt), _)) => {
+                if let Some(literal) = spelling.literal(self.context.syntax)
+                    && literal.landing().is_none()
+                {
+                    let (_, ieee) = super::super::context::float_constant(
+                        &literal,
+                        Some(ScalarType::IeeeFloat(fmt)),
+                    );
+                    expr.kind = ExpressionKind::Float(ieee);
+                    expr.result = Some(target_ty);
+                }
+            }
+            (ExpressionNode::StructLiteral(_), ValueType::Record(dst_rec, _, _)) => {
+                if let ExpressionKind::Record {
+                    mutable_omission,
+                    fields,
+                    ..
+                } = &expr.kind
+                    && let Some(ValueType::Record(src_rec, _, _)) = expr.result
+                    && src_rec != dst_rec
+                    && let (Some(src_record), Some(dst_record)) = (
+                        self.context.records.get(src_rec),
+                        self.context.records.get(dst_rec),
+                    )
+                    && self.context.specializes_literal(src_rec, dst_rec)
+                    && src_record.fields().len() == dst_record.fields().len()
+                    && (dst_record.fields().len() == fields.len() || mutable_omission.is_some())
+                    && fields.iter().all(|(field_index, field_expr)| {
+                        dst_record
+                            .fields()
+                            .get(*field_index)
+                            .is_some_and(|dst_field| {
+                                field_expr.result == Some(dst_field.value_type)
+                            })
+                    })
+                {
+                    expr.result = Some(target_ty);
+                }
+            }
+            (ExpressionNode::String(bytes), ValueType::Record(record_id, _, _)) => {
+                if self
+                    .context
+                    .records
+                    .get(record_id)
+                    .is_some_and(|rec| matches!(rec.shape, StorageShape::FixedArray { .. }))
+                {
+                    let u8_int = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8");
+                    let u8_val_ty = ValueType::plain(ScalarType::Integer(u8_int));
+                    let source = expr.source;
+                    let elements = bytes
+                        .iter()
+                        .map(|&byte| Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(byte))),
+                            result: Some(u8_val_ty),
+                            source,
+                        })
+                        .collect();
+                    expr.kind = ExpressionKind::Array { elements };
+                    expr.result = Some(target_ty);
+                }
+            }
+            (ExpressionNode::ArrayLiteral(elements_span), ValueType::Record(record_id, _, _)) => {
+                let elem_target_ty =
+                    self.context
+                        .records
+                        .get(record_id)
+                        .and_then(|record| match record.shape {
+                            StorageShape::FixedArray {
+                                element,
+                                qualification,
+                                ..
+                            } => self.context.records.get(element).map(|elem_rec| {
+                                match elem_rec.shape {
+                                    StorageShape::PrimitiveScalar {
+                                        scalar_type,
+                                        qualification: elem_qual,
+                                    } => ValueType::Scalar(scalar_type, elem_qual),
+                                    _ => ValueType::Record(
+                                        element,
+                                        qualification,
+                                        crate::body::Regions::NONE,
+                                    ),
+                                }
+                            }),
+                            _ => None,
+                        });
+                if let ExpressionKind::Array { elements } = &mut expr.kind {
+                    if let Some(elem_target) = elem_target_ty {
+                        let handles = self
+                            .context
+                            .syntax
+                            .expressions
+                            .expression_handles(*elements_span);
+                        for (&elem_handle, elem_expr) in handles.iter().zip(elements.iter_mut()) {
+                            if elem_expr.result != Some(elem_target) {
+                                self.coerce_literal_expression(elem_handle, elem_expr, elem_target);
+                            }
+                        }
+                    }
+                    expr.result = Some(target_ty);
+                }
+            }
+            (ExpressionNode::Cast(cast), _) => {
+                let value_handle = cast.value;
+                match &mut expr.kind {
+                    ExpressionKind::Requalify(inner) => {
+                        let existing_qualified = matches!(
+                            expr.result,
+                            Some(ValueType::Scalar(_, qual)) if !qual.is_none()
+                        );
+                        let target_qualified = matches!(
+                            target_ty,
+                            ValueType::Scalar(_, qual) if !qual.is_none()
+                        );
+                        let inner_target = match target_ty {
+                            ValueType::Scalar(scalar, _) => ValueType::plain(scalar),
+                            other => other,
+                        };
+                        if inner.result != Some(inner_target) {
+                            self.coerce_literal_expression(value_handle, inner, inner_target);
+                        }
+                        if inner.result.and_then(ValueType::scalar) == target_ty.scalar()
+                            && (target_qualified || !existing_qualified)
+                        {
+                            expr.result = Some(target_ty);
+                        }
+                    }
+                    ExpressionKind::Establish {
+                        operand: inner,
+                        clauses,
+                        ..
+                    } => {
+                        let old_scalar = inner.result.and_then(ValueType::scalar);
+                        if inner.result != Some(target_ty) {
+                            self.coerce_literal_expression(value_handle, inner, target_ty);
+                        }
+                        if inner.result == Some(target_ty) {
+                            expr.result = Some(target_ty);
+                            if let Some(new_scalar) = target_ty.scalar()
+                                && old_scalar != Some(new_scalar)
+                                && let Ok(Some(relowered)) =
+                                    self.lower_domain_entry_clauses_for_cast(cast, new_scalar)
+                            {
+                                *clauses = relowered;
+                            }
+                        }
+                    }
+                    _ => {
+                        self.coerce_literal_expression(value_handle, expr, target_ty);
+                    }
+                }
+            }
+            (ExpressionNode::Unary(unary), ValueType::Scalar(ScalarType::Integer(_), _)) => {
+                let inner_handle = unary.operand;
+                match &mut expr.kind {
+                    ExpressionKind::BitwiseNot(operand) => {
+                        if operand.result != Some(target_ty) {
+                            self.coerce_literal_expression(inner_handle, operand, target_ty);
+                        }
+                        if operand.result == Some(target_ty) {
+                            expr.result = Some(target_ty);
+                        }
+                    }
+                    ExpressionKind::Strict { left, right, .. } => {
+                        // Unary `-x` lowers as `0 - x`.
+                        if let ExpressionKind::Integer(_) = left.kind
+                            && let ValueType::Scalar(ScalarType::Integer(int_ty), _) = target_ty
+                        {
+                            let zero = match int_ty.sign() {
+                                IntegerSign::Signed => IntegerValue::Signed(0),
+                                IntegerSign::Unsigned => IntegerValue::Unsigned(0),
+                            };
+                            left.kind = ExpressionKind::Integer(zero);
+                            left.result = Some(target_ty);
+                        }
+                        if right.result != Some(target_ty) {
+                            self.coerce_literal_expression(inner_handle, right, target_ty);
+                        }
+                        if left.result == Some(target_ty) && right.result == Some(target_ty) {
+                            expr.result = Some(target_ty);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (ExpressionNode::Binary(binary), ValueType::Scalar(ScalarType::Integer(_), _)) => {
+                let left_handle = binary.left;
+                let right_handle = binary.right;
+                let is_shift = matches!(
+                    binary.operator,
+                    BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+                );
+                if let ExpressionKind::Strict { left, right, .. } = &mut expr.kind {
+                    if left.result != Some(target_ty) {
+                        self.coerce_literal_expression(left_handle, left, target_ty);
+                    }
+                    if !is_shift && right.result != Some(target_ty) {
+                        self.coerce_literal_expression(right_handle, right, target_ty);
+                    }
+                    if left.result == Some(target_ty)
+                        && (is_shift || right.result == Some(target_ty))
+                    {
+                        expr.result = Some(target_ty);
+                    }
+                }
+            }
+            (ExpressionNode::Call(_), _) => {
+                if let ExpressionKind::Call {
+                    callee: CallTarget::Boundary { boundary, .. },
+                    ..
+                } = &mut expr.kind
+                    && expr.result != Some(target_ty)
+                    && expr
+                        .result
+                        .and_then(|ty| ty.qualified(crate::body::Qualification::NONE))
+                        == target_ty.qualified(crate::body::Qualification::NONE)
+                    && let Some(rebound) =
+                        self.context.rebind_boundary_overload(*boundary, target_ty)
+                {
+                    *boundary = rebound;
+                    expr.result = Some(target_ty);
+                }
+            }
+            (ExpressionNode::Borrow(borrow), _) => {
+                if let ExpressionKind::Borrow { place, home, .. } = &mut expr.kind {
+                    let target_handle = borrow.target;
+                    match &mut place.kind {
+                        ExpressionKind::OwnedTemporary {
+                            value, scalar_home, ..
+                        } => {
+                            if value.result != Some(target_ty) {
+                                self.coerce_literal_expression(target_handle, value, target_ty);
+                            }
+                            if value.result == Some(target_ty) {
+                                *scalar_home = match target_ty {
+                                    ValueType::Scalar(scalar, qual) => Some(
+                                        self.context.intern_scalar_element_record(scalar, qual),
+                                    ),
+                                    _ => None,
+                                };
+                                place.result = Some(target_ty);
+                                expr.result = Some(target_ty);
+                            }
+                        }
+                        _ => {
+                            if place.result != Some(target_ty) {
+                                self.coerce_literal_expression(target_handle, place, target_ty);
+                            }
+                            if place.result == Some(target_ty) {
+                                if matches!(place.kind, ExpressionKind::Slot(_))
+                                    && let ValueType::Scalar(scalar, qualification) = target_ty
+                                {
+                                    if qualification.policy.is_some() {
+                                        self.context
+                                            .intern_scalar_element_record(scalar, qualification);
+                                    }
+                                    *home = Some(
+                                        self.context.scalar_home_identity(scalar, qualification),
+                                    );
+                                }
+                                expr.result = Some(target_ty);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The host only reads the activation identity. Check the source receiver
+    /// before adapting it to the shared preparation boundary.
+    pub(in super::super) fn selection_receiver(
+        &mut self,
+        handle: ExpressionHandle,
+    ) -> Checked<Expression> {
+        use crate::lower::places::{borrowed_access, require_access};
+        let receiver = self.lower_expression(handle)?;
+        let mut current = &receiver;
+        let mut at_receiver = true;
+        loop {
+            let access = match current.result {
+                Some(ValueType::Record(record, ..)) => {
+                    match self.context.records.get(record).map(|row| &row.shape) {
+                        Some(StorageShape::Reference { access, .. }) => Some(*access),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+            .or_else(|| match current.kind {
+                ExpressionKind::Slot(slot) => self.scope.borrowed_access(slot).map(borrowed_access),
+                ExpressionKind::Borrow { access, .. } => Some(borrowed_access(access)),
+                _ => None,
+            });
+            if let Some(access) = access {
+                require_access(
+                    self.machine_id,
+                    receiver.source,
+                    access,
+                    terminal_psi::StructuralAccess::MutableBorrow,
+                )?;
+            } else if at_receiver {
+                return Err(crate::reject(
+                    self.machine_id,
+                    receiver.source,
+                    "Build selection requires a mutable reference to the current activation",
+                ));
+            }
+            at_receiver = false;
+            current = match &current.kind {
+                ExpressionKind::Referent(base)
+                | ExpressionKind::Borrow { place: base, .. }
+                | ExpressionKind::Field { base, .. }
+                | ExpressionKind::Index { base, .. }
+                | ExpressionKind::Payload { base, .. } => base,
+                _ => break,
+            };
+        }
+        Ok(receiver)
+    }
+
+    pub(in super::super) fn adapt_call_argument(
+        &mut self,
+        arg_handle: ExpressionHandle,
+        mut arg_expr: Expression,
+        position: usize,
+        callee_sig_info: Option<&(Vec<ValueType>, Vec<(usize, language_core::ReferenceAccess)>)>,
+    ) -> Expression {
+        if let Some((params, borrowed)) = callee_sig_info {
+            if let Some(&expected_ty) = params.get(position)
+                && arg_expr.result != Some(expected_ty)
+            {
+                self.coerce_literal_expression(arg_handle, &mut arg_expr, expected_ty);
+            }
+            if let Some(access) = borrowed
+                .iter()
+                .find_map(|&(pos, acc)| (pos == position).then_some(acc))
+                && !matches!(arg_expr.kind, ExpressionKind::Borrow { .. })
+            {
+                let arg_source = arg_expr.source;
+                let is_ref_descriptor = matches!(
+                    arg_expr.result,
+                    Some(ValueType::Record(rec_id, _, _))
+                        if matches!(
+                            self.context.records.get(rec_id).map(|rec| &rec.shape),
+                            Some(StorageShape::Reference { .. })
+                        )
+                );
+                let place_expr = if is_ref_descriptor {
+                    let referent_ty = params.get(position).copied().or(arg_expr.result);
+                    Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Referent(Box::new(arg_expr)),
+                        result: referent_ty,
+                        source: arg_source,
+                    }
+                } else {
+                    arg_expr
+                };
+                let arg_result = place_expr.result;
+                let home = if matches!(place_expr.kind, ExpressionKind::Slot(_))
+                    && let Some(ValueType::Scalar(scalar, qualification)) = arg_result
+                {
+                    Some(self.context.scalar_home_identity(scalar, qualification))
+                } else {
+                    None
+                };
+                return Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Borrow {
+                        access,
+                        place: Box::new(place_expr),
+                        home,
+                        window: None,
+                    },
+                    result: arg_result,
+                    source: arg_source,
+                };
+            }
+            return arg_expr;
+        }
+        // Fallback for dynamic `CallTarget::Selected` where the callee signature is not
+        // directly available in `signatures`/`boundaries`.
+        if let ExpressionKind::Slot(slot) = arg_expr.kind
+            && let Some(access) = self.scope.borrowed_access(slot)
+        {
+            let arg_result = arg_expr.result;
+            let arg_source = arg_expr.source;
+            let home = match arg_result {
+                Some(ValueType::Scalar(scalar, qualification)) => {
+                    Some(self.context.scalar_home_identity(scalar, qualification))
+                }
+                _ => None,
+            };
+            return Expression {
+                call_context: None,
+                kind: ExpressionKind::Borrow {
+                    access,
+                    place: Box::new(arg_expr),
+                    home,
+                    window: None,
+                },
+                result: arg_result,
+                source: arg_source,
+            };
+        }
+        arg_expr
+    }
+
+    pub(super) fn check_record_field_lifetime(
+        &self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        destination: syntax_trees::types::TypeReferenceHandle,
+        field_name: &str,
+        value: &Expression,
+    ) -> Checked<()> {
+        if !destination.is_valid() {
+            return Ok(());
+        }
+        let syntax = self.context.syntax;
+        let Some(machine_decl) = self.context.machine_decl(self.source) else {
+            return Ok(());
+        };
+        if machine_decl.lifetime_parameters.len() < 2 {
+            return Ok(());
+        }
+        let Some(supplied_slot) = (match &value.kind {
+            ExpressionKind::Slot(slot) => Some(*slot),
+            ExpressionKind::Borrow { place, .. } => match place.kind {
+                ExpressionKind::Slot(slot) => Some(slot),
+                _ => None,
+            },
+            _ => None,
+        }) else {
+            return Ok(());
+        };
+        let Some(actual_life) = self.scope.slot_lifetime(supplied_slot) else {
+            return Ok(());
+        };
+        let is_machine_lifetime = |candidate: &str| {
+            machine_decl
+                .lifetime_parameters
+                .iter()
+                .any(|param| param.as_str(syntax) == candidate)
+        };
+        if !is_machine_lifetime(actual_life) {
+            return Ok(());
+        }
+        let Some(owner_item) = self
+            .context
+            .record_metadata_for(record_id)
+            .and_then(|metadata| metadata.owner)
+            .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+        else {
+            return Ok(());
+        };
+        let syntax_trees::item::Item::Data(data_def) = syntax.items.item(owner_item) else {
+            return Ok(());
+        };
+        if data_def.lifetime_parameters.is_empty() {
+            return Ok(());
+        }
+        let dest_lifetimes: Vec<&str> = match syntax.type_references.type_reference(destination) {
+            syntax_trees::types::TypeReferenceNode::Generic {
+                lifetime_arguments, ..
+            } => lifetime_arguments
+                .iter()
+                .map(|ident| ident.as_str(syntax))
+                .collect(),
+            syntax_trees::types::TypeReferenceNode::StaticSelection(selection)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(selection) => selection
+                .application
+                .as_ref()
+                .map(|app| {
+                    app.lifetime_arguments
+                        .iter()
+                        .map(|ident| ident.as_str(syntax))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => return Ok(()),
+        };
+        if dest_lifetimes.len() != data_def.lifetime_parameters.len() {
+            return Ok(());
+        }
+        let declared_field_life =
+            syntax
+                .items
+                .data_members(data_def.members)
+                .iter()
+                .find_map(|member| {
+                    let syntax_trees::item::DataMember::Field(field) = member else {
+                        return None;
+                    };
+                    (field.name.as_str(syntax) == field_name)
+                        .then(|| reference_lifetime_name(syntax, field.type_reference))
+                        .flatten()
+                });
+        let Some(declared_field_life) = declared_field_life else {
+            return Ok(());
+        };
+        let Some(expected_life) = data_def
+            .lifetime_parameters
+            .iter()
+            .position(|param| param.as_str(syntax) == declared_field_life)
+            .and_then(|index| dest_lifetimes.get(index).copied())
+        else {
+            return Ok(());
+        };
+        if is_machine_lifetime(expected_life) && actual_life != expected_life {
+            return Err(crate::reject(
+                self.machine_id,
+                value.source,
+                format!(
+                    "this view is of the region of another lifetime of the machine than the field it initializes names: nothing relates two lifetimes of one machine while reading the body of `{}`",
+                    self.names.machine,
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_implementation_regions(
+        &self,
+        expression: &Expression,
+        expected: &[String],
+    ) -> Checked<()> {
+        if matches!(expression.kind, ExpressionKind::Record { .. }) {
+            // A fresh constructor takes its regions from the destination type.
+            return Ok(());
+        }
+        let supplied = self.forwarded_regions(expression, Some(expected))?;
+        if supplied != expected {
+            return Err(crate::reject(
+                self.machine_id,
+                expression.source,
+                "an implementation argument must retain its captured region",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn forwarded_regions(
+        &self,
+        expression: &Expression,
+        destination: Option<&[String]>,
+    ) -> Checked<Vec<String>> {
+        let unavailable = || {
+            refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("unresolved implementation region binding"),
+            )
+        };
+        match &expression.kind {
+            ExpressionKind::Slot(slot) => self
+                .scope
+                .implementation_regions
+                .iter()
+                .find(|(position, _)| position == slot)
+                .map(|(_, regions)| regions.clone())
+                .ok_or_else(unavailable),
+            ExpressionKind::Call {
+                callee: CallTarget::Machine(target),
+                arguments,
+                ..
+            } => {
+                let plan = self
+                    .context
+                    .machine_plans
+                    .iter()
+                    .find(|plan| plan.machine_id == *target)
+                    .ok_or_else(unavailable)?;
+                let declaration = self
+                    .context
+                    .machine_decl(plan.source)
+                    .ok_or_else(unavailable)?;
+                let items = &self.context.syntax.items;
+                let state = items.state(
+                    *items
+                        .state_handles(declaration.states)
+                        .get(plan.state_index)
+                        .ok_or_else(unavailable)?,
+                );
+                let mut result = self.context.implementation_regions(state.return_type);
+                if result.is_empty() {
+                    return Err(unavailable());
+                }
+                // Bind in the callee's namespace. The caller can have an unrelated
+                // lifetime with the very same spelling as the callee's binder.
+                let mut bindings = Vec::new();
+                for (&parameter, argument) in items
+                    .state_parameters(state.parameters)
+                    .iter()
+                    .zip(arguments)
+                {
+                    let formal = self
+                        .context
+                        .implementation_regions(items.state_parameter(parameter).type_reference);
+                    if formal.is_empty() {
+                        continue;
+                    }
+                    let actual = self.forwarded_regions(argument, None)?;
+                    if formal.len() != actual.len() {
+                        return Err(unavailable());
+                    }
+                    for (binder, region) in formal.into_iter().zip(actual) {
+                        if bindings
+                            .iter()
+                            .any(|(name, bound)| name == &binder && bound != &region)
+                        {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                expression.source,
+                                "inconsistent implementation region arguments",
+                            ));
+                        }
+                        bindings.push((binder, region));
+                    }
+                }
+                for (position, region) in result.iter_mut().enumerate() {
+                    if let Some((_, actual)) = bindings.iter().find(|(binder, _)| binder == region)
+                    {
+                        *region = actual.clone();
+                    } else {
+                        // An output-only binder is caller-chosen. The callee's
+                        // body must still prove its result for that binder.
+                        let chosen = destination
+                            .and_then(|regions| regions.get(position))
+                            .ok_or_else(unavailable)?;
+                        bindings.push((region.clone(), chosen.clone()));
+                        *region = chosen.clone();
+                    }
+                }
+                Ok(result)
+            }
+            _ => Err(unavailable()),
+        }
+    }
+
+    pub(super) fn wrap_returned_reference(&self, mut expr: Expression) -> Expression {
+        match &mut expr.kind {
+            ExpressionKind::Match { arms, default, .. } => {
+                for (_, arm_expr) in arms.iter_mut() {
+                    let placeholder = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Boolean(false),
+                        result: None,
+                        source: arm_expr.source,
+                    };
+                    let taken = std::mem::replace(arm_expr, placeholder);
+                    *arm_expr = self.wrap_returned_reference(taken);
+                }
+                if let Some(default_expr) = default.take() {
+                    *default = Some(Box::new(self.wrap_returned_reference(*default_expr)));
+                }
+                if self.return_reference_access.is_some()
+                    && let Some(ret_ty) = self.result_type
+                {
+                    expr.result = Some(ret_ty);
+                }
+                return expr;
+            }
+            ExpressionKind::Block {
+                value: Some(tail), ..
+            } => {
+                let placeholder = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Boolean(false),
+                    result: None,
+                    source: tail.source,
+                };
+                let taken = std::mem::replace(tail.as_mut(), placeholder);
+                **tail = self.wrap_returned_reference(taken);
+                if self.return_reference_access.is_some()
+                    && let Some(ret_ty) = self.result_type
+                {
+                    expr.result = Some(ret_ty);
+                }
+                return expr;
+            }
+            _ => {}
+        }
+        if let Some(access) = self.return_reference_access {
+            let expected_structural_access = match access {
+                language_core::ReferenceAccess::Shared => {
+                    terminal_psi::StructuralAccess::SharedBorrow
+                }
+                language_core::ReferenceAccess::Mutable => {
+                    terminal_psi::StructuralAccess::MutableBorrow
+                }
+                language_core::ReferenceAccess::WriteOnly => {
+                    terminal_psi::StructuralAccess::WriteOnlyBorrow
+                }
+            };
+            if let Some(ValueType::Record(record_id, _, _)) = expr.result
+                && let Some(StorageShape::Reference {
+                    access: expr_access,
+                    ..
+                }) = self.context.records.get(record_id).map(|rec| &rec.shape)
+                && *expr_access == expected_structural_access
+            {
+                return expr;
+            }
+            if matches!(
+                expr.kind,
+                ExpressionKind::CollectionView { .. }
+                    | ExpressionKind::CollectionSubslice { .. }
+                    | ExpressionKind::CollectionFixedArray { .. }
+                    | ExpressionKind::Call { .. }
+            ) {
+                return expr;
+            }
+            if matches!(expr.kind, ExpressionKind::Borrow { .. }) {
+                if let Some(ret_ty) = self.result_type {
+                    expr.result = Some(ret_ty);
+                }
+                return expr;
+            }
+            let expr_source = expr.source;
+            let home = if matches!(expr.kind, ExpressionKind::Slot(_))
+                && let Some(ValueType::Scalar(scalar, qualification)) = expr.result
+            {
+                Some(self.context.scalar_home_identity(scalar, qualification))
+            } else {
+                None
+            };
+            let ret_result = self.result_type.or(expr.result);
+            return Expression {
+                call_context: None,
+                kind: ExpressionKind::Borrow {
+                    access,
+                    place: Box::new(expr),
+                    home,
+                    window: None,
+                },
+                result: ret_result,
+                source: expr_source,
+            };
+        }
+        // When returning a borrowed slice (`@mutable [T]` / `@[T]`), unwrap a
+        // call-argument `Borrow` wrapper around `CollectionView`/`CollectionSubslice`
+        // so persistent return lowering locates the slice descriptor directly.
+        let returns_slice_view = matches!(
+            self.result_type,
+            Some(ValueType::Record(rec_id, _, _))
+                if matches!(
+                    self.context.records.get(rec_id).map(|rec| &rec.shape),
+                    Some(
+                        StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        ) | StorageShape::ElementView { .. }
+                    )
+                )
+        );
+        if returns_slice_view
+            && matches!(
+                expr.kind,
+                ExpressionKind::Borrow { ref place, .. }
+                    if matches!(
+                        place.kind,
+                        ExpressionKind::CollectionView { .. }
+                            | ExpressionKind::CollectionSubslice { .. }
+                    )
+            )
+            && let ExpressionKind::Borrow { place, .. } = expr.kind
+        {
+            return *place;
+        }
+        expr
+    }
+}
