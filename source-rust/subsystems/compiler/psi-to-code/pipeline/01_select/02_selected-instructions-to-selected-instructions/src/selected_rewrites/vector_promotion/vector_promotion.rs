@@ -2097,7 +2097,10 @@ fn promote_function(
     let mut forwarded_state: Vec<Option<SavedBlockCtxState>> = vec![None; n];
 
     let mut vreg_use_blocks: VregMap<usize> = VregMap::new();
+    let mut any_use_vregs: VregSet = VregSet::new();
+    let mut non_low8_use_vregs: VregSet = VregSet::new();
     let mut record_vreg_use = |vreg: VirtualRegisterId, b_idx: usize| {
+        any_use_vregs.insert(vreg);
         if let Some(&prev) = vreg_use_blocks.get(&vreg) {
             if prev != b_idx {
                 vreg_use_blocks.insert(vreg, usize::MAX);
@@ -2108,15 +2111,28 @@ fn promote_function(
     };
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
-            for op in &inst.operands {
+            for (operand_index, op) in inst.operands.iter().enumerate() {
                 if !matches!(op.access, RegisterOperandAccess::Def) {
                     record_vreg_use(op.virtual_register, b_idx);
+                    let reads_low8_only = matches!(
+                        (&inst.kind, operand_index),
+                        (
+                            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
+                                | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
+                                | SelectedInstructionKind::PackedToGpr64,
+                            0,
+                        ) | (SelectedInstructionKind::PackedStore64 { .. }, 1)
+                    );
+                    if !reads_low8_only {
+                        non_low8_use_vregs.insert(op.virtual_register);
+                    }
                 }
             }
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def) {
                 record_vreg_use(op.virtual_register, b_idx);
+                non_low8_use_vregs.insert(op.virtual_register);
             }
         }
         for succ in terminator_successors(&block.terminator) {
@@ -2126,8 +2142,123 @@ fn promote_function(
                     EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
                 ) {
                     record_vreg_use(reg, b_idx);
+                    non_low8_use_vregs.insert(reg);
                 }
             });
+        }
+    }
+    let mut low8_only_vregs = VregSet::new();
+    for used_vreg in any_use_vregs {
+        if !non_low8_use_vregs.contains(&used_vreg) && !multi_def_vregs.contains(&used_vreg) {
+            low8_only_vregs.insert(used_vreg);
+        }
+    }
+
+    let mut param_place_info: VregMap<ParamPlaceInfo> = VregMap::new();
+    if let Some(structural) = function.structural.as_ref() {
+        let mut borrowed_view_types: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
+        for type_decl in &structural.structural_types {
+            if matches!(
+                type_decl.shape,
+                terminal_psi::StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                ) | terminal_psi::StructuralTypeShape::ElementView {
+                    access: Some(_),
+                    ..
+                }
+            ) {
+                borrowed_view_types.push(type_decl.id);
+            }
+        }
+        if !borrowed_view_types.is_sorted() {
+            borrowed_view_types.sort_unstable();
+        }
+        borrowed_view_types.dedup();
+        let mut place_info_by_place: FlatMap<semantic_vocabulary::PlaceId, ParamPlaceInfo> =
+            FlatMap::new();
+        for param in &structural.parameters {
+            if borrowed_view_types
+                .binary_search(&param.semantic.structural_type)
+                .is_err()
+            {
+                place_info_by_place.insert(
+                    param.semantic.place,
+                    ParamPlaceInfo {
+                        scope: ParamDisjointScope::Function,
+                        place: param.semantic.place,
+                        is_exclusive: matches!(
+                            param.semantic.access,
+                            terminal_psi::StructuralAccess::MutableBorrow
+                                | terminal_psi::StructuralAccess::Owned
+                        ),
+                    },
+                );
+            }
+        }
+        for &(block_id, ref block_params) in &function.structural_block_parameters {
+            for param in block_params.iter() {
+                if borrowed_view_types
+                    .binary_search(&param.structural_type)
+                    .is_err()
+                {
+                    place_info_by_place.insert(
+                        param.place,
+                        ParamPlaceInfo {
+                            scope: ParamDisjointScope::Block(block_id),
+                            place: param.place,
+                            is_exclusive: matches!(
+                                param.access,
+                                terminal_psi::StructuralAccess::MutableBorrow
+                                    | terminal_psi::StructuralAccess::Owned
+                            ),
+                        },
+                    );
+                }
+            }
+        }
+        for reg in &function.virtual_registers {
+            if !multi_def_vregs.contains(&reg.id)
+                && let VirtualRegisterOrigin::StructuralParameter { place, .. } = reg.origin
+                && let Some(&info) = place_info_by_place.get(&place)
+            {
+                param_place_info.insert(reg.id, info);
+            }
+        }
+        // Also recognize direct pointer loads from `StructuralParameter` /
+        // `StructuralBlockParameter` frame slots (`AbiTransport { place, byte_offset: 0 }`).
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                if let SelectedInstructionKind::Load64Frame {
+                    slot:
+                        FrameStorageSlotId::Local(
+                            LocalStorageSlotId::StructuralParameter { place }
+                            | LocalStorageSlotId::StructuralBlockParameter { place, .. },
+                        ),
+                    byte_offset: 0,
+                } = inst.kind
+                    && let Some(dst_op) = inst.operands.first()
+                    && !multi_def_vregs.contains(&dst_op.virtual_register)
+                    && let Some(&info) = place_info_by_place.get(&place)
+                {
+                    param_place_info.insert(dst_op.virtual_register, info);
+                }
+            }
+        }
+        // Also recognize `FrameAddress(Local(StructuralParameter | StructuralBlockParameter), 0)`
+        // + `Load64 { byte_offset: 0 }` and `AbiTransport { place, byte_offset: 0 }` vregs
+        // whose origin place is a known non-view structural parameter.
+        for reg in &function.virtual_registers {
+            if !multi_def_vregs.contains(&reg.id)
+                && !param_place_info.contains_key(&reg.id)
+                && let VirtualRegisterOrigin::AbiTransport {
+                    place,
+                    byte_offset: 0,
+                    ..
+                } = reg.origin
+                && let Some(&info) = place_info_by_place.get(&place)
+            {
+                param_place_info.insert(reg.id, info);
+            }
         }
     }
 
@@ -2161,6 +2292,8 @@ fn promote_function(
             &raw_read_blocks,
             &slot_analysis.structural_edge_read_slots,
             &multi_def_vregs,
+            &low8_only_vregs,
+            &param_place_info,
             &vreg_use_blocks,
             &mut next_inst_id,
             &mut next_vreg_id,
@@ -4023,7 +4156,8 @@ mod vec256_promotion;
 
 use block_promotion::is_call_like_inst;
 use block_state::{
-    BlockCtx, FlatMap, FlatSet, InstMap, InstSet, SavedBlockCtxState, SlotMap, VregMap, VregSet,
+    BlockCtx, FlatMap, FlatSet, InstMap, InstSet, ParamDisjointScope, ParamPlaceInfo,
+    SavedBlockCtxState, SlotMap, VregMap, VregSet,
 };
 use cleanup::{
     const_bytes_u64, dce_and_copy_prop, extract_const_pair, integer_value_to_u64,
