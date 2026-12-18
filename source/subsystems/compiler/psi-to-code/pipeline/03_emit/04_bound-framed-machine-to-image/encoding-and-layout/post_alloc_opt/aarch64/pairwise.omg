@@ -1,0 +1,246 @@
+// 1:1 port of `post_alloc_opt/aarch64_pairwise.rs`:
+// Collapse even/odd byte permutations (`TBL` + `TBL`), `ZIP1` + `ZIP2`, and
+// wrapping `ADD.16B` into a single `ADDP.16B` pairwise byte addition when the
+// exact immutable index literal `[0,2,4,6,8,10,12,14,1,3,5,7,9,11,13,15]` is
+// loaded and no removed temporary is live after the fold.
+
+use post_alloc_opt/aarch64/ldpstp.omg as ldp;
+
+const A64_REG_MASK: u32 = 31u32;
+
+public data PairwiseEffects [copy] {
+    valid: bool;
+    reads_v: u32;
+    writes_v: u32;
+}
+
+// Verifies the exact 16-byte even/odd index permutation literal
+// `[0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15]`.
+public machine is_pairwise_index_literal(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length == 16u64 {
+        false -> false,
+        true -> check_idx(bytes, 0u64)
+    }
+
+    machine check_idx(
+        bs: @[u8],
+        idx: u64
+    ) -> bool
+        requires bs.length == 16u64 && idx <= 16u64
+        terminates by 16u64 - idx
+    {
+        transition idx == 16u64 {
+            true -> true,
+            false -> {
+                let expected: u8 = match idx < 8u64 {
+                    true -> (idx * 2u64) as u8,
+                    false -> (((idx - 8u64) * 2u64) + 1u64) as u8
+                };
+                match bs[idx] == expected {
+                    true -> check_idx(bs, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `aarch64_pairwise::pair`.
+// Matches `[TBL x, TBL y, ZIP1 lo, ZIP2 hi, ADD sum]` using `order` and
+// folds them to `ADDP.16B d(sum), n(x), n(y)` (`0x4e20_bc00 | (n(y) << 16) | (n(x) << 5) | d(sum)`).
+public machine pair_byte_add(
+    x: u32,
+    y: u32,
+    lo: u32,
+    hi: u32,
+    sum: u32,
+    order: u32,
+    live_v: u32
+) -> |ldp|::OptWord {
+    let dx: u32 = x & A64_REG_MASK;
+    let dy: u32 = y & A64_REG_MASK;
+    let dlo: u32 = lo & A64_REG_MASK;
+    let dhi: u32 = hi & A64_REG_MASK;
+    let dsum: u32 = sum & A64_REG_MASK;
+    let nx: u32 = (x >> 5u32) & A64_REG_MASK;
+    let ny: u32 = (y >> 5u32) & A64_REG_MASK;
+    let nlo: u32 = (lo >> 5u32) & A64_REG_MASK;
+    let nhi: u32 = (hi >> 5u32) & A64_REG_MASK;
+    let nsum: u32 = (sum >> 5u32) & A64_REG_MASK;
+    let mx: u32 = (x >> 16u32) & A64_REG_MASK;
+    let my: u32 = (y >> 16u32) & A64_REG_MASK;
+    let mlo: u32 = (lo >> 16u32) & A64_REG_MASK;
+    let mhi: u32 = (hi >> 16u32) & A64_REG_MASK;
+    let msum: u32 = (sum >> 16u32) & A64_REG_MASK;
+    let op_ok: bool = (x & 0xffe0_fc00u32) == 0x4e00_0000u32 && (y & 0xffe0_fc00u32) == 0x4e00_0000u32 && (lo & 0xffe0_fc00u32) == 0x4ec0_3800u32
+        && (hi & 0xffe0_fc00u32) == 0x4ec0_7800u32 && (sum & 0xffe0_fc00u32) == 0x4e20_8400u32;
+    let ord_ok: bool = mx == order && my == order && dx != order && dx != ny && dx != dy;
+    let zip_ok: bool = nlo == dx && mlo == dy && nhi == dx && mhi == dy && dlo != dx && dlo != dy && dlo != dhi;
+    let sum_ok: bool = (nsum == dlo && msum == dhi) || (nsum == dhi && msum == dlo);
+    match op_ok && ord_ok && zip_ok && sum_ok {
+        false -> |ldp|::OptWord { some: false, word: 0u32 },
+        true -> {
+            let temps: u32 = (1u32 <<% dx) | (1u32 <<% dy) | (1u32 <<% dlo) | (1u32 <<% dhi);
+            let keep_sum: u32 = 0xffff_ffffu32 ^ (1u32 <<% dsum);
+            match (temps & live_v & keep_sum) != 0u32 {
+                true -> |ldp|::OptWord { some: false, word: 0u32 },
+                false -> |ldp|::OptWord {
+                        some: true,
+                        word: 0x4e20_bc00u32 | (ny <<% 16u32) | (nx <<% 5u32) | dsum
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `aarch64_pairwise::effects`.
+public machine pairwise_effects(
+    w: u32
+) -> PairwiseEffects {
+    let a: u32 = 1u32 <<% ((w >> 5u32) & A64_REG_MASK);
+    let z: u32 = 1u32 <<% ((w >> 16u32) & A64_REG_MASK);
+    let d: u32 = 1u32 <<% (w & A64_REG_MASK);
+    let op: u32 = w & 0xffe0_fc00u32;
+    let is_vec_bin: bool = op == 0x4e00_0000u32 || op == 0x4ec0_3800u32 || op == 0x4ec0_7800u32 || op == 0x4e20_8400u32 || op == 0x4e20_bc00u32
+        || op == 0x4e20_1c00u32 || op == 0x4e60_1c00u32 || op == 0x6e20_8c00u32;
+    transition {
+        is_vec_bin -> PairwiseEffects { valid: true, reads_v: a | z, writes_v: d },
+        (w & 0xffff_fc00u32) == 0x9e66_0000u32 -> PairwiseEffects { valid: true, reads_v: a, writes_v: 0u32 },
+        _ -> {
+            let u: |ldp|::A64Decoded = |ldp|::decode_aarch64(w);
+            let no_simd: bool = !u.is_barrier && ((u.reads | u.writes) >> 32u64) == 0u64;
+            PairwiseEffects { valid: no_simd, reads_v: 0u32, writes_v: 0u32 }
+        }
+    }
+}
+
+// Computes the dead-on-return vector bitmask for a plain AAPCS64 procedure:
+// caller-saved vectors (`v0..v7 | v16..v31`) minus any direct vector results.
+public machine disposable_vector_mask(
+    is_aapcs64: bool,
+    has_custom_abi: bool,
+    ordinary_clobber_v_mask: u32,
+    result_v_mask: u32
+) -> u32 {
+    match is_aapcs64 && !has_custom_abi {
+        true -> (ordinary_clobber_v_mask & 0xffff_00ffu32) & (0xffff_ffffu32 ^ result_v_mask),
+        false -> 0u32
+    }
+}
+
+// 1:1 port of the backward fold loop in `aarch64_pairwise::fold` over the
+// instruction words following the `LDR Qorder, [xAddr]` load of the exact
+// pairwise index literal.
+// `dead_on_exit` is the bitmask of vector registers dead at return (`!dead_on_exit`
+// is live-out). Returns `true` if at least one 5-word sequence folded to `ADDP.16B`.
+public machine fold_pairwise_words(
+    words: @mutable [u32],
+    order: u32,
+    dead_on_exit: u32
+) -> bool {
+    let valid_end: u64 = validate_all(@words[..], 0u64);
+    transition valid_end != words.length {
+        true -> false,
+        false -> {
+            let stop: u64 = first_order_clobber(@words[..], 0u64, 1u32 <<% (order & A64_REG_MASK));
+            let live_out: u32 = 0xffff_ffffu32 ^ dead_on_exit;
+            walk_backward(words, words.length, stop, order & A64_REG_MASK, live_out, false)
+        }
+    }
+
+    machine validate_all(
+        ws: @[u32],
+        idx: u64
+    ) -> u64
+        requires idx <= ws.length
+        ensures result <= ws.length
+        terminates by ws.length - idx
+    {
+        transition idx == ws.length {
+            true -> idx,
+            false -> {
+                let eff: PairwiseEffects = pairwise_effects(ws[idx]);
+                match eff.valid {
+                    true -> validate_all(ws, idx + 1u64),
+                    false -> idx
+                }
+            }
+        }
+    }
+
+    machine first_order_clobber(
+        ws: @[u32],
+        idx: u64,
+        order_mask: u32
+    ) -> u64
+        requires idx <= ws.length
+        ensures result <= ws.length
+        terminates by ws.length - idx
+    {
+        transition idx == ws.length {
+            true -> idx,
+            false -> {
+                let eff: PairwiseEffects = pairwise_effects(ws[idx]);
+                match (eff.writes_v & order_mask) != 0u32 {
+                    true -> idx,
+                    false -> first_order_clobber(ws, idx + 1u64, order_mask)
+                }
+            }
+        }
+    }
+
+    machine walk_backward(
+        ws: @mutable [u32],
+        end: u64,
+        stop: u64,
+        order: u32,
+        live_v: u32,
+        changed: bool
+    ) -> bool
+        requires end <= ws.length
+        terminates by end
+    {
+        transition end == 0u64 {
+            true -> changed,
+            false -> {
+                transition end >= 5u64 && (end - 5u64) < stop {
+                    true -> {
+                        let folded: |ldp|::OptWord = pair_byte_add(
+                            ws[end - 5u64],
+                            ws[end - 4u64],
+                            ws[end - 3u64],
+                            ws[end - 2u64],
+                            ws[end - 1u64],
+                            order,
+                            live_v
+                        );
+                        transition folded.some {
+                            true -> {
+                                ws[end - 5u64] = |ldp|::WORD_ELIDED;
+                                ws[end - 4u64] = |ldp|::WORD_ELIDED;
+                                ws[end - 3u64] = |ldp|::WORD_ELIDED;
+                                ws[end - 2u64] = |ldp|::WORD_ELIDED;
+                                ws[end - 1u64] = folded.word;
+                                let eff: PairwiseEffects = pairwise_effects(folded.word);
+                                let next_live: u32 = (live_v & (0xffff_ffffu32 ^ eff.writes_v)) | eff.reads_v;
+                                walk_backward(ws, end - 5u64, stop, order, next_live, true)
+                            },
+                            false -> {
+                                let eff: PairwiseEffects = pairwise_effects(ws[end - 1u64]);
+                                let next_live: u32 = (live_v & (0xffff_ffffu32 ^ eff.writes_v)) | eff.reads_v;
+                                walk_backward(ws, end - 1u64, stop, order, next_live, changed)
+                            }
+                        }
+                    },
+                    false -> {
+                        let eff: PairwiseEffects = pairwise_effects(ws[end - 1u64]);
+                        let next_live: u32 = (live_v & (0xffff_ffffu32 ^ eff.writes_v)) | eff.reads_v;
+                        walk_backward(ws, end - 1u64, stop, order, next_live, changed)
+                    }
+                }
+            }
+        }
+    }
+}

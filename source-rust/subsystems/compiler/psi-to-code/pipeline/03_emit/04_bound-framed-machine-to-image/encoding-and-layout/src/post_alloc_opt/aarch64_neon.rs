@@ -13,8 +13,27 @@ use target::Architecture;
 
 const REG: u32 = 31;
 
+// Returns the 2-bit NEON lane width (`0 = 16B`, `1 = 8H`, `2 = 4S`, `3 = 2D`)
+// encoded by `immh` in bits `[22:19]` of a 128-bit shift-by-immediate word.
+fn shift_imm_size(word: u32) -> Option<u32> {
+    let immh = (word >> 19) & 0xf;
+    (immh != 0).then(|| 31 - immh.leading_zeros())
+}
+
+fn is_vec_shr_imm(word: u32) -> Option<u32> {
+    // Q=1, non-rounding SSHR (`0x4f00_0400`) or USHR (`0x6f00_0400`).
+    (word & 0xdf80_fc00 == 0x4f00_0400)
+        .then(|| shift_imm_size(word))
+        .flatten()
+}
+
+fn is_vec_shl_imm(word: u32) -> bool {
+    word & 0xff80_fc00 == 0x4f00_5400 && shift_imm_size(word).is_some()
+}
+
 fn accumulate(shift: u32, add: u32) -> Option<u32> {
-    if add & 0xffe0_fc00 != 0x4ea0_8400 {
+    let size = is_vec_shr_imm(shift)?;
+    if add & 0xffe0_fc00 != (0x4e20_8400 | (size << 22)) {
         return None;
     }
     let tmp = shift & REG;
@@ -68,10 +87,10 @@ pub(super) fn fold_shift_add(
             let Some(shift) = read_u32_le(&rows[i - 1].bytes) else {
                 continue;
             };
-            // Q=1, immh:immb in 32..64 (4S), non-rounding SSHR/USHR.
-            if shift & 0xdfe0_fc00 != 0x4f20_0400 {
+            // Q=1, non-rounding SSHR/USHR across all 128-bit lane widths (16B/8H/4S/2D).
+            let Some(size) = is_vec_shr_imm(shift) else {
                 continue;
-            }
+            };
             let Some(fused) = read_u32_le(&rows[i].bytes).and_then(|add| accumulate(shift, add))
             else {
                 continue;
@@ -90,10 +109,11 @@ pub(super) fn fold_shift_add(
             // (a + (x >> k)) - b = (a - b) + (x >> k) for
             // wrapping lanes. Start the subtraction alongside the multiply.
             let acc = fused & REG;
+            let matching_sub = 0x6e20_8400 | (size << 22);
             if let Some(next) = rows.get(i + 1)
                 && is_region_eligible(next, Architecture::Aarch64, &sites)
                 && let Some(sub) = read_u32_le(&next.bytes)
-                && sub & 0xffe0_fc00 == 0x6ea0_8400
+                && sub & 0xffe0_fc00 == matching_sub
                 && (sub >> 5) & REG == acc
                 && (sub >> 16) & REG != acc
                 && (sub & REG) != (fused >> 5) & REG
@@ -227,18 +247,18 @@ fn ends_lifetime(word: u32, tmp: u32) -> Option<bool> {
         0x4e18_1c00 => return (dst == tmp).then_some(false),
         _ => {}
     }
-    if matches!(word & 0xffe0_fc00, 0x4f20_0400 | 0x6f20_0400 | 0x4f20_5400) {
+    if is_vec_shr_imm(word).is_some() || is_vec_shl_imm(word) {
         return if src == tmp {
             Some(false)
         } else {
             (dst == tmp).then_some(true)
         };
     }
-    // Only plain vector add/sub/mul have a write-only destination here.
-    // Other three-same forms can accumulate into the old destination.
-    if word & 0x9f20_0400 == 0x0e20_0400
-        && !matches!(word & 0xffe0_fc00, 0x4ea0_8400 | 0x6ea0_8400 | 0x4ea0_9c00)
-    {
+    // Only plain 128-bit vector add/sub (16B/8H/4S/2D) and mul (16B/8H/4S) have a
+    // write-only destination here. Other three-same forms can accumulate into the old destination.
+    let is_write_only_add_sub = word & 0xdf20_fc00 == 0x4e20_8400;
+    let is_write_only_mul = word & 0xff20_fc00 == 0x4e20_9c00 && ((word >> 22) & 3) != 3;
+    if word & 0x9f20_0400 == 0x0e20_0400 && !(is_write_only_add_sub || is_write_only_mul) {
         return Some(false);
     }
     let decoded = decode_aarch64(word);
@@ -247,4 +267,39 @@ fn ends_lifetime(word: u32, tmp: u32) -> Option<bool> {
         return Some(false);
     }
     (decoded.writes & mask != 0).then_some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{accumulate, ends_lifetime};
+
+    #[test]
+    fn accumulates_ssra_and_usra_across_all_128bit_lane_widths() {
+        // 16B: sshr v1.16b, v2.16b, #3 + add v0.16b, v0.16b, v1.16b -> ssra v0.16b, v2.16b, #3
+        assert_eq!(accumulate(0x4f0d_0441, 0x4e21_8400), Some(0x4f0d_1440));
+        // 8H: ushr v1.8h, v2.8h, #5 + add v0.8h, v0.8h, v1.8h -> usra v0.8h, v2.8h, #5
+        assert_eq!(accumulate(0x6f1b_0441, 0x4e61_8400), Some(0x6f1b_1440));
+        // 4S: sshr v1.4s, v2.4s, #7 + add v0.4s, v0.4s, v1.4s -> ssra v0.4s, v2.4s, #7
+        assert_eq!(accumulate(0x4f39_0441, 0x4ea1_8400), Some(0x4f39_1440));
+        // 2D: ushr v1.2d, v2.2d, #13 + add v0.2d, v0.2d, v1.2d -> usra v0.2d, v2.2d, #13
+        assert_eq!(accumulate(0x6f73_0441, 0x4ee1_8400), Some(0x6f73_1440));
+        // Commuted ADD operands still fold.
+        assert_eq!(accumulate(0x6f73_0441, 0x4ee0_8420), Some(0x6f73_1440));
+        // Mismatched lane widths must be rejected.
+        assert_eq!(accumulate(0x4f39_0441, 0x4e61_8400), None);
+        assert_eq!(accumulate(0x6f73_0441, 0x4ea1_8400), None);
+    }
+
+    #[test]
+    fn ends_lifetime_recognizes_all_128bit_shift_and_write_only_three_same_widths() {
+        // shl v1.2d, v2.2d, #13 overwrites v1 without reading v1.
+        assert_eq!(ends_lifetime(0x4f4d_5441, 1), Some(true));
+        // shl v1.16b, v2.16b, #3 reads v2.
+        assert_eq!(ends_lifetime(0x4f0b_5441, 2), Some(false));
+        // add.2d / sub.16b overwrite v0 without accumulating.
+        assert_eq!(ends_lifetime(0x4ee3_8440, 0), Some(true));
+        assert_eq!(ends_lifetime(0x6e23_8440, 0), Some(true));
+        // mla.4s (accumulating three-same) must fail closed as Some(false).
+        assert_eq!(ends_lifetime(0x4ea3_9440, 0), Some(false));
+    }
 }
