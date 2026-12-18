@@ -211,44 +211,37 @@ machine path_span_greater(
 machine sift_down_roster(
     pool: @[u8],
     roster: @mutable [|nmt|::PathSpan],
-    heap_count: u64,
-    root_index: u64,
-    steps_remaining: u64
+    heap_size: u64,
+    root_index: u64
 )
     reaches none
-    requires heap_count <= roster.length
-    requires root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= roster.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < roster.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match path_span_greater(pool, roster[right_child], roster[left_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && path_span_greater(pool, roster[largest_child], roster[root_index]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match path_span_greater(pool, roster[left_child], roster[root_index]) {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_count && right_child < roster.length {
-                        true ->
-                            match path_span_greater(pool, roster[right_child], roster[largest_with_left]) {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: |nmt|::PathSpan = roster[root_index];
-                            roster[root_index] = roster[largest_index];
-                            roster[largest_index] = saved_root;
-                            sift_down_roster(pool, roster, heap_count, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: |nmt|::PathSpan = roster[root_index];
+                    roster[root_index] = roster[largest_child];
+                    roster[largest_child] = saved_root;
+                    sift_down_roster(pool, roster, heap_size, largest_child)
                 }
             }
         }
@@ -258,20 +251,20 @@ machine sift_down_roster(
 machine build_roster_heap(
     pool: @[u8],
     roster: @mutable [|nmt|::PathSpan],
-    heap_count: u64,
+    heap_size: u64,
     next_root: u64
 )
     reaches none
-    requires heap_count <= roster.length
-    requires next_root <= heap_count
+    requires heap_size <= roster.length
+    requires next_root <= heap_size
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_roster(pool, roster, heap_count, root_index, 64u64);
-            build_roster_heap(pool, roster, heap_count, root_index)
+            sift_down_roster(pool, roster, heap_size, root_index);
+            build_roster_heap(pool, roster, heap_size, root_index)
         }
     }
 }
@@ -279,20 +272,20 @@ machine build_roster_heap(
 machine extract_roster_heap(
     pool: @[u8],
     roster: @mutable [|nmt|::PathSpan],
-    heap_count: u64
+    heap_size: u64
 )
     reaches none
-    requires heap_count <= roster.length
-    terminates by heap_count
+    requires heap_size <= roster.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_span: |nmt|::PathSpan = roster[0u64];
             roster[0u64] = roster[last_index];
             roster[last_index] = top_span;
-            sift_down_roster(pool, roster, last_index, 0u64, 64u64);
+            sift_down_roster(pool, roster, last_index, 0u64);
             extract_roster_heap(pool, roster, last_index)
         }
     }
