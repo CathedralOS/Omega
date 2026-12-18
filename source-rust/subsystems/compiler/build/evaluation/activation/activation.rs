@@ -1029,6 +1029,15 @@ impl TerminalBuildActivation {
         Ok(step)
     }
 
+    /// Dynamic Product queries run inside a prelude wrapper. Resolve names at
+    /// the call that entered it, keeping the pending effect's identity intact.
+    pub(crate) fn query_caller(&self) -> Option<source_text::SourceSpan> {
+        self.instance
+            .caller_sites()
+            .next()
+            .and_then(|(machine, site)| self.host.accepted.call_site_span(machine, site))
+    }
+
     fn guest_diagnostic(
         &self,
         error: terminal_interpreter::TerminalInstanceError,

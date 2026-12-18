@@ -59,7 +59,11 @@ fn replacing_an_array_parameter_writes_only_the_lent_elements() {
 fn replacing_an_array_parameter_requires_matching_extent() {
     let source = WINDOW_PRODUCT.replace("[513i16, -27i16]", "[513i16]");
     let error = interpret(WINDOW_BUILD, &source).unwrap_err();
-    assert!(error.contains("TypeMismatch"), "{error}");
+    assert!(
+        error.contains("expects an array with 2 elements but the supplied array has 1")
+            && error.contains("write_pair"),
+        "{error}"
+    );
 }
 
 const FLOAT_BUILD: &str =
@@ -141,14 +145,20 @@ fn byte_words_must_fit_the_view_even_when_the_backing_array_is_larger() {
 
 #[test]
 fn word_stores_require_a_mutable_view_and_the_declared_width() {
-    for source in [
-        WORD_PRODUCT
-            .replace("view: @mutable [u8]", "view: @[u8]")
-            .replace("write_words(@mutable buffer", "write_words(@buffer"),
-        WORD_PRODUCT.replace("0x12345678u32);", "0x12345678u64);"),
+    for (source, expected) in [
+        (
+            WORD_PRODUCT
+                .replace("view: @mutable [u8]", "view: @[u8]")
+                .replace("write_words(@mutable buffer", "write_words(@buffer"),
+            "TypeMismatch",
+        ),
+        (
+            WORD_PRODUCT.replace("0x12345678u32);", "0x12345678u64);"),
+            "literal has scalar carrier `u64` but its context requires `u32`",
+        ),
     ] {
         let error = interpret(WORD_BUILD, &source).unwrap_err();
-        assert!(error.contains("TypeMismatch"), "{error}");
+        assert!(error.contains(expected), "{error}");
     }
 }
 
@@ -291,7 +301,8 @@ fn registered_adapter_lends_local_storage_and_executes_core_observations() {
 fn a_mutable_parameter_alone_does_not_install_storage() {
     let error = interpret(&BUILD.replace(", |app|::with_fixture", ""), PRODUCT).unwrap_err();
     assert!(
-        error.contains("no checked private RAM construction"),
+        error.contains("hosted `ProgramEntry` exposes no arrival parameters")
+            && error.contains("`check_observations` declares 1 visible parameters"),
         "{error}"
     );
 }
@@ -312,7 +323,7 @@ fn a_user_declaration_cannot_claim_a_core_operation_by_name() {
         );
         let error = interpret(BUILD, &source).unwrap_err();
         assert!(
-            error.contains("no admitted host realization"),
+            error.contains(&format!("boundary requirement `{name}` has no provider")),
             "{name}: {error}"
         );
     }

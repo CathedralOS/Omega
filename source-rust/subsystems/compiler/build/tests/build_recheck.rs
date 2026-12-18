@@ -26,6 +26,16 @@ fn return_build(
     entry: &std::path::Path,
     dependency_activation: bool,
 ) -> (ReturnedPlanningStage, PackageCompilationInputs) {
+    try_return_build(entry, dependency_activation).unwrap()
+}
+
+fn try_return_build(
+    entry: &std::path::Path,
+    dependency_activation: bool,
+) -> Result<
+    (ReturnedPlanningStage, PackageCompilationInputs),
+    project_build::build_execution::CompileFailure,
+> {
     configure_library();
     let target = TargetProfile::LinuxX64;
     let project = begin_local_project_preparation(entry, &[target], true).unwrap();
@@ -42,8 +52,7 @@ fn return_build(
         },
         Default::default(),
         Default::default(),
-    )
-    .unwrap();
+    )?;
     let mut returned = interpret(stage, &mut ()).unwrap();
     let declared = acquired.declare_build(returned.returned()).unwrap();
     let subject = declared.identity();
@@ -53,7 +62,7 @@ fn return_build(
     let inputs = graph
         .join_source_result(subject, &mut returned.source_result().unwrap())
         .unwrap();
-    (returned, inputs)
+    Ok((returned, inputs))
 }
 
 fn open_unchecked_project(entry: &std::path::Path, dependency_activation: bool) -> PlannedProduct {
@@ -74,11 +83,11 @@ fn entry_only_build_reading_only_toolchain_constants_owes_no_recheck() {
     std::fs::write(
         &entry,
         r#"use {omega}/language/core/float/float_format.omg as formats;
-use {omega}/language/core/math/units.omg;
+use {omega}/language/core/cryptography/sha3.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "dep_pkg" };
     let _f: |formats|::FloatFormat = |formats|::FloatFormat::BINARY32;
-    let _u: |units|::Unit = |units|::Units::METER;
+    let _length: u64 = |sha3|::SHA3_256_DIGEST_LEN;
     let _t: BuildTarget = linux_x86_64;
 }
 "#,
@@ -149,11 +158,28 @@ machine build(builder: @mutable BuildPlan) {
         BuildSubjectValidation::Checked
     );
 
-    // A package Build checks every declaration in its entry file, even if
-    // dependency activation only typed the entry.
-    let mut with_invalid = std::fs::read_to_string(&entry).unwrap();
-    with_invalid.push_str("machine unused_invalid() { let bad: u8 = true; }\n");
-    std::fs::write(&entry, with_invalid).unwrap();
+    // Side-table typing rejects scalar mismatches even in unused bodies.
+    let source = std::fs::read_to_string(&entry).unwrap();
+    std::fs::write(
+        &entry,
+        format!("{source}machine unused_invalid() {{ let bad: u8 = true; }}\n"),
+    )
+    .unwrap();
+    let Err(failure) = try_return_build(&entry, true) else {
+        panic!("dependency preparation accepted an invalid scalar binding");
+    };
+    let messages = diagnostics::join_messages(&failure.into_diagnostics());
+    assert!(
+        messages.contains("unused_invalid")
+            && messages.contains("`bool`")
+            && messages.contains("`u8`"),
+        "{messages}"
+    );
+
+    // An unproved arithmetic operation is well typed but still owes a whole-package check.
+    let mut with_unproved = source;
+    with_unproved.push_str("machine unused_invalid(value: u64) -> u64 { value + 1u64 }\n");
+    std::fs::write(&entry, with_unproved).unwrap();
     let (returned, inputs) = return_build(&entry, true);
     let dependency = returned.settle_dependency(inputs.clone()).unwrap();
     let demanded = dependency.open_product(inputs.clone()).unwrap();
@@ -172,9 +198,7 @@ machine build(builder: @mutable BuildPlan) {
     };
     let messages = diagnostics::join_messages(&failure.into_diagnostics());
     assert!(
-        messages.contains("unused_invalid")
-            && messages.contains("`bool`")
-            && messages.contains("`u8`"),
+        messages.contains("unused_invalid") && messages.contains("may overflow `u64`"),
         "{messages}"
     );
 }
@@ -192,12 +216,10 @@ fn build_scope_recheck_catches_rejoined_constant_mismatch() {
     std::fs::write(
         &entry,
         r#"use main.omg as app;
-const BUILD_LIMIT: u64 = limit();
+const BUILD_LIMIT: u64 = 4u64;
 const OTHER_VALUE: u64 = 9u64;
-machine limit() -> u64 { 4u64 }
 machine build(builder: @mutable BuildPlan) {
-    let total: u64 = BUILD_LIMIT + OTHER_VALUE;
-    let matches: bool = total == 13u64;
+    let matches: bool = BUILD_LIMIT == 4u64 && OTHER_VALUE == 9u64;
     transition matches {
         true -> named(builder),
         false -> wrong(builder),
