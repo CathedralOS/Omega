@@ -894,20 +894,20 @@ public machine emit_macho_dylib_image(
         && dylibs.length >= 1u64
         && dylibs.length <= 15u64
         && install_name.length >= 1u64
-        && install_name.length <= 4096u64
+        && install_name.length <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN
         && export_bytes.length >= 1u64
         && export_bytes.length <= 67108864u64
         && code_sig_identifier.length >= 1u64
-        && code_sig_identifier.length <= 4096u64
+        && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
     ensures result.bytes_written <= out.length
 {
     let dylibs_valid: bool = all_dylib_spans_valid(dylib_pool, dylibs, 0u64);
     let names_valid: bool = !slice_contains_zero(install_name, 0u64) && !slice_contains_zero(code_sig_identifier, 0u64);
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
     let id_cmd_sz_raw: u64 = |mplan|::macho_dylib_command_size(install_name.length);
-    let id_cmd_sz: u64 = match id_cmd_sz_raw <= 4096u64 {
+    let id_cmd_sz: u64 = match id_cmd_sz_raw <= |mplan|::MAX_MACHO_IDENTITY_COMMAND_SIZE {
         true -> id_cmd_sz_raw,
-        false -> 4096u64
+        false -> |mplan|::MAX_MACHO_IDENTITY_COMMAND_SIZE
     };
     let inp: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
         text_len: text_bytes.length,
@@ -929,7 +929,7 @@ public machine emit_macho_dylib_image(
     };
     let p: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
-    match !dylibs_valid || !names_valid || !p.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || id_cmd_sz_raw > 4096u64 {
+    match !dylibs_valid || !names_valid || !p.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || id_cmd_sz_raw > |mplan|::MAX_MACHO_IDENTITY_COMMAND_SIZE {
         true -> |memit|::MachoEmitResult {
                 status: |memit|::EMIT_ERR_INVALID_INPUT,
                 bytes_written: 0u64,
@@ -1088,7 +1088,7 @@ public machine emit_macho_dylib_image(
             false -> true,
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[idx];
-                match sp.len >= 1u64 && sp.len <= 4096u64 && !span_contains_zero(pool, sp) {
+                match sp.len >= 1u64 && sp.len <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN && !span_contains_zero(pool, sp) {
                     true -> all_dylib_spans_valid(pool, dylibs, idx + 1u64),
                     false -> false
                 }
@@ -1101,8 +1101,8 @@ public machine emit_macho_dylib_image(
         idx: u64,
         acc: u64
     ) -> u64
-        requires dylibs.length <= 15u64 && idx <= dylibs.length && acc <= 1048576u64
-        ensures result <= 1048576u64
+        requires dylibs.length <= 15u64 && idx <= dylibs.length && acc <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
+        ensures result <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         reaches none
         terminates by dylibs.length - idx
     {
@@ -1110,14 +1110,14 @@ public machine emit_macho_dylib_image(
             false -> acc,
             true -> {
                 let len: u64 = dylibs[idx].len;
-                let clamped: u64 = match len <= 4096u64 {
+                let clamped: u64 = match len <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN {
                     true -> len,
-                    false -> 4096u64
+                    false -> |mplan|::MAX_MACHO_DYLIB_PATH_LEN
                 };
                 let sz: u64 = |mplan|::macho_dylib_command_size(clamped);
-                let next_acc: u64 = match sz <= 1048576u64 && acc <= 1048576u64 - sz {
+                let next_acc: u64 = match sz <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE && acc <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE - sz {
                     true -> acc + sz,
-                    false -> 1048576u64
+                    false -> |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
                 };
                 sum_dylib_cmd_sizes(dylibs, idx + 1u64, next_acc)
             }
@@ -1140,7 +1140,7 @@ public machine emit_macho_dylib_image(
             false -> pos,
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[idx];
-                match sp.len <= 4096u64 && sp.len <= pool.length && sp.start <= pool.length - sp.len {
+                match sp.len <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN && sp.len <= pool.length && sp.start <= pool.length - sp.len {
                     false -> out.length,
                     true -> {
                         let path: @[u8] = @pool[sp.start..sp.start + sp.len];

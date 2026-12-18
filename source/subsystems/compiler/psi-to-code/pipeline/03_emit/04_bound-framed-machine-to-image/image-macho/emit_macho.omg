@@ -441,7 +441,7 @@ public machine emit_macho_executable_image(
         && dylibs.length >= 1u64
         && dylibs.length <= 15u64
         && code_sig_identifier.length >= 1u64
-        && code_sig_identifier.length <= 4096u64
+        && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
     ensures result.bytes_written <= out.length
 {
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
@@ -621,7 +621,7 @@ public machine emit_macho_executable_image(
             false -> true,
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[idx];
-                match sp.len >= 1u64 && sp.len <= 4096u64 && sp.len <= pool.length && sp.start <= pool.length - sp.len {
+                match sp.len >= 1u64 && sp.len <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN && sp.len <= pool.length && sp.start <= pool.length - sp.len {
                     false -> false,
                     true ->
                         match slice_has_nul(@pool[sp.start..sp.start + sp.len], 0u64) {
@@ -638,8 +638,8 @@ public machine emit_macho_executable_image(
         idx: u64,
         acc: u64
     ) -> u64
-        requires dylibs.length <= 15u64 && idx <= dylibs.length && acc <= 1048576u64
-        ensures result <= 1048576u64
+        requires dylibs.length <= 15u64 && idx <= dylibs.length && acc <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
+        ensures result <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         reaches none
         terminates by dylibs.length - idx
     {
@@ -647,14 +647,14 @@ public machine emit_macho_executable_image(
             false -> acc,
             true -> {
                 let len: u64 = dylibs[idx].len;
-                let clamped: u64 = match len <= 4096u64 {
+                let clamped: u64 = match len <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN {
                     true -> len,
-                    false -> 4096u64
+                    false -> |mplan|::MAX_MACHO_DYLIB_PATH_LEN
                 };
                 let sz: u64 = |mplan|::macho_dylib_command_size(clamped);
-                let next_acc: u64 = match sz <= 1048576u64 && acc <= 1048576u64 - sz {
+                let next_acc: u64 = match sz <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE && acc <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE - sz {
                     true -> acc + sz,
-                    false -> 1048576u64
+                    false -> |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
                 };
                 sum_dylib_cmd_sizes(dylibs, idx + 1u64, next_acc)
             }
@@ -677,7 +677,7 @@ public machine emit_macho_executable_image(
             false -> pos,
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[idx];
-                match sp.len <= 4096u64 && sp.len <= pool.length && sp.start <= pool.length - sp.len {
+                match sp.len <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN && sp.len <= pool.length && sp.start <= pool.length - sp.len {
                     false -> out.length,
                     true -> {
                         let path: @[u8] = @pool[sp.start..sp.start + sp.len];
