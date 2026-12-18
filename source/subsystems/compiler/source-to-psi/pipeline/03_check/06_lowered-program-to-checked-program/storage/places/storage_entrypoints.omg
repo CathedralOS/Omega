@@ -18,6 +18,7 @@ use {stage06_storage_views}/byte_views_and_predicates.omg as s_views;
 use leaves.omg as lf;
 use lineage.omg as lin;
 use projected_callables.omg as pc;
+use bitset.omg as bs;
 
 public machine backing_is_plain_byte_element(
     has_requires: bool,
@@ -156,4 +157,10 @@ public machine places_merge_sorted_origin_sets(
     requires source_count <= source_items.length
 {
     |pc|::merge_sorted_origin_sets(destination_count, destination_items, source_count, source_items, output_items)
+}
+
+// Wires direct module `bitset`.
+public machine places_inline_bitset_new(
+) -> |bs|::InlineBitsetHeader {
+    |bs|::inline_bitset_new()
 }

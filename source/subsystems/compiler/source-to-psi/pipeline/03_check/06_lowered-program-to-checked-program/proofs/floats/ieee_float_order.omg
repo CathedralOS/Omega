@@ -1369,3 +1369,18 @@ public machine attempted_cycle_set_insert(
         }
     }
 }
+
+// O(1) float-order pre-filter mirroring PR #21551 `Prover::ieee_float_order`:
+// returns `true` when `term_kind == TERM_VAR` and its 1-byte `FloatFactMask`
+// has `FLOAT_FACT_NON_NAN` (bit 1) clear, meaning no positive IEEE `==`/`<`/`<=`
+// edge mentions this variable in `BoundFacts` so building a CSR `OrderGraph`
+// cannot prove a chain through it.
+public const FLOAT_FACT_NON_NAN_BIT: u8 = 2u8;
+
+public machine float_endpoint_has_no_order_edges(
+    term_kind: u8,
+    float_fact_mask: u8,
+    has_unindexed_fallback: bool
+) -> bool {
+    !has_unindexed_fallback && term_kind == TERM_VAR && (float_fact_mask & FLOAT_FACT_NON_NAN_BIT) == 0u8
+}

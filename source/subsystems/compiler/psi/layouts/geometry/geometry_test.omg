@@ -929,3 +929,41 @@ public machine test_fixed_array_stride_and_properties()
     require_true(|geom|::derive_array_layout_properties(huge, 1).error == |geom|::AGG_ERR_SIZE_OVERFLOW);
     require_true(|geom|::derive_array_layout_properties(element, 4611686018427387904u64).error == |geom|::AGG_ERR_SIZE_OVERFLOW);
 }
+
+public machine test_borrowed_storage_flag_propagation_and_recast_gating()
+    satisfies LayoutGeometryTests::run
+    crashes? Trap
+{
+    let u32_prop: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(4u64, 4u64, |geom|::TYF_POD_BYTES);
+    let borrowed_ptr: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(8u64, 8u64, |geom|::TYF_NO_PADDING | |geom|::TYF_HAS_BORROWED_STORAGE);
+
+    // Record containing a borrowed pointer sets TYF_HAS_BORROWED_STORAGE and blocks byte-view/recast.
+    let rec_fields: [|geom|::LayoutPropertySummary; 3] = [u32_prop, u32_prop, borrowed_ptr];
+    let rec_flags: u8 = |geom|::derive_record_layout_properties(|geom|::storage_geometry(16u64, 8u64), @rec_fields[..], false, false);
+    require_true(|geom|::layout_property_flags_has_borrowed_storage(rec_flags));
+    require_true(|geom|::layout_property_flags_no_padding(rec_flags));
+    require_true(!|geom|::layout_property_flags_all_bits_valid(rec_flags));
+    require_true(!|geom|::byte_view_shared_flags_ok(rec_flags));
+    require_true(!|geom|::byte_view_mutable_flags_ok(rec_flags, false));
+    require_true(!|geom|::recast_shared_flags_ok(rec_flags, u32_prop.flags, false));
+    require_true(!|geom|::recast_mutable_flags_ok(rec_flags, u32_prop.flags, false));
+
+    // Non-empty array of borrowed elements propagates TYF_HAS_BORROWED_STORAGE and blocks byte-view.
+    let arr_borrowed: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(borrowed_ptr, 2u64);
+    require_true(arr_borrowed.error == |geom|::AGG_ERR_NONE);
+    require_true(|geom|::layout_property_flags_has_borrowed_storage(arr_borrowed.summary.flags));
+    require_true(!|geom|::byte_view_shared_flags_ok(arr_borrowed.summary.flags));
+    require_true(!|geom|::layout_property_flags_pod_bytes(arr_borrowed.summary.flags));
+
+    // Positive twin: empty array of borrowed elements carries zero borrowed storage.
+    let empty_borrowed: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(borrowed_ptr, 0u64);
+    require_true(empty_borrowed.error == |geom|::AGG_ERR_NONE);
+    require_true(!|geom|::layout_property_flags_has_borrowed_storage(empty_borrowed.summary.flags));
+    require_true(|geom|::layout_property_flags_pod_bytes(empty_borrowed.summary.flags));
+
+    // Zero-sentinel sum positive & negative twins.
+    let zsum_ok: u8 = |geom|::derive_zero_sentinel_sum_layout_properties(u32_prop);
+    require_true(|geom|::layout_property_flags_pod_bytes(zsum_ok) && !|geom|::layout_property_flags_has_borrowed_storage(zsum_ok));
+    let zsum_borrowed: u8 = |geom|::derive_zero_sentinel_sum_layout_properties(borrowed_ptr);
+    require_true(|geom|::layout_property_flags_has_borrowed_storage(zsum_borrowed) && !|geom|::layout_property_flags_pod_bytes(zsum_borrowed));
+}
