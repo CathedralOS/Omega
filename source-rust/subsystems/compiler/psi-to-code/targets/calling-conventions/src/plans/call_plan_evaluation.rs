@@ -94,6 +94,15 @@ fn evaluate_signature(
     Ok(plan)
 }
 
+const RISCV64_SYSCALL_ARGUMENTS: [MachineRegister; 6] = [
+    MachineRegister::RiscvX(10),
+    MachineRegister::RiscvX(11),
+    MachineRegister::RiscvX(12),
+    MachineRegister::RiscvX(13),
+    MachineRegister::RiscvX(14),
+    MachineRegister::RiscvX(15),
+];
+
 fn evaluate_policy_call_plan(
     policy: CallingPolicy,
     signature: &CallSignature,
@@ -106,7 +115,7 @@ fn evaluate_policy_call_plan(
         CallingPolicy::LinuxSyscallRiscv64 => evaluate_syscall(
             policy,
             signature,
-            &std::array::from_fn::<_, 6, _>(|index| MachineRegister::RiscvX(10 + index as u8)),
+            &RISCV64_SYSCALL_ARGUMENTS,
             MachineRegister::RiscvX(17),
             MachineRegister::RiscvX(10),
             policy.ordinary_clobbers(),
@@ -243,6 +252,7 @@ pub(crate) fn validate_call_plan(
 
 struct OccupiedRegisters {
     bits: u128,
+    riscv_bits: u64,
     overflow: Vec<MachineRegister>,
 }
 
@@ -250,6 +260,7 @@ impl OccupiedRegisters {
     const fn new() -> Self {
         Self {
             bits: 0,
+            riscv_bits: 0,
             overflow: Vec::new(),
         }
     }
@@ -262,6 +273,13 @@ impl OccupiedRegisters {
                 return false;
             }
             self.bits |= bit;
+            true
+        } else if matches!(class, 6 | 7) && index < 32 {
+            let bit = 1u64 << (u32::from(class - 6) * 32 + u32::from(index));
+            if (self.riscv_bits & bit) != 0 {
+                return false;
+            }
+            self.riscv_bits |= bit;
             true
         } else if self.overflow.contains(&register) {
             false
@@ -1382,9 +1400,8 @@ fn evaluate_riscv_scalar_call(signature: &CallSignature) -> Result<CallPlan, Pla
     let mut stack_offset = 0u32;
     let mut parameters = Vec::with_capacity(signature.parameters.len());
     for shape in signature.parameters.iter().copied() {
-        let mut locations = Vec::new();
         let borrowed = borrowed_class(shape.class);
-        if borrowed || shape.byte_size > 16 {
+        let locations = if borrowed || shape.byte_size > 16 {
             let slot = if let Some(number) = int_registers.next() {
                 IndirectPointerLocation::Register(MachineRegister::RiscvX(number))
             } else {
@@ -1395,35 +1412,23 @@ fn evaluate_riscv_scalar_call(signature: &CallSignature) -> Result<CallPlan, Pla
                     alignment: 8,
                 }
             };
-            locations.push(ValueLocation::indirect(
+            vec![ValueLocation::indirect(
                 slot,
                 None,
                 shape.byte_size,
                 shape.alignment,
-            ));
+            )]
         } else if shape.class == ValueClass::Float {
-            if let Some(number) = float_registers.next() {
-                locations.push(ValueLocation::register(
-                    MachineRegister::RiscvF(number),
-                    0,
-                    shape.byte_size,
-                ));
+            let location = if let Some(number) = float_registers.next() {
+                ValueLocation::register(MachineRegister::RiscvF(number), 0, shape.byte_size)
             } else if let Some(number) = int_registers.next() {
-                locations.push(ValueLocation::register(
-                    MachineRegister::RiscvX(number),
-                    0,
-                    shape.byte_size,
-                ));
+                ValueLocation::register(MachineRegister::RiscvX(number), 0, shape.byte_size)
             } else {
                 let stack_byte_offset = stack_offset;
                 stack_offset = stack_end(stack_offset, 8)?;
-                locations.push(ValueLocation::stack(
-                    stack_byte_offset,
-                    0,
-                    shape.byte_size,
-                    8,
-                ));
-            }
+                ValueLocation::stack(stack_byte_offset, 0, shape.byte_size, 8)
+            };
+            vec![location]
         } else if let ValueClass::HomogeneousFloatAggregate { members } = shape.class
             && members <= 2
             && float_registers.len() >= usize::from(members)
@@ -1432,12 +1437,12 @@ fn evaluate_riscv_scalar_call(signature: &CallSignature) -> Result<CallPlan, Pla
             for _ in 0..members {
                 float_registers.next();
             }
-            locations.extend(register_fragments(
+            register_fragments(
                 shape,
                 shape.byte_size / u32::from(members),
                 first,
                 MachineRegister::RiscvF,
-            ));
+            )
         } else if shape.byte_size > 0 {
             if shape.alignment >= 16
                 && shape.byte_size > 8
@@ -1446,6 +1451,7 @@ fn evaluate_riscv_scalar_call(signature: &CallSignature) -> Result<CallPlan, Pla
             {
                 int_registers.next();
             }
+            let mut locations = Vec::with_capacity(shape.byte_size.div_ceil(8) as usize);
             for (fragment_index, offset) in (0..shape.byte_size).step_by(8).enumerate() {
                 let size = (shape.byte_size - offset).min(8);
                 if let Some(number) = int_registers.next() {
@@ -1463,7 +1469,10 @@ fn evaluate_riscv_scalar_call(signature: &CallSignature) -> Result<CallPlan, Pla
                     locations.push(ValueLocation::stack(stack_byte_offset, offset, size, 8));
                 }
             }
-        }
+            locations
+        } else {
+            Vec::new()
+        };
         parameters.push(ValuePlacement { shape, locations });
     }
     reserve_indirect_copies(
@@ -2085,5 +2094,156 @@ mod vector128_tests {
             result: None,
         };
         assert!(evaluate_call_plan(CallingPolicy::MicrosoftX64, &signature).is_err());
+    }
+}
+
+#[cfg(test)]
+mod riscv64_tests {
+    use super::*;
+
+    #[test]
+    fn riscv_lp64d_places_scalars_hfa_aligned_i128_and_indirect_return() {
+        let hfa2 = ValueShape {
+            byte_size: 16,
+            alignment: 8,
+            class: ValueClass::HomogeneousFloatAggregate { members: 2 },
+        };
+        let big = ValueShape::integer(24, 8);
+        let signature = CallSignature {
+            parameters: vec![
+                ValueShape::integer(8, 8),
+                ValueShape::integer(16, 16),
+                ValueShape::float(8),
+                hfa2,
+                big,
+            ],
+            result: Some(big),
+        };
+        let plan = evaluate_call_plan(CallingPolicy::RiscvLp64d, &signature)
+            .expect("valid LP64D call plan");
+        assert_eq!(plan.ordinary_clobbers.as_slice().len(), 36);
+        assert_eq!(plan.stack_alignment, 16);
+        assert_eq!(plan.shadow_bytes, 0);
+        // Indirect result takes a0, so first integer arg uses a1; 16B-aligned arg skips a2? No: a2 is even!
+        assert_eq!(
+            plan.parameters[0].locations,
+            vec![ValueLocation::register(MachineRegister::RiscvX(11), 0, 8)]
+        );
+        assert_eq!(
+            plan.parameters[1].locations,
+            vec![
+                ValueLocation::register(MachineRegister::RiscvX(12), 0, 8),
+                ValueLocation::register(MachineRegister::RiscvX(13), 8, 8),
+            ]
+        );
+        assert_eq!(
+            plan.parameters[2].locations,
+            vec![ValueLocation::register(MachineRegister::RiscvF(10), 0, 8)]
+        );
+        assert_eq!(
+            plan.parameters[3].locations,
+            vec![
+                ValueLocation::register(MachineRegister::RiscvF(11), 0, 8),
+                ValueLocation::register(MachineRegister::RiscvF(12), 8, 8),
+            ]
+        );
+        assert_eq!(
+            plan.parameters[4].locations,
+            vec![ValueLocation::indirect(
+                IndirectPointerLocation::Register(MachineRegister::RiscvX(14)),
+                Some(0),
+                24,
+                8,
+            )]
+        );
+        assert_eq!(
+            plan.result.as_ref().expect("result").locations,
+            vec![ValueLocation::indirect(
+                IndirectPointerLocation::Register(MachineRegister::RiscvX(10)),
+                None,
+                24,
+                8,
+            )]
+        );
+    }
+
+    #[test]
+    fn riscv_lp64d_aligns_16b_integer_to_even_register_and_spills_ninth_float_to_gpr() {
+        let mut parameters = vec![ValueShape::float(8); 9];
+        parameters.push(ValueShape::integer(16, 16));
+        let signature = CallSignature {
+            parameters,
+            result: Some(ValueShape {
+                byte_size: 8,
+                alignment: 4,
+                class: ValueClass::HomogeneousFloatAggregate { members: 2 },
+            }),
+        };
+        let plan = evaluate_call_plan(CallingPolicy::RiscvLp64d, &signature)
+            .expect("valid float-overflow LP64D plan");
+        // First 8 floats in fa0..fa7, 9th float in a0, then 16B-aligned integer skips odd a1 -> a2, a3.
+        assert_eq!(
+            plan.parameters[8].locations,
+            vec![ValueLocation::register(MachineRegister::RiscvX(10), 0, 8)]
+        );
+        assert_eq!(
+            plan.parameters[9].locations,
+            vec![
+                ValueLocation::register(MachineRegister::RiscvX(12), 0, 8),
+                ValueLocation::register(MachineRegister::RiscvX(13), 8, 8),
+            ]
+        );
+        assert_eq!(
+            plan.result.as_ref().expect("result").locations,
+            vec![
+                ValueLocation::register(MachineRegister::RiscvF(10), 0, 4),
+                ValueLocation::register(MachineRegister::RiscvF(11), 4, 4),
+            ]
+        );
+    }
+
+    #[test]
+    fn riscv_lp64d_rejects_three_member_hfa() {
+        let signature = CallSignature {
+            parameters: vec![ValueShape {
+                byte_size: 12,
+                alignment: 4,
+                class: ValueClass::HomogeneousFloatAggregate { members: 3 },
+            }],
+            result: None,
+        };
+        assert!(evaluate_call_plan(CallingPolicy::RiscvLp64d, &signature).is_err());
+    }
+
+    #[test]
+    fn linux_syscall_riscv64_uses_a0_to_a5_a7_and_a0_result() {
+        let signature = CallSignature {
+            parameters: vec![ValueShape::integer(8, 8); 6],
+            result: Some(ValueShape::integer(8, 8)),
+        };
+        let plan = evaluate_call_plan(CallingPolicy::LinuxSyscallRiscv64, &signature)
+            .expect("valid riscv64 syscall plan");
+        for i in 0..6u8 {
+            assert_eq!(
+                plan.parameters[usize::from(i)].locations,
+                vec![ValueLocation::register(
+                    MachineRegister::RiscvX(10 + i),
+                    0,
+                    8
+                )]
+            );
+        }
+        assert_eq!(
+            plan.entry_control,
+            EntryControl::SupervisorCall {
+                number_register: MachineRegister::RiscvX(17),
+                immediate: 0,
+            }
+        );
+        assert_eq!(
+            plan.result.as_ref().expect("result").locations,
+            vec![ValueLocation::register(MachineRegister::RiscvX(10), 0, 8)]
+        );
+        assert_eq!(plan.ordinary_clobbers.as_slice().len(), 7);
     }
 }

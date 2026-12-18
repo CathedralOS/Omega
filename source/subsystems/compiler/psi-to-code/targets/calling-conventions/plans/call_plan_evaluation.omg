@@ -1,6 +1,6 @@
 // Deterministic CallPlan evaluation and structural validation across
-// Microsoft x64, System V AMD64, AAPCS64, Darwin AAPCS64, Linux x86-64/AArch64
-// syscalls, Alpha and Wasm policies.
+// Microsoft x64, System V AMD64, AAPCS64, Darwin AAPCS64, RISC-V LP64D,
+// Linux x86-64/AArch64/RISC-V 64 syscalls, Alpha and Wasm policies.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/plans/call_plan_evaluation.rs` 1:1.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -52,6 +52,7 @@ public const PLAN_ERR_ALPHA_ARGUMENT_COUNT: u8 = 38u8;
 public const PLAN_ERR_ALPHA_WORD: u8 = 39u8;
 public const PLAN_ERR_ALPHA_REGISTER: u8 = 40u8;
 public const PLAN_ERR_ALPHA_CLOBBER: u8 = 41u8;
+public const PLAN_ERR_BAD_RISCV_HFA: u8 = 42u8;
 
 public const LARGE_ARGUMENTS_INLINE: u8 = 0u8;
 public const LARGE_ARGUMENTS_INDIRECT_COPY: u8 = 1u8;
@@ -237,6 +238,7 @@ machine reg_arch(
         reg.wire_class == |na|::REG_CLASS_X86_GPR || reg.wire_class == |na|::REG_CLASS_X86_XMM -> |tp|::ARCH_X86_64,
         reg.wire_class == |na|::REG_CLASS_ALPHA -> |tp|::ARCH_ALPHA,
         reg.wire_class == |na|::REG_CLASS_AARCH64_X || reg.wire_class == |na|::REG_CLASS_AARCH64_V -> |tp|::ARCH_AARCH64,
+        reg.wire_class == |na|::REG_CLASS_RISCV_X || reg.wire_class == |na|::REG_CLASS_RISCV_F -> |tp|::ARCH_RISCV64,
         _ -> |voc|::ARCH_INVALID
     }
 }
@@ -284,13 +286,15 @@ machine u64_bit_mask(
     r_w as - |numeric_policy|::Wrapping
 }
 
-// Plan validation checks register architecture separately, so Alpha can
-// address its entire register bank without allocating a cross-ISA set.
+// Plan validation checks register architecture separately, so Alpha and
+// RISC-V 64 can address their register banks without allocating a cross-ISA set.
 machine register_bit(
     reg: |na|::MachineRegister
 ) -> u64 {
     match {
         reg.wire_class == |na|::REG_CLASS_ALPHA -> reg.index as u64,
+        reg.wire_class == |na|::REG_CLASS_RISCV_X && reg.index < 32u8 -> reg.index as u64,
+        reg.wire_class == |na|::REG_CLASS_RISCV_F && reg.index < 32u8 -> 32u64 + (reg.index as u64),
         reg.wire_class >= 1 && reg.wire_class <= 4 && reg.index < 32 -> ((reg.wire_class - 1u8) as u64) * 32 + (reg.index as u64),
         _ -> 256
     }
@@ -394,15 +398,24 @@ public machine validate_signature_shapes(
             },
             2u8 -> {
                 let members: u8 = shape.aux_a;
-                transition (!|voc|::policy_is_aapcs64(policy) && policy != |voc|::POLICY_SYSTEM_V_AMD64) || members < 1u8 || members > 4u8 {
+                transition (!|voc|::policy_is_aapcs64(policy) && policy != |voc|::POLICY_SYSTEM_V_AMD64 && policy != |voc|::POLICY_RISCV_LP64D)
+                        || members < 1u8 || members > 4u8 {
                     true -> PLAN_ERR_BAD_HFA,
                     _ -> {
                         let m32: u32 = members as u32;
                         transition (shape.byte_size % m32) != 0u32 {
                             true -> PLAN_ERR_BAD_HFA,
                             _ -> {
-                                transition policy == |voc|::POLICY_SYSTEM_V_AMD64 {
-                                    true -> {
+                                transition {
+                                    policy == |voc|::POLICY_RISCV_LP64D -> {
+                                        let ok_align: bool = shape.alignment == 4u16 || shape.alignment == 8u16;
+                                        let expected: u32 = m32 * (shape.alignment as u32);
+                                        transition members > 2u8 || !ok_align || shape.byte_size != expected {
+                                            true -> PLAN_ERR_BAD_RISCV_HFA,
+                                            _ -> PLAN_OK
+                                        }
+                                    },
+                                    policy == |voc|::POLICY_SYSTEM_V_AMD64 -> {
                                         let ok_align: bool = shape.alignment == 4u16 || shape.alignment == 8u16;
                                         let expected: u32 = m32 * (shape.alignment as u32);
                                         transition members < 2u8 || shape.byte_size > 16u32 || !ok_align || shape.byte_size != expected {
@@ -1221,6 +1234,18 @@ public machine bank_int_reg(
                 false -> |na|::MachineRegister { wire_class: 0, index: 0 }
             }
         },
+        |voc|::POLICY_RISCV_LP64D -> {
+            transition idx < 8u64 {
+                true -> |na|::reg_riscv_x((10u64 + idx) as u8),
+                _ -> |na|::reg_riscv_x(10u8)
+            }
+        },
+        |voc|::POLICY_LINUX_SYSCALL_RISCV64 -> {
+            transition idx < 6u64 {
+                true -> |na|::reg_riscv_x((10u64 + idx) as u8),
+                _ -> |na|::reg_riscv_x(10u8)
+            }
+        },
         0u8 -> {
             transition idx {
                 0u64 -> |na|::reg_x86_gpr(1u8),
@@ -1271,6 +1296,8 @@ public machine bank_int_count(
         3u8 -> 6u64,
         4u8 -> 6u64,
         |voc|::POLICY_ALPHA -> |alpha|::ARGUMENT_COUNT,
+        |voc|::POLICY_RISCV_LP64D -> 8u64,
+        |voc|::POLICY_LINUX_SYSCALL_RISCV64 -> 6u64,
         _ -> 0u64
     }
 }
@@ -1296,6 +1323,7 @@ public machine policy_float_arg_count(
         1u8 -> 8u64,
         2u8 -> 8u64,
         5u8 -> 8u64,
+        |voc|::POLICY_RISCV_LP64D -> 8u64,
         _ -> 0u64
     }
 }
@@ -1307,6 +1335,7 @@ public machine policy_indirect_result_consumes_arg0(
     transition policy {
         0u8 -> aggregate_bytes > 8u64,
         1u8 -> aggregate_bytes > 16u64,
+        |voc|::POLICY_RISCV_LP64D -> aggregate_bytes > 16u64,
         _ -> false
     }
 }
@@ -1345,8 +1374,14 @@ machine bank_float_reg(
     policy: u8,
     idx: u8
 ) -> |na|::MachineRegister {
-    transition |voc|::policy_is_aapcs64(policy) {
-        true -> |na|::reg_aarch64_v(idx),
+    transition {
+        |voc|::policy_is_aapcs64(policy) -> |na|::reg_aarch64_v(idx),
+        policy == |voc|::POLICY_RISCV_LP64D -> {
+            transition idx < 8u8 {
+                true -> |na|::reg_riscv_f(10u8 + idx),
+                _ -> |na|::reg_riscv_f(10u8)
+            }
+        },
         _ -> |na|::reg_x86_xmm(idx)
     }
 }
@@ -1355,11 +1390,17 @@ machine bank_int_result_reg(
     policy: u8,
     idx: u64
 ) -> |na|::MachineRegister {
-    transition |voc|::policy_is_aapcs64(policy) {
-        true -> {
+    transition {
+        |voc|::policy_is_aapcs64(policy) -> {
             transition idx < 2u64 {
                 true -> |na|::reg_aarch64_x(idx as u8),
                 _ -> |na|::reg_aarch64_x(0u8)
+            }
+        },
+        policy == |voc|::POLICY_RISCV_LP64D -> {
+            transition idx < 2u64 {
+                true -> |na|::reg_riscv_x((10u64 + idx) as u8),
+                _ -> |na|::reg_riscv_x(10u8)
             }
         },
         _ -> {
@@ -1379,6 +1420,7 @@ machine bank_int_result_count(
         1u8 -> 2u64,
         2u8 -> 2u64,
         5u8 -> 2u64,
+        |voc|::POLICY_RISCV_LP64D -> 2u64,
         _ -> 0u64
     }
 }
@@ -2827,12 +2869,14 @@ machine eval_syscall(
         requires loc_len <= locs_out.length && clobbers_out.length >= 42u64
     {
         let clob_n: u64 = |voc|::hosted_policy_ordinary_clobbers(policy, clobbers_out);
-        let num_reg: |na|::MachineRegister = match policy == |voc|::POLICY_LINUX_SYSCALL_AARCH64 {
-            true -> |na|::reg_aarch64_x(8u8),
+        let num_reg: |na|::MachineRegister = match policy {
+            |voc|::POLICY_LINUX_SYSCALL_AARCH64 -> |na|::reg_aarch64_x(8u8),
+            |voc|::POLICY_LINUX_SYSCALL_RISCV64 -> |na|::reg_riscv_x(17u8),
             _ -> |na|::reg_x86_gpr(0u8)
         };
-        let res_reg: |na|::MachineRegister = match policy == |voc|::POLICY_LINUX_SYSCALL_AARCH64 {
-            true -> |na|::reg_aarch64_x(0u8),
+        let res_reg: |na|::MachineRegister = match policy {
+            |voc|::POLICY_LINUX_SYSCALL_AARCH64 -> |na|::reg_aarch64_x(0u8),
+            |voc|::POLICY_LINUX_SYSCALL_RISCV64 -> |na|::reg_riscv_x(10u8),
             _ -> |na|::reg_x86_gpr(0u8)
         };
         let ctrl: |voc|::EntryControl = |voc|::EntryControl {
@@ -3096,6 +3140,526 @@ machine eval_wasm(
                     shadow_bytes: 0u16,
                     entry_control: ctrl
                 }
+        }
+    }
+}
+
+// LP64D calling convention: float scalars and 1–2 member HFAs use fa0–fa7
+// (and fa0–fa1 for results), integers and <=16-byte aggregates use a0–a7
+// followed by XLEN-sized stack slots, and >16-byte aggregates pass/return
+// indirectly (with indirect return pointer in a0).
+machine eval_riscv_scalar_call(
+    sig_params: @[|voc|::ValueShape],
+    has_sig_result: bool,
+    sig_result: |voc|::ValueShape,
+    params_out: @mutable [|pi|::PlacementRef],
+    locs_out: @mutable [|voc|::ValueLocation],
+    clobbers_out: @mutable [|na|::MachineRegister]
+) -> CallPlanSummary
+    requires sig_params.length <= params_out.length && clobbers_out.length >= 42u64
+{
+    let policy: u8 = |voc|::POLICY_RISCV_LP64D;
+    let indirect_result: bool = has_sig_result && !borrowed_class(sig_result.class_kind) && sig_result.byte_size > 16u32;
+    let init_int: u64 = match indirect_result {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let init_st: SplitState = SplitState {
+        error: PLAN_OK,
+        int_idx: init_int,
+        flt_idx: 0u8,
+        stack_off: 0u32,
+        loc_len: 0u64
+    };
+    let st: SplitState = walk(sig_params, 0u64, params_out, locs_out, init_st);
+    transition st.error != PLAN_OK {
+        true -> fail_summary(st.error, policy),
+        _ -> {
+            let cerr: u8 = reserve_indirect_copies(params_out, sig_params.length, locs_out, st.stack_off, false, 16u16);
+            transition cerr != PLAN_OK {
+                true -> fail_summary(cerr, policy),
+                _ -> {
+                    transition st.loc_len > locs_out.length {
+                        true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
+                        _ -> finish_riscv(has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        sig_params: @[|voc|::ValueShape],
+        param_index: u64,
+        params_out: @mutable [|pi|::PlacementRef],
+        locs_out: @mutable [|voc|::ValueLocation],
+        st: SplitState
+    ) -> SplitState
+        requires sig_params.length <= params_out.length && param_index <= sig_params.length && st.loc_len <= locs_out.length
+        terminates by sig_params.length - param_index
+    {
+        transition param_index < sig_params.length {
+            true -> {
+                let shape: |voc|::ValueShape = sig_params[param_index];
+                let start_loc: u64 = st.loc_len;
+                let next_st: SplitState = place_param(shape, locs_out, st);
+                transition next_st.error != PLAN_OK {
+                    true -> next_st,
+                    _ -> {
+                        transition next_st.loc_len > locs_out.length {
+                            true ->
+                                SplitState {
+                                    error: PLAN_ERR_BUFFER_OVERFLOW,
+                                    int_idx: next_st.int_idx,
+                                    flt_idx: next_st.flt_idx,
+                                    stack_off: next_st.stack_off,
+                                    loc_len: locs_out.length
+                                },
+                            _ -> {
+                                params_out[param_index] = |pi|::PlacementRef {
+                                    shape: shape,
+                                    locations: |pi|::SliceRange { start: start_loc, end: next_st.loc_len }
+                                };
+                                walk(sig_params, param_index + 1u64, params_out, locs_out, next_st)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> st
+        }
+    }
+
+    machine place_param(
+        shape: |voc|::ValueShape,
+        locs_out: @mutable [|voc|::ValueLocation],
+        st: SplitState
+    ) -> SplitState
+        requires st.loc_len <= locs_out.length
+    {
+        let borrowed: bool = borrowed_class(shape.class_kind);
+        transition borrowed || shape.byte_size > 16u32 {
+            true -> place_indirect(shape, locs_out, st),
+            _ -> {
+                transition shape.class_kind == |voc|::VAL_CLASS_FLOAT {
+                    true -> place_float(shape, locs_out, st),
+                    _ -> {
+                        let members: u8 = shape.aux_a;
+                        transition shape.class_kind == |voc|::VAL_CLASS_HFA && members >= 1u8 && members <= 2u8 && st.flt_idx <= 8u8 && (8u8 - st.flt_idx) >= members {
+                            true -> place_hfa(shape, members, locs_out, st),
+                            _ -> {
+                                transition shape.byte_size > 0u32 {
+                                    true -> place_integer_or_aggregate(shape, locs_out, st),
+                                    _ -> st
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine place_indirect(
+        shape: |voc|::ValueShape,
+        locs_out: @mutable [|voc|::ValueLocation],
+        st: SplitState
+    ) -> SplitState
+        requires st.loc_len <= locs_out.length
+    {
+        transition st.int_idx < 8u64 {
+            true -> {
+                let loc: |voc|::ValueLocation = |voc|::loc_indirect_register(
+                    |na|::reg_riscv_x((10u64 + st.int_idx) as u8),
+                    false,
+                    0u32,
+                    shape.byte_size,
+                    shape.alignment
+                );
+                let ar: LocAppendResult = append_loc(locs_out, st.loc_len, loc);
+                SplitState {
+                    error: ar.error,
+                    int_idx: st.int_idx + 1u64,
+                    flt_idx: st.flt_idx,
+                    stack_off: st.stack_off,
+                    loc_len: ar.next_loc_len
+                }
+            },
+            _ -> {
+                let end_chk: U32Checked = u32_checked_add(st.stack_off, 8u32);
+                transition !end_chk.ok {
+                    true ->
+                        SplitState {
+                            error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
+                            int_idx: st.int_idx,
+                            flt_idx: st.flt_idx,
+                            stack_off: st.stack_off,
+                            loc_len: st.loc_len
+                        },
+                    _ -> {
+                        let loc: |voc|::ValueLocation = |voc|::loc_indirect_stack(st.stack_off, 8u16, false, 0u32, shape.byte_size, shape.alignment);
+                        let ar: LocAppendResult = append_loc(locs_out, st.loc_len, loc);
+                        SplitState {
+                            error: ar.error,
+                            int_idx: st.int_idx,
+                            flt_idx: st.flt_idx,
+                            stack_off: end_chk.value,
+                            loc_len: ar.next_loc_len
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine place_float(
+        shape: |voc|::ValueShape,
+        locs_out: @mutable [|voc|::ValueLocation],
+        st: SplitState
+    ) -> SplitState
+        requires st.loc_len <= locs_out.length
+    {
+        transition st.flt_idx < 8u8 {
+            true -> {
+                let ar: LocAppendResult = append_loc(locs_out, st.loc_len, |voc|::loc_register(|na|::reg_riscv_f(10u8 + st.flt_idx), 0u32, shape.byte_size));
+                SplitState {
+                    error: ar.error,
+                    int_idx: st.int_idx,
+                    flt_idx: st.flt_idx + 1u8,
+                    stack_off: st.stack_off,
+                    loc_len: ar.next_loc_len
+                }
+            },
+            _ -> {
+                transition st.int_idx < 8u64 {
+                    true -> {
+                        let ar: LocAppendResult = append_loc(
+                            locs_out,
+                            st.loc_len,
+                            |voc|::loc_register(|na|::reg_riscv_x((10u64 + st.int_idx) as u8), 0u32, shape.byte_size)
+                        );
+                        SplitState {
+                            error: ar.error,
+                            int_idx: st.int_idx + 1u64,
+                            flt_idx: st.flt_idx,
+                            stack_off: st.stack_off,
+                            loc_len: ar.next_loc_len
+                        }
+                    },
+                    _ -> {
+                        let end_chk: U32Checked = u32_checked_add(st.stack_off, 8u32);
+                        transition !end_chk.ok {
+                            true ->
+                                SplitState {
+                                    error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
+                                    int_idx: st.int_idx,
+                                    flt_idx: st.flt_idx,
+                                    stack_off: st.stack_off,
+                                    loc_len: st.loc_len
+                                },
+                            _ -> {
+                                let ar: LocAppendResult = append_loc(locs_out, st.loc_len, |voc|::loc_stack(st.stack_off, 0u32, shape.byte_size, 8u16));
+                                SplitState {
+                                    error: ar.error,
+                                    int_idx: st.int_idx,
+                                    flt_idx: st.flt_idx,
+                                    stack_off: end_chk.value,
+                                    loc_len: ar.next_loc_len
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine place_hfa(
+        shape: |voc|::ValueShape,
+        members: u8,
+        locs_out: @mutable [|voc|::ValueLocation],
+        st: SplitState
+    ) -> SplitState
+        requires members >= 1u8 && members <= 2u8 && st.flt_idx <= 8u8 && (8u8 - st.flt_idx) >= members && st.loc_len <= locs_out.length
+    {
+        let frag_bytes: u32 = shape.byte_size / (members as u32);
+        transition frag_bytes > 0u32 {
+            true -> {
+                let ar: LocAppendResult = append_reg_fragments(
+                    |voc|::POLICY_RISCV_LP64D,
+                    true,
+                    false,
+                    shape,
+                    frag_bytes,
+                    st.flt_idx as u64,
+                    locs_out,
+                    st.loc_len
+                );
+                SplitState {
+                    error: ar.error,
+                    int_idx: st.int_idx,
+                    flt_idx: st.flt_idx + members,
+                    stack_off: st.stack_off,
+                    loc_len: ar.next_loc_len
+                }
+            },
+            _ -> SplitState {
+                    error: PLAN_ERR_BAD_RISCV_HFA,
+                    int_idx: st.int_idx,
+                    flt_idx: st.flt_idx,
+                    stack_off: st.stack_off,
+                    loc_len: st.loc_len
+                }
+        }
+    }
+
+    machine place_integer_or_aggregate(
+        shape: |voc|::ValueShape,
+        locs_out: @mutable [|voc|::ValueLocation],
+        st: SplitState
+    ) -> SplitState
+        requires shape.byte_size > 0u32 && st.loc_len <= locs_out.length
+    {
+        let start_int: u64 = match shape.alignment >= 16u16 && shape.byte_size > 8u32 && st.int_idx < 8u64 && (st.int_idx & 1u64) == 1u64 {
+            true -> st.int_idx + 1u64,
+            _ -> st.int_idx
+        };
+        let frags: u32 = u32_div_ceil(shape.byte_size, 8u32);
+        walk_frags(
+            shape,
+            frags,
+            0u32,
+            locs_out,
+            SplitState {
+                error: PLAN_OK,
+                int_idx: start_int,
+                flt_idx: st.flt_idx,
+                stack_off: st.stack_off,
+                loc_len: st.loc_len
+            }
+        )
+
+        machine walk_frags(
+            shape: |voc|::ValueShape,
+            frags: u32,
+            fragment_index: u32,
+            locs_out: @mutable [|voc|::ValueLocation],
+            cur: SplitState
+        ) -> SplitState
+            requires fragment_index <= frags && cur.loc_len <= locs_out.length
+            terminates by frags - fragment_index
+        {
+            transition fragment_index < frags {
+                true -> {
+                    let off_u64: u64 = (fragment_index as u64) * 8u64;
+                    transition off_u64 >= (shape.byte_size as u64) {
+                        true ->
+                            SplitState {
+                                error: PLAN_ERR_EXCEEDS_SHAPE,
+                                int_idx: cur.int_idx,
+                                flt_idx: cur.flt_idx,
+                                stack_off: cur.stack_off,
+                                loc_len: cur.loc_len
+                            },
+                        _ -> {
+                            let offset: u32 = off_u64 as u32;
+                            let rem_u64: u64 = (shape.byte_size as u64) - off_u64;
+                            let size: u32 = u32_min(rem_u64 as u32, 8u32);
+                            transition cur.int_idx < 8u64 {
+                                true -> {
+                                    let ar: LocAppendResult = append_loc(
+                                        locs_out,
+                                        cur.loc_len,
+                                        |voc|::loc_register(|na|::reg_riscv_x((10u64 + cur.int_idx) as u8), offset, size)
+                                    );
+                                    transition ar.error != PLAN_OK || ar.next_loc_len > locs_out.length {
+                                        true ->
+                                            SplitState {
+                                                error: match ar.error != PLAN_OK {
+                                                    true -> ar.error,
+                                                    _ -> PLAN_ERR_BUFFER_OVERFLOW
+                                                },
+                                                int_idx: cur.int_idx + 1u64,
+                                                flt_idx: cur.flt_idx,
+                                                stack_off: cur.stack_off,
+                                                loc_len: cur.loc_len
+                                            },
+                                        _ ->
+                                            walk_frags(
+                                                shape,
+                                                frags,
+                                                fragment_index + 1u32,
+                                                locs_out,
+                                                SplitState {
+                                                    error: PLAN_OK,
+                                                    int_idx: cur.int_idx + 1u64,
+                                                    flt_idx: cur.flt_idx,
+                                                    stack_off: cur.stack_off,
+                                                    loc_len: ar.next_loc_len
+                                                }
+                                            )
+                                    }
+                                },
+                                _ -> {
+                                    let al_chk: U32Checked = match fragment_index == 0u32 && shape.alignment >= 16u16 {
+                                        true -> u32_align_up(cur.stack_off, 16u32),
+                                        _ -> U32Checked { ok: true, value: cur.stack_off }
+                                    };
+                                    transition !al_chk.ok {
+                                        true ->
+                                            SplitState {
+                                                error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
+                                                int_idx: cur.int_idx,
+                                                flt_idx: cur.flt_idx,
+                                                stack_off: cur.stack_off,
+                                                loc_len: cur.loc_len
+                                            },
+                                        _ -> {
+                                            let end_chk: U32Checked = u32_checked_add(al_chk.value, 8u32);
+                                            transition !end_chk.ok {
+                                                true ->
+                                                    SplitState {
+                                                        error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
+                                                        int_idx: cur.int_idx,
+                                                        flt_idx: cur.flt_idx,
+                                                        stack_off: cur.stack_off,
+                                                        loc_len: cur.loc_len
+                                                    },
+                                                _ -> {
+                                                    let ar: LocAppendResult = append_loc(
+                                                        locs_out,
+                                                        cur.loc_len,
+                                                        |voc|::loc_stack(al_chk.value, offset, size, 8u16)
+                                                    );
+                                                    transition ar.error != PLAN_OK || ar.next_loc_len > locs_out.length {
+                                                        true ->
+                                                            SplitState {
+                                                                error: match ar.error != PLAN_OK {
+                                                                    true -> ar.error,
+                                                                    _ -> PLAN_ERR_BUFFER_OVERFLOW
+                                                                },
+                                                                int_idx: cur.int_idx,
+                                                                flt_idx: cur.flt_idx,
+                                                                stack_off: end_chk.value,
+                                                                loc_len: cur.loc_len
+                                                            },
+                                                        _ ->
+                                                            walk_frags(
+                                                                shape,
+                                                                frags,
+                                                                fragment_index + 1u32,
+                                                                locs_out,
+                                                                SplitState {
+                                                                    error: PLAN_OK,
+                                                                    int_idx: cur.int_idx,
+                                                                    flt_idx: cur.flt_idx,
+                                                                    stack_off: end_chk.value,
+                                                                    loc_len: ar.next_loc_len
+                                                                }
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> cur
+            }
+        }
+    }
+
+    machine finish_riscv(
+        has_sig_result: bool,
+        sig_result: |voc|::ValueShape,
+        param_count: u64,
+        locs_out: @mutable [|voc|::ValueLocation],
+        loc_len: u64,
+        clobbers_out: @mutable [|na|::MachineRegister]
+    ) -> CallPlanSummary
+        requires loc_len <= locs_out.length && clobbers_out.length >= 42u64
+    {
+        let policy: u8 = |voc|::POLICY_RISCV_LP64D;
+        let clob_n: u64 = |voc|::hosted_policy_ordinary_clobbers(policy, clobbers_out);
+        let ctrl: |voc|::EntryControl = |voc|::EntryControl {
+            kind: |voc|::ENTRY_CTRL_CALL_RETURN,
+            number_register: |na|::reg_riscv_x(0u8),
+            immediate: 0u16
+        };
+        transition has_sig_result {
+            true -> {
+                let ar: LocAppendResult = place_result(sig_result, locs_out, loc_len);
+                transition ar.error != PLAN_OK {
+                    true -> fail_summary(ar.error, policy),
+                    _ ->
+                        CallPlanSummary {
+                            error: PLAN_OK,
+                            policy: policy,
+                            param_count: param_count,
+                            loc_count: ar.next_loc_len,
+                            has_result: true,
+                            result: |pi|::PlacementRef {
+                                shape: sig_result,
+                                locations: |pi|::SliceRange { start: loc_len, end: ar.next_loc_len }
+                            },
+                            clobber_count: clob_n,
+                            stack_alignment: 16u16,
+                            shadow_bytes: 0u16,
+                            entry_control: ctrl
+                        }
+                }
+            },
+            _ ->
+                CallPlanSummary {
+                    error: PLAN_OK,
+                    policy: policy,
+                    param_count: param_count,
+                    loc_count: loc_len,
+                    has_result: false,
+                    result: empty_placement(|voc|::shape_integer(0u32, 1u16), loc_len),
+                    clobber_count: clob_n,
+                    stack_alignment: 16u16,
+                    shadow_bytes: 0u16,
+                    entry_control: ctrl
+                }
+        }
+    }
+
+    machine place_result(
+        sig_result: |voc|::ValueShape,
+        locs_out: @mutable [|voc|::ValueLocation],
+        loc_len: u64
+    ) -> LocAppendResult
+        requires loc_len <= locs_out.length
+    {
+        transition sig_result.byte_size > 16u32 {
+            true ->
+                append_loc(locs_out, loc_len, |voc|::loc_indirect_register(|na|::reg_riscv_x(10u8), false, 0u32, sig_result.byte_size, sig_result.alignment)),
+            _ -> {
+                transition sig_result.class_kind == |voc|::VAL_CLASS_FLOAT {
+                    true -> append_loc(locs_out, loc_len, |voc|::loc_register(|na|::reg_riscv_f(10u8), 0u32, sig_result.byte_size)),
+                    _ -> {
+                        let members: u8 = sig_result.aux_a;
+                        transition sig_result.class_kind == |voc|::VAL_CLASS_HFA && members >= 1u8 && members <= 2u8 {
+                            true -> {
+                                let frag_bytes: u32 = sig_result.byte_size / (members as u32);
+                                transition frag_bytes > 0u32 {
+                                    true -> append_reg_fragments(|voc|::POLICY_RISCV_LP64D, true, false, sig_result, frag_bytes, 0u64, locs_out, loc_len),
+                                    _ -> LocAppendResult {
+                                            error: PLAN_ERR_BAD_RISCV_HFA,
+                                            next_loc_len: loc_len,
+                                            next_stack_off: 0u32
+                                        }
+                                }
+                            },
+                            _ -> append_reg_fragments(|voc|::POLICY_RISCV_LP64D, false, true, sig_result, 8u32, 0u64, locs_out, loc_len)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -3538,6 +4102,8 @@ machine evaluate_signature(
             7u8 -> eval_wasm(policy, sig_params, has_sig_result, sig_result, params_out, locs_out),
             8u8 -> eval_wasm(policy, sig_params, has_sig_result, sig_result, params_out, locs_out),
             |voc|::POLICY_ALPHA -> eval_alpha(sig_params, has_sig_result, sig_result, params_out, locs_out, clobbers_out),
+            |voc|::POLICY_RISCV_LP64D -> eval_riscv_scalar_call(sig_params, has_sig_result, sig_result, params_out, locs_out, clobbers_out),
+            |voc|::POLICY_LINUX_SYSCALL_RISCV64 -> eval_syscall(policy, sig_params, has_sig_result, sig_result, params_out, locs_out, clobbers_out),
             _ -> fail_summary(PLAN_ERR_UNKNOWN_POLICY, policy)
         }
     }

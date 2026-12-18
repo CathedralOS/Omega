@@ -698,6 +698,117 @@ public machine test_call_plan_evaluation_all_policies(
         @mutable bufs.scratch_stack[..]
     );
     assert_true(bad_bref_res.error == |cpe|::PLAN_ERR_BORROWED_RESULT);
+
+    // 6. RISC-V LP64D and Linux RISC-V 64 syscall.
+    assert_true(|cpe|::bank_int_count(|voc|::POLICY_RISCV_LP64D) == 8u64);
+    assert_true(|cpe|::bank_int_count(|voc|::POLICY_LINUX_SYSCALL_RISCV64) == 6u64);
+    assert_true(|cpe|::policy_float_arg_count(|voc|::POLICY_RISCV_LP64D) == 8u64);
+    assert_true(|cpe|::policy_indirect_result_consumes_arg0(|voc|::POLICY_RISCV_LP64D, 24u64));
+    assert_true(!|cpe|::policy_indirect_result_consumes_arg0(|voc|::POLICY_RISCV_LP64D, 16u64));
+
+    let rv_hfa2: |voc|::ValueShape = |voc|::shape_hfa(8u16, 2u8);
+    let rv_big: |voc|::ValueShape = |voc|::shape_integer(24u32, 8u16);
+    let rv_p: [|voc|::ValueShape; 5] = [i64_s, i128_s, f64_s, rv_hfa2, rv_big];
+    let rv_plan: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_RISCV_LP64D,
+        @rv_p[..],
+        true,
+        rv_big,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(rv_plan.error == |cpe|::PLAN_OK && rv_plan.clobber_count == 36u64 && rv_plan.stack_alignment == 16u16 && rv_plan.shadow_bytes == 0u16);
+    // Indirect result reserves a0, so integer params start at a1, then even a2..a3; floats at fa0, fa1..fa2; big arg indirect in a4.
+    assert_true(|voc|::reg_eq(bufs.locs_out[0u64].register, |na|::reg_riscv_x(11u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[1u64].register, |na|::reg_riscv_x(12u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[2u64].register, |na|::reg_riscv_x(13u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[3u64].register, |na|::reg_riscv_f(10u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[4u64].register, |na|::reg_riscv_f(11u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[5u64].register, |na|::reg_riscv_f(12u8)));
+    assert_true(bufs.locs_out[6u64].kind == |voc|::LOC_INDIRECT && |voc|::reg_eq(bufs.locs_out[6u64].register, |na|::reg_riscv_x(14u8)));
+    assert_true(bufs.locs_out[6u64].has_copy_stack_offset && bufs.locs_out[6u64].copy_stack_byte_offset == 0u32);
+    assert_true(bufs.locs_out[7u64].kind == |voc|::LOC_INDIRECT && |voc|::reg_eq(bufs.locs_out[7u64].register, |na|::reg_riscv_x(10u8)));
+
+    // 9th float overflows to a0, forcing 16B-aligned integer to skip odd a1 -> a2..a3; 2-member f32 HFA result uses fa0..fa1.
+    let rv_f_ovf: [|voc|::ValueShape; 10] = [
+        f64_s,
+        f64_s,
+        f64_s,
+        f64_s,
+        f64_s,
+        f64_s,
+        f64_s,
+        f64_s,
+        f64_s,
+        i128_s
+    ];
+    let rv_hfa2_f32: |voc|::ValueShape = |voc|::shape_hfa(4u16, 2u8);
+    let rv_ovf_plan: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_RISCV_LP64D,
+        @rv_f_ovf[..],
+        true,
+        rv_hfa2_f32,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(rv_ovf_plan.error == |cpe|::PLAN_OK);
+    assert_true(|voc|::reg_eq(bufs.locs_out[8u64].register, |na|::reg_riscv_x(10u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[9u64].register, |na|::reg_riscv_x(12u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[10u64].register, |na|::reg_riscv_x(13u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[11u64].register, |na|::reg_riscv_f(10u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[12u64].register, |na|::reg_riscv_f(11u8)));
+
+    let rv_bad_hfa3: [|voc|::ValueShape; 1] = [|voc|::shape_hfa(4u16, 3u8)];
+    let rv_bad_hfa_res: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_RISCV_LP64D,
+        @rv_bad_hfa3[..],
+        false,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(rv_bad_hfa_res.error == |cpe|::PLAN_ERR_BAD_RISCV_HFA);
+
+    let sc_rv_p: [|voc|::ValueShape; 6] = [i64_s, i64_s, i64_s, i64_s, i64_s, i64_s];
+    let sc_rv: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_LINUX_SYSCALL_RISCV64,
+        @sc_rv_p[..],
+        true,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(sc_rv.error == |cpe|::PLAN_OK && sc_rv.clobber_count == 7u64);
+    assert_true(sc_rv.entry_control.kind == |voc|::ENTRY_CTRL_SUPERVISOR_CALL && |voc|::reg_eq(sc_rv.entry_control.number_register, |na|::reg_riscv_x(17u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[0u64].register, |na|::reg_riscv_x(10u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[5u64].register, |na|::reg_riscv_x(15u8)));
+    assert_true(|voc|::reg_eq(bufs.locs_out[6u64].register, |na|::reg_riscv_x(10u8)));
+
+    let sc_rv_bad_cap: [|voc|::ValueShape; 7] = [i64_s, i64_s, i64_s, i64_s, i64_s, i64_s, i64_s];
+    let sc_rv_cap_err: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_LINUX_SYSCALL_RISCV64,
+        @sc_rv_bad_cap[..],
+        false,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(sc_rv_cap_err.error == |cpe|::PLAN_ERR_SYSCALL_CAPACITY);
 }
 
 public machine test_boundary_plans_and_generated_entry_evidence(
