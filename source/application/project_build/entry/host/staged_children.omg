@@ -26,7 +26,7 @@ public data Member [copy] {
 
 public data Captured [copy] {
     case Bundled(member: Member);
-    case Path(alias: |views|::FieldSpan, locator: |views|::FieldSpan, saved: |views|::FieldSpan);
+    case Path(alias: |views|::FieldSpan, locator: |views|::FieldSpan, saved: |views|::FieldSpan, directory: |views|::FieldSpan);
 }
 
 public data Workspace {
@@ -126,7 +126,7 @@ public machine retain_path(
             ),
         _ -> false
     };
-    retain_selected(host, slot, marker, alias, valid, child, dependencies, text, work)
+    retain_selected(host, slot, marker, alias, valid, member, child, dependencies, text, work)
 }
 
 // The source host already checked the authored walk for links and retained
@@ -158,7 +158,7 @@ public machine retain_external(
             ),
         _ -> false
     };
-    retain_selected(host, slot, marker, alias, valid, child, dependencies, text, work)
+    retain_selected(host, slot, marker, alias, valid, member, child, dependencies, text, work)
 }
 
 // Read the issued absolute spelling backwards. Each ".." cancels one
@@ -217,6 +217,7 @@ machine retain_selected(
     marker: |handles|::MintedMarker,
     alias: |views|::FieldSpan,
     valid: bool,
+    member: @[u8],
     child: |receiver|::Invocation,
     dependencies: u64,
     text: @[u8],
@@ -241,17 +242,21 @@ machine retain_selected(
                     // Keep the raw bytes until planning. A changed issuer
                     // cannot redirect an already evaluated child.
                     let saved: |codec|::WriteResult = |codec|::write_bytes(@mutable work.names[..], start, @host.text[first..end]);
-                    transition saved.ok {
+                    // The cursor will be reused before planning. Keep the
+                    // acquired directory beside the original request bytes.
+                    let directory: |codec|::WriteResult = |codec|::write_bytes(@mutable work.names[..], saved.next_pos, member);
+                    transition saved.ok && directory.ok {
                         false -> {
                             reset(work);
                             Result::Capacity
                         },
                         true -> {
-                            work.used = saved.next_pos;
+                            work.used = directory.next_pos;
                             let source: Captured = Captured::Path {
                                 alias: alias,
                                 locator: locator,
-                                saved: |views|::FieldSpan { offset: start, length: end - first }
+                                saved: |views|::FieldSpan { offset: start, length: end - first },
+                                directory: |views|::FieldSpan { offset: saved.next_pos, length: member.length }
                             };
                             retain_name(slot, marker, source, child, dependencies, text, work)
                         }
@@ -334,12 +339,13 @@ machine matches_source(
 ) -> bool {
     match source {
         Captured::Bundled { .. } -> row.source in |requests|::Source::Bundled,
-        Captured::Path { alias, locator, saved } -> {
+        Captured::Path { alias, locator, saved, directory } -> {
             let first: u64 = alias.offset;
             let end: u64 = locator.offset +| locator.length;
             row.source in |requests|::Source::Path && row.revision.length == 0 && row.package_name.length == 0 && row.alias.offset == first && row.alias.length == alias.length
                 && locator.offset == row.locator.offset && locator.length == row.locator.length && first < end && end <= host.used && end <= host.text.length
-                && |views|::view_bytes_equal(names, saved, @host.text[first..end])
+                && |views|::view_bytes_equal(names, saved, @host.text[first..end]) && directory.offset == saved.offset +| saved.length && directory.length != 0
+                && directory.offset <= names.length && directory.length <= names.length - directory.offset
         }
     }
 }

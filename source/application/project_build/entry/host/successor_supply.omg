@@ -116,14 +116,11 @@ machine matches_registration(
                             transition |children|::installed(work, index) {
                                 |children|::Member::Unavailable -> false,
                                 |children|::Member::Installed { directory, package_key,.. } ->
-                                    directory < inventory.length && |identity|::matches(
-                                        @package_key,
-                                        library,
-                                        inventory[directory],
-                                        bytes,
-                                        |project|::PRODUCT_VARIANT_PACKAGE,
-                                        locator
-                                    )
+                                    directory < inventory.length && |views|::view_bytes_equal(
+                                        @row.package_digest.bytes[..],
+                                        |views|::FieldSpan { offset: 0, length: 32 },
+                                        @package_key[..]
+                                    ) && |identity|::matches(@package_key, library, inventory[directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, locator)
                             }
                         }
                     }
