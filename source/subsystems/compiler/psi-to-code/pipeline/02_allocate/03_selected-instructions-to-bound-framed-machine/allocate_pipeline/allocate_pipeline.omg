@@ -1912,7 +1912,8 @@ public machine allocate_selected_instructions(
         let count: u64 = ((inst.local_storage_bytes as u64) + 7) >> 3;
         transition {
             inst.opcode != |selected_ir|::SEL_OP_FRAME_ADDRESS -> count == 0,
-            count == 0 || first > 510 || count > 510 - first || inst.destination_vreg == 0 || inst.source_left_vreg != 0 || inst.source_right_vreg != 0 -> false,
+            count == 0 || first > |bound_ir|::MAX_FRAME_SLOTS || count > |bound_ir|::MAX_FRAME_SLOTS - first || inst.destination_vreg == 0 || inst.source_left_vreg != 0 || inst.source_right_vreg != 0 ->
+                false,
             _ -> {
                 state.spill_slot_count = first + count;
                 $displacement = (first * 8) as u32;
@@ -2210,20 +2211,16 @@ public machine allocate_selected_instructions(
                                                     site: func_index
                                                 },
                                             _ -> {
-                                                let spill_bytes: u64 = match
-                                                state.spill_slot_count <= 1024u64 {
-                                                    true -> state.spill_slot_count * 8u64, false -> 8192u64
-                                                }
-                                                ;
+                                                let spill_bytes: u64 = state.spill_slot_count *| 8u64;
                                                 let callee_save_bytes: u64 = state.callee_save_bytes as u64;
                                                 let link_save_bytes: u64 = match
                                                 state.has_calls && src.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
                                                     true -> 16u64, false -> 0u64
                                                 }
                                                 ;
-                                                let raw_frame: u64 = spill_bytes + callee_save_bytes + link_save_bytes;
+                                                let raw_frame: u64 = spill_bytes +| callee_save_bytes +| link_save_bytes;
                                                 let aligned_res: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(raw_frame, FRAME_ALIGN_BYTES);
-                                                transition !aligned_res.ok {
+                                                transition !aligned_res.ok || aligned_res.value > |bound_ir|::MAX_FRAME_BYTES {
                                                     true -> AllocStepResult {
                                                             status: |bound_ir|::ALLOC_REFUSAL_FRAME_ALIGNMENT,
                                                             site: func_index

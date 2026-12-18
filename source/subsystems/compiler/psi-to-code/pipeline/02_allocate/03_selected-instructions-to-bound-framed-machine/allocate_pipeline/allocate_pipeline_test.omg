@@ -168,6 +168,36 @@ public machine test_allocate_x86_64_sysv_and_win64_registers_and_frames(
     require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound));
 }
 
+public machine test_frame_homes_keep_their_full_extents(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
+    bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3,
+        local_storage_bytes: 8193,
+        ..
+    };
+    bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4,
+        local_storage_bytes: 16,
+        ..
+    };
+    let valid: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.instructions[1].memory_offset == bufs.bound.instructions[0].memory_offset +| 8200);
+    require_ok(bufs.bound.functions[0].frame_size_bytes >= 8216 && |bound_ir|::bound_program_frames_aligned_16(@bufs.bound));
+    bufs.selected.instructions[1].local_storage_bytes = 24576;
+    let overflow: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(overflow != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
+}
+
 public machine test_allocate_branch_with_crash_terminator(
     bufs: @mutable AllocateTestBuffers
 )
