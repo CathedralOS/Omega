@@ -106,7 +106,6 @@ impl<'a> Storage<'a> {
     }
 
     /// What one reaching store supplies to the place asked about.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::storage::places) fn supplied(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -784,7 +783,6 @@ impl<'a> Storage<'a> {
     /// element": it "names no canonical sum and keys no case fact"
     /// (structural_access.md, case observation), so its true edge
     /// establishes nothing either.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::storage::places) fn case_on_edge(
         &self,
         references: &mut DescriptorAnalysis<'a>,

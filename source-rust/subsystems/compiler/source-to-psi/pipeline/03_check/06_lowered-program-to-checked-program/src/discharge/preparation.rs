@@ -197,7 +197,6 @@ pub(crate) struct JoinDecisions<'a> {
 impl PreparedMachine<'_, '_> {
     /// Decides every arrival of this machine's joins into `decided`
     /// (`joins::check`) and returns the weakened joins.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn check_joins(
         &mut self,
         tables: &mut MachineTables,

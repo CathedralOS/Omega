@@ -21,7 +21,6 @@ impl<'a> Storage<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::storage::places) fn reaching_with_solved(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -348,7 +347,6 @@ impl<'a> Storage<'a> {
             })
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::storage::places) fn reaching_supply_with_solved(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -686,7 +684,6 @@ impl<'a> Storage<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::storage::places) fn reaching_backing_supply_with_solved(
         &self,
         references: &mut DescriptorAnalysis<'a>,

@@ -977,7 +977,6 @@ impl Prover<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn try_guided_assignment(
         &self,
         prep: &AssignmentPrep,
@@ -1409,7 +1408,6 @@ impl Prover<'_> {
         }))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn fill_disjunction_join_outputs(
         &self,
         values: &mut ValueRows<Option<ScalarTerm>>,
@@ -1573,7 +1571,6 @@ impl Prover<'_> {
         changed
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn assign_arm_equalities(
         &self,
         prop: &Proposition,

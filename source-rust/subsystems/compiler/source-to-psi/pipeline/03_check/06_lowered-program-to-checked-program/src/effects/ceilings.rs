@@ -1733,7 +1733,6 @@ fn tail_contribution(
 /// ceiling (`contain`). Both reach their callee's envelope the same way. An
 /// invocation row first takes the reach the static analysis applied to it
 /// (`applied`).
-#[allow(clippy::too_many_arguments)]
 fn contribution(
     elaboration: &terminal_check_tables::program::Elaboration,
     context: &Calls<'_>,

@@ -1000,7 +1000,6 @@ impl<'a> super::super::Storage<'a> {
     /// argument order, each claiming its `Loan` row created at `before`.
     /// `call` is the invocation site and callee when the construct is a
     /// call; anything else may not lend.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn lent(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -1239,7 +1238,6 @@ impl<'a> super::super::Storage<'a> {
         Ok((block, position))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn reference_loan(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,

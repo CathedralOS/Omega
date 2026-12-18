@@ -629,7 +629,6 @@ impl<'a> Prover<'a> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn saturating_binary_definition(
         &mut self,
         axiom: usize,

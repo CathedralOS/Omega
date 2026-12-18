@@ -194,7 +194,6 @@ impl Definitions {
 
     /// Both sides of an equality as cases of one data declaration, each
     /// applied to all of its fields.
-    #[allow(clippy::type_complexity)]
     pub(super) fn cases(
         &self,
         arena: &TermArena,

@@ -1042,7 +1042,6 @@ pub(crate) fn writes(
     Ok(writes)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn cleanup_argument_backing(
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     caller: &terminal_psi::TerminalMachine,
@@ -1128,7 +1127,6 @@ fn incoming_view_write_backing(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn local_access_formation_backing(
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     caller: &terminal_psi::TerminalMachine,

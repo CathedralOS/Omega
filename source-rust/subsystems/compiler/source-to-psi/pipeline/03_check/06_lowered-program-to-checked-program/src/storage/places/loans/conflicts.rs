@@ -8,7 +8,6 @@ impl<'a> super::super::Storage<'a> {
     /// liveness can propose a release, but cannot itself return custody.
     /// Only an authenticated transported descriptor may use an exclusive
     /// loan; a shared loan permits observation but no write through any alias.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn uses_retained_loan(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -235,7 +234,6 @@ impl<'a> super::super::Storage<'a> {
     /// Whether one prepared storage effect at `at` conflicts with a retained
     /// loan: a read of exclusively lent storage, or a change of lent storage,
     /// not made through a descriptor the loan authorizes.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepared_conflict(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -535,7 +533,6 @@ impl<'a> super::super::Storage<'a> {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn authorized_cleanup_reference(
         &self,
         loan: &Formed,

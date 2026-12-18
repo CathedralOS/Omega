@@ -34,7 +34,6 @@ use terminal_check_tables::{
 };
 use terminal_psi::{TerminalMachine, TerminalModule, Terminator};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn machine(
     formed: formation::FormedModule<'_>,
     owned_formed: Option<Checked<crate::FormedMachine>>,
@@ -103,7 +102,6 @@ pub(super) fn machine(
 
 /// `analyses` belongs to `prepared`'s module (`finish_discharge` verifies this),
 /// so checks below reuse the module's shared descriptor analyses.
-#[allow(clippy::too_many_arguments)]
 fn check_prepared_machine(
     mut prepared: PreparedMachine<'_, '_>,
     analyses: &terminal_semantics::ModuleAnalyses<'_>,

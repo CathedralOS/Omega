@@ -12,7 +12,6 @@ use super::*;
 /// The search states a goal about named unknowns, so each case declares its
 /// indices and payload values as unknown integers, proves the goal about
 /// them, and then turns them into the binders of the case's lemma.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn prove_family(
     arena: &mut TermArena,
     checked_signature: &Signature,
@@ -470,7 +469,6 @@ pub(super) struct Extras<'s> {
     pub(super) families: &'s [mathematical_kernel::DeclaredIndexedData],
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The first `upto` variables of a frame of `count` as an induction's new
 /// binders name them. `between` binders stand between the frame and the
 /// variables bound again (`others`): the motive's one, or a case's fields

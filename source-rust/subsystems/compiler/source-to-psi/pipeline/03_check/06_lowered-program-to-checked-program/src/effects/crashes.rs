@@ -70,7 +70,6 @@ use terminal_semantics::descriptor_results::DescriptorAnalysis;
 /// The storage a crash goal reads, and the descriptor results it reads with.
 type Observed<'s, 'a> = (&'s Storage<'a>, &'s mut DescriptorAnalysis<'a>);
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn coverage_goal<'a>(
     module: &TerminalModule,
     lowered: &TerminalMachine,
@@ -169,7 +168,6 @@ fn route(routes: &[CrashRouteBucket], cause: CrashCause) -> Option<Proposition> 
 
 /// A trapping primitive supplies its definedness guard; other operations
 /// use their exact invocation row and public crash contract.
-#[allow(clippy::too_many_arguments)]
 fn operation_site<'a>(
     module: &TerminalModule,
     lowered: &TerminalMachine,
@@ -279,7 +277,6 @@ fn operation_site<'a>(
 /// requirements. The call's retained crash continuations are checked against
 /// that contract when the call is admitted (`minted`); the route is judged
 /// from the contract itself, where each storage observation can be read.
-#[allow(clippy::too_many_arguments)]
 fn call_site<'a>(
     module: &TerminalModule,
     lowered: &TerminalMachine,
@@ -325,7 +322,6 @@ fn call_site<'a>(
 
 /// The guard of a block site: a `Crash` terminator's clauses, or a no-normal
 /// call's callee route.
-#[allow(clippy::too_many_arguments)]
 fn block_site<'a>(
     module: &TerminalModule,
     lowered: &TerminalMachine,
@@ -649,7 +645,6 @@ impl IncomingCalls {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn narrow_undeclared_machine<'module>(
     scope: &'module crate::formation::ContractCheckingScope<'_>,
     analyses: &std::sync::OnceLock<crate::InferenceAnalyses<'module>>,

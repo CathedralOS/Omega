@@ -335,7 +335,6 @@ impl DominanceRowIndex {
 }
 
 /// What one arrival knows that the join does not, in the join's scope.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn describe(
     lowered: &TerminalMachine,
     id: MachineId,

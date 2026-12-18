@@ -518,7 +518,6 @@ impl<'a> Storage<'a> {
     /// returned resting on each such name, and the caller proves it true at
     /// the point (`CaseGoal`).
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::storage::places) fn judged(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -545,7 +544,6 @@ impl<'a> Storage<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::storage::places) fn judged_with_pool(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -743,7 +741,6 @@ impl<'a> Storage<'a> {
     /// Returns `Ok(Ok(None))` when structure alone establishes the case,
     /// `Ok(Ok(Some(name)))` when `name == true` must be proved from live facts,
     /// or `Ok(Err(_))` when the case is ruled out or unestablished.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn judge_irrefutable_case(
         &self,
         references: &mut DescriptorAnalysis<'a>,

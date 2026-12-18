@@ -346,7 +346,6 @@ impl<'machine> Analysis<'machine> {
 /// searching unrelated dominating facts that were already present before the
 /// branch: if an unrelated component were already contradictory, `refuted_before`
 /// would suppress the warning anyway.
-#[allow(clippy::too_many_arguments)]
 fn refutation_entry(
     context: &PropositionContext,
     graph: &Graph,
