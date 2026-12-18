@@ -84,6 +84,13 @@ pub(super) fn collect_from(
     let mut pending = Vec::with_capacity(1 + callable_invocations.roots.len());
     pending.push(entry);
     pending.extend(callable_invocations.roots.iter().copied());
+    let protocols = &source.protocol;
+    let protocols_sorted = protocols.functions.is_sorted_by_key(|frame| frame.machine);
+    let frames_sorted = source
+        .frame
+        .functions
+        .is_sorted_by_key(|frame| frame.machine);
+    let mut foreign_call_plans = None;
     let mut frame_floating_control = false;
     let mut opaque_control = false;
     while let Some(machine) = pending.pop() {
@@ -97,29 +104,15 @@ pub(super) fn collect_from(
         let origin = origins.function(machine).ok_or(Error::Mismatch(
             "interrupt callee lacks physical CPU origins",
         ))?;
-        let protocols = &source.protocol;
-        let machine_slot = usize::try_from(machine.get().saturating_sub(1)).ok();
-        let frame = machine_slot
-            .and_then(|slot| protocols.functions.get(slot))
-            .filter(|frame| frame.machine == machine)
-            .or_else(|| {
-                protocols
-                    .functions
-                    .iter()
-                    .find(|frame| frame.machine == machine)
-            })
-            .ok_or(Error::Mismatch(
-                "entry callee lacks its actual frame protocol",
-            ))?;
-        let frame_layout = machine_slot
-            .and_then(|slot| source.frame.functions.get(slot))
-            .filter(|frame| frame.machine == machine)
-            .or_else(|| {
-                source
-                    .frame
-                    .functions
-                    .iter()
-                    .find(|frame| frame.machine == machine)
+        let frame = find_machine_entry(&protocols.functions, protocols_sorted, machine, |frame| {
+            frame.machine
+        })
+        .ok_or(Error::Mismatch(
+            "entry callee lacks its actual frame protocol",
+        ))?;
+        let frame_layout =
+            find_machine_entry(&source.frame.functions, frames_sorted, machine, |frame| {
+                frame.machine
             })
             .ok_or(Error::Mismatch(
                 "entry callee lacks its actual frame layout",
@@ -232,21 +225,26 @@ pub(super) fn collect_from(
                     footprint.decoded(model, encoded)?;
                     continue;
                 }
-                let plans = body.foreign_call_plans();
-                let mut calls = plans.calls.iter().filter(|call| {
-                    call.machine == machine && call.record.instruction == row.instruction
-                });
-                let call = &calls
-                    .next()
-                    .ok_or(Error::Unsupported(
-                        "interrupt indirect call lacks admitted provider state",
-                    ))?
-                    .record;
-                if calls.next().is_some() {
-                    return Err(Error::Mismatch(
-                        "interrupt indirect call has ambiguous physical source",
-                    ));
-                }
+                let call = match foreign_call_plans
+                    .get_or_insert_with(|| {
+                        UniqueKeyLookup::new(&body.foreign_call_plans().calls, |call| {
+                            (call.machine, call.record.instruction)
+                        })
+                    })
+                    .find_unique((machine, row.instruction))
+                {
+                    Ok(call) => &call.record,
+                    Err(UniqueKeyLookupError::Missing) => {
+                        return Err(Error::Unsupported(
+                            "interrupt indirect call lacks admitted provider state",
+                        ));
+                    }
+                    Err(UniqueKeyLookupError::Ambiguous) => {
+                        return Err(Error::Mismatch(
+                            "interrupt indirect call has ambiguous physical source",
+                        ));
+                    }
+                };
                 if !call.call.callbacks.is_empty() {
                     return Err(Error::Unsupported(
                         "interrupt provider callback closure has no retained state footprint",
@@ -548,6 +546,90 @@ fn direct_call_effects(architecture: target::Architecture) -> Result<StateEffect
             ),
         )
     })
+}
+
+fn find_machine_entry<T>(
+    rows: &[T],
+    sorted: bool,
+    machine: MachineId,
+    key: fn(&T) -> MachineId,
+) -> Option<&T> {
+    if let Some(slot) = usize::try_from(machine.get().saturating_sub(1)).ok()
+        && let Some(row) = rows.get(slot)
+        && key(row) == machine
+    {
+        return Some(row);
+    }
+    if sorted {
+        let start = rows.partition_point(|row| key(row) < machine);
+        rows.get(start).filter(|row| key(row) == machine)
+    } else {
+        rows.iter().find(|row| key(row) == machine)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UniqueKeyLookupError {
+    Missing,
+    Ambiguous,
+}
+
+enum UniqueKeyLookup<'a, T, K> {
+    SmallLinear(&'a [T], fn(&T) -> K),
+    DirectSorted(&'a [T], fn(&T) -> K),
+    SortedIndex(Vec<&'a T>, fn(&T) -> K),
+}
+
+impl<'a, T, K: Ord + Copy> UniqueKeyLookup<'a, T, K> {
+    const LINEAR_THRESHOLD: usize = 8;
+
+    fn new(rows: &'a [T], key: fn(&T) -> K) -> Self {
+        if rows.len() <= Self::LINEAR_THRESHOLD {
+            return Self::SmallLinear(rows, key);
+        }
+        if rows.is_sorted_by_key(key) {
+            return Self::DirectSorted(rows, key);
+        }
+        let mut indexed: Vec<&'a T> = rows.iter().collect();
+        indexed.sort_unstable_by_key(|row| key(row));
+        Self::SortedIndex(indexed, key)
+    }
+
+    fn find_unique(&self, target: K) -> Result<&'a T, UniqueKeyLookupError> {
+        match self {
+            Self::SmallLinear(rows, key) => {
+                let mut matches = rows.iter().filter(|row| key(row) == target);
+                let first = matches.next().ok_or(UniqueKeyLookupError::Missing)?;
+                if matches.next().is_some() {
+                    return Err(UniqueKeyLookupError::Ambiguous);
+                }
+                Ok(first)
+            }
+            Self::DirectSorted(rows, key) => {
+                let start = rows.partition_point(|row| key(row) < target);
+                let first = rows
+                    .get(start)
+                    .filter(|row| key(row) == target)
+                    .ok_or(UniqueKeyLookupError::Missing)?;
+                if rows.get(start + 1).is_some_and(|row| key(row) == target) {
+                    return Err(UniqueKeyLookupError::Ambiguous);
+                }
+                Ok(first)
+            }
+            Self::SortedIndex(rows, key) => {
+                let start = rows.partition_point(|row| key(row) < target);
+                let first = rows
+                    .get(start)
+                    .copied()
+                    .filter(|row| key(row) == target)
+                    .ok_or(UniqueKeyLookupError::Missing)?;
+                if rows.get(start + 1).is_some_and(|row| key(row) == target) {
+                    return Err(UniqueKeyLookupError::Ambiguous);
+                }
+                Ok(first)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
