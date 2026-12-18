@@ -1954,3 +1954,164 @@ public machine test_sort_control_overrides_heapsort_and_lookup()
         }
     }
 }
+
+machine fill_descending_overrides(
+    entries: @mutable [|bflip|::ControlOverrideEntry],
+    template: |bflip|::EncodedControlAlternatives,
+    count: u64,
+    idx: u64
+)
+    requires count <= entries.length && count <= 1000u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let id: u32 = ((count - idx) * 2u64) as u32;
+            entries[idx] = |bflip|::ControlOverrideEntry { instruction_id: id, alternatives: template };
+            fill_descending_overrides(entries, template, count, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine verify_even_sorted_overrides(
+    entries: @[|bflip|::ControlOverrideEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= entries.length && count <= 1000u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let expected: u32 = ((idx + 1u64) * 2u64) as u32;
+            transition entries[idx].instruction_id == expected {
+                true -> verify_even_sorted_overrides(entries, count, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine test_branch_flip_heapsort_backedges_and_fallthrough_guards()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+{
+    let base_alt: |bflip|::EncodedBranchAlternative = |bflip|::EncodedBranchAlternative {
+        alternative_family: |bflip|::FAMILY_CONDITIONAL_BRANCH_U64_LESS_THAN,
+        alternative_variant: 0u32,
+        field: |bflip|::FIELD_RELATIVE8,
+        byte_length: 2u8,
+        bytes: [0x72u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    };
+    let base_ctrl: |bflip|::EncodedControlAlternatives = |bflip|::EncodedControlAlternatives {
+        baseline: base_alt,
+        has_widened: false,
+        widened: base_alt,
+        has_shortened: false,
+        shortened: base_alt
+    };
+    let flipped: |bflip|::OptControlAlternatives = |entrypoints|::pgo_layout_invert_control_alternatives(
+        |bflip|::ARCH_X86_64,
+        base_ctrl,
+        |bflip|::PRED_U64_GREATER_OR_EQUAL_V1
+    );
+    require_ok(flipped.some && flipped.alternatives.baseline.bytes[0u64] == 0x73u8);
+
+    // 1. Heapsort 80 descending override entries, then verify O(N) already-sorted idempotence.
+    mutable overrides: [|bflip|::ControlOverrideEntry; 88];
+    fill_descending_overrides(@mutable overrides[..], flipped.alternatives, 80u64, 0u64);
+    |entrypoints|::pgo_layout_sort_control_overrides(@mutable overrides[..], 80u64);
+    require_ok(verify_even_sorted_overrides(@overrides[..], 80u64, 0u64));
+    |entrypoints|::pgo_layout_sort_control_overrides(@mutable overrides[..], 80u64);
+    require_ok(verify_even_sorted_overrides(@overrides[..], 80u64, 0u64));
+
+    // 2. Extend with disjoint backedge overrides (odd IDs) and verify sorted O(log N) lookup.
+    let backedges: [|bflip|::ControlOverrideEntry; 3] = [
+        |bflip|::ControlOverrideEntry { instruction_id: 161u32, alternatives: base_ctrl },
+        |bflip|::ControlOverrideEntry { instruction_id: 1u32, alternatives: base_ctrl },
+        |bflip|::ControlOverrideEntry { instruction_id: 75u32, alternatives: base_ctrl }
+    ];
+    let merged: |bflip|::OptOverrideCount = |entrypoints|::pgo_layout_extend_backedge_overrides(@mutable overrides[..], 80u64, @backedges[..], 3u64);
+    require_ok(merged.ok && merged.count == 83u64);
+    require_ok(overrides[0u64].instruction_id == 1u32 && overrides[82u64].instruction_id == 161u32);
+
+    // Duplicate backedge instruction_id fails closed.
+    let dup_backedge: [|bflip|::ControlOverrideEntry; 1] = [|bflip|::ControlOverrideEntry { instruction_id: 75u32, alternatives: base_ctrl }];
+    let dup_res: |bflip|::OptOverrideCount = |entrypoints|::pgo_layout_extend_backedge_overrides(@mutable overrides[..], 83u64, @dup_backedge[..], 1u64);
+    require_ok(!dup_res.ok && dup_res.count == 83u64);
+
+    // Capacity overflow fails closed (capacity 88, 83 + 6 = 89 > 88).
+    let overflow_backedges: [|bflip|::ControlOverrideEntry; 6] = [
+        |bflip|::ControlOverrideEntry { instruction_id: 201u32, alternatives: base_ctrl },
+        |bflip|::ControlOverrideEntry { instruction_id: 203u32, alternatives: base_ctrl },
+        |bflip|::ControlOverrideEntry { instruction_id: 205u32, alternatives: base_ctrl },
+        |bflip|::ControlOverrideEntry { instruction_id: 207u32, alternatives: base_ctrl },
+        |bflip|::ControlOverrideEntry { instruction_id: 209u32, alternatives: base_ctrl },
+        |bflip|::ControlOverrideEntry { instruction_id: 211u32, alternatives: base_ctrl }
+    ];
+    let overflow_res: |bflip|::OptOverrideCount = |entrypoints|::pgo_layout_extend_backedge_overrides(
+        @mutable overrides[..],
+        83u64,
+        @overflow_backedges[..],
+        6u64
+    );
+    require_ok(!overflow_res.ok && overflow_res.count == 83u64);
+
+    // 3. O(log N) lookup against sorted base table + sorted overrides + empty-override fast path.
+    let sorted_base: [|bflip|::ControlOverrideEntry; 3] = [
+        |bflip|::ControlOverrideEntry { instruction_id: 2u32, alternatives: base_ctrl },
+        |bflip|::ControlOverrideEntry { instruction_id: 99u32, alternatives: base_ctrl },
+        |bflip|::ControlOverrideEntry { instruction_id: 500u32, alternatives: base_ctrl }
+    ];
+    let hit_override: |bflip|::OptControlAlternatives = |entrypoints|::pgo_layout_resolved_controls_get_sorted(
+        @sorted_base[..],
+        3u64,
+        @overrides[..],
+        83u64,
+        2u32
+    );
+    require_ok(hit_override.some && hit_override.alternatives.baseline.bytes[0u64] == 0x73u8);
+    let hit_base: |bflip|::OptControlAlternatives = |entrypoints|::pgo_layout_resolved_controls_get_sorted(@sorted_base[..], 3u64, @overrides[..], 83u64, 99u32);
+    require_ok(hit_base.some && hit_base.alternatives.baseline.bytes[0u64] == 0x72u8);
+    let hit_empty_overrides: |bflip|::OptControlAlternatives = |entrypoints|::pgo_layout_resolved_controls_get_sorted(
+        @sorted_base[..],
+        3u64,
+        @overrides[..],
+        0u64,
+        500u32
+    );
+    require_ok(hit_empty_overrides.some && hit_empty_overrides.alternatives.baseline.bytes[0u64] == 0x72u8);
+    let miss_sorted: |bflip|::OptControlAlternatives = |entrypoints|::pgo_layout_resolved_controls_get_sorted(
+        @sorted_base[..],
+        3u64,
+        @overrides[..],
+        83u64,
+        777u32
+    );
+    require_ok(!miss_sorted.some);
+
+    // 4. Sorted deduplicated fallthrough guards (monotonic append, mid-insert, dedup, overflow).
+    mutable guards: [u32; 4];
+    require_ok(!|entrypoints|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 0u64, 20u32));
+    let g1: |bflip|::OptOverrideCount = |entrypoints|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 0u64, 20u32);
+    require_ok(g1.ok && g1.count == 1u64);
+    let g2: |bflip|::OptOverrideCount = |entrypoints|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 1u64, 40u32);
+    require_ok(g2.ok && g2.count == 2u64);
+    let g3: |bflip|::OptOverrideCount = |entrypoints|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 2u64, 10u32);
+    require_ok(g3.ok && g3.count == 3u64);
+    let g4: |bflip|::OptOverrideCount = |entrypoints|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 3u64, 20u32);
+    require_ok(g4.ok && g4.count == 3u64);
+    let g5: |bflip|::OptOverrideCount = |entrypoints|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 3u64, 30u32);
+    require_ok(g5.ok && g5.count == 4u64);
+    require_ok(guards[0u64] == 10u32 && guards[1u64] == 20u32 && guards[2u64] == 30u32 && guards[3u64] == 40u32);
+    require_ok(|entrypoints|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 4u64, 10u32));
+    require_ok(|entrypoints|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 4u64, 30u32));
+    require_ok(!|entrypoints|::pgo_layout_is_fallthrough_guard_sorted(@guards[..], 4u64, 25u32));
+    // Capacity overflow fails closed while duplicate at full capacity still succeeds idempotently.
+    let g_dup_full: |bflip|::OptOverrideCount = |entrypoints|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 4u64, 30u32);
+    require_ok(g_dup_full.ok && g_dup_full.count == 4u64);
+    let g_overflow: |bflip|::OptOverrideCount = |entrypoints|::pgo_layout_record_fallthrough_guard_sorted(@mutable guards[..], 4u64, 50u32);
+    require_ok(!g_overflow.ok && g_overflow.count == 4u64);
+}

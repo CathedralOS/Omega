@@ -76,6 +76,11 @@ public data OptInstructionWord [copy] {
     word: u32;
 }
 
+public data OptOverrideCount [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine empty_branch_alternative(
 ) -> EncodedBranchAlternative {
     EncodedBranchAlternative {
@@ -315,6 +320,7 @@ public machine invert_control_alternatives(
 const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
 
 // Sort control-alternative override entries by `instruction_id` in ascending order
+// using an O(N) already-sorted fast path and O(N log N) in-place max-heapsort
 // (mirrors `ResolvedControls::with_overrides`).
 public machine sort_control_overrides(
     overrides: @mutable [ControlOverrideEntry],
@@ -438,7 +444,49 @@ public machine sort_control_overrides(
     }
 }
 
-// Binary search sorted PGO overrides, falling back to the immutable stage-11 base table
+machine binary_search_overrides(
+    entries: @[ControlOverrideEntry],
+    low_index: u64,
+    span: u64,
+    target_id: u32
+) -> OptControlAlternatives
+    requires low_index <= entries.length && span <= entries.length - low_index
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= entries.length - low_index {
+                true -> {
+                    let remaining_after_half: u64 = span - half;
+                    transition remaining_after_half >= 1u64 {
+                        true -> {
+                            let mid_index: u64 = low_index + half;
+                            let right_span: u64 = remaining_after_half - 1u64;
+                            let entry: ControlOverrideEntry = entries[mid_index];
+                            transition {
+                                entry.instruction_id == target_id -> OptControlAlternatives { some: true, alternatives: entry.alternatives },
+                                target_id < entry.instruction_id -> binary_search_overrides(entries, low_index, half, target_id),
+                                _ -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    transition next_low <= entries.length && right_span <= entries.length - next_low {
+                                        true -> binary_search_overrides(entries, next_low, right_span, target_id),
+                                        _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
+                    }
+                },
+                _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
+            }
+        },
+        _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
+    }
+}
+
+// Binary search sorted PGO overrides, falling back to an unsorted stage-11 base table
 // (mirrors `ResolvedControls::get`).
 public machine resolved_controls_get(
     base_entries: @[ControlOverrideEntry],
@@ -449,52 +497,15 @@ public machine resolved_controls_get(
 ) -> OptControlAlternatives
     requires base_count <= base_entries.length && override_count <= sorted_overrides.length
 {
-    let override_hit: OptControlAlternatives = binary_search(sorted_overrides, 0u64, override_count, instruction_id);
-    transition override_hit.some {
-        true -> override_hit,
-        _ -> linear_lookup(base_entries, base_count, instruction_id, 0u64)
-    }
-
-    machine binary_search(
-        entries: @[ControlOverrideEntry],
-        low_index: u64,
-        span: u64,
-        target_id: u32
-    ) -> OptControlAlternatives
-        requires low_index <= entries.length && span <= entries.length - low_index
-        terminates by span
-    {
-        transition span > 0u64 {
-            true -> {
-                let half: u64 = span / 2u64;
-                transition half < span && half <= entries.length - low_index {
-                    true -> {
-                        let remaining_after_half: u64 = span - half;
-                        transition remaining_after_half >= 1u64 {
-                            true -> {
-                                let mid_index: u64 = low_index + half;
-                                let right_span: u64 = remaining_after_half - 1u64;
-                                let entry: ControlOverrideEntry = entries[mid_index];
-                                transition {
-                                    entry.instruction_id == target_id -> OptControlAlternatives { some: true, alternatives: entry.alternatives },
-                                    target_id < entry.instruction_id -> binary_search(entries, low_index, half, target_id),
-                                    _ -> {
-                                        let next_low: u64 = mid_index + 1u64;
-                                        transition next_low <= entries.length && right_span <= entries.length - next_low {
-                                            true -> binary_search(entries, next_low, right_span, target_id),
-                                            _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
-                                        }
-                                    }
-                                }
-                            },
-                            _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
-                        }
-                    },
-                    _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
-                }
-            },
-            _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
-        }
+    transition override_count > 0u64 {
+        true -> {
+            let override_hit: OptControlAlternatives = binary_search_overrides(sorted_overrides, 0u64, override_count, instruction_id);
+            transition override_hit.some {
+                true -> override_hit,
+                _ -> linear_lookup(base_entries, base_count, instruction_id, 0u64)
+            }
+        },
+        false -> linear_lookup(base_entries, base_count, instruction_id, 0u64)
     }
 
     machine linear_lookup(
@@ -516,5 +527,234 @@ public machine resolved_controls_get(
             },
             _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
         }
+    }
+}
+
+// O(log N) lookup when both `sorted_overrides` and `sorted_base_entries` are sorted by
+// `instruction_id` (1:1 with `ResolvedControls::get` backed by sorted `EncodedControlIndex`).
+public machine resolved_controls_get_sorted(
+    sorted_base_entries: @[ControlOverrideEntry],
+    base_count: u64,
+    sorted_overrides: @[ControlOverrideEntry],
+    override_count: u64,
+    instruction_id: u32
+) -> OptControlAlternatives
+    requires base_count <= sorted_base_entries.length && override_count <= sorted_overrides.length
+{
+    transition override_count > 0u64 {
+        true -> {
+            let override_hit: OptControlAlternatives = binary_search_overrides(sorted_overrides, 0u64, override_count, instruction_id);
+            transition override_hit.some {
+                true -> override_hit,
+                false -> binary_search_overrides(sorted_base_entries, 0u64, base_count, instruction_id)
+            }
+        },
+        false -> binary_search_overrides(sorted_base_entries, 0u64, base_count, instruction_id)
+    }
+}
+
+// Merge rotated backedge overrides into `overrides[..override_count]` and sort by
+// `instruction_id`, failing closed on capacity overflow or duplicate instruction IDs
+// (mirrors `ResolvedControls::extend_backedges`).
+public machine extend_backedge_overrides(
+    overrides: @mutable [ControlOverrideEntry],
+    override_count: u64,
+    backedges: @[ControlOverrideEntry],
+    backedge_count: u64
+) -> OptOverrideCount
+    requires override_count <= overrides.length && backedge_count <= backedges.length
+{
+    transition backedge_count == 0u64 {
+        true -> OptOverrideCount { ok: true, count: override_count },
+        false -> {
+            let remaining_cap: u64 = overrides.length - override_count;
+            transition backedge_count > remaining_cap {
+                true -> OptOverrideCount { ok: false, count: override_count },
+                false -> {
+                    let total_count: u64 = override_count + backedge_count;
+                    append_backedges(overrides, override_count, backedges, backedge_count, 0u64);
+                    sort_control_overrides(overrides, total_count);
+                    transition has_strictly_increasing_override_ids(overrides, total_count, 1u64) {
+                        true -> OptOverrideCount { ok: true, count: total_count },
+                        false -> OptOverrideCount { ok: false, count: override_count }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_backedges(
+        dst: @mutable [ControlOverrideEntry],
+        dst_offset: u64,
+        src: @[ControlOverrideEntry],
+        count: u64,
+        index: u64
+    )
+        requires dst_offset <= dst.length && count <= dst.length - dst_offset && count <= src.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            true -> {
+                dst[dst_offset + index] = src[index];
+                append_backedges(dst, dst_offset, src, count, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine has_strictly_increasing_override_ids(
+        entries: @[ControlOverrideEntry],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires count <= entries.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            true -> {
+                transition index > 0u64 {
+                    true -> {
+                        let prev: ControlOverrideEntry = entries[index - 1u64];
+                        let cur: ControlOverrideEntry = entries[index];
+                        transition prev.instruction_id < cur.instruction_id {
+                            true -> has_strictly_increasing_override_ids(entries, count, index + 1u64),
+                            false -> false
+                        }
+                    },
+                    false -> has_strictly_increasing_override_ids(entries, count, index + 1u64)
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine lower_bound_guard_u32(
+    guards: @[u32],
+    low_index: u64,
+    span: u64,
+    target_id: u32
+) -> u64
+    requires low_index <= guards.length && span <= guards.length - low_index
+    ensures result <= guards.length
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= guards.length - low_index {
+                true -> {
+                    let remaining_after_half: u64 = span - half;
+                    transition remaining_after_half >= 1u64 {
+                        true -> {
+                            let mid_index: u64 = low_index + half;
+                            let right_span: u64 = remaining_after_half - 1u64;
+                            transition guards[mid_index] < target_id {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    transition next_low <= guards.length && right_span <= guards.length - next_low {
+                                        true -> lower_bound_guard_u32(guards, next_low, right_span, target_id),
+                                        false -> low_index
+                                    }
+                                },
+                                false -> lower_bound_guard_u32(guards, low_index, half, target_id)
+                            }
+                        },
+                        false -> low_index
+                    }
+                },
+                false -> low_index
+            }
+        },
+        false -> low_index
+    }
+}
+
+// Insert a fallthrough guard instruction ID into sorted deduplicated `guards[..guard_count]`
+// with O(1) monotonic append fast path (mirrors `ResolvedControls::record_fallthrough_guard`).
+public machine record_fallthrough_guard_sorted(
+    guards: @mutable [u32],
+    guard_count: u64,
+    instruction_id: u32
+) -> OptOverrideCount
+    requires guard_count <= guards.length
+{
+    transition guard_count == 0u64 {
+        true -> {
+            transition guards.length > 0u64 {
+                true -> {
+                    guards[0u64] = instruction_id;
+                    OptOverrideCount { ok: true, count: 1u64 }
+                },
+                false -> OptOverrideCount { ok: false, count: 0u64 }
+            }
+        },
+        false -> {
+            let last_id: u32 = guards[guard_count - 1u64];
+            transition {
+                last_id < instruction_id -> {
+                    transition guard_count < guards.length {
+                        true -> {
+                            guards[guard_count] = instruction_id;
+                            OptOverrideCount { ok: true, count: guard_count + 1u64 }
+                        },
+                        false -> OptOverrideCount { ok: false, count: guard_count }
+                    }
+                },
+                last_id == instruction_id -> OptOverrideCount { ok: true, count: guard_count },
+                _ -> {
+                    let pos: u64 = lower_bound_guard_u32(guards, 0u64, guard_count, instruction_id);
+                    transition pos < guard_count && guards[pos] == instruction_id {
+                        true -> OptOverrideCount { ok: true, count: guard_count },
+                        false -> {
+                            transition guard_count < guards.length && pos <= guard_count {
+                                true -> {
+                                    shift_guards_right(guards, pos, guard_count);
+                                    guards[pos] = instruction_id;
+                                    OptOverrideCount { ok: true, count: guard_count + 1u64 }
+                                },
+                                false -> OptOverrideCount { ok: false, count: guard_count }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_guards_right(
+        buf: @mutable [u32],
+        stop_pos: u64,
+        cursor: u64
+    )
+        requires stop_pos <= cursor && cursor < buf.length
+        terminates by cursor - stop_pos
+    {
+        transition cursor > stop_pos {
+            true -> {
+                let prev: u64 = cursor - 1u64;
+                buf[cursor] = buf[prev];
+                shift_guards_right(buf, stop_pos, prev)
+            },
+            false -> {}
+        }
+    }
+}
+
+// O(log N) membership test on sorted `guards[..guard_count]`
+// (mirrors `ResolvedControls::is_fallthrough_guard`).
+public machine is_fallthrough_guard_sorted(
+    guards: @[u32],
+    guard_count: u64,
+    instruction_id: u32
+) -> bool
+    requires guard_count <= guards.length
+{
+    transition guard_count > 0u64 {
+        true -> {
+            let pos: u64 = lower_bound_guard_u32(guards, 0u64, guard_count, instruction_id);
+            pos < guard_count && guards[pos] == instruction_id
+        },
+        false -> false
     }
 }
