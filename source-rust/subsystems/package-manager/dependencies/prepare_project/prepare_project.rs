@@ -700,7 +700,7 @@ pub(crate) fn discover_package_command_source_request(
     }) {
         return build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
     }
-    discover_local_source_request(project_root, entry_relative, entry_override)
+    discover_local_source_request(project_root, entry_relative, entry_text)
 }
 
 fn discover_local_source_request(
@@ -800,7 +800,9 @@ fn discover_local_source_request(
             override_text
         } else {
             let full_path = project_root.join(&relative_path);
-            let Ok(content) = std::fs::read_to_string(&full_path) else {
+            let Ok(content) =
+                build_consent::source_acquisition::capture::reads::discovery_text(&full_path)
+            else {
                 continue;
             };
             owned_text = content;

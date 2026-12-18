@@ -31,6 +31,7 @@ use crate::source_acquisition::tree::filesystem::{
 
 struct SharedBudget<'a> {
     root: &'a Path,
+    reads: Option<crate::source_acquisition::capture::reads::SourceReads>,
     max_entries: usize,
     row_limit: usize,
     path_byte_limit: usize,
@@ -41,9 +42,15 @@ struct SharedBudget<'a> {
 }
 
 impl<'a> SharedBudget<'a> {
-    fn new(root: &'a Path, limits: LocalSourceLimits) -> Self {
+    fn new(root: &'a Path, limits: LocalSourceLimits, policy: SourceTreePolicy) -> Self {
         Self {
             root,
+            reads: match policy {
+                SourceTreePolicy::LocalPackage => {
+                    crate::source_acquisition::capture::reads::current()
+                }
+                SourceTreePolicy::ExactMaterialized => None,
+            },
             max_entries: limits.max_entries,
             row_limit: limits.max_entries.saturating_add(1),
             path_byte_limit: SOURCE_BYTE_ABSOLUTE_LIMIT as usize,
@@ -239,7 +246,7 @@ pub(super) fn capture_members(
         ));
     }
     let root_arc = Arc::new(root_directory.try_clone().at(root)?);
-    let budget = SharedBudget::new(root, limits);
+    let budget = SharedBudget::new(root, limits, policy);
     let mut seen_scoped = SeenScopedPaths::with_capacity(request.entries().size_hint().0);
     let mut partial_ancestors: Vec<(PathBuf, platform_custody::capability::fs::Metadata)> =
         Vec::new();
@@ -732,6 +739,7 @@ fn process_child(
                 &item.leaf_name,
                 &display,
                 item.expected_opening.as_ref(),
+                budget.reads.as_ref(),
                 |len| budget.reserve_file_bytes(len),
                 limits.max_bytes,
                 scratch,
@@ -840,6 +848,7 @@ fn process_child(
                     &item.leaf_name,
                     &display,
                     Some(&opening),
+                    budget.reads.as_ref(),
                     |len| budget.reserve_file_bytes(len),
                     limits.max_bytes,
                     scratch,

@@ -186,8 +186,7 @@ fn replace_file(
             message: "replacement requires an existing regular captured source file".to_owned(),
         });
     };
-    let actual: [u8; 32] =
-        crate::source_acquisition::digest_encoder::content_identity(bytes.as_slice());
+    let actual: [u8; 32] = crate::source_acquisition::digest_encoder::content_identity(bytes);
     if &actual != expected_sha256 {
         return Err(local_source_changed(
             &captured.normalized.root.join(relative_path.as_str()),
@@ -200,7 +199,7 @@ fn replace_file(
         .and_then(|remaining| remaining.checked_add(replacement.len() as u64))
         .filter(|total| *total <= limits.max_bytes)
         .ok_or(too_many_bytes(limits.max_bytes))?;
-    if bytes.as_slice() == replacement {
+    if &**bytes == replacement {
         return Ok(*expected_sha256);
     }
     let mut proposed = Vec::new();
@@ -211,7 +210,7 @@ fn replace_file(
         }
     })?;
     proposed.extend_from_slice(replacement);
-    *bytes = proposed;
+    *bytes = proposed.into();
 
     let mut identity = SourceIdentityHasher::new(captured.entries.len());
     for entry in &captured.entries {

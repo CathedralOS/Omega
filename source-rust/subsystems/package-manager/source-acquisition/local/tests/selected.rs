@@ -171,3 +171,58 @@ fn whole_capture_keeps_native_filename_identity_with_a_literal_backslash() {
     assert!(!captured.tree().exists(Path::new("literal/name.omg")));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn discovery_capture_and_overlapping_selections_share_only_unchanged_text() {
+    use crate::source_acquisition::capture::reads::{discovery_text, with_source_reads};
+    use std::sync::Arc;
+    let root = temp_root("discovered-source");
+    std::fs::create_dir_all(root.join("nested")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let relative = Path::new("nested/main.omg");
+    let path = root.join(relative);
+    std::fs::write(&path, "machine main() {}").unwrap();
+    std::fs::write(root.join("other.omg"), [255]).unwrap();
+    let limits = LocalSourceLimits::default();
+    let request = selected(&["nested/main.omg"]);
+    let capture = || capture_selected_local_source_input(&root, limits, &request).unwrap();
+    let expected = capture();
+    let text = with_source_reads(|| {
+        let text = discovery_text(&path).unwrap();
+        let narrow = capture();
+        assert_eq!(expected, narrow);
+        let wide = capture_local_source_input(&root, limits).unwrap();
+        assert!(wide.tree().read_to_string(Path::new("other.omg")).is_err());
+        for source in [narrow, wide] {
+            assert!(Arc::ptr_eq(
+                &text,
+                &source.tree().read_to_string(relative).unwrap()
+            ));
+            assert!(std::ptr::eq(
+                text.as_bytes(),
+                source.tree().file_bytes(relative).unwrap()
+            ));
+        }
+        let small = LocalSourceLimits {
+            max_bytes: 1,
+            ..limits
+        };
+        assert!(capture_selected_local_source_input(&root, small, &request).is_err());
+        with_source_reads(|| assert!(!Arc::ptr_eq(&text, &discovery_text(&path).unwrap())));
+        assert!(Arc::ptr_eq(&text, &discovery_text(&path).unwrap()));
+        std::fs::write(root.join("replacement"), "machine next() {}").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(root.join("replacement"), &path).unwrap();
+        assert_eq!(
+            capture().tree().file_bytes(relative).unwrap(),
+            b"machine next() {}"
+        );
+        assert!(
+            !crate::source_acquisition::capture::SourceFileSystem::new()
+                .file_bytes_eq(&path, text.as_bytes())
+        );
+        text
+    });
+    assert_eq!(&*text, "machine main() {}");
+    std::fs::remove_dir_all(root).unwrap();
+}

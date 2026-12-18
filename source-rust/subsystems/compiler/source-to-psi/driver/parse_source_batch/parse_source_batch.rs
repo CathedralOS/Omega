@@ -128,70 +128,36 @@ impl SourceInput {
         syntax: &mut SourceSyntax,
         timings: &mut CompileTimings,
     ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
-        let toolchain_positions: Vec<usize> = {
-            let files = self.0.sources.span_or_empty(self.0.batch);
-            files
-                .iter()
-                .enumerate()
-                .filter_map(|(index, file)| {
-                    file.origin
-                        .is_some_and(source_files::SourceOrigin::is_toolchain)
-                        .then_some(index)
-                })
-                .collect()
-        };
-        if toolchain_positions.is_empty() {
+        let files = self.0.sources.span_or_empty(self.0.batch);
+        let mut requests: Vec<_> = files
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| {
+                file.origin
+                    .is_some_and(source_files::SourceOrigin::is_toolchain)
+            })
+            .map(|(slot, file)| toolchain_store::ParseRequest::new(slot, &file.source))
+            .collect();
+        if requests.is_empty() {
             return self.append(syntax, timings);
         }
-        let mut units: Vec<Option<std::sync::Arc<RetainedSourceParse>>> = {
-            let files = self.0.sources.span_or_empty(self.0.batch);
-            let mut slots = vec![None; files.len()];
-            let requests: Vec<(usize, Option<source_files::SourceOrigin>, &str)> = files
+        let mut units = vec![None; files.len()];
+        toolchain_store::load_retained_parses(&mut requests, &mut units);
+        requests.retain(|request| units[request.slot].is_none());
+        if !requests.is_empty() {
+            let inputs: LoadedSources = requests
                 .iter()
                 .enumerate()
-                .map(|(index, file)| (index, file.origin, file.source.as_ref()))
+                .map(|(offset, request)| LoadedSource {
+                    source_id: source_text::SourceId(usize::MAX - offset),
+                    ..files[request.slot].clone()
+                })
                 .collect();
-            toolchain_store::load_retained_parses(&requests, &mut slots);
-            slots
-        };
-        let missing_toolchain: Vec<usize> = toolchain_positions
-            .into_iter()
-            .filter(|&index| units[index].is_none())
-            .collect();
-        if !missing_toolchain.is_empty() {
-            let inputs: LoadedSources = {
-                let files = self.0.sources.span_or_empty(self.0.batch);
-                missing_toolchain
-                    .iter()
-                    .enumerate()
-                    .map(|(offset, &index)| LoadedSource {
-                        source_id: source_text::SourceId(usize::MAX - offset),
-                        ..files[index].clone()
-                    })
-                    .collect()
-            };
-            let parsed: Vec<(usize, std::sync::Arc<RetainedSourceParse>)> = missing_toolchain
-                .into_iter()
-                .zip(SourceInput(inputs).into_parsed_units(timings)?)
-                .map(|(index, unit)| (index, std::sync::Arc::new(unit)))
-                .collect();
-            {
-                let files = self.0.sources.span_or_empty(self.0.batch);
-                let to_store: Vec<(
-                    Option<source_files::SourceOrigin>,
-                    &str,
-                    &std::sync::Arc<RetainedSourceParse>,
-                )> = parsed
-                    .iter()
-                    .map(|(index, unit)| {
-                        (files[*index].origin, files[*index].source.as_ref(), unit)
-                    })
-                    .collect();
-                toolchain_store::store_retained_parses(&to_store);
+            let parsed = SourceInput(inputs).into_parsed_units(timings)?;
+            for (request, unit) in requests.iter().zip(parsed) {
+                units[request.slot] = Some(std::sync::Arc::new(unit));
             }
-            for (index, unit) in parsed {
-                units[index] = Some(unit);
-            }
+            toolchain_store::store_retained_parses(&requests, &units);
         }
         self.append_reusing_arcs(syntax, timings, units)
     }

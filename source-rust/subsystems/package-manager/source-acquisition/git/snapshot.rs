@@ -642,14 +642,14 @@ mod tests {
                     "dir/a.omg",
                     CapturedLocalEntryKind::File {
                         executable: false,
-                        bytes: Vec::new(),
+                        bytes: Vec::new().into(),
                     },
                 ),
                 captured_entry(
                     "dir/run.sh",
                     CapturedLocalEntryKind::File {
                         executable: true,
-                        bytes: Vec::new(),
+                        bytes: Vec::new().into(),
                     },
                 ),
                 captured_entry("dir/sub", CapturedLocalEntryKind::Directory),
@@ -683,7 +683,7 @@ mod tests {
         let mut wrong_mode = make_sorted_captured();
         wrong_mode[2].kind = CapturedLocalEntryKind::File {
             executable: false,
-            bytes: Vec::new(),
+            bytes: Vec::new().into(),
         };
         assert!(
             verify_captured_git_snapshot_shape(Path::new("/snap"), &wrong_mode, &entries).is_err()

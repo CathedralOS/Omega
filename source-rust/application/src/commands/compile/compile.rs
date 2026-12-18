@@ -441,7 +441,9 @@ fn compile_project(
         timeline: Timeline::new(started, arguments.timings),
         source_bytes: 0,
     };
-    let summary = execute_project_build(&request, &options, &mut observer);
+    let summary = build_consent::source_acquisition::capture::reads::with_source_reads(|| {
+        execute_project_build(&request, &options, &mut observer)
+    });
     crate::commands::report_unused_imports(&summary.file_imports);
     if summary.outcome == CompilerRequestOutcome::Complete {
         crate::commands::report_unused_declarations(&summary.declaration_usage);
