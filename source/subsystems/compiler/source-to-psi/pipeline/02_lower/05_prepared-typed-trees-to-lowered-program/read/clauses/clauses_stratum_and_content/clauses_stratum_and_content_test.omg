@@ -336,3 +336,224 @@ public machine test_clauses_stratum_and_content_entrypoints_wiring()
     let edges: [|ps|::FieldEdgeRow; 1] = [|ps|::FieldEdgeRow { is_erased: false, is_universe: false, target_decl: 0u64 }];
     assert_true(|entry|::contains_itself_directly(@decls[..], @edges[..], 0u64));
 }
+
+machine fill_chain_decls_and_edges(
+    decls: @mutable [|ps|::DataDeclRow],
+    edges: @mutable [|ps|::FieldEdgeRow],
+    idx: u64,
+    count: u64
+)
+    requires count <= decls.length && count <= edges.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            decls[idx] = |ps|::DataDeclRow {
+                edge_start: idx,
+                edge_len: 1u64,
+                is_checked_shape: true,
+                has_machine_binder: false,
+                quotient_carrier_decl: |ps|::NO_DECL
+            };
+            let next_target: u64 =
+                match idx + 1u64 < count {
+                    true -> idx + 1u64,
+                    false -> 0u64
+                };
+            edges[idx] = |ps|::FieldEdgeRow {
+                is_erased: false,
+                is_universe: false,
+                target_decl: next_target
+            };
+            fill_chain_decls_and_edges(decls, edges, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_proof_machine_chain(
+    machines: @mutable [|ps|::MachineStratumSpec],
+    idx: u64,
+    count: u64,
+    root_is_proof: bool
+)
+    requires count <= machines.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let is_root: bool = idx == 0u64;
+            let parent: u64 =
+                match is_root {
+                    true -> |ps|::NO_DECL,
+                    false -> idx - 1u64
+                };
+            machines[idx] = |ps|::MachineStratumSpec {
+                has_entry: true,
+                return_valid: true,
+                return_is_proof: is_root && root_is_proof,
+                is_named_law: false,
+                has_non_erased_proof_formal: false,
+                all_formals_erased: false,
+                any_formal_proof: false,
+                formals_empty: true,
+                states_identity_of_proof: false,
+                enclosing_machine_idx: parent
+            };
+            fill_proof_machine_chain(machines, idx + 1u64, count, root_is_proof)
+        }
+    }
+}
+
+machine fill_bool_slice(
+    buf: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_bool_slice(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine fill_u64_slice(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_u64_slice(buf, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_cycle_and_mathematical_data_indexed()
+    satisfies Stage05ClausesStratumAndContentTests::run
+    crashes? Trap
+{
+    // 40-decl mutual cycle (exceeds legacy 16-visited / 32-stack caps).
+    mutable decls: [|ps|::DataDeclRow; 40];
+    mutable edges: [|ps|::FieldEdgeRow; 40];
+    fill_chain_decls_and_edges(@mutable decls[..], @mutable edges[..], 0u64, 40u64);
+
+    // Pre-dirtied scratch buffers prove clearing and reuse across calls.
+    mutable outer_visited: [bool; 40];
+    mutable outer_stack: [u64; 40];
+    mutable cycle_visited: [bool; 40];
+    mutable cycle_stack: [u64; 40];
+    fill_bool_slice(@mutable outer_visited[..], true, 0u64);
+    fill_u64_slice(@mutable outer_stack[..], 999u64, 0u64);
+    fill_bool_slice(@mutable cycle_visited[..], true, 0u64);
+    fill_u64_slice(@mutable cycle_stack[..], 999u64, 0u64);
+
+    assert_true(|entry|::contains_itself_with_scratch(@decls[..], @edges[..], 0u64, @mutable cycle_visited[..], @mutable cycle_stack[..]));
+    assert_true(
+        |entry|::is_mathematical_data_with_scratch(
+            @decls[..],
+            @edges[..],
+            0u64,
+            @mutable outer_visited[..],
+            @mutable outer_stack[..],
+            @mutable cycle_visited[..],
+            @mutable cycle_stack[..]
+        )
+    );
+
+    // Break the back-edge 39 -> NO_DECL: neither cyclic nor mathematical.
+    edges[39u64] = |ps|::FieldEdgeRow { is_erased: false, is_universe: false, target_decl: |ps|::NO_DECL };
+    assert_true(!|entry|::contains_itself_with_scratch(@decls[..], @edges[..], 0u64, @mutable cycle_visited[..], @mutable cycle_stack[..]));
+    assert_true(
+        !|entry|::is_mathematical_data_with_scratch(
+            @decls[..],
+            @edges[..],
+            0u64,
+            @mutable outer_visited[..],
+            @mutable outer_stack[..],
+            @mutable cycle_visited[..],
+            @mutable cycle_stack[..]
+        )
+    );
+
+    // 40-decl non-cyclic chain ending in a non-erased universe field -> mathematical;
+    // marking that edge erased makes it non-mathematical.
+    edges[39u64] = |ps|::FieldEdgeRow { is_erased: false, is_universe: true, target_decl: |ps|::NO_DECL };
+    assert_true(
+        |entry|::is_mathematical_data_with_scratch(
+            @decls[..],
+            @edges[..],
+            0u64,
+            @mutable outer_visited[..],
+            @mutable outer_stack[..],
+            @mutable cycle_visited[..],
+            @mutable cycle_stack[..]
+        )
+    );
+    edges[39u64] = |ps|::FieldEdgeRow { is_erased: true, is_universe: true, target_decl: |ps|::NO_DECL };
+    assert_true(
+        !|entry|::is_mathematical_data_with_scratch(
+            @decls[..],
+            @edges[..],
+            0u64,
+            @mutable outer_visited[..],
+            @mutable outer_stack[..],
+            @mutable cycle_visited[..],
+            @mutable cycle_stack[..]
+        )
+    );
+
+    // Negative twin: undersized scratch fails closed (`true`).
+    assert_true(|entry|::contains_itself_with_scratch(@decls[..], @edges[..], 0u64, @mutable cycle_visited[0u64..39u64], @mutable cycle_stack[..]));
+    assert_true(
+        |entry|::is_mathematical_data_with_scratch(
+            @decls[..],
+            @edges[..],
+            0u64,
+            @mutable outer_visited[..],
+            @mutable outer_stack[0u64..39u64],
+            @mutable cycle_visited[..],
+            @mutable cycle_stack[..]
+        )
+    );
+
+    // Negative twin: malformed edge span fails closed (`true`).
+    decls[39u64] = |ps|::DataDeclRow {
+        edge_start: 100u64,
+        edge_len: 2u64,
+        is_checked_shape: true,
+        has_machine_binder: false,
+        quotient_carrier_decl: |ps|::NO_DECL
+    };
+    assert_true(|entry|::contains_itself_with_scratch(@decls[..], @edges[..], 0u64, @mutable cycle_visited[..], @mutable cycle_stack[..]));
+    assert_true(
+        |entry|::is_mathematical_data_with_scratch(
+            @decls[..],
+            @edges[..],
+            0u64,
+            @mutable outer_visited[..],
+            @mutable outer_stack[..],
+            @mutable cycle_visited[..],
+            @mutable cycle_stack[..]
+        )
+    );
+
+    // 20-deep enclosing proof-machine chain (> legacy 8-step test bound).
+    mutable machines: [|ps|::MachineStratumSpec; 20];
+    fill_proof_machine_chain(@mutable machines[..], 0u64, 20u64, true);
+    assert_true(|entry|::is_proof_machine(@machines[..], 19u64));
+    fill_proof_machine_chain(@mutable machines[..], 0u64, 20u64, false);
+    assert_true(!|entry|::is_proof_machine(@machines[..], 19u64));
+}
+
