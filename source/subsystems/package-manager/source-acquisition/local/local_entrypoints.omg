@@ -80,3 +80,22 @@ public machine local_valid_source_relative_path(
 ) -> bool {
     |l_dig|::valid_source_relative_path(path)
 }
+
+public machine local_validate_external_canonical_path_slice(
+    path: @[u8]
+) -> |l_dig|::CanonicalPathResult {
+    |l_dig|::validate_external_canonical_path_slice(path)
+}
+
+public machine local_parse_domain_digest_hex_slice(
+    hex: @[u8]
+) -> |l_dig|::Digest32Result {
+    |l_dig|::parse_domain_digest_hex_slice(hex)
+}
+
+public machine local_encode_domain_digest_hex_into(
+    src: @[u8],
+    out: @mutable [u8]
+) -> bool {
+    |l_dig|::encode_domain_digest_hex_into(src, out)
+}
