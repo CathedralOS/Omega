@@ -2,7 +2,7 @@
 // stage-validator driver spanning all 12 verification subpackages.
 
 use psi_to_native_verification.omg as driver;
-use {provider_cohorts}/cohorts.omg;
+use {provider_cohorts}/model/cohort_model.omg as cohorts;
 use {native_image}/verification/obj_verify.omg;
 use psi_to_native_verification_entrypoints.omg as ver_ep;
 use checks/published_object_and_isa_verifier.omg as published_verifier;

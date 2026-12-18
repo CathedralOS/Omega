@@ -12,7 +12,7 @@ use {provider_admission_fixed_activations}/fixed_activations.omg as fixed;
 use {provider_admission_static_interrupts}/static_interrupts.omg as interrupts;
 use {provider_admission_task_activations}/task_activations.omg as tasks;
 use {provider_stack_contribution}/admit_same_stack_contribution.omg as contribution;
-use {provider_cohorts}/cohorts.omg;
+use {provider_cohorts}/model/cohort_model.omg as cohorts;
 use {wire}/hashes/digest_encoder.omg;
 
 // Installation and provider evidence is available only at these boundaries.

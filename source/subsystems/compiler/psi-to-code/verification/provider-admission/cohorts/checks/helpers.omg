@@ -1,7 +1,7 @@
 // Pure cohort-level helper checks shared by provider admission and installation admission.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts/src/helpers.rs` 1:1.
 
-use cohorts.omg as co;
+use model/cohort_model.omg as co;
 
 public const HELPER_OK: u8 = 0u8;
 public const HELPER_ERR_INSTALL_NOT_HELPER: u8 = 1u8;

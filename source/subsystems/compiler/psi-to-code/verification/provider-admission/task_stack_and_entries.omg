@@ -5,8 +5,8 @@
 
 use {wire}/hashes/digest_encoder.omg as de;
 use {provider_stack_contribution}/admit_same_stack_contribution.omg as ssc;
-use {provider_cohorts}/cohorts.omg as coh;
-use {provider_cohorts}/placements.omg as plc;
+use {provider_cohorts}/model/cohort_model.omg as coh;
+use {provider_cohorts}/checks/placements.omg as plc;
 use {provider_admission_callback_entries}/callback_entries.omg as e_cb;
 use {provider_admission_fixed_activations}/fixed_activations.omg as e_fa;
 use {provider_admission_installed_interrupt_helpers}/installed_interrupt_helpers.omg as e_iih;
