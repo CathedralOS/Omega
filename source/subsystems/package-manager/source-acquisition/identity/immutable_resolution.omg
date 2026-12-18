@@ -114,14 +114,16 @@ machine lower_hex_digit(
     }
 }
 
-machine decode_hex_pairs_loop(
-    hex: @[u8; 64],
-    out: @mutable [u8; 32],
+machine decode_hex_pairs_slice_loop(
+    hex: @[u8],
+    out: @mutable [u8],
     pair_idx: u64,
     pair_count: u64
 ) -> bool
     requires pair_count <= 32u64
     requires pair_idx <= pair_count
+    requires hex.length >= pair_count * 2u64
+    requires out.length >= pair_count
     terminates by pair_count - pair_idx
 {
     transition (pair_idx >= pair_count) {
@@ -129,27 +131,31 @@ machine decode_hex_pairs_loop(
         false -> {
             let hi_pos: u64 = pair_idx * 2u64;
             let lo_pos: u64 = hi_pos + 1u64;
-            let hi: u8 = hex_val(hex[hi_pos]);
-            let lo: u8 = hex_val(hex[lo_pos]);
-            transition (hi < 16u8 && lo < 16u8) {
+            transition (hi_pos < hex.length && lo_pos < hex.length) {
+                false -> false,
                 true -> {
-                    out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
-                    decode_hex_pairs_loop(hex, out, pair_idx + 1u64, pair_count)
-                },
-                false -> false
+                    let hi: u8 = hex_val(hex[hi_pos]);
+                    let lo: u8 = hex_val(hex[lo_pos]);
+                    transition (hi < 16u8 && lo < 16u8) {
+                        true -> {
+                            out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
+                            decode_hex_pairs_slice_loop(hex, out, pair_idx + 1u64, pair_count)
+                        },
+                        false -> false
+                    }
+                }
             }
         }
     }
 }
 
-public machine parse_git_object_id(
-    hex: @[u8; 64],
-    hex_len: u64
+public machine parse_git_object_id_slice(
+    hex: @[u8]
 ) -> GitObjectId {
     mutable out: [u8; 32] = zero32();
-    transition (hex_len == 40u64) {
+    transition (hex.length == 40u64) {
         true -> {
-            transition (decode_hex_pairs_loop(hex, @mutable out, 0u64, 20u64)) {
+            transition (decode_hex_pairs_slice_loop(hex, @mutable out[..], 0u64, 20u64)) {
                 true -> GitObjectId {
                         err: RES_OK,
                         algorithm: ALG_SHA1,
@@ -167,9 +173,9 @@ public machine parse_git_object_id(
             }
         },
         false -> {
-            transition (hex_len == 64u64) {
+            transition (hex.length == 64u64) {
                 true -> {
-                    transition (decode_hex_pairs_loop(hex, @mutable out, 0u64, 32u64)) {
+                    transition (decode_hex_pairs_slice_loop(hex, @mutable out[..], 0u64, 32u64)) {
                         true -> GitObjectId {
                                 err: RES_OK,
                                 algorithm: ALG_SHA256,
@@ -198,6 +204,22 @@ public machine parse_git_object_id(
     }
 }
 
+public machine parse_git_object_id(
+    hex: @[u8; 64],
+    hex_len: u64
+) -> GitObjectId {
+    transition (hex_len <= 64u64) {
+        true -> parse_git_object_id_slice(@hex[0u64..hex_len]),
+        false -> GitObjectId {
+                err: ERR_INVALID_GIT_OID,
+                algorithm: 0u64,
+                byte_len: 0u64,
+                bytes: zero32(),
+                heap_allocs: 0u64
+            }
+    }
+}
+
 public machine git_recovery_owned_bytes(
     algorithm: u64
 ) -> u64 {
@@ -216,110 +238,20 @@ public machine git_recovery_owned_bytes(
     }
 }
 
-machine mix_u8_val(
-    b: u8
-) -> u64 {
-    let hi: u8 = (b >> 4u8) & 15u8;
-    let lo: u8 = b & 15u8;
-    let hi_u64: u64 = nibble_to_u64(hi) & 15u64;
-    let lo_u64: u64 = nibble_to_u64(lo) & 15u64;
-    hi_u64 * 16u64 + lo_u64
-}
-
-machine nibble_to_u64(
-    n: u8
-) -> u64 {
-    let m: u8 = n & 15u8;
-    transition (m == 0u8) {
-        true -> 0u64,
-        false -> {
-            transition (m == 1u8) {
-                true -> 1u64,
-                false -> {
-                    transition (m == 2u8) {
-                        true -> 2u64,
-                        false -> {
-                            transition (m == 3u8) {
-                                true -> 3u64,
-                                false -> {
-                                    transition (m == 4u8) {
-                                        true -> 4u64,
-                                        false -> {
-                                            transition (m == 5u8) {
-                                                true -> 5u64,
-                                                false -> {
-                                                    transition (m == 6u8) {
-                                                        true -> 6u64,
-                                                        false -> {
-                                                            transition (m == 7u8) {
-                                                                true -> 7u64,
-                                                                false -> {
-                                                                    transition (m == 8u8) {
-                                                                        true -> 8u64,
-                                                                        false -> {
-                                                                            transition (m == 9u8) {
-                                                                                true -> 9u64,
-                                                                                false -> {
-                                                                                    transition (m == 10u8) {
-                                                                                        true -> 10u64,
-                                                                                        false -> {
-                                                                                            transition (m == 11u8) {
-                                                                                                true -> 11u64,
-                                                                                                false -> {
-                                                                                                    transition (m == 12u8) {
-                                                                                                        true -> 12u64,
-                                                                                                        false -> {
-                                                                                                            transition (m == 13u8) {
-                                                                                                                true -> 13u64,
-                                                                                                                false -> {
-                                                                                                                    transition (m == 14u8) {
-                                                                                                                        true -> 14u64,
-                                                                                                                        false -> 15u64
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine mix_byte_safe(
     acc: u64,
     b: u8
 ) -> u64 {
-    ((acc & 4294967295u64) * 131u64 + (mix_u8_val(b) & 255u64)) & 4294967295u64
+    ((acc & 4294967295u64) * 131u64 + (b as u64)) & 4294967295u64
 }
 
-machine hash_tree_hex_loop(
-    bytes: @[u8; 32],
+machine hash_tree_hex_slice_loop(
+    bytes: @[u8],
     idx: u64,
     len: u64,
     acc: u64
 ) -> u64
-    requires len <= 32u64
+    requires len <= bytes.length
     requires idx <= len
     terminates by len - idx
 {
@@ -330,7 +262,7 @@ machine hash_tree_hex_loop(
             let h1: u8 = lower_hex_digit(b);
             let acc1: u64 = mix_byte_safe(acc, h0);
             let acc2: u64 = mix_byte_safe(acc1, h1);
-            hash_tree_hex_loop(bytes, idx + 1u64, len, acc2)
+            hash_tree_hex_slice_loop(bytes, idx + 1u64, len, acc2)
         },
         false -> acc
     }
@@ -360,7 +292,7 @@ public machine derive_git_tree_content_digest(
     let alg_tag: u8 = alg_tag_byte(tree.algorithm);
     let seed: u64 = mix_byte_safe(2166136261u64, alg_tag);
     transition (tree.byte_len <= 32u64) {
-        true -> hash_tree_hex_loop(@tree.bytes, 0u64, tree.byte_len, seed),
+        true -> hash_tree_hex_slice_loop(@tree.bytes[..], 0u64, tree.byte_len, seed),
         false -> seed
     }
 }
