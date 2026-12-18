@@ -167,42 +167,53 @@ machine check_complete_and_aliasing_loop(
     }
 }
 
-public machine validate_access_view_establishments(
+machine fill_u64_prefix(
+    buf: @mutable [u64],
+    count: u64,
+    value: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            buf[idx] = value;
+            fill_u64_prefix(buf, count, value, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine validate_access_view_establishments_into(
     entry_rows: @[AccessViewInputRow],
-    ests: @[AccessViewEstRow]
+    ests: @[AccessViewEstRow],
+    matched_scratch: @mutable [u64]
 ) -> u32 {
     match entry_rows.length == 0u64 && ests.length == 0u64 {
         true -> EST_OK,
         _ ->
-            match entry_rows.length > 16u64 {
+            match entry_rows.length > matched_scratch.length {
                 true -> EST_CAPACITY,
                 _ -> {
-                    mutable matched: [u64; 16] = [
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET,
-                        SLOT_UNSET
-                    ];
-                    let match_status: u32 = match_establishments_loop(entry_rows, ests, 0u64, @mutable matched[..]);
+                    fill_u64_prefix(matched_scratch, entry_rows.length, SLOT_UNSET, 0u64);
+                    let match_status: u32 = match_establishments_loop(entry_rows, ests, 0u64, matched_scratch);
                     match match_status != EST_OK {
                         true -> match_status,
-                        _ -> check_complete_and_aliasing_loop(entry_rows, ests, @matched[..], 0u64)
+                        _ -> check_complete_and_aliasing_loop(entry_rows, ests, @matched_scratch[..], 0u64)
                     }
                 }
             }
     }
+}
+
+// Legacy fixed-16 facade delegating to `validate_access_view_establishments_into`.
+public machine validate_access_view_establishments(
+    entry_rows: @[AccessViewInputRow],
+    ests: @[AccessViewEstRow]
+) -> u32 {
+    mutable matched: [u64; 16];
+    validate_access_view_establishments_into(entry_rows, ests, @mutable matched[..])
 }
 
 // =========================================================================
