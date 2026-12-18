@@ -2114,3 +2114,661 @@ public machine test_compile_time_invocations_entrypoints_wiring()
     );
     require_ok(!|entry|::refusal_is_ok(bad_sched) && bad_sched.code == |ref|::CTI_ERR_DEMAND_ROUND_LIMIT);
 }
+
+machine fill_chain_schedule(
+    holder_spans: @mutable [|demand_order_pkg|::SliceSpan],
+    holder_symbols: @mutable [|demand_order_pkg|::SymbolKey],
+    read_spans: @mutable [|demand_order_pkg|::SliceSpan],
+    read_symbols: @mutable [|demand_order_pkg|::SymbolKey],
+    waits_for_itself: @mutable [bool],
+    node_index: u64,
+    node_count: u64
+)
+    requires node_count >= 1u64
+        && node_count <= 1024u64
+        && node_count <= holder_spans.length
+        && node_count <= holder_symbols.length
+        && node_count <= read_spans.length
+        && node_count <= read_symbols.length
+        && node_count <= waits_for_itself.length
+        && node_index <= node_count
+    terminates by node_count - node_index
+    reaches none
+{
+    transition node_index < node_count {
+        false -> {},
+        true -> {
+            let sym_id: u32 = node_index as u32;
+            holder_spans[node_index] = |demand_order_pkg|::SliceSpan { start: node_index, len: 1u64 };
+            holder_symbols[node_index] = order_sym(sym_id);
+            waits_for_itself[node_index] = false;
+            let last_index: u64 = node_count - 1u64;
+            match node_index < last_index {
+                true -> {
+                    read_spans[node_index] = |demand_order_pkg|::SliceSpan { start: node_index, len: 1u64 };
+                    read_symbols[node_index] = order_sym((node_index + 1u64) as u32);
+                },
+                false -> {
+                    read_spans[node_index] = |demand_order_pkg|::SliceSpan { start: node_index, len: 0u64 };
+                    read_symbols[node_index] = order_sym(0u32);
+                }
+            };
+            fill_chain_schedule(holder_spans, holder_symbols, read_spans, read_symbols, waits_for_itself, node_index + 1u64, node_count)
+        }
+    }
+}
+
+machine fill_reach_chain(
+    dependency_rows: @mutable [|demanded_values_pkg|::SymbolDependencyRow],
+    dependency_edges: @mutable [|demand_order_pkg|::SymbolKey],
+    row_index: u64,
+    row_count: u64
+)
+    requires row_count >= 1u64
+        && row_count <= 1024u64
+        && row_count <= dependency_rows.length
+        && row_count - 1u64 <= dependency_edges.length
+        && row_index <= row_count
+    terminates by row_count - row_index
+    reaches none
+{
+    transition row_index < row_count {
+        false -> {},
+        true -> {
+            let last_index: u64 = row_count - 1u64;
+            match row_index < last_index {
+                true -> {
+                    dependency_edges[row_index] = order_sym((row_index + 1u64) as u32);
+                    dependency_rows[row_index] = |demanded_values_pkg|::SymbolDependencyRow {
+                        valid: true,
+                        refusal_target: order_sym(row_index as u32),
+                        edge_start: row_index,
+                        edge_len: 1u64,
+                        only_described_start: 0u64,
+                        only_described_len: 0u64
+                    };
+                },
+                false -> {
+                    dependency_rows[row_index] = |demanded_values_pkg|::SymbolDependencyRow {
+                        valid: true,
+                        refusal_target: order_sym(row_index as u32),
+                        edge_start: 0u64,
+                        edge_len: 0u64,
+                        only_described_start: 0u64,
+                        only_described_len: 0u64
+                    };
+                }
+            };
+            fill_reach_chain(dependency_rows, dependency_edges, row_index + 1u64, row_count)
+        }
+    }
+}
+
+machine fill_candidate_machines(
+    machines: @mutable [|candidates_pkg|::MachineDesc],
+    machine_index: u64,
+    machine_count: u64
+)
+    requires machine_count <= 1024u64 && machine_count <= machines.length && machine_index <= machine_count
+    terminates by machine_count - machine_index
+    reaches none
+{
+    transition machine_index < machine_count {
+        false -> {},
+        true -> {
+            machines[machine_index] = |candidates_pkg|::MachineDesc {
+                symbol: (100u64 + machine_index) as u32,
+                is_reflect_callable: true,
+                state_start: 0u32,
+                state_count: 0u32
+            };
+            fill_candidate_machines(machines, machine_index + 1u64, machine_count)
+        }
+    }
+}
+
+machine fill_layout_data_defs(
+    defs: @mutable [|candidates_pkg|::DataDefDesc],
+    def_index: u64,
+    def_count: u64
+)
+    requires def_count <= 1024u64 && def_count <= defs.length && def_index <= def_count
+    terminates by def_count - def_index
+    reaches none
+{
+    transition def_index < def_count {
+        false -> {},
+        true -> {
+            defs[def_index] = |candidates_pkg|::DataDefDesc {
+                symbol: (300u64 + def_index) as u32,
+                is_layout_storage_data: true,
+                has_generic_instance: false,
+                instance_is_generic: false,
+                instance_base_symbol: 0u32
+            };
+            fill_layout_data_defs(defs, def_index + 1u64, def_count)
+        }
+    }
+}
+
+machine fill_initial_scope_ids(
+    entries: @mutable [u32],
+    entry_index: u64,
+    entry_count: u64
+)
+    requires entry_count <= 1024u64 && entry_count <= entries.length && entry_index <= entry_count
+    terminates by entry_count - entry_index
+    reaches none
+{
+    transition entry_index < entry_count {
+        false -> {},
+        true -> {
+            entries[entry_index] = (500u64 + entry_index) as u32;
+            fill_initial_scope_ids(entries, entry_index + 1u64, entry_count)
+        }
+    }
+}
+
+public machine test_demand_and_frontier_unbounded_scratch_exceeds_legacy_caps()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    // Part 1: 40-node acyclic chain (> legacy 32 values and > legacy 32 rounds).
+    mutable holder_spans: [|demand_order_pkg|::SliceSpan; 40] = zero_value::<[|demand_order_pkg|::SliceSpan; 40]>();
+    mutable holder_symbols: [|demand_order_pkg|::SymbolKey; 40] = zero_value::<[|demand_order_pkg|::SymbolKey; 40]>();
+    mutable read_spans: [|demand_order_pkg|::SliceSpan; 40] = zero_value::<[|demand_order_pkg|::SliceSpan; 40]>();
+    mutable read_symbols: [|demand_order_pkg|::SymbolKey; 40] = zero_value::<[|demand_order_pkg|::SymbolKey; 40]>();
+    mutable waits_for_itself: [bool; 40] = zero_value::<[bool; 40]>();
+    fill_chain_schedule(
+        @mutable holder_spans[..],
+        @mutable holder_symbols[..],
+        @mutable read_spans[..],
+        @mutable read_symbols[..],
+        @mutable waits_for_itself[..],
+        0u64,
+        40u64
+    );
+
+    mutable waiting_for: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable need_starts: [u32; 41] = zero_value::<[u32; 41]>();
+    mutable needs: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable reader_starts: [u32; 41] = zero_value::<[u32; 41]>();
+    mutable readers: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable settled: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable ready: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable held_scratch: [|demand_order_pkg|::HolderEntry; 40] = zero_value::<[|demand_order_pkg|::HolderEntry; 40]>();
+    mutable reader_counts_scratch: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable next_cursor_scratch: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable step_scratch: [u64; 40] = zero_value::<[u64; 40]>();
+    mutable walk_scratch: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable round_items: [u32; 40] = zero_value::<[u32; 40]>();
+
+    // Negative twins: legacy fixed-32 wrapper refuses 40 rounds and 40 values.
+    let legacy_round_fail: |ref|::CtiRefusal = |entry|::verify_explicit_demand_schedule(
+        @holder_spans[..],
+        @holder_symbols[..],
+        @read_spans[..],
+        @read_symbols[..],
+        @waits_for_itself[..],
+        40u64
+    );
+    require_ok(legacy_round_fail.code == |ref|::CTI_ERR_DEMAND_ROUND_LIMIT);
+    let legacy_build_fail: |ref|::CtiRefusal = |entry|::verify_explicit_demand_schedule(
+        @holder_spans[..],
+        @holder_symbols[..],
+        @read_spans[..],
+        @read_symbols[..],
+        @waits_for_itself[..],
+        32u64
+    );
+    require_ok(legacy_build_fail.code == |ref|::CTI_ERR_DEMAND_ORDER_BUILD);
+
+    // Positive: slice-backed schedule settles all 40 rounds cleanly.
+    let ok_40: |ref|::CtiRefusal = |entry|::verify_explicit_demand_schedule_with_scratch(
+        @holder_spans[..],
+        @holder_symbols[..],
+        @read_spans[..],
+        @read_symbols[..],
+        @waits_for_itself[..],
+        40u64,
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts_scratch[..],
+        @mutable next_cursor_scratch[..],
+        @mutable step_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable round_items[..]
+    );
+    require_ok(|ref|::refusal_is_ok(ok_40));
+
+    // Negative twin: 39-round budget fails closed on the 40-round chain.
+    let tight_39: |ref|::CtiRefusal = |entry|::verify_explicit_demand_schedule_with_scratch(
+        @holder_spans[..],
+        @holder_symbols[..],
+        @read_spans[..],
+        @read_symbols[..],
+        @waits_for_itself[..],
+        39u64,
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts_scratch[..],
+        @mutable next_cursor_scratch[..],
+        @mutable step_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable round_items[..]
+    );
+    require_ok(tight_39.code == |ref|::CTI_ERR_DEMAND_ROUND_LIMIT);
+
+    // Negative twin: undersized waiting_for scratch fails closed.
+    let small_buf: |ref|::CtiRefusal = |entry|::verify_explicit_demand_schedule_with_scratch(
+        @holder_spans[..],
+        @holder_symbols[..],
+        @read_spans[..],
+        @read_symbols[..],
+        @waits_for_itself[..],
+        40u64,
+        @mutable waiting_for[0u64..39u64],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts_scratch[..],
+        @mutable next_cursor_scratch[..],
+        @mutable step_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable round_items[..]
+    );
+    require_ok(small_buf.code == |ref|::CTI_ERR_DEMAND_ORDER_BUILD);
+
+    // Negative twin: closing the 40-node chain into a cycle fails closed with CTI_ERR_DEMAND_CYCLE_MULTI.
+    read_spans[39u64] = |demand_order_pkg|::SliceSpan { start: 39u64, len: 1u64 };
+    let cycle_40: |ref|::CtiRefusal = |entry|::verify_explicit_demand_schedule_with_scratch(
+        @holder_spans[..],
+        @holder_symbols[..],
+        @read_spans[..],
+        @read_symbols[..],
+        @waits_for_itself[..],
+        40u64,
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts_scratch[..],
+        @mutable next_cursor_scratch[..],
+        @mutable step_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable round_items[..]
+    );
+    require_ok(cycle_40.code == |ref|::CTI_ERR_DEMAND_CYCLE_MULTI);
+
+    // Part 2: orchestrate_demand_and_frontier_with_scratch exceeding legacy caps:
+    // 72 reachable symbols (>64), 36 reflect targets (>32), 20 layout defs (>16), 41 scope entries (>32).
+    mutable dependency_rows: [|demanded_values_pkg|::SymbolDependencyRow; 72] = zero_value::<[|demanded_values_pkg|::SymbolDependencyRow; 72]>();
+    mutable dependency_edges: [|demand_order_pkg|::SymbolKey; 71] = zero_value::<[|demand_order_pkg|::SymbolKey; 71]>();
+    fill_reach_chain(@mutable dependency_rows[..], @mutable dependency_edges[..], 0u64, 72u64);
+
+    let no_described: [|demand_order_pkg|::SymbolKey; 0] = [];
+    let reach_roots: [|demand_order_pkg|::SymbolKey; 1] = [order_sym(0u32)];
+    let kinds: [|demanded_values_pkg|::DemandedKindSpec; 1] = [|demanded_values_pkg|::DemandedKindSpec { value_count: 1u64, waits_for_itself: false, serves_recorded_requests: false }];
+    let specs: [|demanded_values_pkg|::DemandedValueSpec; 1] = [|demanded_values_pkg|::DemandedValueSpec { holder_start: 0u64, holder_len: 1u64, root_start: 0u64, root_len: 1u64, has_planned_call: false, planned_call_id: 0u32, has_source_span: true, source_span_id: 10u32 }];
+    let holders: [|demand_order_pkg|::SymbolKey; 1] = [order_sym(71u32)];
+    let roots: [|demand_order_pkg|::SymbolKey; 1] = [order_sym(71u32)];
+
+    let empty_work: |frontier_pkg|::RecordedWorkSummary = |frontier_pkg|::recorded_work_summary_empty();
+    let const_symbol: |frontier_demands_pkg|::SymbolKey = |frontier_demands_pkg|::SymbolKey { arena_index: 5u32, generation: 1u32 };
+    let eval_entry_symbol: |frontier_demands_pkg|::SymbolKey = |frontier_demands_pkg|::SymbolKey { arena_index: 6u32, generation: 1u32 };
+    let clean_constants: [|frontier_pkg|::ConstDeclarationRow; 1] = [|frontier_pkg|::ConstDeclarationRow { symbol: const_symbol, has_evaluated_value: true, has_valid_evaluation_entry: true, evaluation_entry_symbol: eval_entry_symbol }];
+    let use_span: |frontier_demands_pkg|::SourceSpan = |frontier_demands_pkg|::SourceSpan { source_id: 1u64, start_offset: 12u64, end_offset: 20u64 };
+    let use_sites: [|frontier_pkg|::ConstantUseSite; 1] = [|frontier_pkg|::ConstantUseSite { enclosing_declaration: |frontier_demands_pkg|::SymbolKey { arena_index: 7u32, generation: 1u32 }, constant_symbol: const_symbol, has_valid_expression_span: true, expression_span: use_span }];
+    let no_designated: [|frontier_pkg|::DesignatedTypeArgumentRow; 0] = [];
+    let auth_scope: |frontier_pkg|::DeclarationAuthorityScope = |frontier_pkg|::declaration_authority_scope_empty();
+    let rejoined_continuations: [|frontier_pkg|::PreCheckEvaluationState; 1] = [|frontier_pkg|::pre_check_from_parts(true, auth_scope, false)];
+    let requester_row: |frontier_pkg|::SymbolSpanRow = |frontier_pkg|::SymbolSpanRow {
+        symbol: |frontier_demands_pkg|::SymbolKey { arena_index: 2u32, generation: 1u32 },
+        span: use_span
+    };
+
+    mutable candidate_machines: [|candidates_pkg|::MachineDesc; 36] = zero_value::<[|candidates_pkg|::MachineDesc; 36]>();
+    fill_candidate_machines(@mutable candidate_machines[..], 0u64, 36u64);
+    let candidate_states: [u32; 0] = [];
+    mutable candidate_defs: [|candidates_pkg|::DataDefDesc; 20] = zero_value::<[|candidates_pkg|::DataDefDesc; 20]>();
+    fill_layout_data_defs(@mutable candidate_defs[..], 0u64, 20u64);
+    let candidate_trefs: [|candidates_pkg|::TypeRefDesc; 1] = [|candidates_pkg|::TypeRefDesc { kind: |candidates_pkg|::TREF_GENERIC, inner_ref: 0u32, symbol: 319u32, lifetime_arg_count: 0u32 }];
+    let valid_spec_entries: [|candidates_pkg|::SpecializedEntryDesc; 1] = [|candidates_pkg|::SpecializedEntryDesc { in_source: true, template_symbol: 539u32, closed_symbol: 999u32 }];
+    let no_providers: [|candidates_pkg|::ProviderSelectionDesc; 0] = [];
+    let no_captures: [|candidates_pkg|::CapturedAppDesc; 0] = [];
+    let no_captured_insts: [u32; 0] = [];
+    mutable initial_scope: [u32; 40] = zero_value::<[u32; 40]>();
+    fill_initial_scope_ids(@mutable initial_scope[..], 0u64, 40u64);
+
+    let route_bytes: [u8; 6] = [112u8, 111u8, 108u8, 105u8, 99u8, 121u8];
+    let id_span: |domain_reflect_pkg|::ByteSpan = |domain_reflect_pkg|::make_byte_span(0u64, 6u64);
+    let callable_desc: |domain_reflect_pkg|::CallableDescription = |domain_reflect_pkg|::CallableDescription {
+        is_requirement: false,
+        declaration_identity: id_span,
+        applied_callable_identity: id_span,
+        source_revision: id_span
+    };
+    let domain_sym: |domain_reflect_pkg|::SymbolKey = |domain_reflect_pkg|::make_symbol_key(8u32, 1u32);
+    let descriptions: [|domain_reflect_pkg|::Description; 1] = [|domain_reflect_pkg|::Description { scope: |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT, route: |domain_reflect_pkg|::route_exact_machine(domain_sym), callable: callable_desc }];
+    let subject_input: |domain_reflect_pkg|::SubjectSchemaInput = |domain_reflect_pkg|::SubjectSchemaInput {
+        domain_symbol: domain_sym,
+        has_data_application_symbol: true,
+        data_application_symbol: domain_sym,
+        has_fallback_subject: false,
+        fallback_subject_symbol: |domain_reflect_pkg|::invalid_symbol_key(),
+        graph_constructed: true,
+        runtime_image: id_span,
+        has_revision: true,
+        revision: id_span,
+        has_schema_identity: true,
+        schema_identity: id_span,
+        storage_field_name: id_span
+    };
+
+    // Negative twin: legacy fixed-cap orchestrator fails closed on 72-symbol reach graph.
+    let legacy_fail: |demand_stage|::DemandFrontierOutcome = |entry|::orchestrate_demand_and_frontier(
+        @dependency_rows[..],
+        @dependency_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        4u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..]
+    );
+    require_ok(legacy_fail.refusal.code == |ref|::CTI_ERR_DEMAND_CAPACITY);
+
+    mutable reach_pending: [|demand_order_pkg|::SymbolKey; 80] = zero_value::<[|demand_order_pkg|::SymbolKey; 80]>();
+    mutable reach_described: [|demand_order_pkg|::SymbolKey; 80] = zero_value::<[|demand_order_pkg|::SymbolKey; 80]>();
+    mutable reach_visited: [bool; 72] = zero_value::<[bool; 72]>();
+    mutable reach_source: [|demand_order_pkg|::SymbolKey; 72] = zero_value::<[|demand_order_pkg|::SymbolKey; 72]>();
+    mutable reach_executed: [|demand_order_pkg|::SymbolKey; 72] = zero_value::<[|demand_order_pkg|::SymbolKey; 72]>();
+    mutable value_slots: [|demanded_values_pkg|::ValueSlot; 4] = zero_value::<[|demanded_values_pkg|::ValueSlot; 4]>();
+    mutable source_spans: [|demand_order_pkg|::SliceSpan; 4] = zero_value::<[|demand_order_pkg|::SliceSpan; 4]>();
+    mutable source_buffer: [|demand_order_pkg|::SymbolKey; 8] = zero_value::<[|demand_order_pkg|::SymbolKey; 8]>();
+    mutable round_summaries: [|demanded_values_pkg|::RoundSummary; 4] = zero_value::<[|demanded_values_pkg|::RoundSummary; 4]>();
+    mutable settled_indices: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable settle_cycle_positions: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable settle_holder_spans: [|demand_order_pkg|::SliceSpan; 4] = zero_value::<[|demand_order_pkg|::SliceSpan; 4]>();
+    mutable settle_exec_spans: [|demand_order_pkg|::SliceSpan; 4] = zero_value::<[|demand_order_pkg|::SliceSpan; 4]>();
+    mutable settle_exec_buffer: [|demand_order_pkg|::SymbolKey; 8] = zero_value::<[|demand_order_pkg|::SymbolKey; 8]>();
+    mutable settle_waits_self: [bool; 4] = zero_value::<[bool; 4]>();
+    mutable settle_waiting_for: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable settle_need_starts: [u32; 5] = zero_value::<[u32; 5]>();
+    mutable settle_needs: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable settle_reader_starts: [u32; 5] = zero_value::<[u32; 5]>();
+    mutable settle_readers: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable settle_settled: [bool; 4] = zero_value::<[bool; 4]>();
+    mutable settle_ready: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable settle_held_scratch: [|demand_order_pkg|::HolderEntry; 8] = zero_value::<[|demand_order_pkg|::HolderEntry; 8]>();
+    mutable settle_reader_counts_scratch: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable settle_next_cursor_scratch: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable settle_step_scratch: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable settle_walk_scratch: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable settle_round_items: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable reflect_targets: [u32; 36] = zero_value::<[u32; 36]>();
+    mutable layout_symbols: [u32; 20] = zero_value::<[u32; 20]>();
+    mutable instance_symbols: [u32; 20] = zero_value::<[u32; 20]>();
+    mutable scope_entries: [u32; 41] = zero_value::<[u32; 41]>();
+    mutable value_nodes: [|domain_reflect_pkg|::ValueNode; 16] = zero_value::<[|domain_reflect_pkg|::ValueNode; 16]>();
+    mutable field_slots: [|domain_reflect_pkg|::NamedFieldSlot; 16] = zero_value::<[|domain_reflect_pkg|::NamedFieldSlot; 16]>();
+
+    // Positive: slice-backed orchestrator exceeds every legacy fixed scratch limit.
+    let ok_wide: |demand_stage|::DemandFrontierOutcome = |entry|::orchestrate_demand_and_frontier_with_scratch(
+        @dependency_rows[..],
+        @dependency_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        4u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..],
+        @mutable reach_pending[..],
+        @mutable reach_described[..],
+        @mutable reach_visited[..],
+        @mutable reach_source[..],
+        @mutable reach_executed[..],
+        @mutable value_slots[..],
+        @mutable source_spans[..],
+        @mutable source_buffer[..],
+        @mutable round_summaries[..],
+        @mutable settled_indices[..],
+        @mutable settle_cycle_positions[..],
+        @mutable settle_holder_spans[..],
+        @mutable settle_exec_spans[..],
+        @mutable settle_exec_buffer[..],
+        @mutable settle_waits_self[..],
+        @mutable settle_waiting_for[..],
+        @mutable settle_need_starts[..],
+        @mutable settle_needs[..],
+        @mutable settle_reader_starts[..],
+        @mutable settle_readers[..],
+        @mutable settle_settled[..],
+        @mutable settle_ready[..],
+        @mutable settle_held_scratch[..],
+        @mutable settle_reader_counts_scratch[..],
+        @mutable settle_next_cursor_scratch[..],
+        @mutable settle_step_scratch[..],
+        @mutable settle_walk_scratch[..],
+        @mutable settle_round_items[..],
+        @mutable reflect_targets[..],
+        @mutable layout_symbols[..],
+        @mutable instance_symbols[..],
+        @mutable scope_entries[..],
+        @mutable value_nodes[..],
+        @mutable field_slots[..]
+    );
+    require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
+    require_ok(ok_wide.source_reach_count == 72u64 && ok_wide.executed_reach_count == 72u64);
+    require_ok(ok_wide.reflect_target_count == 36u64 && ok_wide.layout_candidate_count == 20u64);
+    require_ok(ok_wide.propagated_scope_entries == 41u64);
+
+    // Negative twins: undersized layout_symbols (19 < 20) and scope_entries (40 < 41) fail closed.
+    let small_layouts: |demand_stage|::DemandFrontierOutcome = |entry|::orchestrate_demand_and_frontier_with_scratch(
+        @dependency_rows[..],
+        @dependency_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        4u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..],
+        @mutable reach_pending[..],
+        @mutable reach_described[..],
+        @mutable reach_visited[..],
+        @mutable reach_source[..],
+        @mutable reach_executed[..],
+        @mutable value_slots[..],
+        @mutable source_spans[..],
+        @mutable source_buffer[..],
+        @mutable round_summaries[..],
+        @mutable settled_indices[..],
+        @mutable settle_cycle_positions[..],
+        @mutable settle_holder_spans[..],
+        @mutable settle_exec_spans[..],
+        @mutable settle_exec_buffer[..],
+        @mutable settle_waits_self[..],
+        @mutable settle_waiting_for[..],
+        @mutable settle_need_starts[..],
+        @mutable settle_needs[..],
+        @mutable settle_reader_starts[..],
+        @mutable settle_readers[..],
+        @mutable settle_settled[..],
+        @mutable settle_ready[..],
+        @mutable settle_held_scratch[..],
+        @mutable settle_reader_counts_scratch[..],
+        @mutable settle_next_cursor_scratch[..],
+        @mutable settle_step_scratch[..],
+        @mutable settle_walk_scratch[..],
+        @mutable settle_round_items[..],
+        @mutable reflect_targets[..],
+        @mutable layout_symbols[0u64..19u64],
+        @mutable instance_symbols[..],
+        @mutable scope_entries[..],
+        @mutable value_nodes[..],
+        @mutable field_slots[..]
+    );
+    require_ok(small_layouts.refusal.code == |ref|::CTI_ERR_CANDIDATES_CAPACITY);
+
+    let small_scope: |demand_stage|::DemandFrontierOutcome = |entry|::orchestrate_demand_and_frontier_with_scratch(
+        @dependency_rows[..],
+        @dependency_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        4u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..],
+        @mutable reach_pending[..],
+        @mutable reach_described[..],
+        @mutable reach_visited[..],
+        @mutable reach_source[..],
+        @mutable reach_executed[..],
+        @mutable value_slots[..],
+        @mutable source_spans[..],
+        @mutable source_buffer[..],
+        @mutable round_summaries[..],
+        @mutable settled_indices[..],
+        @mutable settle_cycle_positions[..],
+        @mutable settle_holder_spans[..],
+        @mutable settle_exec_spans[..],
+        @mutable settle_exec_buffer[..],
+        @mutable settle_waits_self[..],
+        @mutable settle_waiting_for[..],
+        @mutable settle_need_starts[..],
+        @mutable settle_needs[..],
+        @mutable settle_reader_starts[..],
+        @mutable settle_readers[..],
+        @mutable settle_settled[..],
+        @mutable settle_ready[..],
+        @mutable settle_held_scratch[..],
+        @mutable settle_reader_counts_scratch[..],
+        @mutable settle_next_cursor_scratch[..],
+        @mutable settle_step_scratch[..],
+        @mutable settle_walk_scratch[..],
+        @mutable settle_round_items[..],
+        @mutable reflect_targets[..],
+        @mutable layout_symbols[..],
+        @mutable instance_symbols[..],
+        @mutable scope_entries[0u64..40u64],
+        @mutable value_nodes[..],
+        @mutable field_slots[..]
+    );
+    require_ok(small_scope.refusal.code == |ref|::CTI_ERR_SPECIALIZED_SCOPE_CAPACITY);
+}
