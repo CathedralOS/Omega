@@ -148,14 +148,31 @@ pub fn descriptor_import_by_digest(
     target: TargetProfile,
     locator: ForeignLocatorIdentityDigest,
 ) -> Option<(DescriptorAbi, DescriptorOperation)> {
-    let digests = cached_descriptor_digests();
     let (abi, [read, write]) = match target {
-        TargetProfile::MacosArm64 => (DescriptorAbi::DarwinLibSystem, digests.macos_arm64),
-        TargetProfile::MacosX64 => (DescriptorAbi::DarwinLibSystem, digests.macos_x64),
-        TargetProfile::WindowsX64 => (DescriptorAbi::WindowsCrt, digests.windows_x64),
-        TargetProfile::WindowsArm64 => (DescriptorAbi::WindowsCrt, digests.windows_arm64),
-        TargetProfile::LinuxX64 => (DescriptorAbi::LinuxLibc, digests.linux_x64),
-        TargetProfile::LinuxArm64 => (DescriptorAbi::LinuxLibc, digests.linux_arm64),
+        TargetProfile::MacosArm64 => (
+            DescriptorAbi::DarwinLibSystem,
+            cached_descriptor_digests().macos_arm64,
+        ),
+        TargetProfile::MacosX64 => (
+            DescriptorAbi::DarwinLibSystem,
+            cached_descriptor_digests().macos_x64,
+        ),
+        TargetProfile::WindowsX64 => (
+            DescriptorAbi::WindowsCrt,
+            cached_descriptor_digests().windows_x64,
+        ),
+        TargetProfile::WindowsArm64 => (
+            DescriptorAbi::WindowsCrt,
+            cached_descriptor_digests().windows_arm64,
+        ),
+        TargetProfile::LinuxX64 => (
+            DescriptorAbi::LinuxLibc,
+            cached_descriptor_digests().linux_x64,
+        ),
+        TargetProfile::LinuxArm64 => (
+            DescriptorAbi::LinuxLibc,
+            cached_descriptor_digests().linux_arm64,
+        ),
         _ => return None,
     };
     if locator == read {
@@ -175,10 +192,9 @@ pub fn descriptor_mode_import_by_digest(
     target: TargetProfile,
     locator: ForeignLocatorIdentityDigest,
 ) -> bool {
-    let digests = cached_descriptor_digests();
     match target {
-        TargetProfile::WindowsX64 => locator == digests.windows_x64_setmode,
-        TargetProfile::WindowsArm64 => locator == digests.windows_arm64_setmode,
+        TargetProfile::WindowsX64 => locator == cached_descriptor_digests().windows_x64_setmode,
+        TargetProfile::WindowsArm64 => locator == cached_descriptor_digests().windows_arm64_setmode,
         _ => false,
     }
 }
@@ -338,5 +354,30 @@ mod tests {
             assert!(descriptor_mode_import(&setmode));
             assert_eq!(descriptor_import(&setmode), None);
         }
+    }
+
+    #[test]
+    fn linux_riscv64_uses_generic_linux_read_and_write_syscalls() {
+        assert_eq!(
+            descriptor_system_call(TargetProfile::LinuxRiscv64, 63),
+            Some((DescriptorAbi::LinuxKernel, DescriptorOperation::Read))
+        );
+        assert_eq!(
+            descriptor_system_call(TargetProfile::LinuxRiscv64, 64),
+            Some((DescriptorAbi::LinuxKernel, DescriptorOperation::Write))
+        );
+        assert_eq!(descriptor_system_call(TargetProfile::LinuxRiscv64, 0), None);
+        assert_eq!(descriptor_system_call(TargetProfile::LinuxRiscv64, 1), None);
+        assert_eq!(
+            descriptor_import_by_digest(
+                TargetProfile::LinuxRiscv64,
+                ForeignLocatorIdentityDigest::from_digest([0; 32]),
+            ),
+            None
+        );
+        assert!(!descriptor_mode_import_by_digest(
+            TargetProfile::LinuxRiscv64,
+            ForeignLocatorIdentityDigest::from_digest([0; 32]),
+        ));
     }
 }

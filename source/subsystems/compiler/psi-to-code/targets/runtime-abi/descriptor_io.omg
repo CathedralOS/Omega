@@ -87,6 +87,7 @@ machine profile_target_name(
         4u8 -> "windows_x86_64",
         9u8 -> "macos_x86_64",
         10u8 -> "windows_arm64",
+        16u8 -> "linux_riscv64",
         _ -> ""
     }
 }
@@ -327,14 +328,15 @@ public machine descriptor_system_call(
     target: u8,
     number: i64
 ) -> DescriptorMatch {
-    match (target == |ra|::PROFILE_LINUX_X64 && number == 0i64) || (target == |ra|::PROFILE_LINUX_ARM64 && number == 63i64) {
+    let is_generic_linux: bool = target == |ra|::PROFILE_LINUX_ARM64 || target == |ra|::PROFILE_LINUX_RISCV64;
+    match (target == |ra|::PROFILE_LINUX_X64 && number == 0i64) || (is_generic_linux && number == 63i64) {
         true -> DescriptorMatch {
                 some: true,
                 abi: DESC_ABI_LINUX_KERNEL,
                 operation: DESC_OP_READ
             },
         _ ->
-            match (target == |ra|::PROFILE_LINUX_X64 && number == 1i64) || (target == |ra|::PROFILE_LINUX_ARM64 && number == 64i64) {
+            match (target == |ra|::PROFILE_LINUX_X64 && number == 1i64) || (is_generic_linux && number == 64i64) {
                 true -> DescriptorMatch {
                         some: true,
                         abi: DESC_ABI_LINUX_KERNEL,

@@ -424,6 +424,15 @@ public machine test_descriptor_io_identities_and_syscalls(
     let sc64: |dio|::DescriptorMatch = |dio|::descriptor_system_call(|ra|::PROFILE_LINUX_ARM64, 64i64);
     require_true(sc64.some && sc64.abi == |dio|::DESC_ABI_LINUX_KERNEL && sc64.operation == |dio|::DESC_OP_WRITE);
 
+    let sc_rv_r: |dio|::DescriptorMatch = |dio|::descriptor_system_call(|ra|::PROFILE_LINUX_RISCV64, 63i64);
+    require_true(sc_rv_r.some && sc_rv_r.abi == |dio|::DESC_ABI_LINUX_KERNEL && sc_rv_r.operation == |dio|::DESC_OP_READ);
+    let sc_rv_w: |dio|::DescriptorMatch = |dio|::descriptor_system_call(|ra|::PROFILE_LINUX_RISCV64, 64i64);
+    require_true(sc_rv_w.some && sc_rv_w.abi == |dio|::DESC_ABI_LINUX_KERNEL && sc_rv_w.operation == |dio|::DESC_OP_WRITE);
+    require_true(!|dio|::descriptor_system_call(|ra|::PROFILE_LINUX_RISCV64, 0i64).some);
+    require_true(!|dio|::descriptor_system_call(|ra|::PROFILE_LINUX_RISCV64, 1i64).some);
+    let rv_loc: |dio|::ForeignLocatorDigest = |dio|::digest_elf_versioned(@mutable bufs.enc, |ra|::PROFILE_LINUX_RISCV64, @libc[..], @s_write[..], @v_arm64[..]);
+    require_true(rv_loc.ok && !|dio|::descriptor_import(@mutable bufs.enc, rv_loc).some);
+
     let bad_ver: |dio|::ForeignLocatorDigest = |dio|::digest_elf_versioned(@mutable bufs.enc, |ra|::PROFILE_LINUX_X64, @libc[..], @s_read[..], @v_arm64[..]);
     require_true(!|dio|::descriptor_import(@mutable bufs.enc, bad_ver).some);
 

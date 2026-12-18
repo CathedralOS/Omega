@@ -15,6 +15,7 @@ public const NATIVE_FOREIGN_FRAME_ALIGNMENT: u32 = 8u32;
 // matching `source/subsystems/compiler/psi-to-code/targets/target/target_profile.omg`.
 public const ARCH_AARCH64: u8 = 0u8;
 public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_RISCV64: u8 = 5u8;
 public const FMT_ELF: u8 = 0u8;
 public const FMT_MACHO: u8 = 1u8;
 public const FMT_COFF: u8 = 2u8;
@@ -25,6 +26,7 @@ public const PROFILE_MACOS_ARM64: u8 = 3u8;
 public const PROFILE_WINDOWS_X64: u8 = 4u8;
 public const PROFILE_MACOS_X64: u8 = 9u8;
 public const PROFILE_WINDOWS_ARM64: u8 = 10u8;
+public const PROFILE_LINUX_RISCV64: u8 = 16u8;
 
 public const FOREIGN_LOC_PE_BY_NAME: u8 = 1u8;
 public const FOREIGN_LOC_PE_BY_ORDINAL: u8 = 2u8;
