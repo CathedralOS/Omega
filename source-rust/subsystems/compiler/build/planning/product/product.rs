@@ -39,6 +39,7 @@ pub struct ProductStage<'a> {
     deployments: Vec<&'static str>,
     build_host: ProductTarget,
     scope: Option<Arc<PackageDeclarationScope>>,
+    build_scope: Option<PackageDeclarationScope>,
     defaults: Vec<RetainedProviderSelection>,
     native: Vec<PackageNativeBindings<'a>>,
     proof_index_expansion_terms: u64,
@@ -328,6 +329,11 @@ impl PlannedProduct {
                 .map(|target| target.target_name())
                 .collect(),
             build_host,
+            build_scope: packages.map(|inputs| {
+                inputs.declaration_scope(
+                    package_compilation::build_declarations::DependencyPurpose::Build,
+                )
+            }),
             scope: packages
                 .map(|inputs| Arc::new(inputs.dependency_closure().declaration_permissions())),
             defaults,
@@ -689,6 +695,7 @@ impl<'a> ProductStage<'a> {
                 root_binding_requests: &self.entries,
                 policy: ProductPolicyInputs {
                     activation_owner: source.build_owner(),
+                    activation_scope: self.build_scope.as_ref(),
                     activation: build.selected_build_declaration(),
                     declared: &build.declared_product_selections,
                     executed: &build.product_selection_requests,

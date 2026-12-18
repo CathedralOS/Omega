@@ -127,6 +127,8 @@ use policy::{declarations, retained_application};
 pub struct ProductPolicyInputs<'a> {
     /// Package owning the executed Build source.
     pub activation_owner: Option<semantic_vocabulary::PackageKeyIdentity>,
+    /// Direct grants for Build files retained alongside the Product.
+    pub activation_scope: Option<&'a declaration_scope::PackageDeclarationScope>,
     pub activation: Option<&'a source_admission::RetainedDeclaration>,
     pub declared: &'a [Arc<crate::declaration_selection::ProductDeclarationRequest>],
     pub executed: &'a [crate::declaration_selection::ExecutedProductSelection],
@@ -757,6 +759,7 @@ fn compile_product(
         &resolved,
         &source.parsed.files,
         source.product.declaration_scope.as_deref(),
+        source.product.policy.activation_scope,
     )?;
 
     let activation = match (activation, source.product.policy.activation) {
@@ -2581,7 +2584,8 @@ pub fn interpreted_provider_selections_from_parts(
 fn validate_side_table_declaration_scope(
     resolved: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
     files: &crate::source_inputs::SourceMap,
-    declaration_scope: Option<&declaration_scope::ProductDeclarationScope>,
+    product_scope: Option<&declaration_scope::ProductDeclarationScope>,
+    build_scope: Option<&declaration_scope::PackageDeclarationScope>,
 ) -> Result<(), Vec<Diagnostic>> {
     use syntax_trees::item::Item;
     use syntax_trees::types::TypeReferenceNode;
@@ -2642,9 +2646,10 @@ fn validate_side_table_declaration_scope(
         if requester_source == owner_source {
             return Ok(());
         }
-        let requester_pkg = files
-            .get(requester_source)
-            .and_then(|file| file.package_identity);
+        let Some(requester) = files.get(requester_source) else {
+            return Ok(());
+        };
+        let requester_pkg = requester.package_identity;
         let owner_pkg = files
             .get(owner_source)
             .and_then(|file| file.package_identity);
@@ -2654,7 +2659,13 @@ fn validate_side_table_declaration_scope(
         if requester_pkg == owner_pkg {
             return Ok(());
         }
-        if let Some(scope) = declaration_scope
+        // A supplied library is visible to this Build. Rejoining the Build
+        // with its Product does not promote that grant into the Product.
+        let scope = match requester.dependency_scope {
+            source_provenance::DependencyScope::Build => build_scope.or(product_scope),
+            source_provenance::DependencyScope::Product => product_scope,
+        };
+        if let Some(scope) = scope
             && !scope.allows_declaration_selection(requester_pkg, owner_pkg)
         {
             return Err(vec![
