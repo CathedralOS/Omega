@@ -3160,6 +3160,15 @@ impl<'a> SideTableContext<'a> {
         self.domain_name_by_symbol.get(symbol_id).copied()
     }
 
+    pub(super) fn qualified_domain_name(&self, symbol: u32, carrier: &str) -> String {
+        let name = self.domain_name_for_symbol(symbol).unwrap_or("<unknown>");
+        if name.contains("::") {
+            name.to_owned()
+        } else {
+            format!("{carrier}::{name}")
+        }
+    }
+
     pub(crate) fn format_domain_set(
         &self,
         domains: crate::body::DomainSet,
@@ -3390,6 +3399,19 @@ impl<'a> SideTableContext<'a> {
     ) {
         self.type_to_callable_signature
             .push((type_id.raw(), sig_handle));
+    }
+
+    // The expression naming a family can be specialized. Resolve the
+    // declaration from the selected family record on the error path.
+    pub(super) fn family_signature(
+        &self,
+        record: StructuralTypeId,
+    ) -> Option<StateSignatureHandle> {
+        self.type_to_callable_signature
+            .iter()
+            .find_map(|&(raw, signature)| {
+                (self.record_for_type(TypeId::new(raw)?) == Some(record)).then_some(signature)
+            })
     }
 
     pub(crate) fn callable_signature_for_type(
@@ -6673,6 +6695,45 @@ impl<'a> SideTableContext<'a> {
             (Some((left, arguments)), Some((right, parameters)))
                 if left == right && arguments != parameters
         )
+    }
+
+    pub(super) fn const_argument_mismatch(
+        &self,
+        expected: ValueType,
+        actual: ValueType,
+    ) -> Option<String> {
+        let (ValueType::Record(required, ..), ValueType::Record(supplied, ..)) = (expected, actual)
+        else {
+            return None;
+        };
+        let (owner, parameters) = self.data_instances.find_by_record(required)?;
+        let (other, arguments) = self.data_instances.find_by_record(supplied)?;
+        if owner != other {
+            return None;
+        }
+        let Item::Data(definition) = self.syntax.items.item(self.item_for_symbol(owner)?) else {
+            return None;
+        };
+        let name = definition.name.as_str(self.syntax);
+        let declarations = self
+            .syntax
+            .items
+            .type_parameters(definition.type_parameters);
+        for ((parameter, required), supplied) in declarations.iter().zip(parameters).zip(arguments)
+        {
+            if let (
+                CanonicalGenericArg::ConstU64(required),
+                CanonicalGenericArg::ConstU64(supplied),
+            ) = (required, supplied)
+                && required != supplied
+            {
+                let parameter = parameter.name.as_str(self.syntax);
+                return Some(format!(
+                    "the parameter requires `{name}` with `{parameter} = {required}` but this value supplies {supplied}"
+                ));
+            }
+        }
+        None
     }
 
     pub(super) fn materialize_data_record(

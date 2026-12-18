@@ -360,6 +360,7 @@ pub enum TypeLookup {
         declaration: ItemHandle,
     },
     ConformanceTrait(ItemHandle),
+    ImplementationOperation(ExpressionHandle),
 }
 
 /// Structured Stage 02 resolution refusal anchored to an authored source span.
@@ -1372,6 +1373,22 @@ impl ResolvedSyntaxProgram {
                 reference,
                 declaration,
             } => (reference, declaration),
+            TypeLookup::ImplementationOperation(handle) => {
+                let syntax_trees::expression::ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(handle)
+                else {
+                    return None;
+                };
+                let [.., owner, operation] = self.ast.expressions.identifier_path_members(*members)
+                else {
+                    return None;
+                };
+                return Some(format!(
+                    "named implementation `{}` has no operation `{}`",
+                    owner.as_str(&self.ast),
+                    operation.as_str(&self.ast)
+                ));
+            }
             TypeLookup::ConformanceTrait(handle) => {
                 let Item::Conformance(conformance) = self.ast.root_item(handle) else {
                     return None;

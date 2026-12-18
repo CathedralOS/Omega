@@ -3310,6 +3310,20 @@ fn resolve_call_expression(
                         Some(selected)
                     }
                     QualifiedNameLookup::UnknownMember { parent } => {
+                        if symbols
+                            .record(parent)
+                            .is_some_and(|record| record.kind == SideTableSymbolKind::Conformance)
+                            && let [.., owner, _] = member_idents
+                        {
+                            sink.side_table.record_refusal(ResolveRefusal {
+                                kind: ResolveRefusalKind::UndeclaredIdentifier,
+                                span: owner.source_span(),
+                                existing_symbol: None,
+                                related_symbol: Some(parent),
+                                type_lookup: Some(TypeLookup::ImplementationOperation(call.callee)),
+                            });
+                            return None;
+                        }
                         let span = member_idents
                             .last()
                             .map_or(SourceSpan::default(), |ident| ident.source_span());

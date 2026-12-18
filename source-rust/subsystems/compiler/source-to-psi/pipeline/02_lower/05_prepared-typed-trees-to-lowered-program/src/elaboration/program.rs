@@ -55,7 +55,12 @@ pub(crate) fn lower_side_table_program(
         std::iter::empty(),
         publication,
         entry,
-        &|_| None,
+        &|machine| {
+            let declaration = declarations
+                .iter()
+                .find(|row| row.machine_id() == machine)?;
+            Some((declaration.name.to_owned(), declaration.origin?))
+        },
     )?;
     let sigs = body::Signatures {
         theorems,

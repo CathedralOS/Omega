@@ -2265,6 +2265,7 @@ fn lower_from_side_tables_internal(
 
         declarations.push(PlannedDeclaration {
             scalar,
+            origin: Some(crate::SourceOrigin::of(machine.name.source_span())),
             machine: plan.machine_id,
             name,
             state,
@@ -2274,6 +2275,7 @@ fn lower_from_side_tables_internal(
     if let Some(name) = initializer_name {
         declarations.push(PlannedDeclaration {
             machine: entry,
+            origin: None,
             name,
             state: "initializer",
             scalar: None,
@@ -4040,7 +4042,8 @@ fn lower_from_side_tables_internal(
 /// it can authorize decomposition of a record with a selected cleanup.
 pub(crate) struct PlannedDeclaration<'source> {
     machine: MachineId,
-    name: &'source str,
+    pub(crate) origin: Option<crate::SourceOrigin>,
+    pub(crate) name: &'source str,
     state: &'source str,
     nominal: Option<declarations::NominalSource>,
     scalar: Option<crate::declare::BoundaryDeclarationSource>,
