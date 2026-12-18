@@ -274,6 +274,131 @@ fn lowers_integer_math_embed_and_refuses_non_embed_runtime_value() {
 }
 
 #[test]
+fn predicate_alias_forwards_only_representable_constants() {
+    use syntax_trees::expression::StaticMachineArgument;
+    use syntax_trees::item::{
+        MathematicalDefinition, MathematicalDefinitionBody, TypeParameter, TypeParameterKind,
+    };
+
+    let build_case = |value| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let byte = syntax.type_references.insert_named(ident("u8", 1));
+        let limit = make_name_expr(&mut syntax, "Limit", 20);
+        let literal = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(7)));
+        let comparison = syntax
+            .expressions
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                operator: BinaryOperator::Equal,
+                left: limit,
+                right: literal,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                negation: false,
+            }));
+        let mut call = |name, position, argument| {
+            let callee = make_name_expr(&mut syntax, name, position);
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee,
+                    target: ident(name, position),
+                    machine_arguments: Box::new([argument]),
+                    receiver: ExpressionHandle::invalid(),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    arguments: HandleSpan::empty(),
+                    evidence_arguments: HandleSpan::empty(),
+                    operational_acknowledgement: Default::default(),
+                })))
+        };
+        let forwarded = call(
+            "matches",
+            40,
+            StaticMachineArgument {
+                path: Box::new([ident("Bound", 48)]),
+                ..Default::default()
+            },
+        );
+        let instance = call(
+            "alias",
+            80,
+            StaticMachineArgument {
+                const_literal: Some(IntegerLiteral::from_value(value)),
+                ..Default::default()
+            },
+        );
+        let mut define = |name, binder, position, expression| {
+            let parameter = syntax.items.append_type_parameter(TypeParameter {
+                name: ident(binder, position + 6),
+                kind: TypeParameterKind::Const {
+                    type_reference: byte,
+                },
+                ..Default::default()
+            });
+            syntax.push_root_mathematical_definition(MathematicalDefinition {
+                name: ident(name, position),
+                type_parameters: HandleSpan::from_parts(parameter, 1),
+                body: MathematicalDefinitionBody::Definition(expression),
+                ..Default::default()
+            })
+        };
+        let predicate = define("matches", "Limit", 3, comparison);
+        let alias = define("alias", "Bound", 30, forwarded);
+        let fact = syntax
+            .items
+            .append_proof_fact(ProofFact::Expression(instance));
+        let contract = syntax.items.append_capability_contract(CapabilityContract {
+            kind: CapabilityContractKind::Requires,
+            facts: HandleSpan::from_parts(fact, 1),
+            ..Default::default()
+        });
+        let state = syntax.items.insert_state(&State {
+            name: ident("entry", 60),
+            contracts: HandleSpan::from_parts(contract, 1),
+            ..Default::default()
+        });
+        let states = push_states(&mut syntax, &[state]);
+        let entry = syntax.push_root_item(Item::Machine(Machine {
+            name: ident("entry", 60),
+            is_public: true,
+            declares_no_crash_route: true,
+            states,
+            ..Default::default()
+        }));
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+        for (number, expression, definition) in [(2, forwarded, predicate), (3, instance, alias)] {
+            let symbol = SymbolId::new(number).unwrap();
+            resolved.mathematical_definitions.push((symbol, definition));
+            resolved.bind_expression_symbol(&dense_index, expression, symbol);
+        }
+        let symbol = SymbolId::new(4).unwrap();
+        resolved.bind_item_symbol(&dense_index, entry, symbol);
+        typed.bind_type_reference_type(dense_index.type_reference_slot(byte).unwrap(), TypeId::U8);
+        prepared.register_monomorphic_specialization(
+            symbol.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+        lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+    };
+    build_case(7).expect("in-range alias argument");
+    assert!(
+        build_case(256).is_err(),
+        "u8 must not truncate a forwarded argument"
+    );
+}
+
+#[test]
 fn lowers_pure_helper_predicate_and_preserves_false_negative_twin() {
     let build_case = |helper_returns_true: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));

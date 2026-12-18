@@ -245,13 +245,17 @@ pub(super) fn lower_integer_math_term(
                     }
                 });
             }
-            if let Some((params, body_expr)) =
-                resolve_inline_callable_body(context, scope, expr_handle, &call)
+            if let Some(InlineBody {
+                parameters: params,
+                expression: body_expr,
+                generics,
+            }) = resolve_inline_callable_body(context, scope, expr_handle, &call)
                 && params.len() == args.len()
             {
                 let bindings: Vec<(String, ExpressionHandle)> =
                     params.into_iter().zip(args.iter().copied()).collect();
-                if let Some(inlined_scope) = scope.push_arg_substitutions(bindings) {
+                if let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) {
+                    bind_definition_constants(context, scope, &mut inlined_scope, generics, &call)?;
                     return lower_integer_math_term(context, &inlined_scope, body_expr);
                 }
             }
