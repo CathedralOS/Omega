@@ -8,6 +8,7 @@ use storage/atomic_access.omg as aa;
 use target_lowering.omg as tl;
 use target_lowering_entrypoints.omg as tlep;
 use target_lowering_pipeline_orchestration.omg as tlo;
+use descriptor_input.omg as di;
 
 public data TlTestBufs {
     rep_rows: [|dc|::PrefixRepetitionRow; 4];
@@ -1967,4 +1968,320 @@ public machine test_target_lowering_entrypoints(
     let shape_c: |cs|::AbiShape = |cs|::AbiShape { class_kind: 1u8, byte_size: 4u32, alignment: 4u16 };
     require_ok(|tlep|::abi_shape_eq(shape_a, shape_b));
     require_ok(!|tlep|::abi_shape_eq(shape_a, shape_c));
+}
+
+public machine test_descriptor_input_guard_and_nested_coverage(
+    _bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    // 1. Scalar prefix byte width closure (positive & negative twins).
+    let u32_spec: |di|::ClosedScalarSpec = |di|::ClosedScalarSpec {
+        kind: |di|::SCALAR_KIND_INT,
+        sign: |di|::INT_SIGN_UNSIGNED,
+        bits: 32u32,
+        is_address: 0u32,
+        closure_present: 1u32,
+        closure_matches: 1u32
+    };
+    let bool_spec: |di|::ClosedScalarSpec = |di|::ClosedScalarSpec {
+        kind: |di|::SCALAR_KIND_BOOL,
+        sign: 0u32,
+        bits: 1u32,
+        is_address: 0u32,
+        closure_present: 1u32,
+        closure_matches: 1u32
+    };
+    let f64_spec: |di|::ClosedScalarSpec = |di|::ClosedScalarSpec {
+        kind: |di|::SCALAR_KIND_IEEE_FLOAT,
+        sign: 0u32,
+        bits: 64u32,
+        is_address: 0u32,
+        closure_present: 1u32,
+        closure_matches: 1u32
+    };
+    let addr_spec: |di|::ClosedScalarSpec = |di|::ClosedScalarSpec {
+        kind: |di|::SCALAR_KIND_INT,
+        sign: |di|::INT_SIGN_UNSIGNED,
+        bits: 64u32,
+        is_address: 1u32,
+        closure_present: 1u32,
+        closure_matches: 1u32
+    };
+    let i13_spec: |di|::ClosedScalarSpec = |di|::ClosedScalarSpec {
+        kind: |di|::SCALAR_KIND_INT,
+        sign: |di|::INT_SIGN_UNSIGNED,
+        bits: 13u32,
+        is_address: 0u32,
+        closure_present: 1u32,
+        closure_matches: 1u32
+    };
+    let unclosed_spec: |di|::ClosedScalarSpec = |di|::ClosedScalarSpec {
+        kind: |di|::SCALAR_KIND_INT,
+        sign: |di|::INT_SIGN_UNSIGNED,
+        bits: 32u32,
+        is_address: 0u32,
+        closure_present: 0u32,
+        closure_matches: 1u32
+    };
+    let changed_spec: |di|::ClosedScalarSpec = |di|::ClosedScalarSpec {
+        kind: |di|::SCALAR_KIND_INT,
+        sign: |di|::INT_SIGN_UNSIGNED,
+        bits: 32u32,
+        is_address: 0u32,
+        closure_present: 1u32,
+        closure_matches: 0u32
+    };
+    let w_u32: |di|::ScalarWidthResult = |tlep|::tl_descriptor_scalar_prefix_byte_width(u32_spec);
+    require_ok(w_u32.status == |di|::GUARD_STATUS_SOME && w_u32.byte_width == 4u32);
+    let w_bool: |di|::ScalarWidthResult = |tlep|::tl_descriptor_scalar_prefix_byte_width(bool_spec);
+    require_ok(w_bool.status == |di|::GUARD_STATUS_SOME && w_bool.byte_width == 1u32);
+    let w_f64: |di|::ScalarWidthResult = |tlep|::tl_descriptor_scalar_prefix_byte_width(f64_spec);
+    require_ok(w_f64.status == |di|::GUARD_STATUS_SOME && w_f64.byte_width == 8u32);
+    require_ok(|tlep|::tl_descriptor_scalar_prefix_byte_width(addr_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
+    require_ok(|tlep|::tl_descriptor_scalar_prefix_byte_width(i13_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
+    require_ok(|tlep|::tl_descriptor_scalar_prefix_byte_width(unclosed_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
+    require_ok(|tlep|::tl_descriptor_scalar_prefix_byte_width(changed_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
+
+    // 2. Nested 2D struct-of-scalars [[{a: u32, b: u32}; 4]; 8] = 256 bytes,
+    // followed by an opaque tail starting at offset 256.
+    let rep_dims_2d: [|di|::RepetitionDimSpec; 4] = [
+        |di|::RepetitionDimSpec {
+            path_hash: 10u64,
+            rep_length: 8u64,
+            byte_stride: 32u32,
+            path_valid: 1u32
+        },
+        |di|::RepetitionDimSpec {
+            path_hash: 20u64,
+            rep_length: 4u64,
+            byte_stride: 8u32,
+            path_valid: 1u32
+        },
+        |di|::RepetitionDimSpec {
+            path_hash: 10u64,
+            rep_length: 8u64,
+            byte_stride: 32u32,
+            path_valid: 1u32
+        },
+        |di|::RepetitionDimSpec {
+            path_hash: 20u64,
+            rep_length: 4u64,
+            byte_stride: 8u32,
+            path_valid: 1u32
+        }
+    ];
+    let fields_2d: [|di|::LayoutFieldSpec; 2] = [
+        |di|::LayoutFieldSpec {
+            byte_offset: 4u32,
+            has_zero_repetition: 0u32,
+            is_unrestricted: 1u32,
+            logical_matches_stored: 1u32,
+            stored_scalar: u32_spec,
+            rep_start: 2u32,
+            rep_count: 2u32
+        },
+        |di|::LayoutFieldSpec {
+            byte_offset: 0u32,
+            has_zero_repetition: 0u32,
+            is_unrestricted: 1u32,
+            logical_matches_stored: 1u32,
+            stored_scalar: u32_spec,
+            rep_start: 0u32,
+            rep_count: 2u32
+        }
+    ];
+    let opaque_tail: [|di|::OpaqueRegionSpec; 1] = [|di|::OpaqueRegionSpec { byte_offset: 256u32, byte_size: 64u32, has_zero_repetition: 0u32 }];
+    let no_discs: [|di|::DiscriminatorSpec; 0] = [];
+    mutable active_buf: [u32; 8];
+    mutable interval_buf: [|dc|::ByteInterval; 16];
+    mutable frame_buf: [|di|::CoverageFrame; 8];
+
+    let prefix_2d: |di|::ScalarPrefixResult = |tlep|::tl_descriptor_compute_scalar_prefix(
+        320u32,
+        @opaque_tail[..],
+        @no_discs[..],
+        @fields_2d[..],
+        @rep_dims_2d[..],
+        @mutable active_buf[..],
+        @mutable interval_buf[..],
+        @mutable frame_buf[..]
+    );
+    require_ok(prefix_2d.status == |di|::GUARD_STATUS_SOME && prefix_2d.prefix_bytes == 256u32);
+
+    // Discriminator at offset 128 clamps the writable scalar prefix to 128.
+    let disc_128: [|di|::DiscriminatorSpec; 1] = [|di|::DiscriminatorSpec { byte_offset: 128u32, has_zero_repetition: 0u32 }];
+    let prefix_clamped: |di|::ScalarPrefixResult = |tlep|::tl_descriptor_compute_scalar_prefix(
+        320u32,
+        @opaque_tail[..],
+        @disc_128[..],
+        @fields_2d[..],
+        @rep_dims_2d[..],
+        @mutable active_buf[..],
+        @mutable interval_buf[..],
+        @mutable frame_buf[..]
+    );
+    require_ok(prefix_clamped.status == |di|::GUARD_STATUS_SOME && prefix_clamped.prefix_bytes == 128u32);
+
+    // 3. Huge 1D contiguous array (1_000_000 x u32 = 4_000_000 bytes) via POSIX 64-bit decl guard.
+    let rep_huge: [|di|::RepetitionDimSpec; 1] = [|di|::RepetitionDimSpec { path_hash: 1u64, rep_length: 1000000u64, byte_stride: 4u32, path_valid: 1u32 }];
+    let field_huge: [|di|::LayoutFieldSpec; 1] = [|di|::LayoutFieldSpec { byte_offset: 0u32, has_zero_repetition: 0u32, is_unrestricted: 1u32, logical_matches_stored: 1u32, stored_scalar: u32_spec, rep_start: 0u32, rep_count: 1u32 }];
+    let opaque_huge: [|di|::OpaqueRegionSpec; 1] = [|di|::OpaqueRegionSpec { byte_offset: 4000000u32, byte_size: 16u32, has_zero_repetition: 0u32 }];
+    let posix_binding: |di|::DescriptorBindingSpec = |di|::DescriptorBindingSpec {
+        provider_plan_report_identity: 99u64,
+        abi_kind: |di|::DESC_ABI_POSIX,
+        operation_kind: |di|::DESC_OP_READ,
+        has_valid_entry_mechanism: 1u32,
+        has_native_binding_receipt: 0u32,
+        callback_materialization_count: 0u32,
+        entry_plan_param_count: 3u32,
+        entry_plan_param0_size: 4u32,
+        entry_plan_param1_size: 8u32,
+        entry_plan_param2_size: 8u32,
+        entry_plan_result_valid: 1u32
+    };
+    let posix_decl: |di|::DescriptorDeclSpec = |di|::DescriptorDeclSpec {
+        structural_param_count: 1u32,
+        content_guarantee_count: 0u32,
+        completion_kind: |di|::COMPLETION_NORMAL_RETURN,
+        param_order0: |di|::PARAM_KIND_SCALAR,
+        param_order1: |di|::PARAM_KIND_STRUCTURAL,
+        param_order2: |di|::PARAM_KIND_SCALAR,
+        param_order_len: 3u32,
+        access_kind: |di|::ACCESS_MUTABLE_BORROW,
+        scalar_param_count: 2u32,
+        scalar0_kind: |di|::SCALAR_KIND_INT,
+        scalar0_sign: |di|::INT_SIGN_SIGNED,
+        scalar0_bits: 32u32,
+        scalar1_kind: |di|::SCALAR_KIND_INT,
+        scalar1_sign: |di|::INT_SIGN_UNSIGNED,
+        scalar1_bits: 64u32,
+        result_kind: |di|::RESULT_SCALAR,
+        result_scalar_kind: |di|::SCALAR_KIND_INT,
+        result_scalar_sign: |di|::INT_SIGN_SIGNED,
+        result_scalar_bits: 64u32,
+        has_layout: 1u32
+    };
+    let guard_posix: |di|::DescriptorInputGuardResult = |tlep|::tl_descriptor_derive_input_guard_for_decl(
+        @posix_decl,
+        @posix_binding,
+        4000016u32,
+        @opaque_huge[..],
+        @no_discs[..],
+        @field_huge[..],
+        @rep_huge[..],
+        @mutable active_buf[..],
+        @mutable interval_buf[..],
+        @mutable frame_buf[..]
+    );
+    require_ok(guard_posix.status == |di|::GUARD_STATUS_SOME && guard_posix.max_bytes == 4000000u64 && guard_posix.count_scalar_argument == 1u32
+        && guard_posix.structural_argument == 0u32 && guard_posix.count_width_bits == 64u32);
+
+    // 4. WindowsCrt 32-bit call-site guard + fail-closed twins.
+    let win_binding: |di|::DescriptorBindingSpec = |di|::DescriptorBindingSpec {
+        provider_plan_report_identity: 0u64,
+        abi_kind: |di|::DESC_ABI_WINDOWS_CRT,
+        operation_kind: |di|::DESC_OP_READ,
+        has_valid_entry_mechanism: 1u32,
+        has_native_binding_receipt: 1u32,
+        callback_materialization_count: 0u32,
+        entry_plan_param_count: 3u32,
+        entry_plan_param0_size: 4u32,
+        entry_plan_param1_size: 8u32,
+        entry_plan_param2_size: 4u32,
+        entry_plan_result_valid: 1u32
+    };
+    let win_call: |di|::DescriptorCallSpec = |di|::DescriptorCallSpec {
+        structural_arg_count: 1u32,
+        scalar_arg_count: 2u32,
+        scalar0_param_index: 0u32,
+        scalar1_param_index: 2u32,
+        has_exact_structural_type: 1u32,
+        access_kind: |di|::ACCESS_MUTABLE_BORROW,
+        scalar0_kind: |di|::SCALAR_KIND_INT,
+        scalar0_sign: |di|::INT_SIGN_SIGNED,
+        scalar0_bits: 32u32,
+        scalar1_kind: |di|::SCALAR_KIND_INT,
+        scalar1_sign: |di|::INT_SIGN_UNSIGNED,
+        scalar1_bits: 32u32,
+        result_kind: |di|::RESULT_SCALAR,
+        result_scalar_kind: |di|::SCALAR_KIND_INT,
+        result_scalar_sign: |di|::INT_SIGN_SIGNED,
+        result_scalar_bits: 32u32,
+        has_layout: 1u32
+    };
+    let guard_win: |di|::DescriptorInputGuardResult = |tlep|::tl_descriptor_derive_input_guard_for_call(
+        @win_call,
+        @win_binding,
+        320u32,
+        @opaque_tail[..],
+        @no_discs[..],
+        @fields_2d[..],
+        @rep_dims_2d[..],
+        @mutable active_buf[..],
+        @mutable interval_buf[..],
+        @mutable frame_buf[..]
+    );
+    require_ok(guard_win.status == |di|::GUARD_STATUS_SOME && guard_win.max_bytes == 256u64 && guard_win.count_width_bits == 32u32);
+
+    // Fail-closed twin A: missing exact structural type on call -> ERR_PATH_TIP.
+    mutable bad_tip_call: |di|::DescriptorCallSpec = win_call;
+    bad_tip_call.has_exact_structural_type = 0u32;
+    require_ok(|tlep|::tl_descriptor_derive_input_guard_for_call(
+        @bad_tip_call,
+        @win_binding,
+        320u32,
+        @opaque_tail[..],
+        @no_discs[..],
+        @fields_2d[..],
+        @rep_dims_2d[..],
+        @mutable active_buf[..],
+        @mutable interval_buf[..],
+        @mutable frame_buf[..]
+    ).status == |di|::GUARD_STATUS_ERR_PATH_TIP);
+
+    // Fail-closed twin B: wrong ABI count width (64 instead of 32 on WindowsCrt) -> ERR_ABI.
+    mutable bad_abi_call: |di|::DescriptorCallSpec = win_call;
+    bad_abi_call.scalar1_bits = 64u32;
+    require_ok(|tlep|::tl_descriptor_derive_input_guard_for_call(
+        @bad_abi_call,
+        @win_binding,
+        320u32,
+        @opaque_tail[..],
+        @no_discs[..],
+        @fields_2d[..],
+        @rep_dims_2d[..],
+        @mutable active_buf[..],
+        @mutable interval_buf[..],
+        @mutable frame_buf[..]
+    ).status == |di|::GUARD_STATUS_ERR_ABI);
+
+    // Fail-closed twin C: insufficient frame stack capacity for 2D nesting -> ERR_SCRATCH.
+    mutable tiny_frames: [|di|::CoverageFrame; 2];
+    require_ok(|tlep|::tl_descriptor_compute_scalar_prefix(
+        320u32,
+        @opaque_tail[..],
+        @no_discs[..],
+        @fields_2d[..],
+        @rep_dims_2d[..],
+        @mutable active_buf[..],
+        @mutable interval_buf[..],
+        @mutable tiny_frames[..]
+    ).status == |di|::GUARD_STATUS_ERR_SCRATCH);
+
+    // Fail-closed twin D: overflowing repetition displacement -> ERR_OVERFLOW.
+    let rep_overflow: [|di|::RepetitionDimSpec; 1] = [|di|::RepetitionDimSpec { path_hash: 1u64, rep_length: 100000000u64, byte_stride: 8u32, path_valid: 1u32 }];
+    let field_overflow: [|di|::LayoutFieldSpec; 1] = [|di|::LayoutFieldSpec { byte_offset: 4000000000u32, has_zero_repetition: 0u32, is_unrestricted: 1u32, logical_matches_stored: 1u32, stored_scalar: f64_spec, rep_start: 0u32, rep_count: 1u32 }];
+    let no_opaque: [|di|::OpaqueRegionSpec; 0] = [];
+    require_ok(|tlep|::tl_descriptor_compute_scalar_prefix(
+        4294967295u32,
+        @no_opaque[..],
+        @no_discs[..],
+        @field_overflow[..],
+        @rep_overflow[..],
+        @mutable active_buf[..],
+        @mutable interval_buf[..],
+        @mutable frame_buf[..]
+    ).status == |di|::GUARD_STATUS_ERR_OVERFLOW);
 }

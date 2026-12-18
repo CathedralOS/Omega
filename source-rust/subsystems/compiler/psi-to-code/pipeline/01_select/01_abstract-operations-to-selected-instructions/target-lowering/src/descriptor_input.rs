@@ -277,8 +277,7 @@ fn scalar_prefix(
             });
         }
     }
-    let mut intervals = coverage(&recipes.iter().collect::<Vec<_>>(), 0)?;
-    intervals.sort_unstable();
+    let intervals = coverage(&recipes.iter().collect::<Vec<_>>(), 0)?;
     let mut end = 0;
     for (start, stop) in intervals {
         if start > end {
@@ -345,7 +344,9 @@ fn coverage(recipes: &[&PrefixRecipe], depth: usize) -> Result<Vec<(u32, u32)>, 
             ));
         }
     }
-    keyed.sort_unstable_by_key(|&(key, _)| key);
+    if keyed.len() > 1 && !keyed.is_sorted_by_key(|&(key, _)| key) {
+        keyed.sort_unstable_by_key(|&(key, _)| key);
+    }
     let mut group = Vec::new();
     let mut index = 0;
     while index < keyed.len() {
@@ -356,8 +357,7 @@ fn coverage(recipes: &[&PrefixRecipe], depth: usize) -> Result<Vec<(u32, u32)>, 
             group.push(keyed[index].1);
             index += 1;
         }
-        let mut element = coverage(&group, depth + 1)?;
-        merge(&mut element);
+        let element = coverage(&group, depth + 1)?;
         for (start, end) in element {
             let end = if end - start >= stride {
                 let displacement = (length - 1)
@@ -376,25 +376,32 @@ fn coverage(recipes: &[&PrefixRecipe], depth: usize) -> Result<Vec<(u32, u32)>, 
 }
 
 fn merge(intervals: &mut Vec<(u32, u32)>) {
-    intervals.sort_unstable();
-    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(intervals.len());
-    for (start, end) in intervals.drain(..) {
-        if let Some(previous) = merged.last_mut()
-            && start <= previous.1
-        {
+    if intervals.len() <= 1 {
+        return;
+    }
+    if !intervals.is_sorted() {
+        intervals.sort_unstable();
+    }
+    let mut write = 1;
+    for read in 1..intervals.len() {
+        let (start, end) = intervals[read];
+        let previous = &mut intervals[write - 1];
+        if start <= previous.1 {
             previous.1 = previous.1.max(end);
         } else {
-            merged.push((start, end));
+            intervals[write] = (start, end);
+            write += 1;
         }
     }
-    *intervals = merged;
+    intervals.truncate(write);
 }
 
 #[cfg(test)]
 mod width_closure_tests {
     use super::*;
     use semantic_vocabulary::{
-        ClosedIntegerType, IeeeFloatFormat, MachineId, ValueId, WidthParameter,
+        CanonicalStructuralPathSegment, ClosedIntegerType, IeeeFloatFormat, MachineId,
+        StructuralFieldId, ValueId, WidthParameter,
     };
 
     #[test]
@@ -443,6 +450,101 @@ mod width_closure_tests {
         assert_eq!(
             scalar_prefix_byte_width(scalar, &mut |_| Some(other)),
             Err("descriptor scalar prefix closure changes its supplied type")
+        );
+    }
+
+    #[test]
+    fn in_place_merge_coalesces_unsorted_abutting_and_nested_intervals() {
+        let mut empty = Vec::new();
+        merge(&mut empty);
+        assert!(empty.is_empty());
+
+        let mut single = vec![(8, 12)];
+        merge(&mut single);
+        assert_eq!(single, vec![(8, 12)]);
+
+        let mut unsorted = vec![(16, 20), (0, 8), (2, 5), (8, 12), (24, 32), (20, 22)];
+        merge(&mut unsorted);
+        assert_eq!(unsorted, vec![(0, 12), (16, 22), (24, 32)]);
+
+        let mut sorted = vec![(0, 4), (4, 8), (12, 16)];
+        merge(&mut sorted);
+        assert_eq!(sorted, vec![(0, 8), (12, 16)]);
+    }
+
+    #[test]
+    fn nested_stride_grouped_coverage_bridges_2d_arrays_and_rejects_overflow() {
+        let field_a = CanonicalStructuralPathSegment::Field(StructuralFieldId::new(1).unwrap());
+        let field_b = CanonicalStructuralPathSegment::Field(StructuralFieldId::new(2).unwrap());
+
+        // Huge 1D contiguous array: 1_000_000 x u32 -> [0..4_000_000].
+        let huge = PrefixRecipe {
+            offset: 0,
+            bytes: 4,
+            path: vec![field_a],
+            repetitions: vec![NativeStorageRepetition {
+                path_position: 0,
+                byte_stride: 4,
+                length: 1_000_000,
+            }],
+        };
+        assert_eq!(coverage(&[&huge], 0), Ok(vec![(0, 4_000_000)]));
+
+        // Nested 2D struct-of-scalars [[{a: u32, b: u32}; 4]; 8] -> [0..256].
+        let outer = NativeStorageRepetition {
+            path_position: 0,
+            byte_stride: 32,
+            length: 8,
+        };
+        let inner = NativeStorageRepetition {
+            path_position: 1,
+            byte_stride: 8,
+            length: 4,
+        };
+        let r_a = PrefixRecipe {
+            offset: 0,
+            bytes: 4,
+            path: vec![field_a, field_a],
+            repetitions: vec![outer, inner],
+        };
+        let r_b = PrefixRecipe {
+            offset: 4,
+            bytes: 4,
+            path: vec![field_a, field_b],
+            repetitions: vec![outer, inner],
+        };
+        assert_eq!(coverage(&[&r_b, &r_a], 0), Ok(vec![(0, 256)]));
+
+        // Inner gap prevents bridging both inner and outer strides.
+        assert_eq!(coverage(&[&r_a], 0), Ok(vec![(0, 4)]));
+
+        // Zero-length dimension yields empty coverage.
+        let empty_dim = PrefixRecipe {
+            offset: 0,
+            bytes: 4,
+            path: vec![field_a],
+            repetitions: vec![NativeStorageRepetition {
+                path_position: 0,
+                byte_stride: 4,
+                length: 0,
+            }],
+        };
+        assert_eq!(coverage(&[&empty_dim], 0), Ok(Vec::new()));
+
+        // Displacement overflow fails closed.
+        let overflow = PrefixRecipe {
+            offset: 4_000_000_000,
+            bytes: 8,
+            path: vec![field_a],
+            repetitions: vec![NativeStorageRepetition {
+                path_position: 0,
+                byte_stride: 8,
+                length: 100_000_000,
+            }],
+        };
+        assert_eq!(
+            coverage(&[&overflow], 0),
+            Err("descriptor prefix repetition exceeds native storage")
         );
     }
 }
