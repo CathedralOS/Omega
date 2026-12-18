@@ -9,6 +9,11 @@ public data BlockResult [copy] {
     members: [u64; 8];
 }
 
+public data BlockSliceResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 public data DataFieldInput [copy] {
     is_record: bool;
     record_id: u64;
@@ -396,23 +401,369 @@ public machine classify_data_field(
     }
 }
 
-machine check_generic_fields_loop(
-    input: @GenericAppInput,
+machine zero_bool_prefix_dt(
+    buf: @mutable [bool],
+    idx: u64,
+    limit: u64
+)
+    requires idx <= limit
+    requires limit <= buf.length
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> {},
+        false -> {
+            buf[idx] = false;
+            zero_bool_prefix_dt(buf, idx + 1u64, limit)
+        }
+    }
+}
+
+machine push_edges_into_loop(
+    graph: @[RecordGraphNode],
+    edges: @[u64],
+    edge_count: u64,
+    idx: u64,
+    visited: @mutable [bool],
+    out_reached: @mutable [u64],
+    reached_count: @mutable u64
+) -> bool
+    requires graph.length <= visited.length
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx < edge_count && idx < edges.length {
+        true -> {
+            let dst: u64 = edges[idx];
+            let self_cont: bool = match dst < graph.length {
+                true -> graph[dst].self_containing,
+                false -> false
+            };
+            match self_cont && dst < graph.length && !visited[dst] {
+                true -> {
+                    let cur: u64 = $reached_count;
+                    match cur < out_reached.length {
+                        false -> false,
+                        true -> {
+                            visited[dst] = true;
+                            out_reached[cur] = dst;
+                            $reached_count = cur + 1u64;
+                            push_edges_into_loop(graph, edges, edge_count, idx + 1u64, visited, out_reached, reached_count)
+                        }
+                    }
+                },
+                false -> push_edges_into_loop(graph, edges, edge_count, idx + 1u64, visited, out_reached, reached_count)
+            }
+        },
+        false -> true
+    }
+}
+
+machine bfs_reached_into_loop(
+    graph: @[RecordGraphNode],
+    at: u64,
+    visited: @mutable [bool],
+    out_reached: @mutable [u64],
+    reached_count: @mutable u64
+) -> bool
+    requires graph.length <= visited.length
+    requires at <= out_reached.length
+    terminates by out_reached.length - at
+{
+    let cur_cnt: u64 = $reached_count;
+    match at >= cur_cnt || at >= out_reached.length {
+        true -> true,
+        false -> {
+            let node_id: u64 = out_reached[at];
+            let step_ok: bool = match node_id < graph.length {
+                true -> {
+                    let node: RecordGraphNode = graph[node_id];
+                    match node.edge_count > node.edges.length {
+                        true -> false,
+                        false -> push_edges_into_loop(graph, @node.edges[..], node.edge_count, 0u64, visited, out_reached, reached_count)
+                    }
+                },
+                false -> true
+            };
+            match step_ok {
+                false -> false,
+                true -> bfs_reached_into_loop(graph, at + 1u64, visited, out_reached, reached_count)
+            }
+        }
+    }
+}
+
+// Slice-backed O(V+E) counterpart to `reached_records` without the 8-record cap.
+// Zeros `visited[0..graph.length]` on entry and fails closed (`ok == false`) on undersized buffers.
+public machine reached_records_into(
+    graph: @[RecordGraphNode],
+    start: u64,
+    visited: @mutable [bool],
+    out_reached: @mutable [u64]
+) -> BlockSliceResult {
+    match graph.length <= visited.length && out_reached.length > 0u64 {
+        false -> BlockSliceResult { ok: false, count: 0u64 },
+        true -> {
+            zero_bool_prefix_dt(visited, 0u64, graph.length);
+            out_reached[0u64] = start;
+            match start < graph.length {
+                true -> {
+                    visited[start] = true;
+                },
+                false -> {}
+            };
+            mutable cnt: u64 = 1u64;
+            let ok: bool = bfs_reached_into_loop(graph, 0u64, visited, out_reached, @mutable cnt);
+            match ok {
+                false -> BlockSliceResult { ok: false, count: 0u64 },
+                true -> BlockSliceResult { ok: true, count: cnt }
+            }
+        }
+    }
+}
+
+machine sift_down_u64_dt(
+    arr: @mutable [u64],
+    heap_count: u64,
+    root_index: u64,
+    steps: u64
+)
+    requires heap_count <= arr.length
+    terminates by steps
+{
+    transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        true -> {
+            let left: u64 = root_index * 2u64 + 1u64;
+            match left < heap_count && left < arr.length {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < arr.length {
+                        true ->
+                            match arr[left] < arr[right] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < arr.length && arr[root_index] < arr[best] {
+                        true -> {
+                            let tmp: u64 = arr[root_index];
+                            arr[root_index] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_u64_dt(arr, heap_count, best, steps - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_heap_u64_dt(
+    arr: @mutable [u64],
+    heap_count: u64,
+    cursor: u64
+)
+    requires heap_count <= arr.length
+    terminates by cursor
+{
+    transition cursor > 0u64 {
+        true -> {
+            let next_root: u64 = cursor - 1u64;
+            sift_down_u64_dt(arr, heap_count, next_root, 64u64);
+            build_heap_u64_dt(arr, heap_count, next_root)
+        },
+        false -> {}
+    }
+}
+
+machine drain_heap_u64_dt(
+    arr: @mutable [u64],
+    remaining: u64
+)
+    requires remaining <= arr.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: u64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            sift_down_u64_dt(arr, last, 0u64, 64u64);
+            drain_heap_u64_dt(arr, last)
+        },
+        false -> {}
+    }
+}
+
+machine filter_mutual_block_into_loop(
+    graph: @[RecordGraphNode],
+    record: u64,
+    reached: @[u64],
+    reached_count: u64,
+    idx: u64,
+    visited_back: @mutable [bool],
+    back_buf: @mutable [u64],
+    out_block: @mutable [u64],
+    block_count: @mutable u64
+) -> bool
+    requires graph.length <= visited_back.length
+    requires idx <= reached.length
+    terminates by reached.length - idx
+{
+    match idx < reached_count && idx < reached.length {
+        false -> true,
+        true -> {
+            let other: u64 = reached[idx];
+            match other == record {
+                true -> {
+                    let cur: u64 = $block_count;
+                    match cur < out_block.length {
+                        false -> false,
+                        true -> {
+                            out_block[cur] = other;
+                            $block_count = cur + 1u64;
+                            filter_mutual_block_into_loop(graph, record, reached, reached_count, idx + 1u64, visited_back, back_buf, out_block, block_count)
+                        }
+                    }
+                },
+                false -> {
+                    let back: BlockSliceResult = reached_records_into(graph, other, visited_back, back_buf);
+                    match !back.ok {
+                        true -> false,
+                        false -> {
+                            let mutual: bool = record < graph.length && visited_back[record];
+                            match mutual {
+                                false ->
+                                    filter_mutual_block_into_loop(
+                                        graph,
+                                        record,
+                                        reached,
+                                        reached_count,
+                                        idx + 1u64,
+                                        visited_back,
+                                        back_buf,
+                                        out_block,
+                                        block_count
+                                    ),
+                                true -> {
+                                    let cur: u64 = $block_count;
+                                    match cur < out_block.length {
+                                        false -> false,
+                                        true -> {
+                                            out_block[cur] = other;
+                                            $block_count = cur + 1u64;
+                                            filter_mutual_block_into_loop(
+                                                graph,
+                                                record,
+                                                reached,
+                                                reached_count,
+                                                idx + 1u64,
+                                                visited_back,
+                                                back_buf,
+                                                out_block,
+                                                block_count
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Slice-backed counterpart to `record_block` without the 8-record cap, using O(V+E) BFS and O(N log N) heapsort.
+public machine record_block_into(
+    graph: @[RecordGraphNode],
+    record: u64,
+    visited_fwd: @mutable [bool],
+    visited_back: @mutable [bool],
+    reached_buf: @mutable [u64],
+    back_buf: @mutable [u64],
+    out_block: @mutable [u64]
+) -> BlockSliceResult {
+    match graph.length <= visited_fwd.length && graph.length <= visited_back.length {
+        false -> BlockSliceResult { ok: false, count: 0u64 },
+        true -> {
+            let fwd: BlockSliceResult = reached_records_into(graph, record, visited_fwd, reached_buf);
+            match !fwd.ok {
+                true -> BlockSliceResult { ok: false, count: 0u64 },
+                false ->
+                    match fwd.count <= 1u64 {
+                        true ->
+                            match fwd.count <= out_block.length && fwd.count <= reached_buf.length {
+                                false -> BlockSliceResult { ok: false, count: 0u64 },
+                                true -> {
+                                    match fwd.count == 1u64 {
+                                        true -> {
+                                            out_block[0u64] = reached_buf[0u64];
+                                        },
+                                        false -> {}
+                                    };
+                                    BlockSliceResult { ok: true, count: fwd.count }
+                                }
+                            },
+                        false -> {
+                            mutable bcnt: u64 = 0u64;
+                            let ok: bool = filter_mutual_block_into_loop(
+                                graph,
+                                record,
+                                reached_buf,
+                                fwd.count,
+                                0u64,
+                                visited_back,
+                                back_buf,
+                                out_block,
+                                @mutable bcnt
+                            );
+                            match ok && bcnt <= out_block.length {
+                                false -> BlockSliceResult { ok: false, count: 0u64 },
+                                true -> {
+                                    match bcnt > 1u64 {
+                                        true -> {
+                                            build_heap_u64_dt(out_block, bcnt, bcnt / 2u64);
+                                            drain_heap_u64_dt(out_block, bcnt);
+                                        },
+                                        false -> {}
+                                    };
+                                    BlockSliceResult { ok: true, count: bcnt }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine check_generic_fields_slice_loop(
+    fields: @[GenericAppField],
+    field_count: u64,
+    record_id: u64,
     idx: u64,
     bound_present: @mutable [bool],
     bound_type: @mutable [u64]
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires field_count <= fields.length
+    requires idx <= field_count
+    terminates by field_count - idx
 {
-    match idx < input.field_count && idx < 8u64 {
+    match idx < field_count {
         true -> {
-            let f: GenericAppField = input.fields[idx];
+            let f: GenericAppField = fields[idx];
             match f.template_kind == tmpl_recursive() {
                 true ->
-                    match !f.actual_is_record || f.actual_record != input.record_id {
+                    match !f.actual_is_record || f.actual_record != record_id {
                         true -> err_recursive_field(),
-                        false -> check_generic_fields_loop(input, idx + 1u64, bound_present, bound_type)
+                        false -> check_generic_fields_slice_loop(fields, field_count, record_id, idx + 1u64, bound_present, bound_type)
                     },
                 false ->
                     match f.template_kind == tmpl_param() {
@@ -425,13 +776,13 @@ machine check_generic_fields_loop(
                                         false -> {
                                             bound_present[p] = true;
                                             bound_type[p] = f.actual_type_id;
-                                            check_generic_fields_loop(input, idx + 1u64, bound_present, bound_type)
+                                            check_generic_fields_slice_loop(fields, field_count, record_id, idx + 1u64, bound_present, bound_type)
                                         }
                                     },
                                 false -> err_unbound_param()
                             }
                         },
-                        false -> check_generic_fields_loop(input, idx + 1u64, bound_present, bound_type)
+                        false -> check_generic_fields_slice_loop(fields, field_count, record_id, idx + 1u64, bound_present, bound_type)
                     }
             }
         },
@@ -453,27 +804,54 @@ machine all_params_bound_loop(
                 true -> false,
                 false -> all_params_bound_loop(bound_present, param_count, idx + 1u64)
             },
-        false -> true
+        false -> idx >= param_count
+    }
+}
+
+// Slice-backed counterpart to `check_generic_application` without the 4-param / 8-field caps.
+// Zeros `bound_present[0..param_count]` on entry and fails closed on undersized buffers or out-of-bounds field_count.
+public machine check_generic_application_into(
+    param_count: u64,
+    record_id: u64,
+    case_arity_matches: bool,
+    fields: @[GenericAppField],
+    field_count: u64,
+    bound_present: @mutable [bool],
+    bound_type: @mutable [u64]
+) -> u64 {
+    match !case_arity_matches || field_count > fields.length {
+        true -> err_template_arity(),
+        false ->
+            match param_count > bound_present.length || param_count > bound_type.length {
+                true -> err_unbound_param(),
+                false -> {
+                    zero_bool_prefix_dt(bound_present, 0u64, param_count);
+                    let st: u64 = check_generic_fields_slice_loop(fields, field_count, record_id, 0u64, bound_present, bound_type);
+                    match st != dt_ok() {
+                        true -> st,
+                        false ->
+                            match all_params_bound_loop(bound_present, param_count, 0u64) {
+                                true -> dt_ok(),
+                                false -> err_unbound_param()
+                            }
+                    }
+                }
+            }
     }
 }
 
 public machine check_generic_application(
     input: @GenericAppInput
 ) -> u64 {
-    match !input.case_arity_matches {
-        true -> err_template_arity(),
-        false -> {
-            mutable bound_present: [bool; 4];
-            mutable bound_type: [u64; 4];
-            let st: u64 = check_generic_fields_loop(input, 0u64, @mutable bound_present[..], @mutable bound_type[..]);
-            match st != dt_ok() {
-                true -> st,
-                false ->
-                    match all_params_bound_loop(@bound_present[..], input.param_count, 0u64) {
-                        true -> dt_ok(),
-                        false -> err_unbound_param()
-                    }
-            }
-        }
-    }
+    mutable bound_present: [bool; 4];
+    mutable bound_type: [u64; 4];
+    check_generic_application_into(
+        input.param_count,
+        input.record_id,
+        input.case_arity_matches,
+        @input.fields[..],
+        input.field_count,
+        @mutable bound_present[..],
+        @mutable bound_type[..]
+    )
 }

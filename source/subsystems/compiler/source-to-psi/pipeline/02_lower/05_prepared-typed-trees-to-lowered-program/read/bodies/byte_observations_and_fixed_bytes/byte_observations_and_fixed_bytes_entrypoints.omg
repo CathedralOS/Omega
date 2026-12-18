@@ -33,3 +33,17 @@ public machine fixed_byte_predicate_clause(
 ) -> |fb|::PropBuild {
     |fb|::fixed_byte_predicate_clause(desc, predicate, nodes, children, scratch)
 }
+
+public machine eval_prop_into(
+    nodes: @[|fb|::PropNode],
+    node_count: u64,
+    children: @[u64],
+    prop_id: u64,
+    bytes: @[u64],
+    byte_len: u64,
+    vals: @mutable [bool]
+) -> bool
+    requires byte_len <= bytes.length
+{
+    |fb|::eval_prop_into(nodes, node_count, children, prop_id, bytes, byte_len, vals)
+}

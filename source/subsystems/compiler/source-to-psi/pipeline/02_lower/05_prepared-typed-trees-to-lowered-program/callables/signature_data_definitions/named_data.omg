@@ -240,6 +240,24 @@ machine check_match_arms_loop(
     }
 }
 
+machine zero_bool_prefix(
+    buf: @mutable [bool],
+    idx: u64,
+    limit: u64
+)
+    requires idx <= limit
+    requires limit <= buf.length
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> {},
+        false -> {
+            buf[idx] = false;
+            zero_bool_prefix(buf, idx + 1u64, limit)
+        }
+    }
+}
+
 machine all_cases_covered_loop(
     covered: @[bool],
     case_count: u64,
@@ -254,33 +272,61 @@ machine all_cases_covered_loop(
                 true -> false,
                 false -> all_cases_covered_loop(covered, case_count, idx + 1u64)
             },
-        false -> true
+        false -> idx >= case_count
+    }
+}
+
+// Slice-backed counterpart to `check_named_match` without the 8-case / 8-arm cap.
+// Zeros `covered[0..case_count]` on entry and fails closed on undersized scratch or out-of-bounds arm_count.
+public machine check_named_match_into(
+    has_expected_result: bool,
+    single_valid_match_capture: bool,
+    result_is_strict_sort: bool,
+    case_count: u64,
+    arms: @[MatchArmDesc],
+    arm_count: u64,
+    covered: @mutable [bool]
+) -> NamedMatchResult {
+    match !has_expected_result {
+        true -> NamedMatchResult { status: nm_err_no_result(), boxed_strict_motive: false },
+        false ->
+            match !single_valid_match_capture {
+                true -> NamedMatchResult { status: nm_err_bad_capture(), boxed_strict_motive: false },
+                false ->
+                    match arm_count > arms.length {
+                        true -> NamedMatchResult { status: nm_err_bad_arm_pattern(), boxed_strict_motive: false },
+                        false ->
+                            match case_count > covered.length {
+                                true -> NamedMatchResult { status: nm_err_omitted_arm(), boxed_strict_motive: false },
+                                false -> {
+                                    zero_bool_prefix(covered, 0u64, case_count);
+                                    let st: u64 = check_match_arms_loop(arms, arm_count, case_count, 0u64, covered);
+                                    match st != nm_ok() {
+                                        true -> NamedMatchResult { status: st, boxed_strict_motive: false },
+                                        false ->
+                                            match all_cases_covered_loop(covered, case_count, 0u64) {
+                                                true -> NamedMatchResult { status: nm_ok(), boxed_strict_motive: result_is_strict_sort },
+                                                false -> NamedMatchResult { status: nm_err_omitted_arm(), boxed_strict_motive: false }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
     }
 }
 
 public machine check_named_match(
     input: @NamedMatchInput
 ) -> NamedMatchResult {
-    match !input.has_expected_result {
-        true -> NamedMatchResult { status: nm_err_no_result(), boxed_strict_motive: false },
-        false ->
-            match !input.single_valid_match_capture {
-                true -> NamedMatchResult { status: nm_err_bad_capture(), boxed_strict_motive: false },
-                false -> {
-                    mutable covered: [bool; 8];
-                    let st: u64 = check_match_arms_loop(@input.arms[..], input.arm_count, input.case_count, 0u64, @mutable covered[..]);
-                    match st != nm_ok() {
-                        true -> NamedMatchResult { status: st, boxed_strict_motive: false },
-                        false ->
-                            match all_cases_covered_loop(@covered[..], input.case_count, 0u64) {
-                                true -> NamedMatchResult {
-                                        status: nm_ok(),
-                                        boxed_strict_motive: input.result_is_strict_sort
-                                    },
-                                false -> NamedMatchResult { status: nm_err_omitted_arm(), boxed_strict_motive: false }
-                            }
-                    }
-                }
-            }
-    }
+    mutable covered: [bool; 8];
+    check_named_match_into(
+        input.has_expected_result,
+        input.single_valid_match_capture,
+        input.result_is_strict_sort,
+        input.case_count,
+        @input.arms[..],
+        input.arm_count,
+        @mutable covered[..]
+    )
 }

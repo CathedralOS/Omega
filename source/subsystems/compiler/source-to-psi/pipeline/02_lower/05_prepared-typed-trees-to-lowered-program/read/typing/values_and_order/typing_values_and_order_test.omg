@@ -753,3 +753,92 @@ public machine test_wired_all_typing_values_and_order_entrypoints()
     assert_true(|ep|::domain_set_contains(pushed, 55u64));
     assert_true(!|ep|::domain_set_contains(pushed, 99u64));
 }
+
+public machine test_storage_carrier_into_beyond_16_hops()
+    satisfies Stage05TypingValuesAndOrderTests::run
+    crashes? Trap
+{
+    // 24 constrained wrappers above leaf 0 (>16 legacy cap).
+    mutable refs: [|vt|::TypeRefRow; 25];
+    refs[0u64] = |vt|::TypeRefRow {
+        kind: |vt|::REF_NAMED,
+        symbol: 1u64,
+        base_type: 0u64,
+        lifetime_arg_count: 0u64,
+        arg_start: 0u64,
+        arg_len: 0u64,
+        has_closed_data: false,
+        contract_id: 0u64,
+        contract_valid: false,
+        contract_prepared: false,
+        const_identity: 0u64
+    };
+    fill_constrained_chain(@mutable refs[..], 1u64, 25u64);
+
+    // Legacy 16-hop wrapper refuses the 24-hop chain.
+    let legacy_res: |vt|::CarrierResult = |vt|::storage_carrier(@refs[..], |vt|::PURPOSE_STORAGE, 24u64);
+    assert_true(legacy_res.status == |vt|::STATUS_FOREIGN_IDENTITY);
+
+    // Slice-backed entrypoint peels all 24 hops cleanly even with dirty visited scratch.
+    mutable visited_dirty: [bool; 25];
+    fill_bool_true_vt(@mutable visited_dirty[..], 0u64, 25u64);
+    let ok_res: |vt|::CarrierResult = |ep|::storage_carrier_into(@refs[..], |vt|::PURPOSE_STORAGE, 24u64, @mutable visited_dirty[..]);
+    assert_true(ok_res.status == |vt|::STATUS_OK_VALUE && ok_res.handle == 0u64);
+
+    // Negative twin 1: undersized visited scratch (16 < 25) fails closed.
+    mutable visited_small: [bool; 16];
+    let small_res: |vt|::CarrierResult = |vt|::storage_carrier_into(@refs[..], |vt|::PURPOSE_STORAGE, 24u64, @mutable visited_small[..]);
+    assert_true(small_res.status == |vt|::STATUS_FOREIGN_IDENTITY);
+
+    // Negative twin 2: cycle back to node 24 is caught in O(1) via visited[24].
+    refs[0u64].kind = |vt|::REF_CONSTRAINED;
+    refs[0u64].base_type = 24u64;
+    let cyc_res: |vt|::CarrierResult = |vt|::storage_carrier_into(@refs[..], |vt|::PURPOSE_STORAGE, 24u64, @mutable visited_dirty[..]);
+    assert_true(cyc_res.status == |vt|::STATUS_FOREIGN_IDENTITY);
+
+    machine fill_constrained_chain(
+        buf: @mutable [|vt|::TypeRefRow],
+        idx: u64,
+        count: u64
+    )
+        requires idx >= 1u64 && idx <= count && count <= buf.length
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> {},
+            false -> {
+                buf[idx] = |vt|::TypeRefRow {
+                    kind: |vt|::REF_CONSTRAINED,
+                    symbol: 0u64,
+                    base_type: idx - 1u64,
+                    lifetime_arg_count: 0u64,
+                    arg_start: 0u64,
+                    arg_len: 0u64,
+                    has_closed_data: false,
+                    contract_id: 0u64,
+                    contract_valid: false,
+                    contract_prepared: false,
+                    const_identity: 0u64
+                };
+                fill_constrained_chain(buf, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine fill_bool_true_vt(
+        buf: @mutable [bool],
+        idx: u64,
+        count: u64
+    )
+        requires idx <= count && count <= buf.length
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> {},
+            false -> {
+                buf[idx] = true;
+                fill_bool_true_vt(buf, idx + 1u64, count)
+            }
+        }
+    }
+}

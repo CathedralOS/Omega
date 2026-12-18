@@ -660,3 +660,55 @@ public machine test_byte_observations_and_fixed_bytes_entrypoints_wiring()
     assert_true(|entry|::oracle_holds_for(|obs|::PREDICATE_NON_EMPTY, @ascii[..], 2u64));
     assert_true(!|entry|::oracle_holds_for(|obs|::PREDICATE_NON_EMPTY, @ascii[..], 0u64));
 }
+
+public machine test_eval_prop_into_beyond_512_nodes()
+    satisfies Stage05ByteObservationsAndFixedBytesTests::run
+    crashes? Trap
+{
+    // 600-node proposition arena (>512 legacy cap): node 0 checks byte[0] <= 127; nodes 1..599 chain PROP_CONJUNCTION.
+    mutable nodes: [|fb|::PropNode; 600];
+    mutable children: [u64; 1200];
+    nodes[0u64] = |fb|::PropNode { kind: |fb|::PROP_LE_BYTE_LIT, a: 0u64, b: 127u64 };
+    fill_and_chain(@mutable nodes[..], @mutable children[..], 1u64, 600u64);
+
+    let ok_bytes: [u64; 1] = [65u64];
+    let bad_bytes: [u64; 1] = [200u64];
+
+    // Legacy 512-node wrapper fails closed to false on 600 nodes.
+    assert_true(!|fb|::eval_prop(@nodes[..], 600u64, @children[..], 599u64, @ok_bytes[..], 1u64));
+
+    // Caller-sized 600-slot scratch evaluates both true and false twins accurately.
+    mutable vals_600: [bool; 600];
+    assert_true(|entry|::eval_prop_into(@nodes[..], 600u64, @children[..], 599u64, @ok_bytes[..], 1u64, @mutable vals_600[..]));
+    assert_true(!|entry|::eval_prop_into(@nodes[..], 600u64, @children[..], 599u64, @bad_bytes[..], 1u64, @mutable vals_600[..]));
+
+    // Negative twin: undersized scratch (512 < 600) fails closed to false.
+    mutable vals_512: [bool; 512];
+    assert_true(!|fb|::eval_prop_into(@nodes[..], 600u64, @children[..], 599u64, @ok_bytes[..], 1u64, @mutable vals_512[..]));
+
+    machine fill_and_chain(
+        nodes: @mutable [|fb|::PropNode],
+        children: @mutable [u64],
+        idx: u64,
+        count: u64
+    )
+        requires idx >= 1u64 && idx <= count && count <= nodes.length && count <= 1024u64 && count * 2u64 <= children.length
+        terminates by count - idx
+    {
+        transition idx == count {
+            true -> {},
+            false -> {
+                let start: u64 = idx * 2u64;
+                match start < children.length && start + 1u64 < children.length {
+                    true -> {
+                        children[start] = idx - 1u64;
+                        children[start + 1u64] = 0u64;
+                        nodes[idx] = |fb|::PropNode { kind: |fb|::PROP_CONJUNCTION, a: start, b: 2u64 };
+                    },
+                    false -> {}
+                };
+                fill_and_chain(nodes, children, idx + 1u64, count)
+            }
+        }
+    }
+}
