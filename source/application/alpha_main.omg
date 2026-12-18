@@ -1,0 +1,13 @@
+use {alpha_entry}/alpha_entry.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+
+machine entry_start()
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+{
+    blocks? |alpha_entry|::run();
+}

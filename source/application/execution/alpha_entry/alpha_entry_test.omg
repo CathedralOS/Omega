@@ -1,0 +1,69 @@
+// Positive and negative twin tests for `alpha_entry.omg` standalone-request
+// OCREQ V1 -> OCOUT V1 dispatch.
+
+use alpha_entry.omg as entry;
+use {compiler_facade}/standalone_request.omg as standalone;
+
+public trait AlphaEntryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_alpha_entry_malformed_and_overflow_frames()
+    satisfies AlphaEntryTests::run
+    crashes? Trap
+{
+    mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
+
+    // 1. Malformed prefix ("OCRX"): rejects at offset 3 with OCOUT V1 Reject frame (exit 1).
+    let bad_magic: [u8; 4] = [79u8, 67u8, 82u8, 88u8];
+    let bad_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request(@bad_magic[..], false, @mutable response[..]);
+    require_ok(bad_outcome.encoded && bad_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
+    require_ok(bad_outcome.exit_code == |entry|::ALPHA_EXIT_REJECT);
+    require_ok(response[0u64] == 255u8 && response[1u64] == 79u8 && response[2u64] == 67u8 && response[8u64] == |standalone|::HALT_REJECT);
+    require_ok(response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 1u8 && response[16u64] == 3u8);
+
+    // 2. Staging overflow (`truncated == true`): emits OCOUT V1 Incomplete code 26 (exit 2).
+    let overflow_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request(@bad_magic[..], true, @mutable response[..]);
+    require_ok(overflow_outcome.encoded && overflow_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
+    require_ok(overflow_outcome.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
+    require_ok(response[8u64] == |standalone|::HALT_INCOMPLETE && response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 26u8);
+
+    // 3. Valid 16-byte OCREQ header with empty subject/invocation fails Phase 2 at offset 16 (exit 1).
+    let empty_sections: [u8; 16] = [
+        79u8,
+        67u8,
+        82u8,
+        69u8,
+        81u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let empty_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request(@empty_sections[..], false, @mutable response[..]);
+    require_ok(empty_outcome.encoded && empty_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
+    require_ok(empty_outcome.exit_code == |entry|::ALPHA_EXIT_REJECT);
+    require_ok(response[8u64] == |standalone|::HALT_REJECT && response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 1u8 && response[16u64] == 16u8);
+}
