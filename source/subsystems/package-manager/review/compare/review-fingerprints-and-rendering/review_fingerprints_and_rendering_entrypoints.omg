@@ -8,6 +8,54 @@ public machine review_fingerprints_derive_commitment(
     |fp|::derive_commitment(domain, seed)
 }
 
+public machine review_fingerprints_package_context_slice(
+    state: @mutable |fp|::HashState,
+    key_id: u64,
+    baseline_ctx: |fp|::CheckedContextInput,
+    baseline_rows: @[|fp|::AcceptanceRowInput],
+    baseline_count: u64,
+    candidate: |fp|::CandidateReviewInput,
+    candidate_rows: @[|fp|::AcceptanceRowInput],
+    candidate_count: u64,
+    timings_enabled: bool
+) -> |fp|::PackageContextMetrics {
+    |fp|::package_context_slice(state, key_id, baseline_ctx, baseline_rows, baseline_count, candidate, candidate_rows, candidate_count, timings_enabled)
+}
+
+public machine review_fingerprints_finish_package_with_scratch(
+    context_fp: u64,
+    key_id: u64,
+    has_base_path: bool,
+    base_path_fp: u64,
+    has_cand_path: bool,
+    cand_path_fp: u64,
+    base_ctx_digest: u64,
+    cand_ctx_digest: u64,
+    source_changed: bool,
+    assoc_changed: bool,
+    audit_recommended: bool,
+    rows: @[|fp|::RowDeltaInput],
+    row_count: u64,
+    row_fingerprints_out: @mutable [u64]
+) -> |fp|::FinishPackageSummary {
+    |fp|::finish_package_with_scratch(
+        context_fp,
+        key_id,
+        has_base_path,
+        base_path_fp,
+        has_cand_path,
+        cand_path_fp,
+        base_ctx_digest,
+        cand_ctx_digest,
+        source_changed,
+        assoc_changed,
+        audit_recommended,
+        rows,
+        row_count,
+        row_fingerprints_out
+    )
+}
+
 public machine review_rendering_buf_new(
 ) -> |rend|::RenderBuf {
     |rend|::buf_new()

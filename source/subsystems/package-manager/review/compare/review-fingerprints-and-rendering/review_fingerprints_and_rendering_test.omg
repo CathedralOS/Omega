@@ -441,3 +441,187 @@ public machine test_wired_review_fingerprints_and_rendering_entrypoints()
     |ep|::review_rendering_push_byte(@mutable buf, 65u8);
     assert_true(buf.len == 1u64 && !buf.overflow);
 }
+
+machine populate_acceptance_rows(
+    rows: @mutable [|fp|::AcceptanceRowInput],
+    row_cursor: u64,
+    row_count: u64
+)
+    requires row_count <= rows.length && row_cursor <= row_count && row_count <= 1024u64
+    terminates by row_count - row_cursor
+{
+    transition (row_cursor < row_count) {
+        false -> {},
+        true -> {
+            rows[row_cursor] = |fp|::AcceptanceRowInput {
+                kind_tag: 1u64 + row_cursor,
+                key_digest: 100u64 + row_cursor * 7u64,
+                bytes_digest: 200u64 + row_cursor * 11u64,
+                text_digest: 300u64 + row_cursor * 13u64,
+                initial_decision: true,
+                update_decision: false,
+                audit_present: false,
+                audit_change: true
+            };
+            populate_acceptance_rows(rows, row_cursor + 1u64, row_count)
+        }
+    }
+}
+
+machine populate_row_deltas_and_dirty_fps(
+    deltas: @mutable [|fp|::RowDeltaInput],
+    dirty_fps: @mutable [u64],
+    row_cursor: u64,
+    row_count: u64
+)
+    requires row_count <= deltas.length && row_count <= dirty_fps.length && row_cursor <= row_count && row_count <= 1024u64
+    terminates by row_count - row_cursor
+{
+    transition (row_cursor < row_count) {
+        false -> {},
+        true -> {
+            let base_row: |fp|::AcceptanceRowInput = |fp|::AcceptanceRowInput {
+                kind_tag: 1u64 + row_cursor,
+                key_digest: 1000u64 + row_cursor * 17u64,
+                bytes_digest: 2000u64 + row_cursor * 19u64,
+                text_digest: 3000u64 + row_cursor * 23u64,
+                initial_decision: true,
+                update_decision: false,
+                audit_present: false,
+                audit_change: false
+            };
+            let cand_row: |fp|::AcceptanceRowInput = |fp|::AcceptanceRowInput {
+                kind_tag: 2u64 + row_cursor,
+                key_digest: 4000u64 + row_cursor * 29u64,
+                bytes_digest: 5000u64 + row_cursor * 31u64,
+                text_digest: 6000u64 + row_cursor * 37u64,
+                initial_decision: false,
+                update_decision: true,
+                audit_present: true,
+                audit_change: true
+            };
+            deltas[row_cursor] = |fp|::RowDeltaInput {
+                baseline_ctx: empty_ctx(),
+                candidate_ctx: empty_ctx(),
+                change_kind: |fp|::CHANGE_CHANGED,
+                requires_decision: true,
+                audit_recommended: false,
+                has_baseline: true,
+                baseline_row: base_row,
+                has_candidate: true,
+                candidate_row: cand_row
+            };
+            dirty_fps[row_cursor] = 777777u64;
+            populate_row_deltas_and_dirty_fps(deltas, dirty_fps, row_cursor + 1u64, row_count)
+        }
+    }
+}
+
+public machine test_unbounded_package_context_and_finish_package_with_scratch()
+    satisfies ReviewFingerprintsAndRenderingTests::run
+    crashes? Trap
+{
+    // 1. package_context_slice handles 12 rows (exceeding legacy 4-row fixed cap) deterministically.
+    mutable base_rows: [|fp|::AcceptanceRowInput; 12];
+    mutable cand_rows: [|fp|::AcceptanceRowInput; 12];
+    populate_acceptance_rows(@mutable base_rows[..], 0u64, 12u64);
+    populate_acceptance_rows(@mutable cand_rows[..], 0u64, 12u64);
+
+    let cand: |fp|::CandidateReviewInput = |fp|::CandidateReviewInput {
+        present: true,
+        checked: empty_ctx(),
+        source_commitment: 401u64,
+        policy_seed: 501u64,
+        build_machine_id: 601u64,
+        has_observation: true,
+        observation_seed: 701u64
+    };
+    mutable ctx_direct: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
+    mutable ctx_facade: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
+    let m_direct: |fp|::PackageContextMetrics = |fp|::package_context_slice(
+        @mutable ctx_direct,
+        801u64,
+        empty_ctx(),
+        @base_rows[..],
+        12u64,
+        cand,
+        @cand_rows[..],
+        12u64,
+        false
+    );
+    let m_facade: |fp|::PackageContextMetrics = |ep|::review_fingerprints_package_context_slice(
+        @mutable ctx_facade,
+        801u64,
+        empty_ctx(),
+        @base_rows[..],
+        12u64,
+        cand,
+        @cand_rows[..],
+        12u64,
+        true
+    );
+    assert_true(m_direct.ok && m_facade.ok);
+    assert_true(m_direct.digest == m_facade.digest);
+    assert_true(m_direct.policy_computes == 1u64 && m_direct.observation_computes == 1u64);
+
+    // Out-of-bounds row count fails closed and poisons HashState.
+    mutable ctx_bad: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
+    let m_bad: |fp|::PackageContextMetrics = |fp|::package_context_slice(
+        @mutable ctx_bad,
+        801u64,
+        empty_ctx(),
+        @base_rows[..],
+        13u64,
+        cand,
+        @cand_rows[..],
+        12u64,
+        false
+    );
+    assert_true(!m_bad.ok && ctx_bad.invalid);
+
+    // 2. finish_package_with_scratch handles 16 deltas (exceeding legacy 8-row fixed cap) with dirty output buffer.
+    mutable deltas: [|fp|::RowDeltaInput; 16];
+    mutable row_fps: [u64; 16];
+    populate_row_deltas_and_dirty_fps(@mutable deltas[..], @mutable row_fps[..], 0u64, 16u64);
+
+    let fin: |fp|::FinishPackageSummary = |ep|::review_fingerprints_finish_package_with_scratch(
+        m_direct.digest,
+        801u64,
+        false,
+        0u64,
+        true,
+        99u64,
+        11u64,
+        12u64,
+        true,
+        false,
+        true,
+        @deltas[..],
+        16u64,
+        @mutable row_fps[..]
+    );
+    assert_true(fin.ok);
+    assert_true(fin.row_count == 16u64);
+    assert_true(fin.prefix_hashes == 1u64);
+    assert_true(row_fps[0u64] != 777777u64 && row_fps[15u64] != 777777u64);
+    assert_true(row_fps[0u64] != row_fps[15u64] && row_fps[8u64] != row_fps[15u64]);
+
+    // Undersized output buffer fails closed and zeroes the caller-supplied output slice.
+    let short_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
+        m_direct.digest,
+        801u64,
+        false,
+        0u64,
+        true,
+        99u64,
+        11u64,
+        12u64,
+        true,
+        false,
+        true,
+        @deltas[..],
+        16u64,
+        @mutable row_fps[0u64..15u64]
+    );
+    assert_true(!short_fin.ok && short_fin.row_count == 0u64 && row_fps[0u64] == 0u64 && row_fps[14u64] == 0u64);
+}
