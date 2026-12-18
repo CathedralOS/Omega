@@ -7,7 +7,7 @@
 //     and descriptor presentation planning
 //   - pointer argument register-copy vs outgoing stack slot placement
 
-use call_marshaling_and_dispatch.omg as dispatch;
+use model/call_dispatch_model.omg as dispatch;
 
 public const PROVENANCE_OPERATION: u64 = 0u64;
 public const PROVENANCE_EDGE: u64 = 1u64;

@@ -15,7 +15,7 @@ use {boolean_value_and_conversion}/boolean_value_and_conversion.omg as is_bvc;
 use {byte_concat_and_owner_inputs}/byte_concat_and_owner_inputs.omg as is_bco;
 use {bytes_view_homes_and_extent}/bytes_view_homes_and_extent.omg as is_bvh;
 use {call_abi_input_site_and_owned}/call_abi_input_site_and_owned.omg as is_cai;
-use {call_marshaling_and_dispatch}/call_arguments.omg as is_cmd;
+use {call_marshaling_and_dispatch}/lowering/call_arguments.omg as is_cmd;
 use {control_flow_and_terminators}/branch_plan.omg as is_cft;
 use {edge_transfer_addresses_and_refs}/edge_transfer_addresses_and_refs.omg as is_etar;
 use {edge_transfer_construction}/edge_transfer_construction.omg as is_etc;

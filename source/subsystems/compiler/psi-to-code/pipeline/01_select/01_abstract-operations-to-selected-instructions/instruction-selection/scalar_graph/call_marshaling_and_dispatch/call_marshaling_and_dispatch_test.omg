@@ -1,8 +1,8 @@
-use call_marshaling_and_dispatch.omg as cmd;
-use call_arguments.omg as args;
-use call_lowering.omg as cl;
-use aggregate_abi_lowering.omg as aal;
-use call_marshaling_and_dispatch_entrypoints.omg as cmde;
+use model/call_dispatch_model.omg as cmd;
+use lowering/call_arguments.omg as args;
+use lowering/call_lowering.omg as cl;
+use lowering/aggregate_abi_lowering.omg as aal;
+use call_marshaling_and_dispatch.omg as cmde;
 
 public trait CallMarshalingAndDispatchTests {
     machine run()
