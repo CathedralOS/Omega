@@ -27,6 +27,7 @@ use project_build/local_query.omg;
 use {build_entry}/host/staged_children.omg as children;
 use {build_entry}/host/checked_paths.omg as checked;
 use {build_entry}/host/dependency_scope.omg as scope;
+use {build_entry}/host/package_closure.omg as packages;
 use {build_entry}/host/successor_plan.omg as joined;
 use {build_entry}/host/successor_imports.omg as supplied;
 use {build_entry}/host/successor_batch.omg as pages;
@@ -2727,10 +2728,12 @@ machine acquire_children(
             let complete: bool = blocks? visit_children(command, path, target, requester, root, base_dir, host, children, child);
             runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
             |installed|::clear(@mutable child.execution.dependencies);
-            |scope|::reset(@mutable child.scopes);
             match complete {
-                true -> {},
-                false -> discard_children(child)
+                true -> |checked|::reset(@mutable child.scopes.completed),
+                false -> {
+                    |scope|::reset(@mutable child.scopes);
+                    discard_children(child);
+                }
             };
             complete
         }
@@ -3165,9 +3168,23 @@ public machine prepare_application(
                     ),
                 _ -> |local|::PlanResult::Refused
             };
+            let closure_status: |packages|::Status = match planned in |local|::PlanResult::NeedsPackages {
+                true ->
+                    |packages|::finish_application(
+                        @mutable child.scopes.packages,
+                        root,
+                        @execution.dependencies.host,
+                        @child.candidates,
+                        @mutable product.planning.validated
+                    ),
+                false -> |packages|::Status::Unavailable
+            };
             // Keep the diagnostic borrow tied to a single source. The root
             // uses the caller's spelling and later stages use the frozen path.
             transition {
+                closure_status in |packages|::Status::Cycle -> fail_child(command, root_display, "cyclic package dependency"),
+                closure_status in |packages|::Status::Invalid -> fail_child(command, root_display, "invalid package dependency graph"),
+                closure_status in |packages|::Status::Capacity -> fail_child(command, root_display, "package dependencies exceed hosted storage"),
                 child.library_count != 0 && planned in |local|::PlanResult::Planned && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, outcome, execution, inputs, children, child, @product.planning.validated)) ->
                     fail_child(command, root_display, "successor Build library does not match checked Application inputs"),
                 _ -> {

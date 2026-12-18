@@ -1,0 +1,239 @@
+// ResolvedBuildSources retains Product edges past the child VM's return.
+// The alias belongs to the issuer's registration, the package key to the
+// selected child. A closed graph alone cannot grant access to any source.
+use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
+use host/staged_children.omg as children;
+use host/dependency_requests.omg as requests;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {build_inputs}/dependency_graph.omg as graph;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {pm_build_source_acquisition}/build_source_acquisition.omg as acquisition;
+use {pm_dependency_declarations_edit}/identity.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as bytes;
+
+public data Status [copy] {
+    case Pending;
+    case Unavailable;
+    case Invalid;
+    case Capacity;
+    case Cycle;
+    case Closed;
+}
+
+// A closure spans all Build invocations. The per-manifest limits apply
+// separately to each issuer, never to the transitive package graph.
+public data Closure {
+    status: Status;
+    root: |graph|::PackageKeyDigest;
+    count: u64;
+    packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
+    length: u64;
+    edges: [|graph|::PackageDependencyEdge; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
+    used: u64;
+    aliases: [u8; |storage|::MAX_BYTE_ARENA];
+}
+
+public machine reset(
+    result: @mutable Closure
+) {
+    result.status = Status::Pending;
+    result.count = 0;
+    result.length = 0;
+    result.used = 0;
+}
+
+machine insert(
+    result: @mutable Closure,
+    key: |graph|::PackageKeyDigest
+) -> bool {
+    let count: u64 = result.count;
+    transition {
+        count > result.packages.length -> false,
+        count == result.packages.length -> |graph|::binary_search_package(@result.packages[..], @key) < count,
+        _ -> {
+            result.count = |planner|::insert_sorted_digest(@mutable result.packages[..], count, key);
+            true
+        }
+    }
+}
+
+machine connect(
+    result: @mutable Closure,
+    issuer: |graph|::PackageKeyDigest,
+    target: |graph|::PackageKeyDigest,
+    pool: @[u8],
+    alias: |views|::FieldSpan
+) -> Status {
+    let start: u64 = result.used;
+    let count: u64 = result.length;
+    let offset: u64 = alias.offset;
+    let size: u64 = alias.length;
+    transition {
+        size == 0 || offset > pool.length || size > pool.length - offset -> Status::Invalid,
+        !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: target.bytes }) -> Status::Invalid,
+        count >= result.edges.length || !insert(result, target) -> Status::Capacity,
+        _ -> {
+            let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.aliases[..], start, @pool[offset..offset + size]);
+            transition !copied.ok || copied.next_pos > result.aliases.length {
+                true -> Status::Capacity,
+                false -> {
+                    let edge: |graph|::PackageDependencyEdge = |graph|::PackageDependencyEdge {
+                        requester: issuer,
+                        target: target,
+                        purpose: |graph|::PURPOSE_PRODUCT,
+                        alias_offset: start,
+                        alias_len: size
+                    };
+                    result.used = copied.next_pos;
+                    result.length = |planner|::insert_sorted_edge(@mutable result.edges[..], @result.aliases[..copied.next_pos], count, edge);
+                    Status::Pending
+                }
+            }
+        }
+    }
+}
+
+machine bind(
+    result: @mutable Closure,
+    owner: |graph|::PackageKeyDigest,
+    selected: |planner|::DependencyIdentity,
+    pool: @[u8],
+    alias: |views|::FieldSpan
+) -> Status {
+    transition selected {
+        |planner|::DependencyIdentity::Provisional -> Status::Unavailable,
+        |planner|::DependencyIdentity::Acquired { digest } -> connect(result, owner, |graph|::PackageKeyDigest { bytes: digest }, pool, alias)
+    }
+}
+
+public machine retain(
+    result: @mutable Closure,
+    name: @[u8],
+    directory: @[u8],
+    host: @|requests|::Host,
+    work: @|children|::Workspace
+) {
+    let count: u64 = work.pending;
+    let prior: Status = result.status;
+    let state: Status = match {
+        prior in Status::Closed -> Status::Invalid,
+        !(prior in Status::Pending) -> prior,
+        !work.checked || count == 0 || count != host.registrations.count || count > work.keys.length || count > work.bindings.length -> Status::Invalid,
+        name.length == 0 || host.used > host.text.length || work.used > work.names.length -> Status::Invalid,
+        directory.length == 0 || directory[0] != 47 -> Status::Unavailable,
+        _ -> {
+            let owner: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest {
+                bytes: |identity|::package_key_identity_local_project(name, directory)
+            };
+            match insert(result, owner) {
+                false -> Status::Capacity,
+                true -> {
+                    // Children return before the requester. The final
+                    // checked batch supplies the root of the closure.
+                    result.root = owner;
+                    edges(result, owner, @host.text[..host.used], @work.names[..work.used], work, count, 0)
+                }
+            }
+        }
+    };
+    result.status = state;
+
+    machine edges(
+        result: @mutable Closure,
+        owner: |graph|::PackageKeyDigest,
+        issued: @[u8],
+        names: @[u8],
+        work: @|children|::Workspace,
+        count: u64,
+        index: u64
+    ) -> Status
+        requires index <= count
+        terminates by count - index
+    {
+        transition {
+            index == count -> Status::Pending,
+            index >= work.keys.length || index >= work.bindings.length -> Status::Invalid,
+            _ -> {
+                let binding: |staged|::SuccessorBinding = work.bindings[index];
+                let written: Status = match binding.explicit {
+                    true -> bind(result, owner, work.keys[index], issued, binding.name),
+                    false -> bind(result, owner, work.keys[index], names, binding.name)
+                };
+                transition written in Status::Pending {
+                    false -> written,
+                    true -> edges(result, owner, issued, names, work, count, index + 1)
+                }
+            }
+        }
+    }
+}
+
+public machine validate(
+    result: @mutable Closure,
+    role: u8
+) -> Status {
+    let prior: Status = result.status;
+    let state: Status = match {
+        !(prior in Status::Pending) -> prior,
+        result.count == 0 || result.count > result.packages.length || result.length > result.edges.length || result.used > result.aliases.length ->
+            Status::Invalid,
+        _ -> {
+            mutable offsets: [u64; |acquisition|::MAX_CLOSURE_PACKAGES + 1];
+            mutable targets: [u64; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
+            mutable inbound: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
+            mutable visited: [bool; |acquisition|::MAX_CLOSURE_PACKAGES];
+            mutable stack: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
+            let code: u8 = |graph|::validate_canonical_closure(
+                @result.root,
+                role,
+                @result.packages[..result.count],
+                @result.edges[..result.length],
+                @result.aliases[..result.used],
+                @mutable offsets[..],
+                @mutable targets[..],
+                @mutable inbound[..],
+                @mutable visited[..],
+                @mutable stack[..]
+            );
+            match {
+                code == |graph|::CLOSURE_OK -> Status::Closed,
+                code == |graph|::CLOSURE_ERR_CYCLE -> Status::Cycle,
+                _ -> Status::Invalid
+            }
+        }
+    };
+    result.status = state;
+    state
+}
+
+// Join the final checked issuer only after entry and target validation.
+// The normalized plan owns the name. The command owns the canonical root.
+public machine finish_application(
+    result: @mutable Closure,
+    directory: @[u8],
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    plan: @mutable |planner|::ValidatedBuildPlan
+) -> Status {
+    let start: u64 = plan.product_name.offset;
+    let size: u64 = plan.product_name.length;
+    let used: u64 = plan.normalized_pool_len;
+    transition {
+        plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_APPLICATION || plan.dependency_count != work.pending ->
+            Status::Invalid,
+        used > plan.normalized_pool.length || start > used || size > used - start -> Status::Invalid,
+        _ -> {
+            retain(result, @plan.normalized_pool[start..start + size], directory, host, work);
+            let status: Status = validate(result, |graph|::DECL_APPLICATION);
+            match status {
+                Status::Closed -> {
+                    plan.root_package_digest = result.root;
+                },
+                _ -> {}
+            };
+            status
+        }
+    }
+}
