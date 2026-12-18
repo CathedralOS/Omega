@@ -7411,3 +7411,98 @@ public const PLUGIN_ENTRY: LayoutStorage<PluginEntry, PluginEntryLayout> = 0;
         "unexpected diagnostic:\n{rendered}"
     );
 }
+
+#[test]
+fn generic_slice_return_specializations_do_not_alias_element_types() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let import_roots = super::SideTableImportRoots::with_library_root(&library_root);
+
+    let compile_with_library = |name: &str, source: &str| {
+        let dir = std::env::temp_dir().join(format!(
+            "omega_generic_slice_return_{}_{}",
+            std::process::id(),
+            name
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let entry_path = dir.join("main.omg");
+        std::fs::write(&entry_path, source).expect("write temp source");
+        let result = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry_path,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )
+        .and_then(|mut request| {
+            request.entry_machine_name = Some("exercise".to_owned());
+            publish_syntax_via_side_tables(request)
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    };
+
+    // Positive twin: two distinct `Run::as_mut_slice` specializations must each
+    // lower their own concrete element type and projected field domains rather
+    // than reusing the first specialization's `TypeId`-cached slice record.
+    let valid_source = r#"
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+data First {
+    value: u64;
+}
+
+data Second {
+    words: [u32 in |numeric_policy|::Wrapping; 8];
+}
+
+domain<T> T::Mem;
+
+machine consume_first(slots: @mutable [First]) -> u64
+reaches none {
+    slots.length
+}
+
+machine consume_second(slots: @mutable [Second]) -> u64
+reaches none {
+    slots.length
+}
+
+public machine exercise(
+    extent: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+reaches none {
+    mutable first_run: |run|::Run<First in Mem, First> in |run|::Run::Live<First in Mem, First> =
+        |run|::Run::initialize_zeroed::<First in Mem, First>(move extent);
+    let _c1: u64 = consume_first(
+        |run|::Run::as_mut_slice::<First in Mem, First>(@mutable first_run)
+    );
+    let returned: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_plain::<First in Mem, First>(move first_run);
+    mutable second_run: |run|::Run<Second in Mem, Second> in |run|::Run::Live<Second in Mem, Second> =
+        |run|::Run::initialize_zeroed::<Second in Mem, Second>(move returned);
+    let _c2: u64 = consume_second(
+        |run|::Run::as_mut_slice::<Second in Mem, Second>(@mutable second_run)
+    );
+    |run|::Run::retire_plain::<Second in Mem, Second>(move second_run)
+}
+"#;
+    let positive = compile_with_library("positive", valid_source);
+    assert!(
+        positive.is_ok(),
+        "distinct Run::as_mut_slice specializations must preserve each element type and projected domains: {:?}",
+        positive.err()
+    );
+
+    // Negative twin: passing `@mutable [Second]` where `@mutable [First]` is
+    // required must fail closed.
+    let invalid_source = valid_source.replace(
+        "consume_second(\n        |run|::Run::as_mut_slice::<Second in Mem, Second>(@mutable second_run)\n    )",
+        "consume_first(\n        |run|::Run::as_mut_slice::<Second in Mem, Second>(@mutable second_run)\n    )",
+    );
+    assert!(
+        compile_with_library("negative", &invalid_source).is_err(),
+        "passing a Second slice to consume_first must fail closed"
+    );
+}

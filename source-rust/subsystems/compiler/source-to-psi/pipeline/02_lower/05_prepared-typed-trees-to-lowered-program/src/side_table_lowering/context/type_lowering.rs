@@ -1794,7 +1794,9 @@ impl<'a> SideTableContext<'a> {
                 self.lower_slice_type(machine_id, type_id, row.data_first, None, spec_type_args)
             }
             TypeKind::Tuple => {
-                if let Some(existing_id) = self.record_for_type(type_id) {
+                if spec_type_args.is_empty()
+                    && let Some(existing_id) = self.record_for_type(type_id)
+                {
                     return Ok(Some(ValueType::record(existing_id)));
                 }
                 let element_raw_ids: Vec<u32> = self
@@ -1850,7 +1852,9 @@ impl<'a> SideTableContext<'a> {
                     case_names: Vec::new(),
                     case_field_names: CaseFieldNames::new(),
                 });
-                self.bind_type_record(type_id, record_id);
+                if spec_type_args.is_empty() {
+                    self.bind_type_record(type_id, record_id);
+                }
                 Ok(Some(ValueType::record(record_id)))
             }
             TypeKind::Reference => {
@@ -2168,7 +2172,9 @@ impl<'a> SideTableContext<'a> {
         access: Option<StructuralAccess>,
         spec_type_args: &[u32],
     ) -> Checked<Option<ValueType>> {
-        if let Some(existing_id) = self.record_for_type(cache_type_id) {
+        if spec_type_args.is_empty()
+            && let Some(existing_id) = self.record_for_type(cache_type_id)
+        {
             return Ok(Some(ValueType::record(existing_id)));
         }
         let element_type_id = TypeId::new(element_raw_id).ok_or_else(|| {
@@ -2219,7 +2225,9 @@ impl<'a> SideTableContext<'a> {
                 self.shared_byte_view_record = Some(id);
                 id
             };
-            self.bind_type_record(cache_type_id, record_id);
+            if spec_type_args.is_empty() {
+                self.bind_type_record(cache_type_id, record_id);
+            }
             return Ok(Some(ValueType::record(record_id)));
         }
         let shape = if is_plain_u8 {
@@ -2251,6 +2259,13 @@ impl<'a> SideTableContext<'a> {
             }
             _ => StructuralMultiplicity::Unrestricted,
         };
+        if !spec_type_args.is_empty() {
+            for (existing_id, rec) in self.records.iter() {
+                if rec.shape == shape && rec.multiplicity == multiplicity {
+                    return Ok(Some(ValueType::record(existing_id)));
+                }
+            }
+        }
         let record_id = self.records.push(RecordType {
             multiplicity,
             cleanup: None,
@@ -2267,7 +2282,9 @@ impl<'a> SideTableContext<'a> {
             case_names: Vec::new(),
             case_field_names: CaseFieldNames::new(),
         });
-        self.bind_type_record(cache_type_id, record_id);
+        if spec_type_args.is_empty() {
+            self.bind_type_record(cache_type_id, record_id);
+        }
         Ok(Some(ValueType::record(record_id)))
     }
 
