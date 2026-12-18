@@ -260,15 +260,7 @@ impl Formed {
     /// exactly the same backing. If neither loan survives at the other's
     /// formation, they cannot govern the same execution of the joined use.
     fn can_govern_same_use(&self, storage: &Storage, parent: &Self) -> bool {
-        fn storage_of(region: &LoanRegion) -> Option<&Backing> {
-            match region {
-                LoanRegion::Storage(backing) | LoanRegion::ProviderAndStorage(_, backing) => {
-                    Some(backing)
-                }
-                LoanRegion::ImmutableImageBytes(_) | LoanRegion::Provider(_) => None,
-            }
-        }
-        if let (Some(a), Some(b)) = (storage_of(&self.lineage), storage_of(&parent.lineage))
+        if let (Some(a), Some(b)) = (self.lineage.storage(), parent.lineage.storage())
             && !crate::places::overlap(&storage.field_overlaps, a, b)
         {
             return false;
@@ -422,18 +414,17 @@ pub(super) enum ExternalReferent {
     Native,
 }
 
+/// Unified compositional provenance for a loan or storage effect.
+///
+/// Normalizes storage backings, immutable program-image literals, and admitted
+/// provider permissions into a single closed representation under `join`,
+/// `covered_by`, and `conflicts_with` instead of branching on ad-hoc
+/// shape-keyed enum combinations.
 #[derive(Debug, Clone)]
-enum LoanRegion {
-    Storage(Backing),
-    /// The descriptor borrows read-only bytes in the program image. Retiring
-    /// its local home cannot release or overwrite those bytes.
-    ImmutableImageBytes(Box<[(MachineId, PlaceId)]>),
-    /// An admitted provider establishes a stable reference permission. Its input
-    /// loans are retained separately; its address remains unavailable.
-    Provider(StructuralAccess),
-    /// A view joined across a provider permission and storage backing. Conflicts
-    /// are checked against both halves conservatively.
-    ProviderAndStorage(StructuralAccess, Backing),
+pub(super) struct LoanRegion {
+    storage: Option<Backing>,
+    immutable_images: Box<[(MachineId, PlaceId)]>,
+    provider: Option<StructuralAccess>,
 }
 
 struct PayloadCapture {
@@ -444,32 +435,228 @@ struct PayloadCapture {
 }
 
 impl LoanRegion {
-    fn respects_parent(&self, parent: &Self) -> bool {
-        match (self, parent) {
-            (Self::ImmutableImageBytes(child), Self::ImmutableImageBytes(parent)) => child
-                .iter()
-                .all(|origin| parent.binary_search(origin).is_ok()),
-            (Self::Storage(child), Self::Storage(parent))
-            | (Self::Storage(child), Self::ProviderAndStorage(_, parent)) => {
-                parent.contains_reborrow(child)
-            }
-            // Exact parent identity was already checked through descriptor
-            // flow. This adds no assertion about where its bytes reside.
-            (Self::Provider(child), Self::Provider(parent))
-            | (Self::Provider(child), Self::ProviderAndStorage(parent, _)) => {
-                child == parent
-                    || (*parent == StructuralAccess::MutableBorrow
-                        && *child == StructuralAccess::SharedBorrow)
-            }
-            (
-                Self::ProviderAndStorage(child_access, child_storage),
-                Self::ProviderAndStorage(parent_access, parent_storage),
-            ) => {
-                Self::Provider(*child_access).respects_parent(&Self::Provider(*parent_access))
-                    && parent_storage.contains_reborrow(child_storage)
-            }
-            _ => false,
+    pub(super) fn storage_only(backing: Backing) -> Self {
+        Self {
+            storage: Some(backing),
+            immutable_images: Box::default(),
+            provider: None,
         }
+    }
+
+    pub(super) fn immutable_images(mut literals: Vec<(MachineId, PlaceId)>) -> Self {
+        if literals.len() > 1 {
+            if !literals.is_sorted() {
+                literals.sort_unstable();
+            }
+            literals.dedup();
+        }
+        Self {
+            storage: None,
+            immutable_images: literals.into_boxed_slice(),
+            provider: None,
+        }
+    }
+
+    pub(super) fn provider_only(access: StructuralAccess) -> Self {
+        Self {
+            storage: None,
+            immutable_images: Box::default(),
+            provider: Some(access),
+        }
+    }
+
+    pub(super) fn from_parts(
+        storage: Option<Backing>,
+        mut literals: Vec<(MachineId, PlaceId)>,
+        provider: Option<StructuralAccess>,
+    ) -> Self {
+        if literals.len() > 1 {
+            if !literals.is_sorted() {
+                literals.sort_unstable();
+            }
+            literals.dedup();
+        }
+        Self {
+            storage,
+            immutable_images: literals.into_boxed_slice(),
+            provider,
+        }
+    }
+
+    pub(super) fn storage(&self) -> Option<&Backing> {
+        self.storage.as_ref()
+    }
+
+    pub(super) fn storage_mut(&mut self) -> Option<&mut Backing> {
+        self.storage.as_mut()
+    }
+
+    pub(super) fn provider(&self) -> Option<StructuralAccess> {
+        self.provider
+    }
+
+    pub(super) fn is_pure_storage(&self) -> bool {
+        self.storage.is_some() && self.provider.is_none() && self.immutable_images.is_empty()
+    }
+
+    pub(super) fn has_provider(&self) -> bool {
+        self.provider.is_some()
+    }
+
+    pub(super) fn is_pure_immutable_images(&self) -> bool {
+        self.storage.is_none() && self.provider.is_none() && !self.immutable_images.is_empty()
+    }
+
+    pub(super) fn has_immutable_images(&self) -> bool {
+        !self.immutable_images.is_empty()
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn to_origin_set(&self, access: ReferenceAccess) -> super::views::OriginSet {
+        use super::views::{OriginAtom, OriginPermission, OriginSet};
+        let mut atoms = Vec::new();
+        if let Some(backing) = &self.storage {
+            atoms.extend(
+                backing
+                    .to_origin_set(OriginPermission::from_reference_access(access))
+                    .atoms()
+                    .iter()
+                    .cloned(),
+            );
+        }
+        for &(machine, place) in &self.immutable_images {
+            atoms.push(OriginAtom::immutable_image(machine, place));
+        }
+        if let Some(provider_access) = self.provider
+            && let Some(permission) = OriginPermission::from_structural_access(provider_access)
+        {
+            atoms.push(OriginAtom::provider(permission));
+        }
+        OriginSet::normalize(atoms)
+    }
+
+    /// Unified inductive reborrow coverage check over compositional origins.
+    ///
+    /// Handles single-parent loans, branch-joined `Lender::Selected` loans,
+    /// mixed provider+storage+literal joins, captured windows, runtime-indexed
+    /// elements, and complete fixed-array expansions through one code path.
+    pub(super) fn covered_by<E>(
+        &self,
+        owners: &[&Self],
+        require_bijective_owners: bool,
+        mut fixed_array_length: impl FnMut(&super::Lineage) -> Result<Option<u64>, E>,
+        mut window_extends: impl FnMut(
+            PlaceId,
+            &terminal_semantics::borrowed_storage::Projection,
+            &terminal_semantics::borrowed_storage::Projection,
+        ) -> Result<bool, E>,
+    ) -> Result<bool, E> {
+        if owners.is_empty() {
+            return Ok(false);
+        }
+        let provider_permits = |parent: StructuralAccess, child: StructuralAccess| {
+            child == parent
+                || (parent == StructuralAccess::MutableBorrow
+                    && child == StructuralAccess::SharedBorrow)
+        };
+        let mut owner_matched = vec![false; owners.len()];
+
+        // 1. Storage component: every storage region in `self` must be covered
+        //    by the owners' storage regions under the unified origin algebra.
+        if let Some(child_storage) = &self.storage {
+            let mut owner_storages = Vec::with_capacity(owners.len());
+            let mut owner_indices = Vec::with_capacity(owners.len());
+            for (owner_index, owner) in owners.iter().enumerate() {
+                if let Some(parent_storage) = &owner.storage {
+                    owner_storages.push(parent_storage);
+                    owner_indices.push(owner_index);
+                }
+            }
+            if owner_storages.is_empty() {
+                return Ok(false);
+            }
+            // When an owner has both provider and storage or only storage, check
+            // storage coverage; bijective owner matching is enforced across all
+            // components below.
+            if !super::views::backing_covered_by_owners(
+                child_storage,
+                &owner_storages,
+                false,
+                &mut fixed_array_length,
+                &mut window_extends,
+            )? {
+                return Ok(false);
+            }
+            if require_bijective_owners {
+                for (storage_slot, &owner_index) in owner_indices.iter().enumerate() {
+                    if super::views::backing_owner_covers_any(
+                        owner_storages[storage_slot],
+                        child_storage,
+                        &mut fixed_array_length,
+                        &mut window_extends,
+                    )? {
+                        owner_matched[owner_index] = true;
+                    }
+                }
+            }
+        }
+
+        // 2. Provider component: exact parent identity was already checked
+        //    through descriptor flow; verify access attenuation.
+        if let Some(child_provider) = self.provider {
+            let mut matched_provider = false;
+            for (owner_index, owner) in owners.iter().enumerate() {
+                if let Some(parent_provider) = owner.provider {
+                    if !provider_permits(parent_provider, child_provider) {
+                        return Ok(false);
+                    }
+                    owner_matched[owner_index] = true;
+                    matched_provider = true;
+                }
+            }
+            if !matched_provider {
+                return Ok(false);
+            }
+        }
+
+        // 3. Immutable image component: when `self` is purely immutable image
+        //    bytes, every literal origin must appear in an owner; when joined
+        //    with storage or provider atoms, immutable image bytes are static
+        //    read-only data and need no parent loan.
+        if self.storage.is_none() && self.provider.is_none() {
+            if self.immutable_images.is_empty() {
+                return Ok(false);
+            }
+            for origin in &self.immutable_images {
+                let mut matched_origin = false;
+                for (owner_index, owner) in owners.iter().enumerate() {
+                    if owner.immutable_images.binary_search(origin).is_ok() {
+                        owner_matched[owner_index] = true;
+                        matched_origin = true;
+                    }
+                }
+                if !matched_origin {
+                    return Ok(false);
+                }
+            }
+        } else if require_bijective_owners {
+            // Even in a mixed join, an immutable-image-only owner cannot be
+            // silently ignored unless `self` actually carries its image bytes.
+            for (owner_index, owner) in owners.iter().enumerate() {
+                if owner.storage.is_none()
+                    && owner.provider.is_none()
+                    && !owner.immutable_images.is_empty()
+                    && owner
+                        .immutable_images
+                        .iter()
+                        .any(|origin| self.immutable_images.binary_search(origin).is_ok())
+                {
+                    owner_matched[owner_index] = true;
+                }
+            }
+        }
+
+        Ok(!require_bijective_owners || owner_matched.into_iter().all(|matched| matched))
     }
 }
 
@@ -498,80 +685,34 @@ fn competing_borrows(
     right: ReferenceAccess,
     right_place: &LoanRegion,
 ) -> Option<LoanConflict> {
-    if let LoanRegion::ProviderAndStorage(provider, backing) = left_place {
-        return competing_borrows(
-            storage,
-            left,
-            &LoanRegion::Provider(*provider),
-            right,
-            right_place,
-        )
-        .or_else(|| competing_storage_or_provider(storage, left, backing, right, right_place));
-    }
-    if let LoanRegion::ProviderAndStorage(provider, backing) = right_place {
-        return competing_borrows(
-            storage,
-            left,
-            left_place,
-            right,
-            &LoanRegion::Provider(*provider),
-        )
-        .or_else(|| competing_storage_or_provider(storage, right, backing, left, left_place));
-    }
-    // The boundary contract establishes permission and stability, not a
-    // physical region covering the caller. Conflicts with its inputs are
-    // checked through the original loans kept alive by the complete result
-    // dependencies. No address or disjointness fact follows from this case.
-    if matches!(
-        left_place,
-        LoanRegion::ImmutableImageBytes(_) | LoanRegion::Provider(StructuralAccess::SharedBorrow)
-    ) && left.is_exclusive()
-        || matches!(
-            right_place,
-            LoanRegion::ImmutableImageBytes(_)
-                | LoanRegion::Provider(StructuralAccess::SharedBorrow)
-        ) && right.is_exclusive()
+    // Immutable image bytes and shared provider permissions can never be
+    // borrowed exclusively.
+    if (left_place.has_immutable_images()
+        || left_place.provider() == Some(StructuralAccess::SharedBorrow))
+        && left.is_exclusive()
+        || (right_place.has_immutable_images()
+            || right_place.provider() == Some(StructuralAccess::SharedBorrow))
+            && right.is_exclusive()
     {
         return Some(LoanConflict::AccessExceedsParent);
     }
-    // Two permissions without captured addresses cannot establish disjointness.
-    if matches!(
-        (left_place, right_place),
-        (LoanRegion::Provider(_), LoanRegion::Provider(_))
-    ) {
-        return match (left.is_exclusive(), right.is_exclusive()) {
+    // Two provider permissions without captured addresses cannot establish
+    // disjointness.
+    if left_place.has_provider()
+        && right_place.has_provider()
+        && let Some(conflict) = match (left.is_exclusive(), right.is_exclusive()) {
             (true, true) => Some(LoanConflict::TwiceExclusive),
             (true, false) | (false, true) => Some(LoanConflict::ExclusiveAndShared),
             _ => None,
-        };
-    }
-    let (LoanRegion::Storage(left_place), LoanRegion::Storage(right_place)) =
-        (left_place, right_place)
-    else {
-        return None;
-    };
-    competing_backing(storage, left, left_place, right, right_place)
-}
-
-fn competing_storage_or_provider(
-    storage: &Storage,
-    backing_access: ReferenceAccess,
-    backing: &Backing,
-    other_access: ReferenceAccess,
-    other: &LoanRegion,
-) -> Option<LoanConflict> {
-    match other {
-        LoanRegion::Storage(other_backing) | LoanRegion::ProviderAndStorage(_, other_backing) => {
-            competing_backing(
-                storage,
-                backing_access,
-                backing,
-                other_access,
-                other_backing,
-            )
         }
-        LoanRegion::ImmutableImageBytes(_) | LoanRegion::Provider(_) => None,
+    {
+        return Some(conflict);
     }
+    if let (Some(left_backing), Some(right_backing)) = (left_place.storage(), right_place.storage())
+    {
+        return competing_backing(storage, left, left_backing, right, right_backing);
+    }
+    None
 }
 
 fn competing_backing(
@@ -834,7 +975,12 @@ impl<'a> super::Storage<'a> {
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
         prove: &mut IndexProof<'_>,
     ) -> Checked<bool> {
-        let (LoanRegion::Storage(a), LoanRegion::Storage(b)) = (a, b) else {
+        let (true, true, Some(a), Some(b)) = (
+            a.is_pure_storage(),
+            b.is_pure_storage(),
+            a.storage(),
+            b.storage(),
+        ) else {
             return Ok(false);
         };
         let point = self.block_point(at.0, at.1 as usize)?;

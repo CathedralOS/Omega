@@ -577,7 +577,7 @@ impl PreparedSiteEffects {
                 })?;
             let action = &actions[action_idx];
             let cleaned = storage.stored_at(action.place(), action.path(), concerns)?;
-            let cleaned_region = LoanRegion::Storage(
+            let cleaned_region = LoanRegion::storage_only(
                 storage.cleanup_backing(references, &cleaned, edge, ordinal, concerns)?,
             );
             let accesses =
@@ -609,7 +609,7 @@ pub(super) fn resolve_effect<'a>(
 ) -> Checked<(super::super::Lineage, LoanRegion, Touch)> {
     let (place, backing) = match effect {
         super::super::StorageEffect::NativeWrite(place, backing) => {
-            return Ok((place, LoanRegion::Storage(backing), Touch::NativeWrite));
+            return Ok((place, LoanRegion::storage_only(backing), Touch::NativeWrite));
         }
         super::super::StorageEffect::CallWrite {
             place,
@@ -617,8 +617,8 @@ pub(super) fn resolve_effect<'a>(
             access,
         } => {
             let region = match storage.provider_referent(references, &place, at, concerns)? {
-                Some((_, access)) => LoanRegion::Provider(access),
-                None => LoanRegion::Storage(backing),
+                Some((_, access)) => LoanRegion::provider_only(access),
+                None => LoanRegion::storage_only(backing),
             };
             let touch = match access {
                 super::super::CallWriteAccess::Ordinary => touch,

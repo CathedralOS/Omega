@@ -441,3 +441,138 @@ machine entry() -> i64 {
         "malformed ReleaseReference crossing Referent must return ForeignIdentity: {err:?}"
     );
 }
+
+#[test]
+fn compositional_four_layer_returned_ref_branch_join_index_field_subslice_and_conflict() {
+    let positive = r#"
+data Row {
+    label: [u8; 8];
+    length: u64;
+}
+data Group {
+    rows: [Row; 4];
+}
+data Table {
+    groups: [Group; 4];
+    unrelated: u64;
+}
+
+machine pick_group(table: @Table, outer: u64) -> @Group
+    requires outer < 4u64
+{
+    (@table.groups[outer])
+}
+
+machine label_slice(row: @Row) -> @[u8] {
+    transition row.length <= 8u64 {
+        true -> (@row.label[0..row.length]),
+        false -> ""
+    }
+}
+
+machine measure(bytes: @[u8]) -> u64 {
+    bytes.length
+}
+
+machine entry(
+    primary: @mutable Table,
+    secondary: @mutable Table,
+    choose_primary: bool,
+    outer: u64,
+    inner: u64,
+    cut: u64
+) -> u64
+    requires outer < 4u64 && inner < 4u64
+{
+    let group: @Group = match choose_primary {
+        true -> pick_group(primary, outer),
+        false -> pick_group(secondary, outer)
+    };
+    let row: @Row = @group.rows[inner];
+    let slice: @[u8] = label_slice(row);
+    let narrowed: @[u8] = match cut <= slice.length {
+        true -> (@slice[0..cut]),
+        false -> (@slice[0..slice.length])
+    };
+    measure(narrowed)
+}
+"#;
+    let verdict = judge_entry(positive);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "4-layer returned ref -> branch join -> runtime index -> field -> subslice must be accepted: {verdict:?}"
+    );
+
+    let negative = positive.replace(
+        "    measure(narrowed)",
+        "    primary.groups[outer].rows[inner].label[0] = 9u8;\n    measure(narrowed)",
+    );
+    let verdict = judge_entry(&negative);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "overlapping write to a possible branch-joined source row before last use must conflict: {verdict:?}"
+    );
+}
+
+#[test]
+fn compositional_branch_joined_view_subslice_and_literal_fallback_preserves_conflicts() {
+    let positive = r#"
+data Row {
+    bytes: [u8; 8];
+    length: u64;
+}
+
+machine row_prefix(row: @Row, flag: bool) -> @[u8] {
+    transition flag && row.length <= 8u64 {
+        true -> (@row.bytes[0..row.length]),
+        false -> "inner"
+    }
+}
+
+machine measure(bytes: @[u8]) -> u64 {
+    bytes.length
+}
+
+machine entry(
+    left: @mutable [Row],
+    right: @mutable [Row],
+    use_left: bool,
+    flag: bool,
+    index: u64,
+    cut: u64
+) -> u64
+    requires index < left.length && index < right.length
+{
+    let selected: @[u8] = match use_left {
+        true -> row_prefix(@left[index], flag),
+        false -> row_prefix(@right[index], flag)
+    };
+    let narrowed: @[u8] = match cut <= selected.length {
+        true -> (@selected[0..cut]),
+        false -> (@selected[0..selected.length])
+    };
+    measure(narrowed)
+}
+"#;
+    let verdict = judge_entry(positive);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "branch-joined returned field subslice + literal fallback + nested subslice must be accepted: {verdict:?}"
+    );
+
+    let negative = positive.replace(
+        "    measure(narrowed)",
+        "    match index < right.length { true -> { right[index].bytes[0] = 7u8; }, false -> {} };\n    measure(narrowed)",
+    );
+    let verdict = judge_entry(&negative);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "overlapping write to right branch backing while narrowed subslice is live must conflict: {verdict:?}"
+    );
+}

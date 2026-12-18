@@ -3,6 +3,7 @@
 pub(super) mod backing;
 pub(super) mod byte_predicates;
 pub(super) mod byte_views;
+pub(super) mod origin_algebra;
 pub(super) mod view_cells;
 pub(super) mod view_payloads;
 #[cfg(test)]
@@ -10,6 +11,10 @@ mod view_refusal_tests;
 pub(super) mod view_writes;
 
 pub(super) use backing::Backing;
+pub(super) use origin_algebra::{
+    OriginAtom, OriginPermission, OriginSet, backing_covered_by_owners, backing_owner_covers_any,
+    projection_extends_window,
+};
 
 use super::Storage;
 use terminal_check_tables::{Construct, RefusalReason};

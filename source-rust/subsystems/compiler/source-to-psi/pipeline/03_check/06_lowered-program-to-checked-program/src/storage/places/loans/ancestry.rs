@@ -75,27 +75,13 @@ impl<'a> super::super::Storage<'a> {
             if let Lender::Loan(parent) = claimed {
                 let owner =
                     self.loan_parent(parent, formed, active_loans.by_obligation(), concerns)?;
-                let preserves_backing = match (&loan.lineage, &owner.lineage) {
-                    (LoanRegion::Storage(child), LoanRegion::Storage(parent))
-                        if owner.lender == Lender::Selected =>
-                    {
-                        child.projections_from(std::iter::once(parent))
-                    }
-                    (LoanRegion::Storage(child), LoanRegion::Storage(_))
-                        if self.is_resident_access_reborrow(owner, child) =>
-                    {
-                        true
-                    }
-                    (LoanRegion::Storage(child), LoanRegion::Storage(parent))
-                        if self.parent_covers_complete_fixed_array_reborrow(
-                            parent, child, concerns,
-                        )? || self
-                            .parent_covers_window_selection(parent, child, concerns)? =>
-                    {
-                        true
-                    }
-                    _ => loan.lineage.respects_parent(&owner.lineage),
-                };
+                let preserves_backing = self.is_resident_access_reborrow(owner, &loan.lineage)
+                    || self.loan_region_covered_by(
+                        &loan.lineage,
+                        &[&owner.lineage],
+                        owner.lender == Lender::Selected,
+                        concerns,
+                    )?;
                 if !preserves_backing {
                     return Err(self.foreign(
                         concerns,
@@ -113,7 +99,10 @@ impl<'a> super::super::Storage<'a> {
         Ok(())
     }
 
-    fn is_resident_access_reborrow(&self, owner: &Formed, child: &Backing) -> bool {
+    fn is_resident_access_reborrow(&self, owner: &Formed, child: &LoanRegion) -> bool {
+        let (Some(child_backing), true) = (child.storage(), owner.lineage.is_pure_storage()) else {
+            return false;
+        };
         let Ok(block) = self.block(owner.at.0) else {
             return false;
         };
@@ -126,69 +115,47 @@ impl<'a> super::super::Storage<'a> {
                 resident: Some(_),
                 ..
             }
-        ) && child.is_access_formation_of(self.machine, operation.id)
+        ) && child_backing.is_access_formation_of(self.machine, operation.id)
     }
 
-    /// The child must extend the very same captured window by selecting an
-    /// inline member. Sharing its enclosing allocation does not suffice.
-    fn parent_covers_window_selection(
+    /// Unified compositional reborrow coverage check used for both single-parent
+    /// (`Lender::Loan`) and branch-joined (`Lender::Selected`) reborrows.
+    fn loan_region_covered_by(
         &self,
-        parent: &Backing,
-        child: &Backing,
+        child: &LoanRegion,
+        owners: &[&LoanRegion],
+        require_bijective_owners: bool,
         concerns: Construct,
     ) -> Checked<bool> {
-        use terminal_semantics::borrowed_storage::Projection;
-        use terminal_semantics::descriptor_results::DescriptorCallOrigin::Argument;
-        let (
-            Some(Argument {
-                source,
-                projection: parent,
-            }),
-            Some(Argument {
-                source: child_source,
-                projection: child,
-            }),
-        ) = (parent.single_window(), child.single_window())
-        else {
-            return Ok(false);
-        };
-        if source != child_source {
-            return Ok(false);
-        }
-        let root = self.root_type(*source, concerns)?;
-        let window = |p: &Projection| {
-            p.captured_array_window(self.type_index, root, |(block, index)| {
-                self.block(block)
-                    .is_ok_and(|b| (index as usize) < b.operations.len())
-            })
-        };
-        let (Some(original), Some(selected)) = (window(parent), window(child)) else {
-            return Ok(false);
-        };
-        let Some(suffix) = selected.selection().strip_prefix(original.selection()) else {
-            return Ok(false);
-        };
-        Ok(parent.then(&Projection::new(suffix)) == *child)
-    }
-
-    fn parent_covers_complete_fixed_array_reborrow(
-        &self,
-        parent: &Backing,
-        child: &Backing,
-        concerns: Construct,
-    ) -> Checked<bool> {
-        parent.covers_complete_fixed_array_reborrow(child, |place| {
-            let Some(ty) = self.projection_type(place, concerns) else {
-                return Ok(None);
-            };
-            match self.declaration(ty, concerns)?.shape {
-                terminal_psi::StructuralTypeShape::FixedArray {
-                    length: terminal_psi::ArrayExtent::Literal(length),
-                    ..
-                } if length > 0 => Ok(Some(length)),
-                _ => Ok(None),
-            }
-        })
+        child.covered_by(
+            owners,
+            require_bijective_owners,
+            |place| {
+                let Some(ty) = self.projection_type(place, concerns) else {
+                    return Ok(None);
+                };
+                match self.declaration(ty, concerns)?.shape {
+                    terminal_psi::StructuralTypeShape::FixedArray {
+                        length: terminal_psi::ArrayExtent::Literal(length),
+                        ..
+                    } if length > 0 => Ok(Some(length)),
+                    _ => Ok(None),
+                }
+            },
+            |source, parent_projection, child_projection| {
+                let root = self.root_type(source, concerns)?;
+                Ok(super::super::views::projection_extends_window(
+                    parent_projection,
+                    child_projection,
+                    |(block, index)| {
+                        self.block(block)
+                            .is_ok_and(|body| (index as usize) < body.operations.len())
+                    },
+                    self.type_index,
+                    root,
+                ))
+            },
+        )
     }
 
     pub(super) fn loan_parent<'loans>(
@@ -257,66 +224,8 @@ impl<'a> super::super::Storage<'a> {
             .map(|parent| &parent.lineage)
             .chain(incoming_regions.iter())
             .collect();
-        let preserves = if parent_regions.is_empty() {
-            false
-        } else {
-            match &child.lineage {
-                LoanRegion::Storage(child_storage) => {
-                    let mut owners = Vec::with_capacity(parent_regions.len());
-                    let all_storage = parent_regions.iter().all(|region| match region {
-                        LoanRegion::Storage(owner) | LoanRegion::ProviderAndStorage(_, owner) => {
-                            owners.push(owner);
-                            true
-                        }
-                        _ => false,
-                    });
-                    all_storage && child_storage.projections_from(owners.into_iter())
-                }
-                LoanRegion::ImmutableImageBytes(child_bytes) => {
-                    parent_regions
-                        .iter()
-                        .all(|region| matches!(region, LoanRegion::ImmutableImageBytes(_)))
-                        && child_bytes.iter().all(|origin| {
-                            parent_regions.iter().any(|region| {
-                                matches!(
-                                    region,
-                                    LoanRegion::ImmutableImageBytes(bytes)
-                                        if bytes.binary_search(origin).is_ok()
-                                )
-                            })
-                        })
-                }
-                LoanRegion::Provider(child_access) => parent_regions
-                    .iter()
-                    .all(|region| LoanRegion::Provider(*child_access).respects_parent(region)),
-                LoanRegion::ProviderAndStorage(child_access, child_storage) => {
-                    let mut owners = Vec::new();
-                    let mut has_provider = false;
-                    let all_covered = parent_regions.iter().all(|region| match region {
-                        LoanRegion::Storage(owner) => {
-                            owners.push(owner);
-                            true
-                        }
-                        LoanRegion::Provider(access) => {
-                            has_provider = true;
-                            LoanRegion::Provider(*child_access)
-                                .respects_parent(&LoanRegion::Provider(*access))
-                        }
-                        LoanRegion::ProviderAndStorage(access, owner) => {
-                            has_provider = true;
-                            owners.push(owner);
-                            LoanRegion::Provider(*child_access)
-                                .respects_parent(&LoanRegion::Provider(*access))
-                        }
-                        LoanRegion::ImmutableImageBytes(_) => false,
-                    });
-                    all_covered
-                        && has_provider
-                        && !owners.is_empty()
-                        && child_storage.projections_from(owners.into_iter())
-                }
-            }
-        };
+        let preserves = !parent_regions.is_empty()
+            && self.loan_region_covered_by(&child.lineage, &parent_regions, true, concerns)?;
         if preserves {
             return Ok(());
         }
@@ -1219,14 +1128,13 @@ impl<'a> super::super::Storage<'a> {
                     )?;
                     if lifetime.live.contains(&at) {
                         if access.is_exclusive()
-                            && matches!(
-                                &lineage,
-                                LoanRegion::Storage(backing)
-                                    if backing.single_place().is_some()
-                                        && !backing.has_runtime_index()
-                                        && backing.single_window().is_none()
-                                        && backing.native_operand.is_none()
-                            )
+                            && lineage.is_pure_storage()
+                            && lineage.storage().is_some_and(|backing| {
+                                backing.single_place().is_some()
+                                    && !backing.has_runtime_index()
+                                    && backing.single_window().is_none()
+                                    && backing.native_operand.is_none()
+                            })
                         {
                             return Err(
                                 self.successor_conflict(concerns, LoanConflict::TwiceExclusive)
@@ -1413,7 +1321,11 @@ impl<'a> super::super::Storage<'a> {
         }
         let backing = self.backing(references, &selected, at.0, at.1 as usize, concerns)?;
         if name.path.is_empty()
-            && matches!(&loan.lineage, LoanRegion::Storage(region) if region.same_single_region(&backing))
+            && loan.lineage.is_pure_storage()
+            && loan
+                .lineage
+                .storage()
+                .is_some_and(|region| region.same_single_region(&backing))
         {
             return Ok(false);
         }
@@ -1459,9 +1371,7 @@ impl<'a> super::super::Storage<'a> {
         use semantic_vocabulary::StructuralPlaceKind;
         use terminal_semantics::descriptor_results::DescriptorContentsStep;
 
-        if let LoanRegion::Storage(backing) | LoanRegion::ProviderAndStorage(_, backing) =
-            &loan.lineage
-        {
+        if let Some(backing) = loan.lineage.storage() {
             for region in backing.possible_regions() {
                 if !matches!(
                     self.root_kind(region.root, concerns)?,
@@ -1497,7 +1407,7 @@ impl<'a> super::super::Storage<'a> {
             }
             if !has_parent
                 && current.lender == Lender::Owner
-                && !matches!(current.lineage, LoanRegion::ImmutableImageBytes(_))
+                && !current.lineage.is_pure_immutable_images()
             {
                 return Err(crate::refusal(
                     RefusalReason::Violation,

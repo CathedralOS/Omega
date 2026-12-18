@@ -8,29 +8,77 @@ use terminal_semantics::descriptor_results::DescriptorCallOrigin;
 use terminal_semantics::plain_affine::IndexSelector;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ViewWindow {
-    projection: Projection,
+pub(super) struct ViewWindow {
+    pub(super) projection: Projection,
     /// A direct subslice of the whole source collection counts its elements.
     /// Offsets from a representation view can have different units.
-    collection_formation: Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
+    pub(super) collection_formation:
+        Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct CapturedRegion {
-    place: Lineage,
+pub(super) struct CapturedRegion {
+    pub(super) place: Lineage,
     /// A captured window's enclosing place bounds overlap. A write through
     /// the window does not initialize that entire place.
-    place_is_exact: bool,
+    pub(super) place_is_exact: bool,
     /// An opaque native reference names bytes outside its descriptor home.
-    native_storage: bool,
+    pub(super) native_storage: bool,
     // Keep the complete formation address, rather than only its flattened
     // path. Different capture events are not the same selected reference.
-    origin: Option<DescriptorCallOrigin>,
+    pub(super) origin: Option<DescriptorCallOrigin>,
     /// Retained subslice window projection from a view payload or narrowed
     /// view loan, used to prove non-overlapping windows on the same base.
-    window_projection: Option<ViewWindow>,
+    pub(super) window_projection: Option<ViewWindow>,
     /// A later execution of this capture can select a different cell.
-    index_can_change_on_reentry: bool,
+    pub(super) index_can_change_on_reentry: bool,
+}
+
+impl CapturedRegion {
+    pub(super) fn capture_position(
+        &self,
+    ) -> Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition> {
+        self.window_projection
+            .as_ref()
+            .and_then(|window| window.projection.captured_at)
+            .or(match &self.origin {
+                Some(DescriptorCallOrigin::Argument { projection, .. }) => projection.captured_at,
+                _ => None,
+            })
+    }
+
+    pub(super) fn runtime_index_captures(
+        &self,
+    ) -> std::vec::IntoIter<Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>>
+    {
+        let captures = match &self.origin {
+            Some(DescriptorCallOrigin::Argument { projection, .. }) => projection
+                .index_captures()
+                .map(|(_, position)| Some(position))
+                .collect(),
+            _ => Vec::new(),
+        };
+        captures.into_iter()
+    }
+
+    pub(super) fn subslice_window(
+        &self,
+    ) -> Option<(
+        ValueId,
+        ValueId,
+        Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
+    )> {
+        let projection = self
+            .window_projection
+            .as_ref()
+            .map(|window| &window.projection)
+            .or(match &self.origin {
+                Some(DescriptorCallOrigin::Argument { projection, .. }) => Some(projection),
+                _ => None,
+            })?;
+        let (start, end) = projection.window?;
+        Some((start, end, projection.captured_at))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -588,166 +636,203 @@ impl Backing {
         Self::region_contains(parent, child, comparison)
     }
 
+    pub(super) fn regions_slice(&self) -> &[CapturedRegion] {
+        &self.regions
+    }
+
+    pub(in crate::storage::places) fn to_origin_set(
+        &self,
+        permission: super::OriginPermission,
+    ) -> super::OriginSet {
+        let atoms = self
+            .regions
+            .iter()
+            .map(|region| super::OriginAtom::storage_from_region(region, permission))
+            .collect();
+        super::OriginSet::normalize(atoms)
+    }
+
     /// Check the physical projections after the descriptor flow has proved
     /// which lenders the value can carry. Every lender and every projected
     /// region must occur in that correspondence.
+    #[cfg(test)]
     pub(in crate::storage::places) fn projections_from<'a>(
         &self,
         owners: impl Clone + Iterator<Item = &'a Self>,
     ) -> bool {
-        let projects = |owner: &Self, child: &CapturedRegion| {
-            // A whole-array view can arrive as individual fixed cells.
-            // Use the same expansion as for a single lender, but never
-            // let it bypass the comparison of retained capture events.
-            owner.regions.iter().any(|parent| {
-                Self::region_contains(parent, child, CaptureComparison::CheckedReborrow)
-            }) || (child.place_is_exact
-                && child.origin.is_none()
-                && matches!(owner.regions.as_slice(), [parent] if parent.origin.is_none())
-                && owner.contains_expanded_indexed_reborrow(std::slice::from_ref(child)))
-        };
-        self.regions
-            .iter()
-            .all(|child| owners.clone().any(|owner| projects(owner, child)))
-            && owners
-                .clone()
-                .all(|owner| self.regions.iter().any(|child| projects(owner, child)))
+        let owner_list: Vec<&Self> = owners.collect();
+        super::backing_covered_by_owners(
+            self,
+            &owner_list,
+            true,
+            |_| Ok::<Option<u64>, ()>(None),
+            |_, _, _| Ok(false),
+        )
+        .unwrap_or(false)
     }
 
     pub(in crate::storage::places) fn contains_reborrow(&self, child: &Self) -> bool {
-        self.contains_regions(child, CaptureComparison::CheckedReborrow)
-            || self.contains_expanded_indexed_reborrow(&child.regions)
-            || (self.regions.len() > 1 && child.projections_from(std::iter::once(self)))
+        super::backing_covered_by_owners(
+            child,
+            &[self],
+            false,
+            |_| Ok::<Option<u64>, ()>(None),
+            |_, _, _| Ok(false),
+        )
+        .unwrap_or(false)
     }
 
     /// A callee returning an element of a fixed-size array expands to the
     /// complete element family `a[0..N]`, while a windowed view reborrowed
-    /// from that element records the enclosing array `a`. Accept each child
-    /// region that is either directly contained in `self` or is a non-empty
-    /// fixed array whose every element `0..N` is an exact region of `self`.
+    /// from that element records the enclosing array `a`. Accept a child
+    /// region that is a non-empty fixed array whose every element `0..N` is an
+    /// exact region of `self`.
+    pub(super) fn covers_complete_fixed_array_region<E>(
+        &self,
+        region: &CapturedRegion,
+        fixed_array_length: &mut impl FnMut(&Lineage) -> Result<Option<u64>, E>,
+    ) -> Result<bool, E> {
+        if self.regions.is_empty()
+            || region
+                .place
+                .segments
+                .iter()
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+        {
+            return Ok(false);
+        }
+        let Some(length) = fixed_array_length(&region.place)? else {
+            return Ok(false);
+        };
+        let Ok(count) = usize::try_from(length) else {
+            return Ok(false);
+        };
+        if count == 0 || self.regions.len() < count {
+            return Ok(false);
+        }
+        let prefix_len = region.place.segments.len();
+        if count <= 64 {
+            let mut covered_mask = 0u64;
+            for parent in &self.regions {
+                if parent.place_is_exact
+                    && parent.native_storage == region.native_storage
+                    && parent.place.root == region.place.root
+                    && parent.place.segments.len() == prefix_len + 1
+                    && parent.place.segments[..prefix_len] == region.place.segments[..]
+                    && let Segment::FixedIndex(index) = parent.place.segments[prefix_len]
+                    && let Ok(slot) = usize::try_from(index)
+                    && slot < count
+                {
+                    covered_mask |= 1u64 << slot;
+                }
+            }
+            let full_mask = if count == 64 {
+                u64::MAX
+            } else {
+                (1u64 << count) - 1
+            };
+            Ok(covered_mask == full_mask)
+        } else {
+            let mut covered = vec![false; count];
+            for parent in &self.regions {
+                if parent.place_is_exact
+                    && parent.native_storage == region.native_storage
+                    && parent.place.root == region.place.root
+                    && parent.place.segments.len() == prefix_len + 1
+                    && parent.place.segments[..prefix_len] == region.place.segments[..]
+                    && let Segment::FixedIndex(index) = parent.place.segments[prefix_len]
+                    && let Ok(slot) = usize::try_from(index)
+                    && let Some(seen) = covered.get_mut(slot)
+                {
+                    *seen = true;
+                }
+            }
+            Ok(covered.into_iter().all(|seen| seen))
+        }
+    }
+
+    #[cfg(test)]
     pub(in crate::storage::places) fn covers_complete_fixed_array_reborrow<E>(
         &self,
         child: &Self,
         mut fixed_array_length: impl FnMut(&Lineage) -> Result<Option<u64>, E>,
     ) -> Result<bool, E> {
-        if self.regions.is_empty() || child.regions.is_empty() {
-            return Ok(false);
-        }
-        for region in &child.regions {
-            if self.regions.iter().any(|parent| {
-                Self::region_contains(parent, region, CaptureComparison::CheckedReborrow)
-            }) {
-                continue;
-            }
-            if region
-                .place
-                .segments
-                .iter()
-                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
-            {
-                return Ok(false);
-            }
-            let Some(length) = fixed_array_length(&region.place)? else {
-                return Ok(false);
-            };
-            let Ok(count) = usize::try_from(length) else {
-                return Ok(false);
-            };
-            if count == 0 || self.regions.len() < count {
-                return Ok(false);
-            }
-            let prefix_len = region.place.segments.len();
-            if count <= 64 {
-                let mut covered_mask = 0u64;
-                for parent in &self.regions {
-                    if parent.place_is_exact
-                        && parent.native_storage == region.native_storage
-                        && parent.place.root == region.place.root
-                        && parent.place.segments.len() == prefix_len + 1
-                        && parent.place.segments[..prefix_len] == region.place.segments[..]
-                        && let Segment::FixedIndex(index) = parent.place.segments[prefix_len]
-                        && let Ok(slot) = usize::try_from(index)
-                        && slot < count
-                    {
-                        covered_mask |= 1u64 << slot;
-                    }
-                }
-                let full_mask = if count == 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << count) - 1
-                };
-                if covered_mask != full_mask {
-                    return Ok(false);
-                }
-            } else {
-                let mut covered = vec![false; count];
-                for parent in &self.regions {
-                    if parent.place_is_exact
-                        && parent.native_storage == region.native_storage
-                        && parent.place.root == region.place.root
-                        && parent.place.segments.len() == prefix_len + 1
-                        && parent.place.segments[..prefix_len] == region.place.segments[..]
-                        && let Segment::FixedIndex(index) = parent.place.segments[prefix_len]
-                        && let Ok(slot) = usize::try_from(index)
-                        && let Some(seen) = covered.get_mut(slot)
-                    {
-                        *seen = true;
-                    }
-                }
-                if !covered.into_iter().all(|seen| seen) {
-                    return Ok(false);
-                }
-            }
-        }
-        Ok(true)
+        super::backing_covered_by_owners(
+            child,
+            &[self],
+            false,
+            |place| fixed_array_length(place),
+            |_, _, _| Ok(false),
+        )
     }
 
-    /// Descriptor analysis widens a dynamically-indexed fixed-array element
-    /// (`arr[idx]`) into its finite family of fixed-index cells (`arr[0..N]`)
-    /// across callees and reborrows, and widens an incoming view-element query
-    /// (`views[idx].field`) to `AnyElement` while a derived view keeps its
-    /// captured `RuntimeIndex` selector. When descriptor flow already proved
-    /// that `child` reborrows `self`, accept each cell that matches `self`
-    /// everywhere except refining `RuntimeIndex` to `FixedIndex` or
-    /// `AnyElement` to `RuntimeIndex`/`FixedIndex`.
-    fn contains_expanded_indexed_reborrow(&self, children: &[CapturedRegion]) -> bool {
-        let [parent] = self.regions.as_slice() else {
-            return false;
-        };
-        if !parent.place_is_exact
-            || children.is_empty()
-            || !parent
-                .place
-                .segments
-                .iter()
-                .any(|step| matches!(step, Segment::RuntimeIndex { .. } | Segment::AnyElement))
-        {
-            return false;
+    /// Unified inductive atom-level reborrow containment between one parent
+    /// region and one child region after descriptor flow has proved lineage.
+    pub(super) fn region_covers_reborrow(parent: &CapturedRegion, child: &CapturedRegion) -> bool {
+        if Self::region_contains(parent, child, CaptureComparison::CheckedReborrow) {
+            return true;
         }
-        children.iter().all(|region| {
-            region.native_storage == parent.native_storage
-                && region.place.root == parent.place.root
-                && region.place.segments.len() >= parent.place.segments.len()
-                && parent
-                    .place
-                    .segments
-                    .iter()
-                    .zip(&region.place.segments)
-                    .all(|(p_seg, c_seg)| {
-                        p_seg == c_seg
-                            || matches!(
-                                (p_seg, c_seg),
-                                (
-                                    Segment::RuntimeIndex { .. },
-                                    Segment::FixedIndex(_) | Segment::AnyElement
-                                ) | (
-                                    Segment::AnyElement,
-                                    Segment::RuntimeIndex { .. } | Segment::FixedIndex(_)
-                                )
-                            )
-                    })
-        })
+        // A child reborrowing a captured window may narrow or project beneath
+        // the same captured argument without claiming exact whole-storage identity.
+        if !parent.place_is_exact
+            && !child.place_is_exact
+            && child.native_storage == parent.native_storage
+            && child.place.root == parent.place.root
+            && let (
+                Some(DescriptorCallOrigin::Argument {
+                    source: parent_source,
+                    projection: parent_projection,
+                }),
+                Some(DescriptorCallOrigin::Argument {
+                    source: child_source,
+                    projection: child_projection,
+                }),
+            ) = (&parent.origin, &child.origin)
+            && parent_source == child_source
+            && parent_projection.captured_address_is_prefix_of(child_projection)
+        {
+            return true;
+        }
+        // Descriptor analysis widens a dynamically-indexed fixed-array element
+        // (`arr[idx]`) into its finite family of fixed-index cells (`arr[0..N]`)
+        // across callees and reborrows, and widens an incoming view-element
+        // query (`views[idx].field`) to `AnyElement` while a derived view keeps
+        // its captured `RuntimeIndex` selector. Apply this inductively per atom
+        // whenever at least one segment actually refines `RuntimeIndex` or
+        // `AnyElement` (equal segments stay governed by `region_contains` above
+        // so capture stability and source checks are never bypassed).
+        if parent.place_is_exact
+            && parent.native_storage == child.native_storage
+            && child.place.root == parent.place.root
+            && child.place.segments.len() >= parent.place.segments.len()
+        {
+            let mut refined = false;
+            let all_compatible = parent.place.segments.iter().zip(&child.place.segments).all(
+                |(parent_segment, child_segment)| {
+                    if parent_segment == child_segment {
+                        true
+                    } else if matches!(
+                        (parent_segment, child_segment),
+                        (
+                            Segment::RuntimeIndex { .. },
+                            Segment::FixedIndex(_) | Segment::AnyElement
+                        ) | (
+                            Segment::AnyElement,
+                            Segment::RuntimeIndex { .. } | Segment::FixedIndex(_)
+                        )
+                    ) {
+                        refined = true;
+                        true
+                    } else {
+                        false
+                    }
+                },
+            );
+            if refined && all_compatible {
+                return true;
+            }
+        }
+        false
     }
 
     pub(in crate::storage::places) fn is_access_formation_of(
@@ -829,6 +914,18 @@ impl Backing {
                 a == b
                     && Self::retains_indices(&parent.place, left)
                     && left.captured_address_is_prefix_of(right)
+            }
+            // A returned-reference capture can also be reborrowed directly when
+            // its selector is reentry-stable and inline.
+            (Some(DescriptorCallOrigin::Argument { source, projection }), None) => {
+                matches!(comparison, CaptureComparison::CheckedReborrow)
+                    && !parent.index_can_change_on_reentry
+                    && !child.index_can_change_on_reentry
+                    && !parent.native_storage
+                    && *source == child.place.root
+                    && !projection.indirect
+                    && !child.place.segments.contains(&Segment::Referent)
+                    && Self::retains_indices(&parent.place, projection)
             }
             _ => false,
         }
