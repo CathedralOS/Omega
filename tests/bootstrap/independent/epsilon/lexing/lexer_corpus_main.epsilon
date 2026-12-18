@@ -1,0 +1,44 @@
+// One complete source per invocation. Preserve file boundaries and scan
+// the same bytes through the import validator and the parser's token path.
+data Main {
+    console: Console;
+    scanner: OmegaLexScan;
+}
+
+machine Main::main(@mutable self) {
+    self.inspect("");
+}
+
+machine Main::inspect(@mutable self, source: @[u8]) {
+    self.scanner.validate_lexical(source);
+    assert self.scanner.accepted == 1;
+    assert self.scanner.internal_failure == 0;
+    assert self.scanner.has_token == 0;
+    assert self.scanner.next_cursor == source.len;
+    transition true { true -> scan(0) }
+
+    machine scan(cursor: i32) {
+        self.scanner.scan_preflighted_stage(source, cursor);
+        assert self.scanner.accepted == 1;
+        assert self.scanner.internal_failure == 0;
+        assert self.scanner.token_start == cursor;
+        transition cursor == source.len {
+            true -> done()
+            _ -> advance(cursor)
+        }
+    }
+
+    machine advance(cursor: i32) {
+        assert self.scanner.has_token == 1;
+        assert self.scanner.token_end > cursor;
+        assert self.scanner.token_end <= self.scanner.next_cursor;
+        assert self.scanner.next_cursor <= source.len;
+        transition true { true -> scan(self.scanner.next_cursor) }
+    }
+
+    machine done() {
+        assert self.scanner.has_token == 0;
+        assert self.scanner.next_cursor == source.len;
+        self.console.exit_process(42);
+    }
+}

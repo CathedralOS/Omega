@@ -52,6 +52,12 @@ def lexical_cases():
     accepted('nested-comment', b'/*a/*b*/c*/', 0, token(9, 0, 11))
     accepted('escaped-string', b'"A\\x46\\n"', 0, token(4, 0, 9, decoded=3))
     accepted('utf8-string', b'"\xc3\xa9"', 0, token(4, 0, 4, decoded=2))
+    accepted('wire-bytes', br'"\x01\0\0\0\x01"', 0, token(4, 0, 16, decoded=5))
+    accepted('effect-marker', b'blocks? dispatch', 6, token(6, 6, 7))
+    accepted('range-before-number', b'0..=3', 1, token(6, 1, 4))
+    accepted('nested-utf8-comment', '/*λ/*π*/🙂*/x'.encode(), 0, token(9, 0, 16))
+    accepted('utf8-line-comment', '//λ\r\nx'.encode(), 0, token(8, 0, 5, cursor=6))
+    refused('utf8-in-comment-truncated', b'//\xf0\x9f', 0, rejection(1, 0, 2, 3))
     refused('invalid-utf8-before-token-query', b'if x\xff', 0, rejection(1, 0, 4, 5))
     refused('valid-utf8-outside-string', b'\xc3\xa9', 0, rejection(2, 0, 0, 2))
     refused('unfinished-comment', b'/*/*/', 0, rejection(3, 0, 0, 5))
@@ -100,7 +106,7 @@ def string_cases():
     return [(label, source, offset, result, b'') for label, source, offset, result in cases]
 
 
-def scan_source(root, fixtures, boundary, public, *, public_entry='lexing/lexer_public_main.epsilon'):
+def scanner_definitions(root, public):
     base = root / 'bootstrap/omega/compiler'
     representations = (base / 'representations.epsilon').read_bytes()
     lexer = (base / 'source-to-tokens/scan.epsilon').read_bytes()
@@ -114,13 +120,76 @@ def scan_source(root, fixtures, boundary, public, *, public_entry='lexing/lexer_
     lexical = (base / 'source-to-tokens/byte_classes.epsilon').read_bytes()
     if public:
         implementation = utf8[utf8.index(b'machine OmegaUtf8Validation::validate('):] + lexical + lexer
-        customer = fixtures / public_entry
     else:
         implementation = (lexical + lexer[:lexer.index(b'machine OmegaLexScan::span_equals(')]
                           + lexer[lexer.index(b'machine OmegaLexScan::scan_string('):
                                   lexer.index(b'machine OmegaLexScan::consume_digits(')])
-        customer = fixtures / 'lexing/lexer_string_main.epsilon'
-    return utf8_type + token_types + implementation + boundary + (fixtures / 'lexing/lexer_scan_main.epsilon').read_bytes() + customer.read_bytes()
+    return utf8_type + token_types + implementation
+
+
+def scan_source(root, fixtures, boundary, public, *, public_entry='lexing/lexer_public_main.epsilon'):
+    customer = fixtures / (public_entry if public else 'lexing/lexer_string_main.epsilon')
+    return (scanner_definitions(root, public) + boundary
+            + (fixtures / 'lexing/lexer_scan_main.epsilon').read_bytes() + customer.read_bytes())
+
+
+def corpus_program(root):
+    fixtures = root / 'tests/bootstrap/independent/epsilon'
+    source = (scanner_definitions(root, public=True) + (fixtures / 'console.epsilon').read_bytes()
+              + (fixtures / 'lexing/lexer_corpus_main.epsilon').read_bytes())
+    start = source.index(b'Main::main(')
+    span = f'{start} {start + len("Main")}'
+    main_type = f'(EpsilonNamedType {span} (EpsilonNameSpan {span}))'
+    driver = (fixtures / 'lexing/lexer_corpus_driver.delta').read_bytes()
+    return source, driver + f'(def main ((input Bytes)) Bytes (scan_file {main_type} input))\n'.encode()
+
+
+def corpus_files(root):
+    for directory in ('source/application', 'source/subsystems/compiler'):
+        paths = sorted((root / directory).rglob('*.omg'))
+        if not paths:
+            raise AssertionError(f'no Omega sources in {directory}')
+        yield from paths
+
+
+def check_corpus_file(path, observe):
+    expected = b'\0' + struct.pack('<i', 42)
+    actual = observe(path.read_bytes())
+    if actual != expected:
+        raise AssertionError(f'{path}: unexpected lexer observation {actual.hex()}')
+
+
+def run_corpus(stages, workers=1):
+    """Use a cold native route.py --case omega-lexer output directory on Linux x86-64."""
+    from concurrent.futures import ThreadPoolExecutor
+    from itertools import repeat
+    from tempfile import TemporaryDirectory
+
+    from compiled import ROOT, delta_request, executable, invoke
+    from independent.epsilon import composition
+
+    source, driver = corpus_program(ROOT)
+    module = invoke([stages / 'epsilon-compiler.elf'], source, 60)
+    generated, runtime = composition.decode_module(module)
+    target = composition.program_source(generated, driver, runtime)
+    request = delta_request(target, (stages / 'support.bin').read_bytes())
+    receipt = invoke([stages / 'delta-compiler.elf'], request, 60)
+    with TemporaryDirectory() as directory:
+        image = Path(directory) / 'lexer.elf'
+        image.write_bytes(invoke([stages / 'cold/gamma-compiler'], receipt, 60))
+        executable(image, 'linux')
+
+        def observe(data):
+            return invoke([image], data, 180)
+
+        # Prove the driver supplies the actual file view, including bytes after
+        # an otherwise valid first token. A failed Epsilon assertion traps.
+        for invalid in (b'if /*', b'if "\\q"', b'if //\xff'):
+            if observe(invalid) != b'\x01\x08':
+                raise AssertionError(f'expected lexer assertion trap for {invalid!r}')
+
+        with ThreadPoolExecutor(workers) as pool:
+            list(pool.map(check_corpus_file, corpus_files(ROOT), repeat(observe)))
 
 
 def public_scan_source(root, entry):
@@ -138,7 +207,7 @@ def public_scan_case(root):
 def punctuation_case(root):
     source = public_scan_source(root, 'lexing/lexer_punctuation_main.epsilon')
     spellings = br"""& && ' -> * ^ : :: , . .. ..= = == ! != > >= >> # { [ (
-                     < <= << - % | || + += -= *= /= %= } ] ) ; / ~ @ \ $""".split()
+                     < <= << - % | || + += -= *= /= %= } ] ) ; / ? ~ @ \ $""".split()
     request = bytearray()
     expected = bytearray(b'\0' + struct.pack('<i', 42))
     for spelling in spellings:
