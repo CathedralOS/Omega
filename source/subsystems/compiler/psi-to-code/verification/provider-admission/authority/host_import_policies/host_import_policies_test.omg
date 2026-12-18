@@ -5,6 +5,14 @@ public trait HostImportPoliciesTests {
         crashes? Trap;
 }
 
+public data HostImportPoliciesTestFn = machine() crashes? Trap;
+
+public machine run_host_import_policies_test<const Test: HostImportPoliciesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

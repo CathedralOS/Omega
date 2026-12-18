@@ -539,14 +539,23 @@ impl<'a> Reviewer<'a> {
             .physical_policy
             .classify(instruction.mechanism)
             .ok();
-        let declaration = self
-            .context
-            .input
-            .module()
-            .interfaces
-            .services
-            .iter()
-            .find(|declaration| declaration.id == instruction.service)
+        let services = self.context.input.module().interfaces.services.as_slice();
+        let probe = instruction.service.get().saturating_sub(1) as usize;
+        let declaration = services
+            .get(probe)
+            .filter(|declaration| declaration.id == instruction.service)
+            .or_else(|| {
+                let slot =
+                    services.partition_point(|declaration| declaration.id < instruction.service);
+                services
+                    .get(slot)
+                    .filter(|declaration| declaration.id == instruction.service)
+            })
+            .or_else(|| {
+                services
+                    .iter()
+                    .find(|declaration| declaration.id == instruction.service)
+            })
             .ok_or_else(|| {
                 format!(
                     "direct checked instruction references absent service {:?}",

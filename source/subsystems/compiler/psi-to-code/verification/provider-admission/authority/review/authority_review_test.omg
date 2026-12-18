@@ -5,6 +5,14 @@ public trait AuthorityReviewTests {
         crashes? Trap;
 }
 
+public data AuthorityReviewTestFn = machine() crashes? Trap;
+
+public machine run_authority_review_test<const Test: AuthorityReviewTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

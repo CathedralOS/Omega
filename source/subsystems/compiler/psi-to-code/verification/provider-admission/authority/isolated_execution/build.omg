@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_isolated_execution" };
-    _ = builder.tests.group::<|ietest|::IsolatedExecutionTests::run>();
+    _ = builder.tests.group::<|ietest|::IsolatedExecutionTests::run, |ietest|::run_isolated_execution_test>();
 }

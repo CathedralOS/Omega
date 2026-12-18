@@ -6,6 +6,15 @@ public trait InstalledInterruptHelpersTests {
         reaches none;
 }
 
+public data InstalledInterruptHelpersTestFn = machine() crashes? Trap reaches none;
+
+public machine run_installed_interrupt_helpers_test<const Test: InstalledInterruptHelpersTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

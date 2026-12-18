@@ -6,6 +6,15 @@ public trait IsolatedExecutionTests {
         reaches none;
 }
 
+public data IsolatedExecutionTestFn = machine() crashes? Trap reaches none;
+
+public machine run_isolated_execution_test<const Test: IsolatedExecutionTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

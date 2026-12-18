@@ -6,6 +6,15 @@ public trait ExternalMechanismsTests {
         reaches none;
 }
 
+public data ExternalMechanismsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_external_mechanisms_test<const Test: ExternalMechanismsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
