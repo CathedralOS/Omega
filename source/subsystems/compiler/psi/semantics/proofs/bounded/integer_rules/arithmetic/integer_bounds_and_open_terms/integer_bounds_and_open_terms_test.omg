@@ -228,3 +228,167 @@ public machine test_wired_all_integer_bounds_and_open_terms_entrypoints()
     let poly: |pnf|::PolyNormalForm = |entry|::integer_bounds_poly_constant(5i64, 0i64);
     require_true(poly.len == 1u64 && poly.terms[0u64].coeff == 5i64);
 }
+
+machine fill_poly_terms_24(
+    factors: @mutable [|pnf|::Factor],
+    terms: @mutable [|pnf|::PolyTermSpan],
+    coeff_val: i64,
+    idx: u64
+)
+    requires factors.length == 24u64
+    requires terms.length == 24u64
+    requires idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx == 24u64 {
+        true -> {},
+        false -> {
+            factors[idx] = |pnf|::Factor { var_id: (idx + 1u64) as u32, exp: 1u32 };
+            terms[idx] = |pnf|::PolyTermSpan {
+                monomial: |pnf|::MonomialSpan { start: idx, len: 1u64 },
+                coeff: coeff_val
+            };
+            fill_poly_terms_24(factors, terms, coeff_val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_full_i64_truth_bounds_and_csr_polynomials_unbounded()
+    satisfies IntegerBoundsAndOpenTermsTests::run
+    crashes? Trap
+{
+    // 1. Full-i64 affine truth bounds (past legacy ±2^30 and ±2^15 toy caps):
+    // Signed i64 [-4_000_000_000_000, 4_000_000_000_000]:
+    // Divide by 2_000_000_000 -> [-2000, 2000], Multiply by 100_000 -> [-200_000_000, 200_000_000],
+    // Add 3_000_000_000 -> [2_800_000_000, 3_200_000_000]
+    let wide_steps: [|atb|::AffineStep; 3] = [
+        |atb|::AffineStep { kind: |atb|::AffineStepKind::Divide, operand: 2000000000i64 },
+        |atb|::AffineStep { kind: |atb|::AffineStepKind::Multiply, operand: 100000i64 },
+        |atb|::AffineStep { kind: |atb|::AffineStepKind::Add, operand: 3000000000i64 }
+    ];
+    let r_wide: |atb|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(true, -4000000000000i64, 4000000000000i64, @wide_steps[..], 3u64);
+    let wide_ok: bool = match r_wide.status {
+        |atb|::TruthBoundsStatus::Valid -> true,
+        _ -> false
+    };
+    require_true(wide_ok && r_wide.minimum == 2800000000i64 && r_wide.maximum == 3200000000i64);
+
+    // Remainder by I64_MIN on full signed i64 -> [-I64_MAX, I64_MAX] without negation overflow
+    let rem_min: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Remainder, operand: -9223372036854775808i64 }];
+    let r_rem_min: |atb|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(
+        true,
+        -9223372036854775808i64,
+        9223372036854775807i64,
+        @rem_min[..],
+        1u64
+    );
+    let rem_min_ok: bool = match r_rem_min.status {
+        |atb|::TruthBoundsStatus::Valid -> true,
+        _ -> false
+    };
+    require_true(rem_min_ok && r_rem_min.minimum == -9223372036854775807i64 && r_rem_min.maximum == 9223372036854775807i64);
+
+    // Negative twin: true i64 multiplication overflow returns MappedBoundOverflow
+    let ovf_steps: [|atb|::AffineStep; 2] = [
+        |atb|::AffineStep {
+            kind: |atb|::AffineStepKind::BitwiseAndMask,
+            operand: 4000000000i64
+        },
+        |atb|::AffineStep {
+            kind: |atb|::AffineStepKind::Multiply,
+            operand: 4000000000i64
+        }
+    ];
+    let r_ovf: |atb|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(
+        true,
+        -9223372036854775808i64,
+        9223372036854775807i64,
+        @ovf_steps[..],
+        2u64
+    );
+    let is_ovf: bool = match r_ovf.status {
+        |atb|::TruthBoundsStatus::MappedBoundOverflow -> true,
+        _ -> false
+    };
+    require_true(is_ovf);
+
+    // 2. Unbounded monomial multiplication scaling past 4-factor & 10^6-exponent caps
+    let mf_l: [|pnf|::Factor; 6] = [
+        |pnf|::Factor { var_id: 1u32, exp: 2000000u32 },
+        |pnf|::Factor { var_id: 3u32, exp: 1u32 },
+        |pnf|::Factor { var_id: 5u32, exp: 1u32 },
+        |pnf|::Factor { var_id: 7u32, exp: 1u32 },
+        |pnf|::Factor { var_id: 9u32, exp: 1u32 },
+        |pnf|::Factor { var_id: 11u32, exp: 1u32 }
+    ];
+    let mf_r: [|pnf|::Factor; 5] = [
+        |pnf|::Factor { var_id: 1u32, exp: 3000000u32 },
+        |pnf|::Factor { var_id: 2u32, exp: 1u32 },
+        |pnf|::Factor { var_id: 4u32, exp: 1u32 },
+        |pnf|::Factor { var_id: 6u32, exp: 1u32 },
+        |pnf|::Factor { var_id: 8u32, exp: 1u32 }
+    ];
+    mutable mf_out: [|pnf|::Factor; 12];
+    let mr_ok: |pnf|::MonomialSliceResult = |entry|::integer_bounds_multiply_monomials_slice(@mf_l[..], @mf_r[..], @mutable mf_out[..]);
+    require_true(mr_ok.status == |pnf|::POLY_OK && mr_ok.len == 10u64 && mf_out[0u64].var_id == 1u32 && mf_out[0u64].exp == 5000000u32);
+    require_true(|entry|::integer_bounds_monomial_cmp_slices(@mf_l[..], @mf_r[..]) < 0i8);
+
+    // Negative twins: true u32 exponent overflow and undersized output slice fail closed
+    let mf_huge_a: [|pnf|::Factor; 1] = [|pnf|::Factor { var_id: 1u32, exp: 4000000000u32 }];
+    let mf_huge_b: [|pnf|::Factor; 1] = [|pnf|::Factor { var_id: 1u32, exp: 1000000000u32 }];
+    require_true(|entry|::integer_bounds_multiply_monomials_slice(@mf_huge_a[..], @mf_huge_b[..], @mutable mf_out[..]).status == |pnf|::POLY_ERR_LIMIT);
+    require_true(|entry|::integer_bounds_multiply_monomials_slice(@mf_l[..], @mf_r[..], @mutable mf_out[0u64..4u64]).status == |pnf|::POLY_ERR_LIMIT);
+
+    // 3. 24-term CSR polynomial merge and constant-difference (past legacy 16-term cap)
+    mutable lf: [|pnf|::Factor; 24];
+    mutable lt: [|pnf|::PolyTermSpan; 24];
+    mutable rf: [|pnf|::Factor; 24];
+    mutable rt: [|pnf|::PolyTermSpan; 24];
+    fill_poly_terms_24(@mutable lf[..], @mutable lt[..], 3i64, 0u64);
+    fill_poly_terms_24(@mutable rf[..], @mutable rt[..], 2i64, 0u64);
+    mutable out_f: [|pnf|::Factor; 48];
+    mutable out_t: [|pnf|::PolyTermSpan; 48];
+
+    let sum_24: |pnf|::PolySliceResult = |entry|::integer_bounds_poly_merge_csr(
+        @lf[..],
+        @lt[..],
+        @rf[..],
+        @rt[..],
+        false,
+        0i64,
+        @mutable out_f[..],
+        @mutable out_t[..]
+    );
+    require_true(sum_24.status == |pnf|::POLY_OK && sum_24.term_len == 24u64 && sum_24.factor_len == 24u64 && out_t[23u64].coeff == 5i64);
+
+    // Constant difference of identical 24-term polynomials is constant 0
+    let cd_same: |pnf|::ConstDiffResult = |entry|::integer_bounds_poly_constant_difference_csr(
+        @lf[..],
+        @lt[..],
+        @lf[..],
+        @lt[..],
+        @mutable out_f[..],
+        @mutable out_t[..]
+    );
+    require_true(cd_same.is_constant && cd_same.diff == 0i64);
+
+    // Subject offset on CSR terms: 7 + 1*x_42 -> found, var=42, offset=7
+    let off_f: [|pnf|::Factor; 1] = [|pnf|::Factor { var_id: 42u32, exp: 1u32 }];
+    let off_t: [|pnf|::PolyTermSpan; 2] = [
+        |pnf|::PolyTermSpan {
+            monomial: |pnf|::MonomialSpan { start: 0u64, len: 0u64 },
+            coeff: 7i64
+        },
+        |pnf|::PolyTermSpan {
+            monomial: |pnf|::MonomialSpan { start: 0u64, len: 1u64 },
+            coeff: 1i64
+        }
+    ];
+    let so_ok: |pnf|::SubjectOffsetResult = |entry|::integer_bounds_poly_subject_offset_csr(@off_f[..], @off_t[..]);
+    require_true(so_ok.found && so_ok.var_id == 42u32 && so_ok.offset == 7i64);
+
+    // Negative twin: undersized out_terms or out-of-bounds factor span fails closed
+    require_true(|entry|::integer_bounds_poly_merge_csr(@lf[..], @lt[..], @rf[..], @rt[..], false, 0i64, @mutable out_f[..], @mutable out_t[0u64..16u64]).status == |pnf|::POLY_ERR_LIMIT);
+    lt[0u64].monomial.start = 30u64;
+    require_true(|entry|::integer_bounds_poly_merge_csr(@lf[..], @lt[..], @rf[..], @rt[..], false, 0i64, @mutable out_f[..], @mutable out_t[..]).status == |pnf|::POLY_ERR_LIMIT);
+}
