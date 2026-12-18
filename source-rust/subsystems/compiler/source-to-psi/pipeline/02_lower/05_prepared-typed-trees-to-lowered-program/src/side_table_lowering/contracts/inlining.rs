@@ -461,7 +461,9 @@ pub(super) fn project_state_result(
                 let chosen = if const_guard { on_true } else { on_false };
                 return project(&inlined_scope, chosen);
             }
-            let guard_prop = lower_proposition(context, &inlined_scope, subject_expr)?;
+            let Ok(guard_prop) = lower_proposition(context, &inlined_scope, subject_expr) else {
+                return Ok(None);
+            };
             let Some(true_prop) = project(&inlined_scope, on_true)? else {
                 return Ok(None);
             };

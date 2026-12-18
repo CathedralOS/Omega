@@ -835,6 +835,7 @@ fn lower_single_machine(
         .theorems
         .iter()
         .any(|row| row.0 == plan.machine_id)
+        || super::structural_laws::is_direct_proof_citation(context, machine_decl)
     {
         return Ok((
             Body {

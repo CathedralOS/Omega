@@ -651,6 +651,127 @@ fn has_proof_signature(machine: &Machine) -> bool {
         && !machine.suspends
 }
 
+/// A direct theorem citation has ordinary runtime inputs and no result, a
+/// single direct call to a proof machine (with no nested computations in its
+/// arguments), non-empty `requires`, and `ensures` consisting solely of
+/// recursive-carrier `Identity` facts. Its premises are checked at executable
+/// call sites while the mathematical signature checks the citation body and
+/// conclusions.
+pub(super) fn is_direct_proof_citation(context: &SideTableContext<'_>, machine: &Machine) -> bool {
+    if !has_proof_signature(machine)
+        || machine.boundary
+        || machine.bodyless
+        || machine.is_public
+        || !machine.nested_machines.is_empty()
+        || !machine.satisfies.is_empty()
+    {
+        return false;
+    }
+    let syntax = context.syntax;
+    let Some(state) = entry(syntax, machine) else {
+        return false;
+    };
+    if state.return_type.is_valid() {
+        return false;
+    }
+    let formals = syntax.items.state_parameters(state.parameters);
+    if formals.is_empty()
+        || !formals.iter().all(|&handle| {
+            let formal = syntax.items.state_parameter(handle);
+            formal.relevance != language_core::BindingRelevance::Erased
+                && !data_symbol(context, formal.type_reference)
+                    .is_some_and(|sym| is_recursive(context, sym))
+        })
+    {
+        return false;
+    }
+    let Some(facts) = proof_facts(syntax, machine, state) else {
+        return false;
+    };
+    let has_requires = facts
+        .iter()
+        .any(|(kind, _)| *kind == CapabilityContractKind::Requires);
+    let has_ensures = facts
+        .iter()
+        .any(|(kind, _)| *kind == CapabilityContractKind::Ensures);
+    if !has_requires || !has_ensures {
+        return false;
+    }
+    let all_ensures_proof_identity = facts.iter().all(|(kind, expr)| {
+        if *kind != CapabilityContractKind::Ensures {
+            return true;
+        }
+        matches!(
+            syntax.expressions.expression(*expr),
+            ExpressionNode::Call(call) if super::contracts::is_identity(context, *expr, call)
+        ) && carrier_for(context, *expr).is_some_and(|sym| is_recursive(context, sym))
+    });
+    if !all_ensures_proof_identity {
+        return false;
+    }
+    let &[stmt_handle] = syntax.items.statements(state.statements) else {
+        return false;
+    };
+    let StatementNode::Call(call_stmt) = syntax.statements.statement(stmt_handle) else {
+        return false;
+    };
+    let ExpressionNode::Call(call) = syntax.expressions.expression(call_stmt.expression) else {
+        return false;
+    };
+    if call.receiver.is_valid() || !call.machine_arguments.is_empty() {
+        return false;
+    }
+    let args = syntax.expressions.expression_handles(call.arguments);
+    if args.is_empty()
+        || !args
+            .iter()
+            .all(|&arg| match syntax.expressions.expression(arg) {
+                ExpressionNode::Name { .. } => true,
+                ExpressionNode::StructLiteral(lit) => {
+                    lit.fields.is_empty()
+                        && context
+                            .effective_expression_type(None, arg)
+                            .and_then(|ty| context.typed.type_pool.row(ty))
+                            .is_some_and(|row| {
+                                matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                                    && is_recursive(context, row.data_first)
+                            })
+                }
+                _ => false,
+            })
+    {
+        return false;
+    }
+    let target_symbol = context
+        .effective_expression_symbol(None, call_stmt.expression)
+        .or_else(|| {
+            call.callee
+                .is_valid()
+                .then(|| context.effective_expression_symbol(None, call.callee))
+                .flatten()
+        });
+    let Some(target_item) = target_symbol.and_then(|sym| context.item_for_symbol(sym.raw())) else {
+        return false;
+    };
+    let Item::Machine(target_machine) = syntax.items.item(target_item) else {
+        return false;
+    };
+    let Some(target_state) = entry(syntax, target_machine) else {
+        return false;
+    };
+    !target_state.return_type.is_valid()
+        && syntax
+            .items
+            .state_parameters(target_state.parameters)
+            .iter()
+            .any(|&handle| {
+                let formal = syntax.items.state_parameter(handle);
+                formal.relevance != language_core::BindingRelevance::Erased
+                    && data_symbol(context, formal.type_reference)
+                        .is_some_and(|sym| is_recursive(context, sym))
+            })
+}
+
 pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> Option<u32> {
     if !has_proof_signature(machine) || machine.boundary || machine.is_public {
         return None;
@@ -821,7 +942,7 @@ pub(super) fn lower<'syntax>(
     owner: u32,
     id: MachineId,
 ) -> Checked<bool> {
-    if owner == 0 {
+    if owner == 0 || is_direct_proof_citation(context, machine) {
         return Ok(false);
     }
     let Some(symbol) = law_carrier(context, machine) else {

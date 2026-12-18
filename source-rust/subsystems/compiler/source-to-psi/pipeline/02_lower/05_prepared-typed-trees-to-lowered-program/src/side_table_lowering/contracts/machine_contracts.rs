@@ -306,7 +306,12 @@ pub(crate) fn lower_machine_contracts(
     let mut requires_texts: Vec<Option<crate::ClauseText>> = vec![None; requires_clauses.len()];
     ensures_texts.resize(ensures_clauses.len(), None);
 
+    let direct_citation =
+        super::super::structural_laws::is_direct_proof_citation(context, machine_decl);
     for contract in contracts {
+        if direct_citation && contract.kind == CapabilityContractKind::Ensures {
+            continue;
+        }
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
         match contract.kind {
             CapabilityContractKind::Requires => {
