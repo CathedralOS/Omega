@@ -989,6 +989,9 @@ impl Program<'_> {
                                 .unsafe_services
                                 .iter()
                                 .all(|(_, atom)| atom.is_none()))
+                        && compiled
+                            .admit_dependency_uses(&source, &[target_name])
+                            .is_ok()
                     {
                         let native_bindings = compiled.target_native_bindings(target_name)?;
                         let SideTableCompiledProduct {

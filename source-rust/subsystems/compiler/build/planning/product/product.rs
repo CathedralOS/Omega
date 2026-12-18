@@ -515,7 +515,9 @@ impl<'a> ProductStage<'a> {
                 && targets
                     .iter()
                     .all(|target| module.program_entry_contract(target).is_ok()));
-        entry_contracts_ready && provider_work_ready && cross_package_unsafe_clear
+        let dependency_reach_admitted =
+            cross_package_unsafe_clear && compiled.admit_dependency_uses(source, targets).is_ok();
+        entry_contracts_ready && provider_work_ready && dependency_reach_admitted
     }
 
     pub(super) fn published_side_table_program(

@@ -314,6 +314,74 @@ impl SideTableCompiledProduct {
     /// External providers and cross-package unsafe calls need deployment admission.
     pub fn ready_for_portable_source(&self, source: &crate::StageSource<'_>) -> bool {
         portable_source(&self.psi, &self.unsafe_services, source)
+            && self.admit_dependency_uses(source, &[]).is_ok()
+    }
+
+    /// Validates dependency reach ceilings across `targets` (or the portable entry
+    /// when `targets` is empty) so side-table fast paths cannot bypass `max_reach`.
+    pub fn admit_dependency_uses(
+        &self,
+        source: &crate::StageSource<'_>,
+        targets: &[&str],
+    ) -> Result<(), Vec<Diagnostic>> {
+        if self.reach_policy.edges.is_empty() {
+            return Ok(());
+        }
+        let module = self.summary.module();
+        let identity = terminal_codec::terminal_psi_identity(module).map_err(|error| {
+            vec![
+                Diagnostic::error(format!(
+                    "provider closure lost its canonical identity: {error:?}"
+                ))
+                .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+            ]
+        })?;
+        if targets.is_empty() {
+            let provider_reach =
+                psi_provider_selections::logical_reach::ProviderReach::with_identity(
+                    module, identity,
+                );
+            let imported_calls = self.summary.dependency_calls();
+            let source_reach = psi_provider_selections::dependency_reach::SourceReach {
+                policy: &self.reach_policy,
+                unsafe_services: &self.unsafe_services,
+                imported_calls: &imported_calls,
+            };
+            if let Some(entry) = self.summary.entry() {
+                let _ = psi_provider_selections::dependency_reach::check_provider_reach(
+                    &provider_reach,
+                    semantic_vocabulary::TargetMachineCallable::Machine(entry),
+                    &[],
+                    None,
+                    source_reach,
+                    psi_provider_selections::dependency_reach::Findings::Admission,
+                )?;
+            }
+            return Ok(());
+        }
+        let numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities> =
+            source
+                .product
+                .targets
+                .iter()
+                .map(|target| target.numeric_support.clone())
+                .collect();
+        for &target in targets {
+            let _ = close_and_check_target_dependency_reach(
+                module,
+                identity,
+                target,
+                &self.exports,
+                &self.prepared.providers,
+                &self.lowered_requirements,
+                &numeric_supports,
+                &self.reach_policy,
+                &self.unsafe_services,
+                Some(&self.summary),
+                false,
+            )?;
+        }
+        Ok(())
     }
 
     /// Returns `true` when any lowered machine in `self.psi` contains an
@@ -2673,38 +2741,24 @@ impl CompletedProductSource {
                 .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
             ]);
         }
-        let provider_reach =
-            psi_provider_selections::logical_reach::ProviderReach::with_identity(module, identity);
-        let entry = if !module.interfaces.program_entry_contracts.is_empty() {
-            let contract = module.program_entry_contract(target).map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
-                ]
-            })?;
-            module.machine(contract.entry).ok_or_else(|| {
-                vec![
-                    Diagnostic::error("selected target entry has no exact executable machine")
-                        .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
-                ]
-            })?;
-            Some(contract.entry)
-        } else if !self.exports.is_empty() {
-            // A declaration product has no program entry. Its incidental first
-            // machine may even be exported only on a different target.
-            None
-        } else {
-            match module.entry {
-                Some(terminal_psi::TargetMachineCallable::Machine(machine)) => Some(machine),
-                _ => None,
-            }
-        };
-        let mut demand_roots: Vec<semantic_vocabulary::MachineId> = entry.into_iter().collect();
-        for export in &self.exports {
-            if export.target.canonical_name() == target && !demand_roots.contains(&export.machine) {
-                demand_roots.push(export.machine);
-            }
-        }
+        let audit = self.review_package
+            && self
+                .summary
+                .as_ref()
+                .is_none_or(|summary| !summary.is_invocation());
+        let (closed, admitted_paths) = close_and_check_target_dependency_reach(
+            module,
+            identity,
+            target,
+            &self.exports,
+            &self.side_table_explicit_providers,
+            &self.lowered_requirements,
+            &self.numeric_supports,
+            &self.reach_policy,
+            &self.unsafe_services,
+            self.summary.as_deref(),
+            audit,
+        )?;
         let mut labels: Vec<(semantic_vocabulary::BoundaryMachineId, String)> = module
             .interfaces
             .boundary_machines
@@ -2720,83 +2774,6 @@ impl CompletedProductSource {
             .collect();
         if labels.len() > 1 && !labels.is_sorted_by_key(|(boundary, _)| *boundary) {
             labels.sort_unstable_by_key(|(boundary, _)| *boundary);
-        }
-        let mut selected: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
-        for selection in self.side_table_explicit_providers.iter().filter(|choice| {
-            choice
-                .target
-                .is_none_or(|choice_target| choice_target.canonical_name() == target)
-        }) {
-            selected.extend(
-                self.lowered_requirements
-                    .iter()
-                    .filter(|row| row.requirement.owner == selection.subject.symbol)
-                    .map(|row| row.boundary),
-            );
-        }
-        selected.sort_unstable();
-        selected.dedup();
-
-        let numeric_support = self
-            .numeric_supports
-            .iter()
-            .find(|support| support.target == target);
-        let closed = provider_reach.close_roots_with_numeric_support(
-            target,
-            &demand_roots,
-            &selected,
-            numeric_support,
-        )?;
-        let mut roots = demand_roots;
-        if !selected.is_empty() {
-            roots.extend(
-                closed
-                    .bindings()
-                    .iter()
-                    .filter(|row| selected.binary_search(&row.boundary).is_ok())
-                    .map(|row| row.machine),
-            );
-        }
-        if roots.len() > 1 {
-            if !roots.is_sorted() {
-                roots.sort_unstable();
-            }
-            roots.dedup();
-        }
-        let imported_calls = if self.reach_policy.edges.is_empty() {
-            Default::default()
-        } else {
-            self.summary
-                .as_ref()
-                .map(|summary| summary.dependency_calls())
-                .unwrap_or_default()
-        };
-        let source_reach = psi_provider_selections::dependency_reach::SourceReach {
-            policy: &self.reach_policy,
-            unsafe_services: &self.unsafe_services,
-            imported_calls: &imported_calls,
-        };
-        let audit = self.review_package
-            && self
-                .summary
-                .as_ref()
-                .is_none_or(|summary| !summary.is_invocation());
-        let mut admitted_paths = Vec::new();
-        for root in roots {
-            admitted_paths.extend(
-                psi_provider_selections::dependency_reach::check_provider_reach(
-                    &provider_reach,
-                    semantic_vocabulary::TargetMachineCallable::Machine(root),
-                    closed.bindings(),
-                    Some(target),
-                    source_reach,
-                    if audit {
-                        psi_provider_selections::dependency_reach::Findings::PackageAudit
-                    } else {
-                        psi_provider_selections::dependency_reach::Findings::Admission
-                    },
-                )?,
-            );
         }
         let mut bindings = Vec::new();
         let mut applications = Vec::new();
@@ -2850,6 +2827,131 @@ pub(crate) enum ProductEntry<'a> {
     BuildBindings,
     PackageReview,
     Inspection(&'a str),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn close_and_check_target_dependency_reach(
+    module: &terminal_psi::TerminalModule,
+    identity: terminal_psi::TerminalPsiIdentity,
+    target: &str,
+    exports: &[LoweredExport],
+    side_table_explicit_providers: &[SideTableProviderSelection],
+    lowered_requirements: &[LoweredRequirement],
+    numeric_supports: &[language_core::float_operations::NumericTargetCapabilities],
+    reach_policy: &semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
+    unsafe_services: &semantic_vocabulary::dependency_reach::UnsafeServices,
+    summary: Option<&checked_program_to_psi::AcceptedTerminalSummary>,
+    audit: bool,
+) -> Result<
+    (
+        psi_provider_selections::logical_reach::ClosedLogicalProviderReach,
+        Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let provider_reach =
+        psi_provider_selections::logical_reach::ProviderReach::with_identity(module, identity);
+    let entry = if !module.interfaces.program_entry_contracts.is_empty() {
+        let contract = module.program_entry_contract(target).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
+            ]
+        })?;
+        module.machine(contract.entry).ok_or_else(|| {
+            vec![
+                Diagnostic::error("selected target entry has no exact executable machine")
+                    .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
+            ]
+        })?;
+        Some(contract.entry)
+    } else if !exports.is_empty() {
+        // A declaration product has no program entry. Its incidental first
+        // machine may even be exported only on a different target.
+        None
+    } else {
+        match module.entry {
+            Some(terminal_psi::TargetMachineCallable::Machine(machine)) => Some(machine),
+            _ => None,
+        }
+    };
+    let mut demand_roots: Vec<semantic_vocabulary::MachineId> = entry.into_iter().collect();
+    for export in exports {
+        if export.target.canonical_name() == target && !demand_roots.contains(&export.machine) {
+            demand_roots.push(export.machine);
+        }
+    }
+    let mut selected: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
+    for selection in side_table_explicit_providers.iter().filter(|choice| {
+        choice
+            .target
+            .is_none_or(|choice_target| choice_target.canonical_name() == target)
+    }) {
+        selected.extend(
+            lowered_requirements
+                .iter()
+                .filter(|row| row.requirement.owner == selection.subject.symbol)
+                .map(|row| row.boundary),
+        );
+    }
+    selected.sort_unstable();
+    selected.dedup();
+
+    let numeric_support = numeric_supports
+        .iter()
+        .find(|support| support.target == target);
+    let closed = provider_reach.close_roots_with_numeric_support(
+        target,
+        &demand_roots,
+        &selected,
+        numeric_support,
+    )?;
+    let mut roots = demand_roots;
+    if !selected.is_empty() {
+        roots.extend(
+            closed
+                .bindings()
+                .iter()
+                .filter(|row| selected.binary_search(&row.boundary).is_ok())
+                .map(|row| row.machine),
+        );
+    }
+    if roots.len() > 1 {
+        if !roots.is_sorted() {
+            roots.sort_unstable();
+        }
+        roots.dedup();
+    }
+    let imported_calls = if reach_policy.edges.is_empty() {
+        Default::default()
+    } else {
+        summary
+            .map(|summary| summary.dependency_calls())
+            .unwrap_or_default()
+    };
+    let source_reach = psi_provider_selections::dependency_reach::SourceReach {
+        policy: reach_policy,
+        unsafe_services,
+        imported_calls: &imported_calls,
+    };
+    let mut admitted_paths = Vec::new();
+    for root in roots {
+        admitted_paths.extend(
+            psi_provider_selections::dependency_reach::check_provider_reach(
+                &provider_reach,
+                semantic_vocabulary::TargetMachineCallable::Machine(root),
+                closed.bindings(),
+                Some(target),
+                source_reach,
+                if audit {
+                    psi_provider_selections::dependency_reach::Findings::PackageAudit
+                } else {
+                    psi_provider_selections::dependency_reach::Findings::Admission
+                },
+            )?,
+        );
+    }
+    Ok((closed, admitted_paths))
 }
 
 /// Resolve each ceiling against the declarations made by that edge's requester.
