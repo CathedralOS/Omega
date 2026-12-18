@@ -11702,3 +11702,305 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
         }
     }
 }
+
+public machine test_packed_isolated_replay_unbounded_slices(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Part 1: Branch A (AArch64 PackedCopy128Reg) with 70 packed copies (> MIX_MAX_ITEMS=64)
+    // + 1 scalar literal = 71 rows, 71 classes, 71 roots, 284 total bytes.
+    mutable c_orig: [|pir|::MixedInstRow; 71];
+    mutable c_ret: [|pir|::MixedInstRow; 71];
+    mutable c_demands: [u32; 71];
+    mutable c_roots: [u32; 71];
+    mutable c_classes: [|pir|::MixedGraphClass; 71];
+    mutable c_forms: [|pir|::MixedGraphForm; 71];
+    mutable c_picks: [u32; 71];
+    fill_packed_copies_71(
+        @mutable c_orig[..],
+        @mutable c_ret[..],
+        @mutable c_demands[..],
+        @mutable c_roots[..],
+        @mutable c_classes[..],
+        @mutable c_forms[..],
+        @mutable c_picks[..],
+        0u64
+    );
+
+    mutable sources: [u32; 70];
+    mutable destinations: [u32; 70];
+    mutable vector_classes: [u32; 70];
+    mutable orig_zeros: [u32; 70];
+    mutable ret_zeros: [u32; 70];
+
+    require_true(|abe|::ab_verify_packed_isolated_slice(
+        @c_orig[..],
+        @c_ret[..],
+        @c_demands[..],
+        @c_classes[..],
+        @c_forms[..],
+        @c_picks[..],
+        @c_roots[..],
+        2u16,
+        @mutable sources[..],
+        @mutable destinations[..],
+        @mutable vector_classes[..],
+        @mutable orig_zeros[..],
+        @mutable ret_zeros[..]
+    ) == |pir|::MIX_STATUS_OK);
+    require_true(|abe|::ab_verify_packed_minimum_slice(
+        @c_orig[..],
+        @c_ret[..],
+        @c_demands[..],
+        @c_classes[..],
+        @c_forms[..],
+        @c_picks[..],
+        @c_roots[..],
+        2u16,
+        284u64,
+        @mutable sources[..],
+        @mutable destinations[..],
+        @mutable vector_classes[..],
+        @mutable orig_zeros[..],
+        @mutable ret_zeros[..]
+    ) == |pir|::MIX_STATUS_OK);
+
+    // 3 fail-closed capacity twins for Branch A (`sources`, `destinations`, `vector_classes`).
+    require_true(|pir|::verify_packed_isolated_slice(
+        @c_orig[..],
+        @c_ret[..],
+        @c_demands[..],
+        @c_classes[..],
+        @c_forms[..],
+        @c_picks[..],
+        @c_roots[..],
+        2u16,
+        @mutable sources[0u64..69u64],
+        @mutable destinations[..],
+        @mutable vector_classes[..],
+        @mutable orig_zeros[..],
+        @mutable ret_zeros[..]
+    ) == |pir|::MIX_STATUS_CAPACITY_EXCEEDED);
+    require_true(|pir|::verify_packed_isolated_slice(
+        @c_orig[..],
+        @c_ret[..],
+        @c_demands[..],
+        @c_classes[..],
+        @c_forms[..],
+        @c_picks[..],
+        @c_roots[..],
+        2u16,
+        @mutable sources[..],
+        @mutable destinations[0u64..69u64],
+        @mutable vector_classes[..],
+        @mutable orig_zeros[..],
+        @mutable ret_zeros[..]
+    ) == |pir|::MIX_STATUS_CAPACITY_EXCEEDED);
+    require_true(|pir|::verify_packed_isolated_slice(
+        @c_orig[..],
+        @c_ret[..],
+        @c_demands[..],
+        @c_classes[..],
+        @c_forms[..],
+        @c_picks[..],
+        @c_roots[..],
+        2u16,
+        @mutable sources[..],
+        @mutable destinations[..],
+        @mutable vector_classes[0u64..69u64],
+        @mutable orig_zeros[..],
+        @mutable ret_zeros[..]
+    ) == |pir|::MIX_STATUS_CAPACITY_EXCEEDED);
+
+    // Part 2: Branch B (x86_64 PackedMaterializeZero) with 70 reverse-ordered zero outputs (> 64)
+    // + 1 scalar literal = 71 rows, exercising unbounded heapsort & equality verification.
+    mutable z_orig: [|pir|::MixedInstRow; 71];
+    mutable z_ret: [|pir|::MixedInstRow; 71];
+    mutable z_demands: [u32; 71];
+    mutable z_roots: [u32; 71];
+    fill_packed_zeros_71(@mutable z_orig[..], @mutable z_ret[..], @mutable z_demands[..], @mutable z_roots[..], 0u64);
+    let z_forms: [|pir|::MixedGraphForm; 2] = [
+        mk_mix_form(|pir|::MIX_OP_PACKED_ZERO, 0u64, 4u32, 1u32, 0u8, 0u32, 0u32),
+        mk_mix_form(|pir|::MIX_OP_MATERIALIZE_I64, 42u64, 5u32, 1u32, 0u8, 0u32, 0u32)
+    ];
+    let z_classes: [|pir|::MixedGraphClass; 2] = [
+        |pir|::MixedGraphClass { rank: 0u32, forms_start: 0u32, forms_len: 1u32 },
+        |pir|::MixedGraphClass { rank: 0u32, forms_start: 1u32, forms_len: 1u32 }
+    ];
+    let z_picks: [u32; 2] = [0u32, 0u32];
+
+    require_true(|abe|::ab_verify_packed_isolated_slice(
+        @z_orig[..],
+        @z_ret[..],
+        @z_demands[..],
+        @z_classes[..],
+        @z_forms[..],
+        @z_picks[..],
+        @z_roots[..],
+        5u16,
+        @mutable sources[..],
+        @mutable destinations[..],
+        @mutable vector_classes[..],
+        @mutable orig_zeros[..],
+        @mutable ret_zeros[..]
+    ) == |pir|::MIX_STATUS_OK);
+
+    // 3 fail-closed capacity twins for Branch B (`orig_zeros`, `ret_zeros`, empty `vector_classes`).
+    require_true(|pir|::verify_packed_isolated_slice(
+        @z_orig[..],
+        @z_ret[..],
+        @z_demands[..],
+        @z_classes[..],
+        @z_forms[..],
+        @z_picks[..],
+        @z_roots[..],
+        5u16,
+        @mutable sources[..],
+        @mutable destinations[..],
+        @mutable vector_classes[..],
+        @mutable orig_zeros[0u64..69u64],
+        @mutable ret_zeros[..]
+    ) == |pir|::MIX_STATUS_CAPACITY_EXCEEDED);
+    require_true(|pir|::verify_packed_isolated_slice(
+        @z_orig[..],
+        @z_ret[..],
+        @z_demands[..],
+        @z_classes[..],
+        @z_forms[..],
+        @z_picks[..],
+        @z_roots[..],
+        5u16,
+        @mutable sources[..],
+        @mutable destinations[..],
+        @mutable vector_classes[..],
+        @mutable orig_zeros[..],
+        @mutable ret_zeros[0u64..69u64]
+    ) == |pir|::MIX_STATUS_CAPACITY_EXCEEDED);
+    require_true(|pir|::verify_packed_isolated_slice(
+        @z_orig[..],
+        @z_ret[..],
+        @z_demands[..],
+        @z_classes[..],
+        @z_forms[..],
+        @z_picks[..],
+        @z_roots[..],
+        5u16,
+        @mutable sources[..],
+        @mutable destinations[..],
+        @mutable vector_classes[0u64..0u64],
+        @mutable orig_zeros[..],
+        @mutable ret_zeros[..]
+    ) == |pir|::MIX_STATUS_CAPACITY_EXCEEDED);
+
+    machine fill_packed_copies_71(
+        out_orig: @mutable [|pir|::MixedInstRow],
+        out_ret: @mutable [|pir|::MixedInstRow],
+        out_demands: @mutable [u32],
+        out_roots: @mutable [u32],
+        out_classes: @mutable [|pir|::MixedGraphClass],
+        out_forms: @mutable [|pir|::MixedGraphForm],
+        out_picks: @mutable [u32],
+        idx: u64
+    )
+        requires out_orig.length == 71u64
+            && out_ret.length == 71u64
+            && out_demands.length == 71u64
+            && out_roots.length == 71u64
+            && out_classes.length == 71u64
+            && out_forms.length == 71u64
+            && out_picks.length == 71u64
+            && idx <= 71u64
+        terminates by 71u64 - idx
+    {
+        transition idx < 71u64 {
+            false -> {},
+            true -> {
+                out_classes[idx] = |pir|::MixedGraphClass { rank: 0u32, forms_start: idx as u32, forms_len: 1u32 };
+                out_picks[idx] = 0u32;
+                out_roots[idx] = idx as u32;
+                match idx < 70u64 {
+                    true -> {
+                        let src_reg: u32 = (100u64 + idx) as u32;
+                        let dst_reg: u32 = (200u64 + idx) as u32;
+                        let iid: u32 = (1000u64 + idx) as u32;
+                        out_orig[idx] = mk_mix_row(idx as u32, iid, |pir|::MIX_OP_PACKED_COPY, 1u8, src_reg, 0u32, 2u16, dst_reg, 1u32, 0u64, 4u32, false, 0u32);
+                        out_ret[idx] = mk_mix_row(idx as u32, iid, |pir|::MIX_OP_PACKED_COPY, 1u8, src_reg, 0u32, 2u16, dst_reg, 0u32, 0u64, 4u32, false, 0u32);
+                        out_demands[idx] = dst_reg;
+                        out_forms[idx] = mk_mix_input(|pir|::MIX_OP_VECTOR_INPUT, src_reg);
+                    },
+                    false -> {
+                        out_orig[idx] = mk_mix_row(70u32, 2000u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 500u32, 1u32, 42u64, 4u32, false, 0u32);
+                        out_ret[idx] = mk_mix_row(70u32, 2000u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 500u32, 0u32, 42u64, 4u32, false, 0u32);
+                        out_demands[idx] = 500u32;
+                        out_forms[idx] = mk_mix_form(|pir|::MIX_OP_MATERIALIZE_I64, 42u64, 4u32, 1u32, 0u8, 0u32, 0u32);
+                    }
+                };
+                fill_packed_copies_71(out_orig, out_ret, out_demands, out_roots, out_classes, out_forms, out_picks, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_packed_zeros_71(
+        out_orig: @mutable [|pir|::MixedInstRow],
+        out_ret: @mutable [|pir|::MixedInstRow],
+        out_demands: @mutable [u32],
+        out_roots: @mutable [u32],
+        idx: u64
+    )
+        requires out_orig.length == 71u64 && out_ret.length == 71u64 && out_demands.length == 71u64 && out_roots.length == 71u64 && idx <= 71u64
+        terminates by 71u64 - idx
+    {
+        transition idx < 71u64 {
+            false -> {},
+            true -> {
+                match idx < 70u64 {
+                    true -> {
+                        let dst_orig: u32 = (369u64 - idx) as u32;
+                        let dst_ret: u32 = (300u64 + idx) as u32;
+                        out_orig[idx] = mk_mix_row(
+                            0u32,
+                            (3000u64 + idx) as u32,
+                            |pir|::MIX_OP_PACKED_ZERO,
+                            0u8,
+                            0u32,
+                            0u32,
+                            5u16,
+                            dst_orig,
+                            1u32,
+                            0u64,
+                            4u32,
+                            false,
+                            0u32
+                        );
+                        out_ret[idx] = mk_mix_row(
+                            0u32,
+                            (3069u64 - idx) as u32,
+                            |pir|::MIX_OP_PACKED_ZERO,
+                            0u8,
+                            0u32,
+                            0u32,
+                            5u16,
+                            dst_ret,
+                            0u32,
+                            0u64,
+                            4u32,
+                            false,
+                            0u32
+                        );
+                        out_demands[idx] = dst_orig;
+                        out_roots[idx] = 0u32;
+                    },
+                    false -> {
+                        out_orig[idx] = mk_mix_row(1u32, 4000u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 500u32, 1u32, 42u64, 5u32, false, 0u32);
+                        out_ret[idx] = mk_mix_row(1u32, 4000u32, |pir|::MIX_OP_MATERIALIZE_I64, 0u8, 0u32, 0u32, 0u16, 500u32, 0u32, 42u64, 5u32, false, 0u32);
+                        out_demands[idx] = 500u32;
+                        out_roots[idx] = 1u32;
+                    }
+                };
+                fill_packed_zeros_71(out_orig, out_ret, out_demands, out_roots, idx + 1u64)
+            }
+        }
+    }
+}

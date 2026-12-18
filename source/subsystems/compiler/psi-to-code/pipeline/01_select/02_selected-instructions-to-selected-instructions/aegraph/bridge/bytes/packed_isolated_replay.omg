@@ -1200,7 +1200,10 @@ machine has_packed_copy_loop(
 machine collect_packed_copies_loop(
     original: @[MixedInstRow],
     cursor: u64,
-    ws: @mutable MixedWorkspace
+    sources: @mutable [u32],
+    source_count: @mutable u64,
+    destinations: @mutable [u32],
+    destination_count: @mutable u64
 ) -> u8
     requires cursor <= original.length
     terminates by original.length - cursor
@@ -1210,24 +1213,24 @@ machine collect_packed_copies_loop(
         false -> {
             let row: MixedInstRow = original[cursor];
             match row.op_kind != MIX_OP_PACKED_COPY {
-                true -> collect_packed_copies_loop(original, cursor + 1u64, ws),
+                true -> collect_packed_copies_loop(original, cursor + 1u64, sources, source_count, destinations, destination_count),
                 false ->
                     match row.read_count != 1u8 {
                         true -> MIX_STATUS_PACKED_COPY_ARITY,
                         false ->
-                            match slice_contains_u32_loop(@ws.sources[..], ws.source_count, row.read0, 0u64) || row.uses == 0u32 {
+                            match slice_contains_u32_loop(@sources[..], $source_count, row.read0, 0u64) || row.uses == 0u32 {
                                 true -> MIX_STATUS_UNSUPPORTED,
                                 false ->
-                                    match ws.source_count >= MIX_MAX_ITEMS || ws.destination_count >= MIX_MAX_ITEMS {
+                                    match $source_count >= sources.length || $destination_count >= destinations.length {
                                         true -> MIX_STATUS_CAPACITY_EXCEEDED,
                                         false -> {
-                                            let s_idx: u64 = ws.source_count;
-                                            ws.sources[s_idx] = row.read0;
-                                            ws.source_count = s_idx + 1u64;
-                                            let d_idx: u64 = ws.destination_count;
-                                            ws.destinations[d_idx] = row.destination;
-                                            ws.destination_count = d_idx + 1u64;
-                                            collect_packed_copies_loop(original, cursor + 1u64, ws)
+                                            let s_idx: u64 = $source_count;
+                                            sources[s_idx] = row.read0;
+                                            $source_count = s_idx + 1u64;
+                                            let d_idx: u64 = $destination_count;
+                                            destinations[d_idx] = row.destination;
+                                            $destination_count = d_idx + 1u64;
+                                            collect_packed_copies_loop(original, cursor + 1u64, sources, source_count, destinations, destination_count)
                                         }
                                     }
                             }
@@ -1240,7 +1243,10 @@ machine collect_packed_copies_loop(
 machine check_copy_rows_disjoint_loop(
     rows: @[MixedInstRow],
     cursor: u64,
-    ws: @MixedWorkspace
+    sources: @[u32],
+    source_count: u64,
+    destinations: @[u32],
+    destination_count: u64
 ) -> u8
     requires cursor <= rows.length
     terminates by rows.length - cursor
@@ -1252,17 +1258,17 @@ machine check_copy_rows_disjoint_loop(
             match row.op_kind == MIX_OP_PACKED_ZERO {
                 true -> MIX_STATUS_UNSUPPORTED,
                 false -> {
-                    let writes_source: bool = slice_contains_u32_loop(@ws.sources[..], ws.source_count, row.destination, 0u64);
-                    let reads_dest: bool = row_reads_any_in_set(row, @ws.destinations[..], ws.destination_count);
+                    let writes_source: bool = slice_contains_u32_loop(sources, source_count, row.destination, 0u64);
+                    let reads_dest: bool = row_reads_any_in_set(row, destinations, destination_count);
                     let non_copy_touch: bool = row.op_kind != MIX_OP_PACKED_COPY && (slice_contains_u32_loop(
-                        @ws.destinations[..],
-                        ws.destination_count,
+                        destinations,
+                        destination_count,
                         row.destination,
                         0u64
-                    ) || row_reads_any_in_set(row, @ws.sources[..], ws.source_count));
+                    ) || row_reads_any_in_set(row, sources, source_count));
                     match writes_source || reads_dest || non_copy_touch {
                         true -> MIX_STATUS_OPERANDS_CONFLICT,
-                        false -> check_copy_rows_disjoint_loop(rows, cursor + 1u64, ws)
+                        false -> check_copy_rows_disjoint_loop(rows, cursor + 1u64, sources, source_count, destinations, destination_count)
                     }
                 }
             }
@@ -1300,7 +1306,8 @@ machine collect_copy_vector_classes_loop(
     forms: @[MixedGraphForm],
     picks: @[u32],
     cursor: u64,
-    ws: @mutable MixedWorkspace
+    vector_classes: @mutable [u32],
+    vector_class_count: @mutable u64
 ) -> u8
     requires cursor <= classes.length
     terminates by classes.length - cursor
@@ -1311,7 +1318,7 @@ machine collect_copy_vector_classes_loop(
             let cls: MixedGraphClass = classes[cursor];
             let has_vec: bool = class_has_vector_form_loop(forms, cls.forms_start as u64, cls.forms_len as u64, 0u64);
             match !has_vec {
-                true -> collect_copy_vector_classes_loop(classes, forms, picks, cursor + 1u64, ws),
+                true -> collect_copy_vector_classes_loop(classes, forms, picks, cursor + 1u64, vector_classes, vector_class_count),
                 false ->
                     match cls.forms_len != 1u32 {
                         true -> MIX_STATUS_EXTRA_PACKED_FORM,
@@ -1324,13 +1331,13 @@ machine collect_copy_vector_classes_loop(
                                     match leaf.op_kind != MIX_OP_VECTOR_INPUT || leaf.child_count != 0u8 || picks[cursor] != 0u32 {
                                         true -> MIX_STATUS_BAD_PACKED_INPUT_ACTION,
                                         false ->
-                                            match ws.vector_class_count >= MIX_MAX_ITEMS || cursor > 4294967295u64 {
+                                            match $vector_class_count >= vector_classes.length || cursor > 4294967295u64 {
                                                 true -> MIX_STATUS_CAPACITY_EXCEEDED,
                                                 false -> {
-                                                    let vc_idx: u64 = ws.vector_class_count;
-                                                    ws.vector_classes[vc_idx] = cursor as u32;
-                                                    ws.vector_class_count = vc_idx + 1u64;
-                                                    collect_copy_vector_classes_loop(classes, forms, picks, cursor + 1u64, ws)
+                                                    let vc_idx: u64 = $vector_class_count;
+                                                    vector_classes[vc_idx] = cursor as u32;
+                                                    $vector_class_count = vc_idx + 1u64;
+                                                    collect_copy_vector_classes_loop(classes, forms, picks, cursor + 1u64, vector_classes, vector_class_count)
                                                 }
                                             }
                                     }
@@ -1348,7 +1355,10 @@ machine check_copy_roots_loop(
     demand_regs: @[u32],
     count: u64,
     cursor: u64,
-    ws: @MixedWorkspace
+    destinations: @[u32],
+    destination_count: u64,
+    vector_classes: @[u32],
+    vector_class_count: u64
 ) -> u8
     requires cursor <= count
     terminates by count - cursor
@@ -1361,12 +1371,13 @@ machine check_copy_roots_loop(
                 false -> {
                     let root: u32 = roots[cursor];
                     let out_reg: u32 = demand_regs[cursor];
-                    let is_dest: bool = slice_contains_u32_loop(@ws.destinations[..], ws.destination_count, out_reg, 0u64);
-                    let is_vc: bool = slice_contains_u32_loop(@ws.vector_classes[..], ws.vector_class_count, root, 0u64);
+                    let is_dest: bool = slice_contains_u32_loop(destinations, destination_count, out_reg, 0u64);
+                    let is_vc: bool = slice_contains_u32_loop(vector_classes, vector_class_count, root, 0u64);
                     let bad_mult: bool = is_vc && count_u32_occurrences_loop(roots, root, 0u64, 0u64) != 1u64;
                     match is_dest != is_vc || bad_mult {
                         true -> MIX_STATUS_PACKED_ROOT_MISMATCH,
-                        false -> check_copy_roots_loop(roots, demand_regs, count, cursor + 1u64, ws)
+                        false ->
+                            check_copy_roots_loop(roots, demand_regs, count, cursor + 1u64, destinations, destination_count, vector_classes, vector_class_count)
                     }
                 }
             }
@@ -1381,37 +1392,50 @@ machine verify_packed_copies(
     forms: @[MixedGraphForm],
     picks: @[u32],
     roots: @[u32],
-    ws: @mutable MixedWorkspace
+    sources: @mutable [u32],
+    source_count: @mutable u64,
+    destinations: @mutable [u32],
+    destination_count: @mutable u64,
+    vector_classes: @mutable [u32],
+    vector_class_count: @mutable u64
 ) -> u8 {
-    ws.source_count = 0u64;
-    ws.destination_count = 0u64;
-    ws.vector_class_count = 0u64;
-    let s1: u8 = collect_packed_copies_loop(original, 0u64, ws);
+    $source_count = 0u64;
+    $destination_count = 0u64;
+    $vector_class_count = 0u64;
+    let s1: u8 = collect_packed_copies_loop(original, 0u64, sources, source_count, destinations, destination_count);
     match s1 != MIX_STATUS_OK {
         true -> s1,
         false -> {
-            let s2: u8 = check_copy_rows_disjoint_loop(original, 0u64, ws);
+            let s2: u8 = check_copy_rows_disjoint_loop(original, 0u64, @sources[..], $source_count, @destinations[..], $destination_count);
             match s2 != MIX_STATUS_OK {
                 true -> s2,
                 false -> {
-                    let s3: u8 = check_copy_rows_disjoint_loop(retained, 0u64, ws);
+                    let s3: u8 = check_copy_rows_disjoint_loop(retained, 0u64, @sources[..], $source_count, @destinations[..], $destination_count);
                     match s3 != MIX_STATUS_OK {
                         true -> s3,
                         false -> {
-                            let s4: u8 = collect_copy_vector_classes_loop(classes, forms, picks, 0u64, ws);
+                            let s4: u8 = collect_copy_vector_classes_loop(classes, forms, picks, 0u64, vector_classes, vector_class_count);
                             match s4 != MIX_STATUS_OK {
                                 true -> s4,
                                 false ->
-                                    match ws.vector_class_count != ws.destination_count || any_form_references_set_loop(
+                                    match $vector_class_count != $destination_count || any_form_references_set_loop(
                                             forms,
-                                            @ws.vector_classes[..],
-                                            ws.vector_class_count,
+                                            @vector_classes[..],
+                                            $vector_class_count,
                                             0u64
                                         ) {
                                         true -> MIX_STATUS_PACKED_INPUTS_NOT_INDEPENDENT,
-                                        false -> {
-                                            check_copy_roots_loop(roots, demand_regs, roots.length, 0u64, ws)
-                                        }
+                                        false ->
+                                            check_copy_roots_loop(
+                                                roots,
+                                                demand_regs,
+                                                roots.length,
+                                                0u64,
+                                                @destinations[..],
+                                                $destination_count,
+                                                @vector_classes[..],
+                                                $vector_class_count
+                                            )
                                     }
                             }
                         }
@@ -1573,7 +1597,7 @@ machine collect_sorted_zero_outputs_loop(
             match row.op_kind != MIX_OP_PACKED_ZERO {
                 true -> collect_sorted_zero_outputs_loop(rows, cursor + 1u64, dst_buf, dst_count),
                 false ->
-                    match $dst_count >= MIX_MAX_ITEMS || $dst_count >= dst_buf.length {
+                    match $dst_count >= dst_buf.length {
                         true -> MIX_STATUS_CAPACITY_EXCEEDED,
                         false -> {
                             let pos: u64 = $dst_count;
@@ -2120,7 +2144,7 @@ machine exact_occurrences_match(
     }
 }
 
-public machine verify_packed_isolated(
+machine verify_packed_isolated_counts(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
     demand_regs: @[u32],
@@ -2129,7 +2153,16 @@ public machine verify_packed_isolated(
     picks: @[u32],
     roots: @[u32],
     vector_bank: u16,
-    ws: @mutable MixedWorkspace
+    sources: @mutable [u32],
+    source_count: @mutable u64,
+    destinations: @mutable [u32],
+    destination_count: @mutable u64,
+    vector_classes: @mutable [u32],
+    vector_class_count: @mutable u64,
+    orig_zeros: @mutable [u32],
+    orig_zero_count: @mutable u64,
+    ret_zeros: @mutable [u32],
+    ret_zero_count: @mutable u64
 ) -> u8 {
     let is_arm: bool = vector_bank == 2u16;
     // Both slices contain actual rows. Compare the ordered copy operands
@@ -2151,32 +2184,43 @@ public machine verify_packed_isolated(
         true -> status,
         false ->
             match has_packed_copy_loop(original, 0u64) {
-                true -> verify_packed_copies(original, retained, demand_regs, classes, forms, picks, roots, ws),
+                true ->
+                    verify_packed_copies(
+                        original,
+                        retained,
+                        demand_regs,
+                        classes,
+                        forms,
+                        picks,
+                        roots,
+                        sources,
+                        source_count,
+                        destinations,
+                        destination_count,
+                        vector_classes,
+                        vector_class_count
+                    ),
                 false -> {
-                    ws.orig_zero_count = 0u64;
-                    ws.ret_zero_count = 0u64;
-                    mutable orig_c: u64 = 0u64;
-                    let s_o: u8 = collect_sorted_zero_outputs_loop(original, 0u64, @mutable ws.orig_zeros[..], @mutable orig_c);
-                    ws.orig_zero_count = orig_c;
+                    $orig_zero_count = 0u64;
+                    $ret_zero_count = 0u64;
+                    let s_o: u8 = collect_sorted_zero_outputs_loop(original, 0u64, orig_zeros, orig_zero_count);
                     match s_o != MIX_STATUS_OK {
                         true -> s_o,
                         false -> {
-                            mutable ret_c: u64 = 0u64;
-                            let s_r: u8 = collect_sorted_zero_outputs_loop(retained, 0u64, @mutable ws.ret_zeros[..], @mutable ret_c);
-                            ws.ret_zero_count = ret_c;
+                            let s_r: u8 = collect_sorted_zero_outputs_loop(retained, 0u64, ret_zeros, ret_zero_count);
                             match s_r != MIX_STATUS_OK {
                                 true -> s_r,
                                 false -> {
-                                    let same_zeros: bool = ws.orig_zero_count == ws.ret_zero_count && sorted_u32_slices_equal_loop(
-                                        @ws.orig_zeros[..],
-                                        @ws.ret_zeros[..],
-                                        ws.orig_zero_count,
+                                    let same_zeros: bool = $orig_zero_count == $ret_zero_count && sorted_u32_slices_equal_loop(
+                                        @orig_zeros[..],
+                                        @ret_zeros[..],
+                                        $orig_zero_count,
                                         0u64
                                     );
-                                    let read_zero: bool = any_row_reads_set_loop(original, @ws.orig_zeros[..], ws.orig_zero_count, 0u64) || any_row_reads_set_loop(
+                                    let read_zero: bool = any_row_reads_set_loop(original, @orig_zeros[..], $orig_zero_count, 0u64) || any_row_reads_set_loop(
                                         retained,
-                                        @ws.orig_zeros[..],
-                                        ws.orig_zero_count,
+                                        @orig_zeros[..],
+                                        $orig_zero_count,
                                         0u64
                                     );
                                     match !same_zeros || read_zero {
@@ -2187,25 +2231,29 @@ public machine verify_packed_isolated(
                                             let s_vc: u8 = find_sole_zero_vector_class_loop(classes, forms, 0u64, @mutable found_flag, @mutable found_class);
                                             match s_vc != MIX_STATUS_OK {
                                                 true -> s_vc,
-                                                false -> {
-                                                    ws.vector_classes[0u64] = found_class;
-                                                    ws.vector_class_count = 1u64;
-                                                    let child_alias: bool = any_form_references_set_loop(forms, @ws.vector_classes[..], 1u64, 0u64);
-                                                    let roots_ok: bool = check_zero_roots_loop(
-                                                        roots,
-                                                        demand_regs,
-                                                        roots.length,
-                                                        0u64,
-                                                        found_class,
-                                                        @ws.orig_zeros[..],
-                                                        ws.orig_zero_count
-                                                    );
-                                                    let has_root: bool = count_u32_occurrences_loop(roots, found_class, 0u64, 0u64) > 0u64;
-                                                    match child_alias || !roots_ok || !has_root {
-                                                        true -> MIX_STATUS_SCALAR_VECTOR_ALIAS,
-                                                        false -> MIX_STATUS_OK
+                                                false ->
+                                                    match vector_classes.length == 0u64 {
+                                                        true -> MIX_STATUS_CAPACITY_EXCEEDED,
+                                                        false -> {
+                                                            vector_classes[0u64] = found_class;
+                                                            $vector_class_count = 1u64;
+                                                            let child_alias: bool = any_form_references_set_loop(forms, @vector_classes[..], 1u64, 0u64);
+                                                            let roots_ok: bool = check_zero_roots_loop(
+                                                                roots,
+                                                                demand_regs,
+                                                                roots.length,
+                                                                0u64,
+                                                                found_class,
+                                                                @orig_zeros[..],
+                                                                $orig_zero_count
+                                                            );
+                                                            let has_root: bool = count_u32_occurrences_loop(roots, found_class, 0u64, 0u64) > 0u64;
+                                                            match child_alias || !roots_ok || !has_root {
+                                                                true -> MIX_STATUS_SCALAR_VECTOR_ALIAS,
+                                                                false -> MIX_STATUS_OK
+                                                            }
+                                                        }
                                                     }
-                                                }
                                             }
                                         }
                                     }
@@ -2238,6 +2286,92 @@ public machine verify_packed_isolated(
                 false -> MIX_STATUS_UNBOUND_EXPRESSION
             }
     }
+}
+
+public machine verify_packed_isolated_slice(
+    original: @[MixedInstRow],
+    retained: @[MixedInstRow],
+    demand_regs: @[u32],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    sources: @mutable [u32],
+    destinations: @mutable [u32],
+    vector_classes: @mutable [u32],
+    orig_zeros: @mutable [u32],
+    ret_zeros: @mutable [u32]
+) -> u8 {
+    mutable source_count: u64 = 0u64;
+    mutable destination_count: u64 = 0u64;
+    mutable vector_class_count: u64 = 0u64;
+    mutable orig_zero_count: u64 = 0u64;
+    mutable ret_zero_count: u64 = 0u64;
+    verify_packed_isolated_counts(
+        original,
+        retained,
+        demand_regs,
+        classes,
+        forms,
+        picks,
+        roots,
+        vector_bank,
+        sources,
+        @mutable source_count,
+        destinations,
+        @mutable destination_count,
+        vector_classes,
+        @mutable vector_class_count,
+        orig_zeros,
+        @mutable orig_zero_count,
+        ret_zeros,
+        @mutable ret_zero_count
+    )
+}
+
+public machine verify_packed_isolated(
+    original: @[MixedInstRow],
+    retained: @[MixedInstRow],
+    demand_regs: @[u32],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    ws: @mutable MixedWorkspace
+) -> u8 {
+    mutable source_count: u64 = ws.source_count;
+    mutable destination_count: u64 = ws.destination_count;
+    mutable vector_class_count: u64 = ws.vector_class_count;
+    mutable orig_zero_count: u64 = ws.orig_zero_count;
+    mutable ret_zero_count: u64 = ws.ret_zero_count;
+    let status: u8 = verify_packed_isolated_counts(
+        original,
+        retained,
+        demand_regs,
+        classes,
+        forms,
+        picks,
+        roots,
+        vector_bank,
+        @mutable ws.sources[..],
+        @mutable source_count,
+        @mutable ws.destinations[..],
+        @mutable destination_count,
+        @mutable ws.vector_classes[..],
+        @mutable vector_class_count,
+        @mutable ws.orig_zeros[..],
+        @mutable orig_zero_count,
+        @mutable ws.ret_zeros[..],
+        @mutable ret_zero_count
+    );
+    ws.source_count = source_count;
+    ws.destination_count = destination_count;
+    ws.vector_class_count = vector_class_count;
+    ws.orig_zero_count = orig_zero_count;
+    ws.ret_zero_count = ret_zero_count;
+    status
 }
 
 // A class contributes to a lower bound only if every extraction needs it.
@@ -2389,6 +2523,47 @@ machine meets_byte_bound(
 // Certify a minimum for the supplied ranked graph, including fixed copies.
 // A loose lower bound leaves the claim unproved. It does not disprove
 // semantic correspondence or establish that a cheaper plan exists.
+public machine verify_packed_minimum_slice(
+    original: @[MixedInstRow],
+    retained: @[MixedInstRow],
+    demand_regs: @[u32],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    claimed_bytes: u64,
+    sources: @mutable [u32],
+    destinations: @mutable [u32],
+    vector_classes: @mutable [u32],
+    orig_zeros: @mutable [u32],
+    ret_zeros: @mutable [u32]
+) -> u8 {
+    let status: u8 = verify_packed_isolated_slice(
+        original,
+        retained,
+        demand_regs,
+        classes,
+        forms,
+        picks,
+        roots,
+        vector_bank,
+        sources,
+        destinations,
+        vector_classes,
+        orig_zeros,
+        ret_zeros
+    );
+    match status != MIX_STATUS_OK {
+        true -> status,
+        false ->
+            match meets_byte_bound(retained, classes, forms, roots, 0u64, claimed_bytes) {
+                true -> MIX_STATUS_OK,
+                false -> MIX_STATUS_UNPROVEN_MINIMUM
+            }
+    }
+}
+
 public machine verify_packed_minimum(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
