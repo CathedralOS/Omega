@@ -34,13 +34,23 @@ public data ShapeFrame [copy] {
     child_pos: u64;
 }
 
+public const MAX_BOUNDARY_SHAPES: u64 = 1048576u64;
+public const MAX_BOUNDARY_FIELDS: u64 = 4194304u64;
+
 machine is_power_of_two_u32(
     v: u32
 ) -> bool {
     v > 0u32 && (v & (v - 1u32)) == 0u32
 }
 
-// Insertion-sort occupied[0..len] by (start, end) and verify disjointness.
+machine byte_range_less(
+    left: ByteRange,
+    right: ByteRange
+) -> bool {
+    left.start < right.start || (left.start == right.start && left.end < right.end)
+}
+
+// O(N log N) in-place heapsort of occupied[0..len] by (start, end) and adjacent disjointness check.
 machine sort_and_check_disjoint(
     occupied: @mutable [ByteRange],
     len: u64
@@ -51,56 +61,96 @@ machine sort_and_check_disjoint(
             match len <= 1u64 {
                 true -> true,
                 false -> {
-                    sort_pass(occupied, len, 1u64);
+                    build_heap(occupied, len, len / 2u64);
+                    drain_heap(occupied, len);
                     check_adjacent(occupied, len - 1u64)
                 }
             }
     }
 
-    machine sort_pass(
+    machine sift_down(
         occupied: @mutable [ByteRange],
-        len: u64,
-        i: u64
+        heap_size: u64,
+        root_index: u64,
+        remaining_steps: u64
     )
-        requires len <= occupied.length
-        requires i <= len
-        terminates by len - i
+        requires heap_size <= occupied.length
+        requires root_index < heap_size
+        terminates by remaining_steps
     {
-        transition i < len {
-            false -> {},
-            true -> {
-                let key: ByteRange = occupied[i];
-                insert_down(occupied, i, key);
-                sort_pass(occupied, len, i + 1u64)
+        transition remaining_steps == 0u64 {
+            true -> {},
+            false -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                transition remaining_after_root <= root_index {
+                    true -> {},
+                    false -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let best_after_left: u64 = match byte_range_less(occupied[root_index], occupied[left_child]) {
+                            true -> left_child,
+                            false -> root_index
+                        };
+                        let best_index: u64 = match tail_count > 1u64 && best_after_left < heap_size {
+                            false -> best_after_left,
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match byte_range_less(occupied[best_after_left], occupied[right_child]) {
+                                    true -> right_child,
+                                    false -> best_after_left
+                                }
+                            }
+                        };
+                        match best_index == root_index || best_index >= heap_size {
+                            true -> {},
+                            false -> {
+                                let saved: ByteRange = occupied[root_index];
+                                occupied[root_index] = occupied[best_index];
+                                occupied[best_index] = saved;
+                                sift_down(occupied, heap_size, best_index, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    machine insert_down(
+    machine build_heap(
         occupied: @mutable [ByteRange],
-        pos: u64,
-        key: ByteRange
+        len: u64,
+        remaining_roots: u64
     )
-        requires pos < occupied.length
-        terminates by pos
+        requires len <= occupied.length
+        requires remaining_roots <= len
+        terminates by remaining_roots
     {
-        transition pos > 0u64 {
+        transition remaining_roots == 0u64 {
+            true -> {},
             false -> {
-                occupied[0u64] = key;
-            },
-            true -> {
-                let prev_i: u64 = pos - 1u64;
-                let prev: ByteRange = occupied[prev_i];
-                let greater: bool = prev.start > key.start || (prev.start == key.start && prev.end > key.end);
-                match greater {
-                    true -> {
-                        occupied[pos] = prev;
-                        insert_down(occupied, prev_i, key)
-                    },
-                    false -> {
-                        occupied[pos] = key;
-                    }
-                }
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down(occupied, len, root_index, 64u64);
+                build_heap(occupied, len, root_index)
+            }
+        }
+    }
+
+    machine drain_heap(
+        occupied: @mutable [ByteRange],
+        heap_size: u64
+    )
+        requires heap_size <= occupied.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let max_range: ByteRange = occupied[0u64];
+                occupied[0u64] = occupied[last_index];
+                occupied[last_index] = max_range;
+                sift_down(occupied, last_index, 0u64, 64u64);
+                drain_heap(occupied, last_index)
             }
         }
     }
@@ -236,7 +286,7 @@ public machine validate_boundary_shape_graph(
     frames: @mutable [ShapeFrame],
     occupied: @mutable [ByteRange]
 ) -> u8 {
-    match shapes.length > 256u64 || fields.length > 256u64 || shapes.length > colors.length || shapes.length > frames.length {
+    match shapes.length > MAX_BOUNDARY_SHAPES || fields.length > MAX_BOUNDARY_FIELDS || shapes.length > colors.length || shapes.length > frames.length {
         true -> 1u8,
         false -> {
             clear_colors(colors, shapes.length, 0u64);
@@ -278,8 +328,8 @@ public machine validate_boundary_shape_graph(
         occupied: @mutable [ByteRange],
         start_idx: u64
     ) -> u8
-        requires shapes.length <= 256u64
-        requires fields.length <= 256u64
+        requires shapes.length <= MAX_BOUNDARY_SHAPES
+        requires fields.length <= MAX_BOUNDARY_FIELDS
         requires shapes.length <= colors.length
         requires shapes.length <= frames.length
         requires start_idx <= shapes.length
@@ -350,8 +400,8 @@ public machine validate_boundary_shape_graph(
         occupied: @mutable [ByteRange],
         root_idx: u64
     ) -> u8
-        requires shapes.length <= 256u64
-        requires fields.length <= 256u64
+        requires shapes.length <= MAX_BOUNDARY_SHAPES
+        requires fields.length <= MAX_BOUNDARY_FIELDS
         requires shapes.length <= colors.length
         requires shapes.length <= frames.length
         requires root_idx < shapes.length
@@ -377,8 +427,8 @@ public machine validate_boundary_shape_graph(
         unvisited: u64,
         unfinished: u64
     ) -> u8
-        requires shapes.length <= 256u64
-        requires fields.length <= 256u64
+        requires shapes.length <= MAX_BOUNDARY_SHAPES
+        requires fields.length <= MAX_BOUNDARY_FIELDS
         requires shapes.length <= colors.length
         requires shapes.length <= frames.length
         requires sp <= frames.length
