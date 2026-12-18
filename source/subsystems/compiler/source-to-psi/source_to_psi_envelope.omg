@@ -21,6 +21,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {syntax_trees_to_symbol_resolved_trees}/implementation_arguments.omg as implementations;
+use {symbol_resolved_trees_to_typed_trees}/declarations/saved_subjects.omg;
 use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg as stage03_type;
 use driver/source_batch/prepare_source_batch.omg as prepare_batch;
 use driver/source_batch/lower_source_batch.omg as lower_batch;
@@ -1732,11 +1733,7 @@ machine supported_capture(
             transition {
                 head == 0 -> scalar_value(subject),
                 saved.pattern_head.generation != original.generation || head > roots.tables.expressions.count || head > resolved.expr_syms.length -> false,
-                |tside|::type_kind(@typed.pool, subject) == |tside|::TY_KIND_DATA -> {
-                    let symbol: u32 = resolved.expr_syms[head - 1];
-                    symbol != 0 && (symbol == |tside|::type_data_a(@typed.pool, subject) || |tside|::case_matches_subject(typed, symbol, subject))
-                },
-                _ -> false
+                _ -> |saved_subjects|::matches(typed, subject, resolved.expr_syms[head - 1])
             }
         }
     }
