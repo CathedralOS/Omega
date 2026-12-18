@@ -331,7 +331,6 @@ fn check_module(module: &Module, spec: &CompilerHalfSpec, violations: &mut Vec<S
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_stage_target(
     rel: &str,
     line_no: Site,
