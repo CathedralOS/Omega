@@ -5,6 +5,7 @@ use liveness_flow.omg as lf;
 use machine_effects.omg as me;
 use simd_cost.omg as sc;
 use auto_vectorize_disjointness.omg as avd;
+use auto_vectorize_widening.omg as avw;
 use analysis_entrypoints.omg as ae;
 
 public data DataflowTestBufs {
@@ -1591,4 +1592,140 @@ public machine test_auto_vectorize_disjointness_and_field_ranges(
     require_true(!|ae|::an_disjoint_array_fields(@entry_ok[..], true, 8u64, 4u8, @read_acc, @read_base, @overlap_acc, @write_base_overlap));
     require_true(!|ae|::an_disjoint_array_fields(@entry_clobbered[..], true, 8u64, 4u8, @read_acc, @read_base, @write_acc, @write_base_direct));
     require_true(!|ae|::an_disjoint_array_fields(@entry_ok[..], false, 8u64, 4u8, @read_acc, @read_base, @write_acc, @write_base_direct));
+}
+
+machine make_widening_node(
+    node_kind: u8,
+    lane_bytes: u8,
+    bin_op: u8,
+    in0: u64,
+    in1: u64
+) -> |avw|::WideningDagNode {
+    |avw|::WideningDagNode {
+        node_kind: node_kind,
+        lane_bytes: lane_bytes,
+        bin_op: bin_op,
+        widen_op: |avw|::WIDEN_OP_EXTEND,
+        extension: |avw|::EXT_UNSIGNED_BYTE,
+        in0: in0,
+        in1: in1,
+        in2: 0u64
+    }
+}
+
+public machine test_auto_vectorize_widening_fusion_and_compaction(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    require_true(bufs.tr_regs.length == 16u64);
+
+    // 1. Output span and capability checks.
+    require_true(|ae|::an_widening_output_span(|avw|::WIDEN_OP_EXTEND, |avw|::EXT_UNSIGNED_BYTE, 4u8) == 2u64);
+    require_true(|ae|::an_widening_output_span(|avw|::WIDEN_OP_EXTEND, |avw|::EXT_UNSIGNED_BYTE, 2u8) == 1u64);
+    require_true(|ae|::an_widening_output_span(|avw|::WIDEN_OP_PRODUCT, |avw|::EXT_UNSIGNED_BYTE, 4u8) == 1u64);
+    let all_caps: u32 = 1023u32;
+    require_true(|avw|::widening_instruction_supported(|avw|::WIDEN_OP_ACCUMULATE, |avw|::EXT_SIGNED_HALFWORD, all_caps));
+    require_true(!|avw|::widening_instruction_supported(|avw|::WIDEN_OP_EXTEND, |avw|::EXT_UNSIGNED_BYTE_TO_WORD, all_caps));
+    require_true(|avw|::widening_half_instruction_supported(
+        |avw|::WIDEN_OP_ACCUMULATE,
+        |avw|::EXT_SIGNED_HALFWORD,
+        true,
+        |avw|::CAP_WIDEN_MUL_ADD_I16X4_TO_I32X4
+    ));
+    require_true(!|avw|::widening_half_instruction_supported(|avw|::WIDEN_OP_EXTEND, |avw|::EXT_UNSIGNED_BYTE, true, |avw|::CAP_WIDEN_U8X8_TO_I16X8));
+
+    // 2. Signed i16 loads -> Extend(SignedHalfword) -> MulI32x4 -> Product -> AddU32x4 -> Accumulate + dead Extend/Product compaction.
+    mutable dag: [|avw|::WideningDagNode; 10];
+    mutable live: [bool; 10];
+    mutable pos: [u64; 10];
+
+    // 0: load i16, 1: extend0, 2: load i16, 3: extend2, 4: load i32 acc, 5: mul(1,3), 6: add(5,4)
+    dag[0u64] = make_widening_node(|avw|::NODE_LOAD, 2u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    let r_ld0: |avw|::WideningAppendResult = |avw|::widening_load_into(@mutable dag[..], 1u64, true, 2u8, true, 4u8);
+    require_true(r_ld0.ok && r_ld0.new_len == 2u64 && r_ld0.result_idx == 1u64);
+    dag[2u64] = make_widening_node(|avw|::NODE_LOAD, 2u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    let r_ld1: |avw|::WideningAppendResult = |avw|::widening_load_into(@mutable dag[..], 3u64, true, 2u8, true, 4u8);
+    require_true(r_ld1.ok && r_ld1.new_len == 4u64 && r_ld1.result_idx == 3u64);
+    dag[4u64] = make_widening_node(|avw|::NODE_LOAD, 4u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    dag[5u64] = make_widening_node(|avw|::NODE_BINARY, 0u8, |avw|::BIN_MUL_I32X4, 1u64, 3u64);
+    dag[6u64] = make_widening_node(|avw|::NODE_BINARY, 0u8, |avw|::BIN_ADD_U32X4, 5u64, 4u64);
+    let sel_mla: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
+        @mutable dag[..],
+        7u64,
+        6u64,
+        4u8,
+        all_caps,
+        true,
+        @mutable live[..],
+        @mutable pos[..]
+    );
+    // Dead extends (1,3) and dead product (5) are compacted; 3 loads + 1 Accumulate remain -> len 4, root 3.
+    require_true(sel_mla.ok && sel_mla.new_len == 4u64 && sel_mla.new_root == 3u64);
+    require_true(dag[3u64].node_kind == |avw|::NODE_WIDENING && dag[3u64].widen_op == |avw|::WIDEN_OP_ACCUMULATE);
+    require_true(dag[3u64].extension == |avw|::EXT_SIGNED_HALFWORD && dag[3u64].in0 == 0u64 && dag[3u64].in1 == 1u64 && dag[3u64].in2 == 2u64);
+
+    // 3. Unsigned byte to word with `allow_fused == false` collapses double extend into `UnsignedByteToWord`.
+    dag[0u64] = make_widening_node(|avw|::NODE_LOAD, 1u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    let r_u8: |avw|::WideningAppendResult = |avw|::widening_load_into(@mutable dag[..], 1u64, false, 1u8, true, 4u8);
+    require_true(r_u8.ok && r_u8.new_len == 3u64 && r_u8.result_idx == 2u64);
+    let r_norm: |avw|::WideningAppendResult = |avw|::widening_normalize_into(@mutable dag[..], 3u64, 2u64, 8u8, false);
+    require_true(r_norm.ok && r_norm.new_len == 3u64 && r_norm.result_idx == 2u64);
+    let sel_u8: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
+        @mutable dag[..],
+        3u64,
+        2u64,
+        4u8,
+        all_caps,
+        false,
+        @mutable live[..],
+        @mutable pos[..]
+    );
+    require_true(sel_u8.ok && sel_u8.new_len == 2u64 && sel_u8.new_root == 1u64);
+    require_true(dag[1u64].node_kind == |avw|::NODE_WIDENING && dag[1u64].extension == |avw|::EXT_UNSIGNED_BYTE_TO_WORD && dag[1u64].in0 == 0u64);
+
+    // 4. All-live DAG fast path & negative twin: raw unextended narrow load + dead load rejection.
+    dag[0u64] = make_widening_node(|avw|::NODE_LOAD, 4u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    dag[1u64] = make_widening_node(|avw|::NODE_BROADCAST, 0u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    dag[2u64] = make_widening_node(|avw|::NODE_BINARY, 0u8, |avw|::BIN_ADD_U32X4, 0u64, 1u64);
+    let sel_live: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
+        @mutable dag[..],
+        3u64,
+        2u64,
+        4u8,
+        0u32,
+        false,
+        @mutable live[..],
+        @mutable pos[..]
+    );
+    require_true(sel_live.ok && sel_live.new_len == 3u64 && sel_live.new_root == 2u64);
+
+    // Dead load at slot 3 fails closed.
+    dag[3u64] = make_widening_node(|avw|::NODE_LOAD, 4u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    let sel_dead_load: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
+        @mutable dag[..],
+        4u64,
+        2u64,
+        4u8,
+        0u32,
+        false,
+        @mutable live[..],
+        @mutable pos[..]
+    );
+    require_true(!sel_dead_load.ok);
+
+    // Raw narrow load as root fails closed.
+    dag[0u64] = make_widening_node(|avw|::NODE_LOAD, 2u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    let sel_raw: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
+        @mutable dag[..],
+        1u64,
+        0u64,
+        4u8,
+        0u32,
+        false,
+        @mutable live[..],
+        @mutable pos[..]
+    );
+    require_true(!sel_raw.ok);
 }
