@@ -602,6 +602,51 @@ mod tests {
     }
 
     #[test]
+    fn bubble_sort_side_table_publish_retains_system_native_bindings() {
+        let root = repo_root();
+        let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
+        let output =
+            TemporaryDirectory::create("system-side-table-native-bindings", false).unwrap();
+        let target = TargetProfile::WindowsX64;
+        let product = package_manager::project::open_product(
+            &root.join("samples/programs/algorithms/bubble_sort/build.omg"),
+            target,
+            true,
+            output.path(),
+            None,
+        )
+        .expect("execute the application and bundled system Builds");
+        let stage = product.product_stage(&[target]).unwrap();
+        let mut advisories = Vec::new();
+        let mut declaration_usage = source_compiler::DeclarationUsageAdvisories::default();
+        let mut publish_timings = source_compiler::CompileTimings::default();
+        let published = stage
+            .publish(
+                &mut advisories,
+                &mut declaration_usage,
+                &mut publish_timings,
+            )
+            .expect("publish bubble_sort via side-table product pipeline");
+        let program = published
+            .program(target, Vec::new())
+            .expect("assemble target program for bubble_sort");
+        let compiler::Program::SideTableCheckedSource { ref compiled, .. } = program else {
+            panic!("bubble_sort must publish live Program::SideTableCheckedSource");
+        };
+        let native_bindings = compiled
+            .target_native_bindings(target.target_name())
+            .expect("materialize side-table native bindings for windows_x86_64");
+        assert!(
+            !native_bindings.is_empty(),
+            "side-table publication must retain bundled system native bindings"
+        );
+        let mut target_timings = source_compiler::CompileTimings::default();
+        program
+            .check_target(None, &mut target_timings)
+            .expect("side-table native demand must resolve WindowsConsoleIo bindings");
+    }
+
+    #[test]
     fn standalone_product_check_and_publish_route_through_side_tables_and_refuse_invalid_contract()
     {
         let target = TargetProfile::host();

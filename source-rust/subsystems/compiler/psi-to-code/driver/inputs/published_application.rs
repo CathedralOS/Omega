@@ -263,6 +263,7 @@ pub fn review_source_providers(
 pub fn review_side_table_providers(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     target: SourceNativeTarget<'_>,
+    native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
     components: impl IntoIterator<
         Item = (
             semantic_vocabulary::PackageKeyIdentity,
@@ -282,6 +283,7 @@ pub fn review_side_table_providers(
         target.profile,
         target.package_permissions,
         target.semantic_bindings,
+        native_bindings,
     )?;
     let selected = provider_realization::bind(provider_realization::PublishedProviderSelection {
         authorization: authorization.into(),
@@ -319,6 +321,7 @@ pub fn review_side_table_providers(
 pub fn prepare_side_table_source_cohort_program_with_timings(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
     publish: impl FnMut(
         semantic_vocabulary::PackageKeyIdentity,
         target::TargetProfile,
@@ -336,6 +339,7 @@ pub fn prepare_side_table_source_cohort_program_with_timings(
                 target.profile,
                 target.package_permissions,
                 target.semantic_bindings,
+                native_bindings,
             )
         },
     )?;
@@ -406,6 +410,7 @@ fn side_table_demand(
     profile: target::TargetProfile,
     permissions: Option<declaration_scope::ProductDeclarationScope>,
     bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
+    native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
 ) -> Result<
     (
         provider_demand::IssuedProviderDemand<terminal_codec::TerminalArtifactIdentity>,
@@ -468,7 +473,7 @@ fn side_table_demand(
         Arc::clone(artifact),
         profile,
         host_provider_inputs::ProviderInstallationInputs {
-            bindings: Vec::new(),
+            bindings: native_bindings.into_iter().map(Ok).collect(),
             package_permissions: permissions,
             semantic_bindings: bindings,
         },
