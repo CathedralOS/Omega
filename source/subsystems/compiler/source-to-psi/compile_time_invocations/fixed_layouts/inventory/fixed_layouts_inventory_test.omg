@@ -195,3 +195,94 @@ public machine test_holder_partition_precompile_deps_and_install()
     let d_inv: |fl|::InstallDecision = |fl|::select_target_layout_install(@existing[..], @targets[..], 200u64, 1u32);
     assert_eq_u8(d_inv.status, |fl|::INSTALL_ERR_INVARIANT);
 }
+
+public machine test_policy_depends_on_non_layout_beyond_64_nodes_and_fail_closed()
+    satisfies CompileTimeFixedLayoutsInventoryTests::run
+    crashes? Trap
+{
+    // 72-node dependency chain (> 64-node cap): 0 -> 1 -> ... -> 71 -> external 500.
+    mutable nodes: [|fl|::DepNodeEdges; 72];
+    mutable edges: [u32; 72];
+    mutable stack: [u32; 72];
+    mutable visited: [u8; 72];
+    init_chain(@mutable nodes[..], @mutable edges[..], 0u64);
+    edges[71u64] = 500u32;
+
+    let roots: [u32; 1] = [0u32];
+    let hit_high_node: [u32; 1] = [71u32];
+    let hit_external: [u32; 1] = [500u32];
+    let miss_holder: [u32; 1] = [999u32];
+    let empty_holders: [u32; 0] = [];
+
+    // Positive 1: holder at node 71 (> 64) is detected.
+    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(
+        @roots[..],
+        @nodes[..],
+        @edges[..],
+        @hit_high_node[..],
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
+
+    // Positive 2: external holder symbol 500 (>= nodes.length) is detected.
+    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(@roots[..], @nodes[..], @edges[..], @hit_external[..], @mutable stack[..], @mutable visited[..]));
+
+    // Positive 3: absent holder 999 returns false across all 72 nodes.
+    assert_true(!|fl|::policy_depends_on_non_layout_with_scratch(@roots[..], @nodes[..], @edges[..], @miss_holder[..], @mutable stack[..], @mutable visited[..]));
+
+    // Positive 4: empty holders fast-exits false even with undersized scratch.
+    mutable short_stack: [u32; 64];
+    mutable short_visited: [u8; 64];
+    assert_true(!|fl|::policy_depends_on_non_layout_with_scratch(
+        @roots[..],
+        @nodes[..],
+        @edges[..],
+        @empty_holders[..],
+        @mutable short_stack[..],
+        @mutable short_visited[..]
+    ));
+
+    // Negative twin 1: unsorted holders slice fails closed (true).
+    let unsorted_holders: [u32; 2] = [999u32, 888u32];
+    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(
+        @roots[..],
+        @nodes[..],
+        @edges[..],
+        @unsorted_holders[..],
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
+
+    // Negative twin 2: malformed edge span (start > end) on node 70 fails closed (true).
+    nodes[70u64] = |fl|::DepNodeEdges { edge_start: 10u64, edge_end: 5u64 };
+    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(@roots[..], @nodes[..], @edges[..], @miss_holder[..], @mutable stack[..], @mutable visited[..]));
+    nodes[70u64] = |fl|::DepNodeEdges { edge_start: 70u64, edge_end: 71u64 };
+
+    // Negative twin 3: undersized scratch (64 < 72) fails closed (true).
+    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(
+        @roots[..],
+        @nodes[..],
+        @edges[..],
+        @miss_holder[..],
+        @mutable short_stack[..],
+        @mutable short_visited[..]
+    ));
+
+    machine init_chain(
+        nodes: @mutable [|fl|::DepNodeEdges],
+        edges: @mutable [u32],
+        i: u64
+    )
+        requires nodes.length == 72u64 && edges.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                nodes[i] = |fl|::DepNodeEdges { edge_start: i, edge_end: i + 1u64 };
+                edges[i] = (i + 1u64) as u32;
+                init_chain(nodes, edges, i + 1u64)
+            }
+        }
+    }
+}

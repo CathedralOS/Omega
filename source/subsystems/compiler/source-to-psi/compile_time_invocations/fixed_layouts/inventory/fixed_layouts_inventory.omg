@@ -437,25 +437,63 @@ machine bsearch_u32(
     }
 }
 
-// 1:1 port of the non-layout holder dependency check in `Layouts::precompile_plans`.
-// Immediately returns `false` when `sorted_holders.length == 0u64` without touching the graph.
-public machine policy_depends_on_non_layout(
+data PushRangeOutcome [copy] {
+    hit_holder: bool;
+    overflow: bool;
+    sp: u64;
+}
+
+machine is_u32_nondecreasing(
+    arr: @[u32],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= arr.length
+    reaches none
+    terminates by arr.length - idx
+{
+    match idx == arr.length {
+        true -> true,
+        false ->
+            match arr[idx - 1u64] <= arr[idx] {
+                false -> false,
+                true -> is_u32_nondecreasing(arr, idx + 1u64)
+            }
+    }
+}
+
+// Unbounded scratch-backed counterpart to `policy_depends_on_non_layout`.
+// Checks `sorted_holders` immediately when encountering each root/edge (including
+// external symbols >= `nodes.length`), marks in-bounds nodes visited at push time
+// so `stack` cannot overflow on high-fanout graphs, and fails closed (`true`) on
+// undersized scratch, unsorted `sorted_holders`, or malformed node edge spans.
+public machine policy_depends_on_non_layout_with_scratch(
     roots: @[u32],
     nodes: @[DepNodeEdges],
     edges: @[u32],
-    sorted_holders: @[u32]
+    sorted_holders: @[u32],
+    stack: @mutable [u32],
+    visited: @mutable [u8]
 ) -> bool
-    requires nodes.length <= 64u64
     reaches none
 {
     match sorted_holders.length == 0u64 || roots.length == 0u64 {
         true -> false,
         false -> {
-            mutable stack: [u32; 64];
-            mutable visited: [u8; 64];
-            zero_u8(@mutable visited[..], 0u64, nodes.length);
-            let sp0: u64 = push_u32_range(@mutable stack[..], 0u64, roots, 0u64, roots.length);
-            walk(nodes, edges, sorted_holders, @mutable stack[..], @mutable visited[..], sp0, nodes.length)
+            let holders_sorted: bool = match sorted_holders.length <= 1u64 {
+                true -> true,
+                false -> is_u32_nondecreasing(sorted_holders, 1u64)
+            };
+            match holders_sorted && nodes.length <= stack.length && nodes.length <= visited.length {
+                false -> true,
+                true -> {
+                    zero_u8(visited, 0u64, nodes.length);
+                    let seeded: PushRangeOutcome = push_u32_range(nodes.length, sorted_holders, stack, visited, 0u64, roots, 0u64, roots.length);
+                    match seeded.hit_holder || seeded.overflow {
+                        true -> true,
+                        false -> walk(nodes, edges, sorted_holders, stack, visited, seeded.sp, nodes.length)
+                    }
+                }
+            }
         }
     }
 
@@ -479,25 +517,50 @@ public machine policy_depends_on_non_layout(
     }
 
     machine push_u32_range(
+        nodes_len: u64,
+        holders: @[u32],
         stack: @mutable [u32],
+        visited: @mutable [u8],
         sp: u64,
         src: @[u32],
         cur: u64,
         end: u64
-    ) -> u64
-        requires 64u64 <= stack.length
-        requires sp <= 64u64
+    ) -> PushRangeOutcome
+        requires nodes_len <= stack.length
+        requires nodes_len <= visited.length
+        requires sp <= stack.length
         requires cur <= end
         requires end <= src.length
-        ensures result <= 64u64
+        ensures result.sp <= stack.length
         reaches none
         terminates by end - cur
     {
-        match cur == end || sp == 64u64 {
-            true -> sp,
+        match cur == end {
+            true -> PushRangeOutcome { hit_holder: false, overflow: false, sp: sp },
             false -> {
-                stack[sp] = src[cur];
-                push_u32_range(stack, sp + 1u64, src, cur + 1u64, end)
+                let sym: u32 = src[cur];
+                match bsearch_u32(holders, 0u64, holders.length, sym) {
+                    true -> PushRangeOutcome { hit_holder: true, overflow: false, sp: sp },
+                    false -> {
+                        let slot: u64 = sym as u64;
+                        match slot < nodes_len {
+                            false -> push_u32_range(nodes_len, holders, stack, visited, sp, src, cur + 1u64, end),
+                            true ->
+                                match visited[slot] != 0u8 {
+                                    true -> push_u32_range(nodes_len, holders, stack, visited, sp, src, cur + 1u64, end),
+                                    false ->
+                                        match sp < stack.length {
+                                            false -> PushRangeOutcome { hit_holder: false, overflow: true, sp: sp },
+                                            true -> {
+                                                visited[slot] = 1u8;
+                                                stack[sp] = sym;
+                                                push_u32_range(nodes_len, holders, stack, visited, sp + 1u64, src, cur + 1u64, end)
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
             }
         }
     }
@@ -509,55 +572,67 @@ public machine policy_depends_on_non_layout(
         stack: @mutable [u32],
         visited: @mutable [u8],
         sp: u64,
-        rem_unvisited: u64
+        budget: u64
     ) -> bool
-        requires nodes.length <= 64u64
-        requires 64u64 <= stack.length
-        requires 64u64 <= visited.length
-        requires sp <= 64u64
-        requires rem_unvisited <= 64u64
+        requires nodes.length <= stack.length
+        requires nodes.length <= visited.length
+        requires sp <= stack.length
         reaches none
-        terminates by 65u64 * rem_unvisited + sp
+        terminates by budget
     {
         match sp == 0u64 {
             true -> false,
-            false -> {
-                let next_sp: u64 = sp - 1u64;
-                let sym: u32 = stack[next_sp];
-                match bsearch_u32(holders, 0u64, holders.length, sym) {
+            false ->
+                match budget == 0u64 {
                     true -> true,
                     false -> {
-                        let slot: u64 = sym as u64;
+                        let next_sp: u64 = sp - 1u64;
+                        let slot: u64 = stack[next_sp] as u64;
                         match slot >= nodes.length {
-                            true -> walk(nodes, edges, holders, stack, visited, next_sp, rem_unvisited),
-                            false ->
-                                match visited[slot] != 0u8 {
-                                    true -> walk(nodes, edges, holders, stack, visited, next_sp, rem_unvisited),
-                                    false ->
-                                        match rem_unvisited == 0u64 {
-                                            true -> false,
-                                            false -> {
-                                                visited[slot] = 1u8;
-                                                let desc: DepNodeEdges = nodes[slot];
-                                                match desc.edge_start <= desc.edge_end && desc.edge_end <= edges.length {
-                                                    false -> walk(nodes, edges, holders, stack, visited, next_sp, rem_unvisited - 1u64),
-                                                    true -> {
-                                                        let pushed_sp: u64 = push_u32_range(stack, next_sp, edges, desc.edge_start, desc.edge_end);
-                                                        match 65u64 * (rem_unvisited - 1u64) + pushed_sp < 65u64 * rem_unvisited + sp {
-                                                            false -> false,
-                                                            true -> walk(nodes, edges, holders, stack, visited, pushed_sp, rem_unvisited - 1u64)
-                                                        }
-                                                    }
-                                                }
-                                            }
+                            true -> walk(nodes, edges, holders, stack, visited, next_sp, budget - 1u64),
+                            false -> {
+                                let desc: DepNodeEdges = nodes[slot];
+                                match desc.edge_start <= desc.edge_end && desc.edge_end <= edges.length {
+                                    false -> true,
+                                    true -> {
+                                        let pushed: PushRangeOutcome = push_u32_range(
+                                            nodes.length,
+                                            holders,
+                                            stack,
+                                            visited,
+                                            next_sp,
+                                            edges,
+                                            desc.edge_start,
+                                            desc.edge_end
+                                        );
+                                        match pushed.hit_holder || pushed.overflow {
+                                            true -> true,
+                                            false -> walk(nodes, edges, holders, stack, visited, pushed.sp, budget - 1u64)
                                         }
+                                    }
                                 }
+                            }
                         }
                     }
                 }
-            }
         }
     }
+}
+
+// 1:1 port of the non-layout holder dependency check in `Layouts::precompile_plans`.
+// Immediately returns `false` when `sorted_holders.length == 0u64` without touching the graph.
+public machine policy_depends_on_non_layout(
+    roots: @[u32],
+    nodes: @[DepNodeEdges],
+    edges: @[u32],
+    sorted_holders: @[u32]
+) -> bool
+    requires nodes.length <= 64u64
+    reaches none
+{
+    mutable stack: [u32; 64];
+    mutable visited: [u8; 64];
+    policy_depends_on_non_layout_with_scratch(roots, nodes, edges, sorted_holders, @mutable stack[..], @mutable visited[..])
 }
 
 // 1:1 port of target-layout installation lookup & duplicate/invariant refusal
