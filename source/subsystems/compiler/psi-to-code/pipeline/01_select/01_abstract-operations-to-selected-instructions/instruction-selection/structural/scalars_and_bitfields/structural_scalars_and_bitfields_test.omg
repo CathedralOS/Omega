@@ -1,10 +1,10 @@
-use structural_scalars_and_bitfields.omg as sc;
-use fragmented_and_scalar_lowering.omg as fsl;
-use packed_f32x8_lowering.omg as pf8;
-use packed_int256_lowering.omg as pi256;
-use packed_primitive_map_lowering.omg as ppm;
-use packed_integer_lowering.omg as pi128;
-use structural_scalars_and_bitfields_entrypoints.omg as ssbe;
+use scalars/bitfields.omg as sc;
+use scalars/fragmented_and_scalar_lowering.omg as fsl;
+use packed/packed_f32x8_lowering.omg as pf8;
+use packed/packed_int256_lowering.omg as pi256;
+use packed/packed_primitive_map_lowering.omg as ppm;
+use packed/packed_integer_lowering.omg as pi128;
+use scalars_and_bitfields.omg as ssbe;
 
 public trait StructuralScalarsAndBitfieldsTests {
     machine run()

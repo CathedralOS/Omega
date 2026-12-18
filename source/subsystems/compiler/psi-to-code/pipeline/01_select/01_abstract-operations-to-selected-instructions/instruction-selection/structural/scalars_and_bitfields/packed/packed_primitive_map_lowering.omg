@@ -11,8 +11,8 @@
 
 use {backend_target}/features/simd_features.omg as sf;
 use {backend_target}/features/x86_features.omg as xf;
-use structural_scalars_and_bitfields.omg as ssb;
-use packed_f32x8_lowering.omg as pf8;
+use scalars/bitfields.omg as ssb;
+use packed/packed_f32x8_lowering.omg as pf8;
 
 public const NO_PRIMITIVE: u64 = 312u64;
 
