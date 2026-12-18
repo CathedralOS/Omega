@@ -1,6 +1,12 @@
-// Package facade wiring all 6 canonical `interpreter_host_numerics` modules:
-// `affine_transform`, `c_integer_word`, `c_string_length_and_parsing`,
-// `integer_division`, `scalar_codec_and_native_word`, and `scalar_record`.
+// Package entry point for `interpreter_host_numerics`.
+//
+// Directory map:
+// - `affine_transform.omg`: affine coordinate transform host imports.
+// - `c_integer_word.omg`: C integer word import evaluation.
+// - `c_string_length_and_parsing.omg`: C string length and numeric parsing imports.
+// - `integer_division.omg`: checked/unsigned host integer division imports.
+// - `scalar_codec_and_native_word.omg`: scalar byte codecs and native word conversion.
+// - `scalar_record.omg`: scalar record host import layouts.
 
 use affine_transform.omg as affine;
 use c_integer_word.omg as cword;

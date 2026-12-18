@@ -4,7 +4,7 @@ use io/macos_gui.omg as mgui;
 use io/program_launch_policy.omg as plp;
 use io/windows_network_and_gui.omg as wng;
 use host_imports_dispatch.omg as hid;
-use host_imports_entrypoints.omg as hie;
+use host_imports.omg as hie;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/native_provider_shapes.omg as nps;
 use serial_synchronization.omg as ser;

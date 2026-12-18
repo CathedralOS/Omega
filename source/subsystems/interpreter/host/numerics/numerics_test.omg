@@ -4,7 +4,7 @@ use c_string_length_and_parsing.omg as cstr;
 use integer_division.omg as idiv;
 use scalar_codec_and_native_word.omg as scnw;
 use scalar_record.omg as srec;
-use numerics_entrypoints.omg as num_ep;
+use numerics.omg as num_ep;
 
 public trait InterpreterHostNumericsTests {
     machine run()
