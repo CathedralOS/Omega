@@ -37,30 +37,21 @@ public data FramePos [copy] {
     arrival: u64;
 }
 
-machine popcount_loop(
-    bits: u64,
-    step: u64,
-    acc: u64
-) -> u64
-    requires step <= 32u64
-    requires acc <= step
-    terminates by 32u64 - step
-{
-    transition (step < 32u64) {
-        false -> acc,
-        true -> {
-            transition (((bits >> step) & 1u64) != 0u64) {
-                true -> popcount_loop(bits, step + 1u64, acc + 1u64),
-                false -> popcount_loop(bits, step + 1u64, acc)
-            }
-        }
-    }
-}
-
 public machine popcount_u32_mask(
     bits: u64
-) -> u64 {
-    popcount_loop(bits, 0u64, 0u64)
+) -> u64
+    ensures result <= 32u64
+{
+    let m: u64 = bits & 0xffffffffu64;
+    let x1: u64 = (m & 0x55555555u64) +% ((m >> 1u64) & 0x55555555u64);
+    let x2: u64 = (x1 & 0x33333333u64) +% ((x1 >> 2u64) & 0x33333333u64);
+    let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0fu64;
+    let sum: u64 = (x3 *% 0x01010101u64) >> 24u64;
+    let cnt: u64 = sum & 0x3fu64;
+    match cnt <= 32u64 {
+        true -> cnt,
+        false -> 32u64
+    }
 }
 
 /// 1:1 port of `Coverage::join`.

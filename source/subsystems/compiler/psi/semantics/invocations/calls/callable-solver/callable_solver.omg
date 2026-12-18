@@ -726,24 +726,18 @@ machine escalate_bottoms_loop(
     }
 }
 
-machine popcount_mask_loop(
-    mask: u64,
-    bit: u64,
-    acc: u64
+public machine popcount_mask_u64(
+    mask: u64
 ) -> u64
-    requires bit <= 64u64 && acc <= bit
     ensures result <= 64u64
-    terminates by 64u64 - bit
 {
-    match bit < 64u64 {
-        false -> acc,
-        true -> {
-            let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
-                true -> 1u64,
-                false -> 0u64
-            };
-            popcount_mask_loop(mask, bit + 1u64, acc + inc)
-        }
+    let x1: u64 = (mask & 0x5555555555555555u64) +% ((mask >> 1u64) & 0x5555555555555555u64);
+    let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
+    let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
+    let sum: u64 = (x3 *% 0x0101010101010101u64) >> 56u64;
+    match sum <= 64u64 {
+        true -> sum,
+        false -> 64u64
     }
 }
 
@@ -764,9 +758,9 @@ machine solver_slots_rank_loop(
         false -> acc,
         true -> {
             let v: Possibilities = slots[idx].value;
-            let d: u64 = popcount_mask_loop(v.descriptors_mask, 0u64, 0u64);
-            let i: u64 = popcount_mask_loop(v.inputs_mask, 0u64, 0u64);
-            let c: u64 = popcount_mask_loop(v.ceilings_mask, 0u64, 0u64);
+            let d: u64 = popcount_mask_u64(v.descriptors_mask);
+            let i: u64 = popcount_mask_u64(v.inputs_mask);
+            let c: u64 = popcount_mask_u64(v.ceilings_mask);
             let next_acc: u64 = acc +% 1u64 +% d +% i +% c;
             let clamped: u64 = match next_acc <= 49408u64 {
                 true -> next_acc,
@@ -787,7 +781,7 @@ machine solver_lattice_rank(
     ensures result <= 49472u64
 {
     let s_rank: u64 = solver_slots_rank_loop(slots, queries_len, 0u64, 0u64);
-    let r_bits: u64 = popcount_mask_loop(requested_mask, 0u64, 0u64);
+    let r_bits: u64 = popcount_mask_u64(requested_mask);
     s_rank + r_bits
 }
 

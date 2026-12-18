@@ -917,3 +917,35 @@ public machine test_unbounded_visited_and_pending_coordinate_slices_past_caps()
         }
     }
 }
+
+machine verify_popcount_u32_mask_loop(
+    bit: u64
+)
+    requires bit <= 32u64
+    terminates by 32u64 - bit
+    crashes? Trap
+{
+    transition (bit < 32u64) {
+        false -> {},
+        true -> {
+            assert_true(|ccf|::popcount_u32_mask(1u64 << bit) == 1u64);
+            let upper_noise: u64 = 0xffffffff00000000u64 | (1u64 << bit);
+            assert_true(|ccf|::popcount_u32_mask(upper_noise) == 1u64);
+            let prefix: u64 = (0xffffffffu64 >>(31u64 - bit));
+            assert_true(|ccf|::popcount_u32_mask(prefix) == bit + 1u64);
+            verify_popcount_u32_mask_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_popcount_u32_mask_swar_low32_exact()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+{
+    assert_true(|ccf|::popcount_u32_mask(0u64) == 0u64);
+    assert_true(|ccf|::popcount_u32_mask(0xffffffff00000000u64) == 0u64);
+    assert_true(|ccf|::popcount_u32_mask(0xffffffffu64) == 32u64);
+    assert_true(|ccf|::popcount_u32_mask(18446744073709551615u64) == 32u64);
+    assert_true(|ccf|::popcount_u32_mask(0xaaaaaaaa55555555u64) == 16u64);
+    verify_popcount_u32_mask_loop(0u64);
+}

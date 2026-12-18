@@ -133,3 +133,38 @@ public machine test_select_tightest_cast_origin_slice_unbounded()
     assert_true(!|boc|::select_tightest_cast_origin_slice(@has_ep[..], @vals[0u64..20u64], true).found);
     assert_true(!|boc|::select_tightest_cast_origin_slice(@has_ep[0u64..0u64], @vals[0u64..0u64], false).found);
 }
+
+machine verify_decomp_all_64_bits_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    transition bit < 64u64 {
+        false -> {},
+        true -> {
+            let pow2: u64 = 1u64 << bit;
+            let d: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(pow2, |boc|::FLOAT_BINARY64);
+            assert_true(d.exact && d.odd_significand == 1u64 && d.trailing_zeros == bit && d.bit_length == bit + 1u64);
+            verify_decomp_all_64_bits_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_decompose_float_exact_literal_binary_search_bitops()
+    satisfies BoundedBoundsOrderCastTests::run
+    crashes? Trap
+{
+    let zero_d: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(0u64, |boc|::FLOAT_BINARY64);
+    assert_true(zero_d.exact && zero_d.odd_significand == 0u64 && zero_d.trailing_zeros == 0u64 && zero_d.bit_length == 1u64);
+
+    let full_d: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(18446744073709551615u64, |boc|::FLOAT_BINARY64);
+    assert_true(!full_d.exact && full_d.odd_significand == 18446744073709551615u64 && full_d.trailing_zeros == 0u64 && full_d.bit_length == 64u64);
+
+    // 3 * 2^52 = 0x0030000000000000: tz=52, odd=3, bit_length=54 -> exact in binary64.
+    let mid_d: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(3u64 << 52u64, |boc|::FLOAT_BINARY64);
+    assert_true(mid_d.exact && mid_d.odd_significand == 3u64 && mid_d.trailing_zeros == 52u64 && mid_d.bit_length == 54u64);
+
+    verify_decomp_all_64_bits_loop(0u64);
+}
