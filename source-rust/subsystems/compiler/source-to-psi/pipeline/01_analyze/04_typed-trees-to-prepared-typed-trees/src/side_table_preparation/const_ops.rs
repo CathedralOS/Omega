@@ -178,7 +178,9 @@ pub(super) fn integer_landing_refusal(
     (!fits).then(|| {
         (
             PrepareRefusalKind::ConstOverflow,
-            format!("integer expression evaluates to {value}, outside the range of {carrier}"),
+            format!(
+                "this anonymous calculation has the exact value {value}, which does not fit in `{carrier}`"
+            ),
         )
     })
 }
