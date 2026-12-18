@@ -30,6 +30,73 @@ public const NATIVE_AUTH_BIT_UPGRADE_MUT: u64 = 2u64;
 public const NATIVE_AUTH_BIT_RAW_READ: u64 = 4u64;
 public const NATIVE_AUTH_BIT_RAW_READ_WRITE: u64 = 8u64;
 
+// Scalar configuration structs for the unbounded slice-based Pillar 3 stages.
+
+public data SyncKernelScalarConfig [copy] {
+    kernel_node_count: u64;
+    masked_block_count: u64;
+    signal_write_effect: |sync_predicates|::WriteEffect;
+    required_wait_predicate: |sync_predicates|::ValuePredicate;
+    protocol_initial_signals: u64;
+    protocol_pool_count: u64;
+    protocol_participant_count: u64;
+}
+
+public data SyncWaitAndBoundaryScalarConfig [copy] {
+    checked_boundary_id: u64;
+    sync_admission_granted: bool;
+}
+
+public data SyncAsyncAndForwardingScalarConfig [copy] {
+    async_event_kind: u64;
+    async_has_known_scalar: bool;
+    async_scalar_is_nonzero: bool;
+    async_entry_slot: u64;
+    async_target_block_slot: u64;
+    require_async_enabling_write: bool;
+    forward_entry_node: u64;
+    require_forwarded_wait_found: bool;
+    owned_step_spec: |sync_forwarding|::OwnedTransferSpec;
+}
+
+public data SyncSuspensionScalarConfig [copy] {
+    loan_arg_place_id: u64;
+    loan_arg_place_kind: u8;
+    loan_arg_place_access: u8;
+    loan_arg_is_byte_literal: bool;
+    loan_arg_tip_is_descriptor: bool;
+    loan_arg_tip_access: u8;
+    loan_surviving_count: u64;
+    loan_query_pos: u64;
+    loan_query_loc: u64;
+    require_surviving_birth: bool;
+    frontier_call_kind: u32;
+    frontier_has_contract: bool;
+    frontier_contract_suspends: bool;
+    frontier_op_count: u64;
+    frontier_call_pos: u64;
+    frontier_term_uses: u64;
+    frontier_live_out: u64;
+    frontier_borrow_bearing_roots_mask: u64;
+    frontier_any_arg_non_owned_or_borrows: bool;
+    frontier_loans_materialized_for_suspension: bool;
+}
+
+public data SyncBorrowsAndSharedMutScalarConfig [copy] {
+    native_op_kind: u64;
+    native_result_is_ref: bool;
+    native_result_access: u64;
+    build_admitted_native_borrow_mask: u64;
+    native_return_root: u64;
+    native_return_path_start: u64;
+    native_return_path_len: u64;
+    require_non_escaping_native_return: bool;
+    address_call: |returned_addresses|::AddressCall;
+    require_exact_returned_addresses: bool;
+    shared_root_type_id: u32;
+    allow_inline_shared_mutation: bool;
+}
+
 public data SyncAndBorrowsVerificationInput [copy] {
     // 1. Synchronization kernel, masked subgraph & predicate implication (`synchronization`).
     kernel_node_count: u64;
@@ -161,6 +228,53 @@ machine native_authority_is_admitted(
     }
 }
 
+machine is_inert_compiler_boundary_slice(
+    boundaries: @[|sync_reach|::BoundarySliceDecl],
+    idx: u64,
+    boundary_id: u64
+) -> bool
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    transition idx == boundaries.length {
+        true -> false,
+        false -> {
+            let b: |sync_reach|::BoundarySliceDecl = boundaries[idx];
+            transition b.boundary_id == boundary_id {
+                true -> b.exec_kind == |sync_reach|::EXEC_COMPILER_PRIMITIVE || b.exec_kind == |sync_reach|::EXEC_STATIC_INTERRUPT,
+                false -> is_inert_compiler_boundary_slice(boundaries, idx + 1u64, boundary_id)
+            }
+        }
+    }
+}
+
+machine all_surviving_births_emitted(
+    surviving: @[|suspension_loans|::SurvivingEntry],
+    birth_emitted: @[bool],
+    birth_count: u64,
+    idx: u64
+) -> bool
+    requires birth_count <= birth_emitted.length
+    requires idx <= surviving.length
+    terminates by surviving.length - idx
+{
+    transition idx == surviving.length {
+        true -> true,
+        false -> {
+            let b_idx: u64 = surviving[idx].birth_idx;
+            transition b_idx < birth_count {
+                false -> false,
+                true -> {
+                    transition birth_emitted[b_idx] {
+                        false -> false,
+                        true -> all_surviving_births_emitted(surviving, birth_emitted, birth_count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine all_materialized_loans_backed(
     loans: @[|suspension_loans|::LoanRecord],
     loan_count: u64,
@@ -201,58 +315,300 @@ machine find_escaping_returned_storage(
     }
 }
 
-public machine verify_sync_suspension_and_borrows(
-    input: @SyncAndBorrowsVerificationInput,
-    returned_sources: @mutable |returned_addresses|::ReturnSources,
-    returned_catalog: @|returned_addresses|::BodyCatalog
+// ---------- Unbounded Slice-Based Pillar 3 Verification Stages ----------
+
+// Stage 1: Synchronization kernel CSR acyclicity, masked subgraph acyclicity,
+// predicate implication, and protocol progress over caller-owned slices.
+public machine verify_sync_kernel_slices(
+    config: @SyncKernelScalarConfig,
+    kernel_conflict_offsets: @[u64],
+    kernel_conflict_nodes: @[u64],
+    kernel_edges: @[|sync_kernel|::LockEdge],
+    masked_reachable: @[bool],
+    masked_edges: @[|sync_masked|::MaskedCfgEdge],
+    protocol_pool_caps: @mutable [u64],
+    protocol_steps: @[|sync_kernel|::ProtocolStep],
+    protocol_participants: @[|sync_kernel|::ParticipantSlice],
+    graph_offsets_scratch: @mutable [u64],
+    graph_targets_scratch: @mutable [u64],
+    graph_color_scratch: @mutable [u8],
+    graph_stack_node_scratch: @mutable [u64],
+    graph_stack_cursor_scratch: @mutable [u64],
+    graph_active_scratch: @mutable [bool],
+    proto_rows_scratch: @mutable [|sync_model|::ProtocolStepRow],
+    proto_slices_scratch: @mutable [|sync_model|::ParticipantProtocolRow],
+    proto_pc_scratch: @mutable [u64],
+    proto_enabled_scratch: @mutable [bool],
+    proto_caps_scratch: @mutable [u64]
 ) -> |refusals|::PillarVerifyOutcome {
-    // Stage 1: Synchronization kernel acyclicity, masked subgraph & protocol progress (`synchronization`).
-    transition input.kernel_node_count > 8u64 || input.kernel_edge_count > 8u64 || input.masked_block_count > 8u64 || input.masked_edge_count > 8u64
-            || input.protocol_pool_count > 4u64 || input.protocol_step_count > 8u64 || input.protocol_participant_count > 4u64 {
-        true ->
-            |refusals|::PillarVerifyOutcome::Refused {
-                reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: |sync_kernel|::RES_UNPROVED }
+    let acyclic_status: u32 = |sync_kernel|::check_lock_order_acyclic_csr_with_scratch(
+        config.kernel_node_count,
+        kernel_conflict_offsets,
+        kernel_conflict_nodes,
+        kernel_edges,
+        graph_offsets_scratch,
+        graph_targets_scratch,
+        graph_color_scratch,
+        graph_stack_node_scratch,
+        graph_stack_cursor_scratch,
+        graph_active_scratch
+    );
+    transition acyclic_status != |sync_kernel|::RES_OK {
+        true -> |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: acyclic_status }
             },
         false -> {
-            let acyclic_status: u32 = |sync_kernel|::check_lock_order_acyclic(
-                input.kernel_node_count,
-                @input.kernel_conflict_masks[0u64..input.kernel_node_count],
-                @input.kernel_edges[0u64..input.kernel_edge_count],
-                input.kernel_edge_count
+            let masked_acyclic: bool = |sync_masked|::masked_subgraph_is_acyclic_with_scratch(
+                config.masked_block_count,
+                masked_reachable,
+                masked_edges,
+                graph_offsets_scratch,
+                graph_targets_scratch,
+                graph_color_scratch,
+                graph_stack_node_scratch,
+                graph_stack_cursor_scratch
             );
-            let masked_acyclic: bool = |sync_masked|::masked_subgraph_is_acyclic(
-                input.masked_block_count,
-                input.masked_reachable_mask,
-                @input.masked_edges[0u64..input.masked_edge_count],
-                input.masked_edge_count
-            );
-            let effect_satisfies_wait: bool = |sync_predicates|::effect_implies(input.signal_write_effect, input.required_wait_predicate);
-            mutable pool_capacities: [u64; 4] = input.protocol_pool_caps;
-            let protocol_status: u32 = |sync_kernel|::check_protocol_progress(
-                input.protocol_initial_signals,
-                @mutable pool_capacities[..],
-                input.protocol_pool_count,
-                @input.protocol_steps[0u64..input.protocol_step_count],
-                @input.protocol_participants[0u64..input.protocol_participant_count],
-                input.protocol_participant_count
-            );
-            transition acyclic_status != |sync_kernel|::RES_OK {
-                true -> |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: acyclic_status }
+            let effect_satisfies_wait: bool = |sync_predicates|::effect_implies(config.signal_write_effect, config.required_wait_predicate);
+            transition !masked_acyclic || !effect_satisfies_wait {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: |sync_kernel|::RES_UNPROVED }
                     },
                 false -> {
-                    transition !masked_acyclic || !effect_satisfies_wait {
+                    let protocol_status: u32 = |sync_kernel|::check_protocol_progress_with_scratch(
+                        config.protocol_initial_signals,
+                        protocol_pool_caps,
+                        config.protocol_pool_count,
+                        protocol_steps,
+                        protocol_participants,
+                        config.protocol_participant_count,
+                        proto_rows_scratch,
+                        proto_slices_scratch,
+                        proto_pc_scratch,
+                        proto_enabled_scratch,
+                        proto_caps_scratch
+                    );
+                    transition protocol_status != |sync_kernel|::RES_OK {
                         true ->
                             |refusals|::PillarVerifyOutcome::Refused {
-                                reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: |sync_kernel|::RES_UNPROVED }
+                                reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: protocol_status }
+                            },
+                        false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 1u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Stages 2–3: Monotone wait discharge and spin/atomic external boundary admission
+// over caller-owned slices and scratch.
+public machine verify_wait_discharge_and_boundaries_slices(
+    config: @SyncWaitAndBoundaryScalarConfig,
+    initial_writes: @[|sync_model|::MustWriteRow],
+    wait_participants: @[|sync_model|::WaitParticipantRow],
+    wait_obligations: @[|sync_model|::WaitObligationRow],
+    participant_writes: @[|sync_model|::MustWriteRow],
+    unblocked_participants_scratch: @mutable [bool],
+    sync_types: @[|sync_reach|::TypeNode],
+    sync_boundaries: @[|sync_reach|::BoundarySliceDecl],
+    sync_param_types_pool: @[u64],
+    reach_seen_scratch: @mutable [bool],
+    reach_queue_scratch: @mutable [u64]
+) -> |refusals|::PillarVerifyOutcome {
+    transition unblocked_participants_scratch.length < wait_participants.length {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::SyncWaitDischargeFailed {
+                    cause: |sync_model|::CAUSE_UNPROVED,
+                    machine_id: 0u64,
+                    operation_id: 0u64
+                }
+            },
+        false -> {
+            let discharge_failure: |sync_model|::SyncFailure = |sync_model|::check_wait_discharge(
+                initial_writes,
+                wait_participants,
+                wait_obligations,
+                participant_writes,
+                @mutable unblocked_participants_scratch[0u64..wait_participants.length]
+            );
+            transition discharge_failure.cause != |sync_model|::CAUSE_OK {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::SyncWaitDischargeFailed {
+                            cause: discharge_failure.cause,
+                            machine_id: discharge_failure.machine_id,
+                            operation_id: discharge_failure.operation_id
+                        }
+                    },
+                false -> {
+                    let boundary_is_inert: bool = is_inert_compiler_boundary_slice(sync_boundaries, 0u64, config.checked_boundary_id);
+                    let non_atomic_res: |sync_reach|::SpinBoolResult = |sync_reach|::is_non_atomic_external_boundary_into(
+                        sync_types,
+                        sync_boundaries,
+                        sync_param_types_pool,
+                        config.checked_boundary_id,
+                        reach_seen_scratch,
+                        reach_queue_scratch
+                    );
+                    let boundary_is_non_atomic: bool = non_atomic_res.ok && non_atomic_res.value;
+                    let boundary_admitted: bool = config.sync_admission_granted || boundary_is_inert || boundary_is_non_atomic;
+                    transition !boundary_admitted {
+                        true ->
+                            |refusals|::PillarVerifyOutcome::Refused {
+                                reason: |refusals|::SemanticVerifyRefusal::SyncBoundaryUnadmitted { boundary_id: config.checked_boundary_id }
+                            },
+                        false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 2u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Stages 4–5: Unbounded async worker enabling-write reachability and forwarded
+// wait / owned activation step verification.
+public machine verify_async_and_forwarding_slices(
+    config: @SyncAsyncAndForwardingScalarConfig,
+    async_path_segs: @[|async_mutations|::PathSeg],
+    async_blocks: @[|async_mutations|::BlockDesc],
+    async_reach_states_scratch: @mutable [u8],
+    async_stack_scratch: @mutable [u64],
+    forward_nodes: @[|sync_forwarding|::ForwardNode]
+) -> |refusals|::PillarVerifyOutcome {
+    let normalized_path: |async_mutations|::NormPath = |async_mutations|::normalize_path(async_path_segs);
+    let enables_atomic: bool = |async_mutations|::is_enabling_atomic_write(
+        config.async_event_kind,
+        config.async_has_known_scalar,
+        config.async_scalar_is_nonzero
+    );
+    let reach_computed: bool = match async_blocks.length == 0u64 {
+        true -> !config.require_async_enabling_write,
+        false ->
+            |async_mutations|::compute_block_reach_states_unbounded(
+                async_blocks,
+                config.async_entry_slot,
+                |async_mutations|::REACH_ENTRY_MUST,
+                async_reach_states_scratch,
+                async_stack_scratch
+            )
+    };
+    let target_in_bounds: bool = config.async_target_block_slot < async_blocks.length && config.async_target_block_slot < async_reach_states_scratch.length;
+    let target_reach: u64 = match reach_computed && target_in_bounds {
+        true -> async_reach_states_scratch[config.async_target_block_slot] as u64,
+        false -> |async_mutations|::REACH_UNREACHABLE
+    };
+    let async_ok: bool = normalized_path.valid && reach_computed && (!config.require_async_enabling_write || (target_in_bounds && enables_atomic
+        && target_reach == |async_mutations|::REACH_ENTRY_MUST));
+    transition !async_ok {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::SyncAsyncWorkerMutationUnreachable { reach_state: target_reach }
+            },
+        false -> {
+            let forwarded: |sync_forwarding|::WaitResolveResult = |sync_forwarding|::resolve_forwarded_wait(forward_nodes, config.forward_entry_node);
+            let transfer_kind: u64 = |sync_forwarding|::classify_owned_step_transfer(config.owned_step_spec);
+            let forwarding_refused: bool = forwarded.cycle_detected || (config.require_forwarded_wait_found && !forwarded.found) || transfer_kind == |sync_forwarding|::TRANSFER_UNPROVED;
+            transition forwarding_refused {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::SyncForwardedWaitInvalid { transfer_code: transfer_kind }
+                    },
+                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 2u64 }
+            }
+        }
+    }
+}
+
+// Stages 6–7: Unbounded suspension-loan materialization (fail-closed on
+// scratch/output overflow) and suspension frontier verification.
+public machine verify_suspension_loans_and_frontier_slices(
+    config: @SyncSuspensionScalarConfig,
+    loan_arg_path: @[|suspension_loans|::ArgPathSeg],
+    loan_births: @[|suspension_loans|::BirthNode],
+    loan_surviving: @mutable [|suspension_loans|::SurvivingEntry],
+    materialized_loans_scratch: @mutable [|suspension_loans|::LoanRecord],
+    birth_handles_scratch: @mutable [u64],
+    birth_emitted_scratch: @mutable [bool],
+    parent_handles_scratch: @mutable [u64],
+    frontier_op_defs: @[u64],
+    frontier_op_uses: @[u64]
+) -> |refusals|::PillarVerifyOutcome {
+    transition config.loan_surviving_count > loan_surviving.length || birth_handles_scratch.length < loan_births.length || birth_emitted_scratch.length < loan_births.length
+            || parent_handles_scratch.length < loan_births.length {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::SuspensionLoanDangling { origin_kind: |suspension_loans|::ORIGIN_INVALID }
+            },
+        false -> {
+            let arg_origin: |suspension_loans|::ArgOriginOut = |suspension_loans|::classify_argument_origin(
+                config.loan_arg_place_id,
+                config.loan_arg_place_kind,
+                config.loan_arg_place_access,
+                config.loan_arg_is_byte_literal,
+                config.loan_arg_tip_is_descriptor,
+                config.loan_arg_tip_access,
+                loan_arg_path
+            );
+            let surviving_len: u64 = |suspension_surviving|::finalize_surviving_entries(loan_surviving, config.loan_surviving_count);
+            let has_surviving: bool = |suspension_surviving|::has_surviving_birth_at(
+                @loan_surviving[0u64..surviving_len],
+                config.loan_query_pos,
+                config.loan_query_loc
+            );
+            let loan_count: u64 = |suspension_loans|::materialize_all_births_with_scratch(
+                loan_births,
+                @loan_surviving[0u64..surviving_len],
+                materialized_loans_scratch,
+                birth_handles_scratch,
+                birth_emitted_scratch,
+                parent_handles_scratch
+            );
+            let all_emitted: bool = all_surviving_births_emitted(@loan_surviving[0u64..surviving_len], @birth_emitted_scratch[..], loan_births.length, 0u64);
+            let loans_backed: bool = all_emitted && loan_count <= materialized_loans_scratch.length && all_materialized_loans_backed(
+                @materialized_loans_scratch[..],
+                loan_count,
+                0u64
+            );
+            let loans_ok: bool = arg_origin.kind != |suspension_loans|::ORIGIN_INVALID && (!config.require_surviving_birth || has_surviving) && loans_backed;
+            transition !loans_ok {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::SuspensionLoanDangling { origin_kind: arg_origin.kind }
+                    },
+                false -> {
+                    transition config.frontier_op_count > frontier_op_defs.length || config.frontier_op_count > frontier_op_uses.length || config.frontier_call_pos >= config.frontier_op_count {
+                        true ->
+                            |refusals|::PillarVerifyOutcome::Refused {
+                                reason: |refusals|::SemanticVerifyRefusal::SuspensionFrontierUnsafe { suspension_kind: |suspension_frontier|::SUSP_UNKNOWN }
                             },
                         false -> {
-                            transition protocol_status != |sync_kernel|::RES_OK {
+                            let suspension_kind: u32 = |suspension_frontier|::call_may_suspend_from_contract(
+                                config.frontier_call_kind,
+                                config.frontier_has_contract,
+                                config.frontier_contract_suspends
+                            );
+                            let live_after_call: u64 = |suspension_frontier|::compute_live_after_call(
+                                frontier_op_defs,
+                                frontier_op_uses,
+                                config.frontier_op_count,
+                                config.frontier_call_pos,
+                                config.frontier_term_uses,
+                                config.frontier_live_out
+                            );
+                            let needs_loans: bool = |suspension_frontier|::call_needs_loans(
+                                live_after_call,
+                                config.frontier_borrow_bearing_roots_mask,
+                                config.frontier_any_arg_non_owned_or_borrows
+                            );
+                            let frontier_unsafe: bool = suspension_kind != |suspension_frontier|::SUSP_NO && needs_loans && !config.frontier_loans_materialized_for_suspension;
+                            transition frontier_unsafe {
                                 true ->
                                     |refusals|::PillarVerifyOutcome::Refused {
-                                        reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: protocol_status }
+                                        reason: |refusals|::SemanticVerifyRefusal::SuspensionFrontierUnsafe { suspension_kind: suspension_kind }
                                     },
-                                false -> verify_wait_discharge_and_boundaries(input, returned_sources, returned_catalog)
+                                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 2u64 }
                             }
                         }
                     }
@@ -262,10 +618,287 @@ public machine verify_sync_suspension_and_borrows(
     }
 }
 
-machine verify_wait_discharge_and_boundaries(
-    input: @SyncAndBorrowsVerificationInput,
+// Stages 8–10: Build-admitted native borrows, returned-address escape checking,
+// and unbounded shared-mutation / inline-carrier verification.
+public machine verify_native_borrows_escape_and_shared_mutation_slices(
+    config: @SyncBorrowsAndSharedMutScalarConfig,
+    native_homes: @[|native_borrows|::HomeRow],
+    native_segments: @[|native_borrows|::SegmentRow],
     returned_sources: @mutable |returned_addresses|::ReturnSources,
-    returned_catalog: @|returned_addresses|::BodyCatalog
+    returned_catalog: @|returned_addresses|::BodyCatalog,
+    shared_types: @[|shared_mutation|::SharedMutTypeRow],
+    shared_fields: @[|shared_mutation|::SharedMutFieldRow],
+    shared_mut_frames_scratch: @mutable [|shared_mutation|::MutFrame],
+    shared_mut_marks_scratch: @mutable [u8],
+    inline_carrier_types: @[|inline_carriers|::InlineCarrierTypeRow],
+    inline_carrier_fields: @[|inline_carriers|::InlineCarrierFieldRow]
+) -> |refusals|::PillarVerifyOutcome {
+    let required_authority: u64 = |native_borrows|::required_authority_kind(config.native_op_kind, config.native_result_is_ref, config.native_result_access);
+    let authority_admitted: bool = native_authority_is_admitted(required_authority, config.build_admitted_native_borrow_mask);
+    transition !authority_admitted {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::NativeBorrowUnadmitted { authority_kind: required_authority }
+            },
+        false -> {
+            let classified_return: |native_borrows|::ClassifyStorageResult = |native_borrows|::classify_returned_storage(
+                native_homes,
+                native_segments,
+                config.native_return_root,
+                config.native_return_path_start,
+                config.native_return_path_len
+            );
+            let native_return_escapes: bool = config.require_non_escaping_native_return && (classified_return.kind != |native_borrows|::RET_BORROWED
+                || !classified_return.exact);
+            transition native_return_escapes {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::ReturnedAddressEscapesLocal { storage_kind: |returned_addresses|::STORAGE_LOCAL }
+                    },
+                false -> {
+                    let resolved_actuals: |returned_addresses|::ReturnedActuals = |returned_addresses|::resolve_returned_actuals(
+                        returned_sources,
+                        returned_catalog,
+                        @config.address_call
+                    );
+                    let escaped_kind: u8 = match resolved_actuals.storage_count <= 8u64 {
+                        true -> find_escaping_returned_storage(@resolved_actuals, 0u64),
+                        false -> |returned_addresses|::STORAGE_OPAQUE
+                    };
+                    let address_escapes: bool = resolved_actuals.expired || resolved_actuals.opaque || escaped_kind != |returned_addresses|::STORAGE_BORROWED
+                        || (config.require_exact_returned_addresses && !resolved_actuals.exact);
+                    transition address_escapes {
+                        true ->
+                            |refusals|::PillarVerifyOutcome::Refused {
+                                reason: |refusals|::SemanticVerifyRefusal::ReturnedAddressEscapesLocal { storage_kind: escaped_kind }
+                            },
+                        false -> {
+                            let mutation_kind: u8 = |shared_mutation|::shared_mutation_for_type_with_scratch(
+                                shared_types,
+                                shared_types.length,
+                                shared_fields,
+                                config.shared_root_type_id,
+                                shared_mut_frames_scratch,
+                                shared_mut_marks_scratch
+                            );
+                            let carrier_result: |inline_carriers|::InlineCarrierValidation = |inline_carriers|::validate_inline_carriers(
+                                inline_carrier_types,
+                                inline_carrier_types.length,
+                                inline_carrier_fields,
+                                inline_carrier_fields.length
+                            );
+                            let mutation_conflict: bool = mutation_kind == |shared_mutation|::MUT_UNBOUNDED || (!config.allow_inline_shared_mutation
+                                && mutation_kind == |shared_mutation|::MUT_INLINE) || carrier_result.status != |inline_carriers|::IC_OK;
+                            transition mutation_conflict {
+                                true ->
+                                    |refusals|::PillarVerifyOutcome::Refused {
+                                        reason: |refusals|::SemanticVerifyRefusal::SharedMutationConflict {
+                                            mutation_kind: mutation_kind,
+                                            carrier_status: carrier_result.status
+                                        }
+                                    },
+                                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 3u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- Legacy Fixed-Capacity Delegation Helpers ----------
+
+machine unpack_conflict_mask_row(
+    row: u64,
+    mask: u64,
+    node_count: u64,
+    col: u64,
+    conflict_nodes: @mutable [u64],
+    write_pos: u64
+) -> u64
+    requires node_count <= 8u64
+    requires col <= node_count
+    requires write_pos <= conflict_nodes.length
+    ensures result <= conflict_nodes.length
+    terminates by node_count - col
+{
+    transition col == node_count {
+        true -> write_pos,
+        false -> {
+            let bit: u64 = 1u64 << col;
+            match col != row && (mask & bit) != 0u64 && write_pos < conflict_nodes.length {
+                true -> {
+                    conflict_nodes[write_pos] = col;
+                    unpack_conflict_mask_row(row, mask, node_count, col + 1u64, conflict_nodes, write_pos + 1u64)
+                },
+                false -> unpack_conflict_mask_row(row, mask, node_count, col + 1u64, conflict_nodes, write_pos)
+            }
+        }
+    }
+}
+
+machine unpack_conflict_masks_csr(
+    masks: @[u64],
+    node_count: u64,
+    row: u64,
+    conflict_offsets: @mutable [u64],
+    conflict_nodes: @mutable [u64],
+    write_pos: u64
+) -> u64
+    requires node_count <= 8u64
+    requires node_count <= masks.length
+    requires node_count + 1u64 <= conflict_offsets.length
+    requires row <= node_count
+    requires write_pos <= conflict_nodes.length
+    ensures result <= conflict_nodes.length
+    terminates by node_count - row
+{
+    transition row == node_count {
+        true -> {
+            conflict_offsets[row] = write_pos;
+            write_pos
+        },
+        false -> {
+            conflict_offsets[row] = write_pos;
+            let next_pos: u64 = unpack_conflict_mask_row(row, masks[row], node_count, 0u64, conflict_nodes, write_pos);
+            unpack_conflict_masks_csr(masks, node_count, row + 1u64, conflict_offsets, conflict_nodes, next_pos)
+        }
+    }
+}
+
+machine unpack_reachable_mask(
+    mask: u64,
+    block_count: u64,
+    idx: u64,
+    out: @mutable [bool]
+)
+    requires block_count <= 8u64
+    requires block_count <= out.length
+    requires idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx == block_count {
+        true -> {},
+        false -> {
+            out[idx] = (mask & (1u64 << idx)) != 0u64;
+            unpack_reachable_mask(mask, block_count, idx + 1u64, out)
+        }
+    }
+}
+
+machine pack_legacy_boundaries(
+    src: @[|sync_reach|::BoundaryDecl],
+    count: u64,
+    idx: u64,
+    dst: @mutable [|sync_reach|::BoundarySliceDecl],
+    param_pool: @mutable [u64]
+)
+    requires count <= 4u64
+    requires count <= src.length
+    requires count <= dst.length
+    requires param_pool.length == 12u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let b: |sync_reach|::BoundaryDecl = src[idx];
+            let base: u64 = idx + idx + idx;
+            param_pool[base] = b.param_0_type;
+            param_pool[base + 1u64] = b.param_1_type;
+            param_pool[base + 2u64] = b.param_2_type;
+            let p_start: u64 = match b.param_count <= 3u64 {
+                true -> base,
+                false -> 13u64
+            };
+            dst[idx] = |sync_reach|::BoundarySliceDecl {
+                boundary_id: b.boundary_id,
+                exec_kind: b.exec_kind,
+                has_abi: b.has_abi,
+                has_callbacks_or_sync: b.has_callbacks_or_sync,
+                attachment_type: b.attachment_type,
+                result_type: b.result_type,
+                params_start: p_start,
+                params_len: b.param_count
+            };
+            pack_legacy_boundaries(src, count, idx + 1u64, dst, param_pool)
+        }
+    }
+}
+
+machine legacy_verify_stage1(
+    input: @SyncAndBorrowsVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    transition input.kernel_node_count > 8u64 || input.kernel_edge_count > 8u64 || input.masked_block_count > 8u64 || input.masked_edge_count > 8u64
+            || input.protocol_pool_count > 4u64 || input.protocol_step_count > 8u64 || input.protocol_participant_count > 4u64 {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: |sync_kernel|::RES_UNPROVED }
+            },
+        false -> {
+            mutable conflict_offsets: [u64; 9];
+            mutable conflict_nodes: [u64; 64];
+            let conflict_len: u64 = unpack_conflict_masks_csr(
+                @input.kernel_conflict_masks[..],
+                input.kernel_node_count,
+                0u64,
+                @mutable conflict_offsets[..],
+                @mutable conflict_nodes[..],
+                0u64
+            );
+            mutable masked_reachable: [bool; 8];
+            unpack_reachable_mask(input.masked_reachable_mask, input.masked_block_count, 0u64, @mutable masked_reachable[..]);
+            mutable pool_capacities: [u64; 4] = input.protocol_pool_caps;
+            mutable graph_offsets: [u64; 9];
+            mutable graph_targets: [u64; 136];
+            mutable graph_color: [u8; 8];
+            mutable graph_stack_node: [u64; 8];
+            mutable graph_stack_cursor: [u64; 8];
+            mutable graph_active: [bool; 8];
+            mutable proto_rows: [|sync_model|::ProtocolStepRow; 8];
+            mutable proto_slices: [|sync_model|::ParticipantProtocolRow; 4];
+            mutable proto_pc: [u64; 4];
+            mutable proto_enabled: [bool; 64];
+            mutable proto_caps: [u64; 4];
+            let cfg: SyncKernelScalarConfig = SyncKernelScalarConfig {
+                kernel_node_count: input.kernel_node_count,
+                masked_block_count: input.masked_block_count,
+                signal_write_effect: input.signal_write_effect,
+                required_wait_predicate: input.required_wait_predicate,
+                protocol_initial_signals: input.protocol_initial_signals,
+                protocol_pool_count: input.protocol_pool_count,
+                protocol_participant_count: input.protocol_participant_count
+            };
+            verify_sync_kernel_slices(
+                @cfg,
+                @conflict_offsets[..],
+                @conflict_nodes[0u64..conflict_len],
+                @input.kernel_edges[0u64..input.kernel_edge_count],
+                @masked_reachable[0u64..input.masked_block_count],
+                @input.masked_edges[0u64..input.masked_edge_count],
+                @mutable pool_capacities[..],
+                @input.protocol_steps[0u64..input.protocol_step_count],
+                @input.protocol_participants[0u64..input.protocol_participant_count],
+                @mutable graph_offsets[..],
+                @mutable graph_targets[..],
+                @mutable graph_color[..],
+                @mutable graph_stack_node[..],
+                @mutable graph_stack_cursor[..],
+                @mutable graph_active[..],
+                @mutable proto_rows[..],
+                @mutable proto_slices[..],
+                @mutable proto_pc[..],
+                @mutable proto_enabled[..],
+                @mutable proto_caps[..]
+            )
+        }
+    }
+}
+
+machine legacy_verify_stage2_3(
+    input: @SyncAndBorrowsVerificationInput
 ) -> |refusals|::PillarVerifyOutcome {
     transition input.initial_write_count > 4u64 || input.wait_participant_count > 4u64 || input.wait_obligation_count > 4u64 || input.participant_write_count > 4u64
             || input.sync_type_count > 4u64 || input.sync_boundary_count > 4u64 {
@@ -278,53 +911,35 @@ machine verify_wait_discharge_and_boundaries(
                 }
             },
         false -> {
-            // Stage 2: Monotone wait discharge (`sync_model`).
             mutable unblocked_participants: [bool; 4];
-            let discharge_failure: |sync_model|::SyncFailure = |sync_model|::check_wait_discharge(
+            mutable boundary_slices: [|sync_reach|::BoundarySliceDecl; 4];
+            mutable param_pool: [u64; 12];
+            pack_legacy_boundaries(@input.sync_boundaries[..], input.sync_boundary_count, 0u64, @mutable boundary_slices[..], @mutable param_pool[..]);
+            mutable reach_seen: [bool; 4];
+            mutable reach_queue: [u64; 4];
+            let cfg: SyncWaitAndBoundaryScalarConfig = SyncWaitAndBoundaryScalarConfig {
+                checked_boundary_id: input.checked_boundary_id,
+                sync_admission_granted: input.sync_admission_granted
+            };
+            verify_wait_discharge_and_boundaries_slices(
+                @cfg,
                 @input.initial_writes[0u64..input.initial_write_count],
                 @input.wait_participants[0u64..input.wait_participant_count],
                 @input.wait_obligations[0u64..input.wait_obligation_count],
                 @input.participant_writes[0u64..input.participant_write_count],
-                @mutable unblocked_participants[..]
-            );
-            transition discharge_failure.cause != |sync_model|::CAUSE_OK {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::SyncWaitDischargeFailed {
-                            cause: discharge_failure.cause,
-                            machine_id: discharge_failure.machine_id,
-                            operation_id: discharge_failure.operation_id
-                        }
-                    },
-                false -> {
-                    // Stage 3: Atomic boundary synchronization admission (`sync_progress_and_reachability`).
-                    let boundary_is_inert: bool = |sync_reach|::is_inert_compiler_boundary(
-                        @input.sync_boundaries[0u64..input.sync_boundary_count],
-                        input.checked_boundary_id
-                    );
-                    let boundary_is_non_atomic: bool = |sync_reach|::is_non_atomic_external_boundary(
-                        @input.sync_types[0u64..input.sync_type_count],
-                        @input.sync_boundaries[0u64..input.sync_boundary_count],
-                        input.checked_boundary_id
-                    );
-                    let boundary_admitted: bool = input.sync_admission_granted || boundary_is_inert || boundary_is_non_atomic;
-                    transition !boundary_admitted {
-                        true ->
-                            |refusals|::PillarVerifyOutcome::Refused {
-                                reason: |refusals|::SemanticVerifyRefusal::SyncBoundaryUnadmitted { boundary_id: input.checked_boundary_id }
-                            },
-                        false -> verify_async_forwarding_and_suspension(input, returned_sources, returned_catalog)
-                    }
-                }
-            }
+                @mutable unblocked_participants[..],
+                @input.sync_types[0u64..input.sync_type_count],
+                @boundary_slices[0u64..input.sync_boundary_count],
+                @param_pool[..],
+                @mutable reach_seen[..],
+                @mutable reach_queue[..]
+            )
         }
     }
 }
 
-machine verify_async_forwarding_and_suspension(
-    input: @SyncAndBorrowsVerificationInput,
-    returned_sources: @mutable |returned_addresses|::ReturnSources,
-    returned_catalog: @|returned_addresses|::BodyCatalog
+machine legacy_verify_stage4_5(
+    input: @SyncAndBorrowsVerificationInput
 ) -> |refusals|::PillarVerifyOutcome {
     transition input.async_path_count > 4u64 || input.async_block_count > 4u64 || input.async_target_block_slot >= 32u64 {
         true ->
@@ -332,50 +947,33 @@ machine verify_async_forwarding_and_suspension(
                 reason: |refusals|::SemanticVerifyRefusal::SyncAsyncWorkerMutationUnreachable { reach_state: |async_mutations|::REACH_UNREACHABLE }
             },
         false -> {
-            // Stage 4: Async worker enabling mutation & reachability (`sync_facts_and_async_workers`).
-            let normalized_path: |async_mutations|::NormPath = |async_mutations|::normalize_path(@input.async_path_segs[0u64..input.async_path_count]);
-            let enables_atomic: bool = |async_mutations|::is_enabling_atomic_write(
-                input.async_event_kind,
-                input.async_has_known_scalar,
-                input.async_scalar_is_nonzero
-            );
-            let packed_reach: u64 = |async_mutations|::compute_block_reach_states(
+            mutable async_reach_states: [u8; 4];
+            mutable async_stack: [u64; 4];
+            let cfg: SyncAsyncAndForwardingScalarConfig = SyncAsyncAndForwardingScalarConfig {
+                async_event_kind: input.async_event_kind,
+                async_has_known_scalar: input.async_has_known_scalar,
+                async_scalar_is_nonzero: input.async_scalar_is_nonzero,
+                async_entry_slot: input.async_entry_slot,
+                async_target_block_slot: input.async_target_block_slot,
+                require_async_enabling_write: input.require_async_enabling_write,
+                forward_entry_node: input.forward_entry_node,
+                require_forwarded_wait_found: input.require_forwarded_wait_found,
+                owned_step_spec: input.owned_step_spec
+            };
+            verify_async_and_forwarding_slices(
+                @cfg,
+                @input.async_path_segs[0u64..input.async_path_count],
                 @input.async_blocks[0u64..input.async_block_count],
-                input.async_entry_slot,
-                |async_mutations|::REACH_ENTRY_MUST
-            );
-            let target_reach: u64 = |async_mutations|::reach_state_at(packed_reach, input.async_target_block_slot);
-            let async_ok: bool = normalized_path.valid && (!input.require_async_enabling_write || (enables_atomic && target_reach == |async_mutations|::REACH_ENTRY_MUST));
-            transition !async_ok {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::SyncAsyncWorkerMutationUnreachable { reach_state: target_reach }
-                    },
-                false -> {
-                    // Stage 5: Forwarded wait resolution & owned activation step (`sync_component_and_owned_steps`).
-                    let forwarded: |sync_forwarding|::WaitResolveResult = |sync_forwarding|::resolve_forwarded_wait(
-                        @input.forward_nodes[..],
-                        input.forward_entry_node
-                    );
-                    let transfer_kind: u64 = |sync_forwarding|::classify_owned_step_transfer(input.owned_step_spec);
-                    let forwarding_refused: bool = forwarded.cycle_detected || (input.require_forwarded_wait_found && !forwarded.found) || transfer_kind == |sync_forwarding|::TRANSFER_UNPROVED;
-                    transition forwarding_refused {
-                        true ->
-                            |refusals|::PillarVerifyOutcome::Refused {
-                                reason: |refusals|::SemanticVerifyRefusal::SyncForwardedWaitInvalid { transfer_code: transfer_kind }
-                            },
-                        false -> verify_suspension_loans_and_frontier(input, returned_sources, returned_catalog)
-                    }
-                }
-            }
+                @mutable async_reach_states[..],
+                @mutable async_stack[..],
+                @input.forward_nodes[..]
+            )
         }
     }
 }
 
-machine verify_suspension_loans_and_frontier(
-    input: @SyncAndBorrowsVerificationInput,
-    returned_sources: @mutable |returned_addresses|::ReturnSources,
-    returned_catalog: @|returned_addresses|::BodyCatalog
+machine legacy_verify_stage6_7(
+    input: @SyncAndBorrowsVerificationInput
 ) -> |refusals|::PillarVerifyOutcome {
     transition input.loan_arg_path_count > 4u64 || input.loan_birth_count > 4u64 || input.loan_surviving_count > 4u64 || input.frontier_op_count > 4u64 {
         true ->
@@ -383,83 +981,50 @@ machine verify_suspension_loans_and_frontier(
                 reason: |refusals|::SemanticVerifyRefusal::SuspensionLoanDangling { origin_kind: |suspension_loans|::ORIGIN_INVALID }
             },
         false -> {
-            // Stage 6: Suspension loans & surviving index (`suspension_loans`).
-            let arg_origin: |suspension_loans|::ArgOriginOut = |suspension_loans|::classify_argument_origin(
-                input.loan_arg_place_id,
-                input.loan_arg_place_kind,
-                input.loan_arg_place_access,
-                input.loan_arg_is_byte_literal,
-                input.loan_arg_tip_is_descriptor,
-                input.loan_arg_tip_access,
-                @input.loan_arg_path[0u64..input.loan_arg_path_count]
-            );
             mutable surviving_entries: [|suspension_loans|::SurvivingEntry; 4] = input.loan_surviving;
-            let surviving_len: u64 = |suspension_surviving|::finalize_surviving_entries(@mutable surviving_entries[..], input.loan_surviving_count);
-            let has_surviving: bool = |suspension_surviving|::has_surviving_birth_at(
-                @surviving_entries[0u64..surviving_len],
-                input.loan_query_pos,
-                input.loan_query_loc
-            );
             mutable materialized_loans: [|suspension_loans|::LoanRecord; 8];
             mutable birth_handles: [u64; 4];
             mutable birth_emitted: [bool; 4];
-            let loan_count: u64 = |suspension_loans|::materialize_all_births(
+            mutable parent_handles: [u64; 4];
+            let cfg: SyncSuspensionScalarConfig = SyncSuspensionScalarConfig {
+                loan_arg_place_id: input.loan_arg_place_id,
+                loan_arg_place_kind: input.loan_arg_place_kind,
+                loan_arg_place_access: input.loan_arg_place_access,
+                loan_arg_is_byte_literal: input.loan_arg_is_byte_literal,
+                loan_arg_tip_is_descriptor: input.loan_arg_tip_is_descriptor,
+                loan_arg_tip_access: input.loan_arg_tip_access,
+                loan_surviving_count: input.loan_surviving_count,
+                loan_query_pos: input.loan_query_pos,
+                loan_query_loc: input.loan_query_loc,
+                require_surviving_birth: input.require_surviving_birth,
+                frontier_call_kind: input.frontier_call_kind,
+                frontier_has_contract: input.frontier_has_contract,
+                frontier_contract_suspends: input.frontier_contract_suspends,
+                frontier_op_count: input.frontier_op_count,
+                frontier_call_pos: input.frontier_call_pos,
+                frontier_term_uses: input.frontier_term_uses,
+                frontier_live_out: input.frontier_live_out,
+                frontier_borrow_bearing_roots_mask: input.frontier_borrow_bearing_roots_mask,
+                frontier_any_arg_non_owned_or_borrows: input.frontier_any_arg_non_owned_or_borrows,
+                frontier_loans_materialized_for_suspension: input.frontier_loans_materialized_for_suspension
+            };
+            verify_suspension_loans_and_frontier_slices(
+                @cfg,
+                @input.loan_arg_path[0u64..input.loan_arg_path_count],
                 @input.loan_births[0u64..input.loan_birth_count],
-                @surviving_entries[0u64..surviving_len],
+                @mutable surviving_entries[..],
                 @mutable materialized_loans[..],
                 @mutable birth_handles[..],
-                @mutable birth_emitted[..]
-            );
-            let loans_backed: bool = loan_count <= 8u64 && all_materialized_loans_backed(@materialized_loans[..], loan_count, 0u64);
-            let loans_ok: bool = arg_origin.kind != |suspension_loans|::ORIGIN_INVALID && (!input.require_surviving_birth || has_surviving) && loans_backed;
-            transition !loans_ok {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::SuspensionLoanDangling { origin_kind: arg_origin.kind }
-                    },
-                false -> {
-                    // Stage 7: Suspension frontier (`suspension_frontier`).
-                    transition input.frontier_call_pos >= input.frontier_op_count {
-                        true ->
-                            |refusals|::PillarVerifyOutcome::Refused {
-                                reason: |refusals|::SemanticVerifyRefusal::SuspensionFrontierUnsafe { suspension_kind: |suspension_frontier|::SUSP_UNKNOWN }
-                            },
-                        false -> {
-                            let suspension_kind: u32 = |suspension_frontier|::call_may_suspend_from_contract(
-                                input.frontier_call_kind,
-                                input.frontier_has_contract,
-                                input.frontier_contract_suspends
-                            );
-                            let live_after_call: u64 = |suspension_frontier|::compute_live_after_call(
-                                @input.frontier_op_defs[0u64..input.frontier_op_count],
-                                @input.frontier_op_uses[0u64..input.frontier_op_count],
-                                input.frontier_op_count,
-                                input.frontier_call_pos,
-                                input.frontier_term_uses,
-                                input.frontier_live_out
-                            );
-                            let needs_loans: bool = |suspension_frontier|::call_needs_loans(
-                                live_after_call,
-                                input.frontier_borrow_bearing_roots_mask,
-                                input.frontier_any_arg_non_owned_or_borrows
-                            );
-                            let frontier_unsafe: bool = suspension_kind != |suspension_frontier|::SUSP_NO && needs_loans && !input.frontier_loans_materialized_for_suspension;
-                            transition frontier_unsafe {
-                                true ->
-                                    |refusals|::PillarVerifyOutcome::Refused {
-                                        reason: |refusals|::SemanticVerifyRefusal::SuspensionFrontierUnsafe { suspension_kind: suspension_kind }
-                                    },
-                                false -> verify_native_borrows_escape_and_shared_mutation(input, returned_sources, returned_catalog)
-                            }
-                        }
-                    }
-                }
-            }
+                @mutable birth_emitted[..],
+                @mutable parent_handles[..],
+                @input.frontier_op_defs[0u64..input.frontier_op_count],
+                @input.frontier_op_uses[0u64..input.frontier_op_count]
+            )
         }
     }
 }
 
-machine verify_native_borrows_escape_and_shared_mutation(
+machine legacy_verify_stage8_10(
     input: @SyncAndBorrowsVerificationInput,
     returned_sources: @mutable |returned_addresses|::ReturnSources,
     returned_catalog: @|returned_addresses|::BodyCatalog
@@ -471,83 +1036,122 @@ machine verify_native_borrows_escape_and_shared_mutation(
                 reason: |refusals|::SemanticVerifyRefusal::NativeBorrowUnadmitted { authority_kind: |native_borrows|::AUTH_ERR_INVALID }
             },
         false -> {
-            // Stage 8: Build-admitted native borrows (`native_borrows`).
-            let required_authority: u64 = |native_borrows|::required_authority_kind(
-                input.native_op_kind,
-                input.native_result_is_ref,
-                input.native_result_access
-            );
-            let authority_admitted: bool = native_authority_is_admitted(required_authority, input.build_admitted_native_borrow_mask);
-            transition !authority_admitted {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::NativeBorrowUnadmitted { authority_kind: required_authority }
-                    },
-                false -> {
-                    let classified_return: |native_borrows|::ClassifyStorageResult = |native_borrows|::classify_returned_storage(
-                        @input.native_homes[0u64..input.native_home_count],
-                        @input.native_segments[0u64..input.native_segment_count],
-                        input.native_return_root,
-                        input.native_return_path_start,
-                        input.native_return_path_len
-                    );
-                    let native_return_escapes: bool = input.require_non_escaping_native_return && (classified_return.kind != |native_borrows|::RET_BORROWED
-                        || !classified_return.exact);
-                    transition native_return_escapes {
-                        true ->
-                            |refusals|::PillarVerifyOutcome::Refused {
-                                reason: |refusals|::SemanticVerifyRefusal::ReturnedAddressEscapesLocal { storage_kind: |returned_addresses|::STORAGE_LOCAL }
-                            },
-                        false -> {
-                            // Stage 9: Returned-address escape resolution (`returned_addresses`).
-                            let resolved_actuals: |returned_addresses|::ReturnedActuals = |returned_addresses|::resolve_returned_actuals(
-                                returned_sources,
-                                returned_catalog,
-                                @input.address_call
-                            );
-                            let escaped_kind: u8 = match resolved_actuals.storage_count <= 8u64 {
-                                true -> find_escaping_returned_storage(@resolved_actuals, 0u64),
-                                false -> |returned_addresses|::STORAGE_OPAQUE
-                            };
-                            let address_escapes: bool = resolved_actuals.expired || resolved_actuals.opaque || escaped_kind != |returned_addresses|::STORAGE_BORROWED
-                                || (input.require_exact_returned_addresses && !resolved_actuals.exact);
-                            transition address_escapes {
-                                true ->
-                                    |refusals|::PillarVerifyOutcome::Refused {
-                                        reason: |refusals|::SemanticVerifyRefusal::ReturnedAddressEscapesLocal { storage_kind: escaped_kind }
-                                    },
-                                false -> {
-                                    // Stage 10: Shared mutation & inline carriers (`shared_mutation`).
-                                    let mutation_kind: u8 = |shared_mutation|::shared_mutation_for_type(
-                                        @input.shared_types[0u64..input.shared_type_count],
-                                        input.shared_type_count,
-                                        @input.shared_fields[0u64..input.shared_field_count],
-                                        input.shared_root_type_id
-                                    );
-                                    let carrier_result: |inline_carriers|::InlineCarrierValidation = |inline_carriers|::validate_inline_carriers(
-                                        @input.inline_carrier_types[0u64..input.inline_carrier_type_count],
-                                        input.inline_carrier_type_count,
-                                        @input.inline_carrier_fields[0u64..input.inline_carrier_field_count],
-                                        input.inline_carrier_field_count
-                                    );
-                                    let mutation_conflict: bool = mutation_kind == |shared_mutation|::MUT_UNBOUNDED || (!input.allow_inline_shared_mutation
-                                        && mutation_kind == |shared_mutation|::MUT_INLINE) || carrier_result.status != |inline_carriers|::IC_OK;
-                                    transition mutation_conflict {
-                                        true ->
-                                            |refusals|::PillarVerifyOutcome::Refused {
-                                                reason: |refusals|::SemanticVerifyRefusal::SharedMutationConflict {
-                                                    mutation_kind: mutation_kind,
-                                                    carrier_status: carrier_result.status
-                                                }
-                                            },
-                                        false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: SYNC_AND_BORROWS_SUBPACKAGE_COUNT }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            mutable shared_mut_frames: [|shared_mutation|::MutFrame; 32];
+            mutable shared_mut_marks: [u8; 128];
+            let cfg: SyncBorrowsAndSharedMutScalarConfig = SyncBorrowsAndSharedMutScalarConfig {
+                native_op_kind: input.native_op_kind,
+                native_result_is_ref: input.native_result_is_ref,
+                native_result_access: input.native_result_access,
+                build_admitted_native_borrow_mask: input.build_admitted_native_borrow_mask,
+                native_return_root: input.native_return_root,
+                native_return_path_start: input.native_return_path_start,
+                native_return_path_len: input.native_return_path_len,
+                require_non_escaping_native_return: input.require_non_escaping_native_return,
+                address_call: input.address_call,
+                require_exact_returned_addresses: input.require_exact_returned_addresses,
+                shared_root_type_id: input.shared_root_type_id,
+                allow_inline_shared_mutation: input.allow_inline_shared_mutation
+            };
+            verify_native_borrows_escape_and_shared_mutation_slices(
+                @cfg,
+                @input.native_homes[0u64..input.native_home_count],
+                @input.native_segments[0u64..input.native_segment_count],
+                returned_sources,
+                returned_catalog,
+                @input.shared_types[0u64..input.shared_type_count],
+                @input.shared_fields[0u64..input.shared_field_count],
+                @mutable shared_mut_frames[..],
+                @mutable shared_mut_marks[..],
+                @input.inline_carrier_types[0u64..input.inline_carrier_type_count],
+                @input.inline_carrier_fields[0u64..input.inline_carrier_field_count]
+            )
         }
+    }
+}
+
+machine continue_legacy_stage8_10(
+    input: @SyncAndBorrowsVerificationInput,
+    returned_sources: @mutable |returned_addresses|::ReturnSources,
+    returned_catalog: @|returned_addresses|::BodyCatalog,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 64u64
+{
+    match legacy_verify_stage8_10(input, returned_sources, returned_catalog) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 64u64 {
+                true -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: prior_verified + verified_subpackages },
+                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: SYNC_AND_BORROWS_SUBPACKAGE_COUNT }
+            }
+    }
+}
+
+machine continue_legacy_stage6_7(
+    input: @SyncAndBorrowsVerificationInput,
+    returned_sources: @mutable |returned_addresses|::ReturnSources,
+    returned_catalog: @|returned_addresses|::BodyCatalog,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 48u64
+{
+    match legacy_verify_stage6_7(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_legacy_stage8_10(input, returned_sources, returned_catalog, prior_verified + verified_subpackages),
+                false -> continue_legacy_stage8_10(input, returned_sources, returned_catalog, prior_verified)
+            }
+    }
+}
+
+machine continue_legacy_stage4_5(
+    input: @SyncAndBorrowsVerificationInput,
+    returned_sources: @mutable |returned_addresses|::ReturnSources,
+    returned_catalog: @|returned_addresses|::BodyCatalog,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 32u64
+{
+    match legacy_verify_stage4_5(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_legacy_stage6_7(input, returned_sources, returned_catalog, prior_verified + verified_subpackages),
+                false -> continue_legacy_stage6_7(input, returned_sources, returned_catalog, prior_verified)
+            }
+    }
+}
+
+machine continue_legacy_stage2_3(
+    input: @SyncAndBorrowsVerificationInput,
+    returned_sources: @mutable |returned_addresses|::ReturnSources,
+    returned_catalog: @|returned_addresses|::BodyCatalog,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 16u64
+{
+    match legacy_verify_stage2_3(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_legacy_stage4_5(input, returned_sources, returned_catalog, prior_verified + verified_subpackages),
+                false -> continue_legacy_stage4_5(input, returned_sources, returned_catalog, prior_verified)
+            }
+    }
+}
+
+public machine verify_sync_suspension_and_borrows(
+    input: @SyncAndBorrowsVerificationInput,
+    returned_sources: @mutable |returned_addresses|::ReturnSources,
+    returned_catalog: @|returned_addresses|::BodyCatalog
+) -> |refusals|::PillarVerifyOutcome {
+    match legacy_verify_stage1(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_legacy_stage2_3(input, returned_sources, returned_catalog, verified_subpackages),
+                false -> continue_legacy_stage2_3(input, returned_sources, returned_catalog, 0u64)
+            }
     }
 }
