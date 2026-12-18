@@ -269,3 +269,123 @@ public machine test_wired_physical_recipes_entrypoints()
     let empty_ops: [|he|::HostedEntryOperation; 0] = [];
     require_true(|pre|::pr_count_calls(@empty_ops[..]) == 0u64);
 }
+
+public machine test_native_entry_parameters_and_identity_transport_beyond_64_params()
+    satisfies PhysicalRecipesTests::run
+    crashes? Trap
+{
+    // 72-parameter permutation (> 64-parameter bitmask cap): swap ordinals 68 and 71.
+    mutable ordinals: [u32; 72];
+    mutable codecs: [|be|::EntryScalarCodecOpt; 72];
+    mutable out_params: [|be|::NativeEntryParameter; 72];
+    mutable seen: [bool; 72];
+    mutable internal_transports: [|be|::ParameterTransport; 72];
+    mutable inbound_transports: [|be|::ParameterTransport; 72];
+
+    init_72(@mutable ordinals[..], @mutable codecs[..], @mutable internal_transports[..], @mutable inbound_transports[..], 0u64);
+    ordinals[68u64] = 71u32;
+    ordinals[71u64] = 68u32;
+    let tmp_t: |be|::ParameterTransport = inbound_transports[68u64];
+    inbound_transports[68u64] = inbound_transports[71u64];
+    inbound_transports[71u64] = tmp_t;
+
+    // Positive 1: unbounded no-scratch build_native_entry_parameters succeeds for 72 parameters.
+    require_true(|be|::build_native_entry_parameters(72u64, 72u64, 70u64, 2u64, @ordinals[..], @codecs[..], @mutable out_params[..]) == |be|::ENTRY_REQ_OK);
+    require_true(out_params[68u64].inbound_ordinal == 71u32 && out_params[71u64].inbound_ordinal == 68u32);
+
+    // Positive 2: O(N) scratch-backed build via entrypoint succeeds for 72 parameters.
+    require_true(|pre|::pr_build_native_entry_parameters_with_scratch(
+        72u64,
+        72u64,
+        70u64,
+        2u64,
+        @ordinals[..],
+        @codecs[..],
+        @mutable seen[..],
+        @mutable out_params[..]
+    ) == |be|::ENTRY_REQ_OK);
+    require_true(out_params[68u64].inbound_ordinal == 71u32 && out_params[71u64].inbound_ordinal == 68u32);
+
+    // Positive 3: O(N) scratch-backed identity_transport agrees with the 72-parameter permutation.
+    let plan: |be|::CallPlanSummary = |be|::CallPlanSummary {
+        policy: 0u8,
+        entry_control: 0u8,
+        result_kind: 0u8,
+        result_reg: 0u32,
+        callback_materialization_hash: 123u64,
+        stack_alignment: 16u32,
+        shadow_bytes: 0u32,
+        ordinary_clobbers_mask: 0u64
+    };
+    require_true(|be|::identity_transport_with_scratch(plan, plan, @internal_transports[..], @inbound_transports[..], @out_params[..], @mutable seen[..]));
+
+    // Negative twin 1: duplicate high ordinal (70 duplicated at 71) rejected by both builders and identity_transport.
+    ordinals[71u64] = 70u32;
+    require_true(|be|::build_native_entry_parameters(72u64, 72u64, 70u64, 2u64, @ordinals[..], @codecs[..], @mutable out_params[..]) == |be|::ENTRY_REQ_ERR_NOT_PERMUTATION);
+    require_true(|be|::build_native_entry_parameters_with_scratch(
+        72u64,
+        72u64,
+        70u64,
+        2u64,
+        @ordinals[..],
+        @codecs[..],
+        @mutable seen[..],
+        @mutable out_params[..]
+    ) == |be|::ENTRY_REQ_ERR_NOT_PERMUTATION);
+    out_params[71u64].inbound_ordinal = 70u32;
+    require_true(!|be|::identity_transport_with_scratch(plan, plan, @internal_transports[..], @inbound_transports[..], @out_params[..], @mutable seen[..]));
+    ordinals[71u64] = 68u32;
+    out_params[71u64].inbound_ordinal = 68u32;
+
+    // Negative twin 2: out-of-bounds ordinal (72) rejected by both builders.
+    ordinals[71u64] = 72u32;
+    require_true(|be|::build_native_entry_parameters(72u64, 72u64, 70u64, 2u64, @ordinals[..], @codecs[..], @mutable out_params[..]) == |be|::ENTRY_REQ_ERR_NOT_PERMUTATION);
+    require_true(|be|::build_native_entry_parameters_with_scratch(
+        72u64,
+        72u64,
+        70u64,
+        2u64,
+        @ordinals[..],
+        @codecs[..],
+        @mutable seen[..],
+        @mutable out_params[..]
+    ) == |be|::ENTRY_REQ_ERR_NOT_PERMUTATION);
+    ordinals[71u64] = 68u32;
+
+    // Negative twin 3: undersized scratch (< 72) fails closed in scratch-backed builder and identity_transport.
+    mutable short_seen: [bool; 64];
+    require_true(|be|::build_native_entry_parameters_with_scratch(
+        72u64,
+        72u64,
+        70u64,
+        2u64,
+        @ordinals[..],
+        @codecs[..],
+        @mutable short_seen[..],
+        @mutable out_params[..]
+    ) == |be|::ENTRY_REQ_ERR_OVERFLOW);
+    require_true(!|be|::identity_transport_with_scratch(plan, plan, @internal_transports[..], @inbound_transports[..], @out_params[..], @mutable short_seen[..]));
+
+    machine init_72(
+        ordinals: @mutable [u32],
+        codecs: @mutable [|be|::EntryScalarCodecOpt],
+        internal_t: @mutable [|be|::ParameterTransport],
+        inbound_t: @mutable [|be|::ParameterTransport],
+        i: u64
+    )
+        requires ordinals.length == 72u64 && codecs.length == 72u64 && internal_t.length == 72u64 && inbound_t.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                ordinals[i] = i as u32;
+                codecs[i] = |be|::EntryScalarCodecOpt { present: true, codec: 1u64 };
+                let pt: |be|::ParameterTransport = |be|::ParameterTransport { kind: 1u8, reg_or_slot: i as u32, width_bytes: 8u32 };
+                internal_t[i] = pt;
+                inbound_t[i] = pt;
+                init_72(ordinals, codecs, internal_t, inbound_t, i + 1u64)
+            }
+        }
+    }
+}
