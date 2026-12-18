@@ -730,6 +730,29 @@ fn compile_product(
     review_declarations: Option<&mut Option<PackageDeclarations>>,
     test_bindings: &[crate::declaration_selection::ProductEntryBinding],
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    compile_product_for_extent_target(
+        source,
+        activation,
+        explicit_entry_machine,
+        declaration_usage,
+        timings,
+        review_declarations,
+        test_bindings,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_product_for_extent_target(
+    source: &crate::StageSource<'_>,
+    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
+    explicit_entry_machine: Option<&str>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    timings: &mut crate::CompileTimings,
+    review_declarations: Option<&mut Option<PackageDeclarations>>,
+    test_bindings: &[crate::declaration_selection::ProductEntryBinding],
+    extent_target_override: Option<&str>,
+) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     use std::time::Instant;
 
     let started = Instant::now();
@@ -847,13 +870,18 @@ fn compile_product(
     // realized target selects the same implementation. Keep target-varying
     // choices in the existing per-target supply work below.
     let mut extent_providers = Vec::new();
+    let mut has_target_varying_providers = false;
     let selections = || {
         prepared_product
             .providers
             .iter()
             .chain(&prepared_product.default_providers)
     };
-    let targets = source.product.realization_targets;
+    let override_slice = extent_target_override.map(|target| [target]);
+    let targets: &[&str] = match override_slice.as_ref() {
+        Some(slice) => slice.as_slice(),
+        None => source.product.realization_targets,
+    };
     for selection in selections() {
         let subject = selection.subject.symbol;
         let provider = selection.provider.symbol;
@@ -878,8 +906,12 @@ fn compile_product(
             provider_symbol_id: provider.raw(),
             kind: prepared_source::side_table::ProviderBindingKind::BoundaryRequirement,
         };
-        if consistent && !extent_providers.contains(&binding) {
-            extent_providers.push(binding);
+        if consistent {
+            if !extent_providers.contains(&binding) {
+                extent_providers.push(binding);
+            }
+        } else {
+            has_target_varying_providers = true;
         }
     }
     let mut prepared_side_table =
@@ -895,11 +927,89 @@ fn compile_product(
         );
     // Pure initializer calls are deferred by scalar folding. Execute them as
     // checked Psi before product reachability can treat them as runtime calls.
-    crate::driver::prepare_typed_source::settle_stage04_side_table_constants(
+    let settle_result = crate::driver::prepare_typed_source::settle_stage04_side_table_constants(
         &typed,
         &mut prepared_side_table,
         &request.compile_time_requests,
-    )?;
+    );
+    let has_unresolved_array_extent = typed.typed.type_pool.array_extents.iter().any(|extent| {
+        matches!(
+            extent,
+            typed_trees::side_table::FixedArrayExtent::Expression {
+                expression_slot,
+                ..
+            } if prepared_side_table
+                .expression_const_value(*expression_slot)
+                .is_none()
+        )
+    });
+    if extent_target_override.is_none()
+        && has_target_varying_providers
+        && (settle_result.is_err() || has_unresolved_array_extent)
+    {
+        let candidate_targets: Vec<&str> = if targets.len() > 1 {
+            targets.to_vec()
+        } else if targets.is_empty() {
+            let mut inferred = Vec::new();
+            for row in selections() {
+                if let Some(chosen) = row.target {
+                    let target_name = chosen.canonical_name();
+                    if !inferred.contains(&target_name) {
+                        inferred.push(target_name);
+                    }
+                }
+            }
+            inferred
+        } else {
+            Vec::new()
+        };
+        let mut seen_profiles: Vec<Vec<(u32, u32)>> = Vec::new();
+        let mut cohort_targets: Vec<&str> = Vec::new();
+        for target_name in candidate_targets {
+            let mut profile: Vec<(u32, u32)> = selections()
+                .filter(|row| {
+                    row.target
+                        .is_none_or(|chosen| chosen.canonical_name() == target_name)
+                })
+                .map(|row| (row.subject.symbol.raw(), row.provider.symbol.raw()))
+                .collect();
+            profile.sort_unstable();
+            profile.dedup();
+            if !seen_profiles.contains(&profile) {
+                seen_profiles.push(profile);
+                cohort_targets.push(target_name);
+            }
+        }
+        if cohort_targets.len() > 1 {
+            let mut declaration_usage = declaration_usage;
+            let mut review_declarations = review_declarations;
+            let mut final_compiled = None;
+            let last_index = cohort_targets.len() - 1;
+            for (cohort_index, &cohort_target) in cohort_targets.iter().enumerate() {
+                let compiled = compile_product_for_extent_target(
+                    source,
+                    activation,
+                    explicit_entry_machine,
+                    if cohort_index == last_index {
+                        declaration_usage.take()
+                    } else {
+                        None
+                    },
+                    timings,
+                    if cohort_index == last_index {
+                        review_declarations.take()
+                    } else {
+                        None
+                    },
+                    test_bindings,
+                    Some(cohort_target),
+                )?;
+                final_compiled = Some(compiled);
+            }
+            return Ok(final_compiled.expect("cohort_targets has at least two entries"));
+        }
+    }
+    settle_result?;
     let mut layout_targets: Vec<layout_plans::LayoutTargetFacts> = prepared_product
         .roster
         .layout_scopes
