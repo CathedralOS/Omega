@@ -8,7 +8,6 @@ version.workspace = true
 path = "typed_trees.rs"
 
 [dependencies]
-application-identity = { path = "../../../psi/identities/applications" }
 numeric-literals = { path = "../../../foundation/numeric-literals" }
 source-provenance = { path = "../../../foundation/source-provenance" }
 source-text = { path = "../../../../../foundation/source-text" }

@@ -3376,7 +3376,6 @@ dependencies = [
 name = "typed-trees"
 version = "0.1.0"
 dependencies = [
- "application-identity",
  "arena",
  "bignum",
  "bundled-declarations",
