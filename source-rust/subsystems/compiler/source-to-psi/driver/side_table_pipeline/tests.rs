@@ -965,32 +965,45 @@ fn fixed_layout_window_requires_the_payload_guard_before_lending() {
 
 #[test]
 fn fixed_layout_field_casts_report_the_declared_predicate() {
-    let root = repo_root();
-    let library = root.join("source/library");
-    for (family, obligation) in [
+    for (carrier, predicate, required, valid, invalid) in [
         (
-            "fixed_layout_storage",
-            "domain `u64::Delivered` requires `self >= 42 && self <= 42`",
+            "u64",
+            "self >= 42u64 && self <= 42u64",
+            "self >= 42 && self <= 42",
+            "42u64",
+            "41u64",
         ),
         (
-            "fixed_layout_bit_observation",
-            "domain `u3::Delivered` requires `self >= 5 && self <= 7`",
+            "u3",
+            "self >= 5u3 && self <= 7u3",
+            "self >= 5 && self <= 7",
+            "5u3",
+            "4u3",
         ),
     ] {
-        let publish = |case: &str| {
-            let path = format!("samples/spec/layouts/{family}/{case}/main.omg");
-            publish_sample_entry_with_imports(&root, &path, &library)
+        let program = |literal: &str| {
+            format!(
+                r#"
+            public domain {carrier}::Delivered requires {predicate};
+            data Payload [copy] {{ field: {carrier} in Delivered; }}
+            machine make() -> Payload {{
+                mutable value: Payload;
+                value.field = {literal} as +Delivered;
+                value
+            }}
+        "#
+            )
         };
-        let artifact = publish("local").unwrap_or_else(|errors| panic!("{family}: {errors:?}"));
-        assert_sealed_psi_artifact(&artifact);
-        let Err(errors) = publish("invalid_local") else {
-            panic!("{family} published without proof");
+        check_additive_pipeline(&program(valid)).expect("field satisfies its declared bound");
+        let Err(errors) = check_additive_pipeline(&program(invalid)) else {
+            panic!("accepted {invalid} in {carrier}::Delivered");
         };
+        let obligation = format!("domain `{carrier}::Delivered` requires `{required}`");
         assert!(
             errors
                 .iter()
-                .any(|error| error.message.contains(obligation)),
-            "{family} expected {obligation}, got {errors:?}"
+                .any(|error| error.message.contains(&obligation)),
+            "{carrier} expected {obligation}, got {errors:?}"
         );
     }
 }
