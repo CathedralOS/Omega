@@ -3,13 +3,13 @@
 // `source-rust/subsystems/compiler/psi/execution-inputs/providers/providers.rs`
 // plus duplicate/unknown/subset, component admission/progress-scope, and call-path tests.
 
-use providers.omg as prov;
-use component.omg as comp;
-use call_paths.omg as cp;
-use providers_entrypoints.omg as pe;
-use logical_reach.omg as lr;
-use dependency_reach.omg as dr;
-use memberships.omg as mem;
+use bindings/provider_model.omg as prov;
+use bindings/component.omg as comp;
+use reach/call_paths.omg as cp;
+use providers.omg as pe;
+use reach/logical_reach.omg as lr;
+use reach/dependency_reach.omg as dr;
+use bindings/memberships.omg as mem;
 
 const REQ_WORK_RUN: [u8; 14] = "pkg::Work::run";
 const PROV_IMPL_RUN: [u8; 14] = "pkg::Impl::run";
