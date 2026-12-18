@@ -248,30 +248,105 @@ machine record_alternative(
     left_max: u64,
     right_max: u64,
     remaining: u64
-) -> bool
-    terminates by remaining
-{
-    transition remaining > 0 && remaining <= program.field_bounds.length {
-        false -> false,
-        true -> {
-            let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
-            let id: u64 = bound.alternative as u64;
-            let fits: bool = match bound.owner == owner && id > 0 && id <= program.guard_count && id <= program.guards.length && program.guards[id - 1].machine_id == 0
-                    && program.guards[id - 1].carrier == carrier {
-                false -> false,
-                true -> {
-                    let predicate: |ir|::ScalarGuard = program.guards[id - 1].predicate;
-                    match predicate {
-                        |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } ->
-                            first.field != 0 && second.field != 0 && first.field - 1 == left && second.field - 1 == right && first_max <= left_max
-                                && second_max <= right_max,
-                        _ -> false
-                    }
+) -> bool {
+    match remaining == program.field_bound_count && |ir|::field_bound_index_ready(program) {
+        true ->
+            scan_indexed(
+                program,
+                owner,
+                carrier,
+                left,
+                right,
+                left_max,
+                right_max,
+                |ir|::first_field_bound_for_owner(program, owner),
+                program.field_bound_count
+            ),
+        false -> scan_linear(program, owner, carrier, left, right, left_max, right_max, remaining)
+    }
+
+    machine matches_bound(
+        program: @|ir|::LoweredProgram,
+        bound: |ir|::FieldBound,
+        owner: u32,
+        carrier: u32,
+        left: u32,
+        right: u32,
+        left_max: u64,
+        right_max: u64
+    ) -> bool {
+        let id: u64 = bound.alternative as u64;
+        match bound.owner == owner && id > 0 && id <= program.guard_count && id <= program.guards.length && program.guards[id - 1].machine_id == 0
+                && program.guards[id - 1].carrier == carrier {
+            false -> false,
+            true -> {
+                let predicate: |ir|::ScalarGuard = program.guards[id - 1].predicate;
+                match predicate {
+                    |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } ->
+                        first.field != 0 && second.field != 0 && first.field - 1 == left && second.field - 1 == right && first_max <= left_max
+                            && second_max <= right_max,
+                    _ -> false
                 }
-            };
-            transition fits {
-                true -> true,
-                false -> record_alternative(program, owner, carrier, left, right, left_max, right_max, remaining - 1)
+            }
+        }
+    }
+
+    machine scan_indexed(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        carrier: u32,
+        left: u32,
+        right: u32,
+        left_max: u64,
+        right_max: u64,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.field_bounds.length {
+            true -> false,
+            false -> {
+                let bound: |ir|::FieldBound = program.field_bounds[slot_one_based - 1u64];
+                transition matches_bound(program, bound, owner, carrier, left, right, left_max, right_max) {
+                    true -> true,
+                    false ->
+                        scan_indexed(
+                            program,
+                            owner,
+                            carrier,
+                            left,
+                            right,
+                            left_max,
+                            right_max,
+                            |ir|::next_field_bound_for_owner(program, slot_one_based),
+                            budget - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        carrier: u32,
+        left: u32,
+        right: u32,
+        left_max: u64,
+        right_max: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining > 0 && remaining <= program.field_bounds.length {
+            false -> false,
+            true -> {
+                let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
+                transition matches_bound(program, bound, owner, carrier, left, right, left_max, right_max) {
+                    true -> true,
+                    false -> scan_linear(program, owner, carrier, left, right, left_max, right_max, remaining - 1)
+                }
             }
         }
     }
@@ -547,8 +622,40 @@ public machine payload_equal(
         variant == 0 || variant != right.imm_u64 || variant > typed.variant_owner.length -> false,
         first_id == 0 || second_id == 0 || first_id > verdict.payload_case.length || second_id > verdict.payload_case.length -> false,
         (verdict.payload_case[first_id - 1] as u64) != variant || (verdict.payload_case[second_id - 1] as u64) != variant -> false,
-        _ -> find(program, typed.variant_owner[variant - 1], variant, left.arg_b, right.arg_b, program.field_bound_count)
+        _ -> {
+            let owner: u32 = typed.variant_owner[variant - 1];
+            match |ir|::field_bound_index_ready(program) {
+                true ->
+                    find_indexed(program, owner, variant, left.arg_b, right.arg_b, |ir|::first_field_bound_for_owner(program, owner), program.field_bound_count),
+                false -> find(program, owner, variant, left.arg_b, right.arg_b, program.field_bound_count)
+            }
+        }
     }
+
+    machine find_indexed(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        variant: u64,
+        first: u32,
+        second: u32,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool
+        terminates by budget
+    {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.field_bounds.length {
+            true -> false,
+            false -> {
+                let bound: |ir|::FieldBound = program.field_bounds[slot_one_based - 1u64];
+                transition bound.owner == owner && (bound.sufficient_case as u64) == variant && bound.depth == 1 && ((bound.offsets[0] == first
+                        && bound.equal_field == (second as u64) + 1) || (bound.offsets[0] == second && bound.equal_field == (first as u64) + 1)) {
+                    true -> true,
+                    false -> find_indexed(program, owner, variant, first, second, |ir|::next_field_bound_for_owner(program, slot_one_based), budget - 1u64)
+                }
+            }
+        }
+    }
+
     machine find(
         program: @|ir|::LoweredProgram,
         owner: u32,

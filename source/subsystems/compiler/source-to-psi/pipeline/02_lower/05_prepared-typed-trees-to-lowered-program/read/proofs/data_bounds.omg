@@ -11,28 +11,14 @@ public machine retain(
     program: @mutable |ir|::LoweredProgram,
     bound: |ir|::FieldBound
 ) {
-    let index: u64 = program.field_bound_count;
-    transition index < program.field_bounds.length {
-        true -> {
-            program.field_bounds[index] = bound;
-            program.field_bound_count = index + 1;
-        },
-        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, bound.owner)
-    }
+    _ = |ir|::append_field_bound(program, bound);
 }
 
 public machine retain_param_field(
     program: @mutable |ir|::LoweredProgram,
     bound: |ir|::ParameterFieldBound
 ) {
-    let index: u64 = program.param_field_bound_count;
-    transition index < program.param_field_bounds.length {
-        true -> {
-            program.param_field_bounds[index] = bound;
-            program.param_field_bound_count = index + 1;
-        },
-        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, bound.param_local)
-    }
+    _ = |ir|::append_param_field_bound(program, bound);
 }
 
 // If self has this exact case, the membership holds without evaluating

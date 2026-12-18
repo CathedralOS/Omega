@@ -298,3 +298,119 @@ public machine test_lowered_program_comparison_and_crash_route_indices(
     require_true(|lpir|::first_comparison_for_owner(@bufs.program, 0u64) == 0u64);
     require_true(|lpir|::first_crash_route_for_machine(@bufs.program, 1u32) == 0u64);
 }
+
+public machine test_lowered_program_field_and_param_field_bound_indices(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(@mutable bufs.program);
+    let m1: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
+    let m2: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
+    require_true(m1 == 1u32 && m2 == 2u32);
+    require_true(|lpir|::field_bound_index_ready(@bufs.program));
+    require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
+
+    // Interleaved field bounds including colliding low-byte owners (10 and 266 share bucket 10)
+    // and an unrelated owner (20) verify bucket isolation and FIFO slot order.
+    require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 10u32, depth: 1u64, upper: true, endpoint: 50u64,.. }));
+    require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 20u32, depth: 1u64, lower: true, endpoint: 1u64,.. }));
+    require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 266u32, depth: 1u64, upper: true, endpoint: 99u64,.. }));
+    require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 10u32, depth: 1u64, lower: true, endpoint: 5u64,.. }));
+    require_true(|lpir|::field_bound_index_ready(@bufs.program));
+
+    let fb0: u64 = |lpir|::first_field_bound_for_owner(@bufs.program, 10u32);
+    let fb1: u64 = |lpir|::next_field_bound_for_owner(@bufs.program, fb0);
+    let fb2: u64 = |lpir|::next_field_bound_for_owner(@bufs.program, fb1);
+    let fb3: u64 = |lpir|::next_field_bound_for_owner(@bufs.program, fb2);
+    require_true(fb0 == 1u64 && fb1 == 3u64 && fb2 == 4u64 && fb3 == 0u64);
+    let fb20: u64 = |lpir|::first_field_bound_for_owner(@bufs.program, 20u32);
+    require_true(fb20 == 2u64 && |lpir|::next_field_bound_for_owner(@bufs.program, fb20) == 0u64);
+    require_true(|lpir|::first_field_bound_for_owner(@bufs.program, 30u32) == 0u64);
+
+    // Direct field_bounds mutation invalidates readiness; rebuild restores it.
+    bufs.program.field_bounds[4u64] = |lpir|::FieldBound { owner: 20u32, depth: 1u64, upper: true, endpoint: 42u64, .. };
+    bufs.program.field_bound_count = 5u64;
+    require_true(!|lpir|::field_bound_index_ready(@bufs.program));
+    |lpir|::rebuild_field_bound_index(@mutable bufs.program);
+    require_true(|lpir|::field_bound_index_ready(@bufs.program));
+    require_true(|lpir|::next_field_bound_for_owner(@bufs.program, |lpir|::first_field_bound_for_owner(@bufs.program, 20u32)) == 5u64);
+
+    // Interleaved param_field_bounds verify per-machine FIFO order.
+    require_true(|lpir|::append_param_field_bound(
+        @mutable bufs.program,
+        |lpir|::ParameterFieldBound {
+            owner: 0u64,
+            param_local: 1u32,
+            depth: 1u64,
+            upper: true,
+            endpoint: 10u64,
+            ..
+        }
+    ));
+    require_true(|lpir|::append_param_field_bound(
+        @mutable bufs.program,
+        |lpir|::ParameterFieldBound {
+            owner: 1u64,
+            param_local: 2u32,
+            depth: 1u64,
+            lower: true,
+            endpoint: 2u64,
+            ..
+        }
+    ));
+    require_true(|lpir|::append_param_field_bound(
+        @mutable bufs.program,
+        |lpir|::ParameterFieldBound {
+            owner: 0u64,
+            param_local: 1u32,
+            depth: 1u64,
+            lower: true,
+            endpoint: 1u64,
+            ..
+        }
+    ));
+    require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
+    let p0: u64 = |lpir|::first_param_field_bound_for_owner(@bufs.program, 0u64);
+    let p0_next: u64 = |lpir|::next_param_field_bound_for_owner(@bufs.program, p0);
+    require_true(p0 == 1u64 && p0_next == 3u64 && |lpir|::next_param_field_bound_for_owner(@bufs.program, p0_next) == 0u64);
+    let p1: u64 = |lpir|::first_param_field_bound_for_owner(@bufs.program, 1u64);
+    require_true(p1 == 2u64 && |lpir|::next_param_field_bound_for_owner(@bufs.program, p1) == 0u64);
+
+    // Direct param_field_bounds mutation invalidates readiness; rebuild restores it.
+    bufs.program.param_field_bounds[3u64] = |lpir|::ParameterFieldBound {
+        owner: 1u64,
+        param_local: 2u32,
+        depth: 1u64,
+        upper: true,
+        endpoint: 8u64,
+        ..
+    };
+    bufs.program.param_field_bound_count = 4u64;
+    require_true(!|lpir|::param_field_bound_index_ready(@bufs.program));
+    |lpir|::rebuild_param_field_bound_index(@mutable bufs.program);
+    require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
+    require_true(|lpir|::next_param_field_bound_for_owner(@bufs.program, |lpir|::first_param_field_bound_for_owner(@bufs.program, 1u64)) == 4u64);
+
+    // Out-of-range owner keeps param_field_bound_index_ready false so Stage 06 runs its refusal scan.
+    require_true(|lpir|::append_param_field_bound(
+        @mutable bufs.program,
+        |lpir|::ParameterFieldBound {
+            owner: 5u64,
+            param_local: 1u32,
+            depth: 1u64,
+            upper: true,
+            endpoint: 10u64,
+            ..
+        }
+    ));
+    require_true(!|lpir|::param_field_bound_index_ready(@bufs.program));
+
+    // Epoch bump via init_lowered_program clears both chains in O(1).
+    |lpir|::init_lowered_program(@mutable bufs.program);
+    require_true(|lpir|::field_bound_index_ready(@bufs.program));
+    require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
+    require_true(|lpir|::first_field_bound_for_owner(@bufs.program, 10u32) == 0u64);
+    require_true(|lpir|::first_param_field_bound_for_owner(@bufs.program, 0u64) == 0u64);
+}

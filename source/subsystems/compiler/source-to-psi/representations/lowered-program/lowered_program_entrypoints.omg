@@ -46,6 +46,18 @@ public machine comparison_index_ready(
     |ir|::comparison_index_ready(program)
 }
 
+public machine field_bound_index_ready(
+    program: @|ir|::LoweredProgram
+) -> bool {
+    |ir|::field_bound_index_ready(program)
+}
+
+public machine param_field_bound_index_ready(
+    program: @|ir|::LoweredProgram
+) -> bool {
+    |ir|::param_field_bound_index_ready(program)
+}
+
 public machine crash_route_index_ready(
     program: @|ir|::LoweredProgram,
     require_unconditional: bool
