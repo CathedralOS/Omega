@@ -797,9 +797,17 @@ impl Qualifications {
         domains: &[crate::side_table_lowering::access::IssuedDomain],
         declarations: &[crate::side_table_lowering::PlannedDeclaration],
         records: &arena::IdTable<StructuralTypeId, crate::body::RecordType>,
+        structural_types: &mut [terminal_psi::StructuralTypeDeclaration],
     ) -> Checked<()> {
-        use crate::side_table_lowering::access::RouteKind;
+        use crate::side_table_lowering::access::{AccessRule, Issuer, PolicyRegion, RouteKind};
         let foreign = |detail| identity(diagnostic, detail);
+        let unsupported = || {
+            refuse(
+                diagnostic,
+                Construct::Machine,
+                Unserved::Contract("runtime contract membership governed by an access policy"),
+            )
+        };
         for domain in domains {
             let semantic_domain = self.next_semantic_domain(&foreign)?;
             let label = &domain.name;
@@ -808,44 +816,58 @@ impl Qualifications {
             for issuer in &domain.routes {
                 let name = self.identities.intern(&issuer.name);
                 let declaration = NominalDeclarationIdentity::new(name);
-                let route = match issuer.kind {
+                match issuer.kind {
                     RouteKind::Exact => {
-                        let (semantic, machine_identity) = match issuer.bodies.as_slice() {
-                            [body] => declarations
-                                .get(body.get() as usize - 1)
-                                .filter(|declaration| declaration.machine_id() == *body)
-                                .ok_or_else(|| foreign("missing issuer declaration"))?
-                                .identities(&mut self.identities),
-                            [] => {
-                                let path = format!("side_table::unselected::{}", issuer.name);
-                                (
-                                    self.identities.intern(&path),
-                                    self.identities.intern(&format!("machine {path}")),
-                                )
+                        if issuer.bodies.is_empty() {
+                            let path = format!("side_table::unselected::{}", issuer.name);
+                            let semantic = self.identities.intern(&path);
+                            let machine_identity =
+                                self.identities.intern(&format!("machine {path}"));
+                            ordered.push((
+                                StructuralEstablishmentRoute::ExactMachine {
+                                    declaration: NominalDeclarationIdentity::new(semantic),
+                                    machine_identity,
+                                },
+                                Vec::new(),
+                            ));
+                        } else {
+                            for &body in &issuer.bodies {
+                                let (semantic, machine_identity) = declarations
+                                    .get(body.get() as usize - 1)
+                                    .filter(|declaration| declaration.machine_id() == body)
+                                    .ok_or_else(|| foreign("missing issuer declaration"))?
+                                    .identities(&mut self.identities);
+                                ordered.push((
+                                    StructuralEstablishmentRoute::ExactMachine {
+                                        declaration: NominalDeclarationIdentity::new(semantic),
+                                        machine_identity,
+                                    },
+                                    vec![body],
+                                ));
                             }
-                            _ => return Err(foreign("ambiguous exact issuer")),
-                        };
-                        StructuralEstablishmentRoute::ExactMachine {
-                            declaration: NominalDeclarationIdentity::new(semantic),
-                            machine_identity,
                         }
                     }
                     RouteKind::Requirement { boundary: true } => {
-                        StructuralEstablishmentRoute::BoundaryRequirement {
-                            declaration: NominalDeclarationIdentity::new(
-                                self.identities.intern(&format!("{}::entry", issuer.name)),
-                            ),
-                            requirement_identity: name,
-                        }
+                        ordered.push((
+                            StructuralEstablishmentRoute::BoundaryRequirement {
+                                declaration: NominalDeclarationIdentity::new(
+                                    self.identities.intern(&format!("{}::entry", issuer.name)),
+                                ),
+                                requirement_identity: name,
+                            },
+                            issuer.bodies.clone(),
+                        ));
                     }
                     RouteKind::Requirement { boundary: false } => {
-                        StructuralEstablishmentRoute::CheckedRequirement {
-                            declaration,
-                            requirement_identity: name,
-                        }
+                        ordered.push((
+                            StructuralEstablishmentRoute::CheckedRequirement {
+                                declaration,
+                                requirement_identity: name,
+                            },
+                            issuer.bodies.clone(),
+                        ));
                     }
-                };
-                ordered.push((route, &issuer.bodies));
+                }
             }
             ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
             if ordered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -859,9 +881,63 @@ impl Qualifications {
                 issuers.extend(bodies.iter().map(|&body| (body, ordinal)));
                 routes.push(route);
             }
+            let has_operation_rules = !domain.readers.is_empty() || !domain.writers.is_empty();
+            let bind_callers = |identities: &mut TerminalIdentityTableBuilder,
+                                callers: &[Issuer]|
+             -> Checked<
+                Vec<(
+                    schema_reflection::CallableDescription,
+                    StructuralEstablishmentRoute,
+                )>,
+            > {
+                let mut bound = Vec::with_capacity(callers.len());
+                for caller in callers {
+                    let name = identities.intern(&caller.name);
+                    let (description, route) = match caller.kind {
+                        RouteKind::Requirement { boundary: true } => (
+                            (
+                                true,
+                                [
+                                    format!("side_table::boundary::{}", caller.name).into_bytes(),
+                                    caller.name.as_bytes().to_vec(),
+                                    b"side-table-v1".to_vec(),
+                                ],
+                            ),
+                            StructuralEstablishmentRoute::BoundaryRequirement {
+                                declaration: NominalDeclarationIdentity::new(
+                                    identities.intern(&format!("{}::entry", caller.name)),
+                                ),
+                                requirement_identity: name,
+                            },
+                        ),
+                        RouteKind::Requirement { boundary: false } => (
+                            (
+                                true,
+                                [
+                                    caller.name.as_bytes().to_vec(),
+                                    caller.name.as_bytes().to_vec(),
+                                    b"side-table-v1".to_vec(),
+                                ],
+                            ),
+                            StructuralEstablishmentRoute::CheckedRequirement {
+                                declaration: NominalDeclarationIdentity::new(name),
+                                requirement_identity: name,
+                            },
+                        ),
+                        RouteKind::Exact => return Err(unsupported()),
+                    };
+                    bound.push((description, route));
+                }
+                bound.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+                bound.dedup_by(|left, right| left.0 == right.0);
+                Ok(bound)
+            };
             let proposition = domain.predicate.clone();
             match domain.carrier {
                 ValueType::Scalar(carrier, _) => {
+                    if has_operation_rules {
+                        return Err(unsupported());
+                    }
                     let id = ScalarDomainId::new(self.catalog.domains.len() as u64 + 1)
                         .ok_or_else(|| foreign("scalar domain identity overflow"))?;
                     self.catalog.domains.push(ScalarDomainDeclaration {
@@ -889,6 +965,172 @@ impl Qualifications {
                         .get(carrier)
                         .ok_or_else(|| foreign("missing domain carrier"))?;
                     let subject_identity = self.identities.intern(&record.identity);
+                    let access_policy = if has_operation_rules {
+                        use schema_reflection::{
+                            DeclarationDescription, FieldDescription, SchemaNode, SchemaNodeHandle,
+                            SchemaQueryAuthority, SchemaShape, SemanticSchemaGraph,
+                        };
+                        let carrier_type = structural_types
+                            .iter_mut()
+                            .find(|ty| ty.id == carrier)
+                            .ok_or_else(|| foreign("missing structural carrier declaration"))?;
+                        if carrier_type.declaration_identity
+                            == terminal_psi::TerminalIdentityIndex::ABSENT
+                        {
+                            carrier_type.declaration_identity = carrier_type.identity;
+                        }
+                        let terminal_psi::StructuralTypeShape::Record { fields, .. } =
+                            &mut carrier_type.shape
+                        else {
+                            return Err(unsupported());
+                        };
+                        for field in fields.iter_mut() {
+                            if field.declaration_identity
+                                == terminal_psi::TerminalIdentityIndex::ABSENT
+                            {
+                                field.declaration_identity = field.identity;
+                            }
+                        }
+                        let mut nodes = vec![SchemaNode::Invalid];
+                        let root = SchemaNodeHandle::from_index(1);
+                        nodes.push(SchemaNode::Declaration(DeclarationDescription {
+                            owner_identity: record.identity.clone(),
+                            identity_is_hermetic: true,
+                            name: record.identity.clone(),
+                            shape: SchemaShape::Record,
+                            supply: String::new(),
+                            multiplicity: match record.multiplicity {
+                                terminal_psi::StructuralMultiplicity::Unrestricted => "copy",
+                                terminal_psi::StructuralMultiplicity::Affine => "affine",
+                                terminal_psi::StructuralMultiplicity::Linear => "linear",
+                            }
+                            .to_owned(),
+                            type_parameters: Vec::new(),
+                            lifetime_parameters: Vec::new(),
+                            application_identity: Some(record.identity.clone()),
+                            parameter_references: Vec::new(),
+                            members: Vec::new(),
+                            retired_identities: Vec::new(),
+                        }));
+                        let mut member_handles = Vec::new();
+                        let mut field_coords = Vec::new();
+                        let mut position = 0u32;
+                        for field in record.fields() {
+                            let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+                            nodes.push(SchemaNode::Field(FieldDescription {
+                                name: field.identity.clone(),
+                                member_identity: field.identity.clone(),
+                                declaration_position: position,
+                                stable_number: None,
+                                qualified_type: String::new(),
+                                nominal_references: Vec::new(),
+                                owner_case: SchemaNodeHandle::invalid(),
+                                erased: false,
+                            }));
+                            position += 1;
+                            member_handles.push(handle);
+                            let field_id = self.identities.intern(&field.identity);
+                            field_coords.push((
+                                field.identity.as_str(),
+                                handle,
+                                Some(vec![terminal_psi::StructuralPathSegment::Field(field_id)]),
+                            ));
+                        }
+                        for erased in &record.erased {
+                            if erased.case.is_some() {
+                                return Err(unsupported());
+                            }
+                            let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+                            nodes.push(SchemaNode::Field(FieldDescription {
+                                name: erased.identity.clone(),
+                                member_identity: erased.identity.clone(),
+                                declaration_position: position,
+                                stable_number: None,
+                                qualified_type: String::new(),
+                                nominal_references: Vec::new(),
+                                owner_case: SchemaNodeHandle::invalid(),
+                                erased: true,
+                            }));
+                            position += 1;
+                            member_handles.push(handle);
+                            field_coords.push((erased.identity.as_str(), handle, None));
+                        }
+                        if let SchemaNode::Declaration(decl) = &mut nodes[root.index()] {
+                            decl.members = member_handles;
+                        }
+                        let schema = SemanticSchemaGraph::from_nodes(
+                            nodes,
+                            root,
+                            SchemaQueryAuthority::OwningScope {
+                                requester_identity: record.identity.clone(),
+                            },
+                            b"side-table-v1".to_vec(),
+                        )
+                        .map_err(|_| unsupported())?;
+                        let bind_rules = |identities: &mut TerminalIdentityTableBuilder,
+                                          rules: &[AccessRule]|
+                         -> Checked<
+                            Vec<(
+                                (
+                                    SchemaNodeHandle,
+                                    Option<Vec<terminal_psi::StructuralPathSegment>>,
+                                ),
+                                Vec<(
+                                    schema_reflection::CallableDescription,
+                                    StructuralEstablishmentRoute,
+                                )>,
+                            )>,
+                        > {
+                            let mut rows = Vec::with_capacity(rules.len());
+                            for rule in rules {
+                                let region = match &rule.region {
+                                    PolicyRegion::Subject => (root, Some(Vec::new())),
+                                    PolicyRegion::Field { field, .. } => {
+                                        let &(_, handle, ref path) = field_coords
+                                            .iter()
+                                            .find(|(name, _, _)| *name == field.as_str())
+                                            .ok_or_else(unsupported)?;
+                                        (handle, path.clone())
+                                    }
+                                };
+                                let callers = bind_callers(identities, &rule.callers)?;
+                                rows.push((region, callers));
+                            }
+                            rows.sort_unstable_by(|left, right| {
+                                left.0.0.cmp(&right.0.0).then_with(|| {
+                                    left.1
+                                        .iter()
+                                        .map(|caller| &caller.0)
+                                        .cmp(right.1.iter().map(|caller| &caller.0))
+                                })
+                            });
+                            rows.dedup_by(|left, right| {
+                                left.0.0 == right.0.0
+                                    && left.1.len() == right.1.len()
+                                    && left.1.iter().zip(&right.1).all(|(a, b)| a.0 == b.0)
+                            });
+                            Ok(rows)
+                        };
+                        let issuance = (domain.restricted
+                            && domain
+                                .routes
+                                .iter()
+                                .all(|route| !matches!(route.kind, RouteKind::Exact)))
+                        .then(|| bind_callers(&mut self.identities, &domain.routes))
+                        .transpose()?;
+                        let readers = bind_rules(&mut self.identities, &domain.readers)?;
+                        let writers = bind_rules(&mut self.identities, &domain.writers)?;
+                        Some(terminal_psi::StructuralDomainAccessPlan {
+                            schema,
+                            issuance,
+                            readers,
+                            writers,
+                            observations: Vec::new(),
+                            reach: access_vocabulary::BoundaryReach::from_services([]),
+                        })
+                    } else {
+                        None
+                    };
                     self.structural.push(StructuralDomainDeclaration {
                         id,
                         carrier,
@@ -902,7 +1144,7 @@ impl Qualifications {
                         }),
                         complete_predicate_theory: true,
                         required_memberships: Some(Vec::new()),
-                        access_policy: None,
+                        access_policy,
                         establishment_routes: domain.restricted.then_some(routes),
                         byte_predicate: None,
                         content_projection: domain

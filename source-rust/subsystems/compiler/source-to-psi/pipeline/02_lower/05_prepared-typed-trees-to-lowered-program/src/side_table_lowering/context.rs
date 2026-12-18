@@ -312,7 +312,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) layout_observations: Vec<(StructuralTypeId, terminal_psi::LayoutMeasurement)>,
     /// Issued domains appearing in lowered types and casts. Contract-only
     /// occurrences are collected from the completed signatures.
-    pub(super) issued_domains: Vec<crate::body::DomainInstance>,
+    pub(super) issued_domains: Vec<(crate::body::DomainInstance, Option<crate::body::ValueType>)>,
     pub(super) content_projectors: Vec<(SymbolId, SymbolId, &'a Machine)>,
     pub(super) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
     pub(super) views: Vec<crate::read::access_views::ReadAccessView>,

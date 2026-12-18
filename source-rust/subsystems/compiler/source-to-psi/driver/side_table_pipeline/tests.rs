@@ -4657,3 +4657,168 @@ public machine check_sat_sub(a: u64, b: u64) -> u64
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn named_access_policy_rules_and_generic_domain_twins() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp_dir = std::env::temp_dir().join(format!("omega_named_access_policy_twins_{unique}"));
+    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let publish_inline = |name: &str,
+                          src: &str|
+     -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+        let entry = temp_dir.join(format!("{name}.omg"));
+        std::fs::write(&entry, src).expect("write test case");
+        let import_roots = super::SideTableImportRoots::with_library_root(&library);
+        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )?;
+        let produced = publish_syntax_via_side_tables(request)?;
+        assert!(produced.evidence().is_some());
+        produced.into_portable_publication().map_err(|error| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "additive portable publication seal failed: {error:?}"
+            ))]
+        })
+    };
+
+    let positive_cursor = r#"
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+
+public data Cursor {
+    handle: u64;
+    offset: u64;
+}
+
+public domain Cursor::Open access CursorAccess;
+CursorAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only { routes: [|reflect|::callable(Store::open)] }
+        );
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(Store::next)]);
+        |access|::allow_writers(@mutable plan, |reflect|::field(Cursor::handle), []);
+        |access|::allow_readers(
+            @mutable plan,
+            |reflect|::field(Cursor::handle),
+            [|reflect|::callable(Store::next), |reflect|::callable(Store::close)]
+        );
+        plan
+    }
+}
+
+public boundary trait Store {
+    machine open() -> Cursor in Cursor::Open reaches none;
+    machine next(cursor: @mutable Cursor in Cursor::Open) -> u64 reaches none;
+    machine close(cursor: Cursor in Cursor::Open) reaches none;
+}
+
+public machine main(cursor: Cursor in Cursor::Open) -> u64 {
+    cursor.offset
+}
+"#;
+    let artifact = publish_inline("positive_cursor", positive_cursor).unwrap_or_else(|errors| {
+        panic!("positive named AccessPolicy cursor must publish: {errors:?}")
+    });
+    assert_sealed_psi_artifact(&artifact);
+    let cursor_domain = artifact
+        .view()
+        .module()
+        .types
+        .structural_domains
+        .iter()
+        .find(|domain| domain.access_policy.is_some())
+        .expect("Cursor::Open must publish a StructuralDomainAccessPlan");
+    let plan = cursor_domain.access_policy.as_ref().unwrap();
+    assert_eq!(plan.readers.len(), 1);
+    assert_eq!(plan.writers.len(), 2);
+
+    let negative_unauthorized_read = positive_cursor.replace("cursor.offset", "cursor.handle");
+    let read_errors = publish_inline("negative_read", &negative_unauthorized_read)
+        .expect_err("unauthorized read of sealed Cursor::handle must be refused");
+    assert!(
+        !read_errors.is_empty(),
+        "expected refusal for unauthorized Cursor::handle read"
+    );
+
+    let negative_unauthorized_write = positive_cursor.replace(
+        "public machine main(cursor: Cursor in Cursor::Open) -> u64 {\n    cursor.offset\n}",
+        "public machine main(cursor: Cursor in Cursor::Open) -> u64 {\n    mutable local_cursor: Cursor in Cursor::Open = move cursor;\n    local_cursor.offset = 1;\n    local_cursor.offset\n}",
+    );
+    let write_errors = publish_inline("negative_write", &negative_unauthorized_write)
+        .expect_err("unauthorized write to sealed Cursor must be refused");
+    assert!(
+        !write_errors.is_empty(),
+        "expected refusal for unauthorized Cursor write"
+    );
+
+    let negative_wrong_owner = format!(
+        "public data Other {{ handle: u64; }}\n{}",
+        positive_cursor.replace("Cursor::handle", "Other::handle")
+    );
+    let owner_errors = publish_inline("negative_owner", &negative_wrong_owner)
+        .expect_err("field rule naming another data type must fail closed");
+    assert!(
+        !owner_errors.is_empty(),
+        "expected fail-closed refusal for mismatched field owner"
+    );
+
+    let positive_generic = r#"
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+
+public data Box<T> {
+    value: u64;
+}
+
+public BoxLiveAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only { routes: [|reflect|::callable(make)] }
+        );
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+public domain<T> Box<T>::Live<T> access BoxLiveAccess;
+
+public machine make<T>(v: u64) -> Box<T> in Live<T> {
+    let boxed: Box<T> = Box { value: v };
+    boxed as +Box::Live<T>
+}
+
+public machine main() -> u64 {
+    let boxed: Box<u64> in Box::Live<u64> = make::<u64>(7);
+    boxed.value
+}
+"#;
+    let generic_artifact =
+        publish_inline("positive_generic", positive_generic).unwrap_or_else(|errors| {
+            panic!("positive generic AccessPolicy domain must publish: {errors:?}")
+        });
+    assert_sealed_psi_artifact(&generic_artifact);
+
+    let negative_generic_forge = positive_generic.replace(
+        "let boxed: Box<u64> in Box::Live<u64> = make::<u64>(7);",
+        "let raw: Box<u64> = Box { value: 7 };\n    let boxed: Box<u64> in Box::Live<u64> = raw as +Box::Live<u64>;",
+    );
+    let forge_errors = publish_inline("negative_generic_forge", &negative_generic_forge)
+        .expect_err("unauthorized issuer for generic Box::Live<u64> must be refused");
+    assert!(
+        !forge_errors.is_empty(),
+        "expected Stage 06 refusal for unauthorized generic issuer"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

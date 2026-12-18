@@ -5005,12 +5005,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .collect::<Vec<_>>()
                             .join("::");
                         let raw = raw.as_str();
-                        let name = operand
+                        let definition = operand
                             .result
-                            .and_then(|ty| super::access::carrier_domain(self.context, ty, raw))
-                            .map_or(raw, |definition| {
-                                definition.name.as_str(self.context.syntax)
-                            });
+                            .and_then(|ty| super::access::carrier_domain(self.context, ty, raw));
+                        let name = definition.map_or(raw, |definition| {
+                            definition.name.as_str(self.context.syntax)
+                        });
                         let routed = super::access::application(
                             self.context,
                             self.machine_id,
@@ -5018,7 +5018,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             operand.result,
                         )?;
                         if !routed.is_empty() {
-                            if !cast.semantic_domain_arguments.is_empty() {
+                            if !cast.semantic_domain_arguments.is_empty()
+                                && !definition.is_some_and(|definition| {
+                                    super::access::generic_type_domain_matches(
+                                        self.context,
+                                        definition,
+                                        cast.semantic_domain_arguments.len(),
+                                    )
+                                })
+                            {
                                 return Err(super::access::unsupported(self.machine_id));
                             }
                             let carrier = operand

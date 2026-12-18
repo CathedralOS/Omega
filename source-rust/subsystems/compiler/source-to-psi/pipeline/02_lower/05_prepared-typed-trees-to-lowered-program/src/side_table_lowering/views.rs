@@ -11,7 +11,7 @@ use crate::body::{
 use crate::read::access_views::{
     ReadAccessView, ReadAccessViewField, publication, register_accessor_boundary,
 };
-pub(super) use policy::issuer_plan;
+pub(super) use policy::{issuer_plan, policy_plan};
 use semantic_vocabulary::{MachineId, SemanticDomainId, StructuralTypeId};
 use syntax_trees::expression::{ExpressionNode, TableCallExpression};
 use syntax_trees::item::Item;
@@ -98,7 +98,7 @@ pub(super) fn placed(
     let Some(policy) = definition.access_policy.as_deref() else {
         return Ok(None);
     };
-    if policy.application.is_some() || issuer_plan(context, policy).is_some() {
+    if policy.application.is_some() || policy_plan(context, policy).is_some() {
         return Ok(None);
     }
     let fail = || unsupported(machine);

@@ -28,50 +28,125 @@ pub(in crate::side_table_lowering) fn issuer_plan(
     context: &SideTableContext<'_>,
     policy: &syntax_trees::expression::StaticMachineArgument,
 ) -> Option<super::super::access::Issuance> {
+    let plan = policy_plan(context, policy)?;
+    (plan.readers.is_empty() && plan.writers.is_empty()).then_some(plan.issuance)
+}
+
+/// Recognize an issuance + reader/writer `AccessPolicy` plan without `observe`.
+pub(in crate::side_table_lowering) fn policy_plan(
+    context: &SideTableContext<'_>,
+    policy: &syntax_trees::expression::StaticMachineArgument,
+) -> Option<super::super::access::AccessPolicyPlan> {
     let [alias] = policy.path.as_ref() else {
         return None;
     };
     policy.application.is_none().then_some(())?;
-    Plan(context).issuance(alias)
+    Plan(context).policy_plan(alias)
 }
 
 impl<'ctx> Plan<'_, 'ctx> {
-    fn issuance(&self, alias: &Identifier) -> Option<super::super::access::Issuance> {
-        use super::super::access::Issuance;
+    fn region(
+        &self,
+        value: ExpressionHandle,
+        parameter: &str,
+    ) -> Option<super::super::access::PolicyRegion> {
+        use super::super::access::PolicyRegion;
+        if self.local(value, parameter).is_some() {
+            return Some(PolicyRegion::Subject);
+        }
+        if let Some([schema]) = self.fields(value, "AccessRegion::Subject", ["schema"]) {
+            self.local(schema, parameter)?;
+            return Some(PolicyRegion::Subject);
+        }
+        let [field_arg] = self.arguments(value, REFLECT, "field")? else {
+            return None;
+        };
+        let path = self.name(*field_arg)?;
+        let syntax = self.0.syntax;
+        let (owner, field) = match path {
+            [owner, member] => (owner.as_str(syntax), member.as_str(syntax)),
+            [qualified] => qualified.as_str(syntax).split_once("::")?,
+            _ => return None,
+        };
+        Some(PolicyRegion::Field {
+            owner: owner.to_owned(),
+            field: field.to_owned(),
+        })
+    }
+
+    fn policy_plan(&self, alias: &Identifier) -> Option<super::super::access::AccessPolicyPlan> {
+        use super::super::access::{AccessPolicyPlan, Issuance};
+        use language_core::ReferenceAccess;
+        let syntax = self.0.syntax;
         let (parameter, statements) = self.body(alias, "AccessPolicy", "")?;
+        let mut readers = Vec::new();
+        let mut writers = Vec::new();
         let value = match statements {
             [result] => self.result(*result)?,
-            [binding, result] => {
-                let StatementNode::LocalData(plan) = self.0.syntax.statements.statement(*binding)
-                else {
+            [binding, rules @ .., result] => {
+                let StatementNode::LocalData(plan) = syntax.statements.statement(*binding) else {
                     return None;
                 };
-                self.local(self.result(*result)?, plan.name.as_str(self.0.syntax))?;
+                let plan_name = plan.name.as_str(syntax);
+                self.local(self.result(*result)?, plan_name)?;
+                if !rules.is_empty() && !plan.is_mutable {
+                    return None;
+                }
+                for &statement in rules {
+                    let StatementNode::Call(call) = syntax.statements.statement(statement) else {
+                        return None;
+                    };
+                    let (is_writer, args) = if let Some(args) =
+                        self.arguments(call.expression, ACCESS, "allow_writers")
+                    {
+                        (true, args)
+                    } else if let Some(args) =
+                        self.arguments(call.expression, ACCESS, "allow_readers")
+                    {
+                        (false, args)
+                    } else {
+                        return None;
+                    };
+                    let [target, region_expr, callers_expr] = args else {
+                        return None;
+                    };
+                    self.borrow(*target, ReferenceAccess::Mutable, plan_name)?;
+                    let region = self.region(*region_expr, parameter)?;
+                    let ExpressionNode::ArrayLiteral(elements) = self.node(*callers_expr)? else {
+                        return None;
+                    };
+                    let callers = syntax.expressions.expression_handles(*elements).to_vec();
+                    if is_writer {
+                        writers.push((region, callers));
+                    } else {
+                        readers.push((region, callers));
+                    }
+                }
                 plan.initial_value
             }
             _ => return None,
         };
-        let [schema, issuance] = self.arguments(value, ACCESS, "new_plan")? else {
+        let [schema, issuance_expr] = self.arguments(value, ACCESS, "new_plan")? else {
             return None;
         };
-        self.borrow(*schema, language_core::ReferenceAccess::Shared, parameter)?;
-        if self
-            .variant(*issuance, "Issuance", "Unrestricted")
+        self.borrow(*schema, ReferenceAccess::Shared, parameter)?;
+        let issuance = if self
+            .variant(*issuance_expr, "Issuance", "Unrestricted")
             .is_some()
         {
-            return Some(Issuance::Unrestricted);
-        }
-        let [routes] = self.fields(*issuance, "Issuance::Only", ["routes"])?;
-        let ExpressionNode::ArrayLiteral(elements) = self.node(routes)? else {
-            return None;
+            Issuance::Unrestricted
+        } else {
+            let [routes] = self.fields(*issuance_expr, "Issuance::Only", ["routes"])?;
+            let ExpressionNode::ArrayLiteral(elements) = self.node(routes)? else {
+                return None;
+            };
+            Issuance::Only(syntax.expressions.expression_handles(*elements).to_vec())
         };
-        Some(Issuance::Only(
-            self.0
-                .syntax
-                .expressions
-                .expression_handles(*elements)
-                .to_vec(),
-        ))
+        Some(AccessPolicyPlan {
+            issuance,
+            readers,
+            writers,
+        })
     }
 
     /// The unnamed-slot record case of normalized_schema_report_fingerprint.
