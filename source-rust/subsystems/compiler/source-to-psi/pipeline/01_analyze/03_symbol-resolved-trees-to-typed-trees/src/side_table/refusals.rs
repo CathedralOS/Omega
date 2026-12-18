@@ -376,7 +376,7 @@ impl SideTableTyper<'_> {
                     && found_row.kind == TypeKind::Data
                 {
                     let receiving = match destination {
-                        Destination::Local => "the local it initializes",
+                        Destination::Local(_) => "the local it initializes",
                         Destination::Argument => "the parameter it is passed for",
                         Destination::ArrayElement => "the array element it initializes",
                         _ => place,
