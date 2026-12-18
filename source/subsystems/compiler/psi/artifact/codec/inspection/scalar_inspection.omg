@@ -635,7 +635,9 @@ machine check_calls(
                 true -> {
                     let derived: |ranges|::ScalarInterval = |scalar|::result_interval(
                         bytes,
-                        caller.body.requirements,
+                        @caller.body,
+                        @summary.blocks,
+                        arguments,
                         caller_params,
                         @caller_ops[..operation_index],
                         caller_ops[operation_index]
