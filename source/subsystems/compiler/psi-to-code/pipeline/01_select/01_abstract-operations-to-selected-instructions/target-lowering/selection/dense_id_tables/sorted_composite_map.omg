@@ -97,30 +97,32 @@ public machine sorted_composite_map_is_strictly_ascending(
 
 machine sorted_composite_binary_search_loop(
     entries: @[SortedCompositeEntry],
-    low_bound: u64,
     high_bound: u64,
-    target_key: CompositeKey,
-    remaining_steps: u64
+    low_bound: u64,
+    remaining_span: u64,
+    target_key: CompositeKey
 ) -> BinarySearchResult
-    requires low_bound <= high_bound && high_bound <= entries.length
+    requires high_bound <= entries.length && low_bound <= high_bound && remaining_span <= high_bound - low_bound
     ensures result.index <= high_bound
     ensures !result.found || result.index < high_bound
-    terminates by remaining_steps
+    terminates by remaining_span
 {
-    match remaining_steps == 0u64 || low_bound == high_bound {
+    match remaining_span == 0u64 {
         true -> BinarySearchResult { found: false, index: low_bound },
         false -> {
-            let midpoint: u64 = low_bound + (high_bound - low_bound) / 2u64;
-            match midpoint < high_bound {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= high_bound - low_bound {
                 false -> BinarySearchResult { found: false, index: low_bound },
                 true -> {
+                    let midpoint: u64 = low_bound + half_span;
                     let midpoint_key: CompositeKey = entries[midpoint].key;
                     match composite_key_equal(midpoint_key, target_key) {
                         true -> BinarySearchResult { found: true, index: midpoint },
                         false ->
                             match composite_key_less(midpoint_key, target_key) {
-                                true -> sorted_composite_binary_search_loop(entries, midpoint + 1u64, high_bound, target_key, remaining_steps - 1u64),
-                                false -> sorted_composite_binary_search_loop(entries, low_bound, midpoint, target_key, remaining_steps - 1u64)
+                                true ->
+                                    sorted_composite_binary_search_loop(entries, high_bound, midpoint + 1u64, (remaining_span - half_span) - 1u64, target_key),
+                                false -> sorted_composite_binary_search_loop(entries, high_bound, low_bound, half_span, target_key)
                             }
                     }
                 }
@@ -137,7 +139,7 @@ public machine sorted_composite_map_get(
     match header.entry_count <= entries.length && sorted_composite_map_is_strictly_ascending(header, entries) {
         false -> |map_table|::DenseIdLookupResult { found: false, payload: 0u64 },
         true -> {
-            let search: BinarySearchResult = sorted_composite_binary_search_loop(entries, 0u64, header.entry_count, target_key, 65u64);
+            let search: BinarySearchResult = sorted_composite_binary_search_loop(entries, header.entry_count, 0u64, header.entry_count, target_key);
             match search.found && search.index < entries.length {
                 false -> |map_table|::DenseIdLookupResult { found: false, payload: 0u64 },
                 true -> |map_table|::DenseIdLookupResult { found: true, payload: entries[search.index].payload }
@@ -192,7 +194,7 @@ public machine sorted_composite_map_insert(
                 previous_payload: 0u64
             },
         true -> {
-            let search: BinarySearchResult = sorted_composite_binary_search_loop(@entries[..], 0u64, header.entry_count, target_key, 65u64);
+            let search: BinarySearchResult = sorted_composite_binary_search_loop(@entries[..], header.entry_count, 0u64, header.entry_count, target_key);
             match search.found && search.index < entries.length {
                 true -> {
                     let previous_payload: u64 = entries[search.index].payload;
@@ -260,7 +262,7 @@ public machine sorted_composite_map_remove(
                 previous_payload: 0u64
             },
         true -> {
-            let search: BinarySearchResult = sorted_composite_binary_search_loop(@entries[..], 0u64, header.entry_count, target_key, 65u64);
+            let search: BinarySearchResult = sorted_composite_binary_search_loop(@entries[..], header.entry_count, 0u64, header.entry_count, target_key);
             match search.found && search.index < entries.length && header.entry_count > 0u64 {
                 false -> SortedMapMutateResult {
                         status: |map_table|::TABLE_STATUS_SUCCESS,

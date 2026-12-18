@@ -528,24 +528,29 @@ machine binary_search_u64_loop(
     sorted_values: @[u64],
     target_value: u64,
     lower_bound: u64,
-    upper_bound: u64,
-    remaining_steps: u64
+    remaining_span: u64
 ) -> bool
-    requires lower_bound <= upper_bound && upper_bound <= sorted_values.length
-    terminates by remaining_steps
+    requires lower_bound <= sorted_values.length && remaining_span <= sorted_values.length - lower_bound
+    terminates by remaining_span
 {
-    match remaining_steps == 0u64 || lower_bound >= upper_bound {
+    match remaining_span == 0u64 {
         true -> false,
         false -> {
-            let mid_index: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
-            let mid_value: u64 = sorted_values[mid_index];
-            match mid_value == target_value {
-                true -> true,
-                false ->
-                    match mid_value < target_value {
-                        true -> binary_search_u64_loop(sorted_values, target_value, mid_index + 1u64, upper_bound, remaining_steps - 1u64),
-                        false -> binary_search_u64_loop(sorted_values, target_value, lower_bound, mid_index, remaining_steps - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= sorted_values.length - lower_bound {
+                false -> false,
+                true -> {
+                    let mid_index: u64 = lower_bound + half_span;
+                    let mid_value: u64 = sorted_values[mid_index];
+                    match mid_value == target_value {
+                        true -> true,
+                        false ->
+                            match mid_value < target_value {
+                                true -> binary_search_u64_loop(sorted_values, target_value, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> binary_search_u64_loop(sorted_values, target_value, lower_bound, half_span)
+                            }
                     }
+                }
             }
         }
     }
@@ -555,7 +560,7 @@ public machine sorted_contains_u64(
     sorted_values: @[u64],
     target_value: u64
 ) -> bool {
-    binary_search_u64_loop(sorted_values, target_value, 0u64, sorted_values.length, 64u64)
+    binary_search_u64_loop(sorted_values, target_value, 0u64, sorted_values.length)
 }
 
 machine find_caller_parameter_position_loop(

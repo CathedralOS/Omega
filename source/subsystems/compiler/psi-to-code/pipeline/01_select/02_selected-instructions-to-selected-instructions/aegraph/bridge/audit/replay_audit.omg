@@ -1412,78 +1412,82 @@ machine find_input_contract_binary_loop(
     site_kind: u8,
     owner_id: u64,
     extra: u32,
-    lo: u64,
-    hi: u64,
-    steps_left: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    terminates by steps_left
+    requires low_index <= inputs.length && remaining_span <= inputs.length - low_index
+    terminates by remaining_span
 {
-    match steps_left > 0u64 && lo < hi && hi <= inputs.length {
-        false -> inputs.length,
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < input_order.length {
+    match remaining_span == 0u64 {
+        true -> inputs.length,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= inputs.length - low_index {
                 false -> inputs.length,
                 true -> {
-                    let row_index: u64 = input_order[mid];
-                    match row_index < inputs.length {
+                    let middle_index: u64 = low_index + half_span;
+                    match middle_index < input_order.length {
                         false -> inputs.length,
                         true -> {
-                            let row: ContractRecord = inputs[row_index];
-                            let c0: i8 = cmp_u64(row.serial, stage_serial);
-                            let cmp_val: i8 = match c0 != 0i8 {
-                                true -> c0,
-                                false -> {
-                                    let c1: i8 = cmp_u64(row.machine_id, machine_id);
-                                    match c1 != 0i8 {
-                                        true -> c1,
+                            let row_index: u64 = input_order[middle_index];
+                            match row_index < inputs.length {
+                                false -> inputs.length,
+                                true -> {
+                                    let row: ContractRecord = inputs[row_index];
+                                    let c0: i8 = cmp_u64(row.serial, stage_serial);
+                                    let cmp_val: i8 = match c0 != 0i8 {
+                                        true -> c0,
                                         false -> {
-                                            let c2: i8 = cmp_u8(row.root_site_kind, site_kind);
-                                            match c2 != 0i8 {
-                                                true -> c2,
+                                            let c1: i8 = cmp_u64(row.machine_id, machine_id);
+                                            match c1 != 0i8 {
+                                                true -> c1,
                                                 false -> {
-                                                    let c3: i8 = cmp_u64(row.root_owner_id, owner_id);
-                                                    match c3 != 0i8 {
-                                                        true -> c3,
-                                                        false -> cmp_u32(row.root_extra, extra)
+                                                    let c2: i8 = cmp_u8(row.root_site_kind, site_kind);
+                                                    match c2 != 0i8 {
+                                                        true -> c2,
+                                                        false -> {
+                                                            let c3: i8 = cmp_u64(row.root_owner_id, owner_id);
+                                                            match c3 != 0i8 {
+                                                                true -> c3,
+                                                                false -> cmp_u32(row.root_extra, extra)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
+                                    };
+                                    match cmp_val == 0i8 {
+                                        true -> row_index,
+                                        false ->
+                                            match cmp_val < 0i8 {
+                                                true ->
+                                                    find_input_contract_binary_loop(
+                                                        inputs,
+                                                        input_order,
+                                                        stage_serial,
+                                                        machine_id,
+                                                        site_kind,
+                                                        owner_id,
+                                                        extra,
+                                                        middle_index + 1u64,
+                                                        (remaining_span - half_span) - 1u64
+                                                    ),
+                                                false ->
+                                                    find_input_contract_binary_loop(
+                                                        inputs,
+                                                        input_order,
+                                                        stage_serial,
+                                                        machine_id,
+                                                        site_kind,
+                                                        owner_id,
+                                                        extra,
+                                                        low_index,
+                                                        half_span
+                                                    )
+                                            }
                                     }
                                 }
-                            };
-                            match cmp_val == 0i8 {
-                                true -> row_index,
-                                false ->
-                                    match cmp_val < 0i8 {
-                                        true ->
-                                            find_input_contract_binary_loop(
-                                                inputs,
-                                                input_order,
-                                                stage_serial,
-                                                machine_id,
-                                                site_kind,
-                                                owner_id,
-                                                extra,
-                                                mid + 1u64,
-                                                hi,
-                                                steps_left - 1u64
-                                            ),
-                                        false ->
-                                            find_input_contract_binary_loop(
-                                                inputs,
-                                                input_order,
-                                                stage_serial,
-                                                machine_id,
-                                                site_kind,
-                                                owner_id,
-                                                extra,
-                                                lo,
-                                                mid,
-                                                steps_left - 1u64
-                                            )
-                                    }
                             }
                         }
                     }
@@ -1536,8 +1540,7 @@ machine walk_inline_hops_loop(
                                         hop.operation_id,
                                         0u32,
                                         0u64,
-                                        inputs.length,
-                                        REPLAY_MAX_ITEMS
+                                        inputs.length
                                     );
                                     walk_inline_hops_loop(
                                         stage_serial,
@@ -1578,8 +1581,7 @@ public machine verify_inline_hop_chain(
         contract.root_owner_id,
         contract.root_extra,
         0u64,
-        inputs.length,
-        REPLAY_MAX_ITEMS
+        inputs.length
     );
     walk_inline_hops_loop(
         input_stage_serial,
@@ -1600,33 +1602,43 @@ machine contract_range_lower_bound(
     order: @[u64],
     serial: u64,
     machine_id: u64,
-    lo: u64,
-    hi: u64,
-    steps_left: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
+    requires low_index <= contracts.length && remaining_span <= contracts.length - low_index
     ensures result <= contracts.length
-    terminates by steps_left
+    terminates by remaining_span
 {
-    match steps_left > 0u64 && lo < hi && hi <= contracts.length {
-        false ->
-            match lo <= contracts.length {
-                true -> lo,
-                false -> contracts.length
-            },
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < order.length {
-                false -> contracts.length,
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= contracts.length - low_index {
+                false -> low_index,
                 true -> {
-                    let row_index: u64 = order[mid];
-                    match row_index < contracts.length {
+                    let middle_index: u64 = low_index + half_span;
+                    match middle_index < order.length {
                         false -> contracts.length,
                         true -> {
-                            let row: ContractRecord = contracts[row_index];
-                            let less: bool = row.serial < serial || (row.serial == serial && row.machine_id < machine_id);
-                            match less {
-                                true -> contract_range_lower_bound(contracts, order, serial, machine_id, mid + 1u64, hi, steps_left - 1u64),
-                                false -> contract_range_lower_bound(contracts, order, serial, machine_id, lo, mid, steps_left - 1u64)
+                            let row_index: u64 = order[middle_index];
+                            match row_index < contracts.length {
+                                false -> contracts.length,
+                                true -> {
+                                    let row: ContractRecord = contracts[row_index];
+                                    let less: bool = row.serial < serial || (row.serial == serial && row.machine_id < machine_id);
+                                    match less {
+                                        true ->
+                                            contract_range_lower_bound(
+                                                contracts,
+                                                order,
+                                                serial,
+                                                machine_id,
+                                                middle_index + 1u64,
+                                                (remaining_span - half_span) - 1u64
+                                            ),
+                                        false -> contract_range_lower_bound(contracts, order, serial, machine_id, low_index, half_span)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1641,33 +1653,43 @@ machine contract_range_upper_bound(
     order: @[u64],
     serial: u64,
     machine_id: u64,
-    lo: u64,
-    hi: u64,
-    steps_left: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
+    requires low_index <= contracts.length && remaining_span <= contracts.length - low_index
     ensures result <= contracts.length
-    terminates by steps_left
+    terminates by remaining_span
 {
-    match steps_left > 0u64 && lo < hi && hi <= contracts.length {
-        false ->
-            match lo <= contracts.length {
-                true -> lo,
-                false -> contracts.length
-            },
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < order.length {
-                false -> contracts.length,
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= contracts.length - low_index {
+                false -> low_index,
                 true -> {
-                    let row_index: u64 = order[mid];
-                    match row_index < contracts.length {
+                    let middle_index: u64 = low_index + half_span;
+                    match middle_index < order.length {
                         false -> contracts.length,
                         true -> {
-                            let row: ContractRecord = contracts[row_index];
-                            let less_eq: bool = row.serial < serial || (row.serial == serial && row.machine_id <= machine_id);
-                            match less_eq {
-                                true -> contract_range_upper_bound(contracts, order, serial, machine_id, mid + 1u64, hi, steps_left - 1u64),
-                                false -> contract_range_upper_bound(contracts, order, serial, machine_id, lo, mid, steps_left - 1u64)
+                            let row_index: u64 = order[middle_index];
+                            match row_index < contracts.length {
+                                false -> contracts.length,
+                                true -> {
+                                    let row: ContractRecord = contracts[row_index];
+                                    let less_eq: bool = row.serial < serial || (row.serial == serial && row.machine_id <= machine_id);
+                                    match less_eq {
+                                        true ->
+                                            contract_range_upper_bound(
+                                                contracts,
+                                                order,
+                                                serial,
+                                                machine_id,
+                                                middle_index + 1u64,
+                                                (remaining_span - half_span) - 1u64
+                                            ),
+                                        false -> contract_range_upper_bound(contracts, order, serial, machine_id, low_index, half_span)
+                                    }
+                                }
                             }
                         }
                     }
@@ -2050,8 +2072,8 @@ machine process_stage_passes_loop(
                 false -> AUDIT_STATUS_INVALID_SPAN,
                 true -> {
                     let pass_row: VisitPassRecord = passes[pass_index];
-                    let v_lo: u64 = contract_range_lower_bound(visits, visit_order, pass_row.serial, pass_row.machine_id, 0u64, visits.length, REPLAY_MAX_ITEMS);
-                    let v_hi: u64 = contract_range_upper_bound(visits, visit_order, pass_row.serial, pass_row.machine_id, 0u64, visits.length, REPLAY_MAX_ITEMS);
+                    let v_lo: u64 = contract_range_lower_bound(visits, visit_order, pass_row.serial, pass_row.machine_id, 0u64, visits.length);
+                    let v_hi: u64 = contract_range_upper_bound(visits, visit_order, pass_row.serial, pass_row.machine_id, 0u64, visits.length);
                     let visit_status: u8 = match v_lo <= v_hi {
                         true ->
                             check_visit_contracts_range_loop(
@@ -2092,8 +2114,7 @@ machine process_stage_passes_loop(
                                         output_stage.serial,
                                         pass_row.machine_id,
                                         0u64,
-                                        outputs.length,
-                                        REPLAY_MAX_ITEMS
+                                        outputs.length
                                     );
                                     let o_hi: u64 = contract_range_upper_bound(
                                         outputs,
@@ -2101,8 +2122,7 @@ machine process_stage_passes_loop(
                                         output_stage.serial,
                                         pass_row.machine_id,
                                         0u64,
-                                        outputs.length,
-                                        REPLAY_MAX_ITEMS
+                                        outputs.length
                                     );
                                     let before_count: u64 = match v_hi >= v_lo {
                                         true -> v_hi - v_lo,
