@@ -105,6 +105,123 @@ public data ScopeDeriveResult [copy] {
     prepared_worker_count: u64;
 }
 
+public data ScopeDeriveIntoResult [copy] {
+    machine_count: u64;
+    boundary_count: u64;
+    callback_count: u64;
+    selected_candidate_count: u64;
+    prepared_worker_count: u64;
+    status: u8;
+}
+
+machine scope_into_err(
+    status: u8
+) -> ScopeDeriveIntoResult
+    ensures result.machine_count == 0u64 && result.boundary_count == 0u64 && result.callback_count == 0u64
+{
+    ScopeDeriveIntoResult {
+        machine_count: 0u64,
+        boundary_count: 0u64,
+        callback_count: 0u64,
+        selected_candidate_count: 0u64,
+        prepared_worker_count: 0u64,
+        status: status
+    }
+}
+
+machine sort_u64(
+    arr: @mutable [u64],
+    n: u64
+)
+    requires n <= arr.length
+{
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_heap(arr, n / 2u64, n);
+            drain_heap(arr, n)
+        }
+    }
+
+    machine sift_down(
+        values: @mutable [u64],
+        root_index: u64,
+        heap_count: u64,
+        steps_remaining: u64
+    )
+        requires heap_count <= values.length && root_index < heap_count
+        terminates by steps_remaining
+    {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < values.length {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                            true ->
+                                match values[left_child] < values[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match best_child < heap_count && best_child < values.length && values[root_index] < values[best_child] {
+                            false -> {},
+                            true -> {
+                                let saved_root: u64 = values[root_index];
+                                values[root_index] = values[best_child];
+                                values[best_child] = saved_root;
+                                sift_down(values, best_child, heap_count, steps_remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_heap(
+        values: @mutable [u64],
+        remaining_roots: u64,
+        value_count: u64
+    )
+        requires value_count <= values.length && remaining_roots <= value_count
+        terminates by remaining_roots
+    {
+        match remaining_roots == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down(values, root_index, value_count, value_count);
+                build_heap(values, root_index, value_count)
+            }
+        }
+    }
+
+    machine drain_heap(
+        values: @mutable [u64],
+        heap_count: u64
+    )
+        requires heap_count <= values.length
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let top_value: u64 = values[0u64];
+                values[0u64] = values[last_index];
+                values[last_index] = top_value;
+                sift_down(values, 0u64, last_index, last_index);
+                drain_heap(values, last_index)
+            }
+        }
+    }
+}
+
 public machine scope_target_accepts(
     req: u8,
     arch: u8
@@ -180,7 +297,7 @@ machine push_helpers_for_op(
     pending_len: u64,
     i: u64
 ) -> u64
-    requires pending_len <= 128u64 && pending.length >= 128u64 && i <= helpers.length
+    requires pending.length <= 1073741823u64 && pending_len <= pending.length && i <= helpers.length
     terminates by helpers.length - i
 {
     match i < helpers.length {
@@ -188,12 +305,12 @@ machine push_helpers_for_op(
         _ ->
             match helpers[i].machine_id == machine_id && helpers[i].op_id == op_id {
                 true ->
-                    match pending_len < 128u64 {
+                    match pending_len < pending.length {
                         true -> {
                             pending[pending_len] = helpers[i].helper_entry_machine;
                             push_helpers_for_op(helpers, machine_id, op_id, pending, pending_len + 1u64, i + 1u64)
                         },
-                        _ -> 129u64
+                        _ -> pending.length + 1u64
                     },
                 _ -> push_helpers_for_op(helpers, machine_id, op_id, pending, pending_len, i + 1u64)
             }
@@ -209,7 +326,7 @@ machine push_callbacks_for_op(
     pending_len: u64,
     i: u64
 ) -> u64
-    requires pending_len <= 128u64 && pending.length >= 128u64 && callbacks.length <= reached_cbs.length && i <= callbacks.length
+    requires pending.length <= 1073741823u64 && pending_len <= pending.length && callbacks.length <= reached_cbs.length && i <= callbacks.length
     terminates by callbacks.length - i
 {
     match i < callbacks.length {
@@ -218,12 +335,12 @@ machine push_callbacks_for_op(
             match callbacks[i].registrar_machine == machine_id && callbacks[i].registrar_op == op_id {
                 true -> {
                     reached_cbs[i] = true;
-                    match pending_len < 128u64 {
+                    match pending_len < pending.length {
                         true -> {
                             pending[pending_len] = callbacks[i].thunk_entry_machine;
                             push_callbacks_for_op(callbacks, machine_id, op_id, reached_cbs, pending, pending_len + 1u64, i + 1u64)
                         },
-                        _ -> 129u64
+                        _ -> pending.length + 1u64
                     }
                 },
                 _ -> push_callbacks_for_op(callbacks, machine_id, op_id, reached_cbs, pending, pending_len, i + 1u64)
@@ -355,12 +472,18 @@ machine retain_boundary(
     entry_call_boundary: u64,
     entry_call_machine: u64,
     boundary_id: u64,
-    bufs: @mutable ScopeWorkBufs,
+    reached_boundaries: @mutable [bool],
+    pending: @mutable [u64],
+    selected_candidate_positions: @mutable [u64],
     pending_len: u64,
     sel_count: u64,
     worker_count: u64
 ) -> RetainBoundaryResult
-    requires boundaries.length <= 128u64 && pending_len <= 128u64 && sel_count <= 64u64 && worker_count <= 128u64
+    requires boundaries.length <= reached_boundaries.length
+        && pending.length <= 1073741823u64
+        && pending_len <= pending.length
+        && sel_count <= selected_candidate_positions.length
+        && worker_count <= boundaries.length
 {
     let bidx: u64 = find_boundary_idx(boundaries, boundary_id, 0u64);
     match bidx < boundaries.length {
@@ -371,7 +494,7 @@ machine retain_boundary(
                 worker_count: worker_count
             },
         _ ->
-            match bufs.reached_boundaries[bidx] {
+            match reached_boundaries[bidx] {
                 true -> RetainBoundaryResult {
                         status: SCOPE_OK,
                         pending_len: pending_len,
@@ -379,11 +502,11 @@ machine retain_boundary(
                         worker_count: worker_count
                     },
                 _ -> {
-                    bufs.reached_boundaries[bidx] = true;
+                    reached_boundaries[bidx] = true;
                     let bd: ScopeBoundaryDesc = boundaries[bidx];
                     match bd.is_prepared_worker {
                         true ->
-                            match pending_len < 128u64 && worker_count < 128u64 {
+                            match pending_len < pending.length && worker_count < boundaries.length {
                                 false ->
                                     RetainBoundaryResult {
                                         status: SCOPE_ERR_CAPACITY,
@@ -392,7 +515,7 @@ machine retain_boundary(
                                         worker_count: worker_count
                                     },
                                 _ -> {
-                                    bufs.pending[pending_len] = bd.worker_entry_machine;
+                                    pending[pending_len] = bd.worker_entry_machine;
                                     RetainBoundaryResult {
                                         status: SCOPE_OK,
                                         pending_len: pending_len + 1u64,
@@ -404,7 +527,7 @@ machine retain_boundary(
                         _ ->
                             match has_entry_call && entry_call_boundary == boundary_id {
                                 true ->
-                                    match pending_len < 128u64 {
+                                    match pending_len < pending.length {
                                         false ->
                                             RetainBoundaryResult {
                                                 status: SCOPE_ERR_CAPACITY,
@@ -413,7 +536,7 @@ machine retain_boundary(
                                                 worker_count: worker_count
                                             },
                                         _ -> {
-                                            bufs.pending[pending_len] = entry_call_machine;
+                                            pending[pending_len] = entry_call_machine;
                                             RetainBoundaryResult {
                                                 status: SCOPE_OK,
                                                 pending_len: pending_len + 1u64,
@@ -470,7 +593,7 @@ machine retain_boundary(
                                                                         worker_count: worker_count
                                                                     },
                                                                 _ ->
-                                                                    match pending_len < 128u64 && sel_count < 64u64 {
+                                                                    match pending_len < pending.length && sel_count < selected_candidate_positions.length {
                                                                         false ->
                                                                             RetainBoundaryResult {
                                                                                 status: SCOPE_ERR_CAPACITY,
@@ -479,8 +602,8 @@ machine retain_boundary(
                                                                                 worker_count: worker_count
                                                                             },
                                                                         _ -> {
-                                                                            bufs.selected_candidate_positions[sel_count] = cm.matched_pos;
-                                                                            bufs.pending[pending_len] = cm.matched_machine;
+                                                                            selected_candidate_positions[sel_count] = cm.matched_pos;
+                                                                            pending[pending_len] = cm.matched_machine;
                                                                             RetainBoundaryResult {
                                                                                 status: SCOPE_OK,
                                                                                 pending_len: pending_len + 1u64,
@@ -501,18 +624,19 @@ machine retain_boundary(
     }
 }
 
-machine reset_bools(
+machine reset_bools_prefix(
     arr: @mutable [bool],
+    count: u64,
     i: u64
 )
-    requires i <= arr.length
-    terminates by arr.length - i
+    requires count <= arr.length && i <= count
+    terminates by count - i
 {
-    match i < arr.length {
+    match i < count {
         false -> {},
         _ -> {
             arr[i] = false;
-            reset_bools(arr, i + 1u64)
+            reset_bools_prefix(arr, count, i + 1u64)
         }
     }
 }
@@ -523,18 +647,18 @@ machine push_slice_pending(
     pending_len: u64,
     i: u64
 ) -> u64
-    requires pending_len <= 128u64 && pending.length >= 128u64 && i <= src.length
+    requires pending.length <= 1073741823u64 && pending_len <= pending.length && i <= src.length
     terminates by src.length - i
 {
     match i < src.length {
         false -> pending_len,
         _ ->
-            match pending_len < 128u64 {
+            match pending_len < pending.length {
                 true -> {
                     pending[pending_len] = src[i];
                     push_slice_pending(src, pending, pending_len + 1u64, i + 1u64)
                 },
-                _ -> 129u64
+                _ -> pending.length + 1u64
             }
     }
 }
@@ -552,17 +676,21 @@ machine process_ops_loop(
     has_entry_call: bool,
     entry_call_boundary: u64,
     entry_call_machine: u64,
-    bufs: @mutable ScopeWorkBufs,
+    reached_boundaries: @mutable [bool],
+    reached_callbacks: @mutable [bool],
+    pending: @mutable [u64],
+    selected_candidate_positions: @mutable [u64],
     pending_len: u64,
     sel_count: u64,
     worker_count: u64,
     i: u64
 ) -> RetainBoundaryResult
-    requires boundaries.length <= 128u64
-        && callbacks.length <= 64u64
-        && pending_len <= 128u64
-        && sel_count <= 64u64
-        && worker_count <= 128u64
+    requires boundaries.length <= reached_boundaries.length
+        && callbacks.length <= reached_callbacks.length
+        && pending.length <= 1073741823u64
+        && pending_len <= pending.length
+        && sel_count <= selected_candidate_positions.length
+        && worker_count <= boundaries.length
         && i <= ops_slice.length
     terminates by ops_slice.length - i
 {
@@ -594,7 +722,7 @@ machine process_ops_loop(
                         _ ->
                             match op.kind {
                                 1u8 -> // OP_CALL_MACHINE
-                                    match pending_len < 128u64 {
+                                    match pending_len < pending.length {
                                         false ->
                                             RetainBoundaryResult {
                                                 status: SCOPE_ERR_CAPACITY,
@@ -603,7 +731,7 @@ machine process_ops_loop(
                                                 worker_count: worker_count
                                             },
                                         _ -> {
-                                            bufs.pending[pending_len] = op.target_id;
+                                            pending[pending_len] = op.target_id;
                                             process_ops_loop(
                                                 is_wasm,
                                                 machine_id,
@@ -617,7 +745,10 @@ machine process_ops_loop(
                                                 has_entry_call,
                                                 entry_call_boundary,
                                                 entry_call_machine,
-                                                bufs,
+                                                reached_boundaries,
+                                                reached_callbacks,
+                                                pending,
+                                                selected_candidate_positions,
                                                 pending_len + 1u64,
                                                 sel_count,
                                                 worker_count,
@@ -635,7 +766,7 @@ machine process_ops_loop(
                                                 worker_count: worker_count
                                             },
                                         _ ->
-                                            match pending_len < 128u64 {
+                                            match pending_len < pending.length {
                                                 false ->
                                                     RetainBoundaryResult {
                                                         status: SCOPE_ERR_CAPACITY,
@@ -644,7 +775,7 @@ machine process_ops_loop(
                                                         worker_count: worker_count
                                                     },
                                                 _ -> {
-                                                    bufs.pending[pending_len] = op.target_id;
+                                                    pending[pending_len] = op.target_id;
                                                     process_ops_loop(
                                                         is_wasm,
                                                         machine_id,
@@ -658,7 +789,10 @@ machine process_ops_loop(
                                                         has_entry_call,
                                                         entry_call_boundary,
                                                         entry_call_machine,
-                                                        bufs,
+                                                        reached_boundaries,
+                                                        reached_callbacks,
+                                                        pending,
+                                                        selected_candidate_positions,
                                                         pending_len + 1u64,
                                                         sel_count,
                                                         worker_count,
@@ -668,7 +802,7 @@ machine process_ops_loop(
                                             }
                                     },
                                 3u8 -> // OP_CODE_LAYOUT_OR_ADDR
-                                    match pending_len < 128u64 {
+                                    match pending_len < pending.length {
                                         false ->
                                             RetainBoundaryResult {
                                                 status: SCOPE_ERR_CAPACITY,
@@ -677,7 +811,7 @@ machine process_ops_loop(
                                                 worker_count: worker_count
                                             },
                                         _ -> {
-                                            bufs.pending[pending_len] = op.target_id;
+                                            pending[pending_len] = op.target_id;
                                             process_ops_loop(
                                                 is_wasm,
                                                 machine_id,
@@ -691,7 +825,10 @@ machine process_ops_loop(
                                                 has_entry_call,
                                                 entry_call_boundary,
                                                 entry_call_machine,
-                                                bufs,
+                                                reached_boundaries,
+                                                reached_callbacks,
+                                                pending,
+                                                selected_candidate_positions,
                                                 pending_len + 1u64,
                                                 sel_count,
                                                 worker_count,
@@ -700,21 +837,12 @@ machine process_ops_loop(
                                         }
                                     },
                                 4u8 -> { // OP_BOUNDARY_CALL
-                                    let p1: u64 = push_helpers_for_op(helpers, machine_id, op.op_id, @mutable bufs.pending[..], pending_len, 0u64);
-                                    let p2: u64 = match p1 <= 128u64 {
-                                        true ->
-                                            push_callbacks_for_op(
-                                                callbacks,
-                                                machine_id,
-                                                op.op_id,
-                                                @mutable bufs.reached_callbacks[..],
-                                                @mutable bufs.pending[..],
-                                                p1,
-                                                0u64
-                                            ),
-                                        _ -> 129u64
+                                    let p1: u64 = push_helpers_for_op(helpers, machine_id, op.op_id, pending, pending_len, 0u64);
+                                    let p2: u64 = match p1 <= pending.length {
+                                        true -> push_callbacks_for_op(callbacks, machine_id, op.op_id, reached_callbacks, pending, p1, 0u64),
+                                        _ -> pending.length + 1u64
                                     };
-                                    match p2 <= 128u64 {
+                                    match p2 <= pending.length {
                                         false ->
                                             RetainBoundaryResult {
                                                 status: SCOPE_ERR_CAPACITY,
@@ -732,7 +860,9 @@ machine process_ops_loop(
                                                 entry_call_boundary,
                                                 entry_call_machine,
                                                 op.target_id,
-                                                bufs,
+                                                reached_boundaries,
+                                                pending,
+                                                selected_candidate_positions,
                                                 p2,
                                                 sel_count,
                                                 worker_count
@@ -740,7 +870,8 @@ machine process_ops_loop(
                                             match rb.status != SCOPE_OK {
                                                 true -> rb,
                                                 _ ->
-                                                    match rb.pending_len > 128u64 || rb.sel_count > 64u64 || rb.worker_count > 128u64 {
+                                                    match rb.pending_len > pending.length || rb.sel_count > selected_candidate_positions.length
+                                                            || rb.worker_count > boundaries.length {
                                                         true ->
                                                             RetainBoundaryResult {
                                                                 status: SCOPE_ERR_CAPACITY,
@@ -762,7 +893,10 @@ machine process_ops_loop(
                                                                 has_entry_call,
                                                                 entry_call_boundary,
                                                                 entry_call_machine,
-                                                                bufs,
+                                                                reached_boundaries,
+                                                                reached_callbacks,
+                                                                pending,
+                                                                selected_candidate_positions,
                                                                 rb.pending_len,
                                                                 rb.sel_count,
                                                                 rb.worker_count,
@@ -774,7 +908,7 @@ machine process_ops_loop(
                                     }
                                 },
                                 6u8 -> // OP_MSR_ENTRY_WRITE
-                                    match pending_len < 128u64 {
+                                    match pending_len < pending.length {
                                         false ->
                                             RetainBoundaryResult {
                                                 status: SCOPE_ERR_CAPACITY,
@@ -783,7 +917,7 @@ machine process_ops_loop(
                                                 worker_count: worker_count
                                             },
                                         _ -> {
-                                            bufs.pending[pending_len] = op.target_id;
+                                            pending[pending_len] = op.target_id;
                                             process_ops_loop(
                                                 is_wasm,
                                                 machine_id,
@@ -797,7 +931,10 @@ machine process_ops_loop(
                                                 has_entry_call,
                                                 entry_call_boundary,
                                                 entry_call_machine,
-                                                bufs,
+                                                reached_boundaries,
+                                                reached_callbacks,
+                                                pending,
+                                                selected_candidate_positions,
                                                 pending_len + 1u64,
                                                 sel_count,
                                                 worker_count,
@@ -819,7 +956,10 @@ machine process_ops_loop(
                                         has_entry_call,
                                         entry_call_boundary,
                                         entry_call_machine,
-                                        bufs,
+                                        reached_boundaries,
+                                        reached_callbacks,
+                                        pending,
+                                        selected_candidate_positions,
                                         pending_len,
                                         sel_count,
                                         worker_count,
@@ -839,17 +979,21 @@ machine collect_reached_boundaries(
     out_len: u64,
     i: u64
 ) -> u64
-    requires boundaries.length <= reached.length && boundaries.length <= out_boundaries.length && out_len <= i && i <= boundaries.length
+    requires boundaries.length <= reached.length && out_boundaries.length <= 1073741823u64 && out_len <= out_boundaries.length && i <= boundaries.length
     terminates by boundaries.length - i
 {
     match i < boundaries.length {
         false -> out_len,
         _ ->
             match reached[i] {
-                true -> {
-                    out_boundaries[out_len] = boundaries[i].id;
-                    collect_reached_boundaries(boundaries, reached, out_boundaries, out_len + 1u64, i + 1u64)
-                },
+                true ->
+                    match out_len < out_boundaries.length {
+                        false -> out_boundaries.length + 1u64,
+                        true -> {
+                            out_boundaries[out_len] = boundaries[i].id;
+                            collect_reached_boundaries(boundaries, reached, out_boundaries, out_len + 1u64, i + 1u64)
+                        }
+                    },
                 _ -> collect_reached_boundaries(boundaries, reached, out_boundaries, out_len, i + 1u64)
             }
     }
@@ -862,20 +1006,24 @@ machine collect_reached_callbacks(
     out_len: u64,
     i: u64
 ) -> u64
-    requires callbacks.length <= reached.length && callbacks.length <= out_callbacks.length && out_len <= i && i <= callbacks.length
+    requires callbacks.length <= reached.length && out_callbacks.length <= 1073741823u64 && out_len <= out_callbacks.length && i <= callbacks.length
     terminates by callbacks.length - i
 {
     match i < callbacks.length {
         false -> out_len,
         _ ->
             match reached[i] {
-                true -> {
-                    out_callbacks[out_len] = |ner|::ReachedCallback {
-                        application_index: callbacks[i].application_index,
-                        terminal_operation: callbacks[i].registrar_op
-                    };
-                    collect_reached_callbacks(callbacks, reached, out_callbacks, out_len + 1u64, i + 1u64)
-                },
+                true ->
+                    match out_len < out_callbacks.length {
+                        false -> out_callbacks.length + 1u64,
+                        true -> {
+                            out_callbacks[out_len] = |ner|::ReachedCallback {
+                                application_index: callbacks[i].application_index,
+                                terminal_operation: callbacks[i].registrar_op
+                            };
+                            collect_reached_callbacks(callbacks, reached, out_callbacks, out_len + 1u64, i + 1u64)
+                        }
+                    },
                 _ -> collect_reached_callbacks(callbacks, reached, out_callbacks, out_len, i + 1u64)
             }
     }
@@ -895,66 +1043,61 @@ machine dfs_reach_loop(
     has_entry_call: bool,
     entry_call_boundary: u64,
     entry_call_machine: u64,
-    bufs: @mutable ScopeWorkBufs,
+    visited_machines: @mutable [bool],
+    reached_boundaries: @mutable [bool],
+    reached_callbacks: @mutable [bool],
+    pending: @mutable [u64],
+    out_machines: @mutable [u64],
+    out_boundaries: @mutable [u64],
+    out_callbacks: @mutable [|ner|::ReachedCallback],
+    selected_candidate_positions: @mutable [u64],
     pending_len: u64,
     out_m_len: u64,
     sel_count: u64,
-    worker_count: u64,
-    out_reach: @mutable |ner|::ExecutionReach
-) -> ScopeDeriveResult
-    requires machines.length <= 128u64
-        && boundaries.length <= 128u64
-        && callbacks.length <= 64u64
-        && pending_len <= 128u64
-        && out_m_len <= 128u64
-        && sel_count <= 64u64
-        && worker_count <= 128u64
-    terminates by 129u64 * (128u64 - out_m_len) + pending_len
+    worker_count: u64
+) -> ScopeDeriveIntoResult
+    requires machines.length <= visited_machines.length
+        && boundaries.length <= reached_boundaries.length
+        && callbacks.length <= reached_callbacks.length
+        && pending.length <= 1073741823u64
+        && out_machines.length <= 1073741823u64
+        && out_boundaries.length <= 1073741823u64
+        && out_callbacks.length <= 1073741823u64
+        && pending_len <= pending.length
+        && out_m_len <= out_machines.length
+        && sel_count <= selected_candidate_positions.length
+        && worker_count <= boundaries.length
+    ensures result.machine_count <= out_machines.length && result.boundary_count <= out_boundaries.length && result.callback_count <= out_callbacks.length
+    terminates by 1073741824u64 * (out_machines.length - out_m_len) + pending_len
 {
     match pending_len == 0u64 {
         true -> {
-            let b_len: u64 = collect_reached_boundaries(boundaries, @bufs.reached_boundaries[..], @mutable bufs.out_boundaries[..], 0u64, 0u64);
-            let c_len: u64 = collect_reached_callbacks(callbacks, @bufs.reached_callbacks[..], @mutable bufs.out_callbacks[..], 0u64, 0u64);
-            match b_len <= 128u64 && c_len <= 64u64 {
-                false -> ScopeDeriveResult {
-                        status: SCOPE_ERR_CAPACITY,
-                        selected_candidate_count: 0u64,
-                        prepared_worker_count: 0u64
-                    },
+            let b_len: u64 = collect_reached_boundaries(boundaries, @reached_boundaries[..], out_boundaries, 0u64, 0u64);
+            let c_len: u64 = collect_reached_callbacks(callbacks, @reached_callbacks[..], out_callbacks, 0u64, 0u64);
+            match b_len <= out_boundaries.length && c_len <= out_callbacks.length {
+                false -> scope_into_err(SCOPE_ERR_CAPACITY),
                 _ -> {
-                    let ok: bool = |ner|::reach_build(
-                        out_reach,
-                        @bufs.out_machines[0u64..out_m_len],
-                        @bufs.out_boundaries[0u64..b_len],
-                        @bufs.out_callbacks[0u64..c_len]
-                    );
-                    match ok {
-                        true -> ScopeDeriveResult {
-                                status: SCOPE_OK,
-                                selected_candidate_count: sel_count,
-                                prepared_worker_count: worker_count
-                            },
-                        _ -> ScopeDeriveResult {
-                                status: SCOPE_ERR_CAPACITY,
-                                selected_candidate_count: 0u64,
-                                prepared_worker_count: 0u64
-                            }
+                    sort_u64(out_machines, out_m_len);
+                    sort_u64(out_boundaries, b_len);
+                    ScopeDeriveIntoResult {
+                        machine_count: out_m_len,
+                        boundary_count: b_len,
+                        callback_count: c_len,
+                        selected_candidate_count: sel_count,
+                        prepared_worker_count: worker_count,
+                        status: SCOPE_OK
                     }
                 }
             }
         },
         _ -> {
             let next_pending: u64 = pending_len - 1u64;
-            let mid: u64 = bufs.pending[next_pending];
+            let mid: u64 = pending[next_pending];
             let mpos: u64 = find_machine_idx(machines, mid, 0u64);
             match mpos < machines.length {
-                false -> ScopeDeriveResult {
-                        status: SCOPE_ERR_MISSING_MACHINE,
-                        selected_candidate_count: 0u64,
-                        prepared_worker_count: 0u64
-                    },
+                false -> scope_into_err(SCOPE_ERR_MISSING_MACHINE),
                 _ ->
-                    match bufs.visited_machines[mpos] {
+                    match visited_machines[mpos] {
                         true ->
                             dfs_reach_loop(
                                 arch,
@@ -970,49 +1113,36 @@ machine dfs_reach_loop(
                                 has_entry_call,
                                 entry_call_boundary,
                                 entry_call_machine,
-                                bufs,
+                                visited_machines,
+                                reached_boundaries,
+                                reached_callbacks,
+                                pending,
+                                out_machines,
+                                out_boundaries,
+                                out_callbacks,
+                                selected_candidate_positions,
                                 next_pending,
                                 out_m_len,
                                 sel_count,
-                                worker_count,
-                                out_reach
+                                worker_count
                             ),
                         _ ->
-                            match out_m_len >= 128u64 {
-                                true -> ScopeDeriveResult {
-                                        status: SCOPE_ERR_CAPACITY,
-                                        selected_candidate_count: 0u64,
-                                        prepared_worker_count: 0u64
-                                    },
+                            match out_m_len >= out_machines.length {
+                                true -> scope_into_err(SCOPE_ERR_CAPACITY),
                                 _ -> {
-                                    bufs.visited_machines[mpos] = true;
-                                    bufs.out_machines[out_m_len] = mid;
+                                    visited_machines[mpos] = true;
+                                    out_machines[out_m_len] = mid;
                                     let m: ScopeMachineDesc = machines[mpos];
                                     match !scope_target_accepts(m.assembly_target_req, arch) {
-                                        true ->
-                                            ScopeDeriveResult {
-                                                status: SCOPE_ERR_TARGET_APPLICABILITY,
-                                                selected_candidate_count: 0u64,
-                                                prepared_worker_count: 0u64
-                                            },
+                                        true -> scope_into_err(SCOPE_ERR_TARGET_APPLICABILITY),
                                         _ ->
                                             match is_wasm && m.has_assembly_exit {
-                                                true ->
-                                                    ScopeDeriveResult {
-                                                        status: SCOPE_ERR_WASM_ASM_EXIT,
-                                                        selected_candidate_count: 0u64,
-                                                        prepared_worker_count: 0u64
-                                                    },
+                                                true -> scope_into_err(SCOPE_ERR_WASM_ASM_EXIT),
                                                 _ -> {
                                                     let op_ok: bool = m.ops_range.start <= m.ops_range.end && m.ops_range.end <= ops.length;
                                                     let cl_ok: bool = m.cleanup_machines_range.start <= m.cleanup_machines_range.end && m.cleanup_machines_range.end <= cleanup_machines.length;
                                                     match !op_ok || !cl_ok {
-                                                        true ->
-                                                            ScopeDeriveResult {
-                                                                status: SCOPE_ERR_CAPACITY,
-                                                                selected_candidate_count: 0u64,
-                                                                prepared_worker_count: 0u64
-                                                            },
+                                                        true -> scope_into_err(SCOPE_ERR_CAPACITY),
                                                         _ -> {
                                                             let op_res: RetainBoundaryResult = process_ops_loop(
                                                                 is_wasm,
@@ -1027,56 +1157,45 @@ machine dfs_reach_loop(
                                                                 has_entry_call,
                                                                 entry_call_boundary,
                                                                 entry_call_machine,
-                                                                bufs,
+                                                                reached_boundaries,
+                                                                reached_callbacks,
+                                                                pending,
+                                                                selected_candidate_positions,
                                                                 next_pending,
                                                                 sel_count,
                                                                 worker_count,
                                                                 0u64
                                                             );
                                                             match op_res.status != SCOPE_OK {
-                                                                true ->
-                                                                    ScopeDeriveResult {
-                                                                        status: op_res.status,
-                                                                        selected_candidate_count: 0u64,
-                                                                        prepared_worker_count: 0u64
-                                                                    },
+                                                                true -> scope_into_err(op_res.status),
                                                                 _ ->
-                                                                    match op_res.pending_len > 128u64 || op_res.sel_count > 64u64 || op_res.worker_count > 128u64 {
-                                                                        true ->
-                                                                            ScopeDeriveResult {
-                                                                                status: SCOPE_ERR_CAPACITY,
-                                                                                selected_candidate_count: 0u64,
-                                                                                prepared_worker_count: 0u64
-                                                                            },
+                                                                    match op_res.pending_len > pending.length || op_res.sel_count > selected_candidate_positions.length
+                                                                            || op_res.worker_count > boundaries.length {
+                                                                        true -> scope_into_err(SCOPE_ERR_CAPACITY),
                                                                         _ -> {
                                                                             let p1: u64 = push_slice_pending(
                                                                                 @cleanup_machines[m.cleanup_machines_range.start..m.cleanup_machines_range.end],
-                                                                                @mutable bufs.pending[..],
+                                                                                pending,
                                                                                 op_res.pending_len,
                                                                                 0u64
                                                                             );
-                                                                            let p2: u64 = match p1 > 128u64 {
-                                                                                true -> 129u64,
+                                                                            let p2: u64 = match p1 > pending.length {
+                                                                                true -> pending.length + 1u64,
                                                                                 _ ->
                                                                                     match m.has_term_callee {
                                                                                         false -> p1,
                                                                                         _ ->
-                                                                                            match p1 < 128u64 {
+                                                                                            match p1 < pending.length {
                                                                                                 true -> {
-                                                                                                    bufs.pending[p1] = m.term_callee;
+                                                                                                    pending[p1] = m.term_callee;
                                                                                                     p1 + 1u64
                                                                                                 },
-                                                                                                _ -> 129u64
+                                                                                                _ -> pending.length + 1u64
                                                                                             }
                                                                                     }
                                                                             };
-                                                                            match p2 > 128u64 {
-                                                                                true ->
-                                                                                    ScopeDeriveResult {
-                                                                                        status: SCOPE_ERR_CAPACITY,
-                                                                                        selected_candidate_count: 0u64,
-                                                                                        prepared_worker_count: 0u64
-                                                                                    },
+                                                                            match p2 > pending.length {
+                                                                                true -> scope_into_err(SCOPE_ERR_CAPACITY),
                                                                                 _ ->
                                                                                     match m.has_term_ext_boundary {
                                                                                         true -> {
@@ -1089,27 +1208,20 @@ machine dfs_reach_loop(
                                                                                                 entry_call_boundary,
                                                                                                 entry_call_machine,
                                                                                                 m.term_ext_boundary,
-                                                                                                bufs,
+                                                                                                reached_boundaries,
+                                                                                                pending,
+                                                                                                selected_candidate_positions,
                                                                                                 p2,
                                                                                                 op_res.sel_count,
                                                                                                 op_res.worker_count
                                                                                             );
                                                                                             match rb.status != SCOPE_OK {
-                                                                                                true ->
-                                                                                                    ScopeDeriveResult {
-                                                                                                        status: rb.status,
-                                                                                                        selected_candidate_count: 0u64,
-                                                                                                        prepared_worker_count: 0u64
-                                                                                                    },
+                                                                                                true -> scope_into_err(rb.status),
                                                                                                 _ ->
-                                                                                                    match rb.pending_len > 128u64 || rb.sel_count > 64u64
-                                                                                                            || rb.worker_count > 128u64 || (129u64 * (128u64 - (out_m_len + 1u64)) + rb.pending_len) >= (129u64 * (128u64 - out_m_len) + pending_len) {
-                                                                                                        true ->
-                                                                                                            ScopeDeriveResult {
-                                                                                                                status: SCOPE_ERR_CAPACITY,
-                                                                                                                selected_candidate_count: 0u64,
-                                                                                                                prepared_worker_count: 0u64
-                                                                                                            },
+                                                                                                    match rb.pending_len > pending.length || rb.sel_count > selected_candidate_positions.length
+                                                                                                            || rb.worker_count > boundaries.length
+                                                                                                            || (1073741824u64 * (out_machines.length - (out_m_len + 1u64)) + rb.pending_len) >= (1073741824u64 * (out_machines.length - out_m_len) + pending_len) {
+                                                                                                        true -> scope_into_err(SCOPE_ERR_CAPACITY),
                                                                                                         _ ->
                                                                                                             dfs_reach_loop(
                                                                                                                 arch,
@@ -1125,18 +1237,24 @@ machine dfs_reach_loop(
                                                                                                                 has_entry_call,
                                                                                                                 entry_call_boundary,
                                                                                                                 entry_call_machine,
-                                                                                                                bufs,
+                                                                                                                visited_machines,
+                                                                                                                reached_boundaries,
+                                                                                                                reached_callbacks,
+                                                                                                                pending,
+                                                                                                                out_machines,
+                                                                                                                out_boundaries,
+                                                                                                                out_callbacks,
+                                                                                                                selected_candidate_positions,
                                                                                                                 rb.pending_len,
                                                                                                                 out_m_len + 1u64,
                                                                                                                 rb.sel_count,
-                                                                                                                rb.worker_count,
-                                                                                                                out_reach
+                                                                                                                rb.worker_count
                                                                                                             )
                                                                                                     }
                                                                                             }
                                                                                         },
                                                                                         _ ->
-                                                                                            match (129u64 * (128u64 - (out_m_len + 1u64)) + p2) < (129u64 * (128u64 - out_m_len) + pending_len) {
+                                                                                            match (1073741824u64 * (out_machines.length - (out_m_len + 1u64)) + p2) < (1073741824u64 * (out_machines.length - out_m_len) + pending_len) {
                                                                                                 true ->
                                                                                                     dfs_reach_loop(
                                                                                                         arch,
@@ -1152,19 +1270,20 @@ machine dfs_reach_loop(
                                                                                                         has_entry_call,
                                                                                                         entry_call_boundary,
                                                                                                         entry_call_machine,
-                                                                                                        bufs,
+                                                                                                        visited_machines,
+                                                                                                        reached_boundaries,
+                                                                                                        reached_callbacks,
+                                                                                                        pending,
+                                                                                                        out_machines,
+                                                                                                        out_boundaries,
+                                                                                                        out_callbacks,
+                                                                                                        selected_candidate_positions,
                                                                                                         p2,
                                                                                                         out_m_len + 1u64,
                                                                                                         op_res.sel_count,
-                                                                                                        op_res.worker_count,
-                                                                                                        out_reach
+                                                                                                        op_res.worker_count
                                                                                                     ),
-                                                                                                _ ->
-                                                                                                    ScopeDeriveResult {
-                                                                                                        status: SCOPE_ERR_CAPACITY,
-                                                                                                        selected_candidate_count: 0u64,
-                                                                                                        prepared_worker_count: 0u64
-                                                                                                    }
+                                                                                                _ -> scope_into_err(SCOPE_ERR_CAPACITY)
                                                                                             }
                                                                                     }
                                                                             }
@@ -1184,6 +1303,82 @@ machine dfs_reach_loop(
     }
 }
 
+// Mirrors `execution_scope.rs` reachability derivation 1:1 over caller-owned
+// scratch and output slices, sorting `out_machines[0..machine_count]` and
+// `out_boundaries[0..boundary_count]` canonically.
+public machine derive_target_reach_into(
+    arch: u8,
+    entry: u64,
+    extra_roots: @[u64],
+    machines: @[ScopeMachineDesc],
+    ops: @[ScopeOpDesc],
+    cleanup_machines: @[u64],
+    boundaries: @[ScopeBoundaryDesc],
+    candidates: @[ScopeProviderCandidate],
+    adapters: @[ScopeSelectedAdapter],
+    callbacks: @[ScopeCallbackDesc],
+    helpers: @[ScopeInstalledHelper],
+    has_entry_call: bool,
+    entry_call_boundary: u64,
+    entry_call_machine: u64,
+    visited_machines: @mutable [bool],
+    reached_boundaries: @mutable [bool],
+    reached_callbacks: @mutable [bool],
+    pending: @mutable [u64],
+    out_machines: @mutable [u64],
+    out_boundaries: @mutable [u64],
+    out_callbacks: @mutable [|ner|::ReachedCallback],
+    selected_candidate_positions: @mutable [u64]
+) -> ScopeDeriveIntoResult
+    ensures result.machine_count <= out_machines.length && result.boundary_count <= out_boundaries.length && result.callback_count <= out_callbacks.length
+{
+    match machines.length > visited_machines.length || boundaries.length > reached_boundaries.length || callbacks.length > reached_callbacks.length
+            || pending.length == 0u64 || pending.length > 1073741823u64 || out_machines.length > 1073741823u64 || out_boundaries.length > 1073741823u64
+            || out_callbacks.length > 1073741823u64 || extra_roots.length >= pending.length {
+        true -> scope_into_err(SCOPE_ERR_CAPACITY),
+        _ -> {
+            reset_bools_prefix(visited_machines, machines.length, 0u64);
+            reset_bools_prefix(reached_boundaries, boundaries.length, 0u64);
+            reset_bools_prefix(reached_callbacks, callbacks.length, 0u64);
+            pending[0u64] = entry;
+            let plen: u64 = push_slice_pending(extra_roots, pending, 1u64, 0u64);
+            let is_wasm: bool = arch == |tp|::ARCH_WASM32 || arch == |tp|::ARCH_WASM64;
+            match plen <= pending.length {
+                true ->
+                    dfs_reach_loop(
+                        arch,
+                        is_wasm,
+                        machines,
+                        ops,
+                        cleanup_machines,
+                        boundaries,
+                        candidates,
+                        adapters,
+                        callbacks,
+                        helpers,
+                        has_entry_call,
+                        entry_call_boundary,
+                        entry_call_machine,
+                        visited_machines,
+                        reached_boundaries,
+                        reached_callbacks,
+                        pending,
+                        out_machines,
+                        out_boundaries,
+                        out_callbacks,
+                        selected_candidate_positions,
+                        plen,
+                        0u64,
+                        0u64,
+                        0u64
+                    ),
+                _ -> scope_into_err(SCOPE_ERR_CAPACITY)
+            }
+        }
+    }
+}
+
+// Legacy fixed-128/64 facade delegating to `derive_target_reach_into`.
 public machine derive_target_reach(
     arch: u8,
     entry: u64,
@@ -1202,42 +1397,50 @@ public machine derive_target_reach(
     bufs: @mutable ScopeWorkBufs,
     out_reach: @mutable |ner|::ExecutionReach
 ) -> ScopeDeriveResult {
-    match machines.length > 128u64 || boundaries.length > 128u64 || callbacks.length > 64u64 || extra_roots.length >= 128u64 {
+    let res: ScopeDeriveIntoResult = derive_target_reach_into(
+        arch,
+        entry,
+        extra_roots,
+        machines,
+        ops,
+        cleanup_machines,
+        boundaries,
+        candidates,
+        adapters,
+        callbacks,
+        helpers,
+        has_entry_call,
+        entry_call_boundary,
+        entry_call_machine,
+        @mutable bufs.visited_machines[..],
+        @mutable bufs.reached_boundaries[..],
+        @mutable bufs.reached_callbacks[..],
+        @mutable bufs.pending[..],
+        @mutable bufs.out_machines[..],
+        @mutable bufs.out_boundaries[..],
+        @mutable bufs.out_callbacks[..],
+        @mutable bufs.selected_candidate_positions[..]
+    );
+    match res.status != SCOPE_OK {
         true -> ScopeDeriveResult {
-                status: SCOPE_ERR_CAPACITY,
+                status: res.status,
                 selected_candidate_count: 0u64,
                 prepared_worker_count: 0u64
             },
         _ -> {
-            reset_bools(@mutable bufs.visited_machines[..], 0u64);
-            reset_bools(@mutable bufs.reached_boundaries[..], 0u64);
-            reset_bools(@mutable bufs.reached_callbacks[..], 0u64);
-            bufs.pending[0u64] = entry;
-            let plen: u64 = push_slice_pending(extra_roots, @mutable bufs.pending[..], 1u64, 0u64);
-            let is_wasm: bool = arch == |tp|::ARCH_WASM32 || arch == |tp|::ARCH_WASM64;
-            match plen <= 128u64 {
+            let ok: bool = |ner|::reach_build(
+                out_reach,
+                @bufs.out_machines[0u64..res.machine_count],
+                @bufs.out_boundaries[0u64..res.boundary_count],
+                @bufs.out_callbacks[0u64..res.callback_count]
+            );
+            match ok {
                 true ->
-                    dfs_reach_loop(
-                        arch,
-                        is_wasm,
-                        machines,
-                        ops,
-                        cleanup_machines,
-                        boundaries,
-                        candidates,
-                        adapters,
-                        callbacks,
-                        helpers,
-                        has_entry_call,
-                        entry_call_boundary,
-                        entry_call_machine,
-                        bufs,
-                        plen,
-                        0u64,
-                        0u64,
-                        0u64,
-                        out_reach
-                    ),
+                    ScopeDeriveResult {
+                        status: SCOPE_OK,
+                        selected_candidate_count: res.selected_candidate_count,
+                        prepared_worker_count: res.prepared_worker_count
+                    },
                 _ -> ScopeDeriveResult {
                         status: SCOPE_ERR_CAPACITY,
                         selected_candidate_count: 0u64,
