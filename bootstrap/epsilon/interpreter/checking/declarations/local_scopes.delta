@@ -200,14 +200,22 @@
 
 (def epsilon_census_arms ((source EpsilonSourceView) (arms EpsilonArmList)
   (environment EpsilonNameList)) EpsilonCensusCandidate
+  (epsilon_census_arms_fold source arms environment NoEpsilonCensusCandidate))
+
+; Arm width does not retain pending minimum operations. Each fold preserves
+; the earliest candidate, including the earlier derivation on equal offsets.
+(def epsilon_census_arms_fold ((source EpsilonSourceView) (arms EpsilonArmList)
+  (environment EpsilonNameList) (candidate EpsilonCensusCandidate))
+  EpsilonCensusCandidate
   (match arms
-    (NoEpsilonArms NoEpsilonCensusCandidate)
+    (NoEpsilonArms candidate)
     ((MoreEpsilonArms item rest)
       (match item
         ((EpsilonArmSyntax start end patternValue continuationValue)
-          (epsilon_census_min
+          (let current EpsilonCensusCandidate
             (epsilon_census_pattern_binder source patternValue environment)
-            (epsilon_census_arms source rest environment)))))))
+            (epsilon_census_arms_fold source rest environment
+              (epsilon_census_min candidate current))))))))
 
 (def epsilon_census_optional_terminal ((source EpsilonSourceView)
   (terminalValue EpsilonOptionalTerminal)
