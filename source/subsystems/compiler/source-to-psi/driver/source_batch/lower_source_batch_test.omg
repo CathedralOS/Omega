@@ -2330,6 +2330,37 @@ machine expect_projected_length(
     };
 }
 
+public machine test_prefix_read_uses_the_checked_window_end()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let text: @[u8] = "machine last(xs: @[u8], n: u64) -> u8 requires n > 0 && n <= xs.length { let part: @[u8] = @xs[0..n]; let len: u64 = part.length; part[len - 1] } machine main() crashes? Trap { let a: [u8; 4] = [4, 7, 8, 9]; transition last(@a[..], 3) == 8 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    let slot: u64 = prefix(@work, work.lowered.inst_count as u64);
+    check(slot < work.verdict.window_end.length && work.verdict.window_end[slot] != 0);
+    work.verdict.window_end[slot] = 0;
+    let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    check(!stale.ok);
+
+    machine prefix(
+        work: @|envelope|::Stage06Workspace,
+        count: u64
+    ) -> u64
+        terminates by count
+    {
+        transition {
+            count == 0 || count > work.lowered.insts.length -> work.verdict.window_end.length,
+            work.lowered.insts[count - 1].op == |ir|::OP_COLLECTION_WINDOW && work.lowered.insts[count - 1].imm_u64 != 0 -> count - 1,
+            _ -> prefix(work, count - 1)
+        }
+    }
+}
+
 public machine test_paired_guarded_borrows()
     satisfies ProjectedLengthTests::run
     crashes? Trap
