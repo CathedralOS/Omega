@@ -726,42 +726,87 @@ public machine encode_wasm_op(
                                                     }
                                                 },
                                                 _ ->
-                                                    match (op.kind == |am|::OP_PREFIXED) || (op.kind == |am|::OP_MEMORY_COPY) {
+                                                    match op.kind == |am|::OP_F32_CONST {
                                                         true -> {
-                                                            let pre_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, op.prefix);
-                                                            match pre_res.status != |leb|::CODEC_OK {
-                                                                true -> pre_res,
+                                                            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x43u8);
+                                                            match tag_res.status != |leb|::CODEC_OK {
+                                                                true -> tag_res,
                                                                 _ -> {
-                                                                    let sub_res: |leb|::EncodeResult = |leb|::encode_u32(
+                                                                    let b0: |leb|::EncodeResult = push_byte(
                                                                         out_bytes,
-                                                                        pre_res.next_cursor,
-                                                                        op.subopcode
+                                                                        tag_res.next_cursor,
+                                                                        (op.imm_u32 & 0xFFu32) as u8
                                                                     );
-                                                                    match sub_res.status != |leb|::CODEC_OK {
-                                                                        true -> sub_res,
+                                                                    match b0.status != |leb|::CODEC_OK {
+                                                                        true -> b0,
                                                                         _ -> {
-                                                                            let mem_res: |leb|::EncodeResult = match op.has_memarg {
-                                                                                true ->
-                                                                                    encode_wasm_memarg(
+                                                                            let b1: |leb|::EncodeResult = push_byte(
+                                                                                out_bytes,
+                                                                                b0.next_cursor,
+                                                                                ((op.imm_u32 >> 8u32) & 0xFFu32) as u8
+                                                                            );
+                                                                            match b1.status != |leb|::CODEC_OK {
+                                                                                true -> b1,
+                                                                                _ -> {
+                                                                                    let b2: |leb|::EncodeResult = push_byte(
                                                                                         out_bytes,
-                                                                                        sub_res.next_cursor,
-                                                                                        op.mem_align,
-                                                                                        op.mem_offset
-                                                                                    ),
-                                                                                _ -> sub_res
-                                                                            };
-                                                                            match mem_res.status != |leb|::CODEC_OK {
-                                                                                true -> mem_res,
-                                                                                _ -> encode_prefixed_imm_bytes(out_bytes, mem_res.next_cursor, op)
+                                                                                        b1.next_cursor,
+                                                                                        ((op.imm_u32 >> 16u32) & 0xFFu32) as u8
+                                                                                    );
+                                                                                    match b2.status != |leb|::CODEC_OK {
+                                                                                        true -> b2,
+                                                                                        _ ->
+                                                                                            push_byte(
+                                                                                                out_bytes,
+                                                                                                b2.next_cursor,
+                                                                                                ((op.imm_u32 >> 24u32) & 0xFFu32) as u8
+                                                                                            )
+                                                                                    }
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
                                                                 }
                                                             }
                                                         },
-                                                        _ -> |leb|::EncodeResult {
-                                                                status: CODEC_ERR_INVALID_ENCODING,
-                                                                next_cursor: start_cursor
+                                                        _ ->
+                                                            match (op.kind == |am|::OP_PREFIXED) || (op.kind == |am|::OP_MEMORY_COPY) {
+                                                                true -> {
+                                                                    let pre_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, op.prefix);
+                                                                    match pre_res.status != |leb|::CODEC_OK {
+                                                                        true -> pre_res,
+                                                                        _ -> {
+                                                                            let sub_res: |leb|::EncodeResult = |leb|::encode_u32(
+                                                                                out_bytes,
+                                                                                pre_res.next_cursor,
+                                                                                op.subopcode
+                                                                            );
+                                                                            match sub_res.status != |leb|::CODEC_OK {
+                                                                                true -> sub_res,
+                                                                                _ -> {
+                                                                                    let mem_res: |leb|::EncodeResult = match op.has_memarg {
+                                                                                        true ->
+                                                                                            encode_wasm_memarg(
+                                                                                                out_bytes,
+                                                                                                sub_res.next_cursor,
+                                                                                                op.mem_align,
+                                                                                                op.mem_offset
+                                                                                            ),
+                                                                                        _ -> sub_res
+                                                                                    };
+                                                                                    match mem_res.status != |leb|::CODEC_OK {
+                                                                                        true -> mem_res,
+                                                                                        _ -> encode_prefixed_imm_bytes(out_bytes, mem_res.next_cursor, op)
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                _ -> |leb|::EncodeResult {
+                                                                        status: CODEC_ERR_INVALID_ENCODING,
+                                                                        next_cursor: start_cursor
+                                                                    }
                                                             }
                                                     }
                                             }
