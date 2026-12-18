@@ -433,29 +433,106 @@ machine copy_ops_to_actual_loop(
     }
 }
 
-machine insertion_shift_u64_loop(
-    values: @mutable [u64],
-    pos: u64,
-    key: u64
-)
-    requires pos < values.length
-    terminates by pos
+// O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `u64` prefix.
+machine u64_prefix_is_sorted_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx > 0u64 && idx <= count
+    terminates by count - idx
 {
-    transition pos == 0u64 {
+    match idx < count {
+        false -> true,
+        true ->
+            match values[idx] < values[idx - 1u64] {
+                true -> false,
+                false -> u64_prefix_is_sorted_loop(values, count, idx + 1u64)
+            }
+    }
+}
+
+machine u64_prefix_sift_down(
+    values: @mutable [u64],
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= values.length
+    requires root < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            values[0u64] = key;
-        },
-        false -> {
-            let prev: u64 = values[pos - 1u64];
-            transition prev > key {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < values.length {
+                false -> {},
                 true -> {
-                    values[pos] = prev;
-                    insertion_shift_u64_loop(values, pos - 1u64, key)
-                },
-                false -> {
-                    values[pos] = key;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match values[root] < values[left] {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < values.length {
+                        true ->
+                            match values[best_left] < values[right] {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = values[root];
+                            values[root] = values[best];
+                            values[best] = saved;
+                            u64_prefix_sift_down(values, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine u64_prefix_heapify_loop(
+    values: @mutable [u64],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= values.length
+    requires next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            u64_prefix_sift_down(values, heap_len, root, 64u64);
+            u64_prefix_heapify_loop(values, heap_len, root)
+        }
+    }
+}
+
+machine u64_prefix_extract_loop(
+    values: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= values.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = values[0u64];
+            values[0u64] = values[last];
+            values[last] = top;
+            u64_prefix_sift_down(values, last, 0u64, 64u64);
+            u64_prefix_extract_loop(values, last)
         }
     }
 }
@@ -467,15 +544,17 @@ machine sort_u64_prefix_loop(
 )
     requires cursor <= count
     requires count <= values.length
-    terminates by count - cursor
 {
-    transition cursor < count {
-        true -> {
-            let key: u64 = values[cursor];
-            insertion_shift_u64_loop(values, cursor, key);
-            sort_u64_prefix_loop(values, cursor + 1u64, count)
-        },
-        false -> {}
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match u64_prefix_is_sorted_loop(@values[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    u64_prefix_heapify_loop(values, count, count / 2u64);
+                    u64_prefix_extract_loop(values, count);
+                }
+            }
     }
 }
 
