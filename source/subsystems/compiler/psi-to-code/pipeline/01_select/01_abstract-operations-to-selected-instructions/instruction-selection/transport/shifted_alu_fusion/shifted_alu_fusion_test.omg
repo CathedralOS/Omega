@@ -5,6 +5,14 @@ public trait ShiftedAluFusionTests {
         crashes? Trap;
 }
 
+public data ShiftedAluFusionTestFn = machine() crashes? Trap;
+
+public machine run_shifted_alu_fusion_test<const Test: ShiftedAluFusionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

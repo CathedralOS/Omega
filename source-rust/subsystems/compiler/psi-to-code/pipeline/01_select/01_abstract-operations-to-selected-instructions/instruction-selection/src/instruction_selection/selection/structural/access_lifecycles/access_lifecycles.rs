@@ -484,7 +484,9 @@ fn aggregate_chunks(
             )),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    offsets.sort_unstable();
+    if offsets.len() > 1 && !offsets.is_sorted() {
+        offsets.sort_unstable();
+    }
     let declaration = field
         .field_type
         .as_structural()

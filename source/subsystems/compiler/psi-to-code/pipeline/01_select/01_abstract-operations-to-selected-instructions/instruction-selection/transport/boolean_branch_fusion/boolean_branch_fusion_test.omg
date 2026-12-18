@@ -5,6 +5,14 @@ public trait BooleanBranchFusionTests {
         crashes? Trap;
 }
 
+public data BooleanBranchFusionTestFn = machine() crashes? Trap;
+
+public machine run_boolean_branch_fusion_test<const Test: BooleanBranchFusionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

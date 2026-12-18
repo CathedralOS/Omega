@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "local_slot_forwarding" };
-    _ = builder.tests.group::<|tests|::LocalSlotForwardingTests::run>();
+    _ = builder.tests.group::<|tests|::LocalSlotForwardingTests::run, |tests|::run_local_slot_forwarding_test>();
 }

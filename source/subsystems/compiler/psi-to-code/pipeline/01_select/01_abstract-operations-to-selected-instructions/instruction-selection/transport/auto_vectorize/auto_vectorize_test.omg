@@ -7,6 +7,14 @@ public trait AutoVectorizeTests {
         crashes? Trap;
 }
 
+public data AutoVectorizeTestFn = machine() crashes? Trap;
+
+public machine run_auto_vectorize_test<const Test: AutoVectorizeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

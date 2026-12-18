@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "transport_backings_and_params" };
-    _ = builder.tests.group::<|tests|::TransportBackingsAndParamsTests::run>();
+    _ = builder.tests.group::<|tests|::TransportBackingsAndParamsTests::run, |tests|::run_transport_backings_and_params_test>();
 }

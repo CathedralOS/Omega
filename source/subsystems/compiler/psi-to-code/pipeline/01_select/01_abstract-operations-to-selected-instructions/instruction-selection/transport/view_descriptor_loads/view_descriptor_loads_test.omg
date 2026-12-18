@@ -8,6 +8,14 @@ public trait ViewDescriptorLoadsTests {
         crashes? Trap;
 }
 
+public data ViewDescriptorLoadsTestFn = machine() crashes? Trap;
+
+public machine run_view_descriptor_loads_test<const Test: ViewDescriptorLoadsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

@@ -5,6 +5,14 @@ public trait SlpVectorizeTests {
         crashes? Trap;
 }
 
+public data SlpVectorizeTestFn = machine() crashes? Trap;
+
+public machine run_slp_vectorize_test<const Test: SlpVectorizeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

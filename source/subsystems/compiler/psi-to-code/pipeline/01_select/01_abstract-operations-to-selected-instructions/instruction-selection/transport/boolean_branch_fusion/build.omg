@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "boolean_branch_fusion" };
-    _ = builder.tests.group::<|tests|::BooleanBranchFusionTests::run>();
+    _ = builder.tests.group::<|tests|::BooleanBranchFusionTests::run, |tests|::run_boolean_branch_fusion_test>();
 }

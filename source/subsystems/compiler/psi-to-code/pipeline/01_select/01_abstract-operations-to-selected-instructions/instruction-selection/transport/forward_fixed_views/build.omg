@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "forward_fixed_views" };
-    _ = builder.tests.group::<|tests|::ForwardFixedViewsTests::run>();
+    _ = builder.tests.group::<|tests|::ForwardFixedViewsTests::run, |tests|::run_forward_fixed_views_test>();
 }

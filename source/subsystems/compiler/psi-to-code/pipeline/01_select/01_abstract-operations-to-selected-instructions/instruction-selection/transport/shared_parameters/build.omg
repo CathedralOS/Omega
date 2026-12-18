@@ -5,5 +5,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "shared_parameters" };
     Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
-    _ = builder.tests.group::<|tests|::SharedParametersTests::run>();
+    _ = builder.tests.group::<|tests|::SharedParametersTests::run, |tests|::run_shared_parameters_test>();
 }
