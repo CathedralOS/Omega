@@ -416,3 +416,172 @@ public machine test_signatures_order_and_carrier_reach()
         }
     }
 }
+
+machine fill_unbounded_type_catalog80(
+    types: @mutable [|avp|::TypeDecl],
+    plan_carriers: @mutable [bool],
+    idx: u64
+)
+    requires types.length == 80u64 && plan_carriers.length == 80u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        true -> {
+            plan_carriers[idx] = false;
+            types[idx] = |avp|::TypeDecl {
+                shape: |avp|::SHAPE_PRIMITIVE_SCALAR,
+                storage: |avp|::STORAGE_PLAIN,
+                is_copyable: true,
+                multiplicity: 1u32,
+                scalar_tag: 7u32,
+                has_literal_len: false,
+                array_len: 0u64,
+                array_element: 0u64,
+                fields_empty: true,
+                child_start: 0u64,
+                child_len: 0u64
+            };
+            fill_unbounded_type_catalog80(types, plan_carriers, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_sequential_children70(
+    children: @mutable [u64],
+    idx: u64
+)
+    requires children.length == 70u64 && idx <= 70u64
+    terminates by 70u64 - idx
+{
+    transition idx < 70u64 {
+        true -> {
+            children[idx] = idx + 1u64;
+            fill_sequential_children70(children, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_access_view_plans_past_64_types()
+    satisfies AccessViewPlansTests::run
+    crashes? Trap
+{
+    // 80-type catalog (> MAX_TYPES = 64).
+    mutable types80: [|avp|::TypeDecl; 80];
+    mutable plan_carriers80: [bool; 80];
+    fill_unbounded_type_catalog80(@mutable types80[..], @mutable plan_carriers80[..], 0u64);
+
+    // Type 75 (index 74): FixedArray<len=4> -> Type 76 (index 75): FixedArray<len=3> -> Type 77 (scalar tag 11).
+    types80[74u64].shape = |avp|::SHAPE_FIXED_ARRAY;
+    types80[74u64].has_literal_len = true;
+    types80[74u64].array_len = 4u64;
+    types80[74u64].array_element = 76u64;
+    types80[75u64].shape = |avp|::SHAPE_FIXED_ARRAY;
+    types80[75u64].has_literal_len = true;
+    types80[75u64].array_len = 3u64;
+    types80[75u64].array_element = 77u64;
+    types80[76u64].scalar_tag = 11u32;
+
+    // Matching accessor projection chain past ID 64: Type 78 -> Type 79 -> Type 80 (empty accessor record).
+    types80[77u64].shape = |avp|::SHAPE_FIXED_ARRAY;
+    types80[77u64].has_literal_len = true;
+    types80[77u64].array_len = 4u64;
+    types80[77u64].array_element = 79u64;
+    types80[78u64].shape = |avp|::SHAPE_FIXED_ARRAY;
+    types80[78u64].has_literal_len = true;
+    types80[78u64].array_len = 3u64;
+    types80[78u64].array_element = 80u64;
+    types80[79u64].shape = |avp|::SHAPE_RECORD;
+    types80[79u64].storage = |avp|::STORAGE_ACCESSOR;
+    types80[79u64].fields_empty = true;
+
+    mutable visited80: [bool; 80];
+    let leaf: |avp|::FieldLeafResult = |avp|::access_field_leaf_with_scratch(@types80[..], 80u64, false, 0u32, 75u64, 78u64, @mutable visited80[..]);
+    require_true(leaf.status == |avp|::LEAF_OK && leaf.is_scalar && leaf.scalar_tag == 11u32 && leaf.accessor_leaf == 80u64);
+    require_true(|avp|::contains_accessor_leaf_with_scratch(@types80[..], 80u64, 78u64, 80u64, @mutable visited80[..]));
+    require_true(!|avp|::contains_accessor_leaf_with_scratch(@types80[..], 80u64, 78u64, 77u64, @mutable visited80[..]));
+    require_true(|avp|::is_access_projection_shape_with_scratch(@types80[..], 80u64, 78u64, @mutable visited80[..]));
+    require_true(!|avp|::is_access_projection_shape_with_scratch(@types80[..], 80u64, 75u64, @mutable visited80[..]));
+
+    // accessor_signature_matches past MAX_TYPES = 64 on structural type 74 (index 73).
+    types80[73u64].shape = |avp|::SHAPE_RECORD;
+    types80[73u64].is_copyable = true;
+    types80[73u64].multiplicity = 2u32;
+    let sig74: |avp|::BoundarySigDesc = |avp|::BoundarySigDesc {
+        is_callable_role: true,
+        is_normal_return: true,
+        param_count: 1u32,
+        param0_kind: |avp|::BPARAM_STRUCTURAL,
+        param1_kind: 0u32,
+        scalar_param_count: 0u32,
+        scalar_param0_tag: 0u32,
+        structural_param_count: 1u32,
+        struct_param1_type: 0u64,
+        struct_param1_access: 0u32,
+        struct_param1_mult: 0u32,
+        result_kind: |avp|::BRES_STRUCTURAL,
+        result_scalar_tag: 0u32,
+        result_struct_type: 74u64,
+        result_struct_mult: 2u32,
+        result_quals_empty: true
+    };
+    require_true(|avp|::accessor_signature_matches(@types80[..], 80u64, sig74, |avp|::ACCESSOR_READ, false, 0u32, 74u64));
+
+    // contains_access_carrier_with_scratch on a wide plain record (type 72, index 71) with 70 distinct plain children (IDs 1..70).
+    mutable children70: [u64; 70];
+    fill_sequential_children70(@mutable children70[..], 0u64);
+    types80[71u64].shape = |avp|::SHAPE_RECORD;
+    types80[71u64].storage = |avp|::STORAGE_PLAIN;
+    types80[71u64].fields_empty = false;
+    types80[71u64].child_start = 0u64;
+    types80[71u64].child_len = 70u64;
+
+    mutable stack80: [u64; 80];
+    require_true(!|avp|::contains_access_carrier_with_scratch(
+        @types80[..],
+        80u64,
+        @children70[..],
+        @plan_carriers80[..],
+        72u64,
+        @mutable stack80[..],
+        @mutable visited80[..]
+    ));
+
+    // Marking child 70 (index 69 > 63) as a plan carrier must now return true.
+    plan_carriers80[69u64] = true;
+    require_true(|avp|::contains_access_carrier_with_scratch(
+        @types80[..],
+        80u64,
+        @children70[..],
+        @plan_carriers80[..],
+        72u64,
+        @mutable stack80[..],
+        @mutable visited80[..]
+    ));
+    plan_carriers80[69u64] = false;
+
+    // Negative twin: undersized stack (69 < 70 distinct children) fails closed (returns true).
+    mutable stack69: [u64; 69];
+    require_true(|avp|::contains_access_carrier_with_scratch(
+        @types80[..],
+        80u64,
+        @children70[..],
+        @plan_carriers80[..],
+        72u64,
+        @mutable stack69[..],
+        @mutable visited80[..]
+    ));
+
+    // Negative twin: undersized visited slice fails closed (returns true).
+    mutable visited79: [bool; 79];
+    require_true(|avp|::contains_access_carrier_with_scratch(
+        @types80[..],
+        80u64,
+        @children70[..],
+        @plan_carriers80[..],
+        72u64,
+        @mutable stack80[..],
+        @mutable visited79[..]
+    ));
+}

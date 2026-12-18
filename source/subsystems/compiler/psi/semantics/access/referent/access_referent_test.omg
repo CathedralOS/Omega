@@ -337,3 +337,67 @@ public machine test_ram_correspondence_and_resident_resolution()
     let r_zero_id: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident(@zero_id_decls[..], 0u64, false);
     require_true(r_zero_id.kind == |ar|::RESIDENT_INVALID);
 }
+
+machine fill_deep_array_chain(
+    decls: @mutable [|ar|::StructuralTypeRow],
+    idx: u64
+)
+    requires decls.length == 25u64 && idx <= 25u64
+    terminates by 25u64 - idx
+{
+    transition idx < 25u64 {
+        true -> {
+            let id: u64 = idx + 1u64;
+            decls[idx] = match idx < 24u64 {
+                true ->
+                    |ar|::StructuralTypeRow {
+                        id: id,
+                        identity: id,
+                        shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+                        fields_start: 0u64,
+                        fields_len: 0u64,
+                        element_or_referent: id + 1u64,
+                        array_len: 2u64
+                    },
+                _ ->
+                    |ar|::StructuralTypeRow {
+                        id: id,
+                        identity: id,
+                        shape_kind: |ar|::SHAPE_SCALAR,
+                        fields_start: 0u64,
+                        fields_len: 0u64,
+                        element_or_referent: 0u64,
+                        array_len: 0u64
+                    }
+            };
+            fill_deep_array_chain(decls, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_ram_resident_depth_and_cycle_rejection()
+    satisfies AccessReferentTests::run
+    crashes? Trap
+{
+    // 24-deep nested FixedArray chain (> MAX_ARRAY_DEPTH = 16) ending in scalar type 25.
+    mutable decls25: [|ar|::StructuralTypeRow; 25];
+    fill_deep_array_chain(@mutable decls25[..], 0u64);
+    let r_unbounded: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident(@decls25[..], 1u64, false);
+    require_true(r_unbounded.kind == |ar|::RESIDENT_SCALAR && r_unbounded.leaf_type == 25u64 && r_unbounded.depth == 24u64);
+
+    mutable visited25: [bool; 25];
+    let r_scratch: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls25[..], 1u64, false, @mutable visited25[..]);
+    require_true(r_scratch.kind == |ar|::RESIDENT_SCALAR && r_scratch.leaf_type == 25u64 && r_scratch.depth == 24u64);
+
+    // Negative twin: undersized visited scratch fails closed.
+    mutable visited24: [bool; 24];
+    let r_short: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls25[..], 1u64, false, @mutable visited24[..]);
+    require_true(r_short.kind == |ar|::RESIDENT_INVALID);
+
+    // Negative twin: cyclic FixedArray chain (24 -> 1) fails closed immediately with scratch and without scratch.
+    decls25[23u64].element_or_referent = 1u64;
+    let r_cyc1: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident(@decls25[..], 1u64, false);
+    let r_cyc2: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls25[..], 1u64, false, @mutable visited25[..]);
+    require_true(r_cyc1.kind == |ar|::RESIDENT_INVALID && r_cyc2.kind == |ar|::RESIDENT_INVALID && r_cyc2.depth == 24u64);
+}

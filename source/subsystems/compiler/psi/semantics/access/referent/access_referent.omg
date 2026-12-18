@@ -506,7 +506,87 @@ public machine validate_ram_scalar_descriptor(
 }
 
 /// 1:1 port of the nested `FixedArray` resident traversal in
+/// `access_ram_plan_correspondence` using dense O(1) structural type lookup and
+/// a caller-owned `visited` slice for immediate cycle rejection at unbounded depth.
+public machine resolve_ram_region_resident_with_scratch(
+    declarations: @[StructuralTypeRow],
+    start_type: u64,
+    is_stable_observation: bool,
+    visited: @mutable [bool]
+) -> ResidentResolution {
+    match visited.length < declarations.length {
+        true -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: 0u64 },
+        _ -> {
+            clear_visited(visited, declarations.length, 0u64);
+            let dense: bool = structural_types_are_dense(declarations);
+            walk(declarations, dense, start_type, is_stable_observation, visited, 0u64)
+        }
+    }
+
+    machine clear_visited(
+        visited: @mutable [bool],
+        count: u64,
+        idx: u64
+    )
+        requires count <= visited.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            true -> {
+                visited[idx] = false;
+                clear_visited(visited, count, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine walk(
+        declarations: @[StructuralTypeRow],
+        dense: bool,
+        cur_type: u64,
+        is_stable: bool,
+        visited: @mutable [bool],
+        depth: u64
+    ) -> ResidentResolution
+        requires declarations.length <= visited.length && depth <= declarations.length
+        terminates by declarations.length - depth
+    {
+        transition depth < declarations.length {
+            false -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
+            true ->
+                match cur_type == 0u64 {
+                    true -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
+                    _ -> {
+                        let row: LookupResult = lookup_unique_type(declarations, dense, cur_type);
+                        match !row.found || row.index >= declarations.length || visited[row.index] {
+                            true -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
+                            _ -> {
+                                visited[row.index] = true;
+                                let d: StructuralTypeRow = declarations[row.index];
+                                match d.shape_kind == SHAPE_FIXED_ARRAY && d.array_len != 0u64 {
+                                    true -> walk(declarations, dense, d.element_or_referent, is_stable, visited, depth + 1u64),
+                                    _ ->
+                                        match d.shape_kind == SHAPE_SCALAR {
+                                            true -> ResidentResolution { kind: RESIDENT_SCALAR, leaf_type: cur_type, depth: depth },
+                                            _ ->
+                                                match (d.shape_kind == SHAPE_RECORD || d.shape_kind == SHAPE_SUM) && is_stable {
+                                                    true -> ResidentResolution { kind: RESIDENT_STRUCTURAL, leaf_type: cur_type, depth: depth },
+                                                    _ -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+/// 1:1 port of the nested `FixedArray` resident traversal in
 /// `access_ram_plan_correspondence` using dense O(1) structural type lookup.
+/// Acyclic chains terminate within `declarations.length` steps without a fixed
+/// `MAX_ARRAY_DEPTH` cap; cycles fail closed when `depth == declarations.length`.
 public machine resolve_ram_region_resident(
     declarations: @[StructuralTypeRow],
     start_type: u64,
@@ -522,10 +602,10 @@ public machine resolve_ram_region_resident(
         is_stable: bool,
         depth: u64
     ) -> ResidentResolution
-        requires depth <= MAX_ARRAY_DEPTH
-        terminates by MAX_ARRAY_DEPTH - depth
+        requires depth <= declarations.length
+        terminates by declarations.length - depth
     {
-        transition depth < MAX_ARRAY_DEPTH {
+        transition depth < declarations.length {
             false -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
             true ->
                 match cur_type == 0u64 {
