@@ -9,19 +9,41 @@ data Word [copy] {
     end: u64;
 }
 
-machine separator(unit: u16) -> bool { unit == 32 || unit == 9 }
+machine separator(
+    unit: u16
+) -> bool {
+    unit == 32 || unit == 9
+}
 
-machine skip_space(line: @[u16], pos: u64, fuel: u64) -> u64 terminates by fuel {
+machine skip_space(
+    line: @[u16],
+    pos: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
     transition pos < line.length && fuel > 0 {
-        true -> { transition separator(line[pos]) {
-            true -> skip_space(line, pos + 1, fuel - 1), false -> pos
-        } },
+        true -> {
+            transition separator(line[pos]) {
+                true -> skip_space(line, pos + 1, fuel - 1),
+                false -> pos
+            }
+        },
         false -> pos
     }
 }
 
-machine word(line: @mutable [u16], pos: u64, end: u64, quoted: bool, slashes: u64, program: bool, fuel: u64) -> Word
-terminates by fuel {
+machine word(
+    line: @mutable [u16],
+    pos: u64,
+    end: u64,
+    quoted: bool,
+    slashes: u64,
+    program: bool,
+    fuel: u64
+) -> Word
+    terminates by fuel
+{
     transition pos < line.length && pos < 32768 && slashes <= 32768 && end <= pos && fuel > 0 {
         true -> {
             let unit: u16 = line[pos];
@@ -29,15 +51,24 @@ terminates by fuel {
                 unit == 34 -> {
                     // Backslashes were copied as they arrived. Before a quote
                     // pairs yield one backslash each and an odd one escapes it.
-                    let remove: u64 = match program { true -> 0u64, false -> slashes / 2 + slashes % 2 };
-                    let write: u64 = match remove <= end { true -> end - remove, false -> end };
+                    let remove: u64 = match program {
+                        true -> 0u64,
+                        false -> slashes / 2 + slashes % 2
+                    };
+                    let write: u64 = match remove <= end {
+                        true -> end - remove,
+                        false -> end
+                    };
                     let escaped: bool = !program && slashes % 2 == 1;
                     let next: u64 = pos + 1;
                     let doubled: bool = !program && quoted && !escaped && next < line.length && line[next] == 34;
                     transition (escaped || doubled) && write < line.length && write < 32768 {
                         true -> {
                             line[write] = 34;
-                            let after: u64 = match doubled { true -> next + 1, false -> next };
+                            let after: u64 = match doubled {
+                                true -> next + 1,
+                                false -> next
+                            };
                             word(line, after, write + 1, quoted, 0, program, fuel - 1)
                         },
                         false -> word(line, next, write, !quoted, 0, program, fuel - 1)
@@ -46,7 +77,10 @@ terminates by fuel {
                 !quoted && separator(unit) -> Word { next: pos, end: end },
                 _ -> {
                     line[end] = unit;
-                    let count: u64 = match !program && unit == 92 { true -> slashes + 1, false -> 0u64 };
+                    let count: u64 = match !program && unit == 92 {
+                        true -> slashes + 1,
+                        false -> 0u64
+                    };
                     word(line, pos + 1, end + 1, quoted, count, program, fuel - 1)
                 }
             }
@@ -57,7 +91,11 @@ terminates by fuel {
 
 // GetCommandLineW returns at most 32767 units plus the NUL. The caller
 // supplies the content before that NUL. An initial separator ends slot zero.
-public machine read_argument(line: @mutable [u16], index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead {
+public machine read_argument(
+    line: @mutable [u16],
+    index: u64,
+    output: @mutable [u8]
+) -> |arguments|::ArgumentRead {
     transition {
         line.length == 0 -> |arguments|::ArgumentRead::End,
         line.length <= 32767 -> select_word(line, 0, index, index, true, output),
@@ -65,8 +103,31 @@ public machine read_argument(line: @mutable [u16], index: u64, output: @mutable 
     }
 }
 
-machine select_word(line: @mutable [u16], start: u64, remaining: u64, index: u64, program: bool, output: @mutable [u8]) -> |arguments|::ArgumentRead
-terminates by remaining {
+public machine encode_utf16(
+    units: @[u16],
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead {
+    transition units.length <= 32767 {
+        false -> |arguments|::EnvironmentRead::InvalidEncoding,
+        true ->
+            match encode(units, 0, output, 0, 0, units.length) {
+                |arguments|::ArgumentRead::Ok { length } -> |arguments|::EnvironmentRead::Ok { length: length },
+                |arguments|::ArgumentRead::InsufficientStorage { required } -> |arguments|::EnvironmentRead::InsufficientStorage { required: required },
+                _ -> |arguments|::EnvironmentRead::InvalidEncoding
+            }
+    }
+}
+
+machine select_word(
+    line: @mutable [u16],
+    start: u64,
+    remaining: u64,
+    index: u64,
+    program: bool,
+    output: @mutable [u8]
+) -> |arguments|::ArgumentRead
+    terminates by remaining
+{
     let limit: u64 = line.length;
     let part: Word = word(line, start, start, false, 0, program, limit);
     transition {
@@ -82,13 +143,23 @@ terminates by remaining {
     }
 }
 
-machine encode(units: @[u16], index: u64, output: @mutable [u8], pos: u64, written: u64, fuel: u64) -> |arguments|::ArgumentRead
-terminates by fuel {
+machine encode(
+    units: @[u16],
+    index: u64,
+    output: @mutable [u8],
+    pos: u64,
+    written: u64,
+    fuel: u64
+) -> |arguments|::ArgumentRead
+    terminates by fuel
+{
     transition {
-        pos == units.length -> { transition written <= output.length {
-            true -> |arguments|::ArgumentRead::Ok { length: written },
-            false -> |arguments|::ArgumentRead::InsufficientStorage { required: written }
-        } },
+        pos == units.length -> {
+            transition written <= output.length {
+                true -> |arguments|::ArgumentRead::Ok { length: written },
+                false -> |arguments|::ArgumentRead::InsufficientStorage { required: written }
+            }
+        },
         pos < units.length && fuel > 0 && written <= 131068 -> {
             let first: u32 = units[pos] as u32;
             let next: u64 = pos + 1;
@@ -115,16 +186,27 @@ terminates by fuel {
     }
 }
 
-machine put_byte(output: @mutable [u8], pos: u64, byte: u32) {
+machine put_byte(
+    output: @mutable [u8],
+    pos: u64,
+    byte: u32
+) {
     transition pos < output.length {
-        true -> { output[pos] = |numeric|::narrow_u32_to_u8_wrapping(byte); },
+        true -> {
+            output[pos] = |numeric|::narrow_u32_to_u8_wrapping(byte);
+        },
         false -> {}
     }
 }
 
-machine put_scalar(output: @mutable [u8], pos: u64, point: u32) -> u64
-requires pos <= 131068
-ensures result >= 1 && result <= 4 {
+machine put_scalar(
+    output: @mutable [u8],
+    pos: u64,
+    point: u32
+) -> u64
+    requires pos <= 131068
+    ensures result >= 1 && result <= 4
+{
     transition {
         point < 128 -> {
             put_byte(output, pos, point);

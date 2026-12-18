@@ -56,6 +56,7 @@ machine macos_arm64_posix_decode_metadata(
             permissions: |filesystem|::Permissions::Posix { mode: mode & 4095 },
             nlink: nlink,
             posix: |filesystem|::PosixMetadataResult::Ok { details: details },
+            windows_identity: |filesystem|::WindowsIdentityResult::Error { kind: |filesystem|::ErrorKind::Unsupported },
             modified_secs: mtime,
             accessed_secs: atime,
             creation_time: |filesystem|::TimestampResult::Ok { seconds: btime },

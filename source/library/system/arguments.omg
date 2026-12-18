@@ -44,3 +44,43 @@ public boundary trait ProcessArgumentReader {
     ) -> ArgumentRead
         reaches |process|::ProcessArguments;
 }
+
+public data EnvironmentRead [copy] {
+    case Missing;
+    case Ok(length: u64);
+    case InsufficientStorage(required: u64);
+    case InvalidEncoding;
+    case Unsupported;
+}
+
+public boundary trait ProcessEnvironmentReader {
+    machine read_variable(
+        name: @[u8],
+        output: @mutable [u8]
+    ) -> EnvironmentRead
+        reaches |process|::ProcessArguments;
+
+    machine read_executable_path(
+        output: @mutable [u8]
+    ) -> EnvironmentRead
+        reaches |process|::ProcessArguments;
+}
+
+public UnsupportedProcessEnvironment satisfies ProcessEnvironmentReader {
+    machine read_variable(
+        name: @[u8],
+        output: @mutable [u8]
+    ) -> EnvironmentRead
+        reaches |process|::ProcessArguments
+    {
+        EnvironmentRead::Unsupported
+    }
+
+    machine read_executable_path(
+        output: @mutable [u8]
+    ) -> EnvironmentRead
+        reaches |process|::ProcessArguments
+    {
+        EnvironmentRead::Unsupported
+    }
+}

@@ -3,6 +3,7 @@
 // bytes. Tree entries below are views and never reopen a selected path.
 use project_build/bundled_input.omg as bundled;
 use project_build/build_sources.omg as sources;
+use project_build/host_target.omg as hosted;
 use commands/packages/toolchain.omg;
 use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
 use {compiler_build_inputs_anonymous_owner}/selected_files.omg as selected;
@@ -112,13 +113,18 @@ machine begin(
     library: @mutable |bundled|::Workspace,
     workspace: @mutable Workspace
 ) -> bool
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates?
 {
     workspace.snapshot.count = 0;
     workspace.revisions.count = 0;
-    let opened: |toolchain|::Snapshot = blocks? |toolchain|::capture_linux("", @mutable library.bytes[..], @mutable library.audit);
+    let opened: |toolchain|::Snapshot = blocks? |toolchain|::capture_host(
+        |hosted|::HostTarget::profile(),
+        "",
+        @mutable library.bytes[..],
+        @mutable library.audit
+    );
     transition opened {
         |toolchain|::Snapshot::Verified { count, used,.. } -> {
             transition {
@@ -217,7 +223,7 @@ public machine direct(
     workspace: @mutable Workspace,
     output: @mutable [u8; 32]
 ) -> bool
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates?
 {

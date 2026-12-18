@@ -5,15 +5,25 @@ use families/windows/arguments.omg as parser;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 boundary trait WindowsWideCommandLine {
-    machine get() -> u64 reaches |process|::ProcessArguments;
-    machine copy(destination: @mutable [u16; 32768], source: u64, capacity: i32) -> u64
-    requires source != 0 && capacity == 32768
-    reaches |process|::ProcessArguments;
+    machine get(
+    ) -> u64
+        reaches |process|::ProcessArguments;
+    machine copy(
+        destination: @mutable [u16; 32768],
+        source: u64,
+        capacity: i32
+    ) -> u64
+        requires source != 0 && capacity == 32768
+        reaches |process|::ProcessArguments;
 }
 
 public WindowsProcessArguments satisfies |arguments|::ProcessArgumentReader {
-    machine read_argument(index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
-    reaches |process|::ProcessArguments {
+    machine read_argument(
+        index: u64,
+        output: @mutable [u8]
+    ) -> |arguments|::ArgumentRead
+        reaches |process|::ProcessArguments
+    {
         let address: u64 = WindowsWideCommandLine::get();
         transition address != 0 {
             true -> read_copy(address, index, output),
@@ -22,9 +32,14 @@ public WindowsProcessArguments satisfies |arguments|::ProcessArgumentReader {
     }
 }
 
-machine read_copy(address: u64, index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
-requires address != 0
-reaches |process|::ProcessArguments {
+machine read_copy(
+    address: u64,
+    index: u64,
+    output: @mutable [u8]
+) -> |arguments|::ArgumentRead
+    requires address != 0
+    reaches |process|::ProcessArguments
+{
     mutable raw: [u16; 32768];
     let copied: u64 = WindowsWideCommandLine::copy(@mutable raw, address, 32768);
     transition copied != 0 {
@@ -39,12 +54,106 @@ reaches |process|::ProcessArguments {
     }
 }
 
-machine terminator(line: @[u16], pos: u64, remaining: u64) -> u64
-terminates by remaining {
+boundary trait WindowsWideEnvironment {
+    machine get_variable(
+        name: @[u16; 32],
+        output: @mutable [u16; 4096],
+        capacity: u32
+    ) -> u32
+        requires capacity == 4096
+        reaches |process|::ProcessArguments;
+
+    machine get_module_file_name(
+        module: u64,
+        output: @mutable [u16; 4096],
+        capacity: u32
+    ) -> u32
+        requires module == 0 && capacity == 4096
+        reaches |process|::ProcessArguments;
+}
+
+public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader {
+    machine read_variable(
+        name: @[u8],
+        output: @mutable [u8]
+    ) -> |arguments|::EnvironmentRead
+        reaches |process|::ProcessArguments
+    {
+        transition name.length == 0 || name.length >= 32 {
+            true -> |arguments|::EnvironmentRead::InvalidEncoding,
+            false -> {
+                mutable wide_name: [u16; 32];
+                transition encode_ascii_name(name, @mutable wide_name[..], 0) {
+                    false -> |arguments|::EnvironmentRead::InvalidEncoding,
+                    true -> {
+                        mutable wide_value: [u16; 4096];
+                        let written: u32 = WindowsWideEnvironment::get_variable(@wide_name, @mutable wide_value, 4096);
+                        let count: u64 = written as u64;
+                        transition {
+                            count == 0 -> |arguments|::EnvironmentRead::Missing,
+                            count >= 4096 -> |arguments|::EnvironmentRead::InsufficientStorage { required: count },
+                            _ -> |parser|::encode_utf16(@wide_value[0..count], output)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_executable_path(
+        output: @mutable [u8]
+    ) -> |arguments|::EnvironmentRead
+        reaches |process|::ProcessArguments
+    {
+        mutable wide_path: [u16; 4096];
+        let written: u32 = WindowsWideEnvironment::get_module_file_name(0, @mutable wide_path, 4096);
+        let count: u64 = written as u64;
+        transition {
+            count == 0 -> |arguments|::EnvironmentRead::Missing,
+            count >= 4096 -> |arguments|::EnvironmentRead::InsufficientStorage { required: count },
+            _ -> |parser|::encode_utf16(@wide_path[0..count], output)
+        }
+    }
+}
+
+machine encode_ascii_name(
+    name: @[u8],
+    wide: @mutable [u16],
+    index: u64
+) -> bool
+    requires name.length < wide.length && index <= name.length
+    terminates by name.length - index
+{
+    transition index == name.length {
+        true -> {
+            wide[index] = 0;
+            true
+        },
+        false -> {
+            let byte: u8 = name[index];
+            transition byte == 0 || byte >= 128 {
+                true -> false,
+                false -> {
+                    wide[index] = byte as u16;
+                    encode_ascii_name(name, wide, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine terminator(
+    line: @[u16],
+    pos: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
     transition pos < line.length && remaining > 0 {
         true -> {
             transition line[pos] == 0 {
-                true -> pos, false -> terminator(line, pos + 1, remaining - 1)
+                true -> pos,
+                false -> terminator(line, pos + 1, remaining - 1)
             }
         },
         false -> pos

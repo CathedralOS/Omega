@@ -304,6 +304,25 @@ pub(super) fn select(
         ),
         (
             b"kernel32.dll",
+            b"GetFileInformationByHandleEx",
+            &[
+                Signed(64),
+                Unsigned(32),
+                IntegerRecord {
+                    fields: &[Scalar(U, 64), Scalar(U, 64), Scalar(U, 64)],
+                    access: MutableBorrow,
+                },
+                Unsigned(32),
+            ],
+            Some(Signed(32)),
+            Effect::Query {
+                class: 18,
+                bytes: 24,
+            },
+            false,
+        ),
+        (
+            b"kernel32.dll",
             b"ReadFile",
             &[
                 Signed(64),

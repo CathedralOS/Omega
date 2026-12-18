@@ -145,7 +145,16 @@ machine identity(
                 true ->
                     match meta.posix {
                         |fs|::PosixMetadataResult::Ok { details } -> |output|::ObjectIdentity::Known { dev: details.dev, ino: details.ino },
-                        _ -> |output|::ObjectIdentity::Unavailable
+                        _ ->
+                            match meta.windows_identity {
+                                |fs|::WindowsIdentityResult::Ok { details } ->
+                                    |output|::ObjectIdentity::Windows {
+                                        volume_serial: details.volume_serial_number,
+                                        file_id_low: details.file_id_low,
+                                        file_id_high: details.file_id_high
+                                    },
+                                _ -> |output|::ObjectIdentity::Unavailable
+                            }
                     },
                 false -> |output|::ObjectIdentity::Unavailable
             },
@@ -165,7 +174,7 @@ machine admit(
     terminates?
 {
     let original: |output|::ObjectIdentity = identity(blocks? metadata(directory), true);
-    let available: bool = original in |output|::ObjectIdentity::Known;
+    let available: bool = !(original in |output|::ObjectIdentity::Unavailable);
     mutable path: [u8; 4160];
     let marker: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-occupant", windows, @mutable path[..]);
     transition {
