@@ -1909,3 +1909,372 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
     );
     assert_true(leftover.status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
 }
+
+machine fill_empty_alloc_slots(
+    allocations: @mutable [|storage|::AllocationSlotMeta],
+    slot_index: u64,
+    total_count: u64
+)
+    requires total_count <= allocations.length
+    requires slot_index <= total_count
+    terminates by total_count - slot_index
+{
+    transition slot_index == total_count {
+        true -> {},
+        false -> {
+            allocations[slot_index] = |storage|::empty_alloc_slot();
+            fill_empty_alloc_slots(allocations, slot_index + 1u64, total_count)
+        }
+    }
+}
+
+machine fill_empty_resident_slots(
+    residents: @mutable [|storage|::ResidentSlotMeta],
+    slot_index: u64,
+    total_count: u64
+)
+    requires total_count <= residents.length
+    requires slot_index <= total_count
+    terminates by total_count - slot_index
+{
+    transition slot_index == total_count {
+        true -> {},
+        false -> {
+            residents[slot_index] = |storage|::empty_resident_slot();
+            fill_empty_resident_slots(residents, slot_index + 1u64, total_count)
+        }
+    }
+}
+
+machine fill_empty_dynamic_allocations(
+    allocations: @mutable [|supply|::DynamicAllocationRow],
+    slot_index: u64,
+    total_count: u64
+)
+    requires total_count <= allocations.length
+    requires slot_index <= total_count
+    terminates by total_count - slot_index
+{
+    transition slot_index == total_count {
+        true -> {},
+        false -> {
+            allocations[slot_index] = |supply|::empty_dynamic_allocation_row();
+            fill_empty_dynamic_allocations(allocations, slot_index + 1u64, total_count)
+        }
+    }
+}
+
+machine fill_empty_dynamic_descriptors(
+    descriptors: @mutable [|supply|::DynamicDescriptorRow],
+    slot_index: u64,
+    total_count: u64
+)
+    requires total_count <= descriptors.length
+    requires slot_index <= total_count
+    terminates by total_count - slot_index
+{
+    transition slot_index == total_count {
+        true -> {},
+        false -> {
+            descriptors[slot_index] = |supply|::empty_dynamic_descriptor_row();
+            fill_empty_dynamic_descriptors(descriptors, slot_index + 1u64, total_count)
+        }
+    }
+}
+
+machine bind_many_dynamic_supplies(
+    allocations: @mutable [|supply|::DynamicAllocationRow],
+    descriptors: @mutable [|supply|::DynamicDescriptorRow],
+    entry_index: u64,
+    total_count: u64
+) -> u8
+    requires entry_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - entry_index
+{
+    transition entry_index == total_count {
+        true -> |supply|::SUPPLY_OK,
+        false -> {
+            let group_index: u64 = entry_index / 2u64;
+            let sub_offset: u64 = (entry_index % 2u64) * 32u64;
+            let extent_base: u64 = 4096u64 + group_index * 256u64;
+            let supply_row: |supply|::ProviderStorageSupply = |supply|::ProviderStorageSupply {
+                extent: |supply|::ProviderExtentMeta {
+                    has_provider_issuance: true,
+                    address_space: 1u64,
+                    era: 1u64,
+                    base: extent_base,
+                    length: 128u64
+                },
+                admission: |supply|::ProviderAdmissionMeta {
+                    receipt_id: 100u64 + group_index,
+                    profile_identity: 500u64 + group_index
+                },
+                backing_allocation_id: 1000u64 + group_index,
+                backing_byte_length: 128u64,
+                loan_restriction_ok: true
+            };
+            let request: |supply|::ProviderStorageRequest = |supply|::ProviderStorageRequest {
+                base: extent_base + sub_offset,
+                length: 32u64,
+                boundary_id: 1u64,
+                provider_machine_id: 2u64
+            };
+            let outcome: |supply|::BindSupplyOutcome = |mpe|::mprov_bind_dynamic_provider_storage_unbounded(
+                2000u64 + entry_index,
+                request,
+                supply_row,
+                allocations,
+                descriptors
+            );
+            transition outcome.status != |supply|::SUPPLY_OK {
+                true -> outcome.status,
+                false -> bind_many_dynamic_supplies(allocations, descriptors, entry_index + 1u64, total_count)
+            }
+        }
+    }
+}
+
+machine fill_empty_completed_profiles(
+    completed_table: @mutable [|prof|::CompletedResourceProfile],
+    slot_index: u64,
+    total_count: u64
+)
+    requires total_count <= completed_table.length
+    requires slot_index <= total_count
+    terminates by total_count - slot_index
+{
+    transition slot_index == total_count {
+        true -> {},
+        false -> {
+            completed_table[slot_index] = |prof|::empty_completed_profile();
+            fill_empty_completed_profiles(completed_table, slot_index + 1u64, total_count)
+        }
+    }
+}
+
+machine complete_many_profiles(
+    pending: |prof|::PendingResourceProfile,
+    completed_table: @mutable [|prof|::CompletedResourceProfile],
+    entry_index: u64,
+    total_count: u64
+) -> u8
+    requires entry_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - entry_index
+{
+    transition entry_index == total_count {
+        true -> |prof|::PROFILE_OK,
+        false -> {
+            let status: u8 = |mpe|::mprov_complete_resource_profile_call_unbounded(pending, 5000u64 + entry_index, pending.result_type_id, completed_table);
+            transition status != |prof|::PROFILE_OK {
+                true -> status,
+                false -> complete_many_profiles(pending, completed_table, entry_index + 1u64, total_count)
+            }
+        }
+    }
+}
+
+machine fill_contiguous_regions(
+    regions: @mutable [|prof|::ResourceRegion],
+    region_index: u64,
+    total_count: u64
+)
+    requires total_count <= regions.length
+    requires region_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - region_index
+{
+    transition region_index == total_count {
+        true -> {},
+        false -> {
+            regions[region_index] = |prof|::ResourceRegion {
+                offset: region_index * 8u64,
+                length: 8u64,
+                peer: |prof|::PEER_EXCLUSIVE,
+                stable: |prof|::STABLE_READ_WRITE,
+                external: |prof|::empty_external_capability(),
+                atomic: |prof|::empty_atomic_capability(),
+                reach: |prof|::empty_boundary_reach()
+            };
+            fill_contiguous_regions(regions, region_index + 1u64, total_count)
+        }
+    }
+}
+
+public machine test_provider_storage_supply_and_profiles_unbounded_slices()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap
+{
+    // 1. provider_storage: live_binding_and_base_slices & prepare_view_admission_slices
+    //    at allocation slot 11 and resident slot 14 (both > legacy MAX_SLOTS = 8).
+    mutable alloc_slots: [|storage|::AllocationSlotMeta; 16];
+    mutable resident_slots: [|storage|::ResidentSlotMeta; 16];
+    fill_empty_alloc_slots(@mutable alloc_slots[..], 0u64, 16u64);
+    fill_empty_resident_slots(@mutable resident_slots[..], 0u64, 16u64);
+    alloc_slots[11u64] = |storage|::AllocationSlotMeta { live: true, extent_base: 8192u64, extent_length: 512u64 };
+    resident_slots[14u64] = |storage|::ResidentSlotMeta {
+        live: true,
+        window_alloc_slot: 11u64,
+        window_offset: 32u64,
+        window_length: 320u64,
+        cell_count: 1u64
+    };
+    let high_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 11u64,
+        offset: 32u64,
+        length: 320u64,
+        has_resident: true,
+        resident_slot: 14u64
+    };
+    let live_high: |storage|::LiveBindingCheck = |mpe|::mprov_live_binding_and_base_slices(@alloc_slots[..], @resident_slots[..], high_binding);
+    assert_true(live_high.live && live_high.base_address == 8224u64);
+
+    let view_high: |storage|::PrepareViewResult = |mpe|::mprov_prepare_view_admission_slices(
+        @alloc_slots[..],
+        @resident_slots[..],
+        high_binding,
+        128u64,
+        true,
+        32u64,
+        0u64,
+        true,
+        16u64,
+        0u64
+    );
+    assert_true(view_high.status == |storage|::VIEW_OK && view_high.base_address == 8224u64);
+
+    // Negative twin: resident slot outside caller slice fails closed.
+    let oob_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 11u64,
+        offset: 32u64,
+        length: 320u64,
+        has_resident: true,
+        resident_slot: 16u64
+    };
+    assert_true(!|mpe|::mprov_live_binding_and_base_slices(@alloc_slots[..], @resident_slots[..], oob_binding).live);
+
+    // 2. entry_supply: 12 allocations (> 8) and 24 descriptors (> 16) via bind_dynamic_provider_storage_unbounded.
+    mutable dynamic_allocs: [|supply|::DynamicAllocationRow; 12];
+    mutable dynamic_descs: [|supply|::DynamicDescriptorRow; 24];
+    fill_empty_dynamic_allocations(@mutable dynamic_allocs[..], 0u64, 12u64);
+    fill_empty_dynamic_descriptors(@mutable dynamic_descs[..], 0u64, 24u64);
+    assert_true(bind_many_dynamic_supplies(@mutable dynamic_allocs[..], @mutable dynamic_descs[..], 0u64, 24u64) == |supply|::SUPPLY_OK);
+
+    // Negative twin: 25th descriptor into full 24-slot descriptor table fails closed with SUPPLY_ERR_CAPACITY.
+    let extra_supply: |supply|::ProviderStorageSupply = |supply|::ProviderStorageSupply {
+        extent: |supply|::ProviderExtentMeta {
+            has_provider_issuance: true,
+            address_space: 1u64,
+            era: 1u64,
+            base: 4096u64 + 11u64 * 256u64,
+            length: 128u64
+        },
+        admission: |supply|::ProviderAdmissionMeta { receipt_id: 111u64, profile_identity: 511u64 },
+        backing_allocation_id: 1011u64,
+        backing_byte_length: 128u64,
+        loan_restriction_ok: true
+    };
+    let extra_req: |supply|::ProviderStorageRequest = |supply|::ProviderStorageRequest {
+        base: 4096u64 + 11u64 * 256u64 + 64u64,
+        length: 32u64,
+        boundary_id: 1u64,
+        provider_machine_id: 2u64
+    };
+    assert_true(|mpe|::mprov_bind_dynamic_provider_storage_unbounded(9999u64, extra_req, extra_supply, @mutable dynamic_allocs[..], @mutable dynamic_descs[..]).status == |supply|::SUPPLY_ERR_CAPACITY);
+
+    // 3. profiles: 20 storage domains (> 16), 24 completed profiles (> 16), and 40 contiguous regions (> 32).
+    mutable storage_domains: [u64; 20];
+    let domain_fill: |life|::SliceCountOutcome = insert_descending_domains(@mutable storage_domains[..], 0u64, 20u64, 0u64);
+    assert_true(domain_fill.status == |life|::LIFECYCLE_OK && domain_fill.count == 20u64);
+
+    let captured_high: |prof|::CaptureProfileOutcome = |prof|::capture_resource_profile_call_with_domains(
+        true,
+        55u64,
+        77u64,
+        99u64,
+        1u64,
+        |life|::ACCESS_SHARED_BORROW,
+        42u64,
+        42u64,
+        @storage_domains[..],
+        20u64,
+        190u64,
+        true,
+        high_binding,
+        true,
+        false,
+        high_binding
+    );
+    assert_true(captured_high.status == |prof|::PROFILE_OK && captured_high.matched);
+
+    mutable completed_profiles: [|prof|::CompletedResourceProfile; 24];
+    fill_empty_completed_profiles(@mutable completed_profiles[..], 0u64, 24u64);
+    assert_true(complete_many_profiles(captured_high.pending, @mutable completed_profiles[..], 0u64, 24u64) == |prof|::PROFILE_OK);
+
+    // Negative twin: duplicate home place at slot 23 is rejected with PROFILE_ERR_CONTENT_MISMATCH,
+    // and inserting a 25th distinct home place into a full 24-slot table fails closed with PROFILE_ERR_CAPACITY.
+    assert_true(|mpe|::mprov_complete_resource_profile_call_unbounded(captured_high.pending, 5023u64, 99u64, @mutable completed_profiles[..]) == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+    assert_true(|mpe|::mprov_complete_resource_profile_call_unbounded(captured_high.pending, 6000u64, 99u64, @mutable completed_profiles[..]) == |prof|::PROFILE_ERR_CAPACITY);
+
+    mutable regions40: [|prof|::ResourceRegion; 40];
+    fill_contiguous_regions(@mutable regions40[..], 0u64, 40u64);
+    assert_true(|mpe|::mprov_validate_resource_profile_window_unbounded(@regions40[..], 40u64, 320u64) == |prof|::PROFILE_OK);
+
+    let lifecycle_req: |prof|::LifecycleProfileRequest = |prof|::LifecycleProfileRequest {
+        operation_kind: |prof|::LIFECYCLE_OP_MOVE_OUT,
+        owner_kind: |life|::OWNER_EXTENT,
+        operand_occupied: true,
+        expected_profile_type_id: 99u64,
+        actual_profile_type_id: 99u64,
+        required_boundary_id: 55u64,
+        admitted_provider_machine_id: 77u64,
+        has_admitted_provider: true,
+        expected_carrier_type_id: 42u64,
+        actual_carrier_type_id: 42u64,
+        granted_domain: 190u64,
+        vacant_domain: 200u64,
+        resident_domain: 180u64,
+        storage_domains: |life|::empty_domain_set(),
+        profile_home_place_id: 5023u64,
+        has_storage_binding: true,
+        storage_binding: high_binding,
+        descriptor_is_live: true,
+        geometry_matches: true
+    };
+    let lc_ok: |prof|::LifecycleProfileOutcome = |mpe|::mprov_validate_lifecycle_profile_unbounded(
+        lifecycle_req,
+        @storage_domains[..],
+        20u64,
+        @completed_profiles[..],
+        @regions40[..],
+        40u64
+    );
+    assert_true(lc_ok.status == |prof|::PROFILE_OK && |prof|::bindings_equal(lc_ok.binding, high_binding));
+
+    // Negative twin: overlapping 40th region fails closed with PROFILE_ERR_RESOURCE_PROFILE.
+    regions40[39u64].offset = 308u64;
+    let lc_overlap: |prof|::LifecycleProfileOutcome = |mpe|::mprov_validate_lifecycle_profile_unbounded(
+        lifecycle_req,
+        @storage_domains[..],
+        20u64,
+        @completed_profiles[..],
+        @regions40[..],
+        40u64
+    );
+    assert_true(lc_overlap.status == |prof|::PROFILE_ERR_RESOURCE_PROFILE);
+
+    // Negative twin: missing resident domain beyond slot 16 fails closed with PROFILE_ERR_CONTENT_MISMATCH.
+    regions40[39u64].offset = 312u64;
+    mutable missing_domain_req: |prof|::LifecycleProfileRequest = lifecycle_req;
+    missing_domain_req.resident_domain = 999u64;
+    let lc_missing: |prof|::LifecycleProfileOutcome = |mpe|::mprov_validate_lifecycle_profile_unbounded(
+        missing_domain_req,
+        @storage_domains[..],
+        20u64,
+        @completed_profiles[..],
+        @regions40[..],
+        40u64
+    );
+    assert_true(lc_missing.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+}
