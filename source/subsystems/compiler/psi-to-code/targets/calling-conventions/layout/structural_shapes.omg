@@ -291,7 +291,7 @@ public machine leaf_classifier_finish(
             let valid_hfa_shape: bool = state.hfa_possible && state.hfa_count >= 1u8 && state.hfa_count <= 4u8 && (state.hfa_member_size == 4u32
                 || state.hfa_member_size == 8u32) && state.referent_byte_size == state.hfa_member_size * (state.hfa_count as u32) && (state.referent_alignment as u32) == state.hfa_member_size;
             let emit_hfa: bool = valid_hfa_shape && (policy_is_aapcs64(state.policy) || (state.policy == |voc|::POLICY_SYSTEM_V_AMD64 && state.hfa_count > 1u8
-                && state.referent_byte_size <= 16u32));
+                && state.referent_byte_size <= 16u32) || (state.policy == |voc|::POLICY_RISCV_LP64D && state.hfa_count == 2u8));
             match emit_hfa {
                 true ->
                     LeafClassificationResult {
@@ -306,7 +306,7 @@ public machine leaf_classifier_finish(
                         }
                     },
                 false ->
-                    match valid_hfa_shape && state.policy == |voc|::POLICY_SYSTEM_V_AMD64 && state.hfa_count == 1u8 {
+                    match valid_hfa_shape && (state.policy == |voc|::POLICY_SYSTEM_V_AMD64 || state.policy == |voc|::POLICY_RISCV_LP64D) && state.hfa_count == 1u8 {
                         true ->
                             LeafClassificationResult {
                                 ok: true,
