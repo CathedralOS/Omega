@@ -204,6 +204,49 @@ machine Main::check_qualified_indices(@mutable self) {
     }
 }
 
+// Builtin spellings select files only inside |alias|::. A projected literal
+// retains its base node even when parsed inside another literal's field.
+machine Main::check_literal_selectors(@mutable self) {
+    let source: @[u8] = "use uses.omg as u; use bool.omg; machine read()->u64 { |u|::Record { value: |bool|::Box { .. }.value, size: \"abc\".length }.size }";
+    self.parser.parse_view(source);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> selectors(source)
+        _ -> self.console.exit_process(52)
+    }
+    machine selectors(text: @[u8]) {
+        assert self.parser.use_count == 2;
+        let explicit_alias: OmegaRelativeSpan = self.parser.members[self.parser.uses[0].first_member];
+        let default_alias: OmegaRelativeSpan = self.parser.members[self.parser.uses[1].first_member];
+        assert self.parser.scan.span_equals(text, explicit_alias.start, explicit_alias.end, "u") == 1;
+        assert self.parser.scan.span_equals(text, default_alias.start, default_alias.end, "bool") == 1;
+        assert self.parser.struct_literal_count == 2;
+        assert self.parser.struct_literals[0].has_omission == 1;
+        assert self.parser.expression_count == 6;
+        self.check_projection(text, 1, "value");
+        self.check_projection(text, 3, "length");
+        self.check_projection(text, 5, "size");
+    }
+}
+
+machine Main::check_projection(@mutable self, source: @[u8], index: i32, field: @[u8]) {
+    let row: OmegaExpressionSyntax = self.parser.expressions[index];
+    assert row.payload0 == index - 1;
+    assert self.parser.scan.span_equals(source, row.payload1, row.payload2, field) == 1;
+    assert row.payload3 == 1;
+    transition row.kind {
+        OmegaExpressionKind::Projection -> {}
+        _ -> self.console.exit_process(53)
+    }
+}
+
+machine Main::check_invalid_selector(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    transition self.parser.status {
+        OmegaParserStatus::SyntaxFailure -> {}
+        _ -> self.console.exit_process(54)
+    }
+}
+
 machine Main::check_file_selectors(@mutable self) {
     assert self.parser.file_selected_name("x |a|::return.", 2) == 1;
     assert self.parser.selector_alias.start == 3;
@@ -397,6 +440,10 @@ machine Main::main(@mutable self) {
     self.check_arm_calls();
     self.check_qualified_indices();
     self.check_file_selectors();
+    self.check_literal_selectors();
+    self.check_invalid_selector("use uses.omg as self;");
+    self.check_invalid_selector("use not-valid.omg;");
+    self.check_invalid_selector("machine read()->u8 { Box { .. }. 42 }");
     self.check_static_domains();
     self.check_subject_after_guard();
     self.check_immediate_operands();

@@ -241,9 +241,9 @@ machine OmegaParser::file_import(@mutable self, source: @[u8]) -> i32 {
         }
     }
     machine legal_alias(first: i32, end: i32) {
-        transition (self.sources.identifier_range(source, first, end) == 1) &&
-            (self.reserved_namespace(source, first, end) == 0) {
-            true -> alias_token(first, end, self.scan.token_start)
+        // File selectors use |alias|::, so builtin type names are unambiguous here.
+        transition self.sources.identifier_range(source, first, end) {
+            1 -> alias_token(first, end, self.scan.token_start)
             _ -> -1
         }
     }

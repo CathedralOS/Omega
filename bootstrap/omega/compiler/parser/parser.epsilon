@@ -468,7 +468,7 @@ machine OmegaParser::retain_unit_namespace(@mutable self, source: @[u8], index: 
 
 }
 
-// File aliases and declarations share the namespace of builtin types. The integer family
+// Type declarations cannot redefine builtin types. The integer family
 // includes bare i/u and every decimal width, even an unsupported width.
 machine OmegaParser::reserved_namespace(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition (source[start] == 'i') || (source[start] == 'u') {
@@ -12126,6 +12126,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine begin_field_projection() {
         transition self.expressions[self.expression_result].kind {
             OmegaExpressionKind::Indexed -> scan_projection_field()
+            OmegaExpressionKind::StructLiteral -> scan_projection_field()
+            OmegaExpressionKind::String -> scan_projection_field()
             OmegaExpressionKind::Call -> scan_projection_field()
             OmegaExpressionKind::ValueCall{callee} -> scan_projection_field()
             OmegaExpressionKind::Projection -> projection_depth()
