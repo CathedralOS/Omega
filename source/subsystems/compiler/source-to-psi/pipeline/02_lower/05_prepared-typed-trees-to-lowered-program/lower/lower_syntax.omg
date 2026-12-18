@@ -76,6 +76,10 @@ const WORK_IMPLICIT_DISCARD: u8 = 23u8;
 const WORK_ASSEMBLY_FINISH: u8 = 24u8;
 const WORK_SUSPENSION_FINISH: u8 = 25u8;
 const WORK_TRUE_RESULT: u8 = 26u8;
+const SPAN_EXPRESSIONS: u8 = 27u8;
+const SPAN_FIELDS: u8 = 28u8;
+const SPAN_STATEMENTS: u8 = 29u8;
+const SPAN_BLOCK: u8 = 30u8;
 
 machine nested_suspend(
     kind: u8,
@@ -98,6 +102,7 @@ machine expression_work(
 }
 
 data LowerWorkItem [copy] {
+    remaining: u32;
     initializer: u32;
     kind: u8;
     handle: |rel|::PageHandle;
@@ -476,24 +481,33 @@ machine push_work_ext(
     aux_u32: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    transition !|lpir|::is_ok(program) {
-        true -> {},
-        false -> {
-            let slot: u64 = stack.len;
-            transition slot < WORKLIST_CAP {
-                true -> {
-                    stack.items[slot] = LowerWorkItem {
-                        initializer: stack.initializer,
-                        kind: kind,
-                        handle: handle,
-                        aux_handle: aux_handle,
-                        local_id: local_id,
-                        aux_u32: aux_u32
-                    };
-                    stack.len = slot + 1u64;
-                },
-                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
-            }
+    push_item(
+        stack,
+        LowerWorkItem {
+            initializer: stack.initializer,
+            kind: kind,
+            handle: handle,
+            aux_handle: aux_handle,
+            local_id: local_id,
+            aux_u32: aux_u32,
+            ..
+        },
+        program
+    );
+}
+
+machine push_item(
+    stack: @mutable LowerWorkStack,
+    item: LowerWorkItem,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let slot: u64 = stack.len;
+    transition {
+        !|lpir|::is_ok(program) -> {},
+        slot >= WORKLIST_CAP -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        _ -> {
+            stack.items[slot] = item;
+            stack.len = slot + 1;
         }
     }
 }
@@ -511,141 +525,99 @@ machine push_work(
     }
 }
 
-machine push_expr_handles(
-    tables: @|trees|::SyntaxTreeTables,
-    span: |rel|::PageHandleSpan,
+// Keep a single pending sibling span below the current child's work.
+// A pop consumes the same fuel as an individually scheduled child.
+machine push_span(
     stack: @mutable LowerWorkStack,
+    kind: u8,
+    span: |rel|::PageHandleSpan,
+    limit: u64,
     program: @mutable |lpir|::LoweredProgram
 ) {
+    let first: u64 = span.start.arena_index as u64;
+    let last: u64 = first + (span.count as u64) -| 1;
     transition {
-        span.count == 0u32 -> {},
-        span.start.arena_index == 0u32 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        span.count == 0 -> {},
+        first == 0 || last > limit || last > 4294967295 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {
-            let base: u64 = (span.start.arena_index - 1u32) as u64;
-            let count: u64 = span.count as u64;
-            transition base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base {
-                true -> loop (tables, base, count, stack, program),
-                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
-            }
-        }
-    }
-
-    machine loop(
-        tables: @|trees|::SyntaxTreeTables,
-        base: u64,
-        remaining: u64,
-        stack: @mutable LowerWorkStack,
-        program: @mutable |lpir|::LoweredProgram
-    )
-        requires base <= tables.expressions.expression_handles.length && remaining <= tables.expressions.expression_handles.length - base
-        terminates by remaining
-    {
-        transition remaining > 0u64 && |lpir|::is_ok(program) {
-            true -> {
-                let idx: u64 = base + (remaining - 1u64);
-                match idx < tables.expressions.expression_handles.length {
-                    true -> push_work(stack, WORK_EXPR_EXPAND, tables.expressions.expression_handles[idx], 0u32, program),
-                    false -> {}
-                };
-                loop (tables, base, remaining - 1u64, stack, program)
-            },
-            false -> {}
+            let ordinal: u32 = match kind == SPAN_STATEMENTS {
+                true -> 1,
+                false -> 0
+            };
+            push_item(
+                stack,
+                LowerWorkItem {
+                    initializer: stack.initializer,
+                    kind: kind,
+                    handle: span.start,
+                    remaining: span.count,
+                    local_id: ordinal,
+                    ..
+                },
+                program
+            );
         }
     }
 }
 
-machine push_struct_fields(
+// Peeking at a final completion and consuming it must agree on the
+// statement handle. Only machine statements have a source ordinal.
+machine current_work(
     tables: @|trees|::SyntaxTreeTables,
-    span: |rel|::PageHandleSpan,
-    stack: @mutable LowerWorkStack,
-    program: @mutable |lpir|::LoweredProgram
-) {
+    cursor: LowerWorkItem
+) -> LowerWorkItem {
+    let index: u64 = cursor.handle.arena_index as u64;
     transition {
-        span.count == 0u32 -> {},
-        span.start.arena_index == 0u32 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        cursor.remaining == 0 -> cursor,
+        index == 0 -> LowerWorkItem { .. },
         _ -> {
-            let base: u64 = (span.start.arena_index - 1u32) as u64;
-            let count: u64 = span.count as u64;
-            transition base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
-                true -> loop (tables, base, count, stack, program),
-                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            let slot: u64 = index - 1;
+            let handle: |rel|::PageHandle = match {
+                cursor.kind == SPAN_EXPRESSIONS && slot < tables.expressions.expression_handles.length -> tables.expressions.expression_handles[slot],
+                cursor.kind == SPAN_FIELDS && slot < tables.expressions.fields.length -> tables.expressions.fields[slot].value,
+                cursor.kind == SPAN_STATEMENTS && slot < tables.statements.handles.length -> tables.statements.handles[slot],
+                cursor.kind == SPAN_BLOCK && slot < tables.statements.block_statements.length -> tables.statements.block_statements[slot],
+                _ -> |rel|::PageHandle { .. }
+            };
+            let kind: u8 = match cursor.kind == SPAN_STATEMENTS || cursor.kind == SPAN_BLOCK {
+                true -> WORK_STMT,
+                false -> WORK_EXPR_EXPAND
+            };
+            LowerWorkItem {
+                kind: kind,
+                handle: handle,
+                initializer: cursor.initializer,
+                local_id: cursor.local_id,
+                ..
             }
-        }
-    }
-
-    machine loop(
-        tables: @|trees|::SyntaxTreeTables,
-        base: u64,
-        remaining: u64,
-        stack: @mutable LowerWorkStack,
-        program: @mutable |lpir|::LoweredProgram
-    )
-        requires base <= tables.expressions.fields.length && remaining <= tables.expressions.fields.length - base
-        terminates by remaining
-    {
-        transition remaining > 0u64 && |lpir|::is_ok(program) {
-            true -> {
-                let idx: u64 = base + (remaining - 1u64);
-                match idx < tables.expressions.fields.length {
-                    true -> push_work(stack, WORK_EXPR_EXPAND, tables.expressions.fields[idx].value, 0u32, program),
-                    false -> {}
-                };
-                loop (tables, base, remaining - 1u64, stack, program)
-            },
-            false -> {}
         }
     }
 }
 
-machine push_stmt_handles_rev(
-    handles: @[|rel|::PageHandle],
-    span: |rel|::PageHandleSpan,
-    top_level: bool,
+machine next_work(
+    tables: @|trees|::SyntaxTreeTables,
     stack: @mutable LowerWorkStack,
-    program: @mutable |lpir|::LoweredProgram
-) {
-    transition {
-        span.count == 0u32 -> {},
-        span.start.arena_index == 0u32 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-        _ -> {
-            let base: u64 = (span.start.arena_index - 1u32) as u64;
-            let count: u64 = span.count as u64;
-            transition base <= handles.length && count <= handles.length - base {
-                true -> loop (handles, base, count, top_level, stack, program),
-                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
-            }
-        }
-    }
-
-    machine loop(
-        handles: @[|rel|::PageHandle],
-        base: u64,
-        remaining: u64,
-        top_level: bool,
-        stack: @mutable LowerWorkStack,
-        program: @mutable |lpir|::LoweredProgram
-    )
-        requires base <= handles.length && remaining <= handles.length - base, remaining <= 4294967295u64
-        terminates by remaining
-    {
-        transition remaining > 0u64 && |lpir|::is_ok(program) {
-            true -> {
-                let idx: u64 = base + (remaining - 1u64);
-                match idx < handles.length {
-                    true -> {
-                        let ordinal: u32 = match top_level {
-                            true -> remaining as u32,
-                            false -> 0
-                        };
-                        push_work(stack, WORK_STMT, handles[idx], ordinal, program);
-                    },
-                    false -> {}
-                };
-                loop (handles, base, remaining - 1u64, top_level, stack, program)
-            },
-            false -> {}
-        }
-    }
+    top: u64
+) -> LowerWorkItem
+    requires top < WORKLIST_CAP
+{
+    let cursor: LowerWorkItem = stack.items[top];
+    let index: u32 = cursor.handle.arena_index;
+    match cursor.remaining > 1 && index < 4294967295 {
+        true -> {
+            stack.items[top].handle.arena_index = index + 1;
+            stack.items[top].remaining = cursor.remaining - 1;
+            match cursor.kind == SPAN_STATEMENTS {
+                true -> {
+                    stack.items[top].local_id = cursor.local_id +| 1;
+                },
+                false -> {}
+            };
+            stack.len = top + 1;
+        },
+        false -> {}
+    };
+    current_work(tables, cursor)
 }
 
 // Runtime indices follow ordinary arguments on the same call edge.
@@ -3193,10 +3165,10 @@ machine pending_completion(
     stack: @LowerWorkStack,
     generation: u32
 ) -> bool {
-    let pending: LowerWorkItem = stack.items[0];
+    let pending: LowerWorkItem = current_work(tables, stack.items[0]);
     let index: u64 = pending.handle.arena_index as u64;
     transition {
-        stack.len != 1 || pending.kind != WORK_STMT || pending.handle.generation != generation -> false,
+        stack.len != 1 || stack.items[0].remaining > 1 || pending.kind != WORK_STMT || pending.handle.generation != generation -> false,
         index == 0 || index > tables.statements.count as u64 || index > tables.statements.statements.length -> false,
         _ -> {
             let statement: |flow|::StatementNode = tables.statements.statements[index - 1];
@@ -3365,7 +3337,7 @@ machine schedule_nested_dispatch(
                                 start: value.statements.start,
                                 count: value.statements.count - 1
                             };
-                            push_stmt_handles_rev(@tables.statements.block_statements[..], prefix, false, stack, program);
+                            push_span(stack, SPAN_BLOCK, prefix, tables.statements.block_statements.length, program);
                             true
                         }
                     }
@@ -3986,7 +3958,7 @@ machine drain_lower_worklist(
                     block_id
                 },
                 true -> {
-                    let work: LowerWorkItem = stack.items[top_idx];
+                    let work: LowerWorkItem = next_work(tables, stack, top_idx);
                     stack.initializer = work.initializer;
                     match {
                         work.kind == WORK_EXPR_EXPAND || work.kind == WORK_SUSPENSION_ROOT || work.kind == WORK_MATCH_ROW -> {
@@ -4113,7 +4085,13 @@ machine drain_lower_worklist(
                                                                             match selected < typed.selection_count && selected < typed.selections.length {
                                                                                 true -> {
                                                                                     let row: |tside|::BuildSelection = typed.selections[selected];
-                                                                                    push_expr_handles(tables, row.values, stack, program);
+                                                                                    push_span(
+                                                                                        stack,
+                                                                                        SPAN_EXPRESSIONS,
+                                                                                        row.values,
+                                                                                        tables.expressions.expression_handles.length,
+                                                                                        program
+                                                                                    );
                                                                                     push_work(stack, WORK_EXPR_EXPAND, row.builder, 0, program);
                                                                                 },
                                                                                 false ->
@@ -4132,7 +4110,13 @@ machine drain_lower_worklist(
                                                                                 val_map.owner_spec,
                                                                                 slot
                                                                             );
-                                                                            push_expr_handles(tables, arguments, stack, program);
+                                                                            push_span(
+                                                                                stack,
+                                                                                SPAN_EXPRESSIONS,
+                                                                                arguments,
+                                                                                tables.expressions.expression_handles.length,
+                                                                                program
+                                                                            );
                                                                             match closed_t {
                                                                                 // Reverse work order evaluates the callee before its operands.
                                                                                 |pside|::CallTarget::Value { .. } ->
@@ -4178,9 +4162,15 @@ machine drain_lower_worklist(
                                                                 |exprs|::ExpressionNode::Member { value } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, program),
                                                                 |exprs|::ExpressionNode::StructLiteral { value } ->
-                                                                    push_struct_fields(tables, value.fields, stack, program),
+                                                                    push_span(stack, SPAN_FIELDS, value.fields, tables.expressions.fields.length, program),
                                                                 |exprs|::ExpressionNode::ArrayLiteral { elements } ->
-                                                                    push_expr_handles(tables, elements, stack, program),
+                                                                    push_span(
+                                                                        stack,
+                                                                        SPAN_EXPRESSIONS,
+                                                                        elements,
+                                                                        tables.expressions.expression_handles.length,
+                                                                        program
+                                                                    ),
                                                                 |exprs|::ExpressionNode::Indexed { expression } -> {
                                                                     let subscript: |rel|::PageHandle = expression.index;
                                                                     match selector(tables, subscript) {
@@ -4194,11 +4184,11 @@ machine drain_lower_worklist(
                                                                 },
                                                                 |exprs|::ExpressionNode::Block { value } -> {
                                                                     push_work(stack, WORK_EXPR_EXPAND, value.tail, 0u32, program);
-                                                                    push_stmt_handles_rev(
-                                                                        @tables.statements.block_statements[..],
-                                                                        value.statements,
-                                                                        false,
+                                                                    push_span(
                                                                         stack,
+                                                                        SPAN_BLOCK,
+                                                                        value.statements,
+                                                                        tables.statements.block_statements.length,
                                                                         program
                                                                     );
                                                                 },
@@ -5189,7 +5179,7 @@ machine lower_instance(
                         false -> {}
                     };
 
-                    push_stmt_handles_rev(@tables.statements.handles[..], stmts, true, @mutable stack, program);
+                    push_span(@mutable stack, SPAN_STATEMENTS, stmts, tables.statements.handles.length, program);
                     let final_block: u32 = drain_lower_worklist(
                         source,
                         decoded,
