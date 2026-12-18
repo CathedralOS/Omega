@@ -253,20 +253,26 @@ pub(in crate::planning::package_review) fn project(
         requirement_identity.path.push_str("::");
         requirement_identity.path.push_str(&method_name);
 
+        let boundary_abi = module.calling_abi_identity(row.boundary).map_err(|_| {
+            unavailable(format!(
+                "one validated calling plan for `{callable_identity}`"
+            ))
+        })?;
         let calling_matches: Vec<usize> = calling_applications
             .iter()
             .enumerate()
-            .filter_map(|(index, app)| {
-                (app.requirement_identity == callable_identity
-                    || app.requirement_identity == row.materialization.requirement_identity)
-                    .then_some(index)
-            })
+            .filter_map(|(index, app)| (app.abi == boundary_abi).then_some(index))
             .collect();
         let [calling_index] = calling_matches.as_slice() else {
             return Err(unavailable(format!(
                 "one validated calling plan for `{callable_identity}`"
             )));
         };
+        if matched_calling[*calling_index] {
+            return Err(unavailable(format!(
+                "one validated calling plan for `{callable_identity}`"
+            )));
+        }
         matched_calling[*calling_index] = true;
         let calling_app = &calling_applications[*calling_index];
 
@@ -300,10 +306,19 @@ pub(in crate::planning::package_review) fn project(
                 producer_from_materialization(&row.materialization, build_identity, package)?;
             let projected_binding = evaluated_provider_binding(&row.binding, producer, target)?;
 
-            let application = if calling_app.abi.operands.is_empty() {
+            let application = if calling_plan.abi.operands.is_empty() {
                 PackagePolicyNativeApplication::Concrete(None)
             } else {
-                PackagePolicyNativeApplication::Concrete(Some(callable_identity.to_owned()))
+                let closed = if calling_plan.callbacks.binders.is_empty() {
+                    canonical_closed_calling_application_key(
+                        &requirement_identity,
+                        &calling_plan.abi,
+                        service_method.result_type_identity.as_deref(),
+                    )?
+                } else {
+                    callable_identity.to_owned()
+                };
+                PackagePolicyNativeApplication::Concrete(Some(closed))
             };
 
             projected_bindings.push(PackagePolicyNativeBinding {
@@ -1258,6 +1273,41 @@ fn canonical_named_callable_key(
         "named-callable({},{},{})",
         atom(CoordinateTag::Path, &nominal),
         atom(CoordinateTag::Parameters, &encoded_params),
+        atom(CoordinateTag::ResultDispatch, &result_dispatch),
+    ))
+}
+
+fn canonical_closed_calling_application_key(
+    requirement: &PackageReviewNominalIdentity,
+    abi: &semantic_vocabulary::CallingAbiIdentity,
+    result_type_identity: Option<&str>,
+) -> Result<String, Vec<Diagnostic>> {
+    use application_identity::type_identity::encoding::{CoordinateTag, atom, compound};
+    let nominal = canonical_nominal_key(requirement)?;
+    let mut local_arguments = Vec::with_capacity(abi.operands.len());
+    for (expected_ordinal, operand) in abi.operands.iter().enumerate() {
+        if usize::try_from(operand.ordinal).ok() != Some(expected_ordinal) {
+            return Err(unavailable(format!(
+                "a contiguous closed calling application for `{}`",
+                requirement.path
+            )));
+        }
+        local_arguments.push(operand.identity.clone());
+    }
+    let closed_params = compound(
+        CoordinateTag::ClosedRequirement,
+        [
+            atom(CoordinateTag::Template, &abi.requirement_identity),
+            atom(CoordinateTag::TraitApplication, &abi.declaring_application),
+            compound(CoordinateTag::LocalArguments, local_arguments),
+            atom(CoordinateTag::Parameters, ""),
+        ],
+    );
+    let result_dispatch = result_dispatch_from_type_identity(result_type_identity);
+    Ok(format!(
+        "named-callable({},{},{})",
+        atom(CoordinateTag::Path, &nominal),
+        atom(CoordinateTag::Parameters, &closed_params),
         atom(CoordinateTag::ResultDispatch, &result_dispatch),
     ))
 }

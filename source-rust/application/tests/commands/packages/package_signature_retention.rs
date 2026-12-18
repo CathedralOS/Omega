@@ -916,3 +916,114 @@ public machine answer() -> u64 reaches none {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn retains_multiple_specializations_of_generic_native_binding() {
+    let build = r#"use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "multi_spec_generic_native" };
+    Build::bind_native::<|app|::MultiSpecNativeIo::utf8>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "WideCharToMultiByte",
+            },
+        },
+    );
+}
+"#;
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "windows_x86_64",
+        "--dangerously-accept-all",
+    ];
+    let positive = project::stage(
+        "pkgrev-multi-spec-generic-native-pos",
+        &[
+            ("build.omg", build),
+            (
+                "main.omg",
+                r#"boundary trait MultiSpecNativeIo {
+    machine utf8<const Units: u64, const Bytes: u64>(
+        source: @[u16; Units],
+        output: @mutable [u8; Bytes],
+    ) -> i32
+    requires Units > 0 && Bytes > 0
+    reaches none;
+}
+
+public machine encode_pair() -> i32 reaches none {
+    mutable small_in: [u16; 16];
+    mutable small_out: [u8; 48];
+    let first: i32 = MultiSpecNativeIo::utf8::<16, 48>(@small_in, @mutable small_out);
+    mutable large_in: [u16; 64];
+    mutable large_out: [u8; 192];
+    let second: i32 = MultiSpecNativeIo::utf8::<64, 192>(@large_in, @mutable large_out);
+    transition first == 0 {
+        true -> (second),
+        false -> (first),
+    }
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    assert!(
+        lock.contains("MultiSpecNativeIo::utf8")
+            && lock.contains("16")
+            && lock.contains("48")
+            && lock.contains("64")
+            && lock.contains("192"),
+        "expected both concrete specializations in lock:\n{lock}"
+    );
+
+    let negative = project::stage(
+        "pkgrev-multi-spec-generic-native-neg",
+        &[
+            ("build.omg", build),
+            (
+                "main.omg",
+                r#"boundary trait MultiSpecNativeIo {
+    machine utf8<const Units: u64, const Bytes: u64>(
+        source: @[u16; Units],
+        output: @mutable [u8; Bytes],
+    ) -> i32
+    requires Units > 0 && Bytes > 0;
+}
+
+public machine encode_pair() -> i32 reaches none {
+    mutable small_in: [u16; 16];
+    mutable small_out: [u8; 48];
+    let first: i32 = MultiSpecNativeIo::utf8::<16, 48>(@small_in, @mutable small_out);
+    mutable large_in: [u16; 64];
+    mutable large_out: [u8; 192];
+    let second: i32 = MultiSpecNativeIo::utf8::<64, 192>(@large_in, @mutable large_out);
+    transition first == 0 {
+        true -> (second),
+        false -> (first),
+    }
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+    assert!(
+        !accepted,
+        "specialized generic native binding without a closed reach limit must fail closed"
+    );
+    assert!(
+        diagnostic.contains("reach") || diagnostic.contains("package review"),
+        "{diagnostic}"
+    );
+}
