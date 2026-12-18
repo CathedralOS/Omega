@@ -25,3 +25,10 @@ public machine register_environment_frame_abi_preservation_convention(
 ) -> |re|::OptU8 {
     |re|::frame_abi_preservation_convention(target)
 }
+
+public machine register_environment_allows_system_call_slice(
+    system_call_keys: @[u32],
+    constraint_key: u32
+) -> bool {
+    |re|::target_exit_abi_allows_system_call_slice(system_call_keys, constraint_key)
+}
