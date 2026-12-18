@@ -189,3 +189,151 @@ machine scan_op_affine(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed operand frontier staging (removes MAX_OP_FRONTIER = 8)
+// =========================================================================
+
+machine lower_bound_operand_place_slice(
+    rows: @[OperandFrontierRow],
+    low_index: u64,
+    high_index: u64,
+    place_id: u64
+) -> u64
+    requires high_index <= rows.length
+    requires low_index <= high_index
+    ensures result <= high_index
+    terminates by high_index - low_index
+{
+    transition (low_index == high_index) {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition (rows[middle_index].place_id < place_id) {
+                true -> {
+                    let next_low: u64 = middle_index + 1u64;
+                    transition (high_index - next_low < high_index - low_index) {
+                        true -> lower_bound_operand_place_slice(rows, next_low, high_index, place_id),
+                        false -> high_index
+                    }
+                },
+                false -> {
+                    transition (middle_index - low_index < high_index - low_index) {
+                        true -> lower_bound_operand_place_slice(rows, low_index, middle_index, place_id),
+                        false -> middle_index
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_operand_affine_slice(
+    frontier: @[OperandFrontierRow],
+    row_index: u64,
+    frontier_len: u64,
+    arg_place: u64,
+    inspected_count: u64
+) -> OperandStageResult
+    requires frontier_len <= frontier.length
+    requires row_index <= frontier_len
+    terminates by frontier_len - row_index
+{
+    transition (row_index >= frontier_len) {
+        true -> OperandStageResult {
+                status: OP_STAGE_OK,
+                transfers_custody: false,
+                rows_inspected: inspected_count
+            },
+        false -> {
+            let row: OperandFrontierRow = frontier[row_index];
+            let next_inspected: u64 = match inspected_count < 18446744073709551615u64 {
+                true -> inspected_count + 1u64,
+                false -> inspected_count
+            };
+            transition (row.place_id != arg_place) {
+                true -> OperandStageResult {
+                        status: OP_STAGE_OK,
+                        transfers_custody: false,
+                        rows_inspected: next_inspected
+                    },
+                false -> {
+                    transition (row.overlaps_arg) {
+                        true -> OperandStageResult {
+                                status: OP_STAGE_OK,
+                                transfers_custody: true,
+                                rows_inspected: next_inspected
+                            },
+                        false -> scan_operand_affine_slice(frontier, row_index + 1u64, frontier_len, arg_place, next_inspected)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine stage_constructor_operand_check_slice(
+    frontier: @[OperandFrontierRow],
+    frontier_len: u64,
+    arg_place: u64,
+    arg_path_empty: bool,
+    is_claimed: bool,
+    overlaps_prior_consumed: bool
+) -> OperandStageResult {
+    transition (frontier_len > frontier.length) {
+        true -> OperandStageResult {
+                status: OP_STAGE_AFFINE_MISMATCH,
+                transfers_custody: false,
+                rows_inspected: 0u64
+            },
+        false -> {
+            let scan: OperandStageResult = match frontier_len == 0u64 {
+                true -> OperandStageResult {
+                        status: OP_STAGE_OK,
+                        transfers_custody: false,
+                        rows_inspected: 0u64
+                    },
+                false -> {
+                    let first_place: u64 = frontier[0u64].place_id;
+                    let last_place: u64 = frontier[frontier_len - 1u64].place_id;
+                    match arg_place < first_place || arg_place > last_place {
+                        true -> OperandStageResult {
+                                status: OP_STAGE_OK,
+                                transfers_custody: false,
+                                rows_inspected: 0u64
+                            },
+                        false -> {
+                            let start_index: u64 = match arg_place == first_place {
+                                true -> 0u64,
+                                false -> lower_bound_operand_place_slice(frontier, 0u64, frontier_len, arg_place)
+                            };
+                            scan_operand_affine_slice(frontier, start_index, frontier_len, arg_place, 0u64)
+                        }
+                    }
+                }
+            };
+            let is_affine: bool = scan.transfers_custody;
+            transition (is_claimed && overlaps_prior_consumed && !is_affine) {
+                true -> OperandStageResult {
+                        status: OP_STAGE_CLAIM_MISMATCH,
+                        transfers_custody: false,
+                        rows_inspected: scan.rows_inspected
+                    },
+                false -> {
+                    transition (!is_claimed && !is_affine && !arg_path_empty) {
+                        true -> OperandStageResult {
+                                status: OP_STAGE_AFFINE_MISMATCH,
+                                transfers_custody: false,
+                                rows_inspected: scan.rows_inspected
+                            },
+                        false -> OperandStageResult {
+                                status: OP_STAGE_OK,
+                                transfers_custody: is_affine || is_claimed,
+                                rows_inspected: scan.rows_inspected
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
