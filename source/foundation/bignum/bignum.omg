@@ -1591,11 +1591,74 @@ machine bi_set_bit(
     };
 }
 
+// The lowest set bit gives both the power-of-two test and the common
+// factor for dyadic fractions. Zero has no set bit in the inline range.
+machine word_trailing_bits(
+    word: u64
+) -> u64
+    ensures result <= 64
+{
+    let lowest: u64 = word & u64_wrap_sub(0, word);
+    64 - clz64(u64_wrap_sub(lowest, 1))
+}
+
+machine trailing_bits(
+    value: BigInt
+) -> u64
+    ensures result <= 1024
+{
+    scan(value, 0)
+    machine scan(
+        value: BigInt,
+        index: u64
+    ) -> u64
+        requires index <= 16
+        ensures result <= 1024
+        terminates by 16 - index
+    {
+        transition index < 16 && index < (value.len as u64) {
+            true -> {
+                let word: u64 = value.limbs[index];
+                match word == 0 {
+                    true -> scan(value, index + 1),
+                    _ -> index * 64 + word_trailing_bits(word)
+                }
+            },
+            _ -> 1024
+        }
+    }
+}
+
+machine common_binary_shift(
+    left: BigInt,
+    right: BigInt
+) -> u64 {
+    let left_shift: u64 = trailing_bits(left);
+    let right_shift: u64 = trailing_bits(right);
+    match left_shift < right_shift {
+        true -> left_shift,
+        _ -> right_shift
+    }
+}
+
+machine is_power_of_two(
+    value: BigInt
+) -> bool {
+    let length: u64 = value.len as u64;
+    transition length > 0 && length <= 16 {
+        true -> {
+            let top: u64 = value.limbs[length - 1];
+            top != 0 && (top & (top - 1)) == 0 && (length == 1 || trailing_bits(value) >= (length - 1) * 64)
+        },
+        _ -> false
+    }
+}
+
 public machine bi_div_rem(
     a: BigInt,
     b: BigInt
 ) -> BigDivRem {
-    transition a.overflow != 0 || b.overflow != 0 || b.len == 0 {
+    transition a.overflow != 0 || b.overflow != 0 || b.len == 0 || a.len > 16 || b.len > 16 {
         true -> BigDivRem { q: bi_zero(), r: bi_zero(), ok: false },
         _ -> check_single(a, b)
     }
@@ -1660,25 +1723,23 @@ public machine bi_div_rem(
                         BigDivRem { q: q1, r: bi_zero(), ok: true }
                     },
                     _ ->
-                        match b.len == 1 && b.limbs[0] > 1u64 && (b.limbs[0] & (b.limbs[0] - 1u64)) == 0u64 {
-                            true -> div_pow2_limb(a, b),
+                        match is_power_of_two(b) {
+                            true -> div_power_of_two(a, b),
                             _ -> run_div(a, b)
                         }
                 }
         }
     }
-    machine div_pow2_limb(
+    machine div_power_of_two(
         a: BigInt,
         b: BigInt
     ) -> BigDivRem {
-        let bv: u64 = b.limbs[0];
-        let shift: u64 = ctz_pow2(bv, 0u64);
+        let shift: u64 = trailing_bits(b);
         mutable q: BigInt = bi_shr_bits_mag(a, shift);
-        let mask: u64 = match bv > 0u64 {
-            true -> bv - 1u64,
-            _ -> 0u64
+        mutable rem: BigInt = match b.len == 1 && b.limbs[0] > 0 {
+            true -> bi_from_u64(a.limbs[0] & (b.limbs[0] - 1)),
+            _ -> bi_sub_mag(bi_abs(a), bi_shl_bits(q, shift))
         };
-        mutable rem: BigInt = bi_from_u64(a.limbs[0] & mask);
         match q.len > 0 && a.neg != b.neg {
             true -> {
                 q.neg = 1;
@@ -1693,18 +1754,6 @@ public machine bi_div_rem(
         };
         BigDivRem { q: q, r: rem, ok: true }
     }
-    machine ctz_pow2(
-        v: u64,
-        bit: u64
-    ) -> u64
-        requires bit <= 63u64
-        terminates by 63u64 - bit
-    {
-        transition bit < 63u64 && (v & 1u64) == 0u64 {
-            true -> ctz_pow2(v >> 1u64, bit + 1u64),
-            _ -> bit
-        }
-    }
     machine run_div(
         a: BigInt,
         b: BigInt
@@ -1713,9 +1762,17 @@ public machine bi_div_rem(
         let abs_b: BigInt = bi_abs(b);
         let bits: u64 = bi_bit_length(abs_a);
         mutable q: BigInt = bi_zero();
+        let divisor_bits: u64 = bi_bit_length(abs_b);
+        // The leading divisor_bits - 1 bits are already a remainder.
+        // Only visit positions that can contribute a quotient bit.
         mutable rem: BigInt = bi_zero();
-        match bits >= 1 && bits <= 1024 {
-            true -> div_loop(abs_a, abs_b, @mutable q, @mutable rem, bits - 1),
+        let valid: bool = divisor_bits >= 1 && bits >= divisor_bits;
+        match valid {
+            true -> {
+                let start: u64 = bits - divisor_bits;
+                rem = bi_shr_bits_mag(abs_a, start + 1);
+                div_loop(abs_a, abs_b, @mutable q, @mutable rem, start);
+            },
             _ -> {}
         };
         bi_normalize(@mutable q);
@@ -1732,7 +1789,7 @@ public machine bi_div_rem(
             },
             _ -> {}
         };
-        BigDivRem { q: q, r: rem, ok: true }
+        BigDivRem { q: q, r: rem, ok: valid }
     }
     machine div_loop(
         a: BigInt,
@@ -1779,7 +1836,10 @@ public machine bi_gcd(
 ) -> BigInt {
     let aa: BigInt = bi_abs(a);
     let bb: BigInt = bi_abs(b);
-    step(aa, bb, 0)
+    transition a.overflow != 0 || b.overflow != 0 {
+        true -> bi_overflow(),
+        _ -> step(aa, bb, 0)
+    }
     machine gcd_u64(
         x: u64,
         y: u64
@@ -1799,9 +1859,13 @@ public machine bi_gcd(
         requires guard <= 2048
         terminates by 3 * (2048 - guard) + 2
     {
-        transition y.len == 0 || guard >= 2048 {
+        transition y.len == 0 {
             true -> x,
-            _ -> check_fast(x, y, guard)
+            _ ->
+                match guard < 2048 {
+                    true -> check_fast(x, y, guard),
+                    _ -> bi_overflow()
+                }
         }
     }
     machine check_fast(
@@ -1814,7 +1878,11 @@ public machine bi_gcd(
     {
         transition x.len == 1 && y.len == 1 {
             true -> bi_from_u64(gcd_u64(x.limbs[0], y.limbs[0])),
-            _ -> next(x, y, guard)
+            _ ->
+                match is_power_of_two(y) || is_power_of_two(x) {
+                    true -> bi_shl_bits(bi_one(), common_binary_shift(x, y)),
+                    _ -> next(x, y, guard)
+                }
         }
     }
     machine next(
@@ -1828,7 +1896,7 @@ public machine bi_gcd(
         let dr: BigDivRem = bi_div_rem(x, y);
         transition dr.ok {
             true -> step(y, dr.r, guard + 1),
-            _ -> x
+            _ -> bi_overflow()
         }
     }
 }
@@ -1909,7 +1977,25 @@ public machine br_new(
         let d2: BigInt = bi_abs(den);
         transition bi_is_one(d2) {
             true -> BigRational { num: n2, den: d2, neg_zero: 0, valid: 1, _pad: 0 },
-            _ -> reduce_gcd(n2, d2)
+            _ ->
+                match is_power_of_two(d2) {
+                    true -> {
+                        let shift: u64 = common_binary_shift(n2, d2);
+                        let magnitude: BigInt = bi_shr_bits_mag(n2, shift);
+                        let reduced: BigInt = match n2.neg != 0 {
+                            true -> bi_negate(magnitude),
+                            _ -> magnitude
+                        };
+                        BigRational {
+                            num: reduced,
+                            den: bi_shr_bits_mag(d2, shift),
+                            neg_zero: 0,
+                            valid: 1,
+                            _pad: 0
+                        }
+                    },
+                    _ -> reduce_gcd(n2, d2)
+                }
         }
     }
     machine reduce_gcd(
@@ -2365,27 +2451,98 @@ machine rounding_overflows_to_inf(
     }
 }
 
+data RoundedQuotient [copy] {
+    value: u64;
+    ok: bool;
+}
+
 machine rounded_scaled_quotient(
     num: BigInt,
     den: BigInt,
     bin_shift: i64,
     negative: bool,
     rounding: u8
-) -> u64 {
-    let s_num: BigInt = match bin_shift >= 0 {
-        true -> bi_shl_bits(num, bin_shift as u64),
-        _ -> num
+) -> RoundedQuotient {
+    // A full-width ratio can need up to 53 more bits for the IEEE
+    // significand. Shift only as far as the numerator fits, then emit
+    // any remaining bits from the remainder of that division.
+    let shift: u64 = match bin_shift > 0 {
+        true -> bin_shift as u64,
+        _ -> 0
     };
-    let s_den: BigInt = match bin_shift < 0 && bin_shift >= -4096 {
+    // The limb count gives a cheap conservative fit test for small inputs.
+    let headroom: u64 = match shift <= 1024 && (num.len as u64) * 64 <= 1024 - shift {
+        true -> shift,
+        _ -> 1024 - bi_bit_length(num)
+    };
+    let extra: u64 = match shift > headroom {
+        true -> shift - headroom,
+        _ -> 0
+    };
+    let scaled: BigInt = match shift > headroom {
+        true -> bi_shl_bits(num, headroom),
+        _ -> bi_shl_bits(num, shift)
+    };
+    let divisor: BigInt = match bin_shift < 0 && bin_shift >= -4096 {
         true -> bi_shl_bits(den, (0 - bin_shift) as u64),
         _ -> den
     };
-    let dr: BigDivRem = bi_div_rem(s_num, s_den);
-    mutable q: u64 = 0;
-    let _ok: bool = bi_to_u64(dr.q, @mutable q);
-    let twice_r: BigInt = bi_add(dr.r, dr.r);
-    let r_nz: bool = dr.r.len > 0;
-    let cmp_2r: u8 = bi_cmp(twice_r, s_den);
+    let division: BigDivRem = bi_div_rem(scaled, divisor);
+    mutable quotient: u64 = 0;
+    let fits: bool = bi_to_u64(division.q, @mutable quotient);
+    transition division.ok && fits && bin_shift >= -4096 && extra <= 53 {
+        true -> extend(quotient, division.r, divisor, extra, negative, rounding),
+        _ -> RoundedQuotient { value: 0, ok: false }
+    }
+
+    machine extend(
+        quotient: u64,
+        remainder: BigInt,
+        divisor: BigInt,
+        remaining: u64,
+        negative: bool,
+        rounding: u8
+    ) -> RoundedQuotient
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> RoundedQuotient {
+                    value: round_quotient(quotient, remainder, divisor, negative, rounding),
+                    ok: true
+                },
+            _ -> {
+                // Compare r with d-r so neither 2r nor 2r-d needs a carry limb.
+                let gap: BigInt = bi_sub_mag(divisor, remainder);
+                let next_bit: bool = bi_cmp_mag(remainder, gap) != CMP_LT;
+                let next_remainder: BigInt = match next_bit {
+                    true -> bi_sub_mag(remainder, gap),
+                    _ -> bi_add(remainder, remainder)
+                };
+                let bit: u64 = match next_bit {
+                    true -> 1,
+                    _ -> 0
+                };
+                match quotient <= 9223372036854775807u64 {
+                    true -> extend(quotient * 2 + bit, next_remainder, divisor, remaining - 1, negative, rounding),
+                    _ -> RoundedQuotient { value: 0, ok: false }
+                }
+            }
+        }
+    }
+}
+
+machine round_quotient(
+    q: u64,
+    remainder: BigInt,
+    divisor: BigInt,
+    negative: bool,
+    rounding: u8
+) -> u64 {
+    let r_nz: bool = remainder.len > 0;
+    let cmp_2r: u8 = match rounding == IEEE_RNE && r_nz {
+        true -> bi_cmp_mag(remainder, bi_sub_mag(divisor, remainder)),
+        _ -> CMP_LT
+    };
     let inc: bool = match rounding {
         0 -> (cmp_2r == CMP_GT || (cmp_2r == CMP_EQ && (q & 1) == 1)),
         1 -> false,
@@ -2484,10 +2641,15 @@ machine br_to_ieee_bits(
             true -> (frac_bits as i64) - min_exp,
             _ -> prec - 1 - exp
         };
-        let sig: u64 = rounded_scaled_quotient(abs_n, r.den, shift, neg, rounding);
-        transition subnormal {
-            true -> finish_sub(sig, frac_bits, sign),
-            _ -> finish_norm(sig, exp, max_exp, bias, exp_bits, frac_bits, neg, rounding, sign)
+        let rounded: RoundedQuotient = rounded_scaled_quotient(abs_n, r.den, shift, neg, rounding);
+        let sig: u64 = rounded.value;
+        transition !rounded.ok {
+            true -> (((1u64 << (exp_bits as u8)) - 1) << (frac_bits as u8)) | (1u64 << ((frac_bits - 1) as u8)),
+            _ ->
+                match subnormal {
+                    true -> finish_sub(sig, frac_bits, sign),
+                    _ -> finish_norm(sig, exp, max_exp, bias, exp_bits, frac_bits, neg, rounding, sign)
+                }
         }
     }
     machine finish_sub(
@@ -2612,6 +2774,31 @@ public machine ef_finite(
     }
 }
 
+// Cancel the binary denominator before materializing either operand.
+// In particular, the smallest normal binary64 needs 1023 bits, not 1075.
+public machine ef_cancel_bits(
+    significand: u64,
+    exponent: i64
+) -> u64
+    ensures result <= 63
+{
+    transition exponent < 0 && exponent >= -1074 && significand != 0 {
+        true -> {
+            let zeros: u64 = word_trailing_bits(significand);
+            let power: u64 = (0 - exponent) as u64;
+            match zeros <= 63 && zeros <= power {
+                true -> zeros,
+                _ ->
+                    match power <= 63 {
+                        true -> power,
+                        _ -> 0
+                    }
+            }
+        },
+        _ -> 0
+    }
+}
+
 machine ef_from_ieee_bits(
     bits: u64,
     exp_bits: u64,
@@ -2679,19 +2866,25 @@ machine ef_from_ieee_bits(
             true -> 1 - bias - (frac_bits as i64),
             _ -> ef_c - bias - (frac_bits as i64)
         };
-        let n0: BigInt = match neg {
-            true -> bi_negate(bi_from_u64(sig)),
-            _ -> bi_from_u64(sig)
+        let cancel: u64 = ef_cancel_bits(sig, bin_exp);
+        let reduced_exp: i64 = bin_exp + (cancel as i64);
+        let magnitude: BigInt = bi_from_u64(sig >>(cancel as u8));
+        let signed: BigInt = match neg {
+            true -> bi_negate(magnitude),
+            _ -> magnitude
         };
-        let num: BigInt = match bin_exp >= 0 {
-            true -> bi_shl_bits(n0, bin_exp as u64),
-            _ -> n0
+        let num: BigInt = match reduced_exp >= 0 {
+            true -> bi_shl_bits(signed, reduced_exp as u64),
+            _ -> signed
         };
-        let den: BigInt = match bin_exp < 0 {
-            true -> bi_shl_bits(bi_one(), (0 - bin_exp) as u64),
+        let den: BigInt = match reduced_exp < 0 {
+            true -> bi_shl_bits(bi_one(), (0 - reduced_exp) as u64),
             _ -> bi_one()
         };
-        ef_finite(br_new(num, den))
+        match num.overflow != 0 || den.overflow != 0 {
+            true -> ef_nan(),
+            _ -> ef_finite(BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 })
+        }
     }
 }
 

@@ -353,3 +353,52 @@ public machine test_spilled_rational_and_f64_subnormal_round_trip(
     require_true(|bs|::br_spill_to_f64_bits(huge_rat, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 9218868437227405312u64);
     require_true(|bs|::br_spill_to_f64_bits(huge_rat, |bn|::IEEE_RTZ, @mutable bufs.storage[..], @mutable pool) == 9218868437227405311u64);
 }
+
+public machine test_binary64_reduced_storage_boundary(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let half_normal: u64 = 2251799813685248u64;
+    let inline: |bn|::ExactFloat = |bn|::ef_from_f64_bits(half_normal);
+    require_true(inline.kind == |bn|::EF_FINITE && |bn|::bi_is_one(inline.val.num));
+    require_true(inline.val.den.len == 16 && |bn|::bi_bit_length(inline.val.den) == 1024);
+    require_true(|bn|::ef_to_f64_bits(inline, |bn|::IEEE_RNE) == half_normal);
+    let negative: u64 = 9225623836668461056u64;
+    let decoded: |bn|::ExactFloat = |bs|::ef_spill_from_f64_bits(negative, @mutable bufs.small_storage[..], @mutable pool);
+    require_true(decoded.kind == |bn|::EF_FINITE && decoded.neg == 1 && |bs|::bi_is_inline(decoded.val.den));
+    require_true(|bs|::br_spill_to_f64_bits(decoded.val, |bn|::IEEE_RNE, @mutable bufs.small_storage[..], @mutable pool) == negative);
+    let normal: |bn|::ExactFloat = |bs|::ef_spill_from_f64_bits(4503599627370496u64, @mutable bufs.small_storage[..], @mutable pool);
+    require_true(normal.kind == |bn|::EF_FINITE && |bn|::bi_bit_length(normal.val.den) == 1023);
+    require_true(pool.used_limbs == 0 && pool.spill_count == 0 && !pool.capacity_exceeded);
+    let quarter_normal: u64 = 1125899906842624u64;
+    require_true(|bn|::ef_from_f64_bits(quarter_normal).kind == |bn|::EF_NAN);
+    let refused: |bn|::ExactFloat = |bs|::ef_spill_from_f64_bits(quarter_normal, @mutable bufs.small_storage[0..16], @mutable pool);
+    require_true(refused.kind == |bn|::EF_NAN && pool.capacity_exceeded && pool.used_limbs == 0);
+    |bs|::spill_pool_reset(@mutable pool);
+    let spilled: |bn|::ExactFloat = |bs|::ef_spill_from_f64_bits(quarter_normal, @mutable bufs.storage[..], @mutable pool);
+    require_true(spilled.kind == |bn|::EF_FINITE && |bn|::bi_is_one(spilled.val.num));
+    require_true(|bs|::bi_is_spilled(spilled.val.den) && pool.spill_count == 1);
+    require_true(|bs|::bi_spill_bit_length(spilled.val.den, @bufs.storage[..]) == 1025);
+    require_true(|bs|::br_spill_to_f64_bits(spilled.val, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == quarter_normal);
+}
+
+public machine test_rounding_scratch_exhaustion_and_retry(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let tiny: |bn|::ExactFloat = |bs|::ef_spill_from_f64_bits(1u64, @mutable bufs.small_storage[..], @mutable pool);
+    require_true(tiny.kind == |bn|::EF_FINITE && !pool.capacity_exceeded);
+    let live: u64 = pool.used_limbs;
+    let failed: u64 = |bs|::br_spill_to_f64_bits(tiny.val, |bn|::IEEE_RNE, @mutable bufs.small_storage[..], @mutable pool);
+    require_true(failed == 9221120237041090560u64 && pool.capacity_exceeded);
+    require_true(pool.used_limbs == live && pool.required_limbs > 32);
+    require_true(|bs|::spill_pool_migrate(@bufs.small_storage[..], @mutable bufs.storage[..], @mutable pool));
+    require_true(|bs|::br_spill_to_f64_bits(tiny.val, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 1u64);
+    require_true(pool.used_limbs == live && !pool.capacity_exceeded);
+}
