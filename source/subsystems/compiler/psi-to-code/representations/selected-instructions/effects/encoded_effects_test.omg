@@ -353,6 +353,81 @@ public machine test_wired_effects_entrypoints(
     };
     require_true(|eff_ep|::eff_validate_size_knowledge(|cv|::SEM_ORDINARY_PURE, ok_sz) == |cv|::CAT_OK);
     require_true(|eff_ep|::eff_validate_size_knowledge(|cv|::SEM_ORDINARY_PURE, bad_sz) == |cv|::CAT_ERR_INVALID_SIZE_KNOWLEDGE);
+
+    // Unbounded slice encoders for memory, stack, and control effects (positive + fail-closed).
+    mutable slice_out: [u8; 32];
+    mutable cur: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
+    |eff_ep|::eff_encode_memory_effect_slice(
+        @mutable slice_out[..],
+        @mutable cur,
+        |eff|::EncodedMemoryEffect {
+            tag: |eff|::MEM_READ_TABLE_FIELD,
+            u16_0: 0x0102u16,
+            u16_1: 0u16,
+            u16_2: 0u16,
+            u16_3: 0u16,
+            u16_4: 0u16,
+            u16_5: 0u16,
+            u32_0: 0x03040506u32,
+            atomic_ordinal: 0u8
+        }
+    );
+    require_true(!cur.failed && cur.len == 7u64 && slice_out[0u64] == |eff|::MEM_READ_TABLE_FIELD && slice_out[1u64] == 2u8 && slice_out[6u64] == 3u8);
+    |eff_ep|::eff_encode_stack_effect_slice(
+        @mutable slice_out[..],
+        @mutable cur,
+        |eff|::EncodedStackEffect {
+            tag: |eff|::STACK_POP_BYTES,
+            stack_pointer: 0x0201u16,
+            byte_count: 0x0403u16
+        }
+    );
+    require_true(!cur.failed && cur.len == 12u64 && slice_out[7u64] == |eff|::STACK_POP_BYTES && slice_out[8u64] == 1u8 && slice_out[11u64] == 4u8);
+    |eff_ep|::eff_encode_control_effect_slice(
+        @mutable slice_out[..],
+        @mutable cur,
+        |eff|::EncodedControlEffect {
+            tag: |eff|::CTRL_RETURN_INDIRECT_REGISTER,
+            target_view: 0x0605u16
+        }
+    );
+    require_true(!cur.failed && cur.len == 15u64 && slice_out[12u64] == |eff|::CTRL_RETURN_INDIRECT_REGISTER && slice_out[13u64] == 5u8 && slice_out[14u64] == 6u8);
+
+    // Fail-closed: retired/unknown tags and undersized output slices mark cursor failed and reset len to 0.
+    mutable cur_bad_mem: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
+    |eff_ep|::eff_encode_memory_effect_slice(
+        @mutable slice_out[..],
+        @mutable cur_bad_mem,
+        |eff|::EncodedMemoryEffect {
+            tag: 8u8,
+            u16_0: 0u16,
+            u16_1: 0u16,
+            u16_2: 0u16,
+            u16_3: 0u16,
+            u16_4: 0u16,
+            u16_5: 0u16,
+            u32_0: 0u32,
+            atomic_ordinal: 0u8
+        }
+    );
+    require_true(cur_bad_mem.failed && cur_bad_mem.len == 0u64);
+
+    mutable tiny_out: [u8; 2];
+    mutable cur_bad_stack: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
+    |eff_ep|::eff_encode_stack_effect_slice(
+        @mutable tiny_out[..],
+        @mutable cur_bad_stack,
+        |eff|::EncodedStackEffect {
+            tag: |eff|::STACK_POP_BYTES,
+            stack_pointer: 1u16,
+            byte_count: 8u16
+        }
+    );
+    require_true(cur_bad_stack.failed && cur_bad_stack.len == 0u64);
+
+    mutable cur_bad_ctrl: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
+    |eff_ep|::eff_encode_control_effect_slice(@mutable slice_out[..], @mutable cur_bad_ctrl, |eff|::EncodedControlEffect { tag: 8u8, target_view: 0u16 });
+    require_true(cur_bad_ctrl.failed && cur_bad_ctrl.len == 0u64);
 }
 
 public machine test_unbounded_encoded_effects_slices_above_caps(

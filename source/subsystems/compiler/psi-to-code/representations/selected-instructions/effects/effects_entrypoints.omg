@@ -11,6 +11,30 @@ public machine eff_encode_stack_effect(
     |eff_enc|::encode_stack_effect(out, stack);
 }
 
+public machine eff_encode_memory_effect_slice(
+    out_bytes: @mutable [u8],
+    cursor: @mutable |eff_enc|::EncodedEffectSliceResult,
+    memory: |eff_enc|::EncodedMemoryEffect
+) {
+    |eff_enc|::encode_memory_effect_slice(out_bytes, cursor, memory);
+}
+
+public machine eff_encode_stack_effect_slice(
+    out_bytes: @mutable [u8],
+    cursor: @mutable |eff_enc|::EncodedEffectSliceResult,
+    stack: |eff_enc|::EncodedStackEffect
+) {
+    |eff_enc|::encode_stack_effect_slice(out_bytes, cursor, stack);
+}
+
+public machine eff_encode_control_effect_slice(
+    out_bytes: @mutable [u8],
+    cursor: @mutable |eff_enc|::EncodedEffectSliceResult,
+    control: |eff_enc|::EncodedControlEffect
+) {
+    |eff_enc|::encode_control_effect_slice(out_bytes, cursor, control);
+}
+
 public machine eff_validate_size_knowledge(
     semantic: u16,
     size: |eff_cv|::MachineSizeKnowledge
