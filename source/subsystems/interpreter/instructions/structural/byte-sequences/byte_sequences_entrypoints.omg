@@ -114,3 +114,23 @@ public machine bs_write_width_for_bits(
 {
     |bs_wr|::write_width_for_bits(is_unsigned, is_address, bits)
 }
+
+public machine bs_encode_le_lanes_into(
+    buf: @mutable [u8],
+    byte_index: u64,
+    width: u64,
+    raw_value: u64
+) -> bool {
+    |bs_wr|::encode_le_lanes_into(buf, byte_index, width, raw_value)
+}
+
+public machine bs_apply_le_byte_write_into(
+    buf: @mutable [u8],
+    current_length: u64,
+    claimed_length: u64,
+    byte_index: u64,
+    width: u64,
+    raw_value: u64
+) -> bool {
+    |bs_wr|::apply_le_byte_write_into(buf, current_length, claimed_length, byte_index, width, raw_value)
+}
