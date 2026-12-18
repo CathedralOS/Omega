@@ -4,6 +4,7 @@ use {backend_calling_conventions}/vocabulary.omg as abi;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
+use {backend_instruction_selection}/instruction_selection.omg as selection;
 
 const MAX_RECORD_BYTES: u64 = |selected|::MAX_SCALAR_PARAMETERS * 8;
 
@@ -51,26 +52,31 @@ public machine layout(
                 let alignment: u64 = field.shape.alignment as u64;
                 let offset: u64 = align(plan.bytes, alignment);
                 let size: u64 = field.shape.byte_size as u64;
+                let placement: |selection|::RecordFieldPlacement = |selection|::record_field_placement(offset, size);
                 transition {
-                    !field.some || size == 0 || size > 8 || offset >= MAX_RECORD_BYTES || size > MAX_RECORD_BYTES - offset -> false,
-                    _ -> {
-                        plan.types[index] = |ir|::integer_type(width, |ir|::signed_integer(ty));
-                        plan.offsets[index] = offset as u16;
-                        plan.bytes = offset + size;
-                        match offset < 8 {
-                            true -> {
-                                plan.low_count = index + 1;
-                            },
-                            false -> {}
-                        };
-                        match alignment > plan.alignment {
-                            true -> {
-                                plan.alignment = alignment;
-                            },
-                            false -> {}
-                        };
-                        place(fields, plan, index + 1)
-                    }
+                    !field.some || offset >= MAX_RECORD_BYTES || size > MAX_RECORD_BYTES - offset -> false,
+                    _ ->
+                        match placement {
+                            |selection|::RecordFieldPlacement::Invalid -> false,
+                            _ -> {
+                                plan.types[index] = |ir|::integer_type(width, |ir|::signed_integer(ty));
+                                plan.offsets[index] = offset as u16;
+                                plan.bytes = offset + size;
+                                match placement {
+                                    |selection|::RecordFieldPlacement::LowWord -> {
+                                        plan.low_count = index + 1;
+                                    },
+                                    _ -> {}
+                                };
+                                match alignment > plan.alignment {
+                                    true -> {
+                                        plan.alignment = alignment;
+                                    },
+                                    false -> {}
+                                };
+                                place(fields, plan, index + 1)
+                            }
+                        }
                 }
             }
         }

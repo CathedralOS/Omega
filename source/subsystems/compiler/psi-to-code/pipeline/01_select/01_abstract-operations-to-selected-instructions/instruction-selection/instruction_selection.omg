@@ -583,3 +583,25 @@ public machine stage01_isel_emit_merge_run(
 ) -> u8 {
     |is_ssa_rp|::emit_merge_run(st, slots, insts, fps, ptrs, spec)
 }
+
+public data RecordFieldPlacement [copy] {
+    case LowWord;
+    case HighWord;
+    case Storage;
+    case Invalid;
+}
+
+// The first two words may travel in registers. A field that crosses
+// their boundary cannot be packed or projected by a single word shift.
+public machine record_field_placement(
+    offset: u64,
+    bytes: u64
+) -> RecordFieldPlacement {
+    transition {
+        bytes == 0 || bytes > 8 -> RecordFieldPlacement::Invalid,
+        offset >= 16 -> RecordFieldPlacement::Storage,
+        !|is_srar|::fragment_field_fits_single_bucket(offset, bytes, 16) -> RecordFieldPlacement::Invalid,
+        offset < 8 -> RecordFieldPlacement::LowWord,
+        _ -> RecordFieldPlacement::HighWord
+    }
+}

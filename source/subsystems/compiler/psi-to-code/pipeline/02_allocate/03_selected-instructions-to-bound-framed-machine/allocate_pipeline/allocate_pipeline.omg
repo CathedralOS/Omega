@@ -15,6 +15,7 @@ use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 use {selected_analyses_dataflow}/liveness_flow.omg as flow;
 use {home_assignment}/exact_home_solver.omg as exact;
 use {home_assignment}/production.omg;
+use {preservation_compute}/preservation_compute.omg as preservation;
 
 const MAX_TRACKED_VREGS: u64 = 1025u64;
 const MAX_FLOW_EDGES: u64 = 2u64 * |selected_ir|::MAX_SELECTED_BLOCKS;
@@ -54,6 +55,7 @@ data VregAllocationState {
     pool_len: u64;
     callee_saved_mask: u32;
     callee_saved_count: u64;
+    callee_save_bytes: u16;
     // Projected fields outlive a call, but the storage does not. Reserve
     // just the largest result area, before assigning any spill homes.
     result_storage_bytes: u16;
@@ -1341,28 +1343,7 @@ machine allocate_destination_vreg(
                                         },
                                         false -> {}
                                     };
-                                    match state.pool_is_callee_saved[free_slot] {
-                                        true -> {
-                                            let bit_pos: u32 = match chosen_preg < 32u8 {
-                                                true -> chosen_preg as u32,
-                                                false -> 0u32
-                                            };
-                                            let reg_bit: u32 = 1u32 << bit_pos;
-                                            match (state.callee_saved_mask & reg_bit) == 0u32 {
-                                                true -> {
-                                                    state.callee_saved_mask = state.callee_saved_mask | reg_bit;
-                                                    match state.callee_saved_count < 32u64 {
-                                                        true -> {
-                                                            state.callee_saved_count = state.callee_saved_count + 1u64;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
-                                        },
-                                        false -> {}
-                                    };
+
                                     OperandBinding {
                                         ok: true,
                                         preg: chosen_preg,
@@ -1635,7 +1616,75 @@ machine entry_first_offset(
     }
 }
 
-// End-to-end Stage 03 allocation pass: `SelectedInstructionProgram` -> `BoundFramedMachineProgram`.
+// A pool slot retains its last owner even after coalescing or reuse.
+// Project occupied preserved registers once, after all homes are bound.
+machine plan_preservation(
+    state: @mutable VregAllocationState
+) -> bool {
+    mutable registers: [u16; MAX_PHYS_POOL];
+    mutable high: [u16; MAX_PHYS_POOL];
+    mutable groups: [|frame_layout|::StorageGroupSpec; MAX_PHYS_POOL];
+    mutable slots: [|frame_layout|::CalleeSaveSlotOut; MAX_PHYS_POOL];
+    let count: u64 = collect(state, @mutable registers[..], @mutable groups[..], 0, 0);
+    transition count <= registers.length && count <= groups.length {
+        false -> false,
+        true -> {
+            let filter: |preservation|::CalleeSavedFilter = |preservation|::build_callee_saved_filter(@registers[..], count, @mutable high[..]);
+            let storage: |frame_layout|::CalleeSaveStorageResult = |frame_layout|::derive_callee_save_storage(
+                @registers[..count],
+                count,
+                @groups[..count],
+                count,
+                @registers[..count],
+                @mutable slots[..]
+            );
+            transition filter.overflow || filter.high_count != 0 || filter.low_mask > 4294967295u64 || storage.status != |frame_layout|::STORAGE_OK
+                    || storage.slot_count != |exact|::popcount_u64(filter.low_mask) || storage.abstract_area_bytes > MAX_PHYS_POOL * 8 {
+                true -> false,
+                false -> {
+                    state.callee_saved_mask = filter.low_mask as u32;
+                    state.callee_saved_count = storage.slot_count;
+                    state.callee_save_bytes = storage.abstract_area_bytes as u16;
+                    true
+                }
+            }
+        }
+    }
+
+    machine collect(
+        state: @VregAllocationState,
+        registers: @mutable [u16],
+        groups: @mutable [|frame_layout|::StorageGroupSpec],
+        slot: u64,
+        count: u64
+    ) -> u64
+        requires count <= slot && slot <= MAX_PHYS_POOL &&
+        registers.length == MAX_PHYS_POOL && groups.length == MAX_PHYS_POOL
+        terminates by MAX_PHYS_POOL - slot
+    {
+        transition {
+            slot == state.pool_len -> count,
+            slot >= MAX_PHYS_POOL -> MAX_PHYS_POOL + 1,
+            state.pool_is_callee_saved[slot] && state.pool_in_use_by_vreg[slot] != 0 -> {
+                // Each scalar pool view writes one full 64-bit register.
+                let register: u16 = state.pool_reg_codes[slot] as u16;
+                registers[count] = register;
+                groups[count] = |frame_layout|::StorageGroupSpec {
+                    group_id: register,
+                    storage_view: register,
+                    unit_start: count,
+                    unit_end: count + 1,
+                    size_bytes: 8,
+                    alignment_bytes: 8
+                };
+                collect(state, registers, groups, slot + 1, count + 1)
+            },
+            _ -> collect(state, registers, groups, slot + 1, count)
+        }
+    }
+}
+
+// End-to-end Stage 03 allocation pass.
 public machine allocate_selected_instructions(
     selected: @|selected_ir|::SelectedInstructionProgram,
     abi: u8,
@@ -2099,19 +2148,20 @@ public machine allocate_selected_instructions(
                                                 },
                                             _ -> allocate_function_blocks(src, func.blocks_start, 0u64, func.blocks_len, state, out_prog)
                                         };
-                                        transition blk_res.status != |bound_ir|::ALLOC_OK {
-                                            true -> blk_res,
-                                            false -> {
+                                        transition {
+                                            blk_res.status != |bound_ir|::ALLOC_OK -> blk_res,
+                                            !plan_preservation(state) ->
+                                                AllocStepResult {
+                                                    status: |bound_ir|::ALLOC_REFUSAL_REGISTER_EXHAUSTED,
+                                                    site: func_index
+                                                },
+                                            _ -> {
                                                 let spill_bytes: u64 = match
                                                 state.spill_slot_count <= 1024u64 {
                                                     true -> state.spill_slot_count * 8u64, false -> 8192u64
                                                 }
                                                 ;
-                                                let callee_save_bytes: u64 = match
-                                                state.callee_saved_count <= 32u64 {
-                                                    true -> state.callee_saved_count * 8u64, false -> 256u64
-                                                }
-                                                ;
+                                                let callee_save_bytes: u64 = state.callee_save_bytes as u64;
                                                 let link_save_bytes: u64 = match
                                                 state.has_calls && src.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
                                                     true -> 16u64, false -> 0u64

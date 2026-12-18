@@ -10,6 +10,7 @@ use storage/descriptor_coverage.omg as tl_dc;
 use storage/reference_storage_table.omg as tl_rst;
 use {target_lowering_boundary_custody_and_writes}/boundary_custody_and_writes.omg as tl_bcw;
 use {target_lowering_control_flow_and_calls}/call_routing.omg as tl_cfc;
+use {target_lowering_control_flow_and_calls}/control_flow_and_calls.omg as call_signature;
 use {backend_target_lowering_dense_id_tables}/dense_id_map.omg as tl_dit;
 use {target_lowering_floats_scalars_and_interrupts}/floats_scalars_and_interrupts.omg as tl_fsi;
 use {backend_target_lowering_function_signature_and_abi}/scalar_and_structural_shapes.omg as tl_fsa;
@@ -522,4 +523,27 @@ public machine stage01_lower_and_validate_function_body(
             }
         }
     }
+}
+
+public machine scalar_call_arity(
+    scalars: u64,
+    structural: u64,
+    arguments: u64
+) -> bool {
+    structural == 0 && |call_signature|::check_call_signature_plan_arity(scalars, structural, arguments) == |call_signature|::ERR_OK
+}
+
+// Select the enclosing ABI carrier for a scalar stack argument. Keep
+// the declared width in the selected IR for sign and value semantics.
+public machine fits_scalar_input(
+    width: u16
+) -> bool {
+    let result: |tl_fsa|::ValueShapeResult = |tl_fsa|::internal_scalar_value_shape(|tl_fsa|::ScalarTypeDescriptor {
+        scalar_kind: |tl_fsa|::SCALAR_KIND_INTEGER,
+        integer_carrier: |tl_fsa|::INTEGER_CARRIER_FIXED,
+        integer_bits: width,
+        is_closed: true,
+        ..
+    });
+    result.valid && result.shape.value_class == |tl_fsa|::VALUE_CLASS_INTEGER && result.shape.byte_size <= 8
 }

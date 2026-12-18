@@ -11,6 +11,7 @@ use {compiler_foundation}/optimization-selections/selections.omg;
 use {backend_calling_conventions}/vocabulary.omg as abi;
 use {target_vocabulary}/publication.omg;
 use {native_abstract_operations}/calls.omg;
+use {backend_target_lowering}/target_lowering.omg as lowering;
 use {edge_transfer_construction}/scalar_bindings.omg as transfers;
 use {backend_target_lowering_preparation}/legalization_and_projection.omg as legal;
 use {backend_target_lowering_preparation}/native_geometry_and_bindings.omg as geometry;
@@ -775,7 +776,11 @@ machine call_parameters(
 ) -> bool {
     let row: |calls|::AbstractCallSignature = signature(program, machine_id, 0);
     let count: u64 = row.scalar_params_len;
-    transition row.kind == |calls|::SIG_MACHINE && count == widths.length && count <= row.scalar_params.length {
+    transition row.kind == |calls|::SIG_MACHINE && count <= row.scalar_params.length && count == widths.length && |lowering|::scalar_call_arity(
+            count,
+            row.structural_params_len,
+            widths.length
+        ) {
         true -> fill(@row.scalar_params[..count], widths, 0),
         false -> false
     }
@@ -797,7 +802,7 @@ machine call_parameters(
                     false -> |abstract_ir|::integer_bits(scalar)
                 };
                 widths[index] = bits;
-                transition bits == 0 {
+                transition !|lowering|::fits_scalar_input(bits) {
                     true -> false,
                     false -> fill(types, widths, index + 1)
                 }
