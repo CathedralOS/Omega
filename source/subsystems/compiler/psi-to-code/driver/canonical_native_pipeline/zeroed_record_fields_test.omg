@@ -963,6 +963,9 @@ public machine test_alignment_of_a_field_in_the_second_record(
     require_ok(bufs.bridge_workspace.input_program.operations[2].immediate_magnitude == 8);
     bufs.publish_input.path_segs[0].u64_a = 2;
     require_ok(!admit(bufs));
+    bufs.publish_input.struct_args[0].seg_count = 0;
+    require_ok(admit(bufs));
+    require_ok(bufs.bridge_workspace.input_program.operations[2].immediate_magnitude == 8);
 }
 
 public machine test_array_projection_uses_the_declared_field_identity(
@@ -1024,6 +1027,33 @@ public machine test_zeroed_array_projection_uses_literal_extent(
     require_ok(!admit(bufs));
     bufs.publish_input.structural_types[0].primitive_scalar = |scalar_body|::scalar_type_to_wire(word);
     require_ok(admit(bufs));
+}
+
+public machine test_array_alignment_uses_the_element_layout_without_a_load(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_array(bufs, |scalar_body|::unsigned_type(32));
+    bufs.publish_input.ops[1].result.scalar_type = |scalar_body|::unsigned_type(64);
+    bufs.publish_input.machines[0].result = bufs.publish_input.ops[1].result;
+    bufs.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: |selectors|::ACCESS_SHARED_BORROW, .. };
+    bufs.publish_input.struct_arg_count = 1;
+    bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_STORAGE_ALIGNMENT,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        count_a: 1,
+        ..
+    };
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[0].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].immediate_magnitude == 4);
+    bufs.publish_input.struct_args[0].seg_count = 1;
+    require_ok(admit(bufs));
+    require_ok(bufs.bridge_workspace.input_program.operations[0].immediate_magnitude == 4);
+    bufs.publish_input.path_segs[0].u64_a = 257;
+    require_ok(!admit(bufs));
 }
 
 public machine test_empty_array_has_no_readable_index(
@@ -1205,6 +1235,8 @@ public machine test_branch_array_dominates_its_reads(
         count_a: 1,
         ..
     };
+    check_paths(bufs);
+    bufs.publish_input.struct_ops[1].op_tag = |structural|::OP_STORAGE_ALIGNMENT;
     check_paths(bufs);
 
     machine check_paths(

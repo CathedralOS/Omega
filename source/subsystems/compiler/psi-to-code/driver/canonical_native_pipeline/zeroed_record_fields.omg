@@ -43,6 +43,7 @@ data RecordHome [copy] {
     address: u64;
     count: u64;
     slot: u32;
+    alignment: u16;
     written: [bool; 64];
     tracked_count: u64;
     tracked: [|forwarding|::TrackedLocalValue; 64];
@@ -116,9 +117,15 @@ machine establish(
             let base: u64 = locals.layout.first[place - 1] as u64;
             mutable leaves: [|zeroed|::ZeroedLeafSpec; 64];
             mutable stores: [|zeroed|::ZeroedStoreOp; 64];
-            let described: bool = describe(@locals.layout, place, @mutable leaves[..], count, 0u64, 0u64);
+            let alignment: u16 = describe(@locals.layout, place, @mutable leaves[..], count, 0u64, 0u64, 1);
             let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..count], @mutable stores[..]);
-            described && plan.valid && plan.store_count == count && base <= 64 - count && install(locals, @stores[..], place, base, count, 0u64)
+            transition alignment != 0 && plan.valid && plan.store_count == count && base <= 64 - count && install(locals, @stores[..], place, base, count, 0u64) {
+                false -> false,
+                true -> {
+                    locals.homes[place - 1].alignment = alignment;
+                    true
+                }
+            }
         }
     }
 
@@ -128,19 +135,20 @@ machine establish(
         leaves: @mutable [|zeroed|::ZeroedLeafSpec],
         count: u64,
         index: u64,
-        end: u64
-    ) -> bool
+        end: u64,
+        alignment: u16
+    ) -> u16
         requires index <= count && count <= leaves.length
         terminates by count - index
     {
         transition index < count {
-            false -> true,
+            false -> alignment,
             true -> {
                 let geometry: |abi|::ValueShape = field_geometry(|body|::local_field_type(layout, place, index));
                 let width: u64 = geometry.byte_size as u64;
                 let offset: u64 = |zeroed|::compute_aligned_stride(end, geometry.alignment as u64);
                 transition {
-                    width == 0 || width > 8 || offset < end || offset > 512 - width -> false,
+                    geometry.alignment == 0 || width == 0 || width > 8 || offset < end || offset > 512 - width -> 0,
                     _ -> {
                         leaves[index] = |zeroed|::ZeroedLeafSpec {
                             kind: |zeroed|::LEAF_RECORD_FIELD,
@@ -148,7 +156,11 @@ machine establish(
                             width_bytes: width,
                             ..
                         };
-                        describe(layout, place, leaves, count, index + 1, offset + width)
+                        let maximum: u16 = match geometry.alignment > alignment {
+                            true -> geometry.alignment,
+                            false -> alignment
+                        };
+                        describe(layout, place, leaves, count, index + 1, offset + width, maximum)
                     }
                 }
             }
@@ -1024,6 +1036,37 @@ machine move_fields(
     }
 }
 
+// The frame aligns addressed homes to eight bytes. A record needs the
+// largest alignment used when laying out its leaves. Scalar arrays use
+// their element layout even when they have no materialized elements.
+machine storage_alignment(
+    locals: @LocalFields,
+    place: u64,
+    projection: u64
+) -> u64 {
+    transition {
+        place == 0 || place > locals.homes.length || place > locals.arrays.length || place > locals.layout.array_elements.length -> 0,
+        locals.arrays[place - 1].live -> {
+            let array: ArrayHome = locals.arrays[place - 1];
+            transition projection <= (array.extent as u64) {
+                true -> field_geometry(locals.layout.array_elements[place - 1]).alignment as u64,
+                false -> 0
+            }
+        },
+        locals.homes[place - 1].count == 0 -> 0,
+        projection == 0 -> locals.homes[place - 1].alignment as u64,
+        _ -> {
+            let field: LocalField = field_at(locals, place, projection - 1);
+            let shape: |abi|::ValueShape = field_geometry(|body|::local_field_type(@locals.layout, field.place, field.position));
+            let limit: u64 = shape.alignment as u64;
+            transition field.place != 0 && limit != 0 && field.byte_size == shape.byte_size && ((field.byte_offset as u64) & (limit -| 1)) == 0 {
+                true -> limit,
+                false -> 0
+            }
+        }
+    }
+}
+
 public machine lower(
     records: @|inputs|::Table,
     arguments: @[u64],
@@ -1044,11 +1087,31 @@ public machine lower(
                 next_dest: dest
             }
         },
-        !in_entry_chain && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
+        !in_entry_chain && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.kind != |structural|::OP_STORAGE_ALIGNMENT ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.arrays[op.left - 1], arguments, op, result_type, dest, out_input),
+        op.kind == |structural|::OP_STORAGE_ALIGNMENT -> {
+            let limit: u64 = storage_alignment(locals, op.left, op.constant);
+            transition {
+                result_type != |ir|::SCALAR_TYPE_U64 || op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || dest >= out_input.operations.length ->
+                    rejected,
+                limit == 0 || limit > 8 || (limit & (limit -| 1)) != 0 -> rejected,
+                _ -> {
+                    out_input.operations[dest] = |ir|::AdmittedOpInput {
+                        operation_kind: |ir|::ADMIT_OP_CONST_INT,
+                        result_value_id: op.result.id,
+                        result_scalar_type: result_type,
+                        register_class: |ir|::REG_CLASS_GPR64,
+                        has_immediate: true,
+                        immediate_magnitude: limit,
+                        ..
+                    };
+                    FieldStep { ok: true, next_dest: dest + 1 }
+                }
+            }
+        },
         locals.arrays[op.left - 1].live -> rejected,
         |body|::scalar_array_constructor(@op) -> {
             let explicit: bool = op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY;
@@ -1117,31 +1180,6 @@ public machine lower(
             let field: LocalField = field_at(locals, op.left, op.constant);
             transition {
                 field.place == 0 -> rejected,
-                op.kind == |structural|::OP_STORAGE_ALIGNMENT -> {
-                    // The field layout aligns each slot, and addressed homes
-                    // start on an eight-byte frame boundary. Thus the leaf
-                    // alignment caps the observation even when the address
-                    // happens to be more aligned. Never load the stored bytes.
-                    let shape: |abi|::ValueShape = field_geometry(|body|::local_field_type(@locals.layout, field.place, field.position));
-                    let limit: u64 = shape.alignment as u64;
-                    transition {
-                        result_type != |ir|::SCALAR_TYPE_U64 || op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || dest >= out_input.operations.length ->
-                            rejected,
-                        limit == 0 || limit > 8 || field.byte_size != shape.byte_size || ((field.byte_offset as u64) & (limit -| 1)) != 0 -> rejected,
-                        _ -> {
-                            out_input.operations[dest] = |ir|::AdmittedOpInput {
-                                operation_kind: |ir|::ADMIT_OP_CONST_INT,
-                                result_value_id: op.result.id,
-                                result_scalar_type: result_type,
-                                register_class: |ir|::REG_CLASS_GPR64,
-                                has_immediate: true,
-                                immediate_magnitude: limit,
-                                ..
-                            };
-                            FieldStep { ok: true, next_dest: dest + 1 }
-                        }
-                    }
-                },
                 field.address != 0 && unit && op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
                     access_field(@mutable out_input.operations[..], dest, field, op.right, 0, |ir|::SCALAR_TYPE_UNIT),
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
