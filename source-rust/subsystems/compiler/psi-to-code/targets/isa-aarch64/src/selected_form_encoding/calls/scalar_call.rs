@@ -119,7 +119,6 @@ pub fn encode_aarch64_selected_scalar_call_template(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn validate_aarch64_selected_scalar_call_template(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,

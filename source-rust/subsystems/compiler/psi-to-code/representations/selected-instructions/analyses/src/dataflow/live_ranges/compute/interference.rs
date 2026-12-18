@@ -26,7 +26,6 @@ fn prepare(intervals: &mut [Interval]) -> u32 {
 }
 
 #[inline]
-#[allow(clippy::too_many_arguments)]
 fn append_overlaps(
     intervals: &[Interval],
     frag_start: u32,
@@ -77,7 +76,6 @@ fn append_overlaps(
 }
 
 #[inline]
-#[allow(clippy::too_many_arguments)]
 fn append_overlaps_to_bits(
     intervals: &[Interval],
     frag_start: u32,

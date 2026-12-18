@@ -2635,7 +2635,6 @@ fn push_vreg(
     Ok(id)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn transform_loop(
     function: &mut SelectedFunction,
     lp: &VectorizableLoop,

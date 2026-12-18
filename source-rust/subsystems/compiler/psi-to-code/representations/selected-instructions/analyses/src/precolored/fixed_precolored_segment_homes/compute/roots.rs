@@ -10,7 +10,6 @@ use crate::{
 };
 use register_homes::FixedPrecoloredSplitRequirementPolicy;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn validate(
     ranges: &ValidatedLiveRanges,
     legality: &ValidatedAllocationLegality,

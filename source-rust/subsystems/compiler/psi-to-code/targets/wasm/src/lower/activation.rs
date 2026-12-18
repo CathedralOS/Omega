@@ -235,7 +235,6 @@ pub fn emit_merge_activation_claim(
     out.push(Instruction::LocalSet(out_len_local));
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_with_capacity_check<F: FnOnce(&mut Vec<Instruction>)>(
     buf_len_local: u32,
     out_tag_local: u32,
@@ -266,7 +265,6 @@ fn emit_with_capacity_check<F: FnOnce(&mut Vec<Instruction>)>(
 }
 
 /// Emits any `FixedActivationAction` call against state buffer `(buf_ptr, buf_len)`.
-#[allow(clippy::too_many_arguments)]
 pub fn emit_fixed_activation_call(
     call: &FixedActivationCall,
     buf_ptr_local: u32,
@@ -605,7 +603,6 @@ pub fn emit_copy_bytes(
 }
 
 /// Initializes a coroutine control block header for a fresh worker execution.
-#[allow(clippy::too_many_arguments)]
 pub fn emit_init_coro_header(
     ctrl_ptr_loc: u32,
     retained_ptr_loc: u32,

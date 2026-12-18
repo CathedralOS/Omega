@@ -30,7 +30,6 @@ pub fn revision_identity(
     X86BranchRelaxationRevisionIdentity::from_bytes(hasher.finish())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn artifact_identity(
     roots: RevisionRoots,
     policy: X86BranchRelaxationPolicy,

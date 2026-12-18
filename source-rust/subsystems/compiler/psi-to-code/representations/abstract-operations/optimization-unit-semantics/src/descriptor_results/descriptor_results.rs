@@ -163,7 +163,6 @@ pub fn optimized_reference_catalog_graph_with_boundary_preservation<'function, '
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn catalog_graph<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
@@ -320,7 +319,6 @@ impl<'a, F, P> UnitFlowAdapter<'a, F, P> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn adapt<'a>(
     types: &'a [StructuralTypeDeclaration],
     type_index: &'a StructuralTypeIndex<'a>,

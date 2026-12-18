@@ -15,7 +15,6 @@ use selected_instructions::PreparedMachineEffectCatalog;
 use selected_instructions::SelectedInstructionId;
 use std::sync::Arc;
 
-#[allow(clippy::too_many_arguments)]
 pub fn analyze_pre_allocation_machine_effects<S: SelectedProgramView>(
     selected: &S,
     register_environment: TargetRegisterEnvironmentIdentity,

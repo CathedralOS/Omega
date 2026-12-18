@@ -1312,7 +1312,6 @@ fn apply_bool_scalar_term(
     bounds: &mut [(ValueId, Option<ValueRange>)],
     orders: &mut Vec<ParameterOrder>,
 ) {
-    #[allow(clippy::wildcard_enum_match_arm)]
     // Other predicates cannot supply an integer ordering.
     let (left, right, order) = match term {
         ScalarTerm::BooleanNot { operand } => {
@@ -1339,7 +1338,6 @@ fn apply_proposition(
     bounds: &mut [(ValueId, Option<ValueRange>)],
     orders: &mut Vec<ParameterOrder>,
 ) {
-    #[allow(clippy::wildcard_enum_match_arm)]
     // Consume only unconditional conjunctions and direct comparisons.
     let (left, right, order) = match prop {
         Proposition::Conjunction(parts) => {

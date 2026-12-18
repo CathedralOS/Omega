@@ -596,7 +596,6 @@ fn validate_baseline(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_baseline_encoded(
     target: NativeTarget,
     instruction: SelectedInstructionId,
@@ -999,7 +998,6 @@ fn validate_scalar_call(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_normalized_foreign_call(
     target: NativeTarget,
     selected_function: &SelectedFunction,

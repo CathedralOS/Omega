@@ -99,7 +99,6 @@ fn resolve_float64_reg(
         .ok_or(Error::EncodedFormMismatch)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn encode_frame_ldst_bytes(
     scaled_op: u32,
     unscaled_op: u32,

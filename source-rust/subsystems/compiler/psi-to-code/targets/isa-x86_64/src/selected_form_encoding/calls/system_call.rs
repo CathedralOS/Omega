@@ -29,7 +29,6 @@ pub fn encode_x86_64_selected_system_call_form(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn validate_x86_64_selected_system_call_form(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,

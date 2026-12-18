@@ -361,7 +361,6 @@ pub fn encode_x86_64_selected_scalar_call_template(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn validate_x86_64_selected_scalar_call_template(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,

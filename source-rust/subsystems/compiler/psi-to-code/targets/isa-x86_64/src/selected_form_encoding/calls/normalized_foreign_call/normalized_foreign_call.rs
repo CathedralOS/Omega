@@ -175,7 +175,6 @@ fn build_bytes_and_fixup(
     Ok((bytes, fixup))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn admit_and_check_destinations(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,
@@ -241,7 +240,6 @@ fn admit_and_check_destinations(
     Ok((boundary, ordinal))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn encode_x86_64_selected_normalized_foreign_call_template(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,
@@ -286,7 +284,6 @@ pub fn encode_x86_64_selected_normalized_foreign_call_template(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn validate_x86_64_selected_normalized_foreign_call_template(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,

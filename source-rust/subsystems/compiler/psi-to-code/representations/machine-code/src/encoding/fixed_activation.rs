@@ -26,7 +26,6 @@ pub struct EncodedFixedActivationCall<Origin> {
 }
 
 impl<Origin> EncodedFixedActivationCall<Origin> {
-    #[allow(clippy::too_many_arguments)]
     pub fn from_encoder(
         _origin: Origin,
         physical_identity: [u8; 32],

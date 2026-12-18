@@ -416,7 +416,6 @@ pub fn structural_to_wit_type(
 /// Plans Canonical ABI WIT exports and synthesizes wrapper functions into `functions`
 /// whenever an exported Omega machine takes or returns structural values (`string`,
 /// `list<u8>`, `record`), or has `> 16` flat parameters.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_wit_exports(
     export_specs: &[WasmExportSpec],
     plan: &AbstractOperationPlan,
@@ -660,7 +659,6 @@ fn val_type_to_wit(vt: ValType) -> WitType {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn synthesize_wit_export_adapter(
     raw_name: &str,
     meta: &CompiledFunctionMeta,
@@ -1119,7 +1117,6 @@ fn emit_copy_wit_mem_to_omega_mem(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_copy_omega_mem_to_cabi_ret(
     ty: &WitType,
     src_base_local: u32,

@@ -91,7 +91,6 @@ pub fn encode_aarch64_selected_normalized_foreign_call_template(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn validate_aarch64_selected_normalized_foreign_call_template(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,
@@ -139,7 +138,6 @@ pub fn validate_aarch64_selected_normalized_foreign_call_template(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn admit_and_check_destinations(
     target: NativeTarget,
     physical: &ValidatedPhysicalRegisterModel,

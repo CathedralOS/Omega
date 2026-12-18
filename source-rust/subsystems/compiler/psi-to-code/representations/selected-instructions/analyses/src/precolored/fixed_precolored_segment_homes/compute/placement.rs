@@ -201,7 +201,6 @@ fn view_count_get(counts: &[(RegisterViewId, usize)], view: RegisterViewId) -> u
         .map_or(0, |view_index| counts[view_index].1)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn preferred_view(
     domain_index: usize,
     viable: &[RegisterViewId],
@@ -334,7 +333,6 @@ fn assigned_partner_views(
     Ok(views)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn stolen_coalesces(
     domain_index: usize,
     view: RegisterViewId,
@@ -377,7 +375,6 @@ struct PartnerOutlook {
     peak_view: Option<RegisterViewId>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn partner_outlooks(
     domain_index: usize,
     viables: &[Option<Vec<RegisterViewId>>],

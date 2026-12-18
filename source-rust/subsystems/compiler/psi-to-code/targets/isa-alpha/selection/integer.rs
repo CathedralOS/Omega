@@ -248,7 +248,6 @@ impl Selector<'_> {
         ]);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn shift(
         &mut self,
         right: bool,
