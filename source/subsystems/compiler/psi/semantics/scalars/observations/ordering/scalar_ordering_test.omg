@@ -275,3 +275,294 @@ public machine test_visited_term_set_inline_promotion_and_clear()
     require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_unsigned(8u64)) == |so|::VISITED_TERM_ADDED);
     require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_value(32u64)) == |so|::VISITED_TERM_ADDED);
 }
+
+machine fill_unbounded_index_values(
+    index_values: @mutable [u64],
+    i: u64
+)
+    requires index_values.length == 121u64 && i <= 121u64
+    terminates by 121u64 - i
+{
+    transition i < 121u64 {
+        false -> {},
+        true -> {
+            // 0..80 -> 100..180, 81..120 -> 200..239 (all value IDs >= 64!).
+            index_values[i] = match i <= 80u64 {
+                true -> 100u64 + i,
+                false -> 200u64 + (i - 81u64)
+            };
+            fill_unbounded_index_values(index_values, i + 1u64)
+        }
+    }
+}
+
+machine fill_unbounded_chain_rels(
+    rels: @mutable [|so|::Relation],
+    i: u64
+)
+    requires rels.length == 128u64 && i <= 79u64
+    terminates by 79u64 - i
+{
+    transition i < 79u64 {
+        false -> {},
+        true -> {
+            // v(100+i) <= v(100+i+1), strict at i == 39 (v139 < v140).
+            rels[i] = |so|::Relation {
+                left: |so|::term_value(100u64 + i),
+                right: |so|::term_value(101u64 + i),
+                strict: i == 39u64
+            };
+            fill_unbounded_chain_rels(rels, i + 1u64)
+        }
+    }
+}
+
+machine fill_unbounded_pinch_rels(
+    rels: @mutable [|so|::Relation],
+    base_idx: u64,
+    i: u64
+)
+    requires rels.length == 128u64 && base_idx == 81u64 && i <= 39u64
+    terminates by 39u64 - i
+{
+    transition i < 39u64 {
+        false -> {},
+        true -> {
+            // v(200+i) <= v(201+i) for i = 0..38 (40 values pinched at 77).
+            rels[base_idx + i] = |so|::Relation {
+                left: |so|::term_value(200u64 + i),
+                right: |so|::term_value(201u64 + i),
+                strict: false
+            };
+            fill_unbounded_pinch_rels(rels, base_idx, i + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_proves_and_known_unsigned_slices()
+    satisfies ScalarOrderingTests::run
+    crashes? Trap
+{
+    // 121 index values (IDs 100..180 and 200..239 — all >= 64, impossible under 64-bit index_mask)
+    // and 122 relations (> 32 legacy cap, > 64 legacy MAX_NODES).
+    mutable index_values: [u64; 121];
+    fill_unbounded_index_values(@mutable index_values[..], 0u64);
+
+    mutable rels: [|so|::Relation; 128];
+    fill_unbounded_chain_rels(@mutable rels[..], 0u64);
+    // rel 79: v179 <= 500; rel 80: 550 <= v180 (connects across constant gap 500 < 550!).
+    rels[79u64] = |so|::Relation {
+        left: |so|::term_value(179u64),
+        right: |so|::term_unsigned(500u64),
+        strict: false
+    };
+    rels[80u64] = |so|::Relation {
+        left: |so|::term_unsigned(550u64),
+        right: |so|::term_value(180u64),
+        strict: false
+    };
+    // rels 81..119: v200 <= v201 <= ... <= v239; rel 120: 77 <= v200; rel 121: v239 <= 77.
+    fill_unbounded_pinch_rels(@mutable rels[..], 81u64, 0u64);
+    rels[120u64] = |so|::Relation {
+        left: |so|::term_unsigned(77u64),
+        right: |so|::term_value(200u64),
+        strict: false
+    };
+    rels[121u64] = |so|::Relation {
+        left: |so|::term_value(239u64),
+        right: |so|::term_unsigned(77u64),
+        strict: false
+    };
+
+    let lits: [|so|::LiteralEntry; 1] = [|so|::LiteralEntry { value_id: 100u64, literal: 10u64 }];
+
+    mutable constants: [u64; 64];
+    mutable open_le: [|so|::VisitedTermSlot; 256];
+    mutable open_lt: [|so|::VisitedTermSlot; 256];
+    mutable pending_terms: [|so|::Term; 300];
+    mutable pending_strict: [bool; 300];
+
+    // 1. 80-node transitive chain proof past MAX_NODES=64 and 32-rel cap.
+    require_true(|so|::proves_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        |so|::term_value(100u64),
+        |so|::term_value(179u64),
+        true,
+        @mutable constants[..],
+        @mutable open_le[..],
+        @mutable open_lt[..],
+        @mutable pending_terms[..],
+        @mutable pending_strict[..]
+    ));
+    // Before strict link (v100..v139): non-strict holds, strict does not.
+    require_true(|so|::proves_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        |so|::term_value(100u64),
+        |so|::term_value(139u64),
+        false,
+        @mutable constants[..],
+        @mutable open_le[..],
+        @mutable open_lt[..],
+        @mutable pending_terms[..],
+        @mutable pending_strict[..]
+    ));
+    require_true(!|so|::proves_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        |so|::term_value(100u64),
+        |so|::term_value(139u64),
+        true,
+        @mutable constants[..],
+        @mutable open_le[..],
+        @mutable open_lt[..],
+        @mutable pending_terms[..],
+        @mutable pending_strict[..]
+    ));
+    // Constant-order bridge across 500 < 550 proves v100 < v180 strictly.
+    require_true(|so|::proves_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        |so|::term_value(100u64),
+        |so|::term_value(180u64),
+        true,
+        @mutable constants[..],
+        @mutable open_le[..],
+        @mutable open_lt[..],
+        @mutable pending_terms[..],
+        @mutable pending_strict[..]
+    ));
+    // Reverse direction does not hold.
+    require_true(!|so|::proves_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        |so|::term_value(179u64),
+        |so|::term_value(100u64),
+        false,
+        @mutable constants[..],
+        @mutable open_le[..],
+        @mutable open_lt[..],
+        @mutable pending_terms[..],
+        @mutable pending_strict[..]
+    ));
+
+    // 2. 2-BFS `known_unsigned_slice` across 40-node pinch (v200..v239) finds unique constant 77 for v220.
+    let k_mid: |so|::KnownU64 = |so|::known_unsigned_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        220u64,
+        @mutable constants[..],
+        @mutable open_le[..],
+        @mutable pending_terms[..]
+    );
+    require_true(k_mid.known && k_mid.val == 77u64);
+    // Open-ended value v140 has upper bound 500 and lower bound 10 (multiple candidates in [10, 500]) -> unknown.
+    let k_open: |so|::KnownU64 = |so|::known_unsigned_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        140u64,
+        @mutable constants[..],
+        @mutable open_le[..],
+        @mutable pending_terms[..]
+    );
+    require_true(!k_open.known);
+
+    // 3. Fail-closed twin 1: contradictory lower bound `99 <= v220` makes both 77 and 99 match -> unknown.
+    rels[122u64] = |so|::Relation {
+        left: |so|::term_unsigned(99u64),
+        right: |so|::term_value(220u64),
+        strict: false
+    };
+    let k_contra: |so|::KnownU64 = |so|::known_unsigned_slice(
+        @rels[..],
+        123u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        220u64,
+        @mutable constants[..],
+        @mutable open_le[..],
+        @mutable pending_terms[..]
+    );
+    require_true(!k_contra.known);
+
+    // 4. Fail-closed twin 2: non-index value ID (v999) rejected by both proves_slice and known_unsigned_slice.
+    require_true(!|so|::proves_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        |so|::term_value(999u64),
+        |so|::term_value(999u64),
+        false,
+        @mutable constants[..],
+        @mutable open_le[..],
+        @mutable open_lt[..],
+        @mutable pending_terms[..],
+        @mutable pending_strict[..]
+    ));
+    require_true(!|so|::known_unsigned_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        999u64,
+        @mutable constants[..],
+        @mutable open_le[..],
+        @mutable pending_terms[..]
+    ).known);
+
+    // 5. Fail-closed twin 3: undersized open_slots (8 slots for 80-node chain) fails closed cleanly.
+    mutable tiny_le: [|so|::VisitedTermSlot; 8];
+    mutable tiny_lt: [|so|::VisitedTermSlot; 8];
+    require_true(!|so|::proves_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        |so|::term_value(100u64),
+        |so|::term_value(179u64),
+        true,
+        @mutable constants[..],
+        @mutable tiny_le[..],
+        @mutable tiny_lt[..],
+        @mutable pending_terms[..],
+        @mutable pending_strict[..]
+    ));
+    require_true(!|so|::known_unsigned_slice(
+        @rels[..],
+        122u64,
+        @lits[..],
+        1u64,
+        @index_values[..],
+        220u64,
+        @mutable constants[..],
+        @mutable tiny_le[..],
+        @mutable pending_terms[..]
+    ).known);
+}

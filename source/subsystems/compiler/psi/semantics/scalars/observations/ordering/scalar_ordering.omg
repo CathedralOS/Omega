@@ -111,370 +111,26 @@ public machine proves(
 {
     match is_index_term(left, index_mask) && is_index_term(right, index_mask) {
         false -> false,
-        _ -> {
-            let direct_hit: bool = (term_eq(left, right) && !strict) || (left.is_unsigned && right.is_unsigned && ((!strict && left.val <= right.val)
-                || (strict && left.val < right.val)));
-            match direct_hit {
-                true -> true,
-                false -> {
-                    let empty_t: Term = term_unsigned(0u64);
-                    mutable terms: [Term; 64] = [
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t,
-                        empty_t
-                    ];
-                    let n0: u64 = add_term(@mutable terms[..], 0u64, left);
-                    let n1: u64 = add_term(@mutable terms[..], n0, right);
-                    let n2: u64 = add_rel_terms(relations, num_rels, @mutable terms[..], n1, 0u64);
-                    let n_terms: u64 = add_lit_terms(literals, num_lits, @mutable terms[..], n2, 0u64);
-
-                    // Reachability bitmasks over `terms[0..n_terms]`:
-                    // `reach_le` = reachable with `<=`, `reach_lt` = reachable with `<`.
-                    let start_bit: u64 = bit_u64(0u64);
-                    let right_idx: u64 = find_term(@terms[..], n_terms, right, 0u64);
-                    match right_idx >= n_terms {
-                        true -> false,
-                        _ -> relax_rounds(@terms[..], n_terms, relations, num_rels, literals, num_lits, start_bit, 0u64, right_idx, strict, 0u64)
-                    }
-                }
-            }
-        }
-    }
-
-    machine find_term(
-        terms: @[Term],
-        n: u64,
-        t: Term,
-        i: u64
-    ) -> u64
-        requires n <= MAX_NODES && n <= terms.length && i <= n
-        terminates by n - i
-    {
-        transition i < n {
-            true ->
-                match term_eq(terms[i], t) {
-                    true -> i,
-                    _ -> find_term(terms, n, t, i + 1u64)
-                },
-            _ -> n
-        }
-    }
-
-    machine add_term(
-        terms: @mutable [Term],
-        n: u64,
-        t: Term
-    ) -> u64
-        requires n <= MAX_NODES && terms.length == MAX_NODES
-        ensures result <= MAX_NODES
-    {
-        let idx: u64 = find_term(terms, n, t, 0u64);
-        match idx < n {
-            true -> n,
-            _ ->
-                match n < MAX_NODES {
-                    true -> {
-                        terms[n] = t;
-                        n + 1u64
-                    },
-                    _ -> n
-                }
-        }
-    }
-
-    machine add_rel_terms(
-        relations: @[Relation],
-        num_rels: u64,
-        terms: @mutable [Term],
-        n: u64,
-        i: u64
-    ) -> u64
-        requires num_rels <= relations.length && n <= MAX_NODES && terms.length == MAX_NODES && i <= num_rels
-        ensures result <= MAX_NODES
-        terminates by num_rels - i
-    {
-        transition i < num_rels {
-            true -> {
-                let r: Relation = relations[i];
-                let n1: u64 = add_term(terms, n, r.left);
-                let n2: u64 = add_term(terms, n1, r.right);
-                add_rel_terms(relations, num_rels, terms, n2, i + 1u64)
-            },
-            _ -> n
-        }
-    }
-
-    machine add_lit_terms(
-        literals: @[LiteralEntry],
-        num_lits: u64,
-        terms: @mutable [Term],
-        n: u64,
-        i: u64
-    ) -> u64
-        requires num_lits <= literals.length && n <= MAX_NODES && terms.length == MAX_NODES && i <= num_lits
-        ensures result <= MAX_NODES
-        terminates by num_lits - i
-    {
-        transition i < num_lits {
-            true -> {
-                let l: LiteralEntry = literals[i];
-                let n1: u64 = add_term(terms, n, term_value(l.value_id));
-                let n2: u64 = add_term(terms, n1, term_unsigned(l.literal));
-                add_lit_terms(literals, num_lits, terms, n2, i + 1u64)
-            },
-            _ -> n
-        }
-    }
-
-    machine apply_relations_le(
-        terms: @[Term],
-        n_terms: u64,
-        relations: @[Relation],
-        num_rels: u64,
-        reach_le: u64,
-        i: u64,
-        acc: u64
-    ) -> u64
-        requires n_terms <= MAX_NODES && n_terms <= terms.length && num_rels <= relations.length && i <= num_rels
-        terminates by num_rels - i
-    {
-        transition i < num_rels {
-            true -> {
-                let r: Relation = relations[i];
-                let li: u64 = find_term(terms, n_terms, r.left, 0u64);
-                let ri: u64 = find_term(terms, n_terms, r.right, 0u64);
-                let next_acc: u64 = match li < n_terms && ri < n_terms && (reach_le & bit_u64(li)) != 0u64 {
-                    true -> acc | bit_u64(ri),
-                    _ -> acc
-                };
-                apply_relations_le(terms, n_terms, relations, num_rels, reach_le, i + 1u64, next_acc)
-            },
-            _ -> acc
-        }
-    }
-
-    machine apply_relations_lt(
-        terms: @[Term],
-        n_terms: u64,
-        relations: @[Relation],
-        num_rels: u64,
-        reach_le: u64,
-        reach_lt: u64,
-        i: u64,
-        acc: u64
-    ) -> u64
-        requires n_terms <= MAX_NODES && n_terms <= terms.length && num_rels <= relations.length && i <= num_rels
-        terminates by num_rels - i
-    {
-        transition i < num_rels {
-            true -> {
-                let r: Relation = relations[i];
-                let li: u64 = find_term(terms, n_terms, r.left, 0u64);
-                let ri: u64 = find_term(terms, n_terms, r.right, 0u64);
-                let src_ok: bool = li < n_terms && ri < n_terms && match r.strict {
-                    true -> (reach_le & bit_u64(li)) != 0u64,
-                    _ -> (reach_lt & bit_u64(li)) != 0u64
-                };
-                let next_acc: u64 = match src_ok {
-                    true -> acc | bit_u64(ri),
-                    _ -> acc
-                };
-                apply_relations_lt(terms, n_terms, relations, num_rels, reach_le, reach_lt, i + 1u64, next_acc)
-            },
-            _ -> acc
-        }
-    }
-
-    machine apply_literals(
-        terms: @[Term],
-        n_terms: u64,
-        literals: @[LiteralEntry],
-        num_lits: u64,
-        mask: u64,
-        i: u64,
-        acc: u64
-    ) -> u64
-        requires n_terms <= MAX_NODES && n_terms <= terms.length && num_lits <= literals.length && i <= num_lits
-        terminates by num_lits - i
-    {
-        transition i < num_lits {
-            true -> {
-                let l: LiteralEntry = literals[i];
-                let vi: u64 = find_term(terms, n_terms, term_value(l.value_id), 0u64);
-                let ci: u64 = find_term(terms, n_terms, term_unsigned(l.literal), 0u64);
-                let next_acc: u64 = match vi < n_terms && ci < n_terms {
-                    true -> {
-                        let a1: u64 = match (mask & bit_u64(vi)) != 0u64 {
-                            true -> acc | bit_u64(ci),
-                            _ -> acc
-                        };
-                        match (mask & bit_u64(ci)) != 0u64 {
-                            true -> a1 | bit_u64(vi),
-                            _ -> a1
-                        }
-                    },
-                    _ -> acc
-                };
-                apply_literals(terms, n_terms, literals, num_lits, mask, i + 1u64, next_acc)
-            },
-            _ -> acc
-        }
-    }
-
-    machine apply_const_inner(
-        terms: @[Term],
-        n_terms: u64,
-        src_val: u64,
-        src_le: bool,
-        src_lt: bool,
-        want_strict: bool,
-        j: u64,
-        acc: u64
-    ) -> u64
-        requires n_terms <= MAX_NODES && n_terms <= terms.length && j <= n_terms
-        terminates by n_terms - j
-    {
-        transition j < n_terms {
-            true -> {
-                let tj: Term = terms[j];
-                let fires: bool = tj.is_unsigned && match want_strict {
-                    true -> (src_le && src_val < tj.val) || (src_lt && src_val <= tj.val),
-                    _ -> src_le && src_val <= tj.val
-                };
-                let next_acc: u64 = match fires {
-                    true -> acc | bit_u64(j),
-                    _ -> acc
-                };
-                apply_const_inner(terms, n_terms, src_val, src_le, src_lt, want_strict, j + 1u64, next_acc)
-            },
-            _ -> acc
-        }
-    }
-
-    machine apply_consts(
-        terms: @[Term],
-        n_terms: u64,
-        reach_le: u64,
-        reach_lt: u64,
-        want_strict: bool,
-        i: u64,
-        acc: u64
-    ) -> u64
-        requires n_terms <= MAX_NODES && n_terms <= terms.length && i <= n_terms
-        terminates by n_terms - i
-    {
-        transition i < n_terms {
-            true -> {
-                let ti: Term = terms[i];
-                let src_le: bool = (reach_le & bit_u64(i)) != 0u64;
-                let src_lt: bool = (reach_lt & bit_u64(i)) != 0u64;
-                let next_acc: u64 = match ti.is_unsigned && (src_le || src_lt) {
-                    true -> apply_const_inner(terms, n_terms, ti.val, src_le, src_lt, want_strict, 0u64, acc),
-                    _ -> acc
-                };
-                apply_consts(terms, n_terms, reach_le, reach_lt, want_strict, i + 1u64, next_acc)
-            },
-            _ -> acc
-        }
-    }
-
-    machine relax_rounds(
-        terms: @[Term],
-        n_terms: u64,
-        relations: @[Relation],
-        num_rels: u64,
-        literals: @[LiteralEntry],
-        num_lits: u64,
-        reach_le: u64,
-        reach_lt: u64,
-        right_idx: u64,
-        strict: bool,
-        iter: u64
-    ) -> bool
-        requires n_terms <= MAX_NODES && n_terms <= terms.length && num_rels <= relations.length && num_lits <= literals.length && iter <= n_terms
-        terminates by n_terms - iter
-    {
-        let reached_goal: bool = match strict {
-            true -> (reach_lt & bit_u64(right_idx)) != 0u64,
-            _ -> (reach_le & bit_u64(right_idx)) != 0u64
-        };
-        transition !reached_goal && iter < n_terms {
-            true -> {
-                let le1: u64 = apply_relations_le(terms, n_terms, relations, num_rels, reach_le, 0u64, reach_le);
-                let le2: u64 = apply_literals(terms, n_terms, literals, num_lits, reach_le, 0u64, le1);
-                let next_le: u64 = apply_consts(terms, n_terms, reach_le, reach_lt, false, 0u64, le2);
-
-                let lt1: u64 = apply_relations_lt(terms, n_terms, relations, num_rels, reach_le, reach_lt, 0u64, reach_lt);
-                let lt2: u64 = apply_literals(terms, n_terms, literals, num_lits, reach_lt, 0u64, lt1);
-                let next_lt: u64 = apply_consts(terms, n_terms, reach_le, reach_lt, true, 0u64, lt2);
-
-                match next_le == reach_le && next_lt == reach_lt {
-                    true -> false,
-                    _ -> relax_rounds(terms, n_terms, relations, num_rels, literals, num_lits, next_le | next_lt, next_lt, right_idx, strict, iter + 1u64)
-                }
-            },
-            _ -> reached_goal
+        true -> {
+            mutable constants: [u64; 128];
+            mutable open_slots_le: [VisitedTermSlot; 256];
+            mutable open_slots_lt: [VisitedTermSlot; 256];
+            mutable pending_terms: [Term; 264];
+            mutable pending_strict: [bool; 264];
+            proves_checked_slice(
+                relations,
+                num_rels,
+                literals,
+                num_lits,
+                left,
+                right,
+                strict,
+                @mutable constants[..],
+                @mutable open_slots_le[..],
+                @mutable open_slots_lt[..],
+                @mutable pending_terms[..],
+                @mutable pending_strict[..]
+            )
         }
     }
 }
@@ -493,153 +149,20 @@ public machine known_unsigned(
 {
     match (index_mask & bit_u64(value_id)) == 0u64 {
         true -> KnownU64 { known: false, val: 0u64 },
-        _ -> {
-            let r1: KnownU64 = scan_lits(relations, num_rels, literals, num_lits, index_mask, value_id, 0u64, 0u32, 0u64);
-            match r1.known {
-                true -> scan_rels(relations, num_rels, literals, num_lits, index_mask, value_id, 0u64, 1u32, r1.val),
-                _ ->
-                    match r1.val == 2u64 {
-                        true -> KnownU64 { known: false, val: 0u64 },
-                        _ -> scan_rels(relations, num_rels, literals, num_lits, index_mask, value_id, 0u64, 0u32, 0u64)
-                    }
-            }
-        }
-    }
-
-    machine check_candidate(
-        relations: @[Relation],
-        num_rels: u64,
-        literals: @[LiteralEntry],
-        num_lits: u64,
-        index_mask: u64,
-        value_id: u64,
-        cand: u64
-    ) -> bool
-        requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length
-    {
-        proves(relations, num_rels, literals, num_lits, index_mask, term_value(value_id), term_unsigned(cand), false) && proves(
-            relations,
-            num_rels,
-            literals,
-            num_lits,
-            index_mask,
-            term_unsigned(cand),
-            term_value(value_id),
-            false
-        )
-    }
-
-    machine scan_lits(
-        relations: @[Relation],
-        num_rels: u64,
-        literals: @[LiteralEntry],
-        num_lits: u64,
-        index_mask: u64,
-        value_id: u64,
-        i: u64,
-        found_count: u32,
-        found_val: u64
-    ) -> KnownU64
-        requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length && i <= num_lits
-        terminates by num_lits - i
-    {
-        transition i < num_lits {
-            true -> {
-                let c: u64 = literals[i].literal;
-                let already_same: bool = found_count == 1u32 && found_val == c;
-                match already_same {
-                    true -> scan_lits(relations, num_rels, literals, num_lits, index_mask, value_id, i + 1u64, found_count, found_val),
-                    _ ->
-                        match check_candidate(relations, num_rels, literals, num_lits, index_mask, value_id, c) {
-                            true ->
-                                match found_count == 0u32 {
-                                    true -> scan_lits(relations, num_rels, literals, num_lits, index_mask, value_id, i + 1u64, 1u32, c),
-                                    _ -> KnownU64 { known: false, val: 2u64 }
-                                },
-                            _ -> scan_lits(relations, num_rels, literals, num_lits, index_mask, value_id, i + 1u64, found_count, found_val)
-                        }
-                }
-            },
-            _ ->
-                match found_count == 1u32 {
-                    true -> KnownU64 { known: true, val: found_val },
-                    _ -> KnownU64 { known: false, val: 0u64 }
-                }
-        }
-    }
-
-    machine scan_rels(
-        relations: @[Relation],
-        num_rels: u64,
-        literals: @[LiteralEntry],
-        num_lits: u64,
-        index_mask: u64,
-        value_id: u64,
-        i: u64,
-        found_count: u32,
-        found_val: u64
-    ) -> KnownU64
-        requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length && i <= num_rels
-        terminates by num_rels - i
-    {
-        transition i < num_rels {
-            true -> {
-                let r: Relation = relations[i];
-                let fc1: u32 = match r.left.is_unsigned {
-                    true ->
-                        match (found_count == 1u32 && found_val == r.left.val) {
-                            true -> found_count,
-                            _ ->
-                                match check_candidate(relations, num_rels, literals, num_lits, index_mask, value_id, r.left.val) {
-                                    true ->
-                                        match found_count == 0u32 {
-                                            true -> 1u32,
-                                            _ -> 2u32
-                                        },
-                                    _ -> found_count
-                                }
-                        },
-                    _ -> found_count
-                };
-                let fv1: u64 = match found_count == 0u32 && fc1 == 1u32 {
-                    true -> r.left.val,
-                    _ -> found_val
-                };
-                match fc1 == 2u32 {
-                    true -> KnownU64 { known: false, val: 0u64 },
-                    _ -> {
-                        let fc2: u32 = match r.right.is_unsigned {
-                            true ->
-                                match (fc1 == 1u32 && fv1 == r.right.val) {
-                                    true -> fc1,
-                                    _ ->
-                                        match check_candidate(relations, num_rels, literals, num_lits, index_mask, value_id, r.right.val) {
-                                            true ->
-                                                match fc1 == 0u32 {
-                                                    true -> 1u32,
-                                                    _ -> 2u32
-                                                },
-                                            _ -> fc1
-                                        }
-                                },
-                            _ -> fc1
-                        };
-                        let fv2: u64 = match fc1 == 0u32 && fc2 == 1u32 {
-                            true -> r.right.val,
-                            _ -> fv1
-                        };
-                        match fc2 == 2u32 {
-                            true -> KnownU64 { known: false, val: 0u64 },
-                            _ -> scan_rels(relations, num_rels, literals, num_lits, index_mask, value_id, i + 1u64, fc2, fv2)
-                        }
-                    }
-                }
-            },
-            _ ->
-                match found_count == 1u32 {
-                    true -> KnownU64 { known: true, val: found_val },
-                    _ -> KnownU64 { known: false, val: 0u64 }
-                }
+        false -> {
+            mutable constants: [u64; 128];
+            mutable open_slots: [VisitedTermSlot; 256];
+            mutable pending_terms: [Term; 136];
+            known_unsigned_checked_slice(
+                relations,
+                num_rels,
+                literals,
+                num_lits,
+                value_id,
+                @mutable constants[..],
+                @mutable open_slots[..],
+                @mutable pending_terms[..]
+            )
         }
     }
 }
@@ -1438,5 +961,1175 @@ public machine visited_term_set_insert(
                     probe_visited_term_slot_loop(open_slots, candidate, start_slot, 0u64)
                 }
             }
+    }
+}
+
+// =========================================================================
+// Unbounded `proves_slice` & `known_unsigned_slice` (1:1 with Rust 2-BFS
+// `VisitedTermSet` + sorted constant chain, zero 64-term or 32-rel ceiling)
+// =========================================================================
+
+const SO_U64_MAX: u64 = 18446744073709551615u64;
+const PUSH_OK: u8 = 0u8;
+const PUSH_PROVED: u8 = 1u8;
+const PUSH_FAIL: u8 = 2u8;
+
+data ConstCollectResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+data PushStateResult [copy] {
+    status: u8;
+    top: u64;
+}
+
+data BoundWalkResult [copy] {
+    ok: bool;
+    has_bound: bool;
+    bound: u64;
+}
+
+public machine is_index_term_slice(
+    t: Term,
+    index_values: @[u64]
+) -> bool {
+    match t.is_unsigned {
+        true -> true,
+        false -> contains_u64_loop(index_values, t.val, 0u64)
+    }
+
+    machine contains_u64_loop(
+        values: @[u64],
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= values.length
+        terminates by values.length - idx
+    {
+        transition idx < values.length {
+            false -> false,
+            true ->
+                match values[idx] == target {
+                    true -> true,
+                    false -> contains_u64_loop(values, target, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine is_u64_sorted_slice(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length && idx <= count
+    terminates by count - idx
+{
+    transition count >= 2u64 && idx < count - 1u64 {
+        false -> true,
+        true ->
+            match values[idx] > values[idx + 1u64] {
+                true -> false,
+                false -> is_u64_sorted_slice(values, count, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_u64_slice(
+    values: @mutable [u64],
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= values.length && root_index < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root_index < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_len {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match values[root_index] < values[largest_child] {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = values[root_index];
+                            values[root_index] = values[largest_child];
+                            values[largest_child] = tmp;
+                            sift_down_u64_slice(values, heap_len, largest_child, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_u64_heap_slice(
+    values: @mutable [u64],
+    cnt: u64,
+    remaining: u64
+)
+    requires cnt <= values.length && remaining <= cnt
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_u64_slice(values, cnt, node_index, 64u64);
+            build_u64_heap_slice(values, cnt, node_index)
+        }
+    }
+}
+
+machine extract_u64_heap_slice(
+    values: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= values.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top;
+            sift_down_u64_slice(values, last_index, 0u64, 64u64);
+            extract_u64_heap_slice(values, last_index)
+        }
+    }
+}
+
+machine dedup_sorted_u64_loop(
+    values: @mutable [u64],
+    cnt: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires cnt <= values.length && read_idx <= cnt && write_idx > 0u64 && write_idx <= read_idx
+    ensures result <= cnt
+    terminates by cnt - read_idx
+{
+    transition read_idx < cnt {
+        false -> write_idx,
+        true -> {
+            let cur: u64 = values[read_idx];
+            match cur == values[write_idx - 1u64] {
+                true -> dedup_sorted_u64_loop(values, cnt, read_idx + 1u64, write_idx),
+                false -> {
+                    values[write_idx] = cur;
+                    dedup_sorted_u64_loop(values, cnt, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_dedup_u64_slice(
+    values: @mutable [u64],
+    cnt: u64
+) -> u64
+    requires cnt <= values.length
+    ensures result <= cnt
+{
+    match cnt <= 1u64 {
+        true -> cnt,
+        false -> {
+            match is_u64_sorted_slice(@values[..], cnt, 0u64) {
+                true -> {},
+                false -> {
+                    build_u64_heap_slice(values, cnt, cnt / 2u64);
+                    extract_u64_heap_slice(values, cnt);
+                }
+            };
+            dedup_sorted_u64_loop(values, cnt, 1u64, 1u64)
+        }
+    }
+}
+
+machine lower_bound_sorted_u64(
+    values: @[u64],
+    count: u64,
+    target: u64,
+    low_index: u64,
+    high_index: u64,
+    steps_remaining: u64
+) -> u64
+    requires count <= values.length && low_index <= high_index && high_index <= count
+    ensures result >= low_index && result <= high_index
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && low_index < high_index {
+        false -> low_index,
+        true -> {
+            let half: u64 = (high_index - low_index) / 2u64;
+            let mid: u64 = low_index + half;
+            match values[mid] < target {
+                true -> lower_bound_sorted_u64(values, count, target, mid + 1u64, high_index, steps_remaining - 1u64),
+                false -> lower_bound_sorted_u64(values, count, target, low_index, mid, steps_remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine upper_bound_sorted_u64(
+    values: @[u64],
+    count: u64,
+    target: u64,
+    low_index: u64,
+    high_index: u64,
+    steps_remaining: u64
+) -> u64
+    requires count <= values.length && low_index <= high_index && high_index <= count
+    ensures result >= low_index && result <= high_index
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && low_index < high_index {
+        false -> low_index,
+        true -> {
+            let half: u64 = (high_index - low_index) / 2u64;
+            let mid: u64 = low_index + half;
+            match values[mid] <= target {
+                true -> upper_bound_sorted_u64(values, count, target, mid + 1u64, high_index, steps_remaining - 1u64),
+                false -> upper_bound_sorted_u64(values, count, target, low_index, mid, steps_remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine append_const_compacting(
+    out_consts: @mutable [u64],
+    cnt: u64,
+    val: u64
+) -> ConstCollectResult
+    requires cnt <= out_consts.length
+    ensures result.count <= out_consts.length
+{
+    transition cnt < out_consts.length {
+        true -> {
+            out_consts[cnt] = val;
+            ConstCollectResult { ok: true, count: cnt + 1u64 }
+        },
+        false -> {
+            let compacted: u64 = sort_dedup_u64_slice(out_consts, cnt);
+            transition compacted < out_consts.length {
+                true -> {
+                    out_consts[compacted] = val;
+                    ConstCollectResult { ok: true, count: compacted + 1u64 }
+                },
+                false -> {
+                    let pos: u64 = lower_bound_sorted_u64(@out_consts[..], compacted, val, 0u64, compacted, 64u64);
+                    match pos < compacted && out_consts[pos] == val {
+                        true -> ConstCollectResult { ok: true, count: compacted },
+                        false -> ConstCollectResult { ok: false, count: compacted }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_lit_consts(
+    literals: @[LiteralEntry],
+    num_lits: u64,
+    idx: u64,
+    out_consts: @mutable [u64],
+    cnt: u64
+) -> ConstCollectResult
+    requires num_lits <= literals.length && idx <= num_lits && cnt <= out_consts.length
+    ensures result.count <= out_consts.length
+    terminates by num_lits - idx
+{
+    transition idx < num_lits {
+        false -> ConstCollectResult { ok: true, count: cnt },
+        true -> {
+            let step: ConstCollectResult = append_const_compacting(out_consts, cnt, literals[idx].literal);
+            match step.ok {
+                false -> step,
+                true -> collect_lit_consts(literals, num_lits, idx + 1u64, out_consts, step.count)
+            }
+        }
+    }
+}
+
+machine collect_rel_consts(
+    relations: @[Relation],
+    num_rels: u64,
+    idx: u64,
+    out_consts: @mutable [u64],
+    cnt: u64
+) -> ConstCollectResult
+    requires num_rels <= relations.length && idx <= num_rels && cnt <= out_consts.length
+    ensures result.count <= out_consts.length
+    terminates by num_rels - idx
+{
+    transition idx < num_rels {
+        false -> ConstCollectResult { ok: true, count: cnt },
+        true -> {
+            let r: Relation = relations[idx];
+            let s1: ConstCollectResult = match r.left.is_unsigned {
+                true -> append_const_compacting(out_consts, cnt, r.left.val),
+                false -> ConstCollectResult { ok: true, count: cnt }
+            };
+            match s1.ok {
+                false -> s1,
+                true -> {
+                    let s2: ConstCollectResult = match r.right.is_unsigned {
+                        true -> append_const_compacting(out_consts, s1.count, r.right.val),
+                        false -> s1
+                    };
+                    match s2.ok {
+                        false -> s2,
+                        true -> collect_rel_consts(relations, num_rels, idx + 1u64, out_consts, s2.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_sorted_unique_constants(
+    relations: @[Relation],
+    num_rels: u64,
+    literals: @[LiteralEntry],
+    num_lits: u64,
+    out_consts: @mutable [u64]
+) -> ConstCollectResult
+    requires num_rels <= relations.length && num_lits <= literals.length
+    ensures result.count <= out_consts.length
+{
+    let r1: ConstCollectResult = collect_lit_consts(literals, num_lits, 0u64, out_consts, 0u64);
+    match r1.ok {
+        false -> r1,
+        true -> {
+            let r2: ConstCollectResult = collect_rel_consts(relations, num_rels, 0u64, out_consts, r1.count);
+            match r2.ok {
+                false -> r2,
+                true -> ConstCollectResult { ok: true, count: sort_dedup_u64_slice(out_consts, r2.count) }
+            }
+        }
+    }
+}
+
+machine compute_dual_visited_budget(
+    le_slots_len: u64,
+    lt_slots_len: u64
+) -> u64 {
+    let base: u64 = 34u64;
+    let s1: u64 = match le_slots_len <= SO_U64_MAX - base {
+        true -> base + le_slots_len,
+        false -> SO_U64_MAX
+    };
+    match lt_slots_len <= SO_U64_MAX - s1 {
+        true -> s1 + lt_slots_len,
+        false -> SO_U64_MAX
+    }
+}
+
+machine compute_single_visited_budget(
+    slots_len: u64
+) -> u64 {
+    match slots_len <= SO_U64_MAX - 18u64 {
+        true -> 18u64 + slots_len,
+        false -> SO_U64_MAX
+    }
+}
+
+// Core unbounded transitive ordering prover over caller-owned scratch slices.
+// Uses two `VisitedTermSet`s (`le` and `lt`), a duplicate-free worklist, and
+// O(log C) sorted-constant chaining (no 64-node or 32-relation cap).
+machine proves_checked_slice(
+    relations: @[Relation],
+    num_rels: u64,
+    literals: @[LiteralEntry],
+    num_lits: u64,
+    left: Term,
+    right: Term,
+    strict: bool,
+    constants_scratch: @mutable [u64],
+    open_slots_le: @mutable [VisitedTermSlot],
+    open_slots_lt: @mutable [VisitedTermSlot],
+    pending_terms: @mutable [Term],
+    pending_strict: @mutable [bool]
+) -> bool
+    requires num_rels <= relations.length && num_lits <= literals.length && pending_terms.length == pending_strict.length
+{
+    let direct_hit: bool = (term_eq(left, right) && !strict) || (left.is_unsigned && right.is_unsigned && ((!strict && left.val <= right.val)
+        || (strict && left.val < right.val)));
+    match direct_hit {
+        true -> true,
+        false ->
+            match pending_terms.length == 0u64 {
+                true -> false,
+                false -> {
+                    let const_res: ConstCollectResult = collect_sorted_unique_constants(relations, num_rels, literals, num_lits, constants_scratch);
+                    match const_res.ok {
+                        false -> false,
+                        true -> {
+                            mutable visited_le: VisitedTermSet = visited_term_set_new();
+                            mutable visited_lt: VisitedTermSet = visited_term_set_new();
+                            let init_status: u8 = visited_term_set_insert(@mutable visited_le, open_slots_le, left);
+                            match init_status == VISITED_TERM_ADDED {
+                                false -> false,
+                                true -> {
+                                    pending_terms[0u64] = left;
+                                    pending_strict[0u64] = false;
+                                    let budget: u64 = compute_dual_visited_budget(open_slots_le.length, open_slots_lt.length);
+                                    proves_worklist(
+                                        relations,
+                                        num_rels,
+                                        literals,
+                                        num_lits,
+                                        @constants_scratch[..],
+                                        const_res.count,
+                                        right,
+                                        strict,
+                                        @mutable visited_le,
+                                        open_slots_le,
+                                        @mutable visited_lt,
+                                        open_slots_lt,
+                                        pending_terms,
+                                        pending_strict,
+                                        1u64,
+                                        budget
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine push_state(
+        next_term: Term,
+        next_strict: bool,
+        right: Term,
+        goal_strict: bool,
+        visited_le: @mutable VisitedTermSet,
+        open_slots_le: @mutable [VisitedTermSlot],
+        visited_lt: @mutable VisitedTermSet,
+        open_slots_lt: @mutable [VisitedTermSlot],
+        pending_terms: @mutable [Term],
+        pending_strict: @mutable [bool],
+        top: u64
+    ) -> PushStateResult
+        requires pending_terms.length == pending_strict.length && top <= pending_terms.length
+        ensures result.top <= pending_terms.length
+    {
+        let reached_exact: bool = term_eq(next_term, right) && (!goal_strict || next_strict);
+        let reached_const: bool = next_term.is_unsigned && right.is_unsigned && (next_term.val < right.val || ((!goal_strict || next_strict) && next_term.val <= right.val));
+        match reached_exact || reached_const {
+            true -> PushStateResult { status: PUSH_PROVED, top: top },
+            false -> {
+                let ins: u8 = match next_strict {
+                    true -> visited_term_set_insert(visited_lt, open_slots_lt, next_term),
+                    false -> visited_term_set_insert(visited_le, open_slots_le, next_term)
+                };
+                match ins == VISITED_TERM_DUPLICATE {
+                    true -> PushStateResult { status: PUSH_OK, top: top },
+                    false ->
+                        match ins == VISITED_TERM_ADDED && top < pending_terms.length {
+                            false -> PushStateResult { status: PUSH_FAIL, top: top },
+                            true -> {
+                                pending_terms[top] = next_term;
+                                pending_strict[top] = next_strict;
+                                PushStateResult { status: PUSH_OK, top: top + 1u64 }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine expand_relations(
+        relations: @[Relation],
+        num_rels: u64,
+        idx: u64,
+        cur: Term,
+        cur_strict: bool,
+        right: Term,
+        goal_strict: bool,
+        visited_le: @mutable VisitedTermSet,
+        open_slots_le: @mutable [VisitedTermSlot],
+        visited_lt: @mutable VisitedTermSet,
+        open_slots_lt: @mutable [VisitedTermSlot],
+        pending_terms: @mutable [Term],
+        pending_strict: @mutable [bool],
+        top: u64
+    ) -> PushStateResult
+        requires num_rels <= relations.length && idx <= num_rels && pending_terms.length == pending_strict.length && top <= pending_terms.length
+        ensures result.top <= pending_terms.length
+        terminates by num_rels - idx
+    {
+        transition idx < num_rels {
+            false -> PushStateResult { status: PUSH_OK, top: top },
+            true -> {
+                let r: Relation = relations[idx];
+                match term_eq(r.left, cur) {
+                    false ->
+                        expand_relations(
+                            relations,
+                            num_rels,
+                            idx + 1u64,
+                            cur,
+                            cur_strict,
+                            right,
+                            goal_strict,
+                            visited_le,
+                            open_slots_le,
+                            visited_lt,
+                            open_slots_lt,
+                            pending_terms,
+                            pending_strict,
+                            top
+                        ),
+                    true -> {
+                        let p: PushStateResult = push_state(
+                            r.right,
+                            cur_strict || r.strict,
+                            right,
+                            goal_strict,
+                            visited_le,
+                            open_slots_le,
+                            visited_lt,
+                            open_slots_lt,
+                            pending_terms,
+                            pending_strict,
+                            top
+                        );
+                        match p.status == PUSH_OK {
+                            false -> p,
+                            true ->
+                                expand_relations(
+                                    relations,
+                                    num_rels,
+                                    idx + 1u64,
+                                    cur,
+                                    cur_strict,
+                                    right,
+                                    goal_strict,
+                                    visited_le,
+                                    open_slots_le,
+                                    visited_lt,
+                                    open_slots_lt,
+                                    pending_terms,
+                                    pending_strict,
+                                    p.top
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine expand_literals(
+        literals: @[LiteralEntry],
+        num_lits: u64,
+        idx: u64,
+        cur: Term,
+        cur_strict: bool,
+        right: Term,
+        goal_strict: bool,
+        visited_le: @mutable VisitedTermSet,
+        open_slots_le: @mutable [VisitedTermSlot],
+        visited_lt: @mutable VisitedTermSet,
+        open_slots_lt: @mutable [VisitedTermSlot],
+        pending_terms: @mutable [Term],
+        pending_strict: @mutable [bool],
+        top: u64
+    ) -> PushStateResult
+        requires num_lits <= literals.length && idx <= num_lits && pending_terms.length == pending_strict.length && top <= pending_terms.length
+        ensures result.top <= pending_terms.length
+        terminates by num_lits - idx
+    {
+        transition idx < num_lits {
+            false -> PushStateResult { status: PUSH_OK, top: top },
+            true -> {
+                let l: LiteralEntry = literals[idx];
+                let matches_lit: bool = match cur.is_unsigned {
+                    true -> l.literal == cur.val,
+                    false -> l.value_id == cur.val
+                };
+                match matches_lit {
+                    false ->
+                        expand_literals(
+                            literals,
+                            num_lits,
+                            idx + 1u64,
+                            cur,
+                            cur_strict,
+                            right,
+                            goal_strict,
+                            visited_le,
+                            open_slots_le,
+                            visited_lt,
+                            open_slots_lt,
+                            pending_terms,
+                            pending_strict,
+                            top
+                        ),
+                    true -> {
+                        let next_term: Term = match cur.is_unsigned {
+                            true -> term_value(l.value_id),
+                            false -> term_unsigned(l.literal)
+                        };
+                        let p: PushStateResult = push_state(
+                            next_term,
+                            cur_strict,
+                            right,
+                            goal_strict,
+                            visited_le,
+                            open_slots_le,
+                            visited_lt,
+                            open_slots_lt,
+                            pending_terms,
+                            pending_strict,
+                            top
+                        );
+                        match p.status == PUSH_OK {
+                            false -> p,
+                            true ->
+                                expand_literals(
+                                    literals,
+                                    num_lits,
+                                    idx + 1u64,
+                                    cur,
+                                    cur_strict,
+                                    right,
+                                    goal_strict,
+                                    visited_le,
+                                    open_slots_le,
+                                    visited_lt,
+                                    open_slots_lt,
+                                    pending_terms,
+                                    pending_strict,
+                                    p.top
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine proves_worklist(
+        relations: @[Relation],
+        num_rels: u64,
+        literals: @[LiteralEntry],
+        num_lits: u64,
+        constants: @[u64],
+        num_consts: u64,
+        right: Term,
+        goal_strict: bool,
+        visited_le: @mutable VisitedTermSet,
+        open_slots_le: @mutable [VisitedTermSlot],
+        visited_lt: @mutable VisitedTermSet,
+        open_slots_lt: @mutable [VisitedTermSlot],
+        pending_terms: @mutable [Term],
+        pending_strict: @mutable [bool],
+        top: u64,
+        steps_remaining: u64
+    ) -> bool
+        requires num_rels <= relations.length
+            && num_lits <= literals.length
+            && num_consts <= constants.length
+            && pending_terms.length == pending_strict.length
+            && top <= pending_terms.length
+        terminates by steps_remaining
+    {
+        transition top > 0u64 && steps_remaining > 0u64 {
+            false -> false,
+            true -> {
+                let next_top: u64 = top - 1u64;
+                let cur: Term = pending_terms[next_top];
+                let cur_strict: bool = pending_strict[next_top];
+                let p_rel: PushStateResult = expand_relations(
+                    relations,
+                    num_rels,
+                    0u64,
+                    cur,
+                    cur_strict,
+                    right,
+                    goal_strict,
+                    visited_le,
+                    open_slots_le,
+                    visited_lt,
+                    open_slots_lt,
+                    pending_terms,
+                    pending_strict,
+                    next_top
+                );
+                match p_rel.status == PUSH_PROVED {
+                    true -> true,
+                    false ->
+                        match p_rel.status == PUSH_FAIL {
+                            true -> false,
+                            false -> {
+                                let p_lit: PushStateResult = expand_literals(
+                                    literals,
+                                    num_lits,
+                                    0u64,
+                                    cur,
+                                    cur_strict,
+                                    right,
+                                    goal_strict,
+                                    visited_le,
+                                    open_slots_le,
+                                    visited_lt,
+                                    open_slots_lt,
+                                    pending_terms,
+                                    pending_strict,
+                                    p_rel.top
+                                );
+                                match p_lit.status == PUSH_PROVED {
+                                    true -> true,
+                                    false ->
+                                        match p_lit.status == PUSH_FAIL {
+                                            true -> false,
+                                            false -> {
+                                                let p_const: PushStateResult = match cur.is_unsigned {
+                                                    false -> p_lit,
+                                                    true -> {
+                                                        let next_idx: u64 = upper_bound_sorted_u64(constants, num_consts, cur.val, 0u64, num_consts, 64u64);
+                                                        match next_idx < num_consts {
+                                                            false -> p_lit,
+                                                            true ->
+                                                                push_state(
+                                                                    term_unsigned(constants[next_idx]),
+                                                                    true,
+                                                                    right,
+                                                                    goal_strict,
+                                                                    visited_le,
+                                                                    open_slots_le,
+                                                                    visited_lt,
+                                                                    open_slots_lt,
+                                                                    pending_terms,
+                                                                    pending_strict,
+                                                                    p_lit.top
+                                                                )
+                                                        }
+                                                    }
+                                                };
+                                                match p_const.status == PUSH_PROVED {
+                                                    true -> true,
+                                                    false ->
+                                                        match p_const.status == PUSH_FAIL {
+                                                            true -> false,
+                                                            false ->
+                                                                proves_worklist(
+                                                                    relations,
+                                                                    num_rels,
+                                                                    literals,
+                                                                    num_lits,
+                                                                    constants,
+                                                                    num_consts,
+                                                                    right,
+                                                                    goal_strict,
+                                                                    visited_le,
+                                                                    open_slots_le,
+                                                                    visited_lt,
+                                                                    open_slots_lt,
+                                                                    pending_terms,
+                                                                    pending_strict,
+                                                                    p_const.top,
+                                                                    steps_remaining - 1u64
+                                                                )
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded 1:1 port of `State::proves` over caller-owned slices with
+/// arbitrary value IDs (`index_values`), relation counts, and literal counts.
+public machine proves_slice(
+    relations: @[Relation],
+    num_rels: u64,
+    literals: @[LiteralEntry],
+    num_lits: u64,
+    index_values: @[u64],
+    left: Term,
+    right: Term,
+    strict: bool,
+    constants_scratch: @mutable [u64],
+    open_slots_le: @mutable [VisitedTermSlot],
+    open_slots_lt: @mutable [VisitedTermSlot],
+    pending_terms: @mutable [Term],
+    pending_strict: @mutable [bool]
+) -> bool
+    requires num_rels <= relations.length && num_lits <= literals.length && pending_terms.length == pending_strict.length
+{
+    match is_index_term_slice(left, index_values) && is_index_term_slice(right, index_values) {
+        false -> false,
+        true ->
+            proves_checked_slice(
+                relations,
+                num_rels,
+                literals,
+                num_lits,
+                left,
+                right,
+                strict,
+                constants_scratch,
+                open_slots_le,
+                open_slots_lt,
+                pending_terms,
+                pending_strict
+            )
+    }
+}
+
+// Core unbounded 2-BFS `State::known_unsigned` mirroring `scalar_ordering.rs` 1:1:
+// forward search finds `min_upper`, reverse search finds `max_lower`, and
+// `unique_known_constant_from_bounds` checks uniqueness in O(log C).
+machine known_unsigned_checked_slice(
+    relations: @[Relation],
+    num_rels: u64,
+    literals: @[LiteralEntry],
+    num_lits: u64,
+    value_id: u64,
+    constants_scratch: @mutable [u64],
+    open_slots: @mutable [VisitedTermSlot],
+    pending_terms: @mutable [Term]
+) -> KnownU64
+    requires num_rels <= relations.length && num_lits <= literals.length
+{
+    match pending_terms.length == 0u64 {
+        true -> KnownU64 { known: false, val: 0u64 },
+        false -> {
+            let const_res: ConstCollectResult = collect_sorted_unique_constants(relations, num_rels, literals, num_lits, constants_scratch);
+            match !const_res.ok || const_res.count == 0u64 {
+                true -> KnownU64 { known: false, val: 0u64 },
+                false -> {
+                    let num_consts: u64 = const_res.count;
+                    mutable visited: VisitedTermSet = visited_term_set_new();
+                    let start: Term = term_value(value_id);
+                    let budget: u64 = compute_single_visited_budget(open_slots.length);
+
+                    // 1. Forward search from `value_id` -> `min_upper`.
+                    let fwd_init: u8 = visited_term_set_insert(@mutable visited, open_slots, start);
+                    match fwd_init == VISITED_TERM_ADDED {
+                        false -> KnownU64 { known: false, val: 0u64 },
+                        true -> {
+                            pending_terms[0u64] = start;
+                            let fwd: BoundWalkResult = bound_walk(
+                                relations,
+                                num_rels,
+                                literals,
+                                num_lits,
+                                @constants_scratch[..],
+                                num_consts,
+                                true,
+                                @mutable visited,
+                                open_slots,
+                                pending_terms,
+                                1u64,
+                                false,
+                                0u64,
+                                budget
+                            );
+                            match !fwd.ok || !fwd.has_bound {
+                                true -> KnownU64 { known: false, val: 0u64 },
+                                false -> {
+                                    // 2. Reverse search to `value_id` -> `max_lower` (reuses `visited` + `open_slots`).
+                                    visited_term_set_clear(@mutable visited, open_slots);
+                                    let rev_init: u8 = visited_term_set_insert(@mutable visited, open_slots, start);
+                                    match rev_init == VISITED_TERM_ADDED {
+                                        false -> KnownU64 { known: false, val: 0u64 },
+                                        true -> {
+                                            pending_terms[0u64] = start;
+                                            let rev: BoundWalkResult = bound_walk(
+                                                relations,
+                                                num_rels,
+                                                literals,
+                                                num_lits,
+                                                @constants_scratch[..],
+                                                num_consts,
+                                                false,
+                                                @mutable visited,
+                                                open_slots,
+                                                pending_terms,
+                                                1u64,
+                                                false,
+                                                0u64,
+                                                budget
+                                            );
+                                            match !rev.ok || !rev.has_bound {
+                                                true -> KnownU64 { known: false, val: 0u64 },
+                                                false -> unique_known_constant_from_bounds(@constants_scratch[..], num_consts, fwd.bound, rev.bound)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_term_once(
+        next_term: Term,
+        visited: @mutable VisitedTermSet,
+        open_slots: @mutable [VisitedTermSlot],
+        pending_terms: @mutable [Term],
+        top: u64
+    ) -> PushStateResult
+        requires top <= pending_terms.length
+        ensures result.top <= pending_terms.length
+    {
+        let ins: u8 = visited_term_set_insert(visited, open_slots, next_term);
+        match ins == VISITED_TERM_DUPLICATE {
+            true -> PushStateResult { status: PUSH_OK, top: top },
+            false ->
+                match ins == VISITED_TERM_ADDED && top < pending_terms.length {
+                    false -> PushStateResult { status: PUSH_FAIL, top: top },
+                    true -> {
+                        pending_terms[top] = next_term;
+                        PushStateResult { status: PUSH_OK, top: top + 1u64 }
+                    }
+                }
+        }
+    }
+
+    machine expand_dir_relations(
+        relations: @[Relation],
+        num_rels: u64,
+        idx: u64,
+        cur: Term,
+        forward: bool,
+        visited: @mutable VisitedTermSet,
+        open_slots: @mutable [VisitedTermSlot],
+        pending_terms: @mutable [Term],
+        top: u64
+    ) -> PushStateResult
+        requires num_rels <= relations.length && idx <= num_rels && top <= pending_terms.length
+        ensures result.top <= pending_terms.length
+        terminates by num_rels - idx
+    {
+        transition idx < num_rels {
+            false -> PushStateResult { status: PUSH_OK, top: top },
+            true -> {
+                let r: Relation = relations[idx];
+                let src: Term = match forward {
+                    true -> r.left,
+                    false -> r.right
+                };
+                let dst: Term = match forward {
+                    true -> r.right,
+                    false -> r.left
+                };
+                match term_eq(src, cur) {
+                    false -> expand_dir_relations(relations, num_rels, idx + 1u64, cur, forward, visited, open_slots, pending_terms, top),
+                    true -> {
+                        let p: PushStateResult = push_term_once(dst, visited, open_slots, pending_terms, top);
+                        match p.status == PUSH_OK {
+                            false -> p,
+                            true -> expand_dir_relations(relations, num_rels, idx + 1u64, cur, forward, visited, open_slots, pending_terms, p.top)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine expand_dir_literals(
+        literals: @[LiteralEntry],
+        num_lits: u64,
+        idx: u64,
+        cur: Term,
+        visited: @mutable VisitedTermSet,
+        open_slots: @mutable [VisitedTermSlot],
+        pending_terms: @mutable [Term],
+        top: u64
+    ) -> PushStateResult
+        requires num_lits <= literals.length && idx <= num_lits && top <= pending_terms.length
+        ensures result.top <= pending_terms.length
+        terminates by num_lits - idx
+    {
+        transition idx < num_lits {
+            false -> PushStateResult { status: PUSH_OK, top: top },
+            true -> {
+                let l: LiteralEntry = literals[idx];
+                let matches_lit: bool = match cur.is_unsigned {
+                    true -> l.literal == cur.val,
+                    false -> l.value_id == cur.val
+                };
+                match matches_lit {
+                    false -> expand_dir_literals(literals, num_lits, idx + 1u64, cur, visited, open_slots, pending_terms, top),
+                    true -> {
+                        let dst: Term = match cur.is_unsigned {
+                            true -> term_value(l.value_id),
+                            false -> term_unsigned(l.literal)
+                        };
+                        let p: PushStateResult = push_term_once(dst, visited, open_slots, pending_terms, top);
+                        match p.status == PUSH_OK {
+                            false -> p,
+                            true -> expand_dir_literals(literals, num_lits, idx + 1u64, cur, visited, open_slots, pending_terms, p.top)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine bound_walk(
+        relations: @[Relation],
+        num_rels: u64,
+        literals: @[LiteralEntry],
+        num_lits: u64,
+        constants: @[u64],
+        num_consts: u64,
+        forward: bool,
+        visited: @mutable VisitedTermSet,
+        open_slots: @mutable [VisitedTermSlot],
+        pending_terms: @mutable [Term],
+        top: u64,
+        has_bound: bool,
+        cur_bound: u64,
+        steps_remaining: u64
+    ) -> BoundWalkResult
+        requires num_rels <= relations.length && num_lits <= literals.length && num_consts <= constants.length && top <= pending_terms.length
+        terminates by steps_remaining
+    {
+        transition top > 0u64 {
+            false -> BoundWalkResult { ok: true, has_bound: has_bound, bound: cur_bound },
+            true ->
+                match steps_remaining == 0u64 {
+                    true -> BoundWalkResult { ok: false, has_bound: false, bound: 0u64 },
+                    false -> {
+                        let next_top: u64 = top - 1u64;
+                        let cur: Term = pending_terms[next_top];
+                        let next_has_bound: bool = has_bound || cur.is_unsigned;
+                        let next_bound: u64 = match cur.is_unsigned {
+                            false -> cur_bound,
+                            true ->
+                                match !has_bound {
+                                    true -> cur.val,
+                                    false ->
+                                        match forward {
+                                            true ->
+                                                match cur.val < cur_bound {
+                                                    true -> cur.val,
+                                                    false -> cur_bound
+                                                },
+                                            false ->
+                                                match cur.val > cur_bound {
+                                                    true -> cur.val,
+                                                    false -> cur_bound
+                                                }
+                                        }
+                                }
+                        };
+                        let p_rel: PushStateResult = expand_dir_relations(relations, num_rels, 0u64, cur, forward, visited, open_slots, pending_terms, next_top);
+                        match p_rel.status == PUSH_OK {
+                            false -> BoundWalkResult { ok: false, has_bound: false, bound: 0u64 },
+                            true -> {
+                                let p_lit: PushStateResult = expand_dir_literals(literals, num_lits, 0u64, cur, visited, open_slots, pending_terms, p_rel.top);
+                                match p_lit.status == PUSH_OK {
+                                    false -> BoundWalkResult { ok: false, has_bound: false, bound: 0u64 },
+                                    true -> {
+                                        let p_const: PushStateResult = match cur.is_unsigned {
+                                            false -> p_lit,
+                                            true ->
+                                                match forward {
+                                                    true -> {
+                                                        let next_idx: u64 = upper_bound_sorted_u64(constants, num_consts, cur.val, 0u64, num_consts, 64u64);
+                                                        match next_idx < num_consts {
+                                                            false -> p_lit,
+                                                            true ->
+                                                                push_term_once(
+                                                                    term_unsigned(constants[next_idx]),
+                                                                    visited,
+                                                                    open_slots,
+                                                                    pending_terms,
+                                                                    p_lit.top
+                                                                )
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let prev_pos: u64 = lower_bound_sorted_u64(constants, num_consts, cur.val, 0u64, num_consts, 64u64);
+                                                        match prev_pos > 0u64 {
+                                                            false -> p_lit,
+                                                            true ->
+                                                                push_term_once(
+                                                                    term_unsigned(constants[prev_pos - 1u64]),
+                                                                    visited,
+                                                                    open_slots,
+                                                                    pending_terms,
+                                                                    p_lit.top
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                        };
+                                        match p_const.status == PUSH_OK {
+                                            false -> BoundWalkResult { ok: false, has_bound: false, bound: 0u64 },
+                                            true ->
+                                                bound_walk(
+                                                    relations,
+                                                    num_rels,
+                                                    literals,
+                                                    num_lits,
+                                                    constants,
+                                                    num_consts,
+                                                    forward,
+                                                    visited,
+                                                    open_slots,
+                                                    pending_terms,
+                                                    p_const.top,
+                                                    next_has_bound,
+                                                    next_bound,
+                                                    steps_remaining - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+/// Unbounded 1:1 port of `State::known_unsigned` over caller-owned slices with
+/// arbitrary value IDs (`index_values`), relation counts, and literal counts.
+public machine known_unsigned_slice(
+    relations: @[Relation],
+    num_rels: u64,
+    literals: @[LiteralEntry],
+    num_lits: u64,
+    index_values: @[u64],
+    value_id: u64,
+    constants_scratch: @mutable [u64],
+    open_slots: @mutable [VisitedTermSlot],
+    pending_terms: @mutable [Term]
+) -> KnownU64
+    requires num_rels <= relations.length && num_lits <= literals.length
+{
+    match is_index_term_slice(term_value(value_id), index_values) {
+        false -> KnownU64 { known: false, val: 0u64 },
+        true -> known_unsigned_checked_slice(relations, num_rels, literals, num_lits, value_id, constants_scratch, open_slots, pending_terms)
     }
 }
