@@ -486,7 +486,7 @@ machine insert_20_nested_dirs_loop(
         false -> {
             // Level k has prefix length 2*k + 1 ("d", "d/d", ..., 39 bytes)
             let plen: u64 = level * 2u64 + 1u64;
-            |ct|::tree_insert_slice(
+            |ep|::captured_tree_insert_slice(
                 header,
                 pool,
                 entries,
@@ -527,7 +527,7 @@ machine insert_26_files_under_root_dir_loop(
             pool[base + 5u64] = 46u8; // '.'
             pool[base + 6u64] = 111u8; // 'o'
             pool[base + 7u64] = 0u8;
-            |ct|::tree_insert_slice(
+            |ep|::captured_tree_insert_slice(
                 header,
                 @pool[..],
                 entries,
@@ -594,7 +594,7 @@ public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
     pool[402u64] = 116u8;
     pool[403u64] = 120u8;
     pool[404u64] = 116u8;
-    |ct|::tree_insert_slice(
+    |ep|::captured_tree_insert_slice(
         @mutable header,
         @pool[..],
         @mutable entries[..],
@@ -614,7 +614,7 @@ public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
     pool[412u64] = 108u8;
     pool[413u64] = 110u8;
     pool[414u64] = 107u8;
-    |ct|::tree_insert_slice(
+    |ep|::captured_tree_insert_slice(
         @mutable header,
         @pool[..],
         @mutable entries[..],
@@ -637,14 +637,17 @@ public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
 
     // Lookup and symlink resolution across 48 entries.
     // Sorted order: [0]="a.txt", [1..21]="d".."d/d../d", [21..47]="d/f00.o".."d/f25.o", [47]="z.lnk".
-    let slot_a: u64 = |ct|::tree_find_slice(@pool[..], @entries[..], header.len, @pool[400u64..405u64]);
+    let slot_a: u64 = |ep|::captured_tree_find_slice(@pool[..], @entries[..], header.len, @pool[400u64..405u64]);
     assert_true(slot_a == 0u64);
-    let slot_f25: u64 = |ct|::tree_find_slice(@pool[..], @entries[..], header.len, @pool[264u64..271u64]);
+    assert_true(|ep|::captured_tree_cmp_path_slice(@pool[400u64..405u64], @pool[410u64..415u64]) == 0u64);
+    assert_true(|ep|::captured_tree_cmp_path_slice(@pool[400u64..405u64], @pool[400u64..405u64]) == 1u64);
+    assert_true(|ep|::captured_tree_cmp_path_slice(@pool[410u64..415u64], @pool[400u64..405u64]) == 2u64);
+    let slot_f25: u64 = |ep|::captured_tree_find_slice(@pool[..], @entries[..], header.len, @pool[264u64..271u64]);
     assert_true(slot_f25 == 46u64);
-    let res_link: |ct|::SpanResolveResult = |ct|::tree_resolve_slice(@pool[..], @entries[..], header.len, @pool[410u64..415u64]);
+    let res_link: |ct|::SpanResolveResult = |ep|::captured_tree_resolve_slice(@pool[..], @entries[..], header.len, @pool[410u64..415u64]);
     assert_true(res_link.err == |ct|::TREE_OK && res_link.resolved_slot == 46u64 && res_link.kind == |ct|::NODE_FILE && res_link.link_hops == 1u64);
-    assert_true(|ct|::tree_resolve_direct_index_slice(@pool[..], @entries[..], header.len, @pool[410u64..415u64]) == |ct|::NONE_SLICE_SLOT);
-    assert_true(|ct|::tree_resolve_direct_index_slice(@pool[..], @entries[..], header.len, @pool[264u64..271u64]) == 46u64);
+    assert_true(|ep|::captured_tree_resolve_direct_index_slice(@pool[..], @entries[..], header.len, @pool[410u64..415u64]) == |ct|::NONE_SLICE_SLOT);
+    assert_true(|ep|::captured_tree_resolve_direct_index_slice(@pool[..], @entries[..], header.len, @pool[264u64..271u64]) == 46u64);
 
     // Cached UTF-8 read at slot 46 (>16-slot Utf8ViewCache cap) via direct + symlink reuse, plus invalid UTF-8 at slot 45.
     mutable spans: [|ct|::FilePayloadSpan; 48];
@@ -653,7 +656,7 @@ public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
     let payloads: [u8; 7] = [104u8, 101u8, 108u8, 108u8, 111u8, 192u8, 128u8]; // "hello" + invalid overlong UTF-8
     mutable cache_hdr: |ct|::Utf8ViewCacheHeader = |ct|::utf8_view_cache_header_new();
     mutable cache_states: [u8; 48];
-    let rd1: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+    let rd1: |ct|::CachedUtf8ReadOutcome = |ep|::captured_tree_read_to_string_cached_slice(
         @pool[..],
         @entries[..],
         header.len,
@@ -664,7 +667,7 @@ public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
         @pool[264u64..271u64]
     );
     assert_true(rd1.err == |ct|::TREE_OK && rd1.entry_index == 46u64 && !rd1.reused_cached_view && cache_hdr.validations_performed == 1u64);
-    let rd_via_link: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+    let rd_via_link: |ct|::CachedUtf8ReadOutcome = |ep|::captured_tree_read_to_string_cached_slice(
         @pool[..],
         @entries[..],
         header.len,
@@ -675,7 +678,7 @@ public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
         @pool[410u64..415u64]
     );
     assert_true(rd_via_link.err == |ct|::TREE_OK && rd_via_link.entry_index == 46u64 && rd_via_link.reused_cached_view && cache_hdr.validations_performed == 1u64);
-    let rd_bad: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+    let rd_bad: |ct|::CachedUtf8ReadOutcome = |ep|::captured_tree_read_to_string_cached_slice(
         @pool[..],
         @entries[..],
         header.len,
@@ -686,7 +689,7 @@ public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
         @pool[256u64..263u64]
     );
     assert_true(rd_bad.err == |ct|::ERR_INVALID_DATA && rd_bad.entry_index == 45u64 && !rd_bad.reused_cached_view && cache_hdr.validations_performed == 2u64);
-    let rd_bad_cached: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+    let rd_bad_cached: |ct|::CachedUtf8ReadOutcome = |ep|::captured_tree_read_to_string_cached_slice(
         @pool[..],
         @entries[..],
         header.len,
@@ -702,7 +705,7 @@ public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
     mutable id64: [u8; 64];
     fill_hex64_loop(@mutable id64[..], 0u64);
     mutable wire128: [u8; 128];
-    assert_true(|sm|::encode_local_snapshot_metadata_into(48u64, 987654321u64, @id64[..], @mutable wire128[..]) == |sm|::META_OK);
+    assert_true(|ep|::captured_tree_encode_local_snapshot_metadata_into(48u64, 987654321u64, @id64[..], @mutable wire128[..]) == |sm|::META_OK);
     let decoded: |sm|::DecodedMeta = |ep|::captured_tree_parse_local_snapshot_metadata_slice(@wire128[0u64..|sm|::EXACT_META_BYTES]);
     assert_true(decoded.err == |sm|::META_OK && decoded.file_count == 48u64 && decoded.byte_count == 987654321u64 && decoded.identity[63u64] == 97u8);
     let trailing: |sm|::DecodedMeta = |ep|::captured_tree_parse_local_snapshot_metadata_slice(@wire128[..]);
@@ -731,6 +734,7 @@ public machine test_captured_tree_heapsort_builder_and_trusted_cached_reads()
 
     // 2. Trusted O(log N) direct lookup and cached UTF-8 read (miss -> hit with 1 validation total).
     let target_path: [u8; 3] = [102u8, 49u8, 53u8]; // "f15" -> index 15
+    assert_true(|ep|::captured_tree_find_slice_trusted(@pool[..], @entries[..], 32u64, @target_path[..]) == 15u64);
     assert_true(|ep|::captured_tree_resolve_direct_index_slice_trusted(@pool[..], @entries[..], 32u64, @target_path[..]) == 15u64);
     mutable spans: [|ct|::FilePayloadSpan; 32] = zero_value::<[|ct|::FilePayloadSpan; 32]>();
     spans[15u64] = |ct|::FilePayloadSpan { start: 0u64, len: 5u64 };
