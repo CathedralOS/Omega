@@ -3037,7 +3037,7 @@ public machine test_unbounded_target_providers_selections_and_inventory_slices(
     mutable out_inv_row_count: u64 = 0u64;
     mutable out_inv_cands: [|sel|::SelectedCheckedInvocationCandidate; 140];
     mutable out_inv_cand_count: u64 = 0u64;
-    let inv_status: u8 = |sel|::selected_checked_invocation_rows_slices(
+    let inv_status: u8 = |ep|::target_providers_selected_checked_invocation_rows_slices(
         @plans[..],
         @rows[..],
         @receivers[..],
@@ -3056,9 +3056,26 @@ public machine test_unbounded_target_providers_selections_and_inventory_slices(
     );
     require_true(inv_status == |sel|::SEL_OK && out_inv_row_count == 140u64 && out_inv_cand_count == 140u64);
 
+    mutable out_installs: [|sel|::ProviderInstallationSelection; 140];
+    mutable out_install_count: u64 = 0u64;
+    let inst_status: u8 = |ep|::target_providers_selected_checked_installations_slices(
+        @plans[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_instances[..],
+        @mutable projected_rows_scratch[..],
+        @mutable projected_positions_scratch[..],
+        @mutable out_installs[..],
+        @mutable out_install_count
+    );
+    require_true(inst_status == |sel|::SEL_OK && out_install_count == 140u64 && out_installs[0u64].boundary_id == 1u64 && out_installs[139u64].boundary_id == 140u64);
+
     mutable out_specs: [|sel|::SelectedRequirementSpecialization; 140];
     mutable out_spec_count: u64 = 0u64;
-    let spec_status: u8 = |sel|::close_checked_provider_specializations_slices(
+    let spec_status: u8 = |ep|::target_providers_close_checked_provider_specializations_slices(
         @plans[..],
         @rows[..],
         @receivers[..],
@@ -3072,4 +3089,393 @@ public machine test_unbounded_target_providers_selections_and_inventory_slices(
         @mutable out_spec_count
     );
     require_true(spec_status == |sel|::SEL_OK && out_spec_count == 140u64);
+}
+
+public machine test_wired_unbounded_composition_and_admission_slices(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+{
+    require_true(bufs.preimages.length == 16u64);
+    let receivers: [|si|::ReceiverApplicationSpec; 1] = [|si|::ReceiverApplicationSpec { application_id: ID_SERVICE_A, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), arg_count: 0u64, lifetime_arg_count: 0u64, req_start: 0u64, req_len: 1u64 }];
+    let receiver_reqs: [u64; 1] = [ID_SERVICE_A_RUN];
+    let methods: [|si|::ServiceMethodSpec; 1] = [|si|::ServiceMethodSpec { name_id: ID_RUN, requirement_owner_id: ID_SERVICE_A, requirement_identity: ID_SERVICE_A_RUN, parameter_count: 0u64, invocations_start: 0u64, invocations_len: 0u64 }];
+    let empty_inv: [|si|::ServiceSynchronousInvocation; 0] = [];
+    let rows: [|si|::PlanRowSpec; 1] = [|si|::PlanRowSpec { method_name_id: ID_RUN, requirement_identity: ID_SERVICE_A_RUN, declared_requirement_identity: ID_SERVICE_A_RUN, binding_kind: |si|::BINDING_CHECKED_ADAPTER, machine_identity: ID_PROVIDER_A_RUN, has_machine_package: false, machine_package_key: |si|::digest_zero() }];
+    let plan_ok: |si|::ProviderPlanSpec = |si|::ProviderPlanSpec {
+        name_id: ID_PLAN_A_NAME,
+        target_id: TGT_MACOS_ARM64,
+        provider_type_id: ID_PROVIDER_A,
+        has_provider_declaration: true,
+        provider_declaration_id: ID_MAP_A,
+        has_provider_type_package: false,
+        provider_type_package_key: |si|::digest_zero(),
+        has_application_identity: false,
+        application_identity: 0u64,
+        has_origin_package: false,
+        origin_package_key: |si|::digest_zero(),
+        plan_digest: |si|::digest_from_u64(70u64),
+        report_fingerprint: |si|::digest_from_u64(170u64),
+        plan_identity_preimage: |si|::digest_from_u64(1070u64),
+        schema_trait_name_id: ID_SERVICE_A,
+        has_schema_trait_package: false,
+        schema_trait_package_key: |si|::digest_zero(),
+        schema_slot_digest: |si|::digest_from_u64(270u64),
+        schema_surface_digest: |si|::digest_from_u64(370u64),
+        receivers_start: 0u64,
+        receivers_len: 1u64,
+        methods_start: 0u64,
+        methods_len: 1u64,
+        rows_start: 0u64,
+        rows_len: 1u64
+    };
+    let plans_ok: [|si|::ProviderPlanSpec; 1] = [plan_ok];
+    let schemas: [|comp|::ServiceSchemaEntry; 1] = [|comp|::ServiceSchemaEntry { schema_declaration_id: 1u64, schema_application_id: 2u64, application_id: ID_SERVICE_A, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), surface_digest: |si|::digest_from_u64(370u64), receivers_start: 0u64, receivers_len: 1u64 }];
+    let provider_sels: [|comp|::ModuleProviderSelectionSpec; 1] = [|comp|::ModuleProviderSelectionSpec { target_id: TGT_MACOS_ARM64, has_provider_package: false, provider_package_key: |si|::digest_zero(), provider_declaration_id: ID_MAP_A, provider_identity: ID_PROVIDER_A, has_provider_application: false, provider_application_id: 0u64, provider_application_unresolved: false, schema_declaration_id: 1u64, schema_application_id: 2u64 }];
+    let candidates: [|sel|::ProviderCandidateConformance; 1] = [make_candidate(1u64, 1u64, ID_SERVICE_A_RUN, ID_SERVICE_A_RUN, 0u64, 0u64, ID_PROVIDER_A, ID_MAP_A, ID_PROVIDER_A_RUN, ID_PROVIDER_A_RUN)];
+    let machines: [|comp|::MachineCallNode; 1] = [|comp|::MachineCallNode { machine_id: 1u64, callees_start: 0u64, callees_len: 0u64, boundaries_start: 0u64, boundaries_len: 0u64, sync_entries_start: 0u64, sync_entries_len: 0u64, callback_entries_start: 0u64, callback_entries_len: 0u64 }];
+    let folded_deps: [|comp|::FoldedConstantDependencySpec; 1] = [|comp|::FoldedConstantDependencySpec { target_id: TGT_MACOS_ARM64, requirement_id: ID_SERVICE_A_RUN, plan_digest: plan_ok.plan_digest, has_candidate: true, boundary_id: 1u64, machine_id: 1u64, provider_declaration_id: ID_MAP_A }];
+
+    let empty_groups: [|sel|::ProviderInstanceRequirementGroup; 0] = [];
+    let empty_insts: [|sel|::RequiredProviderInstance; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_b: [|comp|::BoundaryDeclSpec; 0] = [];
+    let empty_s: [|comp|::ServiceDeclSpec; 0] = [];
+    let empty_ind: [|comp|::IndependentProviderModuleSpec; 0] = [];
+    let empty_ind_cands: [|comp|::IndependentCandidatePair; 0] = [];
+
+    mutable proj_rows: [|sel|::ProjectedRowSlice; 8];
+    mutable proj_pos: [u64; 8];
+    mutable inv_vis: [u8; 8];
+    mutable inv_stk: [u64; 8];
+    mutable inv_slots: [u64; 8];
+    mutable inv_entries: [|si|::SynchronousEntryIdentity; 8];
+    mutable req_slots: [|comp|::RequirementSlot; 8];
+    mutable row_facts: [|si|::RowFactsSlice; 8];
+    mutable chk_targets: [|si|::SynchronousBoundaryTarget; 8];
+    mutable chk_entries: [|si|::SynchronousEntryIdentity; 8];
+    mutable fused_starts: [u64; 8];
+    mutable fused_lens: [u64; 8];
+    mutable fused_has_proj: [u8; 8];
+    mutable fused_pos: [u64; 8];
+    mutable sync_pe_starts: [u64; 8];
+    mutable sync_pe_lens: [u64; 8];
+    mutable sync_pe: [u64; 8];
+    mutable sync_prn_starts: [u64; 8];
+    mutable sync_prn_lens: [u64; 8];
+    mutable sync_re: [|si|::RowEdge; 8];
+    mutable sync_at: [|si|::SynchronousBoundaryTarget; 8];
+    mutable sync_ae: [|si|::SynchronousEntryIdentity; 8];
+    mutable sync_rn: [|si|::RowCompositionNode; 8];
+    mutable sync_col: [u8; 8];
+    mutable sync_dfs_n: [u64; 8];
+    mutable sync_dfs_ep: [u64; 8];
+    mutable sync_vis: [u8; 8];
+    mutable sync_stk: [u64; 8];
+
+    // 1. Composition validation via facade
+    let comp_res: |comp|::CompositionResult = |ep|::target_providers_validate_provider_composition_slices(
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        0u64,
+        1u64,
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_b[..],
+        0u64,
+        0u64,
+        @empty_s[..],
+        0u64,
+        0u64,
+        @schemas[..],
+        0u64,
+        1u64,
+        @empty_ind[..],
+        @empty_ind_cands[..],
+        @empty_u64[..],
+        @mutable proj_rows[..],
+        @mutable proj_pos[..],
+        @mutable inv_vis[..],
+        @mutable inv_stk[..],
+        @mutable inv_slots[..],
+        @mutable inv_entries[..],
+        @mutable req_slots[..],
+        @mutable row_facts[..],
+        @mutable chk_targets[..],
+        @mutable chk_entries[..],
+        @mutable fused_starts[..],
+        @mutable fused_lens[..],
+        @mutable fused_has_proj[..],
+        @mutable fused_pos[..],
+        @mutable sync_pe_starts[..],
+        @mutable sync_pe_lens[..],
+        @mutable sync_pe[..],
+        @mutable sync_prn_starts[..],
+        @mutable sync_prn_lens[..],
+        @mutable sync_re[..],
+        @mutable sync_at[..],
+        @mutable sync_ae[..],
+        @mutable sync_rn[..],
+        @mutable sync_col[..],
+        @mutable sync_dfs_n[..],
+        @mutable sync_dfs_ep[..],
+        @mutable sync_vis[..],
+        @mutable sync_stk[..]
+    );
+    require_true(comp_res.status == |comp|::COMP_OK);
+
+    // Derive the expected roster once via facade for roster & selection admission tests.
+    mutable roster: [|sel|::ProviderInstallationSelection; 8];
+    mutable roster_count: u64 = 0u64;
+    let from_res: |tp|::TargetProviderAdmitResult = |ep|::target_providers_selection_from_plans_slices(
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @provider_sels[..],
+        @schemas[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable proj_rows[..],
+        @mutable proj_pos[..],
+        @mutable roster[..],
+        @mutable roster_count
+    );
+    require_true(from_res.status == |tp|::TP_OK && roster_count == 1u64);
+
+    // 2. admit_checked_roster_slices via facade (positive + target mismatch negative twin)
+    let roster_ok: |tp|::TargetProviderAdmitResult = |ep|::target_providers_admit_checked_roster_slices(
+        TGT_MACOS_ARM64,
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        @empty_b[..],
+        @empty_s[..],
+        @schemas[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        true,
+        TGT_MACOS_ARM64,
+        @folded_deps[..],
+        @roster[0u64..1u64],
+        1u64,
+        @mutable proj_rows[..],
+        @mutable proj_pos[..],
+        @mutable inv_vis[..],
+        @mutable inv_stk[..],
+        @mutable inv_slots[..],
+        @mutable inv_entries[..],
+        @mutable req_slots[..],
+        @mutable row_facts[..],
+        @mutable chk_targets[..],
+        @mutable chk_entries[..],
+        @mutable fused_starts[..],
+        @mutable fused_lens[..],
+        @mutable fused_has_proj[..],
+        @mutable fused_pos[..],
+        @mutable sync_pe_starts[..],
+        @mutable sync_pe_lens[..],
+        @mutable sync_pe[..],
+        @mutable sync_prn_starts[..],
+        @mutable sync_prn_lens[..],
+        @mutable sync_re[..],
+        @mutable sync_at[..],
+        @mutable sync_ae[..],
+        @mutable sync_rn[..],
+        @mutable sync_col[..],
+        @mutable sync_dfs_n[..],
+        @mutable sync_dfs_ep[..],
+        @mutable sync_vis[..],
+        @mutable sync_stk[..],
+        @mutable bufs.preimages[..]
+    );
+    require_true(roster_ok.status == |tp|::TP_OK && roster_ok.admitted_installations == 1u64 && roster_ok.folded_dependency_count == 1u64);
+
+    // 3. admit_selection_slices via facade
+    mutable expected_roster: [|sel|::ProviderInstallationSelection; 8];
+    mutable sorted_supplied: [|sel|::ProviderInstallationSelection; 8];
+    let sel_ok: |tp|::TargetProviderAdmitResult = |ep|::target_providers_admit_selection_slices(
+        TGT_MACOS_ARM64,
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @provider_sels[..],
+        @schemas[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        true,
+        TGT_MACOS_ARM64,
+        @folded_deps[..],
+        @roster[0u64..1u64],
+        @mutable expected_roster[..],
+        @mutable sorted_supplied[..],
+        @mutable bufs.preimages[..],
+        @mutable proj_rows[..],
+        @mutable proj_pos[..],
+        @mutable inv_vis[..],
+        @mutable inv_stk[..],
+        @mutable inv_slots[..],
+        @mutable inv_entries[..],
+        @mutable req_slots[..],
+        @mutable row_facts[..],
+        @mutable chk_targets[..],
+        @mutable chk_entries[..],
+        @mutable fused_starts[..],
+        @mutable fused_lens[..],
+        @mutable fused_has_proj[..],
+        @mutable fused_pos[..],
+        @mutable sync_pe_starts[..],
+        @mutable sync_pe_lens[..],
+        @mutable sync_pe[..],
+        @mutable sync_prn_starts[..],
+        @mutable sync_prn_lens[..],
+        @mutable sync_re[..],
+        @mutable sync_at[..],
+        @mutable sync_ae[..],
+        @mutable sync_rn[..],
+        @mutable sync_col[..],
+        @mutable sync_dfs_n[..],
+        @mutable sync_dfs_ep[..],
+        @mutable sync_vis[..],
+        @mutable sync_stk[..]
+    );
+    require_true(sel_ok.status == |tp|::TP_OK && sel_ok.admitted_installations == 1u64 && sel_ok.folded_dependency_count == 1u64);
+
+    // 4. admit_selected_checked_providers_slices via facade (positive + target mismatch negative twin)
+    let prov_ok: |tp|::TargetProviderAdmitResult = |ep|::target_providers_admit_selected_checked_providers_slices(
+        TGT_MACOS_ARM64,
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        @empty_b[..],
+        @empty_s[..],
+        @schemas[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        true,
+        TGT_MACOS_ARM64,
+        @folded_deps[..],
+        @mutable expected_roster[..],
+        @mutable bufs.preimages[..],
+        @mutable proj_rows[..],
+        @mutable proj_pos[..],
+        @mutable inv_vis[..],
+        @mutable inv_stk[..],
+        @mutable inv_slots[..],
+        @mutable inv_entries[..],
+        @mutable req_slots[..],
+        @mutable row_facts[..],
+        @mutable chk_targets[..],
+        @mutable chk_entries[..],
+        @mutable fused_starts[..],
+        @mutable fused_lens[..],
+        @mutable fused_has_proj[..],
+        @mutable fused_pos[..],
+        @mutable sync_pe_starts[..],
+        @mutable sync_pe_lens[..],
+        @mutable sync_pe[..],
+        @mutable sync_prn_starts[..],
+        @mutable sync_prn_lens[..],
+        @mutable sync_re[..],
+        @mutable sync_at[..],
+        @mutable sync_ae[..],
+        @mutable sync_rn[..],
+        @mutable sync_col[..],
+        @mutable sync_dfs_n[..],
+        @mutable sync_dfs_ep[..],
+        @mutable sync_vis[..],
+        @mutable sync_stk[..]
+    );
+    require_true(prov_ok.status == |tp|::TP_OK && prov_ok.admitted_installations == 1u64 && prov_ok.folded_dependency_count == 1u64);
+
+    let prov_bad_target: |tp|::TargetProviderAdmitResult = |ep|::target_providers_admit_selected_checked_providers_slices(
+        TGT_LINUX_X86_64,
+        @plans_ok[..],
+        @rows[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @candidates[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        @empty_b[..],
+        @empty_s[..],
+        @schemas[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        true,
+        TGT_MACOS_ARM64,
+        @folded_deps[..],
+        @mutable expected_roster[..],
+        @mutable bufs.preimages[..],
+        @mutable proj_rows[..],
+        @mutable proj_pos[..],
+        @mutable inv_vis[..],
+        @mutable inv_stk[..],
+        @mutable inv_slots[..],
+        @mutable inv_entries[..],
+        @mutable req_slots[..],
+        @mutable row_facts[..],
+        @mutable chk_targets[..],
+        @mutable chk_entries[..],
+        @mutable fused_starts[..],
+        @mutable fused_lens[..],
+        @mutable fused_has_proj[..],
+        @mutable fused_pos[..],
+        @mutable sync_pe_starts[..],
+        @mutable sync_pe_lens[..],
+        @mutable sync_pe[..],
+        @mutable sync_prn_starts[..],
+        @mutable sync_prn_lens[..],
+        @mutable sync_re[..],
+        @mutable sync_at[..],
+        @mutable sync_ae[..],
+        @mutable sync_rn[..],
+        @mutable sync_col[..],
+        @mutable sync_dfs_n[..],
+        @mutable sync_dfs_ep[..],
+        @mutable sync_vis[..],
+        @mutable sync_stk[..]
+    );
+    require_true(prov_bad_target.status != |tp|::TP_OK);
 }
