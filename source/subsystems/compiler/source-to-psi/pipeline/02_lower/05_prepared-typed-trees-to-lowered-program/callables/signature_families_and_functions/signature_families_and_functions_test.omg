@@ -431,7 +431,7 @@ public machine test_unbounded_mutual_group_and_laws_slices()
     fill_u64_dirty_fn(@mutable seen_members[..], 4444u64, 0u64);
     fill_u64_dirty_fn(@mutable assigned[..], 3333u64, 0u64);
 
-    let grp: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+    let grp: |fns|::MutualGroupSliceResult = |entry|::compute_mutual_group_slice(
         @machines[..],
         21u64,
         100u64,
@@ -449,7 +449,7 @@ public machine test_unbounded_mutual_group_and_laws_slices()
     assert_true(grp.status == |fns|::fn_ok_mutual());
     assert_true(grp.member_count == 12u64);
 
-    let laws: |fns|::MutualLawsSliceResult = |fns|::validate_mutual_laws_slice(
+    let laws: |fns|::MutualLawsSliceResult = |entry|::validate_mutual_laws_slice(
         @machines[..],
         21u64,
         100u64,
@@ -470,7 +470,7 @@ public machine test_unbounded_mutual_group_and_laws_slices()
     assert_true(assigned[0] == 100u64 && assigned[11] == 111u64 && assigned[12] == 0u64);
 
     // Fail-closed twins for undersized queue, reached_ids, origin_seen, entries, and assigned.
-    let short_q: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+    let short_q: |fns|::MutualGroupSliceResult = |entry|::compute_mutual_group_slice(
         @machines[..],
         21u64,
         100u64,
@@ -486,7 +486,7 @@ public machine test_unbounded_mutual_group_and_laws_slices()
         @mutable seen_members[..]
     );
     assert_true(short_q.status == |fns|::fn_err_capacity());
-    let short_reached: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+    let short_reached: |fns|::MutualGroupSliceResult = |entry|::compute_mutual_group_slice(
         @machines[..],
         21u64,
         100u64,
@@ -502,7 +502,7 @@ public machine test_unbounded_mutual_group_and_laws_slices()
         @mutable seen_members[..]
     );
     assert_true(short_reached.status == |fns|::fn_err_capacity());
-    let short_origin_seen: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+    let short_origin_seen: |fns|::MutualGroupSliceResult = |entry|::compute_mutual_group_slice(
         @machines[..],
         21u64,
         100u64,
@@ -518,7 +518,7 @@ public machine test_unbounded_mutual_group_and_laws_slices()
         @mutable seen_members[..]
     );
     assert_true(short_origin_seen.status == |fns|::fn_err_capacity());
-    let short_entries: |fns|::MutualGroupSliceResult = |fns|::compute_mutual_group_slice(
+    let short_entries: |fns|::MutualGroupSliceResult = |entry|::compute_mutual_group_slice(
         @machines[..],
         21u64,
         100u64,
@@ -534,7 +534,7 @@ public machine test_unbounded_mutual_group_and_laws_slices()
         @mutable seen_members[..]
     );
     assert_true(short_entries.status == |fns|::fn_err_capacity());
-    let short_assigned: |fns|::MutualLawsSliceResult = |fns|::validate_mutual_laws_slice(
+    let short_assigned: |fns|::MutualLawsSliceResult = |entry|::validate_mutual_laws_slice(
         @machines[..],
         21u64,
         100u64,
