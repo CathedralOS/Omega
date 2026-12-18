@@ -28,7 +28,7 @@ struct Demand {
     arithmetic: u32,
     arithmetic_q4: u32,
     reduction: Option<OpCost>,
-    broadcasts: u16,
+    invariant_vectors: u16,
     peak_vectors: u16,
     live_gprs: u16,
     register_cutoff: bool,
@@ -39,13 +39,12 @@ impl Demand {
         let candidate = group.candidate;
         let x86 = group.memory.x86;
         let profile = group.memory.profile;
-        if !matches!(
-            candidate.domain,
+        match candidate.domain {
             ElementDomain::Int {
-                elem_size: 1 | 2 | 4
-            }
-        ) {
-            return None;
+                elem_size: 1 | 2 | 4,
+            } => {}
+            ElementDomain::Float32 if !x86 => {}
+            _ => return None,
         }
         // Last uses, not total DAG size, determine simultaneous results.
         // The emitter visits every copy of a node before its consumers.
@@ -58,7 +57,7 @@ impl Demand {
             arithmetic: 0,
             arithmetic_q4: 0,
             reduction: None,
-            broadcasts: 0,
+            invariant_vectors: 0,
             peak_vectors: 0,
             // Count distinct bases, the induction variable, single-vector step,
             // and any original bound or materialized single-vector cutoff.
@@ -74,9 +73,17 @@ impl Demand {
                     demand.loads += 1;
                 }
                 VecDagNode::Broadcast(source) => {
-                    demand.broadcasts = demand.broadcasts.saturating_add(1);
-                    if matches!(source, UniformInteger::Register(_)) {
-                        demand.live_gprs = demand.live_gprs.saturating_add(1);
+                    demand.invariant_vectors = demand.invariant_vectors.saturating_add(1);
+                    // The original source stays live for the scalar tail.
+                    // Only the DUP result survives a literal materialization.
+                    match source {
+                        UniformScalar::Gpr(_) => {
+                            demand.live_gprs = demand.live_gprs.saturating_add(1)
+                        }
+                        UniformScalar::Float32(_) => {
+                            demand.invariant_vectors = demand.invariant_vectors.saturating_add(1)
+                        }
+                        UniformScalar::Literal(_) => {}
                     }
                 }
                 VecDagNode::SignExtend { .. } if x86 => {
@@ -114,7 +121,8 @@ impl Demand {
                         | VectorBinaryOp::BitAndU32x4
                         | VectorBinaryOp::BitOrU32x4
                         | VectorBinaryOp::BitXorU32x4 => profile.int_alu,
-                        _ => return None,
+                        VectorBinaryOp::MulF32x4 => profile.f32_mul,
+                        VectorBinaryOp::AddF32x4 | VectorBinaryOp::SubF32x4 => profile.f32_alu,
                     };
                     demand.arithmetic += 1;
                     demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
@@ -200,7 +208,7 @@ impl Demand {
             .peak_vectors
             .saturating_add(u16::from(self.reduction.is_some()))
             .saturating_mul(width as u16)
-            .saturating_add(self.broadcasts);
+            .saturating_add(self.invariant_vectors);
         let recurrence_q4 = self.reduction.map_or(4, |operation| operation.latency * 4);
         Score {
             cycles_q4: self.profile.loop_registers(self.wide).bottleneck_q4(

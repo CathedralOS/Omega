@@ -100,18 +100,24 @@ transfer slots. Section 4.1 gives eight dispatch slots for V2 and five
 for N2. The x86 estimate uses four front-end slots and assumes independent
 load and store capacity. These are bounds on issue, not measured loop times.
 
-| Operation | Old arm64 and current M4 | Linux and Windows arm64 | Old x86-64 | Current x86-64 |
+| Operation | M4 | Linux and Windows arm64 | Old x86-64 | Current x86-64 |
 | --- | ---: | ---: | ---: | ---: |
 | Integer add, subtract | 2/1 | 2/1 | 2/2 | 1/1 |
 | Integer multiply | 3/1 | 4/2 | 3/4 | 3/2 |
 | Integer multiply-add | 3/1 | 4/2 | 4/4 | 4/3 |
 | Immediate shift | 2/1 | 2/2 | 2/2 | 1/2 |
 | Saturating narrow | 2/2 | 4/2 | 3/4 | 2/2 |
-| FP add or subtract | 2/2 | 2/1 | 3/2 | 3/2 |
-| FP multiply | 3/2 | 3/1 | 4/2 | 3/2 |
+| f32 add or subtract | 2/1 | 2/1 | 3/2 | 3/2 |
+| f32 multiply | 3/1 | 3/1 | 4/2 | 3/2 |
+| f64 add or subtract | 2/2 | 2/1 | 3/2 | 3/2 |
+| f64 multiply | 3/2 | 3/1 | 4/2 | 3/2 |
 | FP FMA | 3/2 | 4/1 | 4/2 | 4/2 |
 | GPR and vector budgets | 24, 24 | 24, 28 | 12, 14 | 12, 14 |
 | GPR and vector spill cycles | 6, 7 | 5, 8 | 6, 7 | 6, 9 |
+
+The old arm64 prices matched the M4 column except for f32, which shared
+the f64 estimates. The [M4 f32 measurements](simd_f32_m4.md#m4-instruction-costs)
+give the updated issue rates for add, subtract and multiply.
 
 The budgets leave compiler headroom. Neoverse leaves four of 32 vectors
 free and x86 leaves two of 16. The Arm spill estimates add STR and LDR

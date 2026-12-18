@@ -256,11 +256,10 @@ impl TargetCostModel {
                 | Architecture::Wasm32
                 | Architecture::Wasm64 => simd.narrow,
             },
-            ENode::VecAddF32x4(..)
-            | ENode::VecSubF32x4(..)
-            | ENode::VecAddF64x2(..)
-            | ENode::VecSubF64x2(..) => simd.fp_alu,
-            ENode::VecMulF32x4(..) | ENode::VecMulF64x2(..) => simd.fp_mul,
+            ENode::VecAddF32x4(..) | ENode::VecSubF32x4(..) => simd.f32_alu,
+            ENode::VecMulF32x4(..) => simd.f32_mul,
+            ENode::VecAddF64x2(..) | ENode::VecSubF64x2(..) => simd.f64_alu,
+            ENode::VecMulF64x2(..) => simd.f64_mul,
             ENode::VecFmaF32x4 { .. } | ENode::VecFmaF64x2 { .. } => simd.fp_fma,
         }
     }

@@ -28,8 +28,10 @@ pub struct SimdProfile {
     // SADALP/UADALP with the preceding result as the next accumulator.
     // Neoverse V2 table 3-15 and N2 table 3-27, note 2.
     pub(crate) recurrent_pairwise_add: Option<OpCost>,
-    pub fp_alu: OpCost,
-    pub fp_mul: OpCost,
+    pub f32_alu: OpCost,
+    pub f64_alu: OpCost,
+    pub f32_mul: OpCost,
+    pub f64_mul: OpCost,
     pub fp_fma: OpCost,
     pub narrow: OpCost,
     pub widen: OpCost,
@@ -43,8 +45,8 @@ pub struct SimdProfile {
 }
 
 impl SimdProfile {
-    // Preserve the measured M4 integer chains, original FP and narrow
-    // estimates, and group limits from wiki/benchmarks/simd_unroll_m4.md.
+    // The f32x4 chains in wiki/benchmarks/simd_f32_m4.md match the integer
+    // issue rates. They do not measure f64x2 or fused operations.
     pub const APPLE_M4: Self = Self {
         registers: RegisterBudget::M4,
         zero: OpCost::new(1, 1),
@@ -59,8 +61,10 @@ impl SimdProfile {
         mla_i32: OpCost::M4_VECTOR_MLA,
         mla_i32_accumulator_latency: OpCost::M4_VECTOR_MLA.latency,
         recurrent_pairwise_add: Some(OpCost::M4_VECTOR_ALU),
-        fp_alu: OpCost::new(2, 2),
-        fp_mul: OpCost::new(3, 2),
+        f32_alu: OpCost::M4_VECTOR_ALU,
+        f64_alu: OpCost::new(2, 2),
+        f32_mul: OpCost::M4_VECTOR_MUL,
+        f64_mul: OpCost::new(3, 2),
         fp_fma: OpCost::new(3, 2),
         narrow: OpCost::new(2, 2),
         widen: OpCost::new(2, 2),
@@ -94,8 +98,10 @@ impl SimdProfile {
         mla_i32: OpCost::new(4, 2),
         mla_i32_accumulator_latency: 1,
         recurrent_pairwise_add: Some(OpCost::new(1, 2)),
-        fp_alu: OpCost::new(2, 1),
-        fp_mul: OpCost::new(3, 1),
+        f32_alu: OpCost::new(2, 1),
+        f64_alu: OpCost::new(2, 1),
+        f32_mul: OpCost::new(3, 1),
+        f64_mul: OpCost::new(3, 1),
         fp_fma: OpCost::new(4, 1),
         narrow: OpCost::new(4, 2),
         widen: OpCost::new(2, 2),
@@ -119,8 +125,10 @@ impl SimdProfile {
         mla_i16: OpCost::new(4, 4),
         mla_i32: OpCost::new(4, 4),
         recurrent_pairwise_add: Some(OpCost::new(1, 4)),
-        fp_alu: OpCost::new(2, 2),
-        fp_mul: OpCost::new(3, 2),
+        f32_alu: OpCost::new(2, 2),
+        f64_alu: OpCost::new(2, 2),
+        f32_mul: OpCost::new(3, 2),
+        f64_mul: OpCost::new(3, 2),
         fp_fma: OpCost::new(4, 2),
         narrow: OpCost::new(4, 4),
         widen: OpCost::new(2, 4),
@@ -154,8 +162,10 @@ impl SimdProfile {
         // An independent multiply leaves only the add on the recurrence.
         mla_i32_accumulator_latency: 1,
         recurrent_pairwise_add: None,
-        fp_alu: OpCost::new(3, 2),
-        fp_mul: OpCost::new(3, 2),
+        f32_alu: OpCost::new(3, 2),
+        f64_alu: OpCost::new(3, 2),
+        f32_mul: OpCost::new(3, 2),
+        f64_mul: OpCost::new(3, 2),
         fp_fma: OpCost::new(4, 2),
         narrow: OpCost::new(2, 2),
         widen: OpCost::new(2, 2),
@@ -181,8 +191,10 @@ impl SimdProfile {
         sse_mul_i32: Some(OpCost::new(10, 5)),
         mla_i16: OpCost::new(6, 3),
         mla_i32: OpCost::new(11, 5),
-        fp_alu: OpCost::new(4, 2),
-        fp_mul: OpCost::new(4, 2),
+        f32_alu: OpCost::new(4, 2),
+        f64_alu: OpCost::new(4, 2),
+        f32_mul: OpCost::new(4, 2),
+        f64_mul: OpCost::new(4, 2),
         narrow: OpCost::new(1, 4),
         widen: OpCost::new(1, 4),
         widen_high: OpCost::new(2, 8),
@@ -193,7 +205,8 @@ impl SimdProfile {
     // Alder Lake performance cores. No separate Raptor Lake dataset.
     pub const X86_64_ALDER_LAKE_P: Self = Self {
         sse_mul_i32: Some(OpCost::new(10, 4)),
-        fp_alu: OpCost::new(2, 2),
+        f32_alu: OpCost::new(2, 2),
+        f64_alu: OpCost::new(2, 2),
         narrow: OpCost::new(3, 4),
         widen: OpCost::new(1, 2),
         widen_high: OpCost::new(2, 4),
@@ -204,6 +217,8 @@ impl SimdProfile {
     };
 
     pub const GENERIC: Self = Self {
+        f32_alu: OpCost::new(2, 2),
+        f32_mul: OpCost::new(3, 2),
         recurrent_pairwise_add: None,
         registers: RegisterBudget {
             gpr: 16,
@@ -299,6 +314,26 @@ mod tests {
     }
 
     #[test]
+    fn measured_m4_f32_issue_costs_leave_double_precision_and_other_targets_alone() {
+        let apple = SimdProfile::APPLE_M4;
+        assert_eq!(apple.f32_alu, OpCost::new(2, 1));
+        assert_eq!(apple.f32_mul, OpCost::new(3, 1));
+        assert_eq!(apple.f64_alu, OpCost::new(2, 2));
+        assert_eq!(apple.f64_mul, OpCost::new(3, 2));
+        for profile in [
+            SimdProfile::GENERIC,
+            SimdProfile::ARM64_NEOVERSE_V2,
+            SimdProfile::ARM64_NEOVERSE_N2,
+            SimdProfile::X86_64_ZEN4,
+            SimdProfile::X86_64_SKYLAKE,
+            SimdProfile::X86_64_ALDER_LAKE_P,
+        ] {
+            assert_eq!(profile.f32_alu, profile.f64_alu);
+            assert_eq!(profile.f32_mul, profile.f64_mul);
+        }
+    }
+
+    #[test]
     fn dependent_chains_and_independent_issue_have_different_costs() {
         for (profile, multiply, add, fp_add, narrow, spill) in [
             (SimdProfile::APPLE_M4, (3, 1), (2, 1), (2, 2), (2, 2), 6),
@@ -339,7 +374,7 @@ mod tests {
             for (operation, (latency, issue)) in [
                 (profile.mul_i32, multiply),
                 (profile.int_alu, add),
-                (profile.fp_alu, fp_add),
+                (profile.f64_alu, fp_add),
                 (profile.narrow, narrow),
             ] {
                 assert_eq!(operation, OpCost::new(latency, issue));

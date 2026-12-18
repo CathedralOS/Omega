@@ -1,0 +1,170 @@
+use {omega}/language/core/float/float.omg;
+
+public trait Checks {
+    machine run()
+        terminates?
+        crashes? Trap;
+}
+
+machine scale_add(
+    source: @[f32; 25],
+    bias: @[f32; 25],
+    output: @mutable [f32; 25],
+    factor: f32,
+    start: u64,
+    stop: u64
+)
+    requires stop <= 25
+    terminates?
+{
+    visit(source, bias, output, factor, start, stop);
+    machine visit(
+        source: @[f32; 25],
+        bias: @[f32; 25],
+        output: @mutable [f32; 25],
+        factor: f32,
+        index: u64,
+        stop: u64
+    )
+        requires stop <= 25
+        terminates?
+    {
+        transition index < stop {
+            true -> {
+                output[index] = source[index] * factor + bias[index];
+                visit(source, bias, output, factor, index + 1, stop)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine add_left(
+    source: @[f32; 25],
+    output: @mutable [f32; 25],
+    offset: f32,
+    start: u64,
+    stop: u64
+)
+    requires stop <= 25
+    terminates?
+{
+    visit(source, output, offset, start, stop);
+    machine visit(
+        source: @[f32; 25],
+        output: @mutable [f32; 25],
+        offset: f32,
+        index: u64,
+        stop: u64
+    )
+        requires stop <= 25
+        terminates?
+    {
+        transition index < stop {
+            true -> {
+                output[index] = offset + source[index];
+                visit(source, output, offset, index + 1, stop)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine check_bits(
+    actual: f32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match |float|::to_bits(actual) == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine separate_rounding()
+    satisfies Checks::run
+    terminates?
+    crashes? Trap
+{
+    // [1, 24) runs a group of 16, an indexed vector of 4 and 3 scalar lanes.
+    // (1 + 2^-23) * (1 - 2^-23) - 1 gives +0 with two roundings and -2^-46 if fused.
+    let factor: f32 = |float|::from_bits(0x3f7f_fffeu32);
+    let above_one: f32 = |float|::from_bits(0x3f80_0001u32);
+    mutable source: [f32; 25];
+    mutable bias: [f32; 25];
+    mutable output: [f32; 25];
+    source[1] = above_one;
+    source[17] = above_one;
+    source[21] = above_one;
+    bias[1] = -1.0f32;
+    bias[17] = -1.0f32;
+    bias[21] = -1.0f32;
+    source[2] = |float|::from_bits(1u32);
+    source[3] = -0.0f32;
+    bias[3] = -0.0f32;
+    source[18] = |float|::from_bits(0x7f80_0000u32);
+    source[22] = -0.0f32;
+    bias[22] = -0.0f32;
+    output[0] = 1.0f32;
+    output[24] = 1.0f32;
+    output[1] = 1.0f32;
+    output[17] = 1.0f32;
+    output[21] = 1.0f32;
+    scale_add(@source, @bias, @mutable output, factor, 1, 24);
+    check_bits(output[0], 0x3f80_0000u32);
+    check_bits(output[24], 0x3f80_0000u32);
+    check_bits(output[1], 0u32);
+    check_bits(output[17], 0u32);
+    check_bits(output[21], 0u32);
+    check_bits(output[2], 1u32);
+    check_bits(output[3], 0x8000_0000u32);
+    check_bits(output[18], 0x7f80_0000u32);
+    check_bits(output[22], 0x8000_0000u32);
+}
+
+// A native operation may propagate a payload where Psi produces a canonical NaN.
+// Compare the exact bits against the same engine's ordered scalar operation.
+machine scalar_nan_bits(
+    offset: f32,
+    operand: f32
+) -> u32
+    crashes? Trap
+{
+    let sum: f32 = offset + operand;
+    match sum != sum {
+        true -> |float|::to_bits(sum),
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine ordered_nan()
+    satisfies Checks::run
+    terminates?
+    crashes? Trap
+{
+    let offset: f32 = |float|::from_bits(0x7fc0_0042u32);
+    let operand: f32 = |float|::from_bits(0xffc0_1234u32);
+    mutable source: [f32; 25];
+    mutable output: [f32; 25];
+    source[1] = operand;
+    source[17] = operand;
+    source[21] = operand;
+    add_left(@source, @mutable output, offset, 1, 24);
+    let expected: u32 = scalar_nan_bits(offset, operand);
+    check_bits(output[1], expected);
+    check_bits(output[17], expected);
+    check_bits(output[21], expected);
+}
+
+public machine main()
+    terminates?
+    crashes? Trap
+{
+    separate_rounding();
+    ordered_nan();
+}

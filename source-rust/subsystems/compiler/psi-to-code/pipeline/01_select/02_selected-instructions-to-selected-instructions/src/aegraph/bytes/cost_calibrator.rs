@@ -123,7 +123,7 @@ impl HostCalibrationReport {
             (self.simd_int_alu, self.baseline_table.simd.int_alu),
             (self.simd_int_mul, self.baseline_table.simd.mul_i16),
             (self.simd_int_mla, self.baseline_table.simd.mla_i16),
-            (self.simd_fp_alu, self.baseline_table.simd.fp_alu),
+            (self.simd_fp_alu, self.baseline_table.simd.f32_alu),
             (self.simd_fp_fma, self.baseline_table.simd.fp_fma),
         ];
         for (m, base) in pairs {
@@ -184,7 +184,7 @@ impl HostCalibrationReport {
             ("simd.int_alu", t.simd.int_alu),
             ("simd.mul_i16", t.simd.mul_i16),
             ("simd.mla_i16", t.simd.mla_i16),
-            ("simd.fp_alu", t.simd.fp_alu),
+            ("simd.f32_alu", t.simd.f32_alu),
             ("simd.fp_fma", t.simd.fp_fma),
         ] {
             let _ = writeln!(
@@ -328,7 +328,7 @@ pub(crate) fn calibrate_host_cost_table(config: CalibrationConfig) -> HostCalibr
     simd.int_alu = simd_int_alu.quantized;
     simd.mul_i16 = simd_int_mul.quantized;
     simd.mla_i16 = simd_int_mla.quantized;
-    simd.fp_alu = simd_fp_alu.quantized;
+    simd.f32_alu = simd_fp_alu.quantized;
     simd.fp_fma = simd_fp_fma.quantized;
     let calibrated_table = IsaCostTable {
         simd,

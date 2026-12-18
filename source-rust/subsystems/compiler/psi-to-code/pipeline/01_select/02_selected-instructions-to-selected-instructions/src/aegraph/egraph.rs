@@ -205,11 +205,11 @@ pub(crate) enum ENode {
         rhs: EClassId,
         addend: EClassId,
     },
-    /// 128-bit `f32x4` lane addition (commutative).
+    /// 128-bit `f32x4` lane addition with ordered NaN operands.
     VecAddF32x4(EClassId, EClassId),
     /// 128-bit `f32x4` lane subtraction (`lhs - rhs`).
     VecSubF32x4(EClassId, EClassId),
-    /// 128-bit `f32x4` lane multiplication (commutative).
+    /// 128-bit `f32x4` lane multiplication with ordered NaN operands.
     VecMulF32x4(EClassId, EClassId),
     /// 128-bit `f32x4` fused multiply-add: `acc + (lhs * rhs)` (`fmla.4s` / `vfmadd231ps`).
     VecFmaF32x4 {
@@ -527,15 +527,11 @@ impl ENode {
                     addend: find(addend),
                 }
             }
-            Self::VecAddF32x4(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecAddF32x4(x, y)
-            }
-            Self::VecSubF32x4(a, b) => Self::VecSubF32x4(find(a), find(b)),
-            Self::VecMulF32x4(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecMulF32x4(x, y)
-            }
+            // Two NaNs can have different payloads. Keep the same operand
+            // priority in each packed lane as in the scalar cleanup.
+            Self::VecAddF32x4(left, right) => Self::VecAddF32x4(find(left), find(right)),
+            Self::VecSubF32x4(left, right) => Self::VecSubF32x4(find(left), find(right)),
+            Self::VecMulF32x4(left, right) => Self::VecMulF32x4(find(left), find(right)),
             Self::VecFmaF32x4 { lhs, rhs, acc } => {
                 let (x, y) = ord_pair(lhs, rhs);
                 Self::VecFmaF32x4 {
@@ -1946,6 +1942,19 @@ impl AeGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_f32_keeps_operand_order_even_for_add_and_multiply() {
+        let mut graph = AeGraph::with_capacity(8);
+        let left = graph.add(ENode::ExternalVec(VirtualRegisterId(0)));
+        let right = graph.add(ENode::ExternalVec(VirtualRegisterId(1)));
+        for operation in [ENode::VecAddF32x4, ENode::VecSubF32x4, ENode::VecMulF32x4] {
+            let forward = graph.add(operation(left, right));
+            let reverse = graph.add(operation(right, left));
+            assert_ne!(forward, reverse);
+            assert_eq!(reverse, graph.add(operation(right, left)));
+        }
+    }
 
     #[test]
     fn rebuild_keeps_one_action_per_owner_after_operands_become_equal() {
