@@ -12,7 +12,7 @@ use review_evidence::record::{
     PackageReviewIndirectPointerLocation, PackageReviewSystemVEightbyteClass,
 };
 
-pub(super) fn project(
+pub(in crate::planning::package_review::provider_review) fn project(
     validated: &ValidatedBoundaryEntryPlan,
 ) -> PackagePolicyPhysicalCallingContract {
     let plan = validated.plan();

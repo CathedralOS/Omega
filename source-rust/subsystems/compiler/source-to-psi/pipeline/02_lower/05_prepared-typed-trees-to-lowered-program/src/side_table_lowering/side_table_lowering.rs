@@ -2096,7 +2096,23 @@ fn lower_from_side_tables_internal(
     )?;
     contracts::propagate_conformance_trait_bound_contracts(&context, &mut signatures)?;
     contracts::collect_theorem_parameters(&mut context)?;
-    if context.machine_plans.is_empty() && !matches!(scope, EntryScope::Initializer(_)) {
+    let is_declaration_product = publication == terminal_codec::TerminalPublication::Portable
+        && input.entry_specialization.is_none()
+        && (!extra_root_symbols.is_empty()
+            || !provider_conformance_symbols.is_empty()
+            || context.sources.is_some_and(|sources| {
+                sources.files().any(|file| {
+                    file.origin == source_admission::SourceOrigin::User
+                        && file.dependency_scope == source_provenance::DependencyScope::Product
+                }) && context
+                    .resolved
+                    .build_sources
+                    .contains(&context.syntax.source_id)
+            }));
+    if context.machine_plans.is_empty()
+        && !matches!(scope, EntryScope::Initializer(_))
+        && !is_declaration_product
+    {
         return Err(refuse(
             entry_fallback,
             Construct::Machine,
@@ -2126,16 +2142,13 @@ fn lower_from_side_tables_internal(
                 .then_some(plan.machine_id)
         })
     };
-    // Declaration products can contain only conformance methods. They need
-    // a diagnostic anchor while checking bodies but have no executable entry.
+    // Declaration products can contain only conformance methods or generic/type
+    // declarations. They need a diagnostic anchor while checking bodies but have
+    // no executable entry.
     let entry = match program_entry {
         Some(entry) => entry,
         None if matches!(scope, EntryScope::Initializer(_)) => entry_fallback,
-        None if publication == terminal_codec::TerminalPublication::Portable
-            && !extra_root_symbols.is_empty() =>
-        {
-            entry_fallback
-        }
+        None if is_declaration_product => entry_fallback,
         None => {
             return Err(refuse(
                 entry_fallback,
@@ -3619,7 +3632,25 @@ fn lower_from_side_tables_internal(
         .module
         .machines
         .iter()
-        .flat_map(|machine| machine.published_service_ceiling.iter().copied())
+        .flat_map(|machine| {
+            machine
+                .published_service_ceiling
+                .iter()
+                .chain(machine.published_synchronous_entries.iter())
+                .chain(
+                    machine
+                        .declared_service_reach
+                        .iter()
+                        .flat_map(|reach| reach.iter()),
+                )
+                .chain(
+                    machine
+                        .declared_synchronous_entries
+                        .iter()
+                        .flat_map(|entries| entries.iter()),
+                )
+                .copied()
+        })
         .chain(
             elaboration
                 .module

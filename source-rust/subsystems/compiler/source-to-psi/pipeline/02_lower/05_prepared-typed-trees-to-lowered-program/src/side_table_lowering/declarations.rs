@@ -150,35 +150,59 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
     let skipped_proof_data = !skipped_data_symbols.is_empty();
+    let product_has_user_sources = context.sources.is_some_and(|sources| {
+        sources.files().any(|file| {
+            file.origin == source_admission::SourceOrigin::User
+                && file.dependency_scope == source_provenance::DependencyScope::Product
+        })
+    });
+    // A declaration product has explicit roots (or only generic provider conformances /
+    // product declarations alongside a Build file) and no executable entry.
+    // Do not promote a coincidental main or entry from its source capture, and never
+    // fall back to seeding `build.omg` into a Product module.
+    let declaration_roots = entry_specialization.is_none()
+        && (!extra_root_symbols.is_empty()
+            || !provider_conformance_symbols.is_empty()
+            || (product_has_user_sources
+                && context
+                    .resolved
+                    .build_sources
+                    .contains(&context.syntax.source_id)));
     let primary_source_id = entry_specialization
         .and_then(|spec| context.prepared.specs.get(spec.zero_based_index()))
         .and_then(|entry| context.machine_source_for_symbol(entry.declaration_symbol_id))
         .and_then(|source| context.machine_decl(source))
         .map(|decl| decl.name.source_span().source_id)
         .or_else(|| {
+            let is_excluded_build = |source_id| {
+                declaration_roots && context.resolved.build_sources.contains(&source_id)
+            };
             let syntax_source_id = context.syntax.source_id;
-            let syntax_owns_root = root_items
-                .iter()
-                .any(|&h| match context.syntax.items.item(h) {
-                    Item::Machine(m) => m.name.source_span().source_id == syntax_source_id,
-                    Item::Data(d) => d.name.source_span().source_id == syntax_source_id,
-                    _ => false,
-                });
+            let syntax_owns_root = !is_excluded_build(syntax_source_id)
+                && root_items
+                    .iter()
+                    .any(|&h| match context.syntax.items.item(h) {
+                        Item::Machine(m) => m.name.source_span().source_id == syntax_source_id,
+                        Item::Data(d) => d.name.source_span().source_id == syntax_source_id,
+                        _ => false,
+                    });
             if syntax_owns_root {
                 Some(syntax_source_id)
             } else {
-                root_items
-                    .iter()
-                    .find_map(|&h| match context.syntax.items.item(h) {
+                root_items.iter().find_map(|&h| {
+                    let source_id = match context.syntax.items.item(h) {
                         Item::Machine(m) => Some(m.name.source_span().source_id),
                         Item::Data(d) => Some(d.name.source_span().source_id),
+                        Item::Trait(t) if declaration_roots => Some(t.name.source_span().source_id),
+                        Item::Conformance(c) if declaration_roots => {
+                            Some(c.trait_name.source_span().source_id)
+                        }
                         _ => None,
-                    })
+                    }?;
+                    (!is_excluded_build(source_id)).then_some(source_id)
+                })
             }
         });
-    // A declaration product has explicit roots but no executable entry.
-    // Do not promote a coincidental main or entry from its source capture.
-    let declaration_roots = entry_specialization.is_none() && !extra_root_symbols.is_empty();
     let effective_entry = if !declaration_roots && context.prepared.specialization_count() > 0 {
         entry_specialization.or_else(|| {
             for spec_slot in 0..context.prepared.specialization_count() {
@@ -462,7 +486,7 @@ pub(crate) fn lower_declarations_and_signatures(
             .to_vec();
         for sig_handle in sig_handles {
             let state_sig = context.syntax.items.state_signature(sig_handle);
-            if !state_sig.type_parameters.is_empty() {
+            if !trait_def.type_parameters.is_empty() || !state_sig.type_parameters.is_empty() {
                 if selected_service
                     && let Some(member) = context.resolved.boundary_member(sig_handle)
                 {
@@ -545,6 +569,7 @@ pub(crate) fn lower_declarations_and_signatures(
                     context.intern_service_key(super::context::ServiceKey::Declaration(owner));
                 if request.is_none()
                     && description.is_none()
+                    && !installed_selection
                     && !context
                         .build_protocols
                         .iter()

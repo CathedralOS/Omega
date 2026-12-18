@@ -91,23 +91,100 @@ pub(in crate::planning::package_review) fn reviewed_services(
         let Item::Trait(definition) = ast.root_item(handle) else {
             return Err(incomplete());
         };
-        let service_name = definition.name.as_str(ast);
-        if !definition.lifetime_parameters.is_empty()
-            || (definition.is_public
-                && !definition.type_parameters.is_empty()
-                && module.identities.text(service.identity) != Some(service_name))
-        {
+        if !definition.lifetime_parameters.is_empty() {
             return Err(incomplete());
         }
         let file = files
             .file_at(definition.name.source_span())
             .filter(|file| files.source_is_selected(file.source_id))
             .ok_or_else(incomplete)?;
-        let path = format!(
-            "{}::{}",
-            file.logical_filename().map_err(unavailable)?,
-            definition.name.as_str(ast)
-        );
+        let path = match file.logical_filename() {
+            Ok(logical) => format!("{logical}::{}", definition.name.as_str(ast)),
+            Err(_) if file.origin.is_toolchain() => definition.name.as_str(ast).to_owned(),
+            Err(reason) => return Err(unavailable(reason)),
+        };
+        let declaration = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+        let application = if !definition.type_parameters.is_empty() {
+            let service_text = module
+                .identities
+                .text(service.identity)
+                .ok_or_else(incomplete)?;
+            if service_text.starts_with("trait-application(")
+                && !service_text.ends_with(",arguments(),lifetimes())")
+                && application_identity::type_identity::validate_trait_application(service_text)
+                    .is_ok()
+            {
+                Some(PackageReviewTypeIdentity {
+                    canonical: service_text.to_owned(),
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        reviewed.push(ReviewedService {
+            id: service.id,
+            identity: PackageReviewServiceIdentity {
+                declaration,
+                application,
+            },
+        });
+    }
+    Ok(reviewed)
+}
+
+/// Join every published service in `build_module.interfaces.services` (such as
+/// `BuildRequestOperations` / `BuildBindingOperations` / `BuildFilesystemOperations`)
+/// to its unique checked boundary trait declaration in the admitted AST.
+pub(in crate::planning::package_review) fn reviewed_build_services(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    build_module: &TerminalModule,
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+) -> Result<Vec<ReviewedService>, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let mut reviewed = Vec::with_capacity(build_module.interfaces.services.len());
+    for service in &build_module.interfaces.services {
+        let incomplete = || unavailable("a checked Build service declaration");
+        if !service.parents.is_empty() {
+            return Err(unavailable("service inheritance in Build package review"));
+        }
+        let service_name = build_module
+            .identities
+            .text(service.identity)
+            .ok_or_else(incomplete)?;
+        let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+            let Item::Trait(definition) = ast.root_item(handle) else {
+                return false;
+            };
+            definition.is_boundary
+                && definition.name.as_str(ast) == service_name
+                && files
+                    .file_at(definition.name.source_span())
+                    .is_some_and(|file| {
+                        files.source_is_selected(file.source_id) && file.origin.is_toolchain()
+                    })
+        });
+        let (Some(handle), None) = (matches.next(), matches.next()) else {
+            return Err(incomplete());
+        };
+        let Item::Trait(definition) = ast.root_item(handle) else {
+            return Err(incomplete());
+        };
+        if !definition.lifetime_parameters.is_empty() || !definition.type_parameters.is_empty() {
+            return Err(incomplete());
+        }
+        let file = files
+            .file_at(definition.name.source_span())
+            .filter(|file| files.source_is_selected(file.source_id))
+            .ok_or_else(incomplete)?;
+        let path = match file.logical_filename() {
+            Ok(logical) => format!("{logical}::{}", definition.name.as_str(ast)),
+            Err(_) if file.origin.is_toolchain() => definition.name.as_str(ast).to_owned(),
+            Err(reason) => return Err(unavailable(reason)),
+        };
         let declaration = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
         reviewed.push(ReviewedService {
             id: service.id,
@@ -120,10 +197,11 @@ pub(in crate::planning::package_review) fn reviewed_services(
     Ok(reviewed)
 }
 
-/// Project pure-Omega `CheckedAdapter` selected provider plans into
+/// Project pure-Omega `CheckedAdapter` and evaluated native Build (`Import`,
+/// `Syscall`, `FunctionField`) selected provider plans into
 /// `PackagePolicyProviderPlan` records. Returns the canonical plans and the
-/// set of `ServiceId`s covered by those plans. Any native/foreign binding
-/// (`Import`, `Syscall`, `FunctionField`, `CompilerIntrinsic`) stays fail-closed.
+/// set of `ServiceId`s covered by those plans.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::planning::package_review) fn selected_provider_plans(
     declarations: &PackageDeclarations,
     files: &SourceMap,
@@ -131,6 +209,9 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
     checked: &ReviewedProduct,
     providers: &compiler::ReviewedPackageProviders,
     reviewed_services: &[ReviewedService],
+    projected_native: &super::native_bindings::ProjectedNativeBindings,
+    build_identity: &PackageReviewNominalIdentity,
+    build_callable_identity: &str,
     exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     package: PackageKeyIdentity,
     target: TargetProfile,
@@ -139,9 +220,18 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
     let ast = &syntax.ast;
     let raw_plans = providers.providers.plans().plans();
     let target_product = ProductTarget::from_canonical_name(target.target_name());
-    let active_selections: Vec<_> = checked
+    let explicit_selections: Vec<_> = checked
         .prepared
         .providers
+        .iter()
+        .filter(|selection| {
+            selection.target.is_none()
+                || (target_product.is_some() && selection.target == target_product)
+        })
+        .collect();
+    let default_selections: Vec<_> = checked
+        .prepared
+        .default_providers
         .iter()
         .filter(|selection| {
             selection.target.is_none()
@@ -173,17 +263,104 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             let trimmed = path.split('<').next().unwrap_or(path);
             trimmed.rsplit("::").next().unwrap_or(trimmed)
         }
-        let mut selection_matches = active_selections.iter().copied().filter(|selection| {
-            (selection.provider.path == plan.provider_type
-                || short_name(&selection.provider.path) == short_name(&plan.provider_type))
-                && (selection.subject.path == schema_name
-                    || short_name(&selection.subject.path) == short_name(schema_name))
+        let is_native_build_plan = plan.rows.iter().all(|row| {
+            matches!(
+                row.binding,
+                ProviderBinding::Import { .. }
+                    | ProviderBinding::Syscall { .. }
+                    | ProviderBinding::FunctionField { .. }
+            )
         });
-        let (Some(selection), None) = (selection_matches.next(), selection_matches.next()) else {
-            return Err(unavailable(format!(
-                "one active provider selection matching `{}` ({schema_name})",
-                plan.provider_type
-            )));
+        if is_native_build_plan {
+            let mut service_matches = reviewed_services.iter().filter(|service| {
+                let surface = surface_service_name_from_reviewed(service);
+                surface == schema_name
+                    || short_name(surface) == short_name(schema_name)
+                    || short_name(&service.identity.declaration.path) == short_name(schema_name)
+            });
+            let (Some(reviewed_service), None) = (service_matches.next(), service_matches.next())
+            else {
+                return Err(incomplete());
+            };
+            let schema_declaration = reviewed_service.identity.declaration.clone();
+            covered_services.push(reviewed_service.id);
+            let mut methods = Vec::with_capacity(plan.rows.len());
+            let mut rows = Vec::with_capacity(plan.rows.len());
+            for row in &plan.rows {
+                let mut requirement = schema_declaration.clone();
+                requirement.path.push_str("::");
+                requirement.path.push_str(&row.method);
+                let matched_native = projected_native
+                    .bindings
+                    .iter()
+                    .find(|binding| binding.method.requirement == requirement)
+                    .ok_or_else(incomplete)?;
+                let (projected_binding, producer) =
+                    super::native_bindings::plan_row_native_binding(
+                        &row.binding,
+                        build_identity,
+                        build_callable_identity,
+                        package,
+                        target,
+                    )?;
+                methods.push(matched_native.method.clone());
+                rows.push(PackagePolicyProviderRow {
+                    method: row.method.clone(),
+                    requirement,
+                    requirement_application: None,
+                    realization: None,
+                    native_build: Some(producer),
+                    requirement_lifetime_partition: row.requirement_lifetime_partition.clone(),
+                    admitted_same_stack_bytes: row.admitted_same_stack_bytes,
+                    binding: projected_binding,
+                    compiler_intrinsic_execution: None,
+                    installation_reach: None,
+                });
+            }
+            methods.sort_by(|left, right| left.requirement.cmp(&right.requirement));
+            rows.sort_by(|left, right| left.requirement.cmp(&right.requirement));
+            plans.push(PackagePolicyProviderPlan {
+                plan_name: plan.name.clone(),
+                realizing_package: plan.origin_package_identity.or(Some(package)),
+                schema_declaration,
+                schema_application: reviewed_service.identity.application.clone(),
+                provider_type: plan.provider_type.clone(),
+                provider_type_declaration: None,
+                provider_application: None,
+                target: plan.target.clone(),
+                methods,
+                rows,
+                grants: Vec::new(),
+            });
+            continue;
+        }
+        let matches_plan =
+            |selection: &&source_compiler::compile_product::SideTableProviderSelection| {
+                (selection.provider.path == plan.provider_type
+                    || short_name(&selection.provider.path) == short_name(&plan.provider_type))
+                    && (selection.subject.path == schema_name
+                        || short_name(&selection.subject.path) == short_name(schema_name))
+            };
+        let mut explicit_matches = explicit_selections.iter().copied().filter(matches_plan);
+        let selection = match (explicit_matches.next(), explicit_matches.next()) {
+            (Some(selection), None) => selection,
+            (None, None) => {
+                let mut default_matches = default_selections.iter().copied().filter(matches_plan);
+                let (Some(selection), None) = (default_matches.next(), default_matches.next())
+                else {
+                    return Err(unavailable(format!(
+                        "one active provider selection matching `{}` ({schema_name})",
+                        plan.provider_type
+                    )));
+                };
+                selection
+            }
+            _ => {
+                return Err(unavailable(format!(
+                    "one active provider selection matching `{}` ({schema_name})",
+                    plan.provider_type
+                )));
+            }
         };
         let mut trait_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
             syntax.resolved.item_symbol(&syntax.dense_index, handle)
@@ -209,7 +386,6 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             || !trait_def.lifetime_parameters.is_empty()
             || !trait_def.parents.is_empty()
             || !conformance_def.lifetime_parameters.is_empty()
-            || !conformance_def.type_parameters.is_empty()
             || !conformance_def.trait_lifetime_arguments.is_empty()
         {
             return Err(incomplete());
@@ -248,10 +424,10 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
         let realizing_package = plan.origin_package_identity.or(Some(package));
 
         // Record the covered ServiceId if present in `reviewed_services`.
-        if let Some(service) = reviewed_services
+        let matched_service = reviewed_services
             .iter()
-            .find(|service| service.identity.declaration == schema_declaration)
-        {
+            .find(|service| service.identity.declaration == schema_declaration);
+        if let Some(service) = matched_service {
             covered_services.push(service.id);
         }
 
@@ -302,8 +478,6 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 })?;
             if !surface_method.synchronous_invocations.is_empty()
                 || !surface_method.termination_premises.is_empty()
-                || !surface_method.entry_claims.is_empty()
-                || !surface_method.result_claims.is_empty()
                 || !surface_method.domain_memberships.is_empty()
             {
                 return Err(unavailable(format!(
@@ -494,11 +668,11 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 },
                 parameter_count: surface_method.parameter_count,
                 parameter_type_identities,
-                entry_claims: Vec::new(),
+                entry_claims: surface_method.entry_claims.clone(),
                 has_result: surface_method.has_result,
                 result_type_identity,
                 domain_memberships: Vec::new(),
-                result_claims: Vec::new(),
+                result_claims: surface_method.result_claims.clone(),
                 service_reach: surface_method.service_reach.clone(),
                 synchronous_invocations: Vec::new(),
                 may_suspend: surface_method.may_suspend,
@@ -531,7 +705,8 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             plan_name: plan.name.clone(),
             realizing_package,
             schema_declaration,
-            schema_application: None,
+            schema_application: matched_service
+                .and_then(|service| service.identity.application.clone()),
             provider_type: plan.provider_type.clone(),
             provider_type_declaration: Some(provider_declaration),
             provider_application: None,

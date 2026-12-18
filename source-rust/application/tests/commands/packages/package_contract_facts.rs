@@ -631,3 +631,234 @@ fn review_retains_scalar_float_and_layout_derived_public_constants() {
     // Negative twin: overflowing integer constant stays fail-closed.
     review_signature("public const TOO_BIG: u8 = 300;", false);
 }
+
+#[test]
+fn review_retains_target_native_binding_and_opaque_representation() {
+    let api = r#"use {omega}/language/core/memory/representation.omg;
+        public boundary data Handle;
+        public data HandleWord { raw: u32; }
+        public HandleRepr satisfies |representation|::OpaqueRepresentation<Handle, HandleWord> {}
+        public boundary trait NativeHandles {
+            machine make(seed: u32) -> Handle reaches none;
+            machine value(handle: Handle) -> u32 reaches none;
+        }
+        public machine roundtrip() -> u32 reaches NativeHandles invokes NativeHandles {
+            let handle: Handle = NativeHandles::make(7);
+            NativeHandles::value(handle)
+        }"#;
+    let build = r#"use api.omg as app;
+        use {omega}/language/core/process/external_binding.omg as native;
+        machine build(plan: @mutable BuildPlan) {
+            plan.product = BuildProduct::Package { name: "native_handle_pkg" };
+            Build::select_representation::<|app|::Handle, |app|::HandleRepr>(plan);
+            Build::bind_native::<|app|::NativeHandles::make>(plan, linux_x86_64,
+                |native|::ForeignBinding::DllImport {
+                    import: |native|::DllImport::ElfVersioned {
+                        object: "libc.so.6",
+                        symbol: "make_handle",
+                        version: "GLIBC_2.2.5",
+                    },
+                });
+            Build::bind_native::<|app|::NativeHandles::value>(plan, linux_x86_64,
+                |native|::ForeignBinding::DllImport {
+                    import: |native|::DllImport::ElfVersioned {
+                        object: "libc.so.6",
+                        symbol: "handle_value",
+                        version: "GLIBC_2.2.5",
+                    },
+                });
+        }"#;
+    let (accepted, diagnostic) = project::check(
+        "review-native-binding-and-opaque",
+        &[("build.omg", build), ("api.omg", api)],
+        &[
+            "packages",
+            "update",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--project",
+            ".",
+            "--dangerously-accept-all",
+        ],
+    );
+    assert!(accepted, "{diagnostic}");
+
+    // Negative twin: binding only macos_arm64 leaves linux_x86_64 unprovided and fails closed.
+    let wrong_target_build = r#"use api.omg as app;
+        use {omega}/language/core/process/external_binding.omg as native;
+        machine build(plan: @mutable BuildPlan) {
+            plan.product = BuildProduct::Package { name: "native_handle_wrong_target" };
+            Build::select_representation::<|app|::Handle, |app|::HandleRepr>(plan);
+            Build::bind_native::<|app|::NativeHandles::make>(plan, macos_arm64,
+                |native|::ForeignBinding::DllImport {
+                    import: |native|::DllImport::MachODylibSymbol {
+                        install_name: "/usr/lib/libSystem.B.dylib",
+                        symbol: "_make_handle",
+                    },
+                });
+            Build::bind_native::<|app|::NativeHandles::value>(plan, macos_arm64,
+                |native|::ForeignBinding::DllImport {
+                    import: |native|::DllImport::MachODylibSymbol {
+                        install_name: "/usr/lib/libSystem.B.dylib",
+                        symbol: "_handle_value",
+                    },
+                });
+        }"#;
+    let (accepted, _diagnostic) = project::check(
+        "review-native-binding-wrong-target",
+        &[("build.omg", wrong_target_build), ("api.omg", api)],
+        &[
+            "packages",
+            "update",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--project",
+            ".",
+            "--dangerously-accept-all",
+        ],
+    );
+    assert!(!accepted);
+}
+
+#[test]
+fn review_retains_generic_const_provider_package_without_build_leak() {
+    let provider = r#"public boundary trait Reading<const Tag: u64> {
+            machine total() -> u64 reaches none ensures result >= 1000u64;
+        }
+        FirstReading<T, const Tag: u64> satisfies Reading<Tag> {
+            machine total() -> u64 ensures result >= 1000u64 {
+                match Tag { 17u64 -> 1100u64, _ -> 1129u64 }
+            }
+        }
+        data Holder<T> { value: T; }"#;
+    let build = r#"use provider.omg;
+        machine build(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Package { name: "generic_reading_provider" };
+            configure::<17u64>(builder);
+        }
+        machine configure<const Tag: u64>(builder: @mutable BuildPlan) {
+            Build::select_provider::<|provider|::Reading<Tag>, |provider|::FirstReading<[|provider|::Holder<u64>; 2], Tag>>(builder, linux_x86_64);
+        }"#;
+    let (accepted, diagnostic) = project::check(
+        "review-generic-const-provider-package",
+        &[("build.omg", build), ("provider.omg", provider)],
+        &[
+            "packages",
+            "update",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--project",
+            ".",
+        ],
+    );
+    assert!(accepted, "{diagnostic}");
+
+    // Negative twin: a generic provider violating its trait ensures contract fails closed.
+    let bad_provider = r#"public boundary trait Reading<const Tag: u64> {
+            machine total() -> u64 reaches none ensures result >= 1000u64;
+        }
+        BadReading<const Tag: u64> satisfies Reading<Tag> {
+            machine total() -> u64 ensures result >= 1000u64 { 5u64 }
+        }
+        public machine check() -> u64 { BadReading::<17u64>::total() }"#;
+    let bad_build = r#"use provider.omg;
+        machine build(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Package { name: "generic_reading_provider_bad" };
+            Build::select_provider::<|provider|::Reading<17u64>, |provider|::BadReading<17u64>>(builder, linux_x86_64);
+        }"#;
+    let (accepted, _diagnostic) = project::check(
+        "review-generic-const-provider-bad",
+        &[("build.omg", bad_build), ("provider.omg", bad_provider)],
+        &[
+            "packages",
+            "update",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--project",
+            ".",
+        ],
+    );
+    assert!(!accepted);
+}
+
+#[test]
+fn review_retains_build_service_declarations_with_dependency_build_ops() {
+    let dep_build = r#"use api.omg as leaf;
+        machine build(plan: @mutable BuildPlan) {
+            plan.product = BuildProduct::Package { name: "leaf_dep" };
+            Build::select_provider::<|leaf|::LeafOp, |leaf|::LeafProvider>(plan, linux_x86_64);
+        }"#;
+    let dep_api = r#"public boundary trait LeafOp {
+            machine ping() -> u64 reaches none;
+        }
+        public LeafProvider satisfies LeafOp {
+            machine ping() -> u64 { 42u64 }
+        }"#;
+    let root_build = r#"use {leaf_dep}/api.omg as leaf;
+        use {omega}/build/dependency.omg;
+        machine build(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Package { name: "root_with_build_service" };
+            mutable dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+            |dependency|::with_alias(@mutable dep, "leaf_dep");
+            let reach: [BoundaryServiceReference; 1] = [Build::service::<|leaf|::LeafOp>(builder)];
+            let reg: DependencyRegistration = |dependency|::add(builder, dep, @reach[..]);
+            Build::select_provider::<|leaf|::LeafOp, |leaf|::LeafProvider>(builder, linux_x86_64);
+        }"#;
+    let root_api = r#"use {leaf_dep}/api.omg as leaf;
+        public machine call_leaf() -> u64 reaches |leaf|::LeafOp {
+            |leaf|::LeafOp::ping()
+        }"#;
+    let (accepted, diagnostic) = project::check(
+        "review-build-service-declarations",
+        &[
+            ("build.omg", root_build),
+            ("api.omg", root_api),
+            ("dep/build.omg", dep_build),
+            ("dep/api.omg", dep_api),
+        ],
+        &[
+            "packages",
+            "update",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--project",
+            ".",
+        ],
+    );
+    assert!(accepted, "{diagnostic}");
+
+    // Negative twin: calling an unprovided boundary trait fails closed.
+    let unprovided_root_api = r#"use {leaf_dep}/api.omg as leaf;
+        public boundary trait ExtraOp {
+            machine ping() -> u64 reaches none;
+        }
+        public machine call_leaf() -> u64 reaches |leaf|::LeafOp, ExtraOp {
+            let first: u64 = |leaf|::LeafOp::ping();
+            let second: u64 = ExtraOp::ping();
+            first + second
+        }"#;
+    let (accepted, _diagnostic) = project::check(
+        "review-build-service-unprovided",
+        &[
+            ("build.omg", root_build),
+            ("api.omg", unprovided_root_api),
+            ("dep/build.omg", dep_build),
+            ("dep/api.omg", dep_api),
+        ],
+        &[
+            "packages",
+            "update",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--project",
+            ".",
+        ],
+    );
+    assert!(!accepted);
+}

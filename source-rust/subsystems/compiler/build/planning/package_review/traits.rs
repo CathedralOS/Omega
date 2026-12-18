@@ -44,11 +44,21 @@ pub(super) fn trait_shape(
     let raw_parameters = syntax.items.type_parameters(definition.type_parameters);
     let mut type_parameters = Vec::with_capacity(raw_parameters.len());
     for parameter in raw_parameters {
-        let TypeParameterKind::Type = parameter.kind else {
-            return Err(incomplete());
+        let kind = match parameter.kind {
+            TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
+            TypeParameterKind::Const { type_reference } => {
+                let canonical = callables::declared_type(
+                    declarations,
+                    files,
+                    type_reference,
+                    Some(&identity.path),
+                )?;
+                PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
+            }
+            _ => return Err(incomplete()),
         };
         type_parameters.push(PackagePolicyTypeParameter {
-            kind: PackagePolicyTypeParameterKind::Type,
+            kind,
             bounds: PackageReviewDataProperties {
                 multiplicity: parameter.bounds.multiplicity,
             },
