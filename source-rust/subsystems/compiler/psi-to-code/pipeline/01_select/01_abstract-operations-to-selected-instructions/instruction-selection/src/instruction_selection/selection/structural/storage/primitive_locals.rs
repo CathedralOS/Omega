@@ -353,11 +353,18 @@ fn read_from_fragments(
         .copied()
         .ok_or_else(invalid)?;
     let rel_bytes = byte_offset - fragment.byte_offset;
-    let (word_reg, shift_bytes) = if builder.registers[fragment.register.0 as usize].class
-        != builder.class
+    let needs_extract = builder.registers[fragment.register.0 as usize].class != builder.class
         && fragment.byte_size == 16
-        && rel_bytes / 8 == (rel_bytes + shape.byte_size - 1) / 8
-    {
+        && rel_bytes / 8 == (rel_bytes + shape.byte_size - 1) / 8;
+    let shift_bytes = if needs_extract {
+        rel_bytes & 7
+    } else {
+        rel_bytes
+    };
+    let needs_shift = shift_bytes != 0;
+    let needs_mask = shape.byte_size != 8 && shift_bytes + shape.byte_size != 8;
+    let direct_result = !needs_storage_load_normalization(definition.scalar_type);
+    let word_reg = if needs_extract {
         let (extract_kind, extract_key) = if rel_bytes < 8 {
             (
                 selected_instructions::SelectedInstructionKind::PackedToGpr64,
@@ -377,6 +384,21 @@ fn read_from_fragments(
                     .ok_or_else(invalid)?,
             )
         };
+        if direct_result && !needs_shift && !needs_mask {
+            let output = builder.register(
+                definition.value,
+                definition.definition_site,
+                definition.scalar_type,
+            )?;
+            let provenance = operation_provenance(row, vec![definition.value]);
+            builder.emit(
+                extract_kind,
+                extract_key,
+                &[fragment.register, output],
+                provenance,
+            )?;
+            return Ok(output);
+        }
         let half = super::super::transport_register(
             builder,
             place,
@@ -388,12 +410,22 @@ fn read_from_fragments(
             &[fragment.register, half],
             super::super::provenance(row),
         )?;
-        (half, rel_bytes & 7)
+        half
     } else {
-        (fragment.register, rel_bytes)
+        fragment.register
     };
-    let shifted = if shift_bytes == 0 {
+    let shifted = if !needs_shift {
         word_reg
+    } else if direct_result && !needs_mask {
+        return super::super::fragmented_scalar::shift_into(
+            builder,
+            row,
+            place,
+            word_reg,
+            u64::from(shift_bytes) * 8,
+            false,
+            Some(definition),
+        );
     } else {
         super::super::fragmented_scalar::shift(
             builder,
@@ -404,8 +436,17 @@ fn read_from_fragments(
             false,
         )?
     };
-    let bits = if shape.byte_size == 8 || shift_bytes + shape.byte_size == 8 {
+    let bits = if !needs_mask {
         shifted
+    } else if direct_result {
+        return super::super::fragmented_scalar::mask_low_bits_into(
+            builder,
+            row,
+            place,
+            shifted,
+            u64::from(shape.byte_size) * 8,
+            Some(definition),
+        );
     } else {
         super::super::fragmented_scalar::mask_low_bits(
             builder,
@@ -415,7 +456,7 @@ fn read_from_fragments(
             u64::from(shape.byte_size) * 8,
         )?
     };
-    if needs_storage_load_normalization(definition.scalar_type) {
+    if !direct_result {
         if row.ownership.is_empty() {
             builder.pending_provenance.operations.push(row.operation);
             builder.pending_provenance.values.push(definition.value);

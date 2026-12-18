@@ -1729,14 +1729,28 @@ pub(super) fn dce_and_copy_prop_with_policy(
         + 1;
     let mut reg_class_table = vec![None::<RegisterClassId>; max_vreg];
     let mut scalar_type_table = vec![None::<ScalarType>; max_vreg];
+    let mut has_source_value_table = vec![false; max_vreg];
     for r in &function.virtual_registers {
         let idx = r.id.0 as usize;
         reg_class_table[idx] = Some(r.class);
         scalar_type_table[idx] = Some(r.scalar_type);
+        has_source_value_table[idx] = matches!(
+            r.origin,
+            VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+                | VirtualRegisterOrigin::InstructionResult { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        );
     }
     let reg_class_of = |v: VirtualRegisterId| reg_class_table.get(v.0 as usize).copied().flatten();
     let scalar_type_of =
         |v: VirtualRegisterId| scalar_type_table.get(v.0 as usize).copied().flatten();
+    let has_source_value = |v: VirtualRegisterId| {
+        has_source_value_table
+            .get(v.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    };
     let mut hard_fixed_vregs = vec![false; max_vreg];
     for inst in function.blocks.iter().flat_map(block_instructions) {
         for op in &inst.operands {
@@ -2743,6 +2757,22 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                 }
                             }
                         }
+                        let is_exact_arithmetic = matches!(
+                            inst.kind,
+                            SelectedInstructionKind::ExactAddI64 { .. }
+                                | SelectedInstructionKind::ExactSubtractI64 { .. }
+                                | SelectedInstructionKind::ExactMultiplyI64 { .. }
+                                | SelectedInstructionKind::ExactAddI64Immediate { .. }
+                                | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+                                | SelectedInstructionKind::ExactMultiplyI64Immediate { .. }
+                                | SelectedInstructionKind::ExactDivideU64 { .. }
+                                | SelectedInstructionKind::ExactDivideI64 { .. }
+                                | SelectedInstructionKind::ExactRemainderU64 { .. }
+                                | SelectedInstructionKind::ExactRemainderI64 { .. }
+                                | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+                                | SelectedInstructionKind::ExactShiftRightI64 { .. }
+                                | SelectedInstructionKind::ExactShiftRightU64 { .. }
+                        );
                         for (op_pos, op) in inst.operands.iter_mut().enumerate() {
                             let is_tied_source = if op_pos < 64 {
                                 (tied_mask & (1u64 << op_pos)) != 0
@@ -2754,6 +2784,9 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                 && op.tied_to.is_none()
                                 && !is_tied_source
                                 && let Some(&rep) = copy_map.get(op.virtual_register.0)
+                                && (!is_exact_arithmetic
+                                    || !has_source_value(op.virtual_register)
+                                    || has_source_value(rep))
                             {
                                 op.virtual_register = rep;
                                 changed = true;
@@ -4404,6 +4437,250 @@ mod liveness_worklist_tests {
                 .instructions
                 .iter()
                 .any(|i| i.kind == SelectedInstructionKind::CompareI64Zero)
+        );
+    }
+
+    #[test]
+    fn copy_prop_preserves_field_source_value_on_exact_arithmetic() {
+        use optimization_core::AcceptedObligationFactIdentity;
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::SelectedFunctionContracts;
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ObligationId, PlaceId, ValueId,
+        };
+        let env = baseline_target_register_environment(target::NativeTarget::linux_x64())
+            .expect("x86_64 register environment");
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let place = PlaceId::new(1).unwrap();
+        let field_value = ValueId::new(1).unwrap();
+        let param_value = ValueId::new(2).unwrap();
+        let param_copy_value = ValueId::new(3).unwrap();
+        let exact_sum_value = ValueId::new(4).unwrap();
+        let wrap_sum_value = ValueId::new(5).unwrap();
+
+        let use_op = |operand, virtual_register| SelectedOperand {
+            operand,
+            virtual_register,
+            access: RegisterOperandAccess::Use,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let def_op = |operand, virtual_register| SelectedOperand {
+            operand,
+            virtual_register,
+            access: RegisterOperandAccess::Def,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+
+        let v_abi_frag = VirtualRegisterId(0);
+        let v_field_copy = VirtualRegisterId(1);
+        let v_entry_param = VirtualRegisterId(2);
+        let v_param_copy = VirtualRegisterId(3);
+        let v_exact_sum = VirtualRegisterId(4);
+        let v_wrap_sum = VirtualRegisterId(5);
+
+        let block = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                // CopyI64 from AbiTransport (no source_value) -> InstructionResult (field_value)
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::CopyI64,
+                    constraint: keys.copy_i64,
+                    operands: vec![use_op(0, v_abi_frag), def_op(1, v_field_copy)],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                // CopyI64 from EntryParameter (param_value) -> InstructionResult (param_copy_value)
+                SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::CopyI64,
+                    constraint: keys.copy_i64,
+                    operands: vec![use_op(0, v_entry_param), def_op(1, v_param_copy)],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                // ExactAddI64(v_field_copy, v_param_copy -> v_exact_sum):
+                // - v_field_copy must NOT be replaced by v_abi_frag (no source_value)
+                // - v_param_copy SHOULD be replaced by v_entry_param (has source_value)
+                SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::ExactAddI64 {
+                        obligation: ObligationId::new(1).unwrap(),
+                        accepted_fact: AcceptedObligationFactIdentity::from_bytes([7u8; 32]),
+                    },
+                    constraint: keys.add_i64,
+                    operands: vec![
+                        use_op(0, v_field_copy),
+                        use_op(1, v_param_copy),
+                        def_op(2, v_exact_sum),
+                    ],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                // Non-exact BitwiseXorI64(v_field_copy, v_exact_sum -> v_wrap_sum):
+                // - v_field_copy SHOULD still be replaced by v_abi_frag
+                SelectedInstruction {
+                    id: SelectedInstructionId(4),
+                    kind: SelectedInstructionKind::BitwiseXorI64,
+                    constraint: keys.add_i64,
+                    operands: vec![
+                        use_op(0, v_field_copy),
+                        use_op(1, v_exact_sum),
+                        def_op(2, v_wrap_sum),
+                    ],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: keys.return_unit,
+                    operands: vec![use_op(0, v_wrap_sum)],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        };
+
+        let mut function = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                structural_block_parameters: vec![],
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: v_abi_frag,
+                        class: gpr,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::AbiTransport {
+                            instruction: SelectedInstructionId(0),
+                            place,
+                            byte_offset: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: v_field_copy,
+                        class: gpr,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(1),
+                            source_value: field_value,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: v_entry_param,
+                        class: gpr,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: param_value,
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: v_param_copy,
+                        class: gpr,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(2),
+                            source_value: param_copy_value,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: v_exact_sum,
+                        class: gpr,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(3),
+                            source_value: exact_sum_value,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: v_wrap_sum,
+                        class: gpr,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(4),
+                            source_value: wrap_sum_value,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![block].into(),
+        };
+
+        dce_and_copy_prop(
+            &mut function,
+            &SlotMap::new(),
+            &FlatSet::new(),
+            &FlatMap::new(),
+            |_| false,
+            |_| false,
+        );
+
+        let exact_add = function.blocks[0]
+            .instructions
+            .iter()
+            .find(|inst| matches!(inst.kind, SelectedInstructionKind::ExactAddI64 { .. }))
+            .expect("ExactAddI64 must survive");
+        assert_eq!(
+            exact_add.operands[0].virtual_register, v_field_copy,
+            "copy propagation must not strip field source_value from ExactAddI64"
+        );
+        assert_eq!(
+            exact_add.operands[1].virtual_register, v_entry_param,
+            "copy propagation should still forward source_value-bearing copies into ExactAddI64"
+        );
+        let wrap_add = function.blocks[0]
+            .instructions
+            .iter()
+            .find(|inst| inst.kind == SelectedInstructionKind::BitwiseXorI64)
+            .expect("BitwiseXorI64 must survive");
+        assert_eq!(
+            wrap_add.operands[0].virtual_register, v_abi_frag,
+            "copy propagation should still forward AbiTransport copies into non-exact BitwiseXorI64"
         );
     }
 }

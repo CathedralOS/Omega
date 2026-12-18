@@ -107,13 +107,35 @@ pub(crate) fn shift(
     count: u64,
     left: bool,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    shift_into(builder, row, place, input, count, left, None)
+}
+
+pub(crate) fn shift_into(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: PlaceId,
+    input: VirtualRegisterId,
+    count: u64,
+    left: bool,
+    destination: Option<legalized_operations::LegalizedValueDefinition>,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
     if count == 0 {
         return Ok(input);
     }
     if count >= 64 {
         return Err(invalid());
     }
-    let output = transport_register(builder, place, 0)?;
+    let (output, inst_provenance) = match destination {
+        Some(definition) => (
+            builder.register(
+                definition.value,
+                definition.definition_site,
+                definition.scalar_type,
+            )?,
+            super::super::operation_provenance(row, vec![definition.value]),
+        ),
+        None => (transport_register(builder, place, 0)?, provenance(row)),
+    };
     let kind = if left {
         SelectedInstructionKind::ShiftLeftI64Immediate { shift: count as u8 }
     } else {
@@ -123,7 +145,7 @@ pub(crate) fn shift(
         kind,
         builder.constraints.keys.extend_integer_word,
         &[input, output],
-        provenance(row),
+        inst_provenance,
     )?;
     Ok(output)
 }
@@ -134,6 +156,17 @@ pub(crate) fn mask_low_bits(
     place: PlaceId,
     input: VirtualRegisterId,
     width: u64,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    mask_low_bits_into(builder, row, place, input, width, None)
+}
+
+pub(crate) fn mask_low_bits_into(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: PlaceId,
+    input: VirtualRegisterId,
+    width: u64,
+    destination: Option<legalized_operations::LegalizedValueDefinition>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     if width == 64 {
         return Ok(input);
@@ -155,17 +188,42 @@ pub(crate) fn mask_low_bits(
         _ => None,
     };
     if let Some(kind) = unary_kind {
-        let output = transport_register(builder, place, 0)?;
+        let (output, inst_provenance) = match destination {
+            Some(definition) => (
+                builder.register(
+                    definition.value,
+                    definition.definition_site,
+                    definition.scalar_type,
+                )?,
+                super::super::operation_provenance(row, vec![definition.value]),
+            ),
+            None => (transport_register(builder, place, 0)?, provenance(row)),
+        };
         let key = if matches!(kind, SelectedInstructionKind::BitwiseAndI64Mask { .. }) {
             builder.constraints.keys.extend_integer_word
         } else {
             builder.constraints.keys.copy_i64
         };
-        builder.emit(kind, key, &[input, output], provenance(row))?;
+        builder.emit(kind, key, &[input, output], inst_provenance)?;
         return Ok(output);
     }
     let mask_bits = mask(width)?;
     let mask_reg = constant(builder, row, place, mask_bits)?;
+    if let Some(definition) = destination {
+        let output = builder.register(
+            definition.value,
+            definition.definition_site,
+            definition.scalar_type,
+        )?;
+        let constraint = builder.word_binary_constraint(SelectedInstructionKind::BitwiseAndI64)?;
+        builder.emit(
+            SelectedInstructionKind::BitwiseAndI64,
+            constraint,
+            &[input, mask_reg, output],
+            super::super::operation_provenance(row, vec![definition.value]),
+        )?;
+        return Ok(output);
+    }
     binary(
         builder,
         row,

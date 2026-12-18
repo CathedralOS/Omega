@@ -31,9 +31,7 @@ optimization-core = { path = "../../representations/optimization-records" }
 abstract-operations = { path = "../../representations/abstract-operations" }
 optimization-unit-semantics = { path = "../../representations/abstract-operations/optimization-unit-semantics" }
 target-operations = { path = "../../representations/target-operations" }
+calling-conventions = { path = "../../targets/calling-conventions" }
 terminal-codec = { path = "../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../psi" }
 terminal-semantics = { path = "../../../psi/semantics" }
-
-[dev-dependencies]
-calling-conventions = { path = "../../targets/calling-conventions" }

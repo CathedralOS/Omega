@@ -74,13 +74,6 @@ framework or a list of unimplemented features.
 10. **Verifying costs more than writing.** You waited longer than you worked.
 
 ## Entries
-### Exact arithmetic loses the identity of a register-backed field read
-- Category: Re-deriving.
-- Where: [Fragment reads](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/structural/storage/primitive_locals.rs#L427), [copy propagation](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/cleanup/cleanup.rs#L2756), [operand audit](source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport.rs#L3150)
-- Saw: At `30a44272f43` on macOS arm64, pass a two-`u32` record by value and return `(pair.first % 65521u32) +% (pair.second % 65521u32)`. Selection passes an ABI register to each exact remainder without a source value ID. The image driver also loses a `u64` field read before an exact add. Both failures precede inlining and occur with aggregate sharing disabled.
-- Cost: `omega build --every-validator` rejects the image driver. Preserving a typed copy at selection alone still loses the field binding during structural rewrites. Carry the field identity through substitutions and reject a different field or storage version.
-- Reported: 2026-12-17, Codex, while measuring TIFF Predictor 2
-
 ### Reviewing the bundled system package blocks unrelated console samples
 - Category: Verifying costs more than writing.
 - Where: [Callback admission](source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs#L528) and [package review](source-rust/subsystems/package-manager/review/package_change/error.rs#L37)
