@@ -174,17 +174,24 @@ public machine classify_definition_dispatch(
     }
 }
 
-machine check_order_loop(
-    def_indices: [u64; 8],
-    lit_present: [bool; 8],
-    lit_indices: [u64; 8],
-    count: u64,
-    idx: u64,
-    rem: u64
+const I64_MIN_128: i128 = -9223372036854775808i128;
+const I64_MAX_128: i128 = 9223372036854775807i128;
+
+data CheckedI64 [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine check_order_slice_loop(
+    def_indices: @[u64],
+    lit_present: @[bool],
+    lit_indices: @[u64],
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires def_indices.length == lit_present.length && def_indices.length == lit_indices.length && idx <= def_indices.length
+    terminates by def_indices.length - idx
 {
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+    transition idx == def_indices.length {
         true -> ORDER_OK,
         false -> {
             let cur_def: u64 = def_indices[idx];
@@ -196,7 +203,7 @@ machine check_order_loop(
                         false -> {
                             transition lit_present[idx] && lit_indices[idx] >= cur_def {
                                 true -> ORDER_LITERAL_NOT_PRIOR,
-                                false -> check_order_loop(def_indices, lit_present, lit_indices, count, idx + 1u64, rem - 1u64)
+                                false -> check_order_slice_loop(def_indices, lit_present, lit_indices, idx + 1u64)
                             }
                         }
                     }
@@ -204,11 +211,23 @@ machine check_order_loop(
                 false -> {
                     transition lit_present[idx] && lit_indices[idx] >= cur_def {
                         true -> ORDER_LITERAL_NOT_PRIOR,
-                        false -> check_order_loop(def_indices, lit_present, lit_indices, count, idx + 1u64, rem - 1u64)
+                        false -> check_order_slice_loop(def_indices, lit_present, lit_indices, idx + 1u64)
                     }
                 }
             }
         }
+    }
+}
+
+// Unbounded slice-backed canonical definition order + prior literal axiom checks.
+public machine check_definition_chain_order_slices(
+    def_indices: @[u64],
+    lit_present: @[bool],
+    lit_indices: @[u64]
+) -> u64 {
+    transition def_indices.length != lit_present.length || def_indices.length != lit_indices.length {
+        true -> ORDER_LITERAL_COUNT_MISMATCH,
+        false -> check_order_slice_loop(def_indices, lit_present, lit_indices, 0u64)
     }
 }
 
@@ -225,60 +244,56 @@ public machine check_definition_chain_order(
         false -> {
             transition def_count > 8u64 {
                 true -> ORDER_NON_CANONICAL,
-                false -> check_order_loop(def_indices, lit_present, lit_indices, def_count, 0u64, 8u64)
+                false -> check_definition_chain_order_slices(@def_indices[0u64..def_count], @lit_present[0u64..def_count], @lit_indices[0u64..def_count])
             }
         }
     }
 }
 
-machine safe_add_bounded(
+machine checked_add_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
-        true -> {
-            a + b
-        },
-        false -> 0i64
+) -> CheckedI64 {
+    let sum: i128 = (a as i128) + (b as i128);
+    transition sum >= I64_MIN_128 && sum <= I64_MAX_128 {
+        true -> CheckedI64 { ok: true, value: sum as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
     }
 }
 
-machine safe_sub_bounded(
+machine checked_sub_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
-        true -> {
-            a - b
-        },
-        false -> 0i64
+) -> CheckedI64 {
+    let diff: i128 = (a as i128) - (b as i128);
+    transition diff >= I64_MIN_128 && diff <= I64_MAX_128 {
+        true -> CheckedI64 { ok: true, value: diff as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
     }
 }
 
-machine safe_mul_bounded(
+machine checked_mul_i64(
     a: i64,
     b: i64
-) -> i64 {
-    transition a >= -1000i64 && a <= 1000i64 && b >= -1000i64 && b <= 1000i64 {
-        true -> {
-            a * b
-        },
-        false -> 0i64
+) -> CheckedI64 {
+    let prod: i128 = (a as i128) * (b as i128);
+    transition prod >= I64_MIN_128 && prod <= I64_MAX_128 {
+        true -> CheckedI64 { ok: true, value: prod as i64 },
+        false -> CheckedI64 { ok: false, value: 0i64 }
     }
 }
 
-machine fold_chain_loop(
-    step_kinds: [u64; 8],
-    literals: [i64; 8],
-    count: u64,
+machine fold_chain_slice_loop(
+    step_kinds: @[u64],
+    literals: @[i64],
     idx: u64,
     coeff: i64,
-    off: i64,
-    rem: u64
+    off: i64
 ) -> AffineFoldResult
-    terminates by rem
+    requires step_kinds.length == literals.length && idx <= step_kinds.length
+    terminates by step_kinds.length - idx
 {
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+    transition idx == step_kinds.length {
         true -> AffineFoldResult {
                 status: CHAIN_OK,
                 coefficient: coeff,
@@ -298,50 +313,44 @@ machine fold_chain_loop(
                 false -> {
                     transition kind == STEP_ADD || kind == STEP_WRAPPING_ADD || kind == STEP_SATURATING_ADD {
                         true -> {
-                            transition off < -10000i64 || off > 10000i64 || lit < -10000i64 || lit > 10000i64 {
-                                true -> AffineFoldResult {
+                            let next_off: CheckedI64 = checked_add_i64(off, lit);
+                            transition next_off.ok {
+                                false -> AffineFoldResult {
                                         status: CHAIN_OVERFLOW,
                                         coefficient: coeff,
                                         offset: off,
                                         steps: idx
                                     },
-                                false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, safe_add_bounded(off, lit), rem - 1u64)
+                                true -> fold_chain_slice_loop(step_kinds, literals, idx + 1u64, coeff, next_off.value)
                             }
                         },
                         false -> {
                             transition kind == STEP_SUBTRACT || kind == STEP_WRAPPING_ADD_BACKWARD {
                                 true -> {
-                                    transition off < -10000i64 || off > 10000i64 || lit < -10000i64 || lit > 10000i64 {
-                                        true -> AffineFoldResult {
+                                    let next_off: CheckedI64 = checked_sub_i64(off, lit);
+                                    transition next_off.ok {
+                                        false -> AffineFoldResult {
                                                 status: CHAIN_OVERFLOW,
                                                 coefficient: coeff,
                                                 offset: off,
                                                 steps: idx
                                             },
-                                        false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, safe_sub_bounded(off, lit), rem - 1u64)
+                                        true -> fold_chain_slice_loop(step_kinds, literals, idx + 1u64, coeff, next_off.value)
                                     }
                                 },
                                 false -> {
                                     transition kind == STEP_MULTIPLY {
                                         true -> {
-                                            transition coeff < -1000i64 || coeff > 1000i64 || off < -1000i64 || off > 1000i64 || lit < -1000i64
-                                                    || lit > 1000i64 {
-                                                true -> AffineFoldResult {
+                                            let next_coeff: CheckedI64 = checked_mul_i64(coeff, lit);
+                                            let next_off: CheckedI64 = checked_mul_i64(off, lit);
+                                            transition next_coeff.ok && next_off.ok {
+                                                false -> AffineFoldResult {
                                                         status: CHAIN_OVERFLOW,
                                                         coefficient: coeff,
                                                         offset: off,
                                                         steps: idx
                                                     },
-                                                false ->
-                                                    fold_chain_loop(
-                                                        step_kinds,
-                                                        literals,
-                                                        count,
-                                                        idx + 1u64,
-                                                        safe_mul_bounded(coeff, lit),
-                                                        safe_mul_bounded(off, lit),
-                                                        rem - 1u64
-                                                    )
+                                                true -> fold_chain_slice_loop(step_kinds, literals, idx + 1u64, next_coeff.value, next_off.value)
                                             }
                                         },
                                         false -> {
@@ -354,13 +363,13 @@ machine fold_chain_loop(
                                                                 offset: off,
                                                                 steps: idx
                                                             },
-                                                        false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, off, rem - 1u64)
+                                                        false -> fold_chain_slice_loop(step_kinds, literals, idx + 1u64, coeff, off)
                                                     }
                                                 },
                                                 false -> {
                                                     transition kind == STEP_SHIFT_LEFT || kind == STEP_SHIFT_RIGHT {
-                                                        true -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, 1i64, 0i64, rem - 1u64),
-                                                        false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, off, rem - 1u64)
+                                                        true -> fold_chain_slice_loop(step_kinds, literals, idx + 1u64, 1i64, 0i64),
+                                                        false -> fold_chain_slice_loop(step_kinds, literals, idx + 1u64, coeff, off)
                                                     }
                                                 }
                                             }
@@ -373,6 +382,22 @@ machine fold_chain_loop(
                 }
             }
         }
+    }
+}
+
+// Unbounded slice-backed `(coefficient, offset)` affine chain fold over full exact `i64` range.
+public machine evaluate_affine_chain_slices(
+    step_kinds: @[u64],
+    literals: @[i64]
+) -> AffineFoldResult {
+    transition step_kinds.length != literals.length {
+        true -> AffineFoldResult {
+                status: CHAIN_OVERFLOW,
+                coefficient: 1i64,
+                offset: 0i64,
+                steps: 0u64
+            },
+        false -> fold_chain_slice_loop(step_kinds, literals, 0u64, 1i64, 0i64)
     }
 }
 
@@ -389,6 +414,6 @@ public machine evaluate_affine_chain(
                 offset: 0i64,
                 steps: 0u64
             },
-        false -> fold_chain_loop(step_kinds, literals, count, 0u64, 1i64, 0i64, 8u64)
+        false -> evaluate_affine_chain_slices(@step_kinds[0u64..count], @literals[0u64..count])
     }
 }
