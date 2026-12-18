@@ -36,9 +36,11 @@ use crate::BuildCanonicalSourceMetadataIdentity;
 use build_consent::build_output::{
     BuildStagedOutputTree, CapturedBuildSourceInput, capture, empty,
 };
+#[cfg(test)]
+use build_consent::filesystem_authority::FilesystemSponsorEntry;
 use build_consent::filesystem_authority::{
     FilesystemGrantRoot, FilesystemGrantRootIdentity, FilesystemMetadataLayout, FilesystemSponsor,
-    FilesystemSponsorEntry, FsGrants,
+    FsGrants,
 };
 use diagnostics::Diagnostic;
 use std::path::{Path, PathBuf};
@@ -144,11 +146,13 @@ fn overlap_key(path: &Path) -> PathBuf {
     key
 }
 
+#[cfg(test)]
 fn resolved_write_fence(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| overlap_key(path))
 }
 
 impl BuildMachineFilesystemScope {
+    #[cfg(test)]
     pub(crate) fn establish_filesystem_access(
         &mut self,
     ) -> Result<BuildMachineFilesystemAccess, Vec<Diagnostic>> {
@@ -460,11 +464,13 @@ impl BuildMachineFilesystemScope {
             && access == &self.filesystem_access()
     }
 
+    #[cfg(test)]
     pub(crate) fn ensure_write_roots(&self) -> Result<(), Vec<Diagnostic>> {
         self.admit_write_roots()?;
         self.verify_materialized_write_root()
     }
 
+    #[cfg(test)]
     fn verify_materialized_write_root(&self) -> Result<(), Vec<Diagnostic>> {
         let write_root = std::fs::canonicalize(&self.build_dir).map_err(|error| {
             vec![
@@ -485,6 +491,7 @@ impl BuildMachineFilesystemScope {
         Ok(())
     }
 
+    #[cfg(test)]
     fn admit_write_roots(&self) -> Result<(), Vec<Diagnostic>> {
         let admitted_build_dir_key = &self.admitted_build_dir_key;
         if overlap_key(&self.source_root).starts_with(admitted_build_dir_key) {
@@ -561,6 +568,7 @@ impl BuildMachineFilesystemScope {
         self.ensure_established_write_root(admitted_build_dir_key)
     }
 
+    #[cfg(test)]
     fn ensure_established_write_root(
         &self,
         admitted_build_dir_key: &Path,
@@ -596,6 +604,7 @@ impl BuildMachineFilesystemScope {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn ensure_canonical_source_metadata(&self) -> Result<(), Vec<Diagnostic>> {
         if self.canonical_source_metadata_required && self.canonical_source_metadata.is_none() {
             return Err(vec![Diagnostic::error(
@@ -662,6 +671,7 @@ impl BuildMachineFilesystemScope {
         }
     }
 
+    #[cfg(test)]
     fn sponsor_diagnostic(
         &self,
         error: build_consent::filesystem_authority::FilesystemSponsorError,
