@@ -229,3 +229,125 @@ public machine test_fail_closed_counts_algorithms_and_file_depth()
     // File exceeding depth_limit fails closed with ERR_DEPTH_LIMIT.
     assert_eq_u64(|gclc|::verify_git_repository_tree_policy(@deep_file, 1u64, 20u64, 4u64).status, |gclc|::ERR_DEPTH_LIMIT);
 }
+
+machine fill_sha256_rows_48_loop(
+    rows: @mutable [|gclc|::LsRemoteRow],
+    idx: u64
+)
+    requires rows.length == 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition (idx >= 48u64) {
+        true -> {},
+        false -> {
+            let rem: u64 = idx % 4u64;
+            rows[idx] = match rem {
+                0u64 -> |gclc|::LsRemoteRow {
+                        is_empty: true,
+                        is_symref: false,
+                        has_tab: false,
+                        oid_len: 0u64,
+                        all_hex: false
+                    },
+                1u64 -> |gclc|::LsRemoteRow {
+                        is_empty: false,
+                        is_symref: true,
+                        has_tab: true,
+                        oid_len: 0u64,
+                        all_hex: false
+                    },
+                _ -> |gclc|::LsRemoteRow {
+                        is_empty: false,
+                        is_symref: false,
+                        has_tab: true,
+                        oid_len: 64u64,
+                        all_hex: true
+                    }
+            };
+            fill_sha256_rows_48_loop(rows, idx + 1u64)
+        }
+    }
+}
+
+machine fill_repo_tree_64_loop(
+    entries: @mutable [|gclc|::RepoTreeEntry],
+    idx: u64
+)
+    requires entries.length == 64u64 && idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition (idx >= 64u64) {
+        true -> {},
+        false -> {
+            entries[idx] = match idx % 4u64 == 0u64 {
+                true -> |gclc|::RepoTreeEntry {
+                        kind: |gclc|::NODE_DIR,
+                        nlink: 2u64,
+                        depth: (idx % 5u64) + 1u64
+                    },
+                false -> |gclc|::RepoTreeEntry {
+                        kind: |gclc|::NODE_FILE,
+                        nlink: 1u64,
+                        depth: (idx % 5u64) + 1u64
+                    }
+            };
+            fill_repo_tree_64_loop(entries, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_remote_format_and_tree_custody_64()
+    satisfies GitCacheLifecycleAndCustodyTests::run
+    crashes? Trap
+{
+    mutable rows: [|gclc|::LsRemoteRow; 48];
+    fill_sha256_rows_48_loop(@mutable rows[..], 0u64);
+    let ok_fmt: |gclc|::FormatDiscoveryResult = |gclc|::parse_git_remote_object_format_slice(@rows[..]);
+    assert_eq_u64(ok_fmt.status, |gclc|::STATUS_OK);
+    assert_eq_u64(ok_fmt.algorithm, |gclc|::ALGO_SHA256);
+
+    // Mixed SHA-1 at index 47 fails closed with ERR_MIXED_ALGORITHMS.
+    rows[47u64].oid_len = 40u64;
+    assert_eq_u64(|gclc|::parse_git_remote_object_format_slice(@rows[..]).status, |gclc|::ERR_MIXED_ALGORITHMS);
+    rows[47u64].oid_len = 64u64;
+
+    // Missing tab at index 42 fails closed with ERR_MALFORMED_ROW.
+    rows[42u64].has_tab = false;
+    assert_eq_u64(|gclc|::parse_git_remote_object_format_slice(@rows[..]).status, |gclc|::ERR_MALFORMED_ROW);
+    rows[42u64].has_tab = true;
+
+    // Non-hex OID at index 30 fails closed with ERR_INVALID_OID.
+    rows[30u64].all_hex = false;
+    assert_eq_u64(|gclc|::parse_git_remote_object_format_slice(@rows[..]).status, |gclc|::ERR_INVALID_OID);
+
+    // 64 repository tree entries: 1 root + 64 entries = 65 observed.
+    mutable entries: [|gclc|::RepoTreeEntry; 64];
+    fill_repo_tree_64_loop(@mutable entries[..], 0u64);
+    let ok_tree: |gclc|::TreeCustodyOutcome = |gclc|::verify_git_repository_tree_policy_slice(@entries[..], 65u64, 5u64);
+    assert_eq_u64(ok_tree.status, |gclc|::STATUS_OK);
+    assert_eq_u64(ok_tree.observed_entries, 65u64);
+
+    // Tight entry limit 64 refuses at the 64th entry (observed 65).
+    let over_limit: |gclc|::TreeCustodyOutcome = |gclc|::verify_git_repository_tree_policy_slice(@entries[..], 64u64, 5u64);
+    assert_eq_u64(over_limit.status, |gclc|::ERR_ENTRY_LIMIT);
+    assert_eq_u64(over_limit.observed_entries, 65u64);
+
+    // Depth violation at index 60 fails closed with ERR_DEPTH_LIMIT.
+    entries[60u64].depth = 6u64;
+    assert_eq_u64(|gclc|::verify_git_repository_tree_policy_slice(@entries[..], 100u64, 5u64).status, |gclc|::ERR_DEPTH_LIMIT);
+    entries[60u64].depth = 1u64;
+
+    // Symlink at index 55 fails closed with ERR_SYMLINK_FORBIDDEN.
+    entries[55u64].kind = |gclc|::NODE_SYMLINK;
+    assert_eq_u64(|gclc|::verify_git_repository_tree_policy_slice(@entries[..], 100u64, 5u64).status, |gclc|::ERR_SYMLINK_FORBIDDEN);
+    entries[55u64].kind = |gclc|::NODE_FILE;
+
+    // Hardlink file at index 50 fails closed with ERR_MULTIPLY_LINKED.
+    entries[50u64].nlink = 2u64;
+    assert_eq_u64(|gclc|::verify_git_repository_tree_policy_slice(@entries[..], 100u64, 5u64).status, |gclc|::ERR_MULTIPLY_LINKED);
+    entries[50u64].nlink = 1u64;
+
+    // Unsupported special node at index 45 fails closed with ERR_UNSUPPORTED_KIND.
+    entries[45u64].kind = |gclc|::NODE_SPECIAL;
+    assert_eq_u64(|gclc|::verify_git_repository_tree_policy_slice(@entries[..], 100u64, 5u64).status, |gclc|::ERR_UNSUPPORTED_KIND);
+}
