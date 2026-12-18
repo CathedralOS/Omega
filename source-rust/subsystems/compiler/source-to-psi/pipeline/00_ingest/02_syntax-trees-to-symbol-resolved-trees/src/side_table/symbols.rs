@@ -910,6 +910,9 @@ impl SideTableSymbolIndex {
                 {
                     Intrinsic::CodeLayoutRecord
                 }
+                SideTableSymbolKind::BuiltinType if name == "MachineControl" => {
+                    Intrinsic::MachineControl
+                }
                 SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore => match name {
                     "Type" => Intrinsic::TypeWitness,
                     "Int" => Intrinsic::MathematicalInteger,

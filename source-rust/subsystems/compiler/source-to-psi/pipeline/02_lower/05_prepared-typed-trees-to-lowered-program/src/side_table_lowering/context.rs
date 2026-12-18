@@ -90,7 +90,7 @@ pub(crate) enum MachineSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ServiceKey {
     Declaration(SymbolId),
-    Intrinsic(String),
+    Intrinsic(IntrinsicService),
     Unresolved(TypeReferenceHandle),
 }
 
@@ -101,6 +101,21 @@ pub(super) struct SelectedProviderMethod {
     pub requirement: super::BoundaryRequirement,
     pub implementation: ItemHandle,
     pub explicit: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum IntrinsicService {
+    MachineControl,
+    PortIo,
+}
+
+impl IntrinsicService {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::MachineControl => "MachineControl",
+            Self::PortIo => "PortIo",
+        }
+    }
 }
 
 /// Concrete specialization of a generic `boundary trait` method recorded during Pass 3e.
@@ -1224,10 +1239,6 @@ impl<'a> SideTableContext<'a> {
         semantic_vocabulary::ServiceId::new((position + 1) as u64).expect("nonzero service id")
     }
 
-    pub(crate) fn intern_service(&mut self, name: &str) -> semantic_vocabulary::ServiceId {
-        self.intern_service_key(ServiceKey::Intrinsic(name.to_owned()))
-    }
-
     pub(crate) fn lower_service_reaches(
         &mut self,
         reaches: arena::HandleSpan<TypeReferenceHandle>,
@@ -1240,6 +1251,15 @@ impl<'a> SideTableContext<'a> {
         let mut services = Vec::with_capacity(handles.len());
         for handle in handles {
             if let Some(owner) = self.resolved.type_symbol(self.dense_index, handle) {
+                // Only the resolved builtin grants the intrinsic assembly authority.
+                if self.resolved.intrinsic(owner.raw())
+                    == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::MachineControl)
+                {
+                    services.push(self.intern_service_key(ServiceKey::Intrinsic(
+                        IntrinsicService::MachineControl,
+                    )));
+                    continue;
+                }
                 let mut stack = vec![owner];
                 let mut depth = 0usize;
                 while let Some(sym) = stack.pop()

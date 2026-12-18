@@ -6790,7 +6790,7 @@ fn service_display_name_in_context(
                     _ => None,
                 }
             }
-            super::context::ServiceKey::Intrinsic(name) => Some(name.clone()),
+            super::context::ServiceKey::Intrinsic(service) => Some(service.name().to_owned()),
             super::context::ServiceKey::Unresolved(_) => None,
         })
         .unwrap_or_else(|| format!("service#{}", service_id.get()))

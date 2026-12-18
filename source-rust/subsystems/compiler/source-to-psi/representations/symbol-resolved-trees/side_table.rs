@@ -539,6 +539,7 @@ pub enum IntrinsicDeclaration {
     AtomicOutcome(language_core::atomic::AtomicCompareExchangeOutcomeIdentity),
     CountedQuantity,
     IntervalSet,
+    MachineControl,
 }
 
 impl IntrinsicDeclaration {

@@ -1416,10 +1416,11 @@ fn resolve_asm_authority(
     Option<ServiceReachId>,
     Option<semantic_vocabulary::ServiceId>,
 )> {
-    let service_name = match authority {
+    use super::context::{IntrinsicService, ServiceKey};
+    let service = match authority {
         AsmAuthorityRequirement::None => return Ok((None, None)),
-        AsmAuthorityRequirement::PortIo => "PortIo",
-        AsmAuthorityRequirement::MachineOwner => "MachineControl",
+        AsmAuthorityRequirement::PortIo => IntrinsicService::PortIo,
+        AsmAuthorityRequirement::MachineOwner => IntrinsicService::MachineControl,
         AsmAuthorityRequirement::MachineAndInterruptControl
         | AsmAuthorityRequirement::IdtControl => {
             return Err(refuse(
@@ -1429,7 +1430,10 @@ fn resolve_asm_authority(
             ));
         }
     };
-    let service_id = lowerer.context.intern_service(service_name);
+    let service_name = service.name();
+    let service_id = lowerer
+        .context
+        .intern_service_key(ServiceKey::Intrinsic(service));
     let reach_id = Some(ServiceReachId(service_id.get() as u32));
     if let Some(sig) = lowerer.signatures.get(lowerer.machine_id)
         && let crate::body::Ceiling::Authored(ref allowed) = sig.reaches
@@ -1608,6 +1612,41 @@ fn lower_asm_proposition(
     }
 }
 
+fn assembly_field_place(
+    context: &super::context::SideTableContext<'_>,
+    env: &AssemblyClauseEnv<'_>,
+    handle: ExpressionHandle,
+) -> Option<(PlaceId, Vec<CanonicalStructuralPathSegment>, ValueType)> {
+    if let ExpressionNode::Member(member) = context.syntax.expressions.expression(handle) {
+        let (root, mut path, ValueType::Record(record, ..)) =
+            assembly_field_place(context, env, member.receiver)?
+        else {
+            return None;
+        };
+        let (segments, field_type) = super::contracts::lookup_record_or_sum_field(
+            context,
+            record,
+            member.member.as_str(context.syntax),
+            None,
+        )?;
+        // Block contracts have no active sum case to justify a payload projection.
+        if !matches!(
+            segments.as_slice(),
+            [CanonicalStructuralPathSegment::Field(_)]
+        ) {
+            return None;
+        }
+        path.extend(segments);
+        return Some((root, path, field_type));
+    }
+    let name = bare_identifier(context.syntax, handle)?;
+    let (_, root, value_type) = env
+        .structural_names
+        .iter()
+        .find(|(formal, ..)| formal == name)?;
+    Some((*root, Vec::new(), *value_type))
+}
+
 fn lower_asm_scalar_term(
     lowerer: &BodyLowerer<'_, '_>,
     env: &AssemblyClauseEnv<'_>,
@@ -1664,6 +1703,27 @@ fn lower_asm_scalar_term(
                 lowerer.machine_id,
                 source,
                 "assembly block clause names an unmodeled identifier",
+            ))
+        }
+        ExpressionNode::Member(_) => {
+            if let Some((root, path, field_type)) =
+                assembly_field_place(lowerer.context, env, handle)
+                && let Some(ScalarType::Integer(integer)) = field_type.scalar()
+            {
+                return Ok((
+                    ScalarTerm::IntegerField {
+                        version: ContentPlaceVersion::Current,
+                        root,
+                        path,
+                        scalar_type: integer,
+                    },
+                    ScalarType::Integer(integer),
+                ));
+            }
+            Err(reject(
+                lowerer.machine_id,
+                source,
+                "assembly block clause requires an integer field of a record formal",
             ))
         }
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {

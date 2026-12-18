@@ -6,6 +6,8 @@ therefore resolves through the usual lexical lookup.
 
 Start at [resolve.rs](resolve.rs). Its `resolve` entry point indexes declarations, completes entry files, or extends a previously resolved forest. Resolution turns a name such as `kit::pick` into a reference to a specific declaration, letting the source compiler index declarations up front and resolve a machine's body on demand.
 
+The [symbol index](src/side_table/symbols.rs) marks the built-in `MachineControl` symbol when publishing intrinsic declarations. Stage 05 uses this identity to check assembly authority. A user declaration with the same spelling retains its own identity.
+
 The [body resolver](src/side_table/bodies.rs) binds a named array length on the array type reference and names inside a computed length on their expression handles. It records each signature parameter by declaration span so later stages can identify the same binder during specialization.
 
 Each dependent arrow binds a local symbol scoped to its codomain. Mathematical application arguments and result types can see symbols bound earlier in the same parameter list.
