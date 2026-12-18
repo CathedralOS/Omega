@@ -1212,7 +1212,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
-    pub(super) fn wrap_returned_reference(&self, mut expr: Expression) -> Expression {
+    pub(super) fn wrap_returned_reference(&mut self, mut expr: Expression) -> Expression {
         match &mut expr.kind {
             ExpressionKind::Match { arms, default, .. } => {
                 for (_, arm_expr) in arms.iter_mut() {
@@ -1327,6 +1327,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )
                 )
         );
+        if returns_slice_view
+            && let Some(ValueType::Record(ref_rec_id, _, _)) = self.result_type
+            && let ExpressionKind::Slot(slot) = expr.kind
+            && self.scope.borrowed_access(slot) == Some(language_core::ReferenceAccess::Mutable)
+            && let Some(ValueType::Record(actual, qualification, regions)) = expr.result
+            && self
+                .result_type
+                .is_some_and(|ret| qualification == ret.qualification())
+            && let Some(element) = self.mutable_slice_element(actual, ref_rec_id)
+        {
+            let source = expr.source;
+            let base = Expression {
+                kind: ExpressionKind::Slot(slot),
+                result: expr.result,
+                source,
+                call_context: expr.call_context.take(),
+            };
+            expr.kind = ExpressionKind::CollectionView {
+                base: Box::new(base),
+                access: language_core::ReferenceAccess::Mutable,
+                element,
+                contract: None,
+            };
+            expr.result = Some(ValueType::Record(ref_rec_id, qualification, regions));
+            return expr;
+        }
         if returns_slice_view
             && matches!(
                 expr.kind,
