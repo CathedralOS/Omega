@@ -80,14 +80,27 @@ public machine clobber_reset(
     set.len = 0u64;
 }
 
-machine cs_lower_bound(
-    set: @ClobberSet,
+public data ClobberInsertResult [copy] {
+    inserted: bool;
+    new_len: u64;
+    full: bool;
+}
+
+public data ClobberUnionResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+machine cs_lower_bound_slice(
+    regs: @[RegSlice],
+    end_bound: u64,
     pool: @[u8],
     low_index: u64,
     remaining_span: u64,
     target: RegSlice
 ) -> u64
-    requires low_index <= ASM_MAX_CLOBBERS && remaining_span <= ASM_MAX_CLOBBERS - low_index
+    requires end_bound <= regs.length && low_index <= end_bound && remaining_span <= end_bound - low_index
+    ensures result <= end_bound
     reaches none
     terminates by remaining_span
 {
@@ -96,14 +109,14 @@ machine cs_lower_bound(
         false -> {
             let remaining_after_mid: u64 = remaining_span - 1u64;
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span <= remaining_after_mid && half_span <= ASM_MAX_CLOBBERS - low_index {
+            transition half_span <= remaining_after_mid && half_span <= end_bound - low_index {
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    transition mid < ASM_MAX_CLOBBERS {
+                    transition mid < end_bound {
                         true ->
-                            match cs_cmp_reg(set.regs[mid], target, pool) < 0i8 {
-                                true -> cs_lower_bound(set, pool, mid + 1u64, remaining_after_mid - half_span, target),
-                                false -> cs_lower_bound(set, pool, low_index, half_span, target)
+                            match cs_cmp_reg(regs[mid], target, pool) < 0i8 {
+                                true -> cs_lower_bound_slice(regs, end_bound, pool, mid + 1u64, remaining_after_mid - half_span, target),
+                                false -> cs_lower_bound_slice(regs, end_bound, pool, low_index, half_span, target)
                             },
                         false -> low_index
                     }
@@ -114,21 +127,211 @@ machine cs_lower_bound(
     }
 }
 
-machine cs_shift_right(
-    set: @mutable ClobberSet,
+machine cs_shift_right_slice(
+    regs: @mutable [RegSlice],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur && cur < ASM_MAX_CLOBBERS
+    requires pos <= cur && cur < regs.length
     reaches none
     terminates by cur - pos
 {
     transition cur > pos {
         true -> {
-            set.regs[cur] = set.regs[cur - 1u64];
-            cs_shift_right(set, pos, cur - 1u64)
+            regs[cur] = regs[cur - 1u64];
+            cs_shift_right_slice(regs, pos, cur - 1u64)
         },
         _ -> {}
+    }
+}
+
+// Insert a register name into a caller-owned sorted slice `regs[0..len]`.
+// Preserves sorted uniqueness with an O(1) ascending-append fast path and O(log N) lookup.
+// Fails closed with `full = true` when a new distinct register would exceed `regs.length`.
+public machine clobber_insert_slice(
+    regs: @mutable [RegSlice],
+    len: u64,
+    pool: @[u8],
+    reg: RegSlice
+) -> ClobberInsertResult
+    requires len <= regs.length
+    ensures result.new_len <= regs.length
+    reaches none
+{
+    transition len == 0u64 {
+        true ->
+            match regs.length > 0u64 {
+                true -> {
+                    regs[0u64] = reg;
+                    ClobberInsertResult { inserted: true, new_len: 1u64, full: false }
+                },
+                false -> ClobberInsertResult { inserted: false, new_len: 0u64, full: true }
+            },
+        false -> {
+            let last_cmp: i8 = cs_cmp_reg(regs[len - 1u64], reg, pool);
+            transition last_cmp < 0i8 {
+                true ->
+                    match len < regs.length {
+                        true -> {
+                            regs[len] = reg;
+                            ClobberInsertResult { inserted: true, new_len: len + 1u64, full: false }
+                        },
+                        false -> ClobberInsertResult { inserted: false, new_len: len, full: true }
+                    },
+                false -> {
+                    transition last_cmp == 0i8 {
+                        true -> ClobberInsertResult { inserted: false, new_len: len, full: false },
+                        false -> {
+                            let pos: u64 = cs_lower_bound_slice(@regs[..], len, pool, 0u64, len, reg);
+                            let dup: bool = match pos < len {
+                                true -> cs_cmp_reg(regs[pos], reg, pool) == 0i8,
+                                false -> false
+                            };
+                            transition dup {
+                                true -> ClobberInsertResult { inserted: false, new_len: len, full: false },
+                                false ->
+                                    match len < regs.length && pos <= len {
+                                        true -> {
+                                            cs_shift_right_slice(regs, pos, len);
+                                            regs[pos] = reg;
+                                            ClobberInsertResult { inserted: true, new_len: len + 1u64, full: false }
+                                        },
+                                        false -> ClobberInsertResult { inserted: false, new_len: len, full: true }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cs_emit_merged_reg(
+    out: @mutable [RegSlice],
+    out_len: u64,
+    reg: RegSlice,
+    pool: @[u8]
+) -> ClobberUnionResult
+    requires out_len <= out.length
+    ensures result.len <= out.length
+    reaches none
+{
+    let is_dup: bool = match out_len > 0u64 {
+        true -> cs_cmp_reg(out[out_len - 1u64], reg, pool) == 0i8,
+        false -> false
+    };
+    match is_dup {
+        true -> ClobberUnionResult { ok: true, len: out_len },
+        false ->
+            match out_len < out.length {
+                true -> {
+                    out[out_len] = reg;
+                    ClobberUnionResult { ok: true, len: out_len + 1u64 }
+                },
+                false -> ClobberUnionResult { ok: false, len: out_len }
+            }
+    }
+}
+
+machine cs_merge_unique_loop(
+    out: @mutable [RegSlice],
+    lhs: @[RegSlice],
+    li: u64,
+    lhs_len: u64,
+    rhs: @[RegSlice],
+    ri: u64,
+    rhs_len: u64,
+    out_len: u64,
+    remaining: u64,
+    pool: @[u8]
+) -> ClobberUnionResult
+    requires lhs_len <= lhs.length && li <= lhs_len && lhs_len <= 4611686018427387903u64
+    requires rhs_len <= rhs.length && ri <= rhs_len && rhs_len <= 4611686018427387903u64
+    requires out_len <= out.length
+    ensures result.len <= out.length
+    reaches none
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> ClobberUnionResult { ok: li == lhs_len && ri == rhs_len, len: out_len },
+        false -> {
+            transition li < lhs_len && ri < rhs_len {
+                true -> {
+                    let l_reg: RegSlice = lhs[li];
+                    let r_reg: RegSlice = rhs[ri];
+                    let cmp: i8 = cs_cmp_reg(l_reg, r_reg, pool);
+                    match cmp < 0i8 {
+                        true -> {
+                            let step: ClobberUnionResult = cs_emit_merged_reg(out, out_len, l_reg, pool);
+                            match step.ok {
+                                true -> cs_merge_unique_loop(out, lhs, li + 1u64, lhs_len, rhs, ri, rhs_len, step.len, remaining - 1u64, pool),
+                                false -> step
+                            }
+                        },
+                        false ->
+                            match cmp > 0i8 {
+                                true -> {
+                                    let step: ClobberUnionResult = cs_emit_merged_reg(out, out_len, r_reg, pool);
+                                    match step.ok {
+                                        true -> cs_merge_unique_loop(out, lhs, li, lhs_len, rhs, ri + 1u64, rhs_len, step.len, remaining - 1u64, pool),
+                                        false -> step
+                                    }
+                                },
+                                false -> {
+                                    let step: ClobberUnionResult = cs_emit_merged_reg(out, out_len, l_reg, pool);
+                                    match step.ok {
+                                        true -> cs_merge_unique_loop(out, lhs, li + 1u64, lhs_len, rhs, ri + 1u64, rhs_len, step.len, remaining - 1u64, pool),
+                                        false -> step
+                                    }
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    transition li < lhs_len {
+                        true -> {
+                            let step: ClobberUnionResult = cs_emit_merged_reg(out, out_len, lhs[li], pool);
+                            match step.ok {
+                                true -> cs_merge_unique_loop(out, lhs, li + 1u64, lhs_len, rhs, ri, rhs_len, step.len, remaining - 1u64, pool),
+                                false -> step
+                            }
+                        },
+                        false -> {
+                            transition ri < rhs_len {
+                                true -> {
+                                    let step: ClobberUnionResult = cs_emit_merged_reg(out, out_len, rhs[ri], pool);
+                                    match step.ok {
+                                        true -> cs_merge_unique_loop(out, lhs, li, lhs_len, rhs, ri + 1u64, rhs_len, step.len, remaining - 1u64, pool),
+                                        false -> step
+                                    }
+                                },
+                                false -> ClobberUnionResult { ok: true, len: out_len }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(A + B) sorted two-pointer deduplicating union of `lhs[0..lhs_len]` and `rhs[0..rhs_len]`
+// into caller-owned `out`. Fails closed (`ok = false`) if lengths exceed slice bounds or `out` fills.
+public machine clobber_union_slices(
+    out: @mutable [RegSlice],
+    lhs: @[RegSlice],
+    lhs_len: u64,
+    rhs: @[RegSlice],
+    rhs_len: u64,
+    pool: @[u8]
+) -> ClobberUnionResult
+    ensures result.len <= out.length
+    reaches none
+{
+    match lhs_len <= lhs.length && rhs_len <= rhs.length && lhs_len <= 4611686018427387903u64 && rhs_len <= 4611686018427387903u64 {
+        true -> cs_merge_unique_loop(out, lhs, 0u64, lhs_len, rhs, 0u64, rhs_len, 0u64, lhs_len + rhs_len, pool),
+        false -> ClobberUnionResult { ok: false, len: 0u64 }
     }
 }
 
@@ -142,58 +345,32 @@ public machine clobber_insert(
     reaches none
 {
     let len: u64 = set.len;
-    transition len == 0u64 {
+    transition len <= ASM_MAX_CLOBBERS {
         true -> {
-            set.regs[0u64] = reg;
-            set.len = 1u64;
-            true
+            let res: ClobberInsertResult = clobber_insert_slice(@mutable set.regs[..], len, pool, reg);
+            set.len = res.new_len;
+            res.inserted
         },
-        _ -> {
-            transition len <= ASM_MAX_CLOBBERS {
-                true -> {
-                    let last_cmp: i8 = cs_cmp_reg(set.regs[len - 1u64], reg, pool);
-                    transition last_cmp < 0i8 {
-                        true -> {
-                            transition len < ASM_MAX_CLOBBERS {
-                                true -> {
-                                    set.regs[len] = reg;
-                                    set.len = len + 1u64;
-                                    true
-                                },
-                                _ -> false
-                            }
-                        },
-                        _ -> {
-                            transition last_cmp == 0i8 {
-                                true -> false,
-                                _ -> {
-                                    let pos: u64 = cs_lower_bound(set, pool, 0u64, len, reg);
-                                    let dup: bool = match pos < len {
-                                        true -> cs_cmp_reg(set.regs[pos], reg, pool) == 0i8,
-                                        _ -> false
-                                    };
-                                    transition dup {
-                                        true -> false,
-                                        _ -> {
-                                            transition len < ASM_MAX_CLOBBERS && pos <= len {
-                                                true -> {
-                                                    cs_shift_right(set, pos, len);
-                                                    set.regs[pos] = reg;
-                                                    set.len = len + 1u64;
-                                                    true
-                                                },
-                                                _ -> false
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> false
-            }
-        }
+        false -> false
+    }
+}
+
+machine cs_copy_regs_loop(
+    dst: @mutable [RegSlice],
+    src: @[RegSlice],
+    idx: u64,
+    len: u64
+)
+    requires len <= dst.length && len <= src.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            dst[idx] = src[idx];
+            cs_copy_regs_loop(dst, src, idx + 1u64, len)
+        },
+        false -> {}
     }
 }
 
@@ -224,11 +401,20 @@ public machine clobber_union_from(
 )
     reaches none
 {
-    let len: u64 = src.len;
-    transition len <= ASM_MAX_CLOBBERS {
+    let dst_len: u64 = dst.len;
+    let src_len: u64 = src.len;
+    transition dst_len <= ASM_MAX_CLOBBERS && src_len <= ASM_MAX_CLOBBERS {
         true -> {
-            cs_union_loop(dst, src, pool, 0u64, len);
+            mutable merged: [RegSlice; 64] = zero_value::<[RegSlice; 64]>();
+            let res: ClobberUnionResult = clobber_union_slices(@mutable merged[..], @dst.regs[..], dst_len, @src.regs[..], src_len, pool);
+            match res.ok {
+                true -> {
+                    cs_copy_regs_loop(@mutable dst.regs[..], @merged[..], 0u64, res.len);
+                    dst.len = res.len;
+                },
+                false -> cs_union_loop(dst, src, pool, 0u64, src_len)
+            }
         },
-        _ -> {}
+        false -> {}
     }
 }

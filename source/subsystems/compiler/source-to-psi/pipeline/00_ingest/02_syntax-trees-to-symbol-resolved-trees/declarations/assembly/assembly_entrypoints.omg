@@ -14,6 +14,31 @@ public machine asm_clobber_reset(
     |cs|::clobber_reset(set);
 }
 
+public machine asm_clobber_insert_slice(
+    regs: @mutable [|cs|::RegSlice],
+    len: u64,
+    pool: @[u8],
+    reg: |cs|::RegSlice
+) -> |cs|::ClobberInsertResult
+    requires len <= regs.length
+    ensures result.new_len <= regs.length
+{
+    |cs|::clobber_insert_slice(regs, len, pool, reg)
+}
+
+public machine asm_clobber_union_slices(
+    out: @mutable [|cs|::RegSlice],
+    lhs: @[|cs|::RegSlice],
+    lhs_len: u64,
+    rhs: @[|cs|::RegSlice],
+    rhs_len: u64,
+    pool: @[u8]
+) -> |cs|::ClobberUnionResult
+    ensures result.len <= out.length
+{
+    |cs|::clobber_union_slices(out, lhs, lhs_len, rhs, rhs_len, pool)
+}
+
 // 2. control_flow_and_exits.omg
 public machine asm_validate_flags_and_scratch_policy(
     target_is_aarch64: bool,
@@ -22,6 +47,14 @@ public machine asm_validate_flags_and_scratch_policy(
     flags_restores: bool
 ) -> u8 {
     |cf|::validate_asm_flags_and_scratch_policy(target_is_aarch64, flags_observes, uses_scratch, flags_restores)
+}
+
+public machine asm_validate_block_labels_and_jumps_indexed(
+    blocks: @[|cf|::AsmBlockSummary],
+    label_slots: @mutable [u64],
+    pair_slots: @mutable [u64]
+) -> |cf|::AsmBlockValidationIndexedResult {
+    |cf|::validate_asm_block_labels_and_jumps_indexed(blocks, label_slots, pair_slots)
 }
 
 // 3. flags_and_scratch.omg

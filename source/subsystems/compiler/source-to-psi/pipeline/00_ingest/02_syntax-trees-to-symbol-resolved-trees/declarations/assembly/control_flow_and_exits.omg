@@ -170,3 +170,273 @@ public machine validate_asm_block_labels_and_jumps(
 ) -> u8 {
     validate_blocks_loop(blocks, 0u64)
 }
+
+public data AsmBlockValidationIndexedResult [copy] {
+    served: bool;
+    status: u8;
+}
+
+const ASM_PAIR_INSERTED: u8 = 0u8;
+const ASM_PAIR_DUPLICATE: u8 = 1u8;
+const ASM_PAIR_FULL: u8 = 2u8;
+
+machine asm_hash_label(
+    label_id: u32
+) -> u64
+    reaches none
+{
+    let mixed: u64 = (label_id as u64) * 2654435761u64;
+    mixed ^ (mixed >> 16u64)
+}
+
+machine asm_hash_label_parent(
+    label_id: u32,
+    parent_index: u32
+) -> u64
+    reaches none
+{
+    let mixed: u64 = ((label_id as u64) * 2654435761u64) ^ ((parent_index as u64) * 2246822519u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine asm_clear_u64_slots(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    reaches none
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        true -> {
+            slots[idx] = 0u64;
+            asm_clear_u64_slots(slots, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine asm_next_slot(
+    slot_idx: u64,
+    cap: u64
+) -> u64
+    requires cap > 0u64 && slot_idx < cap
+    ensures result < cap
+    reaches none
+{
+    match slot_idx + 1u64 < cap {
+        true -> slot_idx + 1u64,
+        false -> 0u64
+    }
+}
+
+machine asm_insert_label_probe(
+    blocks: @[AsmBlockSummary],
+    label_slots: @mutable [u64],
+    block_idx: u64,
+    label_id: u32,
+    slot_idx: u64,
+    probes: u64
+) -> bool
+    requires block_idx <
+    blocks.length && label_slots.length > 0u64
+    requires slot_idx < label_slots.length && probes <= label_slots.length
+    reaches none
+    terminates by label_slots.length - probes
+{
+    transition probes == label_slots.length {
+        true -> false,
+        false -> {
+            let entry: u64 = label_slots[slot_idx];
+            match entry == 0u64 {
+                true -> {
+                    label_slots[slot_idx] = block_idx + 1u64;
+                    true
+                },
+                false -> {
+                    let prior_idx: u64 = entry - 1u64;
+                    match prior_idx < blocks.length && blocks[prior_idx].label_id == label_id {
+                        true -> true,
+                        false -> asm_insert_label_probe(blocks, label_slots, block_idx, label_id, asm_next_slot(slot_idx, label_slots.length), probes + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine asm_populate_label_index(
+    blocks: @[AsmBlockSummary],
+    label_slots: @mutable [u64],
+    idx: u64
+) -> bool
+    requires label_slots.length > 0u64 && idx <=
+    blocks.length
+    reaches none
+    terminates by
+    blocks.length - idx
+{
+    transition idx < blocks.length {
+        false -> true,
+        true -> {
+            let label_id: u32 = blocks[idx].label_id;
+            let start_slot: u64 = asm_hash_label(label_id) % label_slots.length;
+            match asm_insert_label_probe(blocks, label_slots, idx, label_id, start_slot, 0u64) {
+                true -> asm_populate_label_index(blocks, label_slots, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine asm_contains_label_probe(
+    blocks: @[AsmBlockSummary],
+    label_slots: @[u64],
+    target_label: u32,
+    slot_idx: u64,
+    probes: u64
+) -> bool
+    requires label_slots.length > 0u64 && slot_idx < label_slots.length && probes <= label_slots.length
+    reaches none
+    terminates by label_slots.length - probes
+{
+    transition probes == label_slots.length {
+        true -> false,
+        false -> {
+            let entry: u64 = label_slots[slot_idx];
+            match entry == 0u64 {
+                true -> false,
+                false -> {
+                    let prior_idx: u64 = entry - 1u64;
+                    match prior_idx < blocks.length && blocks[prior_idx].label_id == target_label {
+                        true -> true,
+                        false -> asm_contains_label_probe(blocks, label_slots, target_label, asm_next_slot(slot_idx, label_slots.length), probes + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine asm_insert_unique_pair_probe(
+    blocks: @[AsmBlockSummary],
+    pair_slots: @mutable [u64],
+    block_idx: u64,
+    label_id: u32,
+    parent_index: u32,
+    slot_idx: u64,
+    probes: u64
+) -> u8
+    requires block_idx <
+    blocks.length && pair_slots.length > 0u64
+    requires slot_idx < pair_slots.length && probes <= pair_slots.length
+    reaches none
+    terminates by pair_slots.length - probes
+{
+    transition probes == pair_slots.length {
+        true -> ASM_PAIR_FULL,
+        false -> {
+            let entry: u64 = pair_slots[slot_idx];
+            match entry == 0u64 {
+                true -> {
+                    pair_slots[slot_idx] = block_idx + 1u64;
+                    ASM_PAIR_INSERTED
+                },
+                false -> {
+                    let prior_idx: u64 = entry - 1u64;
+                    match prior_idx < blocks.length && blocks[prior_idx].label_id == label_id && blocks[prior_idx].parent_index == parent_index {
+                        true -> ASM_PAIR_DUPLICATE,
+                        false ->
+                            asm_insert_unique_pair_probe(
+                                blocks,
+                                pair_slots,
+                                block_idx,
+                                label_id,
+                                parent_index,
+                                asm_next_slot(slot_idx, pair_slots.length),
+                                probes + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_blocks_indexed_loop(
+    blocks: @[AsmBlockSummary],
+    label_slots: @[u64],
+    pair_slots: @mutable [u64],
+    index: u64
+) -> AsmBlockValidationIndexedResult
+    requires label_slots.length > 0u64 && pair_slots.length > 0u64 && index <=
+    blocks.length
+    reaches none
+    terminates by
+    blocks.length - index
+{
+    transition index < blocks.length {
+        false -> AsmBlockValidationIndexedResult { served: true, status: ASM_CFG_OK },
+        true -> {
+            let block: AsmBlockSummary = blocks[index];
+            match block.has_no_local_post_state && block.has_ensures {
+                true -> AsmBlockValidationIndexedResult {
+                        served: true,
+                        status: ASM_CFG_ERR_ENSURES_NO_LOCAL_POST_STATE
+                    },
+                false -> {
+                    let pair_slot: u64 = asm_hash_label_parent(block.label_id, block.parent_index) % pair_slots.length;
+                    let pair_status: u8 = asm_insert_unique_pair_probe(blocks, pair_slots, index, block.label_id, block.parent_index, pair_slot, 0u64);
+                    match pair_status == ASM_PAIR_DUPLICATE {
+                        true -> AsmBlockValidationIndexedResult { served: true, status: ASM_CFG_ERR_DUPLICATE_LABEL },
+                        false ->
+                            match pair_status == ASM_PAIR_FULL {
+                                true -> AsmBlockValidationIndexedResult { served: false, status: ASM_CFG_OK },
+                                false -> {
+                                    let is_jump: bool = block.exit_kind == ASM_EXIT_JUMP || block.exit_kind == ASM_EXIT_ZERO_FLAG;
+                                    match is_jump {
+                                        true -> {
+                                            let target_slot: u64 = asm_hash_label(block.jump_target_label_id) % label_slots.length;
+                                            match asm_contains_label_probe(blocks, label_slots, block.jump_target_label_id, target_slot, 0u64) {
+                                                false -> AsmBlockValidationIndexedResult { served: true, status: ASM_CFG_ERR_UNDECLARED_JUMP_LABEL },
+                                                true -> validate_blocks_indexed_loop(blocks, label_slots, pair_slots, index + 1u64)
+                                            }
+                                        },
+                                        false -> validate_blocks_indexed_loop(blocks, label_slots, pair_slots, index + 1u64)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(B) open-addressed block label uniqueness and jump-target validator supporting
+// arbitrary/prime and 100%-load tables and dirty scratch. Preserves exact first-error
+// precedence of `validate_asm_block_labels_and_jumps`; fails closed (`served = false`)
+// when either scratch table cannot hold the distinct keys.
+public machine validate_asm_block_labels_and_jumps_indexed(
+    blocks: @[AsmBlockSummary],
+    label_slots: @mutable [u64],
+    pair_slots: @mutable [u64]
+) -> AsmBlockValidationIndexedResult
+    reaches none
+{
+    match blocks.length == 0u64 {
+        true -> AsmBlockValidationIndexedResult { served: true, status: ASM_CFG_OK },
+        false ->
+            match label_slots.length == 0u64 || pair_slots.length == 0u64 {
+                true -> AsmBlockValidationIndexedResult { served: false, status: ASM_CFG_OK },
+                false -> {
+                    asm_clear_u64_slots(label_slots, 0u64);
+                    asm_clear_u64_slots(pair_slots, 0u64);
+                    match asm_populate_label_index(blocks, label_slots, 0u64) {
+                        false -> AsmBlockValidationIndexedResult { served: false, status: ASM_CFG_OK },
+                        true -> validate_blocks_indexed_loop(blocks, @label_slots[..], pair_slots, 0u64)
+                    }
+                }
+            }
+    }
+}
