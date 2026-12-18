@@ -437,6 +437,11 @@ machine has_place_pointer_loop(
     }
 }
 
+data ScratchWriteCount [copy] {
+    len: u64;
+    overflowed: u64;
+}
+
 machine collect_place_fragment_ranges_loop(
     fragments: @[RaTransportFragment],
     frag_len: u64,
@@ -444,22 +449,21 @@ machine collect_place_fragment_ranges_loop(
     place: u32,
     out: @mutable [|rr|::ByteRange],
     out_len: u64
-) -> u64
+) -> ScratchWriteCount
     requires frag_len <= fragments.length
     requires idx <= frag_len
     requires out_len <= out.length
-    ensures result <= out.length
     terminates by frag_len - idx
 {
     match idx >= frag_len {
-        true -> out_len,
+        true -> ScratchWriteCount { len: out_len, overflowed: 0u64 },
         false -> {
             let f: RaTransportFragment = fragments[idx];
             match f.place == place && f.byte_size > 0u32 && f.byte_offset <= 4294967295u32 - f.byte_size {
                 false -> collect_place_fragment_ranges_loop(fragments, frag_len, idx + 1u64, place, out, out_len),
                 true ->
                     match out_len >= out.length {
-                        true -> out_len,
+                        true -> ScratchWriteCount { len: out_len, overflowed: 1u64 },
                         false -> {
                             out[out_len] = |rr|::ByteRange {
                                 start: f.byte_offset as u64,
@@ -558,14 +562,15 @@ machine check_contiguous_ranges_loop(
     }
 }
 
-public machine structural_operand_writes_whole_shape(
+public machine structural_operand_writes_whole_shape_into(
     pointers: @[RaPlacePointer],
     pointer_len: u64,
     fragments: @[RaTransportFragment],
     fragment_len: u64,
     src_place: u32,
     src_path_len: u32,
-    field_byte_size: u32
+    field_byte_size: u32,
+    frag_scratch: @mutable [|rr|::ByteRange]
 ) -> bool
     requires pointer_len <= pointers.length
     requires fragment_len <= fragments.length
@@ -579,19 +584,34 @@ public machine structural_operand_writes_whole_shape(
                     match src_path_len != 0u32 {
                         true -> false,
                         false -> {
-                            mutable scratch: [|rr|::ByteRange; 16];
-                            let n: u64 = collect_place_fragment_ranges_loop(fragments, fragment_len, 0u64, src_place, @mutable scratch[..], 0u64);
-                            match n == 0u64 {
+                            let res: ScratchWriteCount = collect_place_fragment_ranges_loop(fragments, fragment_len, 0u64, src_place, frag_scratch, 0u64);
+                            match res.overflowed != 0u64 || res.len == 0u64 || res.len > frag_scratch.length {
                                 true -> false,
                                 false -> {
-                                    let _: bool = sort_ranges_loop(@mutable scratch[..], n, 1u64);
-                                    check_contiguous_ranges_loop(@scratch[..], n, 0u64, 0u64, field_byte_size as u64)
+                                    let _: bool = sort_ranges_loop(frag_scratch, res.len, 1u64);
+                                    check_contiguous_ranges_loop(@frag_scratch[..], res.len, 0u64, 0u64, field_byte_size as u64)
                                 }
                             }
                         }
                     }
             }
     }
+}
+
+public machine structural_operand_writes_whole_shape(
+    pointers: @[RaPlacePointer],
+    pointer_len: u64,
+    fragments: @[RaTransportFragment],
+    fragment_len: u64,
+    src_place: u32,
+    src_path_len: u32,
+    field_byte_size: u32
+) -> bool
+    requires pointer_len <= pointers.length
+    requires fragment_len <= fragments.length
+{
+    mutable scratch: [|rr|::ByteRange; 16];
+    structural_operand_writes_whole_shape_into(pointers, pointer_len, fragments, fragment_len, src_place, src_path_len, field_byte_size, @mutable scratch[..])
 }
 
 // ============================================================================
@@ -627,17 +647,16 @@ machine collect_uncovered_chunks_loop(
     cursor: u64,
     out: @mutable [RaZeroChunk],
     out_len: u64
-) -> u64
+) -> ScratchWriteCount
     requires offset <= byte_size
-    requires byte_size <= 65536u64
+    requires byte_size <= MAX_U32_U64
     requires merged_len <= merged.length
     requires cursor <= merged_len
     requires out_len <= out.length
-    ensures result <= out.length
     terminates by byte_size - offset
 {
     match offset >= byte_size {
-        true -> out_len,
+        true -> ScratchWriteCount { len: out_len, overflowed: 0u64 },
         false -> {
             let rem: u64 = byte_size - offset;
             let width: u64 = match rem >= 8u64 && (offset % 8u64) == 0u64 {
@@ -662,7 +681,7 @@ machine collect_uncovered_chunks_loop(
                 true -> collect_uncovered_chunks_loop(byte_size, end, merged, merged_len, next_cur, out, out_len),
                 false ->
                     match out_len >= out.length {
-                        true -> out_len,
+                        true -> ScratchWriteCount { len: out_len, overflowed: 1u64 },
                         false -> {
                             out[out_len] = RaZeroChunk { offset: offset as u32, width: width as u8 };
                             collect_uncovered_chunks_loop(byte_size, end, merged, merged_len, next_cur, out, out_len + 1u64)
@@ -679,15 +698,14 @@ machine split_zero_run_loop(
     max_width: u64,
     out: @mutable [RaZeroChunk],
     out_len: u64
-) -> u64
+) -> ScratchWriteCount
     requires cursor <= run_end
-    requires run_end <= 65536u64
+    requires run_end <= MAX_U32_U64
     requires out_len <= out.length
-    ensures result <= out.length
     terminates by run_end - cursor
 {
     match cursor >= run_end {
-        true -> out_len,
+        true -> ScratchWriteCount { len: out_len, overflowed: 0u64 },
         false -> {
             let rem: u64 = run_end - cursor;
             let w: u64 = match max_width >= 32u64 && rem >= 32u64 {
@@ -711,7 +729,7 @@ machine split_zero_run_loop(
                     }
             };
             match out_len >= out.length {
-                true -> out_len,
+                true -> ScratchWriteCount { len: out_len, overflowed: 1u64 },
                 false -> {
                     out[out_len] = RaZeroChunk { offset: cursor as u32, width: w as u8 };
                     split_zero_run_loop(run_end, cursor + w, max_width, out, out_len + 1u64)
@@ -730,13 +748,12 @@ machine coalesce_uncovered_runs_loop(
     max_width: u64,
     out: @mutable [RaZeroChunk],
     out_len: u64
-) -> u64
+) -> ScratchWriteCount
     requires raw_len <= raw.length
     requires idx <= raw_len
     requires run_start <= run_end
-    requires run_end <= 65536u64
+    requires run_end <= MAX_U32_U64
     requires out_len <= out.length
-    ensures result <= out.length
     terminates by raw_len - idx
 {
     match idx >= raw_len {
@@ -745,8 +762,8 @@ machine coalesce_uncovered_runs_loop(
             let c: RaZeroChunk = raw[idx];
             let cs: u64 = c.offset as u64;
             let ce: u64 = cs + (c.width as u64);
-            match ce > 65536u64 {
-                true -> out_len,
+            match ce > MAX_U32_U64 {
+                true -> ScratchWriteCount { len: out_len, overflowed: 1u64 },
                 false ->
                     match cs <= run_end {
                         true -> {
@@ -757,8 +774,11 @@ machine coalesce_uncovered_runs_loop(
                             coalesce_uncovered_runs_loop(raw, raw_len, idx + 1u64, run_start, next_end, max_width, out, out_len)
                         },
                         false -> {
-                            let flushed: u64 = split_zero_run_loop(run_end, run_start, max_width, out, out_len);
-                            coalesce_uncovered_runs_loop(raw, raw_len, idx + 1u64, cs, ce, max_width, out, flushed)
+                            let flushed: ScratchWriteCount = split_zero_run_loop(run_end, run_start, max_width, out, out_len);
+                            match flushed.overflowed != 0u64 || flushed.len > out.length {
+                                true -> ScratchWriteCount { len: out_len, overflowed: 1u64 },
+                                false -> coalesce_uncovered_runs_loop(raw, raw_len, idx + 1u64, cs, ce, max_width, out, flushed.len)
+                            }
                         }
                     }
             }
@@ -1006,7 +1026,7 @@ machine copy_byte_ranges_loop(
     }
 }
 
-public machine emit_zero_uncovered_storage(
+public machine emit_zero_uncovered_storage_into(
     st: @mutable RaState,
     insts: @mutable [RaInst],
     footprints: @mutable [RaFootprint],
@@ -1015,7 +1035,11 @@ public machine emit_zero_uncovered_storage(
     pointer: u32,
     byte_size: u32,
     covered_ranges: @[|rr|::ByteRange],
-    covered_len: u64
+    covered_len: u64,
+    sorted_cov_scratch: @mutable [|rr|::ByteRange],
+    merged_scratch: @mutable [|rr|::ByteRange],
+    raw_chunks_scratch: @mutable [RaZeroChunk],
+    coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaStatus
     requires covered_len <= covered_ranges.length
 {
@@ -1029,23 +1053,21 @@ public machine emit_zero_uncovered_storage(
             match single_full {
                 true -> RaStatus::Ok,
                 false ->
-                    match (byte_size as u64) > 65536u64 || covered_len > 32u64 {
+                    match covered_len > sorted_cov_scratch.length || covered_len > merged_scratch.length {
                         true -> emit_bulk_zero_bytes(st, insts, footprints, operation, destination, pointer, byte_size),
                         false -> {
-                            mutable sorted_cov: [|rr|::ByteRange; 32];
-                            _ = copy_byte_ranges_loop(covered_ranges, covered_len, 0u64, @mutable sorted_cov[..]);
+                            _ = copy_byte_ranges_loop(covered_ranges, covered_len, 0u64, sorted_cov_scratch);
                             match covered_len > 1u64 {
                                 true -> {
-                                    _ = sort_ranges_loop(@mutable sorted_cov[..], covered_len, 1u64);
+                                    _ = sort_ranges_loop(sorted_cov_scratch, covered_len, 1u64);
                                 },
                                 false -> {}
                             };
-                            mutable merged: [|rr|::ByteRange; 32];
                             let merged_len: u64 = match covered_len == 0u64 {
                                 true -> 0u64,
-                                false -> |rr|::merge_sorted_covered_ranges(@sorted_cov[..covered_len], byte_size as u64, @mutable merged[..])
+                                false -> |rr|::merge_sorted_covered_ranges(@sorted_cov_scratch[..covered_len], byte_size as u64, merged_scratch)
                             };
-                            match |rr|::is_whole_shape_covered(@merged[..], merged_len, byte_size as u64) {
+                            match |rr|::is_whole_shape_covered(@merged_scratch[..], merged_len, byte_size as u64) {
                                 true -> RaStatus::Ok,
                                 false -> {
                                     let keys: RaConstraintKeys = st.keys;
@@ -1065,46 +1087,45 @@ public machine emit_zero_uncovered_storage(
                                         true -> INLINE_VECTOR_MAX_STORES,
                                         false -> INLINE_SCALAR_MAX_STORES
                                     };
-                                    mutable raw_chunks: [RaZeroChunk; 64];
-                                    let raw_len: u64 = collect_uncovered_chunks_loop(
+                                    let raw_res: ScratchWriteCount = collect_uncovered_chunks_loop(
                                         byte_size as u64,
                                         0u64,
-                                        @merged[..],
+                                        @merged_scratch[..],
                                         merged_len,
                                         0u64,
-                                        @mutable raw_chunks[..],
+                                        raw_chunks_scratch,
                                         0u64
                                     );
-                                    match raw_len == 0u64 {
-                                        true -> RaStatus::Ok,
+                                    match raw_res.overflowed != 0u64 || raw_res.len > raw_chunks_scratch.length {
+                                        true -> emit_bulk_zero_bytes(st, insts, footprints, operation, destination, pointer, byte_size),
                                         false ->
-                                            match raw_len >= 64u64 {
-                                                true -> emit_bulk_zero_bytes(st, insts, footprints, operation, destination, pointer, byte_size),
+                                            match raw_res.len == 0u64 {
+                                                true -> RaStatus::Ok,
                                                 false -> {
-                                                    let r0: RaZeroChunk = raw_chunks[0u64];
+                                                    let r0: RaZeroChunk = raw_chunks_scratch[0u64];
                                                     let r0_s: u64 = r0.offset as u64;
                                                     let r0_e: u64 = r0_s + (r0.width as u64);
-                                                    mutable coal_chunks: [RaZeroChunk; 64];
-                                                    let coal_len: u64 = match r0_e > 65536u64 {
-                                                        true -> 0u64,
+                                                    let coal_res: ScratchWriteCount = match r0_e > MAX_U32_U64 {
+                                                        true -> ScratchWriteCount { len: 0u64, overflowed: 1u64 },
                                                         false ->
                                                             coalesce_uncovered_runs_loop(
-                                                                @raw_chunks[..],
-                                                                raw_len,
+                                                                @raw_chunks_scratch[..],
+                                                                raw_res.len,
                                                                 1u64,
                                                                 r0_s,
                                                                 r0_e,
                                                                 max_w,
-                                                                @mutable coal_chunks[..],
+                                                                coal_chunks_scratch,
                                                                 0u64
                                                             )
                                                     };
-                                                    match coal_len == 0u64 || ((byte_size as u64) > inline_max_b && coal_len > inline_budget) {
+                                                    match coal_res.overflowed != 0u64 || coal_res.len == 0u64 || coal_res.len > coal_chunks_scratch.length
+                                                            || ((byte_size as u64) > inline_max_b && coal_res.len > inline_budget) {
                                                         true -> emit_bulk_zero_bytes(st, insts, footprints, operation, destination, pointer, byte_size),
                                                         false -> {
                                                             let needs: ZeroChunkNeeds = scan_ra_zero_needs_loop(
-                                                                @coal_chunks[..],
-                                                                coal_len,
+                                                                @coal_chunks_scratch[..],
+                                                                coal_res.len,
                                                                 0u64,
                                                                 false,
                                                                 false,
@@ -1219,8 +1240,8 @@ public machine emit_zero_uncovered_storage(
                                                                                         operation,
                                                                                         destination,
                                                                                         pointer,
-                                                                                        @coal_chunks[..],
-                                                                                        coal_len,
+                                                                                        @coal_chunks_scratch[..],
+                                                                                        coal_res.len,
                                                                                         0u64,
                                                                                         r256.reg,
                                                                                         r128.reg,
@@ -1245,7 +1266,41 @@ public machine emit_zero_uncovered_storage(
     }
 }
 
-public machine emit_initialize_storage_with_covered(
+public machine emit_zero_uncovered_storage(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    operation: u32,
+    destination: u32,
+    pointer: u32,
+    byte_size: u32,
+    covered_ranges: @[|rr|::ByteRange],
+    covered_len: u64
+) -> RaStatus
+    requires covered_len <= covered_ranges.length
+{
+    mutable sorted_cov_scratch: [|rr|::ByteRange; 32];
+    mutable merged_scratch: [|rr|::ByteRange; 32];
+    mutable raw_chunks_scratch: [RaZeroChunk; 64];
+    mutable coal_chunks_scratch: [RaZeroChunk; 64];
+    emit_zero_uncovered_storage_into(
+        st,
+        insts,
+        footprints,
+        operation,
+        destination,
+        pointer,
+        byte_size,
+        covered_ranges,
+        covered_len,
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
+    )
+}
+
+public machine emit_initialize_storage_with_covered_into(
     st: @mutable RaState,
     insts: @mutable [RaInst],
     footprints: @mutable [RaFootprint],
@@ -1255,7 +1310,11 @@ public machine emit_initialize_storage_with_covered(
     byte_size: u32,
     alignment: u32,
     covered_ranges: @[|rr|::ByteRange],
-    covered_len: u64
+    covered_len: u64,
+    sorted_cov_scratch: @mutable [|rr|::ByteRange],
+    merged_scratch: @mutable [|rr|::ByteRange],
+    raw_chunks_scratch: @mutable [RaZeroChunk],
+    coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaRegResult
     requires covered_len <= covered_ranges.length
 {
@@ -1301,7 +1360,7 @@ public machine emit_initialize_storage_with_covered(
                     match ra_status_is_ok(fa_s) {
                         false -> RaRegResult { status: fa_s, reg: 0u32 },
                         true -> {
-                            let zs: RaStatus = emit_zero_uncovered_storage(
+                            let zs: RaStatus = emit_zero_uncovered_storage_into(
                                 st,
                                 insts,
                                 footprints,
@@ -1310,7 +1369,11 @@ public machine emit_initialize_storage_with_covered(
                                 ptr_r.reg,
                                 byte_size,
                                 covered_ranges,
-                                covered_len
+                                covered_len,
+                                sorted_cov_scratch,
+                                merged_scratch,
+                                raw_chunks_scratch,
+                                coal_chunks_scratch
                             );
                             RaRegResult { status: zs, reg: ptr_r.reg }
                         }
@@ -1319,6 +1382,42 @@ public machine emit_initialize_storage_with_covered(
             }
         }
     }
+}
+
+public machine emit_initialize_storage_with_covered(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    slots: @mutable [RaLocalSlot],
+    operation: u32,
+    destination: u32,
+    byte_size: u32,
+    alignment: u32,
+    covered_ranges: @[|rr|::ByteRange],
+    covered_len: u64
+) -> RaRegResult
+    requires covered_len <= covered_ranges.length
+{
+    mutable sorted_cov_scratch: [|rr|::ByteRange; 32];
+    mutable merged_scratch: [|rr|::ByteRange; 32];
+    mutable raw_chunks_scratch: [RaZeroChunk; 64];
+    mutable coal_chunks_scratch: [RaZeroChunk; 64];
+    emit_initialize_storage_with_covered_into(
+        st,
+        insts,
+        footprints,
+        slots,
+        operation,
+        destination,
+        byte_size,
+        alignment,
+        covered_ranges,
+        covered_len,
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
+    )
 }
 
 // ============================================================================
@@ -2155,6 +2254,7 @@ machine collect_record_covered_loop(
     count: u64,
     idx: u64,
     total_bytes: u32,
+    frag_scratch: @mutable [|rr|::ByteRange],
     out: @mutable [|rr|::ByteRange],
     out_len: u64
 ) -> u64
@@ -2172,20 +2272,34 @@ machine collect_record_covered_loop(
             let f: RaFieldSpec = fields[idx];
             let valid_span: bool = f.field_byte_size > 0u32 && f.byte_offset <= 4294967295u32 - f.field_byte_size && (f.byte_offset + f.field_byte_size) <= total_bytes;
             match !valid_span {
-                true -> collect_record_covered_loop(pointers, pointer_len, fragments, fragment_len, fields, count, idx + 1u64, total_bytes, out, out_len),
+                true ->
+                    collect_record_covered_loop(
+                        pointers,
+                        pointer_len,
+                        fragments,
+                        fragment_len,
+                        fields,
+                        count,
+                        idx + 1u64,
+                        total_bytes,
+                        frag_scratch,
+                        out,
+                        out_len
+                    ),
                 false -> {
                     let covers: bool = match f.kind {
                         RaFieldValueKind::Uninitialized -> false,
                         RaFieldValueKind::Scalar -> !f.has_scalar_fragments,
                         RaFieldValueKind::Structural ->
-                            structural_operand_writes_whole_shape(
+                            structural_operand_writes_whole_shape_into(
                                 pointers,
                                 pointer_len,
                                 fragments,
                                 fragment_len,
                                 f.src_place,
                                 f.src_path_len,
-                                f.field_byte_size
+                                f.field_byte_size,
+                                frag_scratch
                             )
                     };
                     match covers && out_len < out.length {
@@ -2203,12 +2317,25 @@ machine collect_record_covered_loop(
                                 count,
                                 idx + 1u64,
                                 total_bytes,
+                                frag_scratch,
                                 out,
                                 out_len + 1u64
                             )
                         },
                         false ->
-                            collect_record_covered_loop(pointers, pointer_len, fragments, fragment_len, fields, count, idx + 1u64, total_bytes, out, out_len)
+                            collect_record_covered_loop(
+                                pointers,
+                                pointer_len,
+                                fragments,
+                                fragment_len,
+                                fields,
+                                count,
+                                idx + 1u64,
+                                total_bytes,
+                                frag_scratch,
+                                out,
+                                out_len
+                            )
                     }
                 }
             }
@@ -2216,7 +2343,7 @@ machine collect_record_covered_loop(
     }
 }
 
-public machine emit_record_establish(
+public machine emit_record_establish_into(
     st: @mutable RaState,
     insts: @mutable [RaInst],
     footprints: @mutable [RaFootprint],
@@ -2225,7 +2352,13 @@ public machine emit_record_establish(
     fragments: @mutable [RaTransportFragment],
     spec: RecordEstablishSpec,
     fields: @[RaFieldSpec],
-    field_count: u64
+    field_count: u64,
+    frag_scratch: @mutable [|rr|::ByteRange],
+    cov_scratch: @mutable [|rr|::ByteRange],
+    sorted_cov_scratch: @mutable [|rr|::ByteRange],
+    merged_scratch: @mutable [|rr|::ByteRange],
+    raw_chunks_scratch: @mutable [RaZeroChunk],
+    coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaStatus
     requires field_count <= fields.length
 {
@@ -2353,7 +2486,6 @@ public machine emit_record_establish(
                                             match plen2 > pointers.length || flen2 > fragments.length {
                                                 true -> RaStatus::Custody,
                                                 false -> {
-                                                    mutable cov: [|rr|::ByteRange; 32];
                                                     let cov_len: u64 = collect_record_covered_loop(
                                                         @pointers[..],
                                                         plen2,
@@ -2363,7 +2495,8 @@ public machine emit_record_establish(
                                                         field_count,
                                                         0u64,
                                                         spec.byte_size,
-                                                        @mutable cov[..],
+                                                        frag_scratch,
+                                                        cov_scratch,
                                                         0u64
                                                     );
                                                     // 4. Direct indirect-return construction into caller result_pointer.
@@ -2371,7 +2504,7 @@ public machine emit_record_establish(
                                                         true -> {
                                                             let ret_ptr: u32 = st.result_pointer;
                                                             let inst_before: u64 = st.inst_len;
-                                                            let zs: RaStatus = emit_zero_uncovered_storage(
+                                                            let zs: RaStatus = emit_zero_uncovered_storage_into(
                                                                 st,
                                                                 insts,
                                                                 footprints,
@@ -2379,8 +2512,12 @@ public machine emit_record_establish(
                                                                 spec.return_dest_place,
                                                                 ret_ptr,
                                                                 spec.byte_size,
-                                                                @cov[..],
-                                                                cov_len
+                                                                @cov_scratch[..],
+                                                                cov_len,
+                                                                sorted_cov_scratch,
+                                                                merged_scratch,
+                                                                raw_chunks_scratch,
+                                                                coal_chunks_scratch
                                                             );
                                                             match !ra_status_is_ok(zs) {
                                                                 true -> zs,
@@ -2420,7 +2557,7 @@ public machine emit_record_establish(
                                                         },
                                                         false -> {
                                                             // 5. Standard local home allocation + uncovered zeroing + field writes.
-                                                            let ptr_r: RaRegResult = emit_initialize_storage_with_covered(
+                                                            let ptr_r: RaRegResult = emit_initialize_storage_with_covered_into(
                                                                 st,
                                                                 insts,
                                                                 footprints,
@@ -2429,8 +2566,12 @@ public machine emit_record_establish(
                                                                 spec.result_place,
                                                                 spec.byte_size,
                                                                 spec.alignment,
-                                                                @cov[..],
-                                                                cov_len
+                                                                @cov_scratch[..],
+                                                                cov_len,
+                                                                sorted_cov_scratch,
+                                                                merged_scratch,
+                                                                raw_chunks_scratch,
+                                                                coal_chunks_scratch
                                                             );
                                                             match !ra_status_is_ok(ptr_r.status) {
                                                                 true -> ptr_r.status,
@@ -2469,6 +2610,44 @@ public machine emit_record_establish(
     }
 }
 
+public machine emit_record_establish(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    slots: @mutable [RaLocalSlot],
+    pointers: @mutable [RaPlacePointer],
+    fragments: @mutable [RaTransportFragment],
+    spec: RecordEstablishSpec,
+    fields: @[RaFieldSpec],
+    field_count: u64
+) -> RaStatus
+    requires field_count <= fields.length
+{
+    mutable frag_scratch: [|rr|::ByteRange; 16];
+    mutable cov_scratch: [|rr|::ByteRange; 32];
+    mutable sorted_cov_scratch: [|rr|::ByteRange; 32];
+    mutable merged_scratch: [|rr|::ByteRange; 32];
+    mutable raw_chunks_scratch: [RaZeroChunk; 64];
+    mutable coal_chunks_scratch: [RaZeroChunk; 64];
+    emit_record_establish_into(
+        st,
+        insts,
+        footprints,
+        slots,
+        pointers,
+        fragments,
+        spec,
+        fields,
+        field_count,
+        @mutable frag_scratch[..],
+        @mutable cov_scratch[..],
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
+    )
+}
+
 // ============================================================================
 // 5. `structural_array.rs`: `emit_structural_array_establish`
 // ============================================================================
@@ -2483,6 +2662,7 @@ machine collect_array_covered_loop(
     idx: u64,
     elem_bytes: u32,
     total_bytes: u32,
+    frag_scratch: @mutable [|rr|::ByteRange],
     out: @mutable [|rr|::ByteRange],
     out_len: u64
 ) -> u64
@@ -2498,14 +2678,15 @@ machine collect_array_covered_loop(
         true -> out_len,
         false -> {
             let e: StructuralArrayElementSpec = elements[idx];
-            let writes_all: bool = structural_operand_writes_whole_shape(
+            let writes_all: bool = structural_operand_writes_whole_shape_into(
                 pointers,
                 pointer_len,
                 fragments,
                 fragment_len,
                 e.src_place,
                 e.src_path_len,
-                elem_bytes
+                elem_bytes,
+                frag_scratch
             );
             let span_ok: bool = writes_all && e.byte_offset <= 4294967295u32 - elem_bytes && (e.byte_offset + elem_bytes) <= total_bytes;
             match !span_ok {
@@ -2520,6 +2701,7 @@ machine collect_array_covered_loop(
                         idx + 1u64,
                         elem_bytes,
                         total_bytes,
+                        frag_scratch,
                         out,
                         out_len
                     ),
@@ -2543,6 +2725,7 @@ machine collect_array_covered_loop(
                                         idx + 1u64,
                                         elem_bytes,
                                         total_bytes,
+                                        frag_scratch,
                                         out,
                                         out_len
                                     )
@@ -2561,6 +2744,7 @@ machine collect_array_covered_loop(
                                                 idx + 1u64,
                                                 elem_bytes,
                                                 total_bytes,
+                                                frag_scratch,
                                                 out,
                                                 out_len + 1u64
                                             )
@@ -2576,6 +2760,7 @@ machine collect_array_covered_loop(
                                                 idx + 1u64,
                                                 elem_bytes,
                                                 total_bytes,
+                                                frag_scratch,
                                                 out,
                                                 out_len
                                             )
@@ -2596,6 +2781,7 @@ machine collect_array_covered_loop(
                                         idx + 1u64,
                                         elem_bytes,
                                         total_bytes,
+                                        frag_scratch,
                                         out,
                                         out_len + 1u64
                                     )
@@ -2611,6 +2797,7 @@ machine collect_array_covered_loop(
                                         idx + 1u64,
                                         elem_bytes,
                                         total_bytes,
+                                        frag_scratch,
                                         out,
                                         out_len
                                     )
@@ -2680,7 +2867,7 @@ machine emit_array_elements_loop(
     }
 }
 
-public machine emit_structural_array_establish(
+public machine emit_structural_array_establish_into(
     st: @mutable RaState,
     insts: @mutable [RaInst],
     footprints: @mutable [RaFootprint],
@@ -2689,7 +2876,13 @@ public machine emit_structural_array_establish(
     fragments: @[RaTransportFragment],
     spec: StructuralArrayEstablishSpec,
     elements: @[StructuralArrayElementSpec],
-    elem_count: u64
+    elem_count: u64,
+    frag_scratch: @mutable [|rr|::ByteRange],
+    cov_scratch: @mutable [|rr|::ByteRange],
+    sorted_cov_scratch: @mutable [|rr|::ByteRange],
+    merged_scratch: @mutable [|rr|::ByteRange],
+    raw_chunks_scratch: @mutable [RaZeroChunk],
+    coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaStatus
     requires elem_count <= elements.length
 {
@@ -2742,10 +2935,9 @@ public machine emit_structural_array_establish(
             match plen > pointers.length || flen > fragments.length {
                 true -> RaStatus::Custody,
                 false -> {
-                    mutable cov: [|rr|::ByteRange; 32];
-                    let init_cov_len: u64 = match spec.has_live_length && spec.byte_size >= 8u32 {
+                    let init_cov_len: u64 = match spec.has_live_length && spec.byte_size >= 8u32 && cov_scratch.length > 0u64 {
                         true -> {
-                            cov[0u64] = |rr|::ByteRange { start: 0u64, end: 8u64 };
+                            cov_scratch[0u64] = |rr|::ByteRange { start: 0u64, end: 8u64 };
                             1u64
                         },
                         false -> 0u64
@@ -2760,10 +2952,11 @@ public machine emit_structural_array_establish(
                         0u64,
                         spec.element_byte_size,
                         spec.byte_size,
-                        @mutable cov[..],
+                        frag_scratch,
+                        cov_scratch,
                         init_cov_len
                     );
-                    let ptr_r: RaRegResult = emit_initialize_storage_with_covered(
+                    let ptr_r: RaRegResult = emit_initialize_storage_with_covered_into(
                         st,
                         insts,
                         footprints,
@@ -2772,8 +2965,12 @@ public machine emit_structural_array_establish(
                         spec.result_place,
                         spec.byte_size,
                         spec.alignment,
-                        @cov[..],
-                        cov_len
+                        @cov_scratch[..],
+                        cov_len,
+                        sorted_cov_scratch,
+                        merged_scratch,
+                        raw_chunks_scratch,
+                        coal_chunks_scratch
                     );
                     match !ra_status_is_ok(ptr_r.status) {
                         true -> ptr_r.status,
@@ -2872,4 +3069,42 @@ public machine emit_structural_array_establish(
             }
         }
     }
+}
+
+public machine emit_structural_array_establish(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    slots: @mutable [RaLocalSlot],
+    pointers: @mutable [RaPlacePointer],
+    fragments: @[RaTransportFragment],
+    spec: StructuralArrayEstablishSpec,
+    elements: @[StructuralArrayElementSpec],
+    elem_count: u64
+) -> RaStatus
+    requires elem_count <= elements.length
+{
+    mutable frag_scratch: [|rr|::ByteRange; 16];
+    mutable cov_scratch: [|rr|::ByteRange; 32];
+    mutable sorted_cov_scratch: [|rr|::ByteRange; 32];
+    mutable merged_scratch: [|rr|::ByteRange; 32];
+    mutable raw_chunks_scratch: [RaZeroChunk; 64];
+    mutable coal_chunks_scratch: [RaZeroChunk; 64];
+    emit_structural_array_establish_into(
+        st,
+        insts,
+        footprints,
+        slots,
+        pointers,
+        fragments,
+        spec,
+        elements,
+        elem_count,
+        @mutable frag_scratch[..],
+        @mutable cov_scratch[..],
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
+    )
 }

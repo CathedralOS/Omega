@@ -20,3 +20,165 @@ public machine records_arrays_status_is_ok(
 ) -> bool {
     |ral|::ra_status_is_ok(status)
 }
+
+public machine records_arrays_structural_operand_writes_whole_shape_into(
+    pointers: @[|ral|::RaPlacePointer],
+    pointer_len: u64,
+    fragments: @[|ral|::RaTransportFragment],
+    fragment_len: u64,
+    src_place: u32,
+    src_path_len: u32,
+    field_byte_size: u32,
+    frag_scratch: @mutable [|rr|::ByteRange]
+) -> bool
+    requires pointer_len <= pointers.length
+    requires fragment_len <= fragments.length
+{
+    |ral|::structural_operand_writes_whole_shape_into(pointers, pointer_len, fragments, fragment_len, src_place, src_path_len, field_byte_size, frag_scratch)
+}
+
+public machine records_arrays_emit_zero_uncovered_storage_into(
+    st: @mutable |ral|::RaState,
+    insts: @mutable [|ral|::RaInst],
+    footprints: @mutable [|ral|::RaFootprint],
+    operation: u32,
+    destination: u32,
+    pointer: u32,
+    byte_size: u32,
+    covered_ranges: @[|rr|::ByteRange],
+    covered_len: u64,
+    sorted_cov_scratch: @mutable [|rr|::ByteRange],
+    merged_scratch: @mutable [|rr|::ByteRange],
+    raw_chunks_scratch: @mutable [|ral|::RaZeroChunk],
+    coal_chunks_scratch: @mutable [|ral|::RaZeroChunk]
+) -> |ral|::RaStatus
+    requires covered_len <= covered_ranges.length
+{
+    |ral|::emit_zero_uncovered_storage_into(
+        st,
+        insts,
+        footprints,
+        operation,
+        destination,
+        pointer,
+        byte_size,
+        covered_ranges,
+        covered_len,
+        sorted_cov_scratch,
+        merged_scratch,
+        raw_chunks_scratch,
+        coal_chunks_scratch
+    )
+}
+
+public machine records_arrays_emit_initialize_storage_with_covered_into(
+    st: @mutable |ral|::RaState,
+    insts: @mutable [|ral|::RaInst],
+    footprints: @mutable [|ral|::RaFootprint],
+    slots: @mutable [|ral|::RaLocalSlot],
+    operation: u32,
+    destination: u32,
+    byte_size: u32,
+    alignment: u32,
+    covered_ranges: @[|rr|::ByteRange],
+    covered_len: u64,
+    sorted_cov_scratch: @mutable [|rr|::ByteRange],
+    merged_scratch: @mutable [|rr|::ByteRange],
+    raw_chunks_scratch: @mutable [|ral|::RaZeroChunk],
+    coal_chunks_scratch: @mutable [|ral|::RaZeroChunk]
+) -> |ral|::RaRegResult
+    requires covered_len <= covered_ranges.length
+{
+    |ral|::emit_initialize_storage_with_covered_into(
+        st,
+        insts,
+        footprints,
+        slots,
+        operation,
+        destination,
+        byte_size,
+        alignment,
+        covered_ranges,
+        covered_len,
+        sorted_cov_scratch,
+        merged_scratch,
+        raw_chunks_scratch,
+        coal_chunks_scratch
+    )
+}
+
+public machine records_arrays_emit_record_establish_into(
+    st: @mutable |ral|::RaState,
+    insts: @mutable [|ral|::RaInst],
+    footprints: @mutable [|ral|::RaFootprint],
+    slots: @mutable [|ral|::RaLocalSlot],
+    pointers: @mutable [|ral|::RaPlacePointer],
+    fragments: @mutable [|ral|::RaTransportFragment],
+    spec: |ral|::RecordEstablishSpec,
+    fields: @[|ral|::RaFieldSpec],
+    field_count: u64,
+    frag_scratch: @mutable [|rr|::ByteRange],
+    cov_scratch: @mutable [|rr|::ByteRange],
+    sorted_cov_scratch: @mutable [|rr|::ByteRange],
+    merged_scratch: @mutable [|rr|::ByteRange],
+    raw_chunks_scratch: @mutable [|ral|::RaZeroChunk],
+    coal_chunks_scratch: @mutable [|ral|::RaZeroChunk]
+) -> |ral|::RaStatus
+    requires field_count <= fields.length
+{
+    |ral|::emit_record_establish_into(
+        st,
+        insts,
+        footprints,
+        slots,
+        pointers,
+        fragments,
+        spec,
+        fields,
+        field_count,
+        frag_scratch,
+        cov_scratch,
+        sorted_cov_scratch,
+        merged_scratch,
+        raw_chunks_scratch,
+        coal_chunks_scratch
+    )
+}
+
+public machine records_arrays_emit_structural_array_establish_into(
+    st: @mutable |ral|::RaState,
+    insts: @mutable [|ral|::RaInst],
+    footprints: @mutable [|ral|::RaFootprint],
+    slots: @mutable [|ral|::RaLocalSlot],
+    pointers: @mutable [|ral|::RaPlacePointer],
+    fragments: @[|ral|::RaTransportFragment],
+    spec: |ral|::StructuralArrayEstablishSpec,
+    elements: @[|ral|::StructuralArrayElementSpec],
+    elem_count: u64,
+    frag_scratch: @mutable [|rr|::ByteRange],
+    cov_scratch: @mutable [|rr|::ByteRange],
+    sorted_cov_scratch: @mutable [|rr|::ByteRange],
+    merged_scratch: @mutable [|rr|::ByteRange],
+    raw_chunks_scratch: @mutable [|ral|::RaZeroChunk],
+    coal_chunks_scratch: @mutable [|ral|::RaZeroChunk]
+) -> |ral|::RaStatus
+    requires elem_count <= elements.length
+{
+    |ral|::emit_structural_array_establish_into(
+        st,
+        insts,
+        footprints,
+        slots,
+        pointers,
+        fragments,
+        spec,
+        elements,
+        elem_count,
+        frag_scratch,
+        cov_scratch,
+        sorted_cov_scratch,
+        merged_scratch,
+        raw_chunks_scratch,
+        coal_chunks_scratch
+    )
+}
