@@ -1,0 +1,1891 @@
+// Hosted console adapter for `omega source complexity`.
+// Mirrors `source-rust/application/src/commands/inspect/inspect.rs::complexity`:
+// compiles `<root.omg>` (and optional `--compare <baseline.omg>` sequentially)
+// to checked `LoweredProgram` + canonical Psi fingerprint, extracts control-flow
+// tables for `{source_complexity}`, runs fuel-metered complexity analysis and
+// Rust-parity text rendering, and optionally compares `--measurements <file.tsv>`
+// (with optional `--baseline-binary` / `--candidate-binary` BLAKE3 digests).
+// All large buffers live in OS virtual memory (`VirtualMemoryHost`).
+
+use arguments/build_inputs.omg as capture;
+use arguments/invocation.omg as args;
+use project_build/activation.omg;
+use project_build/bound_product.omg as bound;
+use project_build/build_inputs.omg as build_catalog;
+use project_build/build_sources.omg;
+use project_build/bundled_input.omg as bundled;
+use project_build/host_target.omg as hosted;
+use project_build/project_build.omg as project;
+use project_build/source_diagnostics.omg as diagnostics;
+use project_build/staged_entry.omg as staged;
+use read_file.omg as pages;
+use {backend_target}/target_profile.omg as targets;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
+use {cli_inspection}/measurements.omg as measure;
+use {cli_inspection}/summary.omg as inspection_summary;
+use {cli_options}/compile.omg;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega_package_manager}/driver/staged_entry.omg as entries;
+use {omega_source}/source.omg as src;
+use {source_complexity}/inputs_and_estimate.omg as complexity_ie;
+use {source_complexity}/lengths_and_summaries.omg as complexity_sum;
+use {source_complexity}/paths.omg as complexity_paths;
+use {source_complexity}/report.omg as complexity_rep;
+use {source_complexity}/work_algebra.omg as complexity_work;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {system}/arguments.omg as argv;
+use {system}/console.omg;
+use {system}/stderr.omg as err;
+use {system}/virtual_memory.omg as vmem;
+use {wire}/hashes/blake3.omg;
+
+const ARTIFACT_BUF_BYTES: u64 = 8388608u64;
+const REPORT_TEXT_CAPACITY: u64 = 65536u64;
+const WRITE_CHUNK_BYTES: u64 = 16384u64;
+const MAX_COMPLEXITY_MACHINES: u64 = 512u64;
+const MAX_COMPLEXITY_BLOCKS: u64 = 512u64;
+const MAX_COMPLEXITY_OPS: u64 = 10240u64;
+const MAX_COMPLEXITY_EDGES: u64 = 1024u64;
+const MAX_COMPLEXITY_NAMES: u64 = 32768u64;
+const MAX_CYCLE_SLOTS: u64 = 512u64;
+
+domain ComplexityWorkspace::ComplexityMemory;
+
+data ComplexityWorkspace {
+    children: |bundled|::Workspace;
+    bound: |bound|::Workspace;
+    child: |project|::ChildWorkspace;
+    build_inputs: |build_sources|::Workspace;
+    roots: |planner|::EntryDeclarations;
+    frontend_workspace: |frontend|::Stage06Workspace;
+    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
+    runtime: |activation|::InterpreterWorkspace;
+    artifact_bytes: [u8; 8388608];
+    // Complexity extraction scratch
+    machines: [|complexity_paths|::PathMachine; 512];
+    blocks: [|complexity_paths|::PathBlock; 512];
+    operations: [|complexity_paths|::PathOperation; 10240];
+    edges: [|complexity_paths|::PathEdge; 1024];
+    header_params: [|complexity_ie|::HeaderParam; 512];
+    structural_params: [|complexity_paths|::StructuralParam; 1];
+    scalar_args: [u64; 8192];
+    view_args: [|complexity_paths|::StructuralViewArg; 1];
+    cleanup_actions: [|complexity_paths|::CleanupAction; 1];
+    cycle_blocks: [u64; 512];
+    name_bytes: [u8; 32768];
+    machine_ids: [u64; 512];
+    name_starts: [u64; 512];
+    name_lengths: [u64; 512];
+    summary_table: [|complexity_sum|::SummaryRecord; 1024];
+    partial_helpers: [|complexity_rep|::PartialHelperEntry; 64];
+    // Rendered outputs & comparison buffers
+    baseline_text: [u8; 65536];
+    current_text: [u8; 65536];
+    baseline_selection: [u8; 512];
+    current_selection: [u8; 512];
+    measurements_out: [u8; 65536];
+    seen_cases: [|inspection_summary|::TextSpan; 256];
+}
+
+data SingleAnalysisOutcome [copy] {
+    ok: bool;
+    report: |complexity_rep|::ComplexityReport;
+    text_length: u64;
+    selection_length: u64;
+    fingerprint: [u8; 32];
+}
+
+data ExtractCursor [copy] {
+    machine_count: u64;
+    block_count: u64;
+    op_count: u64;
+    edge_count: u64;
+    param_count: u64;
+    arg_count: u64;
+    cycle_count: u64;
+    name_used: u64;
+}
+
+data SelectedMachine [copy] {
+    case NotFound;
+    case Ambiguous;
+    case Found(machine_index: u64, machine_id: u32, symbol: u32);
+}
+
+machine write_stdout_chunks(
+    text: @[u8],
+    offset: u64
+)
+    reaches |process|::StandardOutput
+    requires offset <= text.length
+    terminates by text.length - offset
+{
+    transition offset < text.length {
+        false -> {},
+        true -> {
+            let remaining: u64 = text.length - offset;
+            let step: u64 = match remaining > WRITE_CHUNK_BYTES {
+                true -> WRITE_CHUNK_BYTES,
+                false -> remaining
+            };
+            let next_offset: u64 = offset + step;
+            |console|::Console::write(@text[offset..next_offset]);
+            transition next_offset <= text.length && text.length - next_offset < text.length - offset {
+                true -> write_stdout_chunks(text, next_offset),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine copy_slice(
+    source: @[u8],
+    destination: @mutable [u8],
+    offset: u64
+)
+    requires source.length <= destination.length
+    requires offset <= source.length
+    terminates by source.length - offset
+{
+    transition offset == source.length {
+        true -> {},
+        false -> {
+            destination[offset] = source[offset];
+            copy_slice(source, destination, offset + 1u64)
+        }
+    }
+}
+
+machine resolve_complexity_target(
+    has_target: bool,
+    target_arg_index: u64,
+    verbose: bool
+) -> u8
+    reaches |process|::ProcessArguments + |process|::StandardError
+{
+    transition !has_target {
+        true -> |hosted|::HostTarget::profile(),
+        false -> {
+            mutable target_text: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(target_arg_index, @mutable target_text[..]) {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length <= target_text.length {
+                        true -> {
+                            let target_name: @[u8] = @target_text[..length];
+                            let profile: u8 = |targets|::profile_from_target_name(target_name);
+                            match profile == |targets|::PROFILE_NONE {
+                                true -> {
+                                    mutable message: [u8; 18432];
+                                    let written: u64 = |compile|::render_target_refusal(target_name, false, verbose, @mutable message[..]);
+                                    match written > 0u64 && written <= message.length {
+                                        true -> |err|::ErrorConsole::write_line(@message[..written]),
+                                        false -> |diagnostics|::report_error("invalid target profile", verbose)
+                                    };
+                                    |targets|::PROFILE_NONE
+                                },
+                                false -> profile
+                            }
+                        },
+                        false -> {
+                            |diagnostics|::report_error("target argument exceeds buffer", verbose);
+                            |targets|::PROFILE_NONE
+                        }
+                    }
+                },
+                _ -> {
+                    |diagnostics|::report_error("could not read target argument", verbose);
+                    |targets|::PROFILE_NONE
+                }
+            }
+        }
+    }
+}
+
+machine symbol_in_product(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    current: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 || current == 0u32 || current == |resolved_table|::ROOT_SYMBOL -> true,
+        current > resolved.symbol_count -> false,
+        _ -> {
+            let slot: u64 = (current - 1u32) as u64;
+            transition slot >= |resolved_table|::MAX_SYMBOLS {
+                true -> false,
+                false -> {
+                    let kind: u8 = resolved.symbol_kind[slot];
+                    transition kind == |resolved_table|::KIND_MODULE && (resolved.module_is_toolchain[slot] || resolved.module_is_foundation[slot]) {
+                        true -> false,
+                        false -> symbol_in_product(resolved, resolved.symbol_parent[slot], remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_display_segments(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    current: u32,
+    remaining: u64,
+    segments: @mutable [u32],
+    count: u64
+) -> u64
+    requires count <= segments.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 || current == 0u32 || current == |resolved_table|::ROOT_SYMBOL -> count,
+        current > resolved.symbol_count -> 0u64,
+        _ -> {
+            let slot: u64 = (current - 1u32) as u64;
+            transition slot >= |resolved_table|::MAX_SYMBOLS {
+                true -> 0u64,
+                false -> {
+                    let kind: u8 = resolved.symbol_kind[slot];
+                    transition kind == |resolved_table|::KIND_ROOT {
+                        true -> count,
+                        false -> {
+                            let name_id: u32 = resolved.symbol_name[slot];
+                            let parent: u32 = resolved.symbol_parent[slot];
+                            transition {
+                                name_id == 0u32 -> collect_display_segments(resolved, parent, remaining - 1u64, segments, count),
+                                count < segments.length -> {
+                                    segments[count] = name_id;
+                                    collect_display_segments(resolved, parent, remaining - 1u64, segments, count + 1u64)
+                                },
+                                _ -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_name_segment_bytes(
+    pool: @|resolved_table|::NamePool,
+    name_id: u32,
+    output: @mutable [u8],
+    cursor: u64
+) -> u64
+    requires cursor <= output.length
+    ensures result <= output.length
+{
+    transition name_id == 0u32 {
+        true -> cursor,
+        false -> {
+            let slot: u64 = (name_id - 1u32) as u64;
+            transition slot >= (pool.count as u64) || slot >= |resolved_table|::MAX_NAMES {
+                true -> cursor,
+                false -> {
+                    let byte_start: u64 = pool.starts[slot] as u64;
+                    let byte_len: u64 = pool.lengths[slot] as u64;
+                    transition byte_start <= pool.bytes.length && byte_len <= pool.bytes.length - byte_start {
+                        true -> |src|::append_bytes(output, cursor, @pool.bytes[byte_start..byte_start + byte_len]),
+                        false -> cursor
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_segments_forward(
+    pool: @|resolved_table|::NamePool,
+    segments: @[u32],
+    remaining: u64,
+    output: @mutable [u8],
+    cursor: u64
+) -> u64
+    requires remaining <= segments.length
+    requires cursor <= output.length
+    ensures result <= output.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> cursor,
+        false -> {
+            let next_cursor: u64 = append_name_segment_bytes(pool, segments[remaining - 1u64], output, cursor);
+            transition remaining == 1u64 {
+                true -> next_cursor,
+                false -> {
+                    let with_sep: u64 = |src|::append_bytes(output, next_cursor, "::");
+                    write_segments_forward(pool, segments, remaining - 1u64, output, with_sep)
+                }
+            }
+        }
+    }
+}
+
+machine format_symbol_display_name(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    output: @mutable [u8],
+    start_cursor: u64
+) -> u64
+    requires start_cursor <= output.length
+    ensures result <= output.length
+{
+    mutable segments: [u32; 16];
+    let count: u64 = collect_display_segments(resolved, symbol, |resolved_table|::MAX_WALK_DEPTH, @mutable segments[..], 0u64);
+    transition count > 0u64 && count <= segments.length {
+        true -> write_segments_forward(@resolved.names, @segments[..], count, output, start_cursor),
+        false -> start_cursor
+    }
+}
+
+machine match_segments_forward(
+    pool: @|resolved_table|::NamePool,
+    segments: @[u32],
+    remaining: u64,
+    rest: @[u8]
+) -> bool
+    requires remaining <= segments.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> rest.length == 0u64,
+        false -> {
+            let name_id: u32 = segments[remaining - 1u64];
+            transition name_id == 0u32 {
+                true -> false,
+                false -> {
+                    let name_slot: u64 = (name_id - 1u32) as u64;
+                    transition name_slot >= (pool.count as u64) || name_slot >= |resolved_table|::MAX_NAMES {
+                        true -> false,
+                        false -> {
+                            let segment_length: u64 = pool.lengths[name_slot] as u64;
+                            transition segment_length <= rest.length && |resolved_table|::name_equals(pool, name_id, @rest[0u64..segment_length]) {
+                                false -> false,
+                                true -> {
+                                    let tail: @[u8] = @rest[segment_length..];
+                                    transition {
+                                        remaining == 1u64 -> tail.length == 0u64,
+                                        tail.length >= 2u64 -> {
+                                            transition tail[0u64] == 58u8 && tail[1u64] == 58u8 {
+                                                true -> match_segments_forward(pool, segments, remaining - 1u64, @tail[2u64..]),
+                                                false -> false
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine display_path_matches(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    requested: @[u8]
+) -> bool {
+    mutable segments: [u32; 16];
+    let count: u64 = collect_display_segments(resolved, symbol, |resolved_table|::MAX_WALK_DEPTH, @mutable segments[..], 0u64);
+    transition count > 0u64 && count <= segments.length {
+        true -> match_segments_forward(@resolved.names, @segments[..], count, requested),
+        false -> false
+    }
+}
+
+machine select_requested_machine(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    requested: @[u8]
+) -> SelectedMachine {
+    let count: u64 = program.machine_count as u64;
+    transition count > 0u64 && count <= program.machines.length && |lowered_ir|::is_ok(program) {
+        false -> SelectedMachine::NotFound,
+        true -> scan(resolved, program, requested, 0u64, count, 0u64, 0u32, 0u32)
+    }
+
+    machine scan(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        program: @|lowered_ir|::LoweredProgram,
+        requested: @[u8],
+        slot: u64,
+        count: u64,
+        found_index: u64,
+        found_machine_id: u32,
+        found_symbol: u32
+    ) -> SelectedMachine
+        requires slot <= count && count <= program.machines.length
+        terminates by count - slot
+    {
+        transition slot == count {
+            true ->
+                match found_machine_id == 0u32 {
+                    true -> SelectedMachine::NotFound,
+                    false -> SelectedMachine::Found {
+                            machine_index: found_index,
+                            machine_id: found_machine_id,
+                            symbol: found_symbol
+                        }
+                },
+            false -> {
+                let row: |lowered_ir|::LoweredMachine = program.machines[slot];
+                let symbol: u32 = row.sym_id;
+                let symbol_slot: u64 = (symbol as u64) -| 1u64;
+                let candidate: bool = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && symbol_slot < |resolved_table|::MAX_SYMBOLS
+                    && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE && symbol_in_product(
+                    resolved,
+                    symbol,
+                    |resolved_table|::MAX_WALK_DEPTH
+                ) && display_path_matches(resolved, symbol, requested);
+                transition candidate {
+                    false -> scan(resolved, program, requested, slot + 1u64, count, found_index, found_machine_id, found_symbol),
+                    true -> {
+                        transition {
+                            found_machine_id == 0u32 -> scan(resolved, program, requested, slot + 1u64, count, slot, (slot + 1u64) as u32, symbol),
+                            found_symbol == symbol -> scan(resolved, program, requested, slot + 1u64, count, found_index, found_machine_id, found_symbol),
+                            _ -> SelectedMachine::Ambiguous
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_default_entry_machine(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram
+) -> SelectedMachine {
+    let count: u64 = program.machine_count as u64;
+    transition count > 0u64 && count <= program.machines.length && |lowered_ir|::is_ok(program) {
+        false -> SelectedMachine::NotFound,
+        true -> scan_default(resolved, program, 0u64, count)
+    }
+
+    machine scan_default(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        program: @|lowered_ir|::LoweredProgram,
+        slot: u64,
+        count: u64
+    ) -> SelectedMachine
+        requires slot <= count && count <= program.machines.length
+        terminates by count - slot
+    {
+        transition slot == count {
+            true -> SelectedMachine::NotFound,
+            false -> {
+                let row: |lowered_ir|::LoweredMachine = program.machines[slot];
+                let symbol: u32 = row.sym_id;
+                let symbol_slot: u64 = (symbol as u64) -| 1u64;
+                let is_candidate: bool = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && symbol_slot < |resolved_table|::MAX_SYMBOLS
+                    && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE && symbol_in_product(
+                    resolved,
+                    symbol,
+                    |resolved_table|::MAX_WALK_DEPTH
+                );
+                transition is_candidate {
+                    true -> SelectedMachine::Found {
+                            machine_index: slot,
+                            machine_id: (slot + 1u64) as u32,
+                            symbol: symbol
+                        },
+                    false -> scan_default(resolved, program, slot + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+machine lower_inst_to_path_op(
+    inst_index: u64,
+    inst: |lowered_ir|::LoweredInst
+) -> |complexity_paths|::PathOperation {
+    let op_kind: u8 = match inst.op {
+        |lowered_ir|::OP_CONST_UINT -> |complexity_ie|::OP_INT_CONST,
+        |lowered_ir|::OP_COLLECTION_LENGTH -> |complexity_ie|::OP_SEQ_LEN,
+        |lowered_ir|::OP_ADD -> |complexity_ie|::OP_EXACT_ADD,
+        |lowered_ir|::OP_SUB -> |complexity_ie|::OP_EXACT_SUB,
+        |lowered_ir|::OP_LT -> |complexity_ie|::OP_INT_LT,
+        |lowered_ir|::OP_EQ -> |complexity_ie|::OP_INT_EQ,
+        _ -> |complexity_ie|::OP_OTHER
+    };
+    let call_kind: u8 = match inst.op {
+        |lowered_ir|::OP_CALL -> |complexity_paths|::CALL_MODULE,
+        |lowered_ir|::OP_BOUNDARY_CALL -> |complexity_paths|::CALL_BOUNDARY_PURE,
+        |lowered_ir|::OP_INDIRECT_CALL -> |complexity_paths|::CALL_INDIRECT,
+        _ -> |complexity_paths|::CALL_NONE
+    };
+    let callee_id: u64 = match inst.op {
+        |lowered_ir|::OP_CALL -> inst.arg_a as u64,
+        _ -> 0u64
+    };
+    let result_id: u64 = inst_index + 1u64;
+    let block_op: |complexity_ie|::BlockOp = |complexity_ie|::BlockOp {
+        op_id: result_id,
+        result_id: result_id,
+        left_id: inst.arg_a as u64,
+        right_id: inst.arg_b as u64,
+        const_value: inst.imm_u64,
+        seq_slot_id: inst.arg_a as u64,
+        seq_capacity: 0u64,
+        kind: op_kind,
+        has_unsigned_result: true,
+        seq_path_empty: true,
+        seq_access: |complexity_sum|::ACCESS_SHARED_BORROW,
+        seq_shape: |complexity_ie|::SEQ_SHAPE_UNBOUNDED
+    };
+    |complexity_paths|::PathOperation {
+        block_op: block_op,
+        work_units: 1u64,
+        has_scalar_result: true,
+        call_kind: call_kind,
+        callee_machine_id: callee_id,
+        call_args_start: 0u64,
+        call_args_count: 0u64,
+        call_views_start: 0u64,
+        call_views_count: 0u64,
+        sets_length: false,
+        length_slot_id: 0u64,
+        length_has_value: false,
+        length_value: 0u64
+    }
+}
+
+machine extract_block_ops_loop(
+    program: @|lowered_ir|::LoweredProgram,
+    inst_start: u64,
+    inst_offset: u64,
+    inst_count: u64,
+    operations: @mutable [|complexity_paths|::PathOperation],
+    op_cursor: u64
+) -> u64
+    requires inst_offset <= inst_count
+    requires op_cursor <= operations.length
+    ensures result <= operations.length
+    terminates by inst_count - inst_offset
+{
+    transition inst_offset == inst_count || op_cursor >= operations.length {
+        true -> op_cursor,
+        false -> {
+            let source_index: u64 = inst_start +| inst_offset;
+            transition source_index >= program.insts.length {
+                true -> op_cursor,
+                false -> {
+                    operations[op_cursor] = lower_inst_to_path_op(source_index, program.insts[source_index]);
+                    extract_block_ops_loop(program, inst_start, inst_offset + 1u64, inst_count, operations, op_cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine extract_machine_blocks_loop(
+    program: @|lowered_ir|::LoweredProgram,
+    block_start: u64,
+    block_offset: u64,
+    block_count: u64,
+    ws: @mutable ComplexityWorkspace,
+    cursor: ExtractCursor
+) -> ExtractCursor
+    requires block_offset <= block_count
+    terminates by block_count - block_offset
+{
+    transition block_offset == block_count || cursor.block_count >= MAX_COMPLEXITY_BLOCKS {
+        true -> cursor,
+        false -> {
+            let source_block_index: u64 = block_start +| block_offset;
+            transition source_block_index >= program.blocks.length {
+                true -> cursor,
+                false -> {
+                    let block_row: |lowered_ir|::LoweredBlock = program.blocks[source_block_index];
+                    let ops_start: u64 = cursor.op_count;
+                    let next_op_count: u64 = match ops_start <= ws.operations.length {
+                        true ->
+                            extract_block_ops_loop(
+                                program,
+                                block_row.inst_start as u64,
+                                0u64,
+                                block_row.inst_count as u64,
+                                @mutable ws.operations[..],
+                                ops_start
+                            ),
+                        false -> ops_start
+                    };
+                    let ops_written: u64 = next_op_count -| ops_start;
+                    let edges_start: u64 = cursor.edge_count;
+                    let term_kind: u8 = match block_row.terminator_kind {
+                        |lowered_ir|::TERM_RETURN -> |complexity_paths|::TERM_RETURN,
+                        |lowered_ir|::TERM_CRASH -> |complexity_paths|::TERM_STOP,
+                        |lowered_ir|::TERM_JUMP -> |complexity_paths|::TERM_JUMP,
+                        |lowered_ir|::TERM_BRANCH -> |complexity_paths|::TERM_CONDITIONAL,
+                        |lowered_ir|::TERM_TAIL_CALL -> |complexity_paths|::TERM_INVOKE_NO_NORMAL,
+                        _ -> |complexity_paths|::TERM_RETURN
+                    };
+                    let next_edge_count: u64 = match block_row.terminator_kind {
+                        |lowered_ir|::TERM_JUMP -> {
+                            transition edges_start < MAX_COMPLEXITY_EDGES {
+                                true -> {
+                                    ws.edges[edges_start] = |complexity_paths|::PathEdge {
+                                        edge_id: edges_start + 1u64,
+                                        target_block_id: block_row.term_target_true as u64,
+                                        is_true_branch: true,
+                                        scalar_args_start: 0u64,
+                                        scalar_args_count: 0u64,
+                                        view_args_start: 0u64,
+                                        view_args_count: 0u64,
+                                        cleanup_start: 0u64,
+                                        cleanup_count: 0u64
+                                    };
+                                    edges_start + 1u64
+                                },
+                                false -> edges_start
+                            }
+                        },
+                        |lowered_ir|::TERM_BRANCH -> {
+                            transition edges_start +| 2u64 <= MAX_COMPLEXITY_EDGES {
+                                true -> {
+                                    ws.edges[edges_start] = |complexity_paths|::PathEdge {
+                                        edge_id: edges_start + 1u64,
+                                        target_block_id: block_row.term_target_true as u64,
+                                        is_true_branch: true,
+                                        scalar_args_start: 0u64,
+                                        scalar_args_count: 0u64,
+                                        view_args_start: 0u64,
+                                        view_args_count: 0u64,
+                                        cleanup_start: 0u64,
+                                        cleanup_count: 0u64
+                                    };
+                                    ws.edges[edges_start + 1u64] = |complexity_paths|::PathEdge {
+                                        edge_id: edges_start + 2u64,
+                                        target_block_id: block_row.term_target_false as u64,
+                                        is_true_branch: false,
+                                        scalar_args_start: 0u64,
+                                        scalar_args_count: 0u64,
+                                        view_args_start: 0u64,
+                                        view_args_count: 0u64,
+                                        cleanup_start: 0u64,
+                                        cleanup_count: 0u64
+                                    };
+                                    edges_start + 2u64
+                                },
+                                false -> edges_start
+                            }
+                        },
+                        _ -> edges_start
+                    };
+                    let edges_written: u64 = next_edge_count -| edges_start;
+                    ws.blocks[cursor.block_count] = |complexity_paths|::PathBlock {
+                        block_id: source_block_index + 1u64,
+                        params_start: 0u64,
+                        params_count: 0u64,
+                        structural_params_start: 0u64,
+                        structural_params_count: 0u64,
+                        ops_start: ops_start,
+                        ops_count: ops_written,
+                        terminator_kind: term_kind,
+                        terminator_work_units: 1u64,
+                        condition_value_id: block_row.term_val_a as u64,
+                        invoke_callee_id: match block_row.terminator_kind == |lowered_ir|::TERM_TAIL_CALL {
+                            true -> block_row.term_val_a as u64,
+                            false -> 0u64
+                        },
+                        invoke_args_start: 0u64,
+                        invoke_args_count: 0u64,
+                        invoke_views_start: 0u64,
+                        invoke_views_count: 0u64,
+                        edges_start: edges_start,
+                        edges_count: edges_written,
+                        return_cleanup_start: 0u64,
+                        return_cleanup_count: 0u64
+                    };
+                    let next_cursor: ExtractCursor = ExtractCursor {
+                        machine_count: cursor.machine_count,
+                        block_count: cursor.block_count + 1u64,
+                        op_count: next_op_count,
+                        edge_count: next_edge_count,
+                        param_count: cursor.param_count,
+                        arg_count: cursor.arg_count,
+                        cycle_count: cursor.cycle_count,
+                        name_used: cursor.name_used
+                    };
+                    extract_machine_blocks_loop(program, block_start, block_offset + 1u64, block_count, ws, next_cursor)
+                }
+            }
+        }
+    }
+}
+
+machine extract_all_machines_loop(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    machine_index: u64,
+    total_machines: u64,
+    ws: @mutable ComplexityWorkspace,
+    cursor: ExtractCursor
+) -> ExtractCursor
+    requires machine_index <= total_machines
+    requires total_machines <= program.machines.length
+    terminates by total_machines - machine_index
+{
+    transition machine_index == total_machines || cursor.machine_count >= MAX_COMPLEXITY_MACHINES {
+        true -> cursor,
+        false -> {
+            let row: |lowered_ir|::LoweredMachine = program.machines[machine_index];
+            let machine_id: u64 = machine_index + 1u64;
+            let name_start: u64 = cursor.name_used;
+            let next_name_used: u64 = match name_start <= MAX_COMPLEXITY_NAMES {
+                true -> format_symbol_display_name(resolved, row.sym_id, @mutable ws.name_bytes[..], name_start),
+                false -> name_start
+            };
+            let name_len: u64 = next_name_used -| name_start;
+            let slot: u64 = cursor.machine_count;
+            ws.machine_ids[slot] = machine_id;
+            ws.name_starts[slot] = name_start;
+            ws.name_lengths[slot] = name_len;
+
+            let blocks_start: u64 = cursor.block_count;
+            let after_blocks: ExtractCursor = extract_machine_blocks_loop(
+                program,
+                row.block_start as u64,
+                0u64,
+                row.block_count as u64,
+                ws,
+                ExtractCursor {
+                    machine_count: cursor.machine_count,
+                    block_count: cursor.block_count,
+                    op_count: cursor.op_count,
+                    edge_count: cursor.edge_count,
+                    param_count: cursor.param_count,
+                    arg_count: cursor.arg_count,
+                    cycle_count: cursor.cycle_count,
+                    name_used: next_name_used
+                }
+            );
+            let blocks_written: u64 = after_blocks.block_count -| blocks_start;
+            let cycle_start: u64 = after_blocks.cycle_count;
+            let detected_cycles: u64 = match blocks_start <= ws.blocks.length && blocks_written <= ws.blocks.length - blocks_start && cycle_start <= ws.cycle_blocks.length {
+                true -> {
+                    let cycle_res: |complexity_rep|::CycleDetectOutcome = |src|::detect_complexity_control_cycle(
+                        @ws.blocks[..],
+                        blocks_start,
+                        blocks_written,
+                        @ws.edges[..],
+                        @mutable ws.cycle_blocks[..],
+                        cycle_start
+                    );
+                    match cycle_res.status == |complexity_rep|::CYCLE_OK && cycle_start +| cycle_res.cycle_count <= MAX_CYCLE_SLOTS {
+                        true -> cycle_res.cycle_count,
+                        false -> 0u64
+                    }
+                },
+                false -> 0u64
+            };
+            let entry_block_id: u64 = match row.entry_block > 0u32 {
+                true -> row.entry_block as u64,
+                false ->
+                    match blocks_written > 0u64 && blocks_start < ws.blocks.length {
+                        true -> ws.blocks[blocks_start].block_id,
+                        false -> 0u64
+                    }
+            };
+            ws.machines[slot] = |complexity_paths|::PathMachine {
+                machine_id: machine_id,
+                entry_block_id: entry_block_id,
+                blocks_start: blocks_start,
+                blocks_count: blocks_written,
+                cycle_start: cycle_start,
+                cycle_count: detected_cycles
+            };
+            let next_cursor: ExtractCursor = ExtractCursor {
+                machine_count: slot + 1u64,
+                block_count: after_blocks.block_count,
+                op_count: after_blocks.op_count,
+                edge_count: after_blocks.edge_count,
+                param_count: after_blocks.param_count,
+                arg_count: after_blocks.arg_count,
+                cycle_count: cycle_start +| detected_cycles,
+                name_used: next_name_used
+            };
+            extract_all_machines_loop(resolved, program, machine_index + 1u64, total_machines, ws, next_cursor)
+        }
+    }
+}
+
+machine report_check_refusal(
+    check: |project|::SourceCheck,
+    display_path: @[u8],
+    workspace: @|frontend|::Stage06Workspace,
+    verbose: bool
+)
+    reaches |process|::StandardError
+{
+    let fallback: @[u8] = "could not check the selected source";
+    match check {
+        |project|::SourceCheck::Finished { outcome, position } ->
+            match outcome {
+                |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
+                    match |diagnostics|::report_resolution(@workspace.resolved, refusal, display_path, "", position) {
+                        true -> {},
+                        false -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
+                    match |diagnostics|::report_type(@workspace.resolved, @workspace.typed.pool, refusal, display_path, "", position) {
+                        true -> {},
+                        false -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
+                    match {
+                        |diagnostics|::report_requires(workspace, refusal, display_path, "", position) -> {},
+                        |diagnostics|::report_exit(workspace, refusal, display_path, "", position) -> {},
+                        refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT && position.length > 0u64 && position.length <= position.bytes.length ->
+                            |diagnostics|::report_at(
+                                "use the returned value or explicitly discard it with `_ =`",
+                                display_path,
+                                "",
+                                @position.bytes[..position.length]
+                            ),
+                        |diagnostics|::report_operation(workspace, refusal, display_path, "", position) -> {},
+                        _ -> |diagnostics|::report_error(fallback, verbose)
+                    };
+                },
+                _ -> |diagnostics|::report_error(fallback, verbose)
+            },
+        _ -> |diagnostics|::report_error(fallback, verbose)
+    }
+}
+
+machine fail_analysis(
+) -> SingleAnalysisOutcome {
+    mutable empty_fp: [u8; 32];
+    SingleAnalysisOutcome {
+        ok: false,
+        report: |complexity_rep|::ComplexityReport {
+            schedule_marker: |complexity_rep|::CURRENT_SCHEDULE_MARKER,
+            has_entry: false,
+            entry_machine_index: 0u64,
+            entry_machine_id: 0u64,
+            has_budget: false,
+            budget: 0u64,
+            status: |complexity_work|::STATUS_UNSUPPORTED,
+            bound: |complexity_work|::bound_units(0u64),
+            conclusion: |complexity_work|::ReportConclusion {
+                kind: |complexity_work|::CONCLUSION_INCOMPLETE,
+                maximum: 0u64
+            },
+            steps_used: 0u64,
+            step_limit: 0u64,
+            cleanup_call_notes: 0u64,
+            partial_helper_count: 0u64,
+            partial_helpers_truncated: false
+        },
+        text_length: 0u64,
+        selection_length: 0u64,
+        fingerprint: empty_fp
+    }
+}
+
+machine analyze_checked_workspace(
+    use_bound: bool,
+    target: u8,
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    write_baseline: bool,
+    ws: @mutable ComplexityWorkspace
+) -> SingleAnalysisOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError
+{
+    let checked_ref: @|frontend|::Stage06Workspace = match use_bound {
+        true -> @ws.bound.checked,
+        false -> @ws.frontend_workspace
+    };
+    mutable machine_name_buf: [u8; 4096];
+    mutable has_machine_sel: bool = false;
+    mutable selected_index: u64 = 0u64;
+    mutable selected_id: u32 = 0u32;
+    mutable selected_symbol: u32 = 0u32;
+    mutable selection_failed: bool = false;
+
+    match request.has_machine {
+        true -> {
+            match |argv|::ProcessArgumentReader::read_argument(request.machine_arg_index, @mutable machine_name_buf[..]) {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length <= machine_name_buf.length {
+                        false -> {
+                            |diagnostics|::report_error("--machine argument exceeds buffer", request.verbose);
+                            selection_failed = true;
+                        },
+                        true -> {
+                            let req_name: @[u8] = @machine_name_buf[..length];
+                            match select_requested_machine(@checked_ref.resolved, @checked_ref.lowered, req_name) {
+                                SelectedMachine::Found { machine_index, machine_id, symbol } -> {
+                                    has_machine_sel = true;
+                                    selected_index = machine_index;
+                                    selected_id = machine_id;
+                                    selected_symbol = symbol;
+                                },
+                                SelectedMachine::Ambiguous -> {
+                                    |diagnostics|::report_error("cannot inspect machine: the source name is ambiguous", request.verbose);
+                                    selection_failed = true;
+                                },
+                                SelectedMachine::NotFound -> {
+                                    |diagnostics|::report_error("cannot inspect machine: no declaration has that source name", request.verbose);
+                                    selection_failed = true;
+                                }
+                            };
+                        }
+                    }
+                },
+                _ -> {
+                    |diagnostics|::report_error("could not read --machine argument", request.verbose);
+                    selection_failed = true;
+                }
+            };
+        },
+        false -> {
+            match find_default_entry_machine(@checked_ref.resolved, @checked_ref.lowered) {
+                SelectedMachine::Found { machine_index, machine_id, symbol } -> {
+                    has_machine_sel = true;
+                    selected_index = machine_index;
+                    selected_id = machine_id;
+                    selected_symbol = symbol;
+                },
+                _ -> {}
+            };
+        }
+    };
+
+    transition selection_failed {
+        true -> fail_analysis(),
+        false -> {
+            mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+            custody.requested_target_id = target as u32;
+            custody.selection_target_id = target as u32;
+            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = match request.has_machine && has_machine_sel {
+                true ->
+                    |stage07_canonical|::publish_checked_callable(
+                        @checked_ref.resolved,
+                        @checked_ref.typed,
+                        @checked_ref.lowered,
+                        @checked_ref.verdict,
+                        @custody,
+                        |stage07_canonical|::CallablePurpose::Inspection,
+                        selected_id,
+                        selected_symbol,
+                        @mutable ws.publication_workspace.publication,
+                        @mutable ws.artifact_bytes[..]
+                    ),
+                false ->
+                    |stage07_canonical|::publish_canonical_psiart_with_custody(
+                        @checked_ref.resolved,
+                        @checked_ref.typed,
+                        @checked_ref.lowered,
+                        @checked_ref.verdict,
+                        @custody,
+                        @mutable ws.publication_workspace.publication,
+                        @mutable ws.artifact_bytes[..]
+                    )
+            };
+            let fingerprint: [u8; 32] = published.fingerprint;
+
+            let machine_total: u64 = checked_ref.lowered.machine_count as u64;
+            let bounded_machines: u64 = match machine_total <= checked_ref.lowered.machines.length {
+                true -> machine_total,
+                false -> checked_ref.lowered.machines.length
+            };
+            let extracted: ExtractCursor = extract_all_machines_loop(
+                @checked_ref.resolved,
+                @checked_ref.lowered,
+                0u64,
+                bounded_machines,
+                ws,
+                ExtractCursor {
+                    machine_count: 0u64,
+                    block_count: 0u64,
+                    op_count: 0u64,
+                    edge_count: 0u64,
+                    param_count: 0u64,
+                    arg_count: 0u64,
+                    cycle_count: 0u64,
+                    name_used: 0u64
+                }
+            );
+
+            mutable has_entry: bool = has_machine_sel && selected_index < extracted.machine_count;
+            mutable entry_index: u64 = selected_index;
+            mutable entry_id: u64 = selected_id as u64;
+            mutable helper_failed: bool = false;
+
+            match request.has_helper {
+                true -> {
+                    mutable helper_buf: [u8; 4096];
+                    match |argv|::ProcessArgumentReader::read_argument(request.helper_arg_index, @mutable helper_buf[..]) {
+                        |argv|::ArgumentRead::Ok { length as hlen } -> {
+                            transition hlen <= helper_buf.length && extracted.machine_count <= ws.machine_ids.length && extracted.machine_count <= ws.name_starts.length
+                                    && extracted.machine_count <= ws.name_lengths.length {
+                                false -> {
+                                    |err|::ErrorConsole::write_line("cannot select complexity helper: invalid helper argument");
+                                    helper_failed = true;
+                                },
+                                true -> {
+                                    let sel: |complexity_rep|::HelperSelection = |src|::select_complexity_helper(
+                                        @ws.name_bytes[..],
+                                        @ws.machine_ids[..],
+                                        @ws.name_starts[..],
+                                        @ws.name_lengths[..],
+                                        extracted.machine_count,
+                                        @helper_buf[..hlen]
+                                    );
+                                    match sel.status {
+                                        |complexity_rep|::HELPER_SELECT_OK -> {
+                                            has_entry = true;
+                                            entry_index = sel.machine_index;
+                                            entry_id = sel.machine_id;
+                                        },
+                                        |complexity_rep|::HELPER_SELECT_AMBIGUOUS -> {
+                                            |err|::ErrorConsole::write("helper `");
+                                            |err|::ErrorConsole::write(@helper_buf[..hlen]);
+                                            |err|::ErrorConsole::write_line("` is ambiguous");
+                                            helper_failed = true;
+                                        },
+                                        _ -> {
+                                            |err|::ErrorConsole::write("no helper named `");
+                                            |err|::ErrorConsole::write(@helper_buf[..hlen]);
+                                            |err|::ErrorConsole::write_line("`");
+                                            helper_failed = true;
+                                        }
+                                    };
+                                }
+                            }
+                        },
+                        _ -> {
+                            |err|::ErrorConsole::write_line("could not read --helper argument");
+                            helper_failed = true;
+                        }
+                    };
+                },
+                false -> {}
+            };
+
+            transition helper_failed {
+                true -> fail_analysis(),
+                false -> {
+                    let config: |complexity_paths|::WalkConfig = |complexity_paths|::WalkConfig {
+                        depth_limit: |complexity_work|::MAX_DEPTH,
+                        max_steps: effective_limit
+                    };
+                    let report: |complexity_rep|::ComplexityReport = |src|::analyze_complexity_report(
+                        @ws.machines[..],
+                        extracted.machine_count,
+                        @ws.blocks[..],
+                        @ws.header_params[..],
+                        @ws.structural_params[..],
+                        @ws.operations[..],
+                        @ws.edges[..],
+                        @ws.scalar_args[..],
+                        @ws.view_args[..],
+                        @ws.cleanup_actions[..],
+                        @ws.cycle_blocks[..],
+                        has_entry,
+                        entry_index,
+                        entry_id,
+                        request.has_budget,
+                        request.budget,
+                        request.has_analysis_limit,
+                        request.analysis_limit,
+                        config,
+                        @mutable ws.summary_table[..],
+                        @mutable ws.partial_helpers[..]
+                    );
+                    let rendered: |complexity_rep|::RenderOutcome = match write_baseline {
+                        true ->
+                            |src|::render_complexity_report_text(
+                                @report,
+                                @ws.name_bytes[..],
+                                @ws.name_starts[..],
+                                @ws.name_lengths[..],
+                                @ws.partial_helpers[..],
+                                @mutable ws.baseline_text[..]
+                            ),
+                        false ->
+                            |src|::render_complexity_report_text(
+                                @report,
+                                @ws.name_bytes[..],
+                                @ws.name_starts[..],
+                                @ws.name_lengths[..],
+                                @ws.partial_helpers[..],
+                                @mutable ws.current_text[..]
+                            )
+                    };
+                    transition !rendered.ok {
+                        true -> {
+                            |err|::ErrorConsole::write_line("complexity report exceeded output buffer");
+                            fail_analysis()
+                        },
+                        false -> {
+                            mutable sel_len: u64 = 0u64;
+                            match has_entry && entry_index < extracted.machine_count && entry_index < ws.name_starts.length && entry_index < ws.name_lengths.length {
+                                true -> {
+                                    let nstart: u64 = ws.name_starts[entry_index];
+                                    let nlen: u64 = ws.name_lengths[entry_index];
+                                    transition nstart <= ws.name_bytes.length && nlen <= ws.name_bytes.length - nstart && nlen <= 512u64 {
+                                        true -> {
+                                            match write_baseline {
+                                                true -> copy_slice(@ws.name_bytes[nstart..nstart + nlen], @mutable ws.baseline_selection[..], 0u64),
+                                                false -> copy_slice(@ws.name_bytes[nstart..nstart + nlen], @mutable ws.current_selection[..], 0u64)
+                                            };
+                                            sel_len = nlen;
+                                        },
+                                        false -> {}
+                                    }
+                                },
+                                false -> {}
+                            };
+                            SingleAnalysisOutcome {
+                                ok: true,
+                                report: report,
+                                text_length: rendered.written_length,
+                                selection_length: sel_len,
+                                fingerprint: fingerprint
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compile_and_analyze_path(
+    inventory: @|capture|::Inventory,
+    root_path: @[u8],
+    target: u8,
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    write_baseline: bool,
+    ws: @mutable ComplexityWorkspace
+) -> SingleAnalysisOutcome
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
+    mutable resolved_path: [u8; 8192];
+    let prepared: |staged|::Preparation = blocks? |staged|::prepare(|entries|::staged_entry(root_path, windows), root_path, windows, @mutable resolved_path[..]);
+    let admitted: |build_catalog|::Admission = blocks? |build_catalog|::admit(inventory, prepared, @mutable resolved_path[..], |build_catalog|::Mode::Build);
+    transition admitted {
+        |build_catalog|::Admission::Refused -> fail_analysis(),
+        |build_catalog|::Admission::Selected { entry } -> {
+            transition entry {
+                |staged|::Preparation::Ready { root_end, name_start, end } -> {
+                    transition root_end <= name_start && name_start < end && end <= resolved_path.length {
+                        false -> {
+                            |diagnostics|::report_error("invalid source path", request.verbose);
+                            fail_analysis()
+                        },
+                        true -> {
+                            transition blocks? |pages|::read(@resolved_path[..end]) {
+                                |pages|::Result::Loaded { buffer, length } -> {
+                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                                    let outcome: SingleAnalysisOutcome = match length <= storage.length {
+                                        true -> {
+                                            let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
+                                            |bound|::begin(@mutable ws.bound);
+                                            let display_path: @[u8] = @resolved_path[..end];
+                                            let logical_path: @[u8] = @resolved_path[name_start..end];
+                                            let prefix: @[u8] = @resolved_path[..name_start];
+                                            let root: @[u8] = @resolved_path[..root_end];
+                                            let source: @[u8] = @storage[..length];
+                                            transition !|project|::parse_source(
+                                                    command,
+                                                    display_path,
+                                                    source,
+                                                    @mutable ws.frontend_workspace.parsed,
+                                                    @mutable ws.roots
+                                                ) {
+                                                true -> fail_analysis(),
+                                                false -> {
+                                                    mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+                                                    plan_request.check_only = true;
+                                                    let plan: |planner|::SelectedStage = |planner|::select_stage(
+                                                        ws.roots,
+                                                        logical_path,
+                                                        |targets|::profile_target_name(target),
+                                                        plan_request
+                                                    );
+                                                    transition {
+                                                        plan.status != |planner|::PLAN_OK -> {
+                                                            |diagnostics|::report_error(|planner|::plan_status_message(plan.status), request.verbose);
+                                                            fail_analysis()
+                                                        },
+                                                        plan.stage_selection.has_build_root -> {
+                                                            transition blocks? |project|::retain_build(
+                                                                    command,
+                                                                    display_path,
+                                                                    source,
+                                                                    @ws.frontend_workspace.parsed,
+                                                                    logical_path,
+                                                                    prefix,
+                                                                    inventory,
+                                                                    @mutable ws.build_inputs
+                                                                ) {
+                                                                false -> fail_analysis(),
+                                                                true -> {
+                                                                    |bundled|::reset(@mutable ws.children);
+                                                                    let build_res: |project|::BuildInputResult = blocks? |project|::evaluate_build(
+                                                                        @plan,
+                                                                        logical_path,
+                                                                        @inventory.arguments,
+                                                                        @mutable ws.build_inputs,
+                                                                        @mutable ws.frontend_workspace,
+                                                                        @mutable ws.publication_workspace,
+                                                                        @mutable ws.artifact_bytes[..],
+                                                                        @mutable ws.runtime,
+                                                                        command,
+                                                                        display_path,
+                                                                        root,
+                                                                        @mutable ws.children,
+                                                                        @mutable ws.child
+                                                                    );
+                                                                    let ready: bool = blocks? |project|::prepare_application(
+                                                                        command,
+                                                                        display_path,
+                                                                        logical_path,
+                                                                        plan_request,
+                                                                        build_res,
+                                                                        @ws.build_inputs,
+                                                                        @ws.frontend_workspace.parsed,
+                                                                        @mutable ws.runtime,
+                                                                        @ws.publication_workspace,
+                                                                        inventory,
+                                                                        prefix,
+                                                                        target,
+                                                                        @mutable ws.children,
+                                                                        root,
+                                                                        @mutable ws.child,
+                                                                        @mutable ws.bound
+                                                                    );
+                                                                    transition ready {
+                                                                        false -> fail_analysis(),
+                                                                        true ->
+                                                                            analyze_checked_workspace(
+                                                                                true,
+                                                                                target,
+                                                                                request,
+                                                                                effective_limit,
+                                                                                write_baseline,
+                                                                                ws
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        _ -> {
+                                                            let check: |project|::SourceCheck = blocks? |project|::check_product(
+                                                                |build_sources|::Origin::Product,
+                                                                source,
+                                                                logical_path,
+                                                                prefix,
+                                                                inventory,
+                                                                @mutable ws.build_inputs,
+                                                                @mutable ws.frontend_workspace
+                                                            );
+                                                            transition !|project|::accepted(check) {
+                                                                true -> {
+                                                                    report_check_refusal(check, display_path, @ws.frontend_workspace, request.verbose);
+                                                                    fail_analysis()
+                                                                },
+                                                                false -> analyze_checked_workspace(false, target, request, effective_limit, write_baseline, ws)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            |diagnostics|::report_error("invalid source length", request.verbose);
+                                            fail_analysis()
+                                        }
+                                    };
+                                    |pages|::release(move buffer);
+                                    outcome
+                                },
+                                |pages|::Result::Failed { kind as _ } -> {
+                                    |diagnostics|::report_error("could not read source", request.verbose);
+                                    fail_analysis()
+                                },
+                                |pages|::Result::OutOfMemory -> {
+                                    |diagnostics|::report_error("could not allocate source storage", request.verbose);
+                                    fail_analysis()
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    |diagnostics|::report_preparation(entry, root_path, @resolved_path[..], request.verbose);
+                    fail_analysis()
+                }
+            }
+        }
+    }
+}
+
+data BinaryHashOutcome [copy] {
+    ok: bool;
+    hex: [u8; 64];
+}
+
+machine hash_binary_file(
+    path: @[u8]
+) -> BinaryHashOutcome
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable zero_hex: [u8; 64];
+    transition blocks? |pages|::read(path) {
+        |pages|::Result::Loaded { buffer, length } -> {
+            let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+            let res: BinaryHashOutcome = match length <= storage.length && length <= |measure|::MAX_BINARY_BYTES {
+                true -> {
+                    let digest: |blake3|::Hash = |blake3|::hash(@storage[..length]);
+                    let hex_digest: |blake3|::HexDigest = |blake3|::hash_to_hex(@digest);
+                    BinaryHashOutcome { ok: true, hex: hex_digest.bytes }
+                },
+                false -> {
+                    |err|::ErrorConsole::write_line("cannot compare measurements: binary file exceeds size limit");
+                    BinaryHashOutcome { ok: false, hex: zero_hex }
+                }
+            };
+            |pages|::release(move buffer);
+            res
+        },
+        _ -> {
+            |err|::ErrorConsole::write("cannot compare measurements: could not read binary ");
+            |err|::ErrorConsole::write_line(path);
+            BinaryHashOutcome { ok: false, hex: zero_hex }
+        }
+    }
+}
+
+machine append_span(
+    pool: @mutable [u8],
+    cursor: u64,
+    bytes: @[u8]
+) -> |inspection_summary|::TextSpan
+    requires cursor <= pool.length
+{
+    let end_cursor: u64 = |src|::append_bytes(pool, cursor, bytes);
+    |inspection_summary|::TextSpan { offset: cursor, length: end_cursor -| cursor }
+}
+
+machine execute_complexity_in_workspace(
+    inventory: @|capture|::Inventory,
+    request: |args|::ComplexityRequest,
+    ws: @mutable ComplexityWorkspace
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let target: u8 = resolve_complexity_target(request.has_target, request.target_arg_index, request.verbose);
+    transition target == |targets|::PROFILE_NONE {
+        true -> 1i32,
+        false -> {
+            let preflight: |src|::ComplexityPreflightOutcome = |src|::preflight_complexity_request(
+                request.has_analysis_limit,
+                request.analysis_limit,
+                request.has_budget,
+                request.budget
+            );
+            transition preflight.status != 0u8 || preflight.effective_limit == 0u64 {
+                true -> {
+                    |err|::ErrorConsole::write_line("omega: complexity analysis limit must be positive");
+                    1i32
+                },
+                false -> {
+                    mutable path_buf: [u8; 4096];
+                    transition !request.has_compare {
+                        true -> {
+                            match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable path_buf[..]) {
+                                |argv|::ArgumentRead::Ok { length } -> {
+                                    transition length <= path_buf.length {
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("omega: could not read complexity source path");
+                                            1i32
+                                        },
+                                        true -> {
+                                            let current: SingleAnalysisOutcome = blocks? compile_and_analyze_path(
+                                                inventory,
+                                                @path_buf[..length],
+                                                target,
+                                                request,
+                                                preflight.effective_limit,
+                                                false,
+                                                ws
+                                            );
+                                            transition current.ok && current.text_length <= REPORT_TEXT_CAPACITY {
+                                                false -> 1i32,
+                                                true -> {
+                                                    write_stdout_chunks(@ws.current_text[..current.text_length], 0u64);
+                                                    0i32
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    |err|::ErrorConsole::write_line("omega: could not read complexity source path");
+                                    1i32
+                                }
+                            }
+                        },
+                        false -> {
+                            // Compare mode: compile baseline first, then current sequentially.
+                            match |argv|::ProcessArgumentReader::read_argument(request.compare_arg_index, @mutable path_buf[..]) {
+                                |argv|::ArgumentRead::Ok { length as base_len } -> {
+                                    transition base_len <= path_buf.length {
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("omega: could not read complexity baseline path");
+                                            1i32
+                                        },
+                                        true -> {
+                                            let baseline: SingleAnalysisOutcome = blocks? compile_and_analyze_path(
+                                                inventory,
+                                                @path_buf[..base_len],
+                                                target,
+                                                request,
+                                                preflight.effective_limit,
+                                                true,
+                                                ws
+                                            );
+                                            transition !baseline.ok || baseline.text_length > REPORT_TEXT_CAPACITY {
+                                                true -> 1i32,
+                                                false -> {
+                                                    match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable path_buf[..]) {
+                                                        |argv|::ArgumentRead::Ok { length as cur_len } -> {
+                                                            transition cur_len <= path_buf.length {
+                                                                false -> {
+                                                                    |err|::ErrorConsole::write_line("omega: could not read complexity source path");
+                                                                    1i32
+                                                                },
+                                                                true -> {
+                                                                    let current: SingleAnalysisOutcome = blocks? compile_and_analyze_path(
+                                                                        inventory,
+                                                                        @path_buf[..cur_len],
+                                                                        target,
+                                                                        request,
+                                                                        preflight.effective_limit,
+                                                                        false,
+                                                                        ws
+                                                                    );
+                                                                    transition !current.ok || current.text_length > REPORT_TEXT_CAPACITY {
+                                                                        true -> 1i32,
+                                                                        false -> {
+                                                                            let target_name: @[u8] = |targets|::profile_target_name(target);
+                                                                            let zero_digest: @[u8] = "0000000000000000000000000000000000000000000000000000000000000000";
+                                                                            let base_fp_hash: |blake3|::Hash = |blake3|::Hash { bytes: baseline.fingerprint };
+                                                                            let cur_fp_hash: |blake3|::Hash = |blake3|::Hash { bytes: current.fingerprint };
+                                                                            let base_fp_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@base_fp_hash);
+                                                                            let cur_fp_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@cur_fp_hash);
+                                                                            let sel_kind: @[u8] = match request.has_helper {
+                                                                                true -> "helper",
+                                                                                false -> "entry"
+                                                                            };
+                                                                            let base_sel_slice: @[u8] = match baseline.selection_length > 0u64
+                                                                                    && baseline.selection_length <= ws.baseline_selection.length {
+                                                                                true -> @ws.baseline_selection[..baseline.selection_length],
+                                                                                false -> "none"
+                                                                            };
+                                                                            let cur_sel_slice: @[u8] = match current.selection_length > 0u64 && current.selection_length <= ws.current_selection.length {
+                                                                                true -> @ws.current_selection[..current.selection_length],
+                                                                                false -> "none"
+                                                                            };
+
+                                                                            // Print omega-complexity-measurements-v2 identity header.
+                                                                            |console|::Console::write_line("format\tomega-complexity-measurements-v2");
+                                                                            |console|::Console::write("target\t");
+                                                                            |console|::Console::write_line(target_name);
+                                                                            |console|::Console::write("compiler\t");
+                                                                            |console|::Console::write(zero_digest);
+                                                                            |console|::Console::write_line("\t0.1.0-dev\tunrecorded");
+                                                                            |console|::Console::write("selection\t");
+                                                                            |console|::Console::write(sel_kind);
+                                                                            |console|::Console::write("\t");
+                                                                            |console|::Console::write(base_sel_slice);
+                                                                            |console|::Console::write("\t");
+                                                                            |console|::Console::write_line(cur_sel_slice);
+                                                                            |console|::Console::write("psi\t");
+                                                                            |console|::Console::write(@base_fp_hex.bytes[..]);
+                                                                            |console|::Console::write("\t");
+                                                                            |console|::Console::write_line(@cur_fp_hex.bytes[..]);
+                                                                            |console|::Console::write("optimizations\t");
+                                                                            |console|::Console::write(zero_digest);
+                                                                            |console|::Console::write("\t");
+                                                                            |console|::Console::write_line(zero_digest);
+
+                                                                            |console|::Console::write_line("Baseline");
+                                                                            write_stdout_chunks(@ws.baseline_text[..baseline.text_length], 0u64);
+                                                                            |console|::Console::write_line("Current");
+                                                                            write_stdout_chunks(@ws.current_text[..current.text_length], 0u64);
+
+                                                                            mutable measurement_error: bool = false;
+                                                                            mutable measured_regression: bool = false;
+                                                                            match request.has_measurements {
+                                                                                false -> {},
+                                                                                true -> {
+                                                                                    mutable id_pool: [u8; 2048];
+                                                                                    let sp_target: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        0u64,
+                                                                                        target_name
+                                                                                    );
+                                                                                    let c1: u64 = sp_target.offset +| sp_target.length;
+                                                                                    let sp_cdig: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        c1,
+                                                                                        zero_digest
+                                                                                    );
+                                                                                    let c2: u64 = sp_cdig.offset +| sp_cdig.length;
+                                                                                    let sp_cver: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        c2,
+                                                                                        "0.1.0-dev"
+                                                                                    );
+                                                                                    let c3: u64 = sp_cver.offset +| sp_cver.length;
+                                                                                    let sp_ccom: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        c3,
+                                                                                        "unrecorded"
+                                                                                    );
+                                                                                    let c4: u64 = sp_ccom.offset +| sp_ccom.length;
+                                                                                    let sp_skind: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        c4,
+                                                                                        sel_kind
+                                                                                    );
+                                                                                    let c5: u64 = sp_skind.offset +| sp_skind.length;
+                                                                                    let sp_bsel: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        c5,
+                                                                                        base_sel_slice
+                                                                                    );
+                                                                                    let c6: u64 = sp_bsel.offset +| sp_bsel.length;
+                                                                                    let sp_csel: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        c6,
+                                                                                        cur_sel_slice
+                                                                                    );
+                                                                                    let c7: u64 = sp_csel.offset +| sp_csel.length;
+                                                                                    let sp_bfp: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        c7,
+                                                                                        @base_fp_hex.bytes[..]
+                                                                                    );
+                                                                                    let c8: u64 = sp_bfp.offset +| sp_bfp.length;
+                                                                                    let sp_cfp: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        c8,
+                                                                                        @cur_fp_hex.bytes[..]
+                                                                                    );
+                                                                                    let c9: u64 = sp_cfp.offset +| sp_cfp.length;
+                                                                                    let sp_bopt: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        c9,
+                                                                                        zero_digest
+                                                                                    );
+                                                                                    let c10: u64 = sp_bopt.offset +| sp_bopt.length;
+                                                                                    let sp_copt: |inspection_summary|::TextSpan = append_span(
+                                                                                        @mutable id_pool[..],
+                                                                                        c10,
+                                                                                        zero_digest
+                                                                                    );
+                                                                                    let identity: |measure|::MeasurementIdentity = |measure|::MeasurementIdentity {
+                                                                                        target_name: sp_target,
+                                                                                        compiler_digest_hex: sp_cdig,
+                                                                                        compiler_version: sp_cver,
+                                                                                        compiler_commit: sp_ccom,
+                                                                                        selection_kind: sp_skind,
+                                                                                        baseline_selection: sp_bsel,
+                                                                                        candidate_selection: sp_csel,
+                                                                                        baseline_psi_fingerprint: sp_bfp,
+                                                                                        candidate_psi_fingerprint: sp_cfp,
+                                                                                        baseline_optimizations_hex: sp_bopt,
+                                                                                        candidate_optimizations_hex: sp_copt
+                                                                                    };
+
+                                                                                    mutable base_bin_hex: [u8; 64];
+                                                                                    mutable cand_bin_hex: [u8; 64];
+                                                                                    let verify_bins: bool = request.has_baseline_binary && request.has_candidate_binary;
+                                                                                    match verify_bins {
+                                                                                        false -> {},
+                                                                                        true -> {
+                                                                                            match |argv|::ProcessArgumentReader::read_argument(
+                                                                                                    request.baseline_binary_arg_index,
+                                                                                                    @mutable path_buf[..]
+                                                                                                ) {
+                                                                                                |argv|::ArgumentRead::Ok { length as blen } -> {
+                                                                                                    transition blen <= path_buf.length {
+                                                                                                        true -> {
+                                                                                                            let bh: BinaryHashOutcome = blocks? hash_binary_file(@path_buf[..blen]);
+                                                                                                            match bh.ok {
+                                                                                                                true -> {
+                                                                                                                    base_bin_hex = bh.hex;
+                                                                                                                },
+                                                                                                                false -> {
+                                                                                                                    measurement_error = true;
+                                                                                                                }
+                                                                                                            };
+                                                                                                        },
+                                                                                                        false -> {
+                                                                                                            measurement_error = true;
+                                                                                                        }
+                                                                                                    }
+                                                                                                },
+                                                                                                _ -> {
+                                                                                                    measurement_error = true;
+                                                                                                }
+                                                                                            };
+                                                                                            match !measurement_error {
+                                                                                                false -> {},
+                                                                                                true -> {
+                                                                                                    match |argv|::ProcessArgumentReader::read_argument(
+                                                                                                            request.candidate_binary_arg_index,
+                                                                                                            @mutable path_buf[..]
+                                                                                                        ) {
+                                                                                                        |argv|::ArgumentRead::Ok { length as clen } -> {
+                                                                                                            transition clen <= path_buf.length {
+                                                                                                                true -> {
+                                                                                                                    let ch: BinaryHashOutcome = blocks? hash_binary_file(@path_buf[..clen]);
+                                                                                                                    match ch.ok {
+                                                                                                                        true -> {
+                                                                                                                            cand_bin_hex = ch.hex;
+                                                                                                                        },
+                                                                                                                        false -> {
+                                                                                                                            measurement_error = true;
+                                                                                                                        }
+                                                                                                                    };
+                                                                                                                },
+                                                                                                                false -> {
+                                                                                                                    measurement_error = true;
+                                                                                                                }
+                                                                                                            }
+                                                                                                        },
+                                                                                                        _ -> {
+                                                                                                            measurement_error = true;
+                                                                                                        }
+                                                                                                    };
+                                                                                                }
+                                                                                            };
+                                                                                        }
+                                                                                    };
+
+                                                                                    match !measurement_error {
+                                                                                        false -> {},
+                                                                                        true -> {
+                                                                                            match |argv|::ProcessArgumentReader::read_argument(
+                                                                                                    request.measurements_arg_index,
+                                                                                                    @mutable path_buf[..]
+                                                                                                ) {
+                                                                                                |argv|::ArgumentRead::Ok { length as mlen } -> {
+                                                                                                    transition mlen <= path_buf.length {
+                                                                                                        false -> {
+                                                                                                            |err|::ErrorConsole::write_line("cannot compare measurements: invalid path");
+                                                                                                            measurement_error = true;
+                                                                                                        },
+                                                                                                        true -> {
+                                                                                                            transition blocks? |pages|::read(@path_buf[..mlen]) {
+                                                                                                                |pages|::Result::Loaded { buffer, length as tlen } -> {
+                                                                                                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                                                                                                                    match tlen <= storage.length {
+                                                                                                                        true -> {
+                                                                                                                            let cmp: |measure|::MeasurementCompareResult = |measure|::compare_measurements(
+                                                                                                                                @storage[..tlen],
+                                                                                                                                @id_pool[..],
+                                                                                                                                identity,
+                                                                                                                                verify_bins,
+                                                                                                                                @base_bin_hex[..],
+                                                                                                                                @cand_bin_hex[..],
+                                                                                                                                @mutable ws.measurements_out[..],
+                                                                                                                                @mutable ws.seen_cases[..]
+                                                                                                                            );
+                                                                                                                            match cmp.ok {
+                                                                                                                                true -> {
+                                                                                                                                    write_stdout_chunks(
+                                                                                                                                        @ws.measurements_out[..cmp.written],
+                                                                                                                                        0u64
+                                                                                                                                    );
+                                                                                                                                    measured_regression = cmp.review;
+                                                                                                                                },
+                                                                                                                                false -> {
+                                                                                                                                    |err|::ErrorConsole::write_line("cannot compare measurements: header or data mismatch");
+                                                                                                                                    measurement_error = true;
+                                                                                                                                }
+                                                                                                                            };
+                                                                                                                        },
+                                                                                                                        false -> {
+                                                                                                                            |err|::ErrorConsole::write_line("cannot compare measurements: invalid file length");
+                                                                                                                            measurement_error = true;
+                                                                                                                        }
+                                                                                                                    };
+                                                                                                                    |pages|::release(move buffer);
+                                                                                                                },
+                                                                                                                _ -> {
+                                                                                                                    |err|::ErrorConsole::write_line("cannot compare measurements: could not read measurements file");
+                                                                                                                    measurement_error = true;
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                },
+                                                                                                _ -> {
+                                                                                                    |err|::ErrorConsole::write_line("cannot compare measurements: could not read --measurements argument");
+                                                                                                    measurement_error = true;
+                                                                                                }
+                                                                                            };
+                                                                                        }
+                                                                                    };
+                                                                                }
+                                                                            };
+
+                                                                            transition measurement_error {
+                                                                                true -> 1i32,
+                                                                                false -> {
+                                                                                    let review_code: u8 = |src|::review_complexity_reports(
+                                                                                        @current.report,
+                                                                                        @baseline.report
+                                                                                    );
+                                                                                    transition review_code != |complexity_work|::REVIEW_UNCHANGED {
+                                                                                        true -> {
+                                                                                            mutable review_line: [u8; 256];
+                                                                                            let rendered_review: |complexity_rep|::RenderOutcome = |src|::render_complexity_review_line(
+                                                                                                review_code,
+                                                                                                @mutable review_line[..]
+                                                                                            );
+                                                                                            match rendered_review.ok {
+                                                                                                true ->
+                                                                                                    |console|::Console::write(@review_line[..rendered_review.written_length]),
+                                                                                                false -> |console|::Console::write_line("Review required")
+                                                                                            };
+                                                                                            1i32
+                                                                                        },
+                                                                                        false ->
+                                                                                            match measured_regression {
+                                                                                                true -> {
+                                                                                                    |console|::Console::write_line("Review required \xC2\xB7 measured regression");
+                                                                                                    1i32
+                                                                                                },
+                                                                                                false -> {
+                                                                                                    |console|::Console::write_line("Unchanged advisory evidence");
+                                                                                                    0i32
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        _ -> {
+                                                            |err|::ErrorConsole::write_line("omega: could not read complexity source path");
+                                                            1i32
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    |err|::ErrorConsole::write_line("omega: could not read complexity baseline path");
+                                    1i32
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_complexity_in_slots(
+    inventory: @|capture|::Inventory,
+    request: |args|::ComplexityRequest,
+    slots: @mutable [ComplexityWorkspace]
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition slots.length > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: complexity workspace initialization failed");
+            1i32
+        },
+        true -> blocks? execute_complexity_in_workspace(inventory, request, @mutable slots[0u64])
+    }
+}
+
+public machine run(
+    inventory: @|capture|::Inventory,
+    request: |args|::ComplexityRequest
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let raw_size: u64 = size_of::<ComplexityWorkspace>();
+    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: failed to size complexity workspace");
+            1i32
+        },
+        true -> {
+            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<ComplexityWorkspace in ComplexityWorkspace::ComplexityMemory, ComplexityWorkspace> in |run|::Run::Live<ComplexityWorkspace in ComplexityWorkspace::ComplexityMemory, ComplexityWorkspace> = |run|::Run::initialize_zeroed::<ComplexityWorkspace in ComplexityWorkspace::ComplexityMemory, ComplexityWorkspace>(move extent);
+                    let exit_code: i32 = blocks? run_complexity_in_slots(
+                        inventory,
+                        request,
+                        |run|::Run::as_mut_slice::<ComplexityWorkspace in ComplexityWorkspace::ComplexityMemory, ComplexityWorkspace>(@mutable storage)
+                    );
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<ComplexityWorkspace in ComplexityWorkspace::ComplexityMemory, ComplexityWorkspace>(move storage);
+                    |vmem|::VirtualMemoryHost::deallocate(move retired);
+                    exit_code
+                },
+                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
+                    1i32
+                }
+            }
+        }
+    }
+}

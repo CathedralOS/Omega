@@ -27,6 +27,7 @@ machine rewrite_rule_mask_bit(
 
 machine validate_rewrite_rules_loop(
     state: @RewriteParseState,
+    verbose: bool,
     cursor: u64,
     rule_count: u64,
     rule_mask: u8,
@@ -49,7 +50,8 @@ machine validate_rewrite_rules_loop(
                             check: state.check,
                             root_arg_index: state.positional_indices[rule_count],
                             has_target: state.has_target,
-                            target_arg_index: state.target_arg_index
+                            target_arg_index: state.target_arg_index,
+                            verbose: verbose
                         }
                     },
                 _ -> |request|::Invocation::RewriteUsage
@@ -71,7 +73,7 @@ machine validate_rewrite_rules_loop(
                                         true -> |request|::Invocation::RewriteDuplicateRule { length: length },
                                         false -> {
                                             parsed_rules[cursor] = parsed_rule;
-                                            validate_rewrite_rules_loop(state, cursor + 1u64, rule_count, rule_mask | bit, parsed_rules, output)
+                                            validate_rewrite_rules_loop(state, verbose, cursor + 1u64, rule_count, rule_mask | bit, parsed_rules, output)
                                         }
                                     }
                                 }
@@ -87,6 +89,7 @@ machine validate_rewrite_rules_loop(
 
 machine finalize_rewrite(
     state: @RewriteParseState,
+    verbose: bool,
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
@@ -100,7 +103,7 @@ machine finalize_rewrite(
         true -> |request|::Invocation::RewriteUsage,
         false -> {
             mutable parsed_rules: [|tokens|::RewriteRuleName; 16];
-            validate_rewrite_rules_loop(state, 0u64, count - 1u64, 0u8, @mutable parsed_rules[..], output)
+            validate_rewrite_rules_loop(state, verbose, 0u64, count - 1u64, 0u8, @mutable parsed_rules[..], output)
         }
     }
 }
@@ -120,7 +123,7 @@ machine parse_rewrite_loop(
     }
     ;
     transition next {
-        |argv|::ArgumentRead::End -> finalize_rewrite(state, output),
+        |argv|::ArgumentRead::End -> finalize_rewrite(state, args.verbose, output),
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= output.length {
                 false -> |request|::Invocation::ReadError,

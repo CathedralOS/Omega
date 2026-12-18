@@ -294,7 +294,7 @@ machine execute(
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::ComplexitySource { request } -> {
-            let code: i32 = blocks? |source_command|::run_complexity(request);
+            let code: i32 = blocks? |source_command|::run_complexity(@work.inputs, request);
             match code == 0i32 {
                 true -> {},
                 false -> {
@@ -334,7 +334,7 @@ machine execute(
             |process_exit|::ProcessExit::exit_process(2);
         },
         |args|::Invocation::RewriteSource { request } -> {
-            let code: i32 = blocks? |source_command|::run_rewrite(request);
+            let code: i32 = blocks? |source_command|::run_rewrite(@work.inputs, request);
             match code == 0i32 {
                 true -> {},
                 false -> {

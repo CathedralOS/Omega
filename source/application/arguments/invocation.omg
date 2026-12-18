@@ -140,8 +140,16 @@ public data ComplexityRequest [copy] {
     has_analysis_limit: bool;
     analysis_limit: u64;
     has_machine: bool;
+    machine_arg_index: u64;
     has_helper: bool;
+    helper_arg_index: u64;
     has_measurements: bool;
+    measurements_arg_index: u64;
+    has_baseline_binary: bool;
+    baseline_binary_arg_index: u64;
+    has_candidate_binary: bool;
+    candidate_binary_arg_index: u64;
+    verbose: bool;
 }
 
 public data RewriteRequest [copy] {
@@ -150,6 +158,7 @@ public data RewriteRequest [copy] {
     root_arg_index: u64;
     has_target: bool;
     target_arg_index: u64;
+    verbose: bool;
 }
 
 public data PackagesUsageReason [copy] {

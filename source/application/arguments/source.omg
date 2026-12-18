@@ -145,7 +145,7 @@ public machine source_command(
                         |tokens|::SourceSubcommand::Rewrite -> |rewrite|::parse_rewrite(args, output),
                         |tokens|::SourceSubcommand::Help -> |request|::Invocation::SourceHelp,
                         |tokens|::SourceSubcommand::Unknown -> |request|::Invocation::UnknownSource { length: length },
-                        _ -> |request|::Invocation::Unavailable
+                        |tokens|::SourceSubcommand::Missing -> |request|::Invocation::MissingSource
                     }
                 }
             }
