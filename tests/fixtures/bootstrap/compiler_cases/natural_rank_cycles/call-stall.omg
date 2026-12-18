@@ -1,0 +1,19 @@
+machine advance(cursor: u64) -> u64
+    requires cursor < 4
+    ensures result >= cursor, result <= 4
+{
+    cursor
+}
+
+machine main() -> u8 {
+    walk(0)
+    machine walk(cursor: u64) -> u8
+        requires cursor <= 4
+        terminates by 4 - cursor
+    {
+        transition cursor < 4 {
+            true -> walk(advance(cursor)),
+            _ -> 42
+        }
+    }
+}

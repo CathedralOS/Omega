@@ -1,0 +1,25 @@
+machine advance(limit: u64, cursor: u64) -> u64
+    requires cursor < limit
+    ensures result > cursor, result <= limit
+{
+    cursor + 1
+}
+
+machine main() -> u8 {
+    walk(0, 4)
+    machine walk(cursor: u64, limit: u64) -> u8
+        requires cursor <= limit
+        terminates by limit - cursor
+    {
+        transition cursor < limit {
+            true -> visit(limit, advance(limit, cursor)),
+            _ -> 42
+        }
+    }
+    machine visit(limit: u64, next: u64) -> u8
+        requires next <= limit
+        terminates by limit - next
+    {
+        walk(next, limit)
+    }
+}
