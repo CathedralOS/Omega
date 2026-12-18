@@ -21,7 +21,7 @@ pub(crate) use inputs::refinement as input_membership_refinement;
 pub(crate) use promises::normal_membership_refinement;
 #[cfg(test)]
 use promises::normal_result_membership_refinement;
-pub use service::{same_boundary_memberships, validate_boundary_memberships};
+pub use service::{same_boundary_memberships, service_memberships, validate_boundary_memberships};
 pub(crate) use state::{MembershipError, MembershipFailure};
 
 #[cfg(test)]

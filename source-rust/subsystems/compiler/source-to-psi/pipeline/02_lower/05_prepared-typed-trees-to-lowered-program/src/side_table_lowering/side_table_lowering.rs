@@ -722,6 +722,23 @@ pub fn attach_side_table_provider_selections(
     if selections.is_empty() {
         return Ok(());
     }
+    let boundary_memberships: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        Vec<service_surface::ServiceDomainMembership>,
+    )> = elaboration
+        .module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .filter(|boundary| {
+            !boundary.membership_requires.is_empty() || !boundary.membership_ensures.is_empty()
+        })
+        .filter_map(|boundary| {
+            terminal_semantics::service_memberships(&elaboration.module, boundary)
+                .ok()
+                .map(|memberships| (boundary.id, memberships))
+        })
+        .collect();
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     for selection in selections {
         if selection.target_name.is_empty()
@@ -780,6 +797,14 @@ pub fn attach_side_table_provider_selections(
                         .iter()
                         .find(|row| identities.text(row.identity) == Some(method.requirement_name)),
                 };
+                let domain_memberships = matched_boundary
+                    .and_then(|boundary| {
+                        boundary_memberships
+                            .iter()
+                            .find(|(id, _)| *id == boundary.id)
+                            .map(|(_, memberships)| memberships.clone())
+                    })
+                    .unwrap_or_default();
                 let (
                     service_reach,
                     synchronous_invocations,
@@ -835,6 +860,7 @@ pub fn attach_side_table_provider_selections(
                     parameter_type_identities,
                     result_type_identity,
                     declared_type_signature,
+                    domain_memberships,
                     service_reach,
                     synchronous_invocations,
                     may_suspend,

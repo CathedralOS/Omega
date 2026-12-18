@@ -247,14 +247,22 @@ fn read_projection(
 }
 
 pub(crate) fn is_projection(context: &SideTableContext<'_>, machine: &Machine) -> bool {
-    let syntax = context.syntax;
+    is_projection_in_syntax(context.syntax, context.sources, machine)
+}
+
+pub(crate) fn is_projection_in_syntax(
+    syntax: &syntax_trees::SyntaxTrees,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    machine: &Machine,
+) -> bool {
     syntax
         .items
         .satisfies_clauses(machine.satisfies)
         .iter()
         .any(|clause| {
-            super::super::access::library_member(
-                context,
+            super::super::access::library_member_in_syntax(
+                syntax,
+                sources,
                 std::slice::from_ref(&clause.trait_name),
                 &["language", "core", "memory", "content"],
                 "Content",

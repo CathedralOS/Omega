@@ -279,6 +279,9 @@ impl<'syntax> BoundaryServices<'syntax> {
         if fact.is_none() {
             *fact = Some(Arc::new(BoundaryServiceFact::new(
                 syntax,
+                self.dense,
+                self.resolved,
+                self.files,
                 requirement.owner,
                 definition,
             )?));

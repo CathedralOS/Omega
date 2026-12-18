@@ -1,7 +1,12 @@
 //! Build capture and Product lowering commit independently to the same
 //! declaration. A selected method retains the other methods of its receiver.
 use super::{Elaboration, SyntaxTrees, ensure_side_table_structural_scalar};
-use service_surface::{ServiceMethod, ServiceReceiverApplication, ServiceSurface};
+use service_surface::{
+    ServiceDomainMembership, ServiceMembershipProjection, ServiceMembershipSubject, ServiceMethod,
+    ServiceReceiverApplication, ServiceSurface,
+};
+use symbol_resolved_trees::side_table::ResolvedSideTable;
+use syntax_trees::DenseSyntaxIndex;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
 pub(super) fn declared_type(
@@ -151,10 +156,14 @@ pub struct BoundaryServiceFact {
 impl BoundaryServiceFact {
     pub fn new(
         syntax: &SyntaxTrees,
+        dense: &DenseSyntaxIndex,
+        resolved: &ResolvedSideTable,
+        sources: &source_symbol_table::source_inputs::SourceMap,
         owner: SymbolId,
         definition: &syntax_trees::item::TraitDefinition,
     ) -> Result<Self, &'static str> {
-        let surface = service_surface_for_declaration(syntax, owner, definition)?;
+        let surface =
+            service_surface_for_declaration(syntax, dense, resolved, sources, owner, definition)?;
         let commitment = surface.declaration_commitment();
         if commitment == [0; 32] {
             return Err("empty native service commitment");
@@ -194,6 +203,9 @@ impl BoundaryServiceFact {
 
 fn service_surface_for_declaration(
     syntax: &SyntaxTrees,
+    dense: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &source_symbol_table::source_inputs::SourceMap,
     symbol: SymbolId,
     definition: &syntax_trees::item::TraitDefinition,
 ) -> Result<ServiceSurface, &'static str> {
@@ -204,8 +216,17 @@ fn service_surface_for_declaration(
     let mut surface = ServiceSurface::default();
     let trait_name = surface.identities.intern(owner);
     surface.trait_name = trait_name;
+    let mut content_projected_domains: Option<Vec<SymbolId>> = None;
     for method in DeclaredBoundaryMethod::for_trait(syntax, symbol, definition)? {
         let signature = syntax.items.state_signature(method.requirement.signature);
+        let domain_memberships = collect_method_domain_memberships(
+            syntax,
+            dense,
+            resolved,
+            sources,
+            signature,
+            &mut content_projected_domains,
+        )?;
         let name = method.method_name;
         let requirement_identity = surface.identities.intern(&method.requirement_name);
         let parameters = method.parameter_types;
@@ -241,6 +262,7 @@ fn service_surface_for_declaration(
                 .map(|text| surface.identities.intern(text))
                 .unwrap_or_default(),
             declared_type_signature,
+            domain_memberships,
             service_reach,
             may_suspend: signature.suspends,
             may_block: signature.blocks,
@@ -250,6 +272,254 @@ fn service_surface_for_declaration(
         });
     }
     complete_receiver(surface)
+}
+
+fn collect_method_domain_memberships(
+    syntax: &SyntaxTrees,
+    dense: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    signature: &syntax_trees::item::StateSignature,
+    content_projected_domains: &mut Option<Vec<SymbolId>>,
+) -> Result<Vec<ServiceDomainMembership>, &'static str> {
+    use syntax_trees::expression::{ExpressionHandle, ExpressionNode, UnaryOperator};
+    use syntax_trees::item::{CapabilityContractKind, DomainDefinition, Item, ProofFact};
+
+    let contracts = syntax.items.capability_contracts(signature.contracts);
+    if contracts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let formal_names: Vec<&str> = syntax
+        .items
+        .state_parameters(signature.parameters)
+        .iter()
+        .map(|&handle| syntax.items.state_parameter(handle))
+        .filter(|parameter| parameter.relevance != language_core::BindingRelevance::Erased)
+        .map(|parameter| parameter.name.as_str(syntax))
+        .collect();
+    let mut memberships = Vec::new();
+    for contract in contracts {
+        let ensures = match contract.kind {
+            CapabilityContractKind::Requires => false,
+            CapabilityContractKind::Ensures => true,
+            _ => continue,
+        };
+        for fact in syntax.items.proof_facts(contract.facts) {
+            let (value_expression, domain_members, expression_handle) = match fact {
+                ProofFact::Membership(membership) => (
+                    membership.value,
+                    syntax.items.identifier_path_members(membership.domain),
+                    None,
+                ),
+                ProofFact::Expression(handle) => match syntax.expressions.expression(*handle) {
+                    ExpressionNode::Membership(membership) => (
+                        membership.value,
+                        syntax
+                            .expressions
+                            .identifier_path_members(membership.domain),
+                        Some(*handle),
+                    ),
+                    _ => continue,
+                },
+            };
+            let Some((domain_symbol, domain_definition)) = resolve_domain_definition(
+                syntax,
+                dense,
+                resolved,
+                domain_members,
+                expression_handle,
+            ) else {
+                continue;
+            };
+            let has_content_projection = if domain_definition.access_policy.is_some() {
+                false
+            } else {
+                let projected = content_projected_domains.get_or_insert_with(|| {
+                    syntax
+                        .root_item_handles()
+                        .iter()
+                        .filter_map(|&item_handle| {
+                            let Item::Machine(machine) = syntax.items.item(item_handle) else {
+                                return None;
+                            };
+                            if !super::contracts::content::is_projection_in_syntax(
+                                syntax,
+                                Some(sources),
+                                machine,
+                            ) {
+                                return None;
+                            }
+                            let machine_symbol = resolved.item_symbol(dense, item_handle)?;
+                            resolved.attached_owner(machine_symbol)
+                        })
+                        .collect()
+                });
+                projected.contains(&domain_symbol)
+            };
+            if domain_definition.access_policy.is_none() && !has_content_projection {
+                continue;
+            }
+            if !ensures
+                && domain_definition.classification
+                    == Some(language_core::DomainClassification::ProgressProfile)
+            {
+                continue;
+            }
+            let Some((subject, path)) =
+                extract_membership_subject(syntax, &formal_names, value_expression, ensures)
+            else {
+                return Err("routed membership has no matching method input or normal result");
+            };
+            memberships.push(ServiceDomainMembership {
+                subject,
+                path,
+                domain: domain_definition.name.as_str(syntax).to_owned(),
+            });
+        }
+    }
+    if memberships.len() > 1 {
+        if !memberships.is_sorted() {
+            memberships.sort_unstable();
+        }
+        memberships.dedup();
+    }
+    return Ok(memberships);
+
+    fn resolve_domain_definition<'a>(
+        syntax: &'a SyntaxTrees,
+        dense: &DenseSyntaxIndex,
+        resolved: &ResolvedSideTable,
+        domain_members: &[syntax_trees::identifier::Identifier],
+        expression_handle: Option<ExpressionHandle>,
+    ) -> Option<(SymbolId, &'a DomainDefinition)> {
+        let proof_symbol = domain_members
+            .last()
+            .and_then(|member| {
+                let span = member.source_span();
+                let mut matches = resolved
+                    .proof_memberships
+                    .iter()
+                    .filter_map(|&(position, symbol)| (position == span).then_some(symbol));
+                let selected = matches.next()?;
+                matches.all(|symbol| symbol == selected).then_some(selected)
+            })
+            .or_else(|| {
+                expression_handle.and_then(|handle| resolved.expression_symbol(dense, handle))
+            });
+        if let Some(symbol) = proof_symbol {
+            for &item_handle in syntax.root_item_handles() {
+                if resolved.item_symbol(dense, item_handle) == Some(symbol)
+                    && let Item::Domain(domain_definition) = syntax.items.item(item_handle)
+                {
+                    return Some((symbol, domain_definition));
+                }
+            }
+        }
+        let full_name = domain_members
+            .iter()
+            .map(|ident| ident.as_str(syntax))
+            .collect::<Vec<_>>()
+            .join("::");
+        let find_by_name = |candidate_name: &str| {
+            let mut found = None;
+            for &item_handle in syntax.root_item_handles() {
+                let Item::Domain(domain_definition) = syntax.items.item(item_handle) else {
+                    continue;
+                };
+                let Some(symbol) = resolved.item_symbol(dense, item_handle) else {
+                    continue;
+                };
+                if domain_definition.name.as_str(syntax) == candidate_name
+                    || resolved.domain_named(symbol.raw(), candidate_name)
+                {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some((symbol, domain_definition));
+                }
+            }
+            found
+        };
+        if let Some(found) = find_by_name(&full_name) {
+            return Some(found);
+        }
+        if domain_members.len() >= 2 {
+            let first = domain_members[0].as_str(syntax);
+            if first.starts_with('|') && first.ends_with('|') {
+                let unqualified = domain_members[1..]
+                    .iter()
+                    .map(|ident| ident.as_str(syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                return find_by_name(&unqualified);
+            }
+        }
+        None
+    }
+
+    fn extract_membership_subject(
+        syntax: &SyntaxTrees,
+        formal_names: &[&str],
+        mut expression: ExpressionHandle,
+        ensures: bool,
+    ) -> Option<(ServiceMembershipSubject, Vec<ServiceMembershipProjection>)> {
+        let mut reversed = Vec::new();
+        loop {
+            match syntax.expressions.expression(expression) {
+                ExpressionNode::Member(member) => {
+                    reversed.push(ServiceMembershipProjection::Field(
+                        member.member.as_str(syntax).to_owned(),
+                    ));
+                    if let Some(case_variant) = member.case_variant.as_deref() {
+                        reversed.push(ServiceMembershipProjection::Case(
+                            case_variant.as_str(syntax).to_owned(),
+                        ));
+                    }
+                    expression = member.receiver;
+                }
+                ExpressionNode::Indexed(indexed) => {
+                    let ExpressionNode::Integer(literal) =
+                        syntax.expressions.expression(indexed.index)
+                    else {
+                        return None;
+                    };
+                    reversed.push(ServiceMembershipProjection::FixedIndex(
+                        literal.value_u64()?,
+                    ));
+                    expression = indexed.collection;
+                }
+                ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
+                    expression = unary.operand;
+                }
+                ExpressionNode::Name {
+                    members,
+                    application: None,
+                } => {
+                    let [ident] = syntax.expressions.identifier_path_members(*members) else {
+                        return None;
+                    };
+                    let name = ident.as_str(syntax);
+                    if reversed.len() > 1 {
+                        reversed.reverse();
+                    }
+                    if ensures && name == "result" {
+                        return Some((ServiceMembershipSubject::NormalResult, reversed));
+                    }
+                    let position = formal_names
+                        .iter()
+                        .position(|&formal| formal == name)
+                        .and_then(|index| u32::try_from(index).ok())?;
+                    let subject = if ensures {
+                        ServiceMembershipSubject::NormalInput(position)
+                    } else {
+                        ServiceMembershipSubject::Input(position)
+                    };
+                    return Some((subject, reversed));
+                }
+                _ => return None,
+            }
+        }
+    }
 }
 
 pub(super) fn complete_receiver(

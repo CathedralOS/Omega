@@ -4,7 +4,7 @@ use super::*;
 
 /// A declaration's exact input/normal-result subjects in the namespace of
 /// its checked public service, independent of local value, place and domain IDs.
-fn service_memberships(
+pub fn service_memberships(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
 ) -> Result<Vec<service_surface::ServiceDomainMembership>, String> {
