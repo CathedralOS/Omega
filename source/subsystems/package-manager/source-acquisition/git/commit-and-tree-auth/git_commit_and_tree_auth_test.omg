@@ -581,3 +581,100 @@ public machine test_unbounded_slice_commit_and_directory_table_40()
     let miss: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], mid_tree.header, 9999u64);
     assert_eq(miss.err, |auth|::INSERT_ERR_MISSING_PARENT_TREE);
 }
+
+public machine test_trusted_slice_ops_and_heapsort_directory_builder()
+    satisfies GitCommitAndTreeAuthTests::run
+    crashes? Trap
+{
+    // 1. Bulk O(N log N) heapsort builder on 40 reverse-ordered entries.
+    mutable rev_slots: [|auth|::DirectorySlot; 40] = zero_value::<[|auth|::DirectorySlot; 40]>();
+    seed_rev_40(@mutable rev_slots[..], 0u64, 40u64);
+    let built: |auth|::SliceInsertOutcome = |auth|::build_directory_entries_sorted_in_slice(@mutable rev_slots[..], 40u64);
+    assert_eq(built.err, |auth|::AUTH_OK);
+    assert_eq(built.header.len, 40u64);
+    assert_eq(built.header.fast_append_hits, 0u64);
+    verify_asc_40(@rev_slots[..], 0u64, 40u64);
+
+    // Re-running on already-sorted slice takes O(N) fast path (fast_append_hits == 40).
+    let fast_built: |auth|::SliceInsertOutcome = |auth|::build_directory_entries_sorted_in_slice(@mutable rev_slots[..], 40u64);
+    assert_eq(fast_built.err, |auth|::AUTH_OK);
+    assert_eq(fast_built.header.len, 40u64);
+    assert_eq(fast_built.header.fast_append_hits, 40u64);
+
+    // Trusted O(1) last-entry and O(log N) mid-entry parent resolution.
+    let p_last: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice_trusted(@rev_slots[..], fast_built.header, 49u64);
+    assert_eq(p_last.err, |auth|::INSERT_ERR_TRAVERSES_BLOB);
+    assert_eq(p_last.found_index, 39u64);
+    assert_eq(p_last.header.fast_parent_hits, 1u64);
+
+    let p_mid: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice_trusted(@rev_slots[..], p_last.header, 20u64);
+    assert_eq(p_mid.err, |auth|::AUTH_OK);
+    assert_eq(p_mid.found_index, 10u64);
+    assert_eq(p_mid.header.binary_search_hits, 1u64);
+
+    // Negative twins: duplicate key and empty (0) key fail closed.
+    rev_slots[39u64].key = rev_slots[12u64].key;
+    let dup_res: |auth|::SliceInsertOutcome = |auth|::build_directory_entries_sorted_in_slice(@mutable rev_slots[..], 40u64);
+    assert_eq(dup_res.err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
+    rev_slots[5u64].key = 0u64;
+    let empty_res: |auth|::SliceInsertOutcome = |auth|::build_directory_entries_sorted_in_slice(@mutable rev_slots[..], 40u64);
+    assert_eq(empty_res.err, |auth|::INSERT_ERR_EMPTY_ENTRY);
+
+    // 2. Trusted O(1) append + O(log N) binary insert without per-call O(N) sortedness rescan.
+    mutable trusted_slots: [|auth|::DirectorySlot; 4] = zero_value::<[|auth|::DirectorySlot; 4]>();
+    let t0: |auth|::DirectoryTableHeader = |auth|::empty_directory_header();
+    let t1: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(@mutable trusted_slots[..], t0, 20u64, true);
+    assert_eq(t1.err, |auth|::AUTH_OK);
+    assert_eq(t1.header.fast_append_hits, 1u64);
+    let t2: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(@mutable trusted_slots[..], t1.header, 40u64, false);
+    assert_eq(t2.err, |auth|::AUTH_OK);
+    assert_eq(t2.header.fast_append_hits, 2u64);
+    let t3: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(@mutable trusted_slots[..], t2.header, 10u64, true);
+    assert_eq(t3.err, |auth|::AUTH_OK);
+    assert_eq(t3.found_index, 0u64);
+    assert_eq(t3.header.binary_search_hits, 1u64);
+    let t_dup: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(@mutable trusted_slots[..], t3.header, 20u64, true);
+    assert_eq(t_dup.err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
+
+    machine seed_rev_40(
+        dst: @mutable [|auth|::DirectorySlot],
+        i: u64,
+        n: u64
+    )
+        requires n <= 40u64 && i <= n && dst.length >= 40u64
+        terminates by n - i
+    {
+        transition (i < n) {
+            false -> {},
+            true -> {
+                let k: u64 = 49u64 - i;
+                dst[i] = |auth|::DirectorySlot { key: k, is_tree: (k % 2u64) == 0u64 };
+                seed_rev_40(dst, i + 1u64, n)
+            }
+        }
+    }
+
+    machine verify_asc_40(
+        src: @[|auth|::DirectorySlot],
+        i: u64,
+        n: u64
+    )
+        requires n <= 40u64 && i <= n && src.length >= 40u64
+        crashes? Trap
+        terminates by n - i
+    {
+        transition (i < n) {
+            false -> {},
+            true -> {
+                let expected: u64 = 10u64 + i;
+                assert_eq(src[i].key, expected);
+                match src[i].is_tree == ((expected % 2u64) == 0u64) {
+                    true -> verify_asc_40(src, i + 1u64, n),
+                    false -> {
+                        crash Trap;
+                    }
+                }
+            }
+        }
+    }
+}

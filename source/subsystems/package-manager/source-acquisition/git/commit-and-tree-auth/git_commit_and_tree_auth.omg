@@ -687,9 +687,10 @@ machine slice_last_matches(
     }
 }
 
-// 1:1 port of leaf/tree insertion in `insert_authenticated_git_entry` over arbitrary slices,
-// preserving sorted order with the O(1) ascending-append fast path and O(log N) binary search.
-public machine insert_directory_entry_in_slice(
+// True O(1) ascending-append / O(log N) binary-search insertion into a
+// caller-maintained strictly ascending unique `DirectorySlot` slice (no O(N)
+// sortedness rescan per call).
+public machine insert_directory_entry_in_slice_trusted(
     slots: @mutable [DirectorySlot],
     header: DirectoryTableHeader,
     key: u64,
@@ -709,53 +710,44 @@ public machine insert_directory_entry_in_slice(
                         found_index: 0u64
                     },
                 false -> {
-                    transition (!directory_slots_valid_sorted_slice(@slots[..], header.len)) {
-                        true -> SliceInsertOutcome {
-                                err: INSERT_ERR_DUPLICATE_ENTRY,
-                                header: header,
-                                found_index: 0u64
-                            },
+                    let can_fast_append: bool = slice_can_fast_append(@slots[..], header.len, key);
+                    transition (can_fast_append) {
+                        true -> {
+                            let idx: u64 = header.len;
+                            slots[idx] = DirectorySlot { key: key, is_tree: is_tree };
+                            let updated: DirectoryTableHeader = DirectoryTableHeader {
+                                len: header.len + 1u64,
+                                fast_append_hits: inc_counter(header.fast_append_hits),
+                                fast_parent_hits: header.fast_parent_hits,
+                                binary_search_hits: header.binary_search_hits
+                            };
+                            SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: idx }
+                        },
                         false -> {
-                            let can_fast_append: bool = slice_can_fast_append(@slots[..], header.len, key);
-                            transition (can_fast_append) {
-                                true -> {
-                                    let idx: u64 = header.len;
-                                    slots[idx] = DirectorySlot { key: key, is_tree: is_tree };
+                            let pos: u64 = lower_bound_slice_loop(@slots[..], key, 0u64, header.len);
+                            let is_dup: bool = slot_matches_key_slice(@slots[..], header.len, pos, key);
+                            transition (is_dup) {
+                                true ->
+                                    SliceInsertOutcome {
+                                        err: INSERT_ERR_DUPLICATE_ENTRY,
+                                        header: DirectoryTableHeader {
+                                            len: header.len,
+                                            fast_append_hits: header.fast_append_hits,
+                                            fast_parent_hits: header.fast_parent_hits,
+                                            binary_search_hits: inc_counter(header.binary_search_hits)
+                                        },
+                                        found_index: pos
+                                    },
+                                false -> {
+                                    shift_right_slice_loop(slots, pos, header.len);
+                                    slots[pos] = DirectorySlot { key: key, is_tree: is_tree };
                                     let updated: DirectoryTableHeader = DirectoryTableHeader {
                                         len: header.len + 1u64,
-                                        fast_append_hits: inc_counter(header.fast_append_hits),
+                                        fast_append_hits: header.fast_append_hits,
                                         fast_parent_hits: header.fast_parent_hits,
-                                        binary_search_hits: header.binary_search_hits
+                                        binary_search_hits: inc_counter(header.binary_search_hits)
                                     };
-                                    SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: idx }
-                                },
-                                false -> {
-                                    let pos: u64 = lower_bound_slice_loop(@slots[..], key, 0u64, header.len);
-                                    let is_dup: bool = slot_matches_key_slice(@slots[..], header.len, pos, key);
-                                    transition (is_dup) {
-                                        true ->
-                                            SliceInsertOutcome {
-                                                err: INSERT_ERR_DUPLICATE_ENTRY,
-                                                header: DirectoryTableHeader {
-                                                    len: header.len,
-                                                    fast_append_hits: header.fast_append_hits,
-                                                    fast_parent_hits: header.fast_parent_hits,
-                                                    binary_search_hits: inc_counter(header.binary_search_hits)
-                                                },
-                                                found_index: pos
-                                            },
-                                        false -> {
-                                            shift_right_slice_loop(slots, pos, header.len);
-                                            slots[pos] = DirectorySlot { key: key, is_tree: is_tree };
-                                            let updated: DirectoryTableHeader = DirectoryTableHeader {
-                                                len: header.len + 1u64,
-                                                fast_append_hits: header.fast_append_hits,
-                                                fast_parent_hits: header.fast_parent_hits,
-                                                binary_search_hits: inc_counter(header.binary_search_hits)
-                                            };
-                                            SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: pos }
-                                        }
-                                    }
+                                    SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: pos }
                                 }
                             }
                         }
@@ -763,6 +755,40 @@ public machine insert_directory_entry_in_slice(
                 }
             }
         }
+    }
+}
+
+// 1:1 port of leaf/tree insertion in `insert_authenticated_git_entry` over arbitrary slices,
+// validating sortedness on entry before delegating to `insert_directory_entry_in_slice_trusted`.
+public machine insert_directory_entry_in_slice(
+    slots: @mutable [DirectorySlot],
+    header: DirectoryTableHeader,
+    key: u64,
+    is_tree: bool
+) -> SliceInsertOutcome {
+    match key == 0u64 {
+        true -> SliceInsertOutcome {
+                err: INSERT_ERR_EMPTY_ENTRY,
+                header: header,
+                found_index: 0u64
+            },
+        false ->
+            match header.len >= slots.length {
+                true -> SliceInsertOutcome {
+                        err: INSERT_ERR_CAPACITY_FULL,
+                        header: header,
+                        found_index: 0u64
+                    },
+                false ->
+                    match !directory_slots_valid_sorted_slice(@slots[..], header.len) {
+                        true -> SliceInsertOutcome {
+                                err: INSERT_ERR_DUPLICATE_ENTRY,
+                                header: header,
+                                found_index: 0u64
+                            },
+                        false -> insert_directory_entry_in_slice_trusted(slots, header, key, is_tree)
+                    }
+            }
     }
 }
 
@@ -793,8 +819,267 @@ public machine insert_directory_entry(
     }
 }
 
+// Bulk O(N log N) in-place sorted directory builder over `slots[0..count]`
+// (O(N) fast path when already strictly ascending). Rejects empty (`key == 0`)
+// or duplicate keys fail-closed without quadratic shifting.
+public machine build_directory_entries_sorted_in_slice(
+    slots: @mutable [DirectorySlot],
+    count: u64
+) -> SliceInsertOutcome
+    requires count <= slots.length
+{
+    let empty_hdr: DirectoryTableHeader = empty_directory_header();
+    match has_empty_key(@slots[..], count, 0u64) {
+        true -> SliceInsertOutcome {
+                err: INSERT_ERR_EMPTY_ENTRY,
+                header: empty_hdr,
+                found_index: 0u64
+            },
+        false ->
+            match count <= 1u64 || is_strictly_ascending_slots(@slots[..], count, 1u64) {
+                true ->
+                    SliceInsertOutcome {
+                        err: AUTH_OK,
+                        header: DirectoryTableHeader {
+                            len: count,
+                            fast_append_hits: count,
+                            fast_parent_hits: 0u64,
+                            binary_search_hits: 0u64
+                        },
+                        found_index: 0u64
+                    },
+                false -> {
+                    heapify_slots(slots, count / 2u64, count);
+                    drain_slots(slots, count);
+                    let dup_idx: u64 = find_first_duplicate_slot(@slots[..], count, 1u64);
+                    match dup_idx < count {
+                        true -> SliceInsertOutcome {
+                                err: INSERT_ERR_DUPLICATE_ENTRY,
+                                header: empty_hdr,
+                                found_index: dup_idx
+                            },
+                        false ->
+                            SliceInsertOutcome {
+                                err: AUTH_OK,
+                                header: DirectoryTableHeader {
+                                    len: count,
+                                    fast_append_hits: 0u64,
+                                    fast_parent_hits: 0u64,
+                                    binary_search_hits: 0u64
+                                },
+                                found_index: 0u64
+                            }
+                    }
+                }
+            }
+    }
+
+    machine has_empty_key(
+        arr: @[DirectorySlot],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= arr.length && idx <= n
+        terminates by n - idx
+    {
+        transition (idx < n) {
+            false -> false,
+            true ->
+                match arr[idx].key == 0u64 {
+                    true -> true,
+                    false -> has_empty_key(arr, n, idx + 1u64)
+                }
+        }
+    }
+
+    machine is_strictly_ascending_slots(
+        arr: @[DirectorySlot],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= arr.length && idx >= 1u64 && idx <= n
+        terminates by n - idx
+    {
+        transition (idx < n) {
+            false -> true,
+            true ->
+                match arr[idx - 1u64].key < arr[idx].key {
+                    true -> is_strictly_ascending_slots(arr, n, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine sift_down_slot(
+        arr: @mutable [DirectorySlot],
+        root: u64,
+        end: u64,
+        steps: u64
+    )
+        requires end <= arr.length && root <= end
+        terminates by steps
+    {
+        transition (steps > 0u64 && root < end / 2u64 && root < 9223372036854775807u64) {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                match left < end && root < end && left < 18446744073709551615u64 {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best_left: u64 = match arr[left].key > arr[root].key {
+                            true -> left,
+                            false -> root
+                        };
+                        let best: u64 = match right < end {
+                            true ->
+                                match arr[right].key > arr[best_left].key {
+                                    true -> right,
+                                    false -> best_left
+                                },
+                            false -> best_left
+                        };
+                        match best != root && best < end {
+                            true -> {
+                                let tmp: DirectorySlot = arr[root];
+                                arr[root] = arr[best];
+                                arr[best] = tmp;
+                                sift_down_slot(arr, best, end, steps - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine heapify_slots(
+        arr: @mutable [DirectorySlot],
+        rem: u64,
+        n: u64
+    )
+        requires n <= arr.length && rem <= n
+        terminates by rem
+    {
+        transition (rem > 0u64) {
+            false -> {},
+            true -> {
+                let root: u64 = rem - 1u64;
+                sift_down_slot(arr, root, n, 64u64);
+                heapify_slots(arr, root, n)
+            }
+        }
+    }
+
+    machine drain_slots(
+        arr: @mutable [DirectorySlot],
+        end: u64
+    )
+        requires end <= arr.length
+        terminates by end
+    {
+        transition (end > 1u64) {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let top: DirectorySlot = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = top;
+                sift_down_slot(arr, 0u64, last, 64u64);
+                drain_slots(arr, last)
+            }
+        }
+    }
+
+    machine find_first_duplicate_slot(
+        arr: @[DirectorySlot],
+        n: u64,
+        idx: u64
+    ) -> u64
+        requires n <= arr.length && idx >= 1u64 && idx <= n
+        ensures result <= n
+        terminates by n - idx
+    {
+        transition (idx < n) {
+            false -> n,
+            true ->
+                match arr[idx - 1u64].key == arr[idx].key {
+                    true -> idx,
+                    false -> find_first_duplicate_slot(arr, n, idx + 1u64)
+                }
+        }
+    }
+}
+
+// True O(1) last-entry / O(log N) binary-search parent lookup on a caller-maintained
+// strictly ascending `DirectorySlot` slice (no O(N) sortedness rescan per call).
+public machine resolve_parent_directory_in_slice_trusted(
+    slots: @[DirectorySlot],
+    header: DirectoryTableHeader,
+    parent_key: u64
+) -> SliceInsertOutcome
+    ensures result.err != AUTH_OK || result.found_index < slots.length
+{
+    match header.len > slots.length {
+        true -> SliceInsertOutcome {
+                err: INSERT_ERR_CAPACITY_FULL,
+                header: header,
+                found_index: 0u64
+            },
+        false -> {
+            let hit_last: bool = slice_last_matches(slots, header.len, parent_key);
+            match hit_last && header.len > 0u64 {
+                true -> {
+                    let last_idx: u64 = header.len - 1u64;
+                    let updated: DirectoryTableHeader = DirectoryTableHeader {
+                        len: header.len,
+                        fast_append_hits: header.fast_append_hits,
+                        fast_parent_hits: inc_counter(header.fast_parent_hits),
+                        binary_search_hits: header.binary_search_hits
+                    };
+                    match slots[last_idx].is_tree {
+                        true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: last_idx },
+                        false -> SliceInsertOutcome {
+                                err: INSERT_ERR_TRAVERSES_BLOB,
+                                header: updated,
+                                found_index: last_idx
+                            }
+                    }
+                },
+                false -> {
+                    let pos: u64 = lower_bound_slice_loop(slots, parent_key, 0u64, header.len);
+                    let updated: DirectoryTableHeader = DirectoryTableHeader {
+                        len: header.len,
+                        fast_append_hits: header.fast_append_hits,
+                        fast_parent_hits: header.fast_parent_hits,
+                        binary_search_hits: inc_counter(header.binary_search_hits)
+                    };
+                    let found: bool = slot_matches_key_slice(slots, header.len, pos, parent_key);
+                    match found && pos < slots.length {
+                        false -> SliceInsertOutcome {
+                                err: INSERT_ERR_MISSING_PARENT_TREE,
+                                header: updated,
+                                found_index: 0u64
+                            },
+                        true ->
+                            match slots[pos].is_tree {
+                                true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: pos },
+                                false -> SliceInsertOutcome {
+                                        err: INSERT_ERR_TRAVERSES_BLOB,
+                                        header: updated,
+                                        found_index: pos
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // 1:1 port of parent-component descent in `insert_authenticated_git_entry` over arbitrary slices,
-// using the O(1) last-entry fast path before O(log N) binary search.
+// validating sortedness on entry before delegating to `resolve_parent_directory_in_slice_trusted`.
 public machine resolve_parent_directory_in_slice(
     slots: @[DirectorySlot],
     header: DirectoryTableHeader,
@@ -802,70 +1087,21 @@ public machine resolve_parent_directory_in_slice(
 ) -> SliceInsertOutcome
     ensures result.err != AUTH_OK || result.found_index < slots.length
 {
-    transition (header.len > slots.length) {
+    match header.len > slots.length {
         true -> SliceInsertOutcome {
                 err: INSERT_ERR_CAPACITY_FULL,
                 header: header,
                 found_index: 0u64
             },
-        false -> {
-            transition (!directory_slots_valid_sorted_slice(slots, header.len)) {
+        false ->
+            match !directory_slots_valid_sorted_slice(slots, header.len) {
                 true -> SliceInsertOutcome {
                         err: INSERT_ERR_MISSING_PARENT_TREE,
                         header: header,
                         found_index: 0u64
                     },
-                false -> {
-                    let hit_last: bool = slice_last_matches(slots, header.len, parent_key);
-                    transition (hit_last && header.len > 0u64) {
-                        true -> {
-                            let last_idx: u64 = header.len - 1u64;
-                            let updated: DirectoryTableHeader = DirectoryTableHeader {
-                                len: header.len,
-                                fast_append_hits: header.fast_append_hits,
-                                fast_parent_hits: inc_counter(header.fast_parent_hits),
-                                binary_search_hits: header.binary_search_hits
-                            };
-                            transition (slots[last_idx].is_tree) {
-                                true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: last_idx },
-                                false -> SliceInsertOutcome {
-                                        err: INSERT_ERR_TRAVERSES_BLOB,
-                                        header: updated,
-                                        found_index: last_idx
-                                    }
-                            }
-                        },
-                        false -> {
-                            let pos: u64 = lower_bound_slice_loop(slots, parent_key, 0u64, header.len);
-                            let updated: DirectoryTableHeader = DirectoryTableHeader {
-                                len: header.len,
-                                fast_append_hits: header.fast_append_hits,
-                                fast_parent_hits: header.fast_parent_hits,
-                                binary_search_hits: inc_counter(header.binary_search_hits)
-                            };
-                            let found: bool = slot_matches_key_slice(slots, header.len, pos, parent_key);
-                            transition (found && pos < slots.length) {
-                                false -> SliceInsertOutcome {
-                                        err: INSERT_ERR_MISSING_PARENT_TREE,
-                                        header: updated,
-                                        found_index: 0u64
-                                    },
-                                true -> {
-                                    transition (slots[pos].is_tree) {
-                                        true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: pos },
-                                        false -> SliceInsertOutcome {
-                                                err: INSERT_ERR_TRAVERSES_BLOB,
-                                                header: updated,
-                                                found_index: pos
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                false -> resolve_parent_directory_in_slice_trusted(slots, header, parent_key)
             }
-        }
     }
 }
 
