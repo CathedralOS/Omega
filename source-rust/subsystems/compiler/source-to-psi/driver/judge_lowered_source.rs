@@ -446,3 +446,65 @@ fn prepared_indexed_constructors_reach_their_law_in_check_and_publication() {
         }
     }
 }
+
+#[test]
+fn nested_inductive_citation_uses_the_actual_arguments() {
+    use diagnostics::{CheckingRefusalKind, RefusalKind};
+
+    for arguments in ["right, left", "right, right"] {
+        let source = format!(
+            "data Count {{ case Zero; case Next(previous: Count); }}
+             boundary machine equal(first: Count, second: Count) -> Count
+             reaches none ensures first == second;
+             machine lemma(first: Count, second: Count) -> Count
+             ensures first == second {{
+                 transition {{ _ -> step(second, first) }}
+                 machine step(left: Count, right: Count) -> Count {{
+                     equal({arguments});
+                     transition {{ _ -> Count::Zero }}
+                 }}
+             }}
+             machine main() -> u64 {{ 0u64 }}"
+        );
+        let verdict = SourcePublication::judge_prepared_side_table_with_timings(
+            prepare_test_source(&source),
+            None,
+            ProofWorkPolicy::default(),
+            &mut CompileTimings::default(),
+        );
+        if arguments == "right, left" {
+            verdict.expect("the helper substitutes the two caller arguments");
+        } else {
+            let failure = verdict.expect_err("a reflexive citation cannot establish equality");
+            assert!(
+                failure
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.refusal_kind
+                        == Some(RefusalKind::Checking(CheckingRefusalKind::UnprovedLaw))),
+                "{:?}",
+                failure.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
+fn recursive_runtime_parameter_still_requires_finite_storage() {
+    let source = prepare_test_source(
+        "data Count { case Zero; case Next(previous: Count); }
+         machine main(value: Count) -> Count { value }",
+    );
+    let failure = SourcePublication::judge_prepared_side_table_with_timings(
+        source,
+        None,
+        ProofWorkPolicy::default(),
+        &mut CompileTimings::default(),
+    )
+    .expect_err("a recursive runtime parameter cannot have a finite layout");
+    assert!(failure.diagnostics.iter().any(|diagnostic| {
+        diagnostic
+            .message
+            .contains("recursive data declaration cannot be lowered to RecordType")
+    }));
+}
