@@ -23,6 +23,18 @@ public data Status [copy] {
     case Closed;
 }
 
+// The text is the canonical directory for Path and the declared package
+// name for Bundled. A catalog row is valid only in the acquired snapshot.
+public data Root [copy] {
+    case Path;
+    case Bundled(directory: u64);
+}
+
+public data Location [copy] {
+    root: Root;
+    text: |views|::FieldSpan;
+}
+
 // A closure spans all Build invocations. The per-manifest limits apply
 // separately to each issuer, never to the transitive package graph.
 public data Closure {
@@ -35,7 +47,7 @@ public data Closure {
     packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
     // Host paths follow the sorted package keys and never enter the
     // portable dependency alias pool. Bundled keys carry no path grant.
-    directories: [|views|::FieldSpan; |acquisition|::MAX_CLOSURE_PACKAGES];
+    locations: [Location; |acquisition|::MAX_CLOSURE_PACKAGES];
     extent: u64;
     paths: [u8; |storage|::MAX_BYTE_ARENA];
     length: u64;
@@ -93,7 +105,8 @@ public machine retain_requests(
     {
         transition {
             index == rows.length -> true,
-            !(rows[index].source in |requests|::Source::Path) || rows[index].service_count != 0 || rows[index].deferred_count != 0 -> false,
+            !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) || rows[index].service_count != 0 || rows[index].deferred_count != 0 ->
+                false,
             _ -> ordinary(rows, index + 1)
         }
     }
@@ -108,19 +121,34 @@ public machine readable(
 
 // Owner zero belongs to the caller's Build. It never receives a new
 // filesystem grant from this table.
-public machine directory(
+public machine location(
     result: @Closure,
     owner: u64
-) -> |views|::FieldSpan {
+) -> Location {
     transition {
-        !readable(result) || owner == 0 || owner > result.count || owner > result.directories.length -> |views|::FieldSpan { .. },
+        !readable(result) || owner == 0 || owner > result.count || owner > result.locations.length -> Location { .. },
         _ -> {
-            let span: |views|::FieldSpan = result.directories[owner - 1];
+            let row: Location = result.locations[owner - 1];
+            let span: |views|::FieldSpan = row.text;
             transition span.offset > result.extent || span.length > result.extent - span.offset {
-                true -> |views|::FieldSpan { .. },
-                false -> span
+                true -> Location { .. },
+                false -> row
             }
         }
+    }
+}
+
+machine same_root(
+    prior: Root,
+    incoming: Root
+) -> bool {
+    match prior {
+        Root::Path -> incoming in Root::Path,
+        Root::Bundled { directory } ->
+            match incoming {
+                Root::Bundled { directory as next } -> directory == next,
+                _ -> false
+            }
     }
 }
 
@@ -139,31 +167,40 @@ public machine identity(
 machine insert(
     result: @mutable Closure,
     key: |graph|::PackageKeyDigest,
+    root: Root,
     path: @[u8]
 ) -> bool {
     let count: u64 = result.count;
     let start: u64 = result.extent;
     transition {
-        count > result.packages.length || count > result.directories.length || start > result.paths.length -> false,
+        count > result.packages.length || count > result.locations.length || start > result.paths.length -> false,
         _ -> {
             let limit: u64 = match count < result.packages.length {
                 true -> |planner|::insert_sorted_digest(@mutable result.packages[..], count, key),
                 false -> count
             };
             transition {
-                limit > result.packages.length || limit > result.directories.length -> false,
+                limit > result.packages.length || limit > result.locations.length -> false,
                 _ -> {
                     let index: u64 = |graph|::binary_search_package(@result.packages[..limit], @key);
                     transition {
                         index >= limit -> false,
-                        limit == count -> |views|::view_bytes_equal(@result.paths[..start], result.directories[index], path),
+                        limit == count ->
+                            same_root(result.locations[index].root, root) && |views|::view_bytes_equal(
+                                @result.paths[..start],
+                                result.locations[index].text,
+                                path
+                            ),
                         _ -> {
                             let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.paths[..], start, path);
-                            transition !copied.ok || copied.next_pos > result.paths.length || count >= result.directories.length || index > count {
+                            transition !copied.ok || copied.next_pos > result.paths.length || count >= result.locations.length || index > count {
                                 true -> false,
                                 false -> {
-                                    shift(@mutable result.directories[..], index, count);
-                                    result.directories[index] = |views|::FieldSpan { offset: start, length: path.length };
+                                    shift(@mutable result.locations[..], index, count);
+                                    result.locations[index] = Location {
+                                        root: root,
+                                        text: |views|::FieldSpan { offset: start, length: path.length }
+                                    };
                                     result.extent = copied.next_pos;
                                     result.count = limit;
                                     true
@@ -177,7 +214,7 @@ machine insert(
     }
 
     machine shift(
-        spans: @mutable [|views|::FieldSpan],
+        spans: @mutable [Location],
         first: u64,
         end: u64
     )
@@ -198,6 +235,7 @@ machine connect(
     result: @mutable Closure,
     issuer: |graph|::PackageKeyDigest,
     target: |graph|::PackageKeyDigest,
+    root: Root,
     path: @[u8],
     pool: @[u8],
     alias: |views|::FieldSpan
@@ -209,7 +247,7 @@ machine connect(
     transition {
         size == 0 || offset > pool.length || size > pool.length - offset -> Status::Invalid,
         !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: target.bytes }) -> Status::Invalid,
-        count >= result.edges.length || !insert(result, target, path) -> Status::Capacity,
+        count >= result.edges.length || !insert(result, target, root, path) -> Status::Capacity,
         _ -> {
             let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.aliases[..], start, @pool[offset..offset + size]);
             transition !copied.ok || copied.next_pos > result.aliases.length {
@@ -236,6 +274,7 @@ machine bind(
     owner: |graph|::PackageKeyDigest,
     selected: |planner|::DependencyIdentity,
     source: |children|::Captured,
+    declared: |views|::FieldSpan,
     names: @[u8],
     pool: @[u8],
     alias: |views|::FieldSpan
@@ -245,13 +284,25 @@ machine bind(
         |planner|::DependencyIdentity::Acquired { digest } -> {
             let target: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: digest };
             transition source {
-                |children|::Captured::Bundled { .. } -> connect(result, owner, target, "", pool, alias),
+                |children|::Captured::Bundled { member } ->
+                    match member {
+                        |children|::Member::Installed { directory, package_key,.. } -> {
+                            let start: u64 = declared.offset;
+                            let size: u64 = declared.length;
+                            transition {
+                                size == 0 || start >= names.length || size > names.length - start -> Status::Invalid,
+                                !|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @digest[..]) -> Status::Invalid,
+                                _ -> connect(result, owner, target, Root::Bundled { directory: directory }, @names[start..start + size], pool, alias)
+                            }
+                        },
+                        _ -> Status::Unavailable
+                    },
                 |children|::Captured::Path { directory,.. } -> {
                     let start: u64 = directory.offset;
                     let size: u64 = directory.length;
                     transition {
                         start >= names.length || size == 0 || size > names.length - start || names[start] != 47 -> Status::Invalid,
-                        _ -> connect(result, owner, target, @names[start..start + size], pool, alias)
+                        _ -> connect(result, owner, target, Root::Path, @names[start..start + size], pool, alias)
                     }
                 }
             }
@@ -278,7 +329,7 @@ public machine retain(
             let owner: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest {
                 bytes: |identity|::package_key_identity_local_project(name, directory)
             };
-            match insert(result, owner, directory) {
+            match insert(result, owner, Root::Path, directory) {
                 false -> Status::Capacity,
                 true -> {
                     // Children return before the requester. The final
@@ -305,12 +356,12 @@ public machine retain(
     {
         transition {
             index == count -> Status::Pending,
-            index >= work.keys.length || index >= work.sources.length || index >= work.bindings.length -> Status::Invalid,
+            index >= work.keys.length || index >= work.sources.length || index >= work.prepared.length || index >= work.bindings.length -> Status::Invalid,
             _ -> {
                 let binding: |staged|::SuccessorBinding = work.bindings[index];
                 let written: Status = match binding.explicit {
-                    true -> bind(result, owner, work.keys[index], work.sources[index], names, issued, binding.name),
-                    false -> bind(result, owner, work.keys[index], work.sources[index], names, names, binding.name)
+                    true -> bind(result, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, issued, binding.name),
+                    false -> bind(result, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, names, binding.name)
                 };
                 transition written in Status::Pending {
                     false -> written,

@@ -209,15 +209,15 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     };
     let parent: u64 = 1 +| |graph|::binary_search_package(@buffers.packages.packages[..3], @timing);
     let nested: u64 = 1 +| |graph|::binary_search_package(@buffers.packages.packages[..3], @source);
-    check(|views|::view_bytes_equal(@buffers.packages.paths[..], |closure|::directory(@buffers.packages, parent), "/project/lib"));
-    check(|views|::view_bytes_equal(@buffers.packages.paths[..], |closure|::directory(@buffers.packages, nested), "/project/lib/lib"));
-    check(|closure|::directory(@buffers.packages, 0).length == 0 && |closure|::directory(@buffers.packages, 4).length == 0);
+    check(|views|::view_bytes_equal(@buffers.packages.paths[..], |closure|::location(@buffers.packages, parent).text, "/project/lib"));
+    check(|views|::view_bytes_equal(@buffers.packages.paths[..], |closure|::location(@buffers.packages, nested).text, "/project/lib/lib"));
+    check(|closure|::location(@buffers.packages, 0).text.length == 0 && |closure|::location(@buffers.packages, 4).text.length == 0);
     buffers.packages.requires_admission = true;
-    check(|closure|::directory(@buffers.packages, nested).length == 0);
+    check(|closure|::location(@buffers.packages, nested).text.length == 0);
     check(|views|::view_bytes_equal(@buffers.packages.aliases[..], |views|::FieldSpan { offset: 0, length: 12 }, "clocksclocks"));
     |descent|::reset(@mutable buffers.stack, @mutable buffers.packages);
     check(buffers.packages.length == 0 && buffers.packages.count == 0 && buffers.packages.used == 0);
-    check(buffers.packages.extent == 0 && |closure|::directory(@buffers.packages, parent).length == 0);
+    check(buffers.packages.extent == 0 && |closure|::location(@buffers.packages, parent).text.length == 0);
     check(|closure|::validate(@mutable buffers.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Invalid);
 }
 
@@ -491,6 +491,21 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
                 content: content
             };
             check(plan_member(buffers, 3, "linux_x86_64", retained, @mutable plan) in |successor|::Result::Ready);
+            // Product imports use the same checked directory after workspace reuse.
+            |closure|::reset(@mutable buffers.packages);
+            |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+            |closure|::retain(@mutable buffers.packages, "app", "/project", @buffers.host, @buffers.work);
+            check(|closure|::validate(@mutable buffers.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Closed);
+            let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: package_key };
+            let package_slot: u64 = 1 +| |graph|::binary_search_package(@buffers.packages.packages[..2], @key);
+            let location: |closure|::Location = |closure|::location(@buffers.packages, package_slot);
+            check(|views|::view_bytes_equal(@buffers.packages.paths[..], location.text, "system"));
+            check(
+                match location.root {
+                    |closure|::Root::Bundled { directory as retained_directory } -> retained_directory == directory,
+                    _ -> false
+                }
+            );
             check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
             check(|views|::view_bytes_equal(
                 @plan.resolved_dependencies[0].package_digest.bytes[..],

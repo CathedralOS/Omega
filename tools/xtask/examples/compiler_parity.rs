@@ -14,7 +14,8 @@ Four modes are supported:
   compiler and runs/compiles them through both compilers using only the
   artifact and its `--trusted-artifact` manifest ID.
 - `--supplied [--explicit-alias] <rust-cli> <hosted-cli>`: tests bundled
-  package handoff across one- and two-hop `InterpretedBuild` successors.
+  package handoff across one- and two-hop `InterpretedBuild` successors
+  and direct `Application` imports with native and Psi execution.
 - `--self-host <stage-1-cli> <new-directory>`: builds Stage 2 from Stage 1 and
   Stage 3 from Stage 2, runs trap/return probes on each, and asserts Stage 2
   and Stage 3 executables are byte-identical.
@@ -35,7 +36,15 @@ fn main() {
     }
 
     fn run(dir: &Path, exe: &Path, args: &[&str]) -> Output {
-        Command::new("timeout")
+        run_with_library(dir, exe, args, None)
+    }
+
+    fn run_with_library(dir: &Path, exe: &Path, args: &[&str], library: Option<&Path>) -> Output {
+        let mut command = Command::new("timeout");
+        if let Some(root) = library {
+            command.env("OMEGA_LIBRARY_ROOT", root);
+        }
+        command
             .arg("30")
             .arg(exe)
             .args(args)
@@ -898,6 +907,44 @@ machine build(builder: @mutable BuildPlan) {{
                 }
             }
         }
+        // The Application has its own registrations. Both packages define
+        // value.omg::answer. A stale batch or a lookup by alias changes the result.
+        let app = dir.join("application");
+        fs::create_dir(&app).unwrap();
+        fs::write(
+            app.join("build.omg"),
+            format!(
+                r#"use {{omega}}/build/dependency.omg;
+use entry.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "probe" }};
+    {registration}
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled {{ name: "beta" }}));
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
+}}"#
+            ),
+        )
+        .unwrap();
+        for wrong in [false, true] {
+            let expected = if wrong { 2 } else { 41 };
+            fs::write(
+                app.join("entry.omg"),
+                format!(
+                    r#"use {{{first}}}/value.omg as selected;
+use {{beta}}/value.omg as other;
+public machine start() crashes? Trap {{
+    transition |selected|::answer() == {expected}u64 && |other|::answer() == 2u64 {{
+        true -> {{}},
+        false -> {{ crash Trap; }}
+    }}
+}}"#
+                ),
+            )
+            .unwrap();
+            for cli in compilers {
+                failures += calls_with_library(&app, cli, "build.omg", wrong, Some(&library));
+            }
+        }
         failures
     }
 
@@ -1086,8 +1133,18 @@ public machine start() crashes? Trap {
     }
 
     fn calls(dir: &Path, cli: &Path, source: &str, wrong: bool) -> usize {
-        let psi = run(dir, cli, &["run", source]);
-        let build = run(
+        calls_with_library(dir, cli, source, wrong, None)
+    }
+
+    fn calls_with_library(
+        dir: &Path,
+        cli: &Path,
+        source: &str,
+        wrong: bool,
+        library: Option<&Path>,
+    ) -> usize {
+        let psi = run_with_library(dir, cli, &["run", source], library);
+        let build = run_with_library(
             dir,
             cli,
             &[
@@ -1098,6 +1155,7 @@ public machine start() crashes? Trap {
                 "build",
                 source,
             ],
+            library,
         );
         if !build.status.success() || !dir.join("build/omega-program").is_file() {
             eprintln!(
@@ -1396,7 +1454,7 @@ public machine start() crashes? Trap {
     if supplied {
         let failures = supplied_packages(&root.0, &args, explicit_alias);
         assert_eq!(failures, 0, "supplied package checks failed");
-        println!("All eight supplied package checks passed");
+        println!("All twelve supplied package checks passed");
         return;
     }
     let mut failures = 0;

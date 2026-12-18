@@ -72,8 +72,6 @@ machine select(
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> Selection::Refused,
         slot >= plan.dependency_count || slot >= plan.resolved_dependencies.length || plan.dependency_count > plan.resolved_dependencies.length || used > plan.normalized_pool.length ->
             Selection::Refused,
-        !|declarations|::build_entry_is_valid(path) -> Selection::Refused,
-        |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, "build.omg") -> Selection::Refused,
         _ -> {
             let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[slot];
             let name: |planner|::ManifestTextSpan = row.normalized_locator;
@@ -81,11 +79,8 @@ machine select(
             transition {
                 row.source_kind != |planner|::DEP_SOURCE_BUNDLED || row.purpose != |declarations|::PURPOSE_PRODUCT -> Selection::Refused,
                 name.offset > pool.length || name.length > pool.length - name.offset -> Selection::Refused,
-                directory >= inventory.length -> Selection::Refused,
-                !|identity|::matches(key, library, inventory[directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, @pool[name.offset..name.offset + name.length]) ->
-                    Selection::Refused,
                 _ -> {
-                    transition |member|::file_in(bytes, inventory, directory, path) {
+                    transition lookup(key, library, directory, @pool[name.offset..name.offset + name.length], bytes, inventory, path) {
                         |member|::FileLookup::Missing -> Selection::Absent,
                         |member|::FileLookup::Invalid -> Selection::Refused,
                         |member|::FileLookup::Found { file } -> {
@@ -102,6 +97,26 @@ machine select(
                 }
             }
         }
+    }
+}
+
+// The binding can rename the package. Recompute its acquired identity
+// from the declared name and catalog directory before reading any member.
+public machine lookup(
+    key: @[u8; 32],
+    library: [u8; 32],
+    directory: u64,
+    name: @[u8],
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
+    path: @[u8]
+) -> |member|::FileLookup {
+    transition {
+        !|declarations|::build_entry_is_valid(path) -> |member|::FileLookup::Invalid,
+        |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, "build.omg") -> |member|::FileLookup::Invalid,
+        directory >= inventory.length -> |member|::FileLookup::Invalid,
+        !|identity|::matches(key, library, inventory[directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, name) -> |member|::FileLookup::Invalid,
+        _ -> |member|::file_in(bytes, inventory, directory, path)
     }
 }
 

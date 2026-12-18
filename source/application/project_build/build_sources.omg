@@ -7,6 +7,7 @@ use {cli_options}/subcommands.omg as tokens;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
 use arguments/build_inputs.omg as capture;
 use project_build/local_build_imports.omg as local;
+use project_build/bundled_input.omg as bundled;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/virtual_memory.omg as vm;
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
@@ -105,50 +106,49 @@ machine copy_into(
 
 // Registered sources are available only to an ordinary bound Product.
 // A frozen successor never obtains new filesystem grants.
-public data Origin<'stage> [copy] {
+// A bound Product always reads its own members through the issuing
+// Build. Only a registered Product also borrows the command's library.
+public data Access<'library> [copy] {
+    case Local(frozen: bool);
+    case Registered(library: @'library |bundled|::Workspace, author: |custody|::SourceFile);
+}
+
+public data Origin<'stage, 'library> [copy] {
     case Build;
     case Product;
-    case Bound(inputs: @'stage Workspace, frozen: bool, registered: bool, author: |custody|::SourceFile);
+    case Bound(inputs: @'stage Workspace, access: Access<'library>);
 }
 
-public machine bound<'stage>(
-    inputs: @'stage Workspace,
-    frozen: bool
-) -> Origin<'stage> {
-    Origin::Bound {
-        inputs: inputs,
-        frozen: frozen,
-        registered: false,
-        author: inputs.files[0]
-    }
-}
-
-machine has_packages<'stage>(
-    origin: Origin<'stage>
+machine has_packages<'stage, 'library>(
+    origin: Origin<'stage, 'library>
 ) -> bool {
     match origin {
-        Origin::Bound { registered, frozen,.. } -> registered && !frozen,
+        Origin::Bound { access,.. } -> access in Access::Registered,
         _ -> false
     }
 }
 
-machine owner_file<'stage>(
-    origin: Origin<'stage>
+machine owner_file<'stage, 'library>(
+    origin: Origin<'stage, 'library>
 ) -> |custody|::SourceFile {
     match origin {
-        Origin::Bound { author,.. } -> author,
+        Origin::Bound { inputs, access } ->
+            match access {
+                Access::Local { .. } -> inputs.files[0],
+                Access::Registered { author,.. } -> author
+            },
         _ -> |custody|::SourceFile { .. }
     }
 }
 
-public machine retain<'stage>(
+public machine retain<'stage, 'library>(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable Workspace,
-    origin: Origin<'stage>
+    origin: Origin<'stage, 'library>
 ) -> |batch|::BatchResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -205,8 +205,8 @@ public machine retain<'stage>(
 
 // The path table is also the work queue. Each pass captures only its new
 // suffix. Aliases and cycles append occurrences without enqueueing a page.
-machine discover<'stage>(
-    origin: Origin<'stage>,
+machine discover<'stage, 'library>(
+    origin: Origin<'stage, 'library>,
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable Workspace,
@@ -244,8 +244,8 @@ machine discover<'stage>(
     }
 }
 
-public machine read<'stage>(
-    origin: Origin<'stage>,
+public machine read<'stage, 'library>(
+    origin: Origin<'stage, 'library>,
     graph: @|packages|::Closure,
     imports: @|authored|::EntryImports,
     inventory: @|capture|::Inventory,
@@ -274,10 +274,14 @@ public machine read<'stage>(
                     let name: @[u8] = @imports.paths[first..end];
                     let owner: u64 = imports.owners[slot];
                     let stored: bool = match origin {
-                        Origin::Bound { inputs, frozen, registered,.. } ->
-                            match owner == 0 {
-                                true -> blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
-                                false -> registered && !frozen && blocks? |local|::read_member(graph, owner, name, pool, captured, slot)
+                        Origin::Bound { inputs, access } ->
+                            match access {
+                                Access::Local { frozen } -> owner == 0 && blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
+                                Access::Registered { library,.. } ->
+                                    match owner == 0 {
+                                        true -> blocks? bound_file(inputs, false, name, inventory, prefix, pool, captured, slot),
+                                        false -> blocks? |local|::read_member(graph, library, owner, name, pool, captured, slot)
+                                    }
                             },
                         _ -> owner == 0 && blocks? |local|::read_file(inventory, prefix, name, pool, captured, slot) in |local|::Stored::Present
                     };
@@ -364,8 +368,8 @@ machine reuse_member(
 
 // Use the same page IDs, prelude and authored import selection for the
 // root and each successor. Only the original read may grow the capture.
-machine admit_pages<'stage>(
-    origin: Origin<'stage>,
+machine admit_pages<'stage, 'library>(
+    origin: Origin<'stage, 'library>,
     workspace: @mutable Workspace,
     cursor: u64,
     limit: u64,
@@ -801,8 +805,8 @@ machine load_retained<'source, 'catalog>(
     }
 }
 
-public machine scan_pages<'stage>(
-    origin: Origin<'stage>,
+public machine scan_pages<'stage, 'library>(
+    origin: Origin<'stage, 'library>,
     workspace: @mutable Workspace,
     index: u64,
     end: u64
@@ -828,12 +832,12 @@ public machine scan_pages<'stage>(
     }
 }
 
-public machine page_imports<'stage>(
+public machine page_imports<'stage, 'library>(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     source_id: u64,
     generation: u32,
-    origin: Origin<'stage>,
+    origin: Origin<'stage, 'library>,
     graph: @|packages|::Closure,
     imports: @mutable |authored|::EntryImports,
     i: u64
@@ -1190,8 +1194,8 @@ public machine parse_range(
 
 // Keep the entry in the same byte pool as its local imports. A source
 // selected for a standalone Product cannot supply a Build declaration.
-machine prepare_product<'stage>(
-    origin: Origin<'stage>,
+machine prepare_product<'stage, 'library>(
+    origin: Origin<'stage, 'library>,
     logical_path: @[u8],
     workspace: @mutable Workspace
 ) -> bool
