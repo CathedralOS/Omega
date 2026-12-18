@@ -156,7 +156,19 @@ fn reviewed_import(
             (b"_sysconf", &[]),
             (b"_sysctlbyname", &[]),
         ];
-        let mut imports = Vec::with_capacity(operations.len() * 2 + 2);
+        let linux_imports: &[(TargetProfile, &[u8], &[u8], &[Class])] = &[
+            (LinuxX64, b"__errno_location", b"GLIBC_2.2.5", &[]),
+            (LinuxArm64, b"__errno_location", b"GLIBC_2.17", &[]),
+            (LinuxX64, b"realpath", b"GLIBC_2.3", METADATA),
+            (LinuxArm64, b"realpath", b"GLIBC_2.17", METADATA),
+            (LinuxX64, b"pthread_create", b"GLIBC_2.34", &[]),
+            (LinuxArm64, b"pthread_create", b"GLIBC_2.34", &[]),
+            (LinuxX64, b"pthread_join", b"GLIBC_2.34", &[]),
+            (LinuxArm64, b"pthread_join", b"GLIBC_2.34", &[]),
+            (LinuxX64, b"sysconf", b"GLIBC_2.2.5", &[]),
+            (LinuxArm64, b"sysconf", b"GLIBC_2.17", &[]),
+        ];
+        let mut imports = Vec::with_capacity(operations.len() * 2 + linux_imports.len());
         for target in [MacosArm64, MacosX64] {
             for &(symbol, classes) in operations {
                 let locator = target::normalize_foreign_locator(
@@ -173,23 +185,7 @@ fn reviewed_import(
                 });
             }
         }
-        for (target, symbol, version, classes) in [
-            (
-                LinuxX64,
-                b"__errno_location".as_slice(),
-                b"GLIBC_2.2.5".as_slice(),
-                &[][..],
-            ),
-            (LinuxArm64, b"__errno_location", b"GLIBC_2.17", &[]),
-            (LinuxX64, b"realpath", b"GLIBC_2.3", METADATA),
-            (LinuxArm64, b"realpath", b"GLIBC_2.17", METADATA),
-            (LinuxX64, b"pthread_create", b"GLIBC_2.34", &[]),
-            (LinuxArm64, b"pthread_create", b"GLIBC_2.34", &[]),
-            (LinuxX64, b"pthread_join", b"GLIBC_2.34", &[]),
-            (LinuxArm64, b"pthread_join", b"GLIBC_2.34", &[]),
-            (LinuxX64, b"sysconf", b"GLIBC_2.2.5", &[]),
-            (LinuxArm64, b"sysconf", b"GLIBC_2.17", &[]),
-        ] {
+        for &(target, symbol, version, classes) in linux_imports {
             let locator = target::normalize_foreign_locator(
                 target::ForeignLocatorCandidate::ElfVersioned {
                     object: b"libc.so.6".to_vec(),
@@ -205,6 +201,12 @@ fn reviewed_import(
             });
         }
         imports.sort_unstable_by_key(|row| row.locator.as_bytes());
+        debug_assert!(
+            imports
+                .windows(2)
+                .all(|pair| pair[0].locator.as_bytes() < pair[1].locator.as_bytes()),
+            "reviewed POSIX import table must have unique sorted locators"
+        );
         imports
     });
     let index = imports
@@ -442,6 +444,84 @@ mod tests {
             );
             let row = mechanism_row(import.into()).unwrap();
             assert!(row.disposition().classes().is_empty());
+        }
+    }
+
+    #[test]
+    fn private_linux_syscall_authority_classifies_descriptor_and_private_fs_ops() {
+        let checked = CheckedSyscallArgumentContractIdentity::from_digest([3; 32]);
+        let unchecked = CheckedSyscallArgumentContractIdentity::from_digest([0; 32]);
+        for (target, read_nr, write_nr, openat_nr, close_nr, pread_nr, pwrite_nr, stat_nr) in [
+            (TargetProfile::LinuxX64, 0, 1, 257, 3, 17, 18, 262),
+            (TargetProfile::LinuxArm64, 63, 64, 56, 57, 67, 68, 79),
+        ] {
+            assert_eq!(
+                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
+                    target, read_nr, checked,
+                ))
+                .unwrap(),
+                TerminalAuthorityDisposition::from_classes([
+                    Class::FilesystemContentRead,
+                    Class::ProcessInput,
+                ]),
+            );
+            assert_eq!(
+                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
+                    target, write_nr, checked,
+                ))
+                .unwrap(),
+                TerminalAuthorityDisposition::from_classes([
+                    Class::FilesystemContentWrite,
+                    Class::ProcessOutput,
+                ]),
+            );
+            assert_eq!(
+                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
+                    target, openat_nr, checked,
+                ))
+                .unwrap()
+                .classes()
+                .len(),
+                4,
+            );
+            assert!(
+                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
+                    target, close_nr, checked,
+                ))
+                .unwrap()
+                .classes()
+                .is_empty()
+            );
+            assert_eq!(
+                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
+                    target, pread_nr, checked,
+                ))
+                .unwrap()
+                .classes(),
+                &[Class::FilesystemContentRead],
+            );
+            assert_eq!(
+                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
+                    target, pwrite_nr, checked,
+                ))
+                .unwrap()
+                .classes(),
+                &[Class::FilesystemContentWrite],
+            );
+            assert_eq!(
+                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
+                    target, stat_nr, checked,
+                ))
+                .unwrap()
+                .classes(),
+                METADATA,
+            );
+            assert!(
+                private_linux_syscall_authority(SyscallTerminalMechanismIdentity::new(
+                    target, read_nr, unchecked,
+                ))
+                .is_none()
+            );
         }
     }
 }
