@@ -527,3 +527,143 @@ public machine test_wired_boundary_machines_entrypoints()
     expect(|ep|::boundary_machines_find_service(@services[..], 1u64, 7u64) == 0u64);
     expect(|ep|::boundary_machines_find_service(@services[..], 1u64, 99u64) >= 1u64);
 }
+
+machine fill_deep_add_nodes(
+    nodes: @mutable [|bm|::ScalarNodeKind],
+    idx: u64,
+    count: u64
+)
+    requires idx >= 1u64
+    requires idx <= count
+    requires count <= nodes.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            nodes[idx] = |bm|::ScalarNodeKind::Add { left: idx - 1u64, right: 0u64 };
+            fill_deep_add_nodes(nodes, idx + 1u64, count)
+        }
+    }
+}
+
+public machine root_introduction_report_identity_into_deep_tree_test()
+    satisfies PsiInterfacesBoundaryMachinesTests::run
+    crashes? Trap
+{
+    let domain_tag: [u8; 4] = [112u8, 115u8, 105u8, 49u8];
+    let text_buf: [u8; 4] = [114u8, 113u8, 99u8, 49u8];
+    let span0: |bm|::TextSpan = |bm|::TextSpan { start: 0u64, len: 1u64 };
+    let span1: |bm|::TextSpan = |bm|::TextSpan { start: 1u64, len: 1u64 };
+    let span2: |bm|::TextSpan = |bm|::TextSpan { start: 2u64, len: 1u64 };
+    let nat_span: |bm|::TextSpan = |bm|::TextSpan { start: 3u64, len: 1u64 };
+    let segments: [|bm|::TextSpan; 1] = [span0];
+    let intervals: [|bm|::IntervalMember; 1] = [|bm|::IntervalMember { start_node: 0u64, end_node: 0u64 }];
+
+    // Left-skewed tree of 40 Add nodes above leaf 0: depth 40 (>32), visits 81 nodes (>64).
+    mutable nodes: [|bm|::ScalarNodeKind; 41];
+    nodes[0u64] = |bm|::ScalarNodeKind::Natural { text: nat_span };
+    fill_deep_add_nodes(@mutable nodes[..], 1u64, 41u64);
+
+    let schema: |bm|::RootIntroductionSchema = |bm|::RootIntroductionSchema {
+        argument_index: 0u32,
+        source_parameter_position: 0u32,
+        projection_report_fingerprint: 7u64,
+        algebra_kind: |bm|::ALGEBRA_COUNTED_QUANTITY,
+        algebra_parameter: span0,
+        capacity_kind: |bm|::CAPACITY_COUNTED_QUANTITY,
+        interval_start: 0u64,
+        interval_len: 0u64,
+        magnitude_node: 40u64
+    };
+
+    // Legacy 32-slot / 64-step wrapper rejects the 40-deep tree.
+    expect(|bm|::root_introduction_compatibility_report_identity(
+        @domain_tag[..],
+        @text_buf[..],
+        span0,
+        span1,
+        span2,
+        schema,
+        @segments[..],
+        @nodes[..],
+        @intervals[..]
+    ) == 0u64);
+
+    // Caller-sized scratch (48 slots, 128-step budget) hashes the 40-deep tree deterministically.
+    mutable pending_ok: [u64; 48];
+    let h1: u64 = |ep|::boundary_machines_root_introduction_compatibility_report_identity_into(
+        @domain_tag[..],
+        @text_buf[..],
+        span0,
+        span1,
+        span2,
+        schema,
+        @segments[..],
+        @nodes[..],
+        @intervals[..],
+        @mutable pending_ok[..],
+        128u64
+    );
+    let h2: u64 = |bm|::root_introduction_compatibility_report_identity_into(
+        @domain_tag[..],
+        @text_buf[..],
+        span0,
+        span1,
+        span2,
+        schema,
+        @segments[..],
+        @nodes[..],
+        @intervals[..],
+        @mutable pending_ok[..],
+        128u64
+    );
+    expect(h1 != 0u64 && h1 == h2);
+
+    // Negative twin 1: undersized pending stack (32 < 40) fails closed even with ample budget.
+    mutable pending_small: [u64; 32];
+    expect(|bm|::root_introduction_compatibility_report_identity_into(
+        @domain_tag[..],
+        @text_buf[..],
+        span0,
+        span1,
+        span2,
+        schema,
+        @segments[..],
+        @nodes[..],
+        @intervals[..],
+        @mutable pending_small[..],
+        128u64
+    ) == 0u64);
+
+    // Negative twin 2: undersized step_budget (64 < 81) fails closed even with ample stack.
+    expect(|bm|::root_introduction_compatibility_report_identity_into(
+        @domain_tag[..],
+        @text_buf[..],
+        span0,
+        span1,
+        span2,
+        schema,
+        @segments[..],
+        @nodes[..],
+        @intervals[..],
+        @mutable pending_ok[..],
+        64u64
+    ) == 0u64);
+
+    // Negative twin 3: cyclic graph exhausts step_budget and fails closed.
+    nodes[0u64] = |bm|::ScalarNodeKind::Successor { inner: 0u64 };
+    expect(|bm|::root_introduction_compatibility_report_identity_into(
+        @domain_tag[..],
+        @text_buf[..],
+        span0,
+        span1,
+        span2,
+        schema,
+        @segments[..],
+        @nodes[..],
+        @intervals[..],
+        @mutable pending_ok[..],
+        128u64
+    ) == 0u64);
+}

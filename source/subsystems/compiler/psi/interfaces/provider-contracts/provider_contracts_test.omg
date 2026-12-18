@@ -487,3 +487,82 @@ public machine test_wired_all_provider_contracts_entrypoints()
     require_true(|pc_ep|::provider_contracts_signature_is_empty(|prov|::provider_signature_empty()));
     require_true(!|pc_ep|::provider_contracts_signature_is_empty(|prov|::ProviderSignature { params_start: 0u64, params_len: 2u64 }));
 }
+
+machine fill_descending_demands(
+    rows: @mutable [|app|::BoundaryApplicationDemand],
+    req: |app|::BoundaryOperatorRequirement,
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= rows.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            rows[idx] = |app|::BoundaryApplicationDemand {
+                terminal_operation: count - idx,
+                requirement: req,
+                is_exact: false,
+                args_start: 0u64,
+                args_len: 0u64
+            };
+            fill_descending_demands(rows, req, idx + 1u64, count)
+        }
+    }
+}
+
+machine check_ascending_demands(
+    rows: @[|app|::BoundaryApplicationDemand],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count
+    requires count <= rows.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            transition rows[idx].terminal_operation == idx + 1u64 {
+                false -> false,
+                true -> check_ascending_demands(rows, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+public machine build_scoped_demands_into_beyond_16_test()
+    satisfies PsiInterfacesProviderContractsTests::run
+    crashes? Trap
+{
+    let req: |app|::BoundaryOperatorRequirement = |app|::BoundaryOperatorRequirement {
+        declaration_identity: 1u32,
+        overload_len: 4u64,
+        has_package: false,
+        package_id: 0u64
+    };
+    mutable raw_24: [|app|::BoundaryApplicationDemand; 24];
+    fill_descending_demands(@mutable raw_24[..], req, 0u64, 24u64);
+
+    // Positive twin: 24 descending rows (>16 legacy cap) sort cleanly into caller slice.
+    mutable out_24: [|app|::BoundaryApplicationDemand; 24];
+    let hdr_ok: |demands|::ScopedDemandsHeader = |pc_ep|::provider_contracts_build_scoped_demands_into(7u64, 9u64, @raw_24[..], 24u64, @mutable out_24[..]);
+    require_true(hdr_ok.ok && hdr_ok.len == 24u64 && |demands|::validate_header_for_terminal(hdr_ok, 7u64, 9u64) && !|demands|::validate_header_for_terminal(
+        hdr_ok,
+        7u64,
+        10u64
+    ));
+    require_true(|app|::demands_catalog_strictly_ordered(@out_24[..], 24u64) && check_ascending_demands(@out_24[..], 0u64, 24u64));
+
+    // Negative twin 1: undersized output buffer (16 < 24) fails closed.
+    mutable out_16: [|app|::BoundaryApplicationDemand; 16];
+    let hdr_small: |demands|::ScopedDemandsHeader = |demands|::build_scoped_demands_into(7u64, 9u64, @raw_24[..], 24u64, @mutable out_16[..]);
+    require_true(!hdr_small.ok && hdr_small.len == 0u64);
+
+    // Negative twin 2: duplicate terminal_operation among 24 rows fails closed.
+    raw_24[23u64].terminal_operation = raw_24[0u64].terminal_operation;
+    let hdr_dup: |demands|::ScopedDemandsHeader = |demands|::build_scoped_demands_into(7u64, 9u64, @raw_24[..], 24u64, @mutable out_24[..]);
+    require_true(!hdr_dup.ok && hdr_dup.len == 0u64);
+}

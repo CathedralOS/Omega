@@ -18,6 +18,31 @@ public machine psi_types_values_take_opaque_storage_shapes(
     |opq|::take_opaque_storage_shapes(types, types_len, opaque_ids, opaque_len)
 }
 
+public machine psi_types_values_take_opaque_storage_shapes_into(
+    types: @mutable [|opq|::StructuralTypeRow],
+    types_len: u64,
+    opaque_ids: @[u64],
+    opaque_len: u64,
+    out_items: @mutable [|opq|::SavedOpaqueShape]
+) -> |opq|::SavedOpaqueShapesHeader
+    requires types_len <= types.length
+    requires opaque_len <= opaque_ids.length
+{
+    |opq|::take_opaque_storage_shapes_into(types, types_len, opaque_ids, opaque_len, out_items)
+}
+
+public machine psi_types_values_restore_opaque_storage_shapes_into(
+    header: |opq|::SavedOpaqueShapesHeader,
+    saved: @[|opq|::SavedOpaqueShape],
+    types: @mutable [|opq|::StructuralTypeRow],
+    types_len: u64,
+    seen_slots: @mutable [bool]
+) -> u8
+    requires types_len <= types.length
+{
+    |opq|::restore_opaque_storage_shapes_into(header, saved, types, types_len, seen_slots)
+}
+
 public machine psi_types_values_resolved_segment_eq(
     l: |pl|::ResolvedSegment,
     r: |pl|::ResolvedSegment
