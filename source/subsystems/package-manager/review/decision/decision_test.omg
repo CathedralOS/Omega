@@ -1687,3 +1687,243 @@ public machine test_unbounded_decision_and_compare_solvers(
     );
     require_true(repl_short.status == |cmp|::COMPARE_ERR_ALLOCATION_FAILED && repl_short.len == 0u64);
 }
+
+public machine test_document_recovery_unbounded_slices(
+    _bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+{
+    mutable fp: [u8; 32];
+    fp[0u64] = 171u8;
+    fp[31u64] = 205u8;
+
+    // Build 48 subjects (> MAX_DECISION_SUBJECTS = 32), a 48-decision template (20 + 48 * 21 = 1028 bytes),
+    // and a matching 48-decision actual document (20 + 48 * 20 = 980 bytes) with all "accept".
+    mutable subjects_48: [|dec|::PackagePolicyDecisionSubject; 48];
+    mutable specs_48: [|dec|::PackagePolicyChangeSubjectSpec; 48];
+    mutable tpl_buf: [u8; 1028];
+    mutable act_buf: [u8; 980];
+    let hdr: [u8; 20] = "comparison deadbeef\n";
+    copy_20(@mutable tpl_buf[0u64..20u64], @hdr[..], 0u64);
+    copy_20(@mutable act_buf[0u64..20u64], @hdr[..], 0u64);
+    fill_48_doc_rows(@mutable subjects_48[..], @mutable specs_48[..], @mutable tpl_buf[..], @mutable act_buf[..], 0u64);
+
+    // 1. Batch recovery via `dec_recover_package_policy_review_into` succeeds for 48 decisions.
+    mutable scanned_48: [|dec|::PackagePolicyDecision; 48];
+    mutable sorted_48: [|dec|::PackagePolicyChangeSubjectSpec; 48];
+    mutable out_48: [|dec|::PackagePolicyDecision; 48];
+    let rec_ok: |doc|::DocumentRecoverySliceResult = |de|::dec_recover_package_policy_review_into(
+        fp,
+        @specs_48[..],
+        @tpl_buf[..],
+        @subjects_48[..],
+        @act_buf[..],
+        4096u64,
+        @mutable scanned_48[..],
+        @mutable sorted_48[..],
+        @mutable out_48[..]
+    );
+    require_true(rec_ok.status == |doc|::DOC_OK && rec_ok.decision_error == |dec|::DECISION_OK);
+    require_true(rec_ok.resolution.error == |dec|::DECISION_OK && rec_ok.resolution.decisions_len == 48u64);
+    require_true(|de|::dec_all_decisions_accepted(rec_ok.resolution.error, @out_48[..], rec_ok.resolution.decisions_len));
+
+    // Legacy 32-decision wrapper fails closed with DOC_ERR_ALLOCATION_FAILED on 48 decisions.
+    let rec_legacy: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(
+        fp,
+        @specs_48[..],
+        @tpl_buf[..],
+        @subjects_48[..],
+        @act_buf[..],
+        4096u64
+    );
+    require_true(rec_legacy.status == |doc|::DOC_ERR_ALLOCATION_FAILED);
+
+    // Undersized `scanned_decisions` (32 < 48) and undersized `sorted_subjects` (32 < 48) fail closed.
+    let rec_small_scan: |doc|::DocumentRecoverySliceResult = |de|::dec_recover_package_policy_review_into(
+        fp,
+        @specs_48[..],
+        @tpl_buf[..],
+        @subjects_48[..],
+        @act_buf[..],
+        4096u64,
+        @mutable scanned_48[0u64..32u64],
+        @mutable sorted_48[..],
+        @mutable out_48[..]
+    );
+    require_true(rec_small_scan.status == |doc|::DOC_ERR_ALLOCATION_FAILED);
+    let rec_small_sort: |doc|::DocumentRecoverySliceResult = |de|::dec_recover_package_policy_review_into(
+        fp,
+        @specs_48[..],
+        @tpl_buf[..],
+        @subjects_48[..],
+        @act_buf[..],
+        4096u64,
+        @mutable scanned_48[..],
+        @mutable sorted_48[0u64..32u64],
+        @mutable out_48[..]
+    );
+    require_true(rec_small_sort.status == |doc|::DOC_ERR_DECISION_FAILED && rec_small_sort.decision_error == |dec|::DECISION_ERR_ALLOCATION_FAILED);
+
+    // 2. Streaming recovery over all 48 choices succeeds cleanly.
+    mutable vh: |doc|::StreamingRecoveryVerifierHeader = |de|::dec_begin_streaming_recovery_header(@act_buf[..], 4096u64);
+    |de|::dec_verify_streaming_line_header(@mutable vh, @act_buf[..], @hdr[0u64..19u64]);
+    stream_48_choices(@mutable vh, @mutable scanned_48[..], @act_buf[..], @subjects_48[..], 0u64);
+    let stream_ok: |doc|::DocumentRecoverySliceResult = |de|::dec_finish_streaming_recovery_into(
+        @vh,
+        @scanned_48[..],
+        @act_buf[..],
+        fp,
+        @specs_48[..],
+        @mutable sorted_48[..],
+        @mutable out_48[..]
+    );
+    require_true(stream_ok.status == |doc|::DOC_OK && stream_ok.resolution.decisions_len == 48u64);
+    require_true(|de|::dec_all_decisions_accepted(stream_ok.resolution.error, @out_48[..], stream_ok.resolution.decisions_len));
+
+    // Streaming recovery with undersized 32-entry slice fails closed with DOC_ERR_ALLOCATION_FAILED.
+    mutable vh_short: |doc|::StreamingRecoveryVerifierHeader = |de|::dec_begin_streaming_recovery_header(@act_buf[..], 4096u64);
+    |de|::dec_verify_streaming_line_header(@mutable vh_short, @act_buf[..], @hdr[0u64..19u64]);
+    stream_48_choices(@mutable vh_short, @mutable scanned_48[0u64..32u64], @act_buf[..], @subjects_48[..], 0u64);
+    let stream_short: |doc|::DocumentRecoverySliceResult = |de|::dec_finish_streaming_recovery_into(
+        @vh_short,
+        @scanned_48[0u64..32u64],
+        @act_buf[..],
+        fp,
+        @specs_48[..],
+        @mutable sorted_48[..],
+        @mutable out_48[..]
+    );
+    require_true(stream_short.status == |doc|::DOC_ERR_ALLOCATION_FAILED);
+
+    machine copy_20(
+        dst: @mutable [u8],
+        src: @[u8],
+        i: u64
+    )
+        requires dst.length == 20u64 && src.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            true -> {
+                dst[i] = src[i];
+                copy_20(dst, src, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_48_doc_rows(
+        subjects: @mutable [|dec|::PackagePolicyDecisionSubject],
+        specs: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+        tpl: @mutable [u8],
+        act: @mutable [u8],
+        i: u64
+    )
+        requires subjects.length == 48u64 && specs.length == 48u64 && tpl.length == 1028u64 && act.length == 980u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            true -> {
+                mutable d: [u8; 32];
+                d[0u64] = (i + 1u64) as u8;
+                let subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: d };
+                subjects[i] = subj;
+                specs[i] = |dec|::PackagePolicyChangeSubjectSpec { subject: subj, requires_decision: true };
+                let tens: u8 = (48u64 + (i / 10u64)) as u8;
+                let ones: u8 = (48u64 + (i % 10u64)) as u8;
+                let tbase: u64 = 20u64 + i * 21u64;
+                let abase: u64 = 20u64 + i * 20u64;
+                // "decision sDD pending\n" (21 bytes) & "decision sDD accept\n" (20 bytes)
+                let pref: [u8; 10] = "decision s";
+                copy_10(@mutable tpl[tbase..tbase + 10u64], @pref[..], 0u64);
+                copy_10(@mutable act[abase..abase + 10u64], @pref[..], 0u64);
+                tpl[tbase + 10u64] = tens;
+                tpl[tbase + 11u64] = ones;
+                tpl[tbase + 12u64] = 32u8;
+                let pend: [u8; 8] = "pending\n";
+                copy_8(@mutable tpl[tbase + 13u64..tbase + 21u64], @pend[..], 0u64);
+                act[abase + 10u64] = tens;
+                act[abase + 11u64] = ones;
+                act[abase + 12u64] = 32u8;
+                let acc: [u8; 7] = "accept\n";
+                copy_7(@mutable act[abase + 13u64..abase + 20u64], @acc[..], 0u64);
+                fill_48_doc_rows(subjects, specs, tpl, act, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_10(
+        dst: @mutable [u8],
+        src: @[u8],
+        i: u64
+    )
+        requires dst.length == 10u64 && src.length == 10u64 && i <= 10u64
+        terminates by 10u64 - i
+    {
+        transition i < 10u64 {
+            true -> {
+                dst[i] = src[i];
+                copy_10(dst, src, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_8(
+        dst: @mutable [u8],
+        src: @[u8],
+        i: u64
+    )
+        requires dst.length == 8u64 && src.length == 8u64 && i <= 8u64
+        terminates by 8u64 - i
+    {
+        transition i < 8u64 {
+            true -> {
+                dst[i] = src[i];
+                copy_8(dst, src, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_7(
+        dst: @mutable [u8],
+        src: @[u8],
+        i: u64
+    )
+        requires dst.length == 7u64 && src.length == 7u64 && i <= 7u64
+        terminates by 7u64 - i
+    {
+        transition i < 7u64 {
+            true -> {
+                dst[i] = src[i];
+                copy_7(dst, src, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine stream_48_choices(
+        vh: @mutable |doc|::StreamingRecoveryVerifierHeader,
+        decs: @mutable [|dec|::PackagePolicyDecision],
+        act: @[u8],
+        subjects: @[|dec|::PackagePolicyDecisionSubject],
+        i: u64
+    )
+        requires subjects.length == 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            true -> {
+                mutable pfx: [u8; 13] = "decision s00 ";
+                pfx[10u64] = (48u64 + (i / 10u64)) as u8;
+                pfx[11u64] = (48u64 + (i % 10u64)) as u8;
+                |de|::dec_verify_streaming_choice_into(vh, decs, act, @pfx[..], subjects[i]);
+                stream_48_choices(vh, decs, act, subjects, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
