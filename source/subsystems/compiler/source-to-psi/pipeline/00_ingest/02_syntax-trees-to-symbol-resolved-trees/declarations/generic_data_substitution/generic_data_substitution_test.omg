@@ -1622,3 +1622,205 @@ public machine test_wired_all_generic_data_substitution_entrypoints()
     let empty_p: [|gdsa|::DataParamKind; 0] = [];
     assert_true(!|gdse|::gds_is_synthesizable_generic_data(@empty_p[..], true, false));
 }
+
+machine dirty_env_slots_loop(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        true -> {
+            slots[idx] = 6666u64 + ((idx % 13u64) * 11u64);
+            dirty_env_slots_loop(slots, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine insert_env_slices_reverse(
+    rows: @mutable [|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @mutable [u64],
+    remaining: u64
+) -> |gds|::GenericEnvSliceState
+    requires remaining <= 160u64
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> state,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let res: |gds|::GenericEnvSliceInsertResult = |gdse|::gds_generic_env_insert_slices(rows, state, slots, idx * 5u64 + 11u64, idx * 100u64 + 7u64);
+            assert_true(res.ok);
+            insert_env_slices_reverse(rows, res.state, slots, idx)
+        }
+    }
+}
+
+machine remove_even_env_slices_loop(
+    rows: @mutable [|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @mutable [u64],
+    idx: u64
+) -> |gds|::GenericEnvSliceState
+    requires idx <= 160u64
+    terminates by 160u64 - idx
+    crashes? Trap
+{
+    transition idx == 160u64 {
+        true -> state,
+        false -> {
+            let next_state: |gds|::GenericEnvSliceState = match (idx % 2u64) == 0u64 {
+                true -> {
+                    let rem: |gds|::GenericEnvSliceRemoveResult = |gdse|::gds_generic_env_remove_slices(rows, state, slots, idx * 5u64 + 11u64);
+                    assert_true(rem.found && rem.value == idx * 100u64 + 7u64);
+                    rem.state
+                },
+                false -> state
+            };
+            remove_even_env_slices_loop(rows, next_state, slots, idx + 1u64)
+        }
+    }
+}
+
+machine verify_odd_only_env_slices_loop(
+    rows: @[|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @[u64],
+    idx: u64
+)
+    requires idx <= 160u64
+    terminates by 160u64 - idx
+    crashes? Trap
+{
+    transition idx == 160u64 {
+        true -> {},
+        false -> {
+            let got: |gds|::GenericEnvLookup = |gdse|::gds_generic_env_get_slices(rows, state, slots, idx * 5u64 + 11u64);
+            match (idx % 2u64) == 0u64 {
+                true -> assert_true(!got.found),
+                false -> assert_true(got.found && got.value == idx * 100u64 + 7u64)
+            };
+            verify_odd_only_env_slices_loop(rows, state, slots, idx + 1u64)
+        }
+    }
+}
+
+machine reinsert_even_env_slices_loop(
+    rows: @mutable [|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @mutable [u64],
+    idx: u64
+) -> |gds|::GenericEnvSliceState
+    requires idx <= 160u64
+    terminates by 160u64 - idx
+    crashes? Trap
+{
+    transition idx == 160u64 {
+        true -> state,
+        false -> {
+            let next_state: |gds|::GenericEnvSliceState = match (idx % 2u64) == 0u64 {
+                true -> {
+                    let ins: |gds|::GenericEnvSliceInsertResult = |gdse|::gds_generic_env_insert_slices(
+                        rows,
+                        state,
+                        slots,
+                        idx * 5u64 + 11u64,
+                        idx * 200u64 + 9u64
+                    );
+                    assert_true(ins.ok);
+                    ins.state
+                },
+                false -> state
+            };
+            reinsert_even_env_slices_loop(rows, next_state, slots, idx + 1u64)
+        }
+    }
+}
+
+machine verify_all_160_reinserted_env_loop(
+    rows: @[|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @[u64],
+    idx: u64
+)
+    requires idx <= 160u64
+    terminates by 160u64 - idx
+    crashes? Trap
+{
+    transition idx == 160u64 {
+        true -> {},
+        false -> {
+            let got: |gds|::GenericEnvLookup = |gdse|::gds_generic_env_get_slices(rows, state, slots, idx * 5u64 + 11u64);
+            let expected: u64 = match (idx % 2u64) == 0u64 {
+                true -> idx * 200u64 + 9u64,
+                false -> idx * 100u64 + 7u64
+            };
+            assert_true(got.found && got.value == expected);
+            verify_all_160_reinserted_env_loop(rows, state, slots, idx + 1u64)
+        }
+    }
+}
+
+public machine test_generic_env_unbounded_160_slices_and_100pct_delete()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let init_state: |gds|::GenericEnvSliceState = |gds|::GenericEnvSliceState { len: 0u64, using_open_slots: false };
+
+    // 1. 160 entries (> legacy ENV_MAX_ROWS = 64) on dirty prime (197) table:
+    // insert 160, delete all 80 even keys (Knuth backward-shift + swap_remove), verify, reinsert 80, verify.
+    mutable rows_prime: [|gds|::GenericEnvEntry; 160] = zero_value::<[|gds|::GenericEnvEntry; 160]>();
+    mutable slots_prime: [u64; 197] = zero_value::<[u64; 197]>();
+    dirty_env_slots_loop(@mutable slots_prime[..], 0u64);
+
+    let st_p1: |gds|::GenericEnvSliceState = insert_env_slices_reverse(@mutable rows_prime[..], init_state, @mutable slots_prime[..], 160u64);
+    assert_true(st_p1.len == 160u64 && st_p1.using_open_slots);
+    let st_p2: |gds|::GenericEnvSliceState = remove_even_env_slices_loop(@mutable rows_prime[..], st_p1, @mutable slots_prime[..], 0u64);
+    assert_true(st_p2.len == 80u64);
+    verify_odd_only_env_slices_loop(@rows_prime[..], st_p2, @slots_prime[..], 0u64);
+    let st_p3: |gds|::GenericEnvSliceState = reinsert_even_env_slices_loop(@mutable rows_prime[..], st_p2, @mutable slots_prime[..], 0u64);
+    assert_true(st_p3.len == 160u64);
+    verify_all_160_reinserted_env_loop(@rows_prime[..], st_p3, @slots_prime[..], 0u64);
+
+    // 2. 160 entries on dirty exact 100%-load (160) table:
+    // proves Knuth backward-shift delete + swap_remove + reinsert back to 100% load preserve every probe chain!
+    mutable rows_exact: [|gds|::GenericEnvEntry; 160] = zero_value::<[|gds|::GenericEnvEntry; 160]>();
+    mutable slots_exact: [u64; 160] = zero_value::<[u64; 160]>();
+    dirty_env_slots_loop(@mutable slots_exact[..], 0u64);
+
+    let st_e1: |gds|::GenericEnvSliceState = insert_env_slices_reverse(@mutable rows_exact[..], init_state, @mutable slots_exact[..], 160u64);
+    assert_true(st_e1.len == 160u64 && st_e1.using_open_slots);
+    // Overflow insert at 100% load fails closed.
+    let ovf_e: |gds|::GenericEnvSliceInsertResult = |gdse|::gds_generic_env_insert_slices(
+        @mutable rows_exact[..],
+        st_e1,
+        @mutable slots_exact[..],
+        999999u64,
+        1u64
+    );
+    assert_true(!ovf_e.ok && ovf_e.state.len == 160u64);
+    // Delete 80 even keys starting from 100% load, verify remaining 80 odd keys, reinsert 80 back to 100% load, verify all 160.
+    let st_e2: |gds|::GenericEnvSliceState = remove_even_env_slices_loop(@mutable rows_exact[..], st_e1, @mutable slots_exact[..], 0u64);
+    assert_true(st_e2.len == 80u64);
+    verify_odd_only_env_slices_loop(@rows_exact[..], st_e2, @slots_exact[..], 0u64);
+    let st_e3: |gds|::GenericEnvSliceState = reinsert_even_env_slices_loop(@mutable rows_exact[..], st_e2, @mutable slots_exact[..], 0u64);
+    assert_true(st_e3.len == 160u64);
+    verify_all_160_reinserted_env_loop(@rows_exact[..], st_e3, @slots_exact[..], 0u64);
+
+    // 3. Fail-closed promotion when open-slot scratch is undersized (16 < 17).
+    mutable promo_rows: [|gds|::GenericEnvEntry; 20] = zero_value::<[|gds|::GenericEnvEntry; 20]>();
+    mutable promo_slots: [u64; 16] = zero_value::<[u64; 16]>();
+    let st_16: |gds|::GenericEnvSliceState = insert_env_slices_reverse(@mutable promo_rows[..], init_state, @mutable promo_slots[..], 16u64);
+    let promo_fail: |gds|::GenericEnvSliceInsertResult = |gdse|::gds_generic_env_insert_slices(
+        @mutable promo_rows[..],
+        st_16,
+        @mutable promo_slots[..],
+        888888u64,
+        5u64
+    );
+    assert_true(!promo_fail.ok && promo_fail.state.len == 16u64 && !promo_fail.state.using_open_slots);
+}
