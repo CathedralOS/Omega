@@ -62,7 +62,7 @@ public data AssemblyRegisterVersion [copy] {
     immediate_value: u64;
 }
 
-data IncomingBinding [copy] {
+public data IncomingBinding [copy] {
     param_value_id: u64;
     version: AssemblyRegisterVersion;
 }
@@ -277,6 +277,25 @@ machine fill_adjacent_bindings(
     }
 }
 
+public machine derive_assembly_register_versions_into(
+    entry_block_id: u64,
+    result_view: u32,
+    blocks: @[AsmBlockDesc],
+    ops: @[AsmOpDesc],
+    block_params: @[u64],
+    exit_regs: @[u32],
+    term_args: @[u64],
+    out_versions: @mutable [AssemblyRegisterVersion],
+    incoming_scratch: @mutable [IncomingBinding],
+    arrived_scratch: @mutable [IncomingBinding]
+) -> DeriveVersionsResult {
+    match blocks.length == 0u64 || blocks[0u64].block_id != entry_block_id {
+        true -> DeriveVersionsResult { status: VER_ERR_ENTRY_NOT_FIRST, count: 0u64 },
+        _ -> derive_blocks_loop(result_view, blocks, ops, block_params, exit_regs, term_args, incoming_scratch, arrived_scratch, 0u64, out_versions, 0u64, 0u64)
+    }
+}
+
+// Legacy fixed-16 facade delegating to `derive_assembly_register_versions_into`.
 public machine derive_assembly_register_versions(
     entry_block_id: u64,
     result_view: u32,
@@ -287,14 +306,20 @@ public machine derive_assembly_register_versions(
     term_args: @[u64],
     out_versions: @mutable [AssemblyRegisterVersion]
 ) -> DeriveVersionsResult {
-    match blocks.length == 0u64 || blocks[0u64].block_id != entry_block_id {
-        true -> DeriveVersionsResult { status: VER_ERR_ENTRY_NOT_FIRST, count: 0u64 },
-        _ -> {
-            let z: IncomingBinding = IncomingBinding { param_value_id: 0u64, version: empty_ver() };
-            mutable incoming: [IncomingBinding; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
-            derive_blocks_loop(result_view, blocks, ops, block_params, exit_regs, term_args, @mutable incoming[..], 0u64, out_versions, 0u64, 0u64)
-        }
-    }
+    mutable incoming: [IncomingBinding; 16];
+    mutable arrived: [IncomingBinding; 16];
+    derive_assembly_register_versions_into(
+        entry_block_id,
+        result_view,
+        blocks,
+        ops,
+        block_params,
+        exit_regs,
+        term_args,
+        out_versions,
+        @mutable incoming[..],
+        @mutable arrived[..]
+    )
 }
 
 machine copy_incoming_loop(
@@ -307,8 +332,7 @@ machine copy_incoming_loop(
     terminates by len - i
 {
     match i < len {
-        false -> {
-        },
+        false -> {},
         _ -> {
             dst[i] = src[i];
             copy_incoming_loop(dst, src, len, i + 1u64)
@@ -324,12 +348,13 @@ machine derive_blocks_loop(
     exit_regs: @[u32],
     term_args: @[u64],
     incoming: @mutable [IncomingBinding],
+    arrived: @mutable [IncomingBinding],
     incoming_len: u64,
     out_versions: @mutable [AssemblyRegisterVersion],
     out_count: u64,
     index: u64
 ) -> DeriveVersionsResult
-    requires incoming_len <= incoming.length && incoming.length >= 16u64 && out_count <= out_versions.length && index <=
+    requires incoming_len <= incoming.length && out_count <= out_versions.length && index <=
     blocks.length
     terminates by
     blocks.length - index
@@ -360,49 +385,53 @@ machine derive_blocks_loop(
                                                     let regs: @[u32] = @exit_regs[b.exit_regs_range.start..b.exit_regs_range.end];
                                                     let args: @[u64] = @term_args[b.term_args_range.start..b.term_args_range.end];
                                                     let params: @[u64] = @block_params[nb.params_range.start..nb.params_range.end];
-                                                    match regs.length != args.length || regs.length != params.length || regs.length > 16u64 {
+                                                    match regs.length != args.length || regs.length != params.length {
                                                         true -> DeriveVersionsResult { status: VER_ERR_EDGE_BINDINGS, count: 0u64 },
-                                                        _ -> {
-                                                            let z: IncomingBinding = IncomingBinding { param_value_id: 0u64, version: empty_ver() };
-                                                            mutable arrived: [IncomingBinding; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
-                                                            let fill: AdjacentFillResult = fill_adjacent_bindings(
-                                                                result_view,
-                                                                b.term_edge_id,
-                                                                regs,
-                                                                args,
-                                                                params,
-                                                                @incoming[..],
-                                                                incoming_len,
-                                                                b_ops,
-                                                                @mutable arrived[..],
-                                                                out_versions,
-                                                                out_count,
-                                                                0u64
-                                                            );
-                                                            match fill.status != VER_OK {
-                                                                true -> DeriveVersionsResult { status: fill.status, count: 0u64 },
-                                                                _ ->
-                                                                    match fill.out_count <= out_versions.length && fill.arrived_len <= 16u64 {
-                                                                        false -> DeriveVersionsResult { status: VER_ERR_CAPACITY, count: 0u64 },
-                                                                        _ -> {
-                                                                            copy_incoming_loop(incoming, @arrived[..], fill.arrived_len, 0u64);
-                                                                            derive_blocks_loop(
-                                                                                result_view,
-                                                                                blocks,
-                                                                                ops,
-                                                                                block_params,
-                                                                                exit_regs,
-                                                                                term_args,
-                                                                                incoming,
-                                                                                fill.arrived_len,
-                                                                                out_versions,
-                                                                                fill.out_count,
-                                                                                index + 1u64
-                                                                            )
-                                                                        }
+                                                        _ ->
+                                                            match regs.length > incoming.length || regs.length > arrived.length {
+                                                                true -> DeriveVersionsResult { status: VER_ERR_CAPACITY, count: 0u64 },
+                                                                _ -> {
+                                                                    let fill: AdjacentFillResult = fill_adjacent_bindings(
+                                                                        result_view,
+                                                                        b.term_edge_id,
+                                                                        regs,
+                                                                        args,
+                                                                        params,
+                                                                        @incoming[..],
+                                                                        incoming_len,
+                                                                        b_ops,
+                                                                        arrived,
+                                                                        out_versions,
+                                                                        out_count,
+                                                                        0u64
+                                                                    );
+                                                                    match fill.status != VER_OK {
+                                                                        true -> DeriveVersionsResult { status: fill.status, count: 0u64 },
+                                                                        _ ->
+                                                                            match fill.out_count <= out_versions.length && fill.arrived_len <= incoming.length
+                                                                                    && fill.arrived_len <= arrived.length {
+                                                                                false -> DeriveVersionsResult { status: VER_ERR_CAPACITY, count: 0u64 },
+                                                                                _ -> {
+                                                                                    copy_incoming_loop(incoming, @arrived[..], fill.arrived_len, 0u64);
+                                                                                    derive_blocks_loop(
+                                                                                        result_view,
+                                                                                        blocks,
+                                                                                        ops,
+                                                                                        block_params,
+                                                                                        exit_regs,
+                                                                                        term_args,
+                                                                                        incoming,
+                                                                                        arrived,
+                                                                                        fill.arrived_len,
+                                                                                        out_versions,
+                                                                                        fill.out_count,
+                                                                                        index + 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
                                                                     }
+                                                                }
                                                             }
-                                                        }
                                                     }
                                                 }
                                             }

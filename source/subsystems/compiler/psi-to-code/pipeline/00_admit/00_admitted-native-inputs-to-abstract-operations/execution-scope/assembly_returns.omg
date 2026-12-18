@@ -94,7 +94,7 @@ machine scan_exit_kind(
     }
 }
 
-public machine bind_scalar_assembly_return(
+public machine bind_scalar_assembly_return_into(
     summary: AsmMachineSummary,
     struct_param_count: u64,
     blocks: @[|av|::AsmBlockDesc],
@@ -102,7 +102,9 @@ public machine bind_scalar_assembly_return(
     block_params: @[u64],
     exit_regs: @[u32],
     term_args: @[u64],
-    out_versions: @mutable [|av|::AssemblyRegisterVersion]
+    out_versions: @mutable [|av|::AssemblyRegisterVersion],
+    incoming_scratch: @mutable [|av|::IncomingBinding],
+    arrived_scratch: @mutable [|av|::IncomingBinding]
 ) -> ScalarReturnBindResult {
     let scan: ExitScan = scan_exit_kind(blocks, |av|::ASM_EXIT_SCALAR_RETURN, 0u64, false, 0u32);
     match !scan.found {
@@ -149,7 +151,7 @@ public machine bind_scalar_assembly_return(
                                                         version_count: 0u64
                                                     },
                                                 _ -> {
-                                                    let vr: |av|::DeriveVersionsResult = |av|::derive_assembly_register_versions(
+                                                    let vr: |av|::DeriveVersionsResult = |av|::derive_assembly_register_versions_into(
                                                         summary.entry_block_id,
                                                         scan.tag,
                                                         blocks,
@@ -157,7 +159,9 @@ public machine bind_scalar_assembly_return(
                                                         block_params,
                                                         exit_regs,
                                                         term_args,
-                                                        out_versions
+                                                        out_versions,
+                                                        incoming_scratch,
+                                                        arrived_scratch
                                                     );
                                                     match vr.status == |av|::VER_OK {
                                                         true -> ScalarReturnBindResult {
@@ -178,6 +182,33 @@ public machine bind_scalar_assembly_return(
                     }
             }
     }
+}
+
+// Legacy fixed-16 facade delegating to `bind_scalar_assembly_return_into`.
+public machine bind_scalar_assembly_return(
+    summary: AsmMachineSummary,
+    struct_param_count: u64,
+    blocks: @[|av|::AsmBlockDesc],
+    ops: @[|av|::AsmOpDesc],
+    block_params: @[u64],
+    exit_regs: @[u32],
+    term_args: @[u64],
+    out_versions: @mutable [|av|::AssemblyRegisterVersion]
+) -> ScalarReturnBindResult {
+    mutable incoming_scratch: [|av|::IncomingBinding; 16];
+    mutable arrived_scratch: [|av|::IncomingBinding; 16];
+    bind_scalar_assembly_return_into(
+        summary,
+        struct_param_count,
+        blocks,
+        ops,
+        block_params,
+        exit_regs,
+        term_args,
+        out_versions,
+        @mutable incoming_scratch[..],
+        @mutable arrived_scratch[..]
+    )
 }
 
 machine check_hw_exit_blocks(

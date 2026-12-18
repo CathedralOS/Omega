@@ -791,3 +791,321 @@ public machine test_wired_all_execution_scope_entrypoints(
     require_true(|entry|::execution_scope_target_accepts(1u8, |tp|::ARCH_X86_64));
     require_true(!|entry|::execution_scope_target_accepts(2u8, |tp|::ARCH_X86_64));
 }
+
+machine init_24_edge_bindings_loop(
+    ops: @mutable [|av|::AsmOpDesc],
+    block_params: @mutable [u64],
+    exit_regs: @mutable [u32],
+    term_args: @mutable [u64],
+    idx: u64
+)
+    requires ops.length == 24u64 && block_params.length == 24u64 && exit_regs.length == 24u64 && term_args.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            ops[idx] = |av|::AsmOpDesc {
+                op_id: 1000u64 + idx,
+                is_int_const: true,
+                has_scalar_result: true,
+                result_value_id: 100u64 + idx,
+                literal_value: 500u64 + idx
+            };
+            block_params[idx] = 200u64 + idx;
+            exit_regs[idx] = 33u32;
+            term_args[idx] = 100u64 + idx;
+            init_24_edge_bindings_loop(ops, block_params, exit_regs, term_args, idx + 1u64)
+        }
+    }
+}
+
+machine init_150_scope_chain_loop(
+    machines: @mutable [|es|::ScopeMachineDesc],
+    ops: @mutable [|es|::ScopeOpDesc],
+    boundaries: @mutable [|es|::ScopeBoundaryDesc],
+    callbacks: @mutable [|es|::ScopeCallbackDesc],
+    idx: u64
+)
+    requires machines.length == 150u64 && ops.length == 140u64 && boundaries.length == 140u64 && callbacks.length == 70u64 && idx <= 150u64
+    terminates by 150u64 - idx
+{
+    transition idx < 150u64 {
+        false -> {},
+        true -> {
+            // Assign descending IDs (1000 - idx) so canonical sorting in derive_target_reach_into is exercised.
+            let mid: u64 = 1000u64 - idx;
+            let has_next: bool = idx + 1u64 < 150u64;
+            let has_op: bool = idx < 140u64;
+            let op_start: u64 = match has_op {
+                true -> idx,
+                false -> 0u64
+            };
+            let op_end: u64 = match has_op {
+                true -> idx + 1u64,
+                false -> 0u64
+            };
+            machines[idx] = |es|::ScopeMachineDesc {
+                id: mid,
+                assembly_target_req: |ar|::REG_TARGET_ANY,
+                has_assembly_exit: false,
+                ops_range: |es|::ScopeRange { start: op_start, end: op_end },
+                cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+                has_term_callee: has_next,
+                term_callee: match has_next {
+                    true -> 1000u64 - (idx + 1u64),
+                    false -> 0u64
+                },
+                has_term_ext_boundary: false,
+                term_ext_boundary: 0u64
+            };
+            match idx < 140u64 {
+                true -> {
+                    let bid: u64 = 2000u64 - idx;
+                    boundaries[idx] = |es|::ScopeBoundaryDesc {
+                        id: bid,
+                        is_prepared_worker: false,
+                        worker_entry_machine: 0u64
+                    };
+                    ops[idx] = |es|::ScopeOpDesc {
+                        op_id: 3000u64 + idx,
+                        kind: |es|::OP_BOUNDARY_CALL,
+                        target_id: bid,
+                        descriptor_valid: true
+                    };
+                },
+                false -> {}
+            };
+            match idx < 70u64 {
+                true -> {
+                    callbacks[idx] = |es|::ScopeCallbackDesc {
+                        registrar_machine: mid,
+                        registrar_op: 3000u64 + idx,
+                        application_index: idx as u32,
+                        thunk_entry_machine: 1000u64 - (idx + 1u64)
+                    };
+                },
+                false -> {}
+            };
+            init_150_scope_chain_loop(machines, ops, boundaries, callbacks, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_assembly_versions_and_target_reach_into(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies ExecutionScopeTests::run
+    crashes? Trap
+{
+    // 1. Assembly versions & scalar return with 24 (> legacy 16) adjacent edge bindings.
+    mutable asm_ops: [|av|::AsmOpDesc; 24];
+    mutable block_params: [u64; 24];
+    mutable exit_regs: [u32; 24];
+    mutable term_args: [u64; 24];
+    init_24_edge_bindings_loop(@mutable asm_ops[..], @mutable block_params[..], @mutable exit_regs[..], @mutable term_args[..], 0u64);
+
+    let asm_blocks: [|av|::AsmBlockDesc; 2] = [
+        |av|::AsmBlockDesc {
+            block_id: 1u64,
+            ops_range: |av|::AsmRange { start: 0u64, end: 24u64 },
+            params_range: |av|::AsmRange { start: 0u64, end: 0u64 },
+            exit_kind: |av|::ASM_EXIT_ADJACENT,
+            exit_tag: 0u32,
+            exit_target_block: 2u64,
+            exit_regs_range: |av|::AsmRange { start: 0u64, end: 24u64 },
+            term_kind: |av|::TERM_JUMP,
+            term_edge_id: 700u64,
+            term_target_block: 2u64,
+            term_return_value: 0u64,
+            term_args_range: |av|::AsmRange { start: 0u64, end: 24u64 }
+        },
+        |av|::AsmBlockDesc {
+            block_id: 2u64,
+            ops_range: |av|::AsmRange { start: 24u64, end: 24u64 },
+            params_range: |av|::AsmRange { start: 0u64, end: 24u64 },
+            exit_kind: |av|::ASM_EXIT_SCALAR_RETURN,
+            exit_tag: 33u32,
+            exit_target_block: 0u64,
+            exit_regs_range: |av|::AsmRange { start: 0u64, end: 0u64 },
+            term_kind: |av|::TERM_RETURN,
+            term_edge_id: 701u64,
+            term_target_block: 0u64,
+            term_return_value: 223u64,
+            term_args_range: |av|::AsmRange { start: 0u64, end: 0u64 }
+        }
+    ];
+    let summary: |ar|::AsmMachineSummary = |ar|::AsmMachineSummary {
+        machine_id: 9u64,
+        entry_block_id: 1u64,
+        is_provider_candidate: false,
+        assembly_target_req: |ar|::REG_TARGET_X86_64,
+        has_entry_claims: false,
+        result_is_unit: false,
+        result_is_scalar: true,
+        result_byte_size: 8u32,
+        scalar_param_count: 0u32,
+        all_scalar_params_u64: true,
+        authored_view_bits: 64u32,
+        write_units_match_result_home: true,
+        result_home_starts_with_authored: true,
+        calling_plan_admits_direct_reg: true
+    };
+    mutable out_versions: [|av|::AssemblyRegisterVersion; 25];
+    mutable incoming_scratch: [|av|::IncomingBinding; 24];
+    mutable arrived_scratch: [|av|::IncomingBinding; 24];
+
+    // Positive: 24 bindings succeed through both `_into` entrypoints.
+    let v_ok: |av|::DeriveVersionsResult = |entry|::execution_scope_derive_assembly_register_versions_into(
+        1u64,
+        33u32,
+        @asm_blocks[..],
+        @asm_ops[..],
+        @block_params[..],
+        @exit_regs[..],
+        @term_args[..],
+        @mutable out_versions[..],
+        @mutable incoming_scratch[..],
+        @mutable arrived_scratch[..]
+    );
+    require_true(v_ok.status == |av|::VER_OK && v_ok.count == 25u64);
+    require_true(out_versions[24u64].value_id == 123u64 && out_versions[24u64].immediate_value == 523u64);
+
+    let b_ok: |ar|::ScalarReturnBindResult = |entry|::execution_scope_bind_scalar_assembly_return_into(
+        summary,
+        0u64,
+        @asm_blocks[..],
+        @asm_ops[..],
+        @block_params[..],
+        @exit_regs[..],
+        @term_args[..],
+        @mutable out_versions[..],
+        @mutable incoming_scratch[..],
+        @mutable arrived_scratch[..]
+    );
+    require_true(b_ok.status == |ar|::ASM_BIND_OK && b_ok.result_view == 33u32 && b_ok.version_count == 25u64);
+
+    // Negative twins: undersized scratch slice and legacy 16-entry wrapper fail closed.
+    let v_short: |av|::DeriveVersionsResult = |entry|::execution_scope_derive_assembly_register_versions_into(
+        1u64,
+        33u32,
+        @asm_blocks[..],
+        @asm_ops[..],
+        @block_params[..],
+        @exit_regs[..],
+        @term_args[..],
+        @mutable out_versions[..],
+        @mutable incoming_scratch[0u64..16u64],
+        @mutable arrived_scratch[..]
+    );
+    require_true(v_short.status == |av|::VER_ERR_CAPACITY);
+
+    let v_legacy: |av|::DeriveVersionsResult = |entry|::execution_scope_derive_assembly_register_versions(
+        1u64,
+        33u32,
+        @asm_blocks[..],
+        @asm_ops[..],
+        @block_params[..],
+        @exit_regs[..],
+        @term_args[..],
+        @mutable out_versions[..]
+    );
+    require_true(v_legacy.status == |av|::VER_ERR_CAPACITY);
+
+    // 2. Target reach with 150 (> 128) machines, 140 (> 128) boundaries, and 70 (> 64) callbacks.
+    mutable machines: [|es|::ScopeMachineDesc; 150];
+    mutable ops: [|es|::ScopeOpDesc; 140];
+    mutable boundaries: [|es|::ScopeBoundaryDesc; 140];
+    mutable callbacks: [|es|::ScopeCallbackDesc; 70];
+    init_150_scope_chain_loop(@mutable machines[..], @mutable ops[..], @mutable boundaries[..], @mutable callbacks[..], 0u64);
+
+    let empty_u64: [u64; 0] = [];
+    let empty_cands: [|es|::ScopeProviderCandidate; 0] = [];
+    let empty_adps: [|es|::ScopeSelectedAdapter; 0] = [];
+    let empty_helpers: [|es|::ScopeInstalledHelper; 0] = [];
+
+    mutable visited_machines: [bool; 150];
+    mutable reached_boundaries: [bool; 140];
+    mutable reached_callbacks: [bool; 70];
+    mutable pending: [u64; 256];
+    mutable out_machines: [u64; 150];
+    mutable out_boundaries: [u64; 140];
+    mutable out_callbacks: [|ner|::ReachedCallback; 70];
+    mutable sel_positions: [u64; 16];
+
+    let r_ok: |es|::ScopeDeriveIntoResult = |entry|::execution_scope_derive_target_reach_into(
+        |tp|::ARCH_X86_64,
+        1000u64,
+        @empty_u64[..],
+        @machines[..],
+        @ops[..],
+        @empty_u64[..],
+        @boundaries[..],
+        @empty_cands[..],
+        @empty_adps[..],
+        @callbacks[..],
+        @empty_helpers[..],
+        false,
+        0u64,
+        0u64,
+        @mutable visited_machines[..],
+        @mutable reached_boundaries[..],
+        @mutable reached_callbacks[..],
+        @mutable pending[..],
+        @mutable out_machines[..],
+        @mutable out_boundaries[..],
+        @mutable out_callbacks[..],
+        @mutable sel_positions[..]
+    );
+    require_true(r_ok.status == |es|::SCOPE_OK && r_ok.machine_count == 150u64 && r_ok.boundary_count == 140u64 && r_ok.callback_count == 70u64);
+    // Verify canonical ascending sort on out_machines and out_boundaries.
+    require_true(out_machines[0u64] == 851u64 && out_machines[149u64] == 1000u64);
+    require_true(out_boundaries[0u64] == 1861u64 && out_boundaries[139u64] == 2000u64);
+
+    // Negative twins: undersized out_machines slice and legacy ScopeWorkBufs both fail closed.
+    let r_short: |es|::ScopeDeriveIntoResult = |entry|::execution_scope_derive_target_reach_into(
+        |tp|::ARCH_X86_64,
+        1000u64,
+        @empty_u64[..],
+        @machines[..],
+        @ops[..],
+        @empty_u64[..],
+        @boundaries[..],
+        @empty_cands[..],
+        @empty_adps[..],
+        @callbacks[..],
+        @empty_helpers[..],
+        false,
+        0u64,
+        0u64,
+        @mutable visited_machines[..],
+        @mutable reached_boundaries[..],
+        @mutable reached_callbacks[..],
+        @mutable pending[..],
+        @mutable out_machines[0u64..128u64],
+        @mutable out_boundaries[..],
+        @mutable out_callbacks[..],
+        @mutable sel_positions[..]
+    );
+    require_true(r_short.status == |es|::SCOPE_ERR_CAPACITY);
+
+    let r_legacy: |es|::ScopeDeriveResult = |es|::derive_target_reach(
+        |tp|::ARCH_X86_64,
+        1000u64,
+        @empty_u64[..],
+        @machines[..],
+        @ops[..],
+        @empty_u64[..],
+        @boundaries[..],
+        @empty_cands[..],
+        @empty_adps[..],
+        @callbacks[..],
+        @empty_helpers[..],
+        false,
+        0u64,
+        0u64,
+        @mutable bufs.work,
+        @mutable bufs.reach
+    );
+    require_true(r_legacy.status == |es|::SCOPE_ERR_CAPACITY);
+}

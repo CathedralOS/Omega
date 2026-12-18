@@ -1,9 +1,36 @@
 // Canonical facade entrypoints for the native_execution_scope package.
 // Wires all 3 sibling modules (assembly_returns, assembly_versions, execution_scope).
 
+use {native_execution_reach}/reach.omg as ner;
 use assembly_returns.omg as ar;
 use assembly_versions.omg as av;
 use execution_scope.omg as es;
+
+public machine execution_scope_bind_scalar_assembly_return_into(
+    summary: |ar|::AsmMachineSummary,
+    struct_param_count: u64,
+    blocks: @[|av|::AsmBlockDesc],
+    ops: @[|av|::AsmOpDesc],
+    block_params: @[u64],
+    exit_regs: @[u32],
+    term_args: @[u64],
+    out_versions: @mutable [|av|::AssemblyRegisterVersion],
+    incoming_scratch: @mutable [|av|::IncomingBinding],
+    arrived_scratch: @mutable [|av|::IncomingBinding]
+) -> |ar|::ScalarReturnBindResult {
+    |ar|::bind_scalar_assembly_return_into(
+        summary,
+        struct_param_count,
+        blocks,
+        ops,
+        block_params,
+        exit_regs,
+        term_args,
+        out_versions,
+        incoming_scratch,
+        arrived_scratch
+    )
+}
 
 public machine execution_scope_bind_scalar_assembly_return(
     summary: |ar|::AsmMachineSummary,
@@ -18,6 +45,32 @@ public machine execution_scope_bind_scalar_assembly_return(
     |ar|::bind_scalar_assembly_return(summary, struct_param_count, blocks, ops, block_params, exit_regs, term_args, out_versions)
 }
 
+public machine execution_scope_derive_assembly_register_versions_into(
+    entry_block_id: u64,
+    result_view: u32,
+    blocks: @[|av|::AsmBlockDesc],
+    ops: @[|av|::AsmOpDesc],
+    block_params: @[u64],
+    exit_regs: @[u32],
+    term_args: @[u64],
+    out_versions: @mutable [|av|::AssemblyRegisterVersion],
+    incoming_scratch: @mutable [|av|::IncomingBinding],
+    arrived_scratch: @mutable [|av|::IncomingBinding]
+) -> |av|::DeriveVersionsResult {
+    |av|::derive_assembly_register_versions_into(
+        entry_block_id,
+        result_view,
+        blocks,
+        ops,
+        block_params,
+        exit_regs,
+        term_args,
+        out_versions,
+        incoming_scratch,
+        arrived_scratch
+    )
+}
+
 public machine execution_scope_derive_assembly_register_versions(
     entry_block_id: u64,
     result_view: u32,
@@ -29,6 +82,56 @@ public machine execution_scope_derive_assembly_register_versions(
     out_versions: @mutable [|av|::AssemblyRegisterVersion]
 ) -> |av|::DeriveVersionsResult {
     |av|::derive_assembly_register_versions(entry_block_id, result_view, blocks, ops, block_params, exit_regs, term_args, out_versions)
+}
+
+public machine execution_scope_derive_target_reach_into(
+    arch: u8,
+    entry: u64,
+    extra_roots: @[u64],
+    machines: @[|es|::ScopeMachineDesc],
+    ops: @[|es|::ScopeOpDesc],
+    cleanup_machines: @[u64],
+    boundaries: @[|es|::ScopeBoundaryDesc],
+    candidates: @[|es|::ScopeProviderCandidate],
+    adapters: @[|es|::ScopeSelectedAdapter],
+    callbacks: @[|es|::ScopeCallbackDesc],
+    helpers: @[|es|::ScopeInstalledHelper],
+    has_entry_call: bool,
+    entry_call_boundary: u64,
+    entry_call_machine: u64,
+    visited_machines: @mutable [bool],
+    reached_boundaries: @mutable [bool],
+    reached_callbacks: @mutable [bool],
+    pending: @mutable [u64],
+    out_machines: @mutable [u64],
+    out_boundaries: @mutable [u64],
+    out_callbacks: @mutable [|ner|::ReachedCallback],
+    selected_candidate_positions: @mutable [u64]
+) -> |es|::ScopeDeriveIntoResult {
+    |es|::derive_target_reach_into(
+        arch,
+        entry,
+        extra_roots,
+        machines,
+        ops,
+        cleanup_machines,
+        boundaries,
+        candidates,
+        adapters,
+        callbacks,
+        helpers,
+        has_entry_call,
+        entry_call_boundary,
+        entry_call_machine,
+        visited_machines,
+        reached_boundaries,
+        reached_callbacks,
+        pending,
+        out_machines,
+        out_boundaries,
+        out_callbacks,
+        selected_candidate_positions
+    )
 }
 
 public machine execution_scope_target_accepts(
