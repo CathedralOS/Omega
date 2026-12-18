@@ -381,17 +381,17 @@ public machine test_unbounded_deep_place_root_and_scratch_overlap()
 
     // Disjoint siblings at depth 80: precisely false with 96-slot scratch.
     assert_equal_bool(
-        |place_overlap|::places_may_touch_with_scratch(@places[..], 80u32, 81u32, @mutable s_kinds[..], @mutable s_vals[..], @mutable w_kinds[..], @mutable w_vals[..]),
+        |entry|::places_may_touch_with_scratch(@places[..], 80u32, 81u32, @mutable s_kinds[..], @mutable s_vals[..], @mutable w_kinds[..], @mutable w_vals[..]),
         false
     );
     // Parent (79) and child (80) overlap: true.
     assert_equal_bool(
-        |place_overlap|::places_may_touch_with_scratch(@places[..], 79u32, 80u32, @mutable s_kinds[..], @mutable s_vals[..], @mutable w_kinds[..], @mutable w_vals[..]),
+        |entry|::places_may_touch_with_scratch(@places[..], 79u32, 80u32, @mutable s_kinds[..], @mutable s_vals[..], @mutable w_kinds[..], @mutable w_vals[..]),
         true
     );
     // Negative twin: undersized 16-slot scratch conservatively reports overlap (true).
     assert_equal_bool(
-        |place_overlap|::places_may_touch_with_scratch(
+        |entry|::places_may_touch_with_scratch(
             @places[..],
             80u32,
             81u32,
@@ -407,7 +407,7 @@ public machine test_unbounded_deep_place_root_and_scratch_overlap()
     mutable selections: [|place_overlap|::ActiveDispatchSelection; 2];
     selections[0u64] = |place_overlap|::ActiveDispatchSelection { subject_place: 79u32, payload_parameter_count: 2u32 };
     selections[1u64] = |place_overlap|::ActiveDispatchSelection { subject_place: 81u32, payload_parameter_count: 3u32 };
-    let cleared: u32 = |place_overlap|::invalidate_touched_dispatches_with_scratch(
+    let cleared: u32 = |entry|::invalidate_touched_dispatches_with_scratch(
         @places[..],
         @mutable selections[..],
         80u32,
@@ -422,9 +422,20 @@ public machine test_unbounded_deep_place_root_and_scratch_overlap()
 
     // Negative twin: cyclic place chain terminates cleanly returning PLACE_ABSENT.
     let cycle: [|place_overlap|::ExactPlaceNode; 2] = [
-        |place_overlap|::ExactPlaceNode { is_root: false, root_identifier: 0u32, parent_place: 1u32, segment_kind: 0u32, segment_value: 0u32 },
-        |place_overlap|::ExactPlaceNode { is_root: false, root_identifier: 0u32, parent_place: 0u32, segment_kind: 0u32, segment_value: 0u32 }
+        |place_overlap|::ExactPlaceNode {
+            is_root: false,
+            root_identifier: 0u32,
+            parent_place: 1u32,
+            segment_kind: 0u32,
+            segment_value: 0u32
+        },
+        |place_overlap|::ExactPlaceNode {
+            is_root: false,
+            root_identifier: 0u32,
+            parent_place: 0u32,
+            segment_kind: 0u32,
+            segment_value: 0u32
+        }
     ];
     assert_equal_u32(|place_overlap|::root_place_of(@cycle[..], 0u32), |place_overlap|::PLACE_ABSENT);
 }
-
