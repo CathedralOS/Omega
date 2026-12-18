@@ -298,26 +298,7 @@ machine span_less(
     a.start < b.start || (a.start == b.start && a.end < b.end)
 }
 
-machine insert_span(
-    sorted: @mutable [ByteSpanRow],
-    index: u64,
-    span: ByteSpanRow
-)
-    requires index < sorted.length
-    terminates by index
-{
-    match index > 0u64 && span_less(span, sorted[index - 1u64]) {
-        false -> {
-            sorted[index] = span;
-        },
-        true -> {
-            sorted[index] = sorted[index - 1u64];
-            insert_span(sorted, index - 1u64, span)
-        }
-    }
-}
-
-machine sort_spans_into(
+machine copy_spans_loop(
     source: @[ByteSpanRow],
     sorted: @mutable [ByteSpanRow],
     index: u64
@@ -328,9 +309,126 @@ machine sort_spans_into(
     match index < source.length {
         false -> {},
         true -> {
-            insert_span(sorted, index, source[index]);
-            sort_spans_into(source, sorted, index + 1u64)
+            sorted[index] = source[index];
+            copy_spans_loop(source, sorted, index + 1u64)
         }
+    }
+}
+
+machine spans_non_decreasing_loop(
+    spans: @[ByteSpanRow],
+    len: u64,
+    index: u64
+) -> bool
+    requires len <= spans.length && index <= len
+    terminates by len - index
+{
+    match index < len {
+        false -> true,
+        true ->
+            match index > 0u64 && span_less(spans[index], spans[index - 1u64]) {
+                true -> false,
+                false -> spans_non_decreasing_loop(spans, len, index + 1u64)
+            }
+    }
+}
+
+machine sift_down_spans_loop(
+    spans: @mutable [ByteSpanRow],
+    root: u64,
+    end: u64,
+    fuel: u64
+)
+    requires end <= spans.length && root < end
+    terminates by fuel
+{
+    match fuel == 0u64 || root >= 9223372036854775807u64 {
+        true -> {},
+        false -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
+                true -> {
+                    let best_l: u64 = match span_less(spans[root], spans[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match span_less(spans[best_l], spans[right]) {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    match best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: ByteSpanRow = spans[root];
+                            spans[root] = spans[best];
+                            spans[best] = tmp;
+                            sift_down_spans_loop(spans, best, end, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_spans_heap_loop(
+    spans: @mutable [ByteSpanRow],
+    len: u64,
+    next_start: u64
+)
+    requires len <= spans.length && next_start <= len
+    terminates by next_start
+{
+    match next_start == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_start - 1u64;
+            sift_down_spans_loop(spans, root, len, 64u64);
+            build_spans_heap_loop(spans, len, root)
+        }
+    }
+}
+
+machine drain_spans_heap_loop(
+    spans: @mutable [ByteSpanRow],
+    end: u64
+)
+    requires end <= spans.length
+    terminates by end
+{
+    match end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: ByteSpanRow = spans[0u64];
+            spans[0u64] = spans[last];
+            spans[last] = top;
+            sift_down_spans_loop(spans, 0u64, last, 64u64);
+            drain_spans_heap_loop(spans, last)
+        }
+    }
+}
+
+machine sort_spans_into(
+    source: @[ByteSpanRow],
+    sorted: @mutable [ByteSpanRow]
+)
+    requires source.length <= sorted.length
+{
+    copy_spans_loop(source, sorted, 0u64);
+    let len: u64 = source.length;
+    match len > 1u64 && !spans_non_decreasing_loop(@sorted[..], len, 1u64) {
+        true -> {
+            build_spans_heap_loop(sorted, len, len / 2u64);
+            drain_spans_heap_loop(sorted, len);
+        },
+        false -> {}
     }
 }
 
@@ -387,7 +485,7 @@ machine sum_cases_initialized_loop(
                 count > case_spans.length - start || count > scratch.length - shared_len -> false,
                 _ -> {
                     let end: u64 = shared_len + count;
-                    sort_spans_into(@case_spans[start..start + count], @mutable scratch[shared_len..end], 0u64);
+                    sort_spans_into(@case_spans[start..start + count], @mutable scratch[shared_len..end]);
                     match sum_spans_cover_storage(@scratch[..end], shared_len, 0u64, shared_len, 0u64, storage_size) {
                         false -> false,
                         true -> sum_cases_initialized_loop(storage_size, shared_len, case_spans, cases, case_index + 1u64, scratch)
@@ -410,7 +508,7 @@ public machine sum_bytes_are_initialized(
         shared_spans.length > scratch.length -> false,
         _ -> {
             // Keep the sorted shared prefix intact. Each case reuses the suffix.
-            sort_spans_into(shared_spans, scratch, 0u64);
+            sort_spans_into(shared_spans, scratch);
             sum_cases_initialized_loop(storage_size, shared_spans.length, case_spans, cases, 0u64, scratch)
         }
     }

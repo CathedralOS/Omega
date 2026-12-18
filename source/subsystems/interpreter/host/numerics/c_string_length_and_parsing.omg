@@ -907,51 +907,106 @@ machine is_sorted_by_element_index_loop(
     }
 }
 
-machine insert_cell_sorted_loop(
+machine sift_down_cells_loop(
     scratch: @mutable [IndexedByteCell],
-    key: IndexedByteCell,
-    pos: u64
+    root: u64,
+    end: u64,
+    fuel: u64
 )
-    requires pos < scratch.length
-    terminates by pos
+    requires end <= scratch.length
+    requires root < end
+    terminates by fuel
     reaches none
 {
-    transition pos > 0u64 {
+    transition fuel == 0u64 || root >= 9223372036854775807u64 {
+        true -> {},
         false -> {
-            scratch[0u64] = key;
-        },
-        true -> {
-            let prev: IndexedByteCell = scratch[pos - 1u64];
-            transition prev.element_index > key.element_index {
-                false -> {
-                    scratch[pos] = key;
-                },
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    scratch[pos] = prev;
-                    insert_cell_sorted_loop(scratch, key, pos - 1u64)
+                    let best_l: u64 = match scratch[root].element_index < scratch[left].element_index {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match scratch[best_l].element_index < scratch[right].element_index {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: IndexedByteCell = scratch[root];
+                            scratch[root] = scratch[best];
+                            scratch[best] = tmp;
+                            sift_down_cells_loop(scratch, best, end, fuel - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_cells_by_element_index_loop(
+machine build_cells_heap_loop(
     scratch: @mutable [IndexedByteCell],
     count: u64,
-    index: u64
+    next_start: u64
 )
     requires count <= scratch.length
-    requires index <= count
-    terminates by count - index
+    requires next_start <= count
+    terminates by next_start
     reaches none
 {
-    transition index < count {
-        false -> {},
-        true -> {
-            let key: IndexedByteCell = scratch[index];
-            insert_cell_sorted_loop(scratch, key, index);
-            sort_cells_by_element_index_loop(scratch, count, index + 1u64)
+    transition next_start == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_start - 1u64;
+            sift_down_cells_loop(scratch, root, count, 64u64);
+            build_cells_heap_loop(scratch, count, root)
         }
+    }
+}
+
+machine drain_cells_heap_loop(
+    scratch: @mutable [IndexedByteCell],
+    end: u64
+)
+    requires end <= scratch.length
+    terminates by end
+    reaches none
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: IndexedByteCell = scratch[0u64];
+            scratch[0u64] = scratch[last];
+            scratch[last] = top;
+            sift_down_cells_loop(scratch, 0u64, last, 64u64);
+            drain_cells_heap_loop(scratch, last)
+        }
+    }
+}
+
+machine sort_cells_by_element_index(
+    scratch: @mutable [IndexedByteCell],
+    count: u64
+)
+    requires count <= scratch.length
+    reaches none
+{
+    transition count > 1u64 {
+        true -> {
+            build_cells_heap_loop(scratch, count, count / 2u64);
+            drain_cells_heap_loop(scratch, count);
+        },
+        false -> {}
     }
 }
 
@@ -1048,7 +1103,7 @@ public machine terminated_length_from_original_cells(
                                             };
                                             match !already_sorted && collected.count > 1u64 {
                                                 true -> {
-                                                    sort_cells_by_element_index_loop(scratch, collected.count, 1u64);
+                                                    sort_cells_by_element_index(scratch, collected.count);
                                                 },
                                                 false -> {}
                                             };

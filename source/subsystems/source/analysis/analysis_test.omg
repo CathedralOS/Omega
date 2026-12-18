@@ -2320,3 +2320,114 @@ public machine test_wired_source_analysis_entrypoints()
     let t: |timings|::Timings = |entrypoints|::timings_default();
     require_true(t.layout.elapsed_nanos == 0u64 && t.report.calls == 0u64);
 }
+
+machine fill_rev_induction_ops_loop(
+    ops: @mutable [|induction|::CycleScalarOp],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= 64u64 && count <= ops.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let rev: u64 = count - 1u64 - idx;
+            ops[idx] = |induction|::CycleScalarOp {
+                op_kind: |induction|::IND_OP_UNIT_CONST,
+                has_scalar_result: true,
+                result_value_id: 1000u64 + rev,
+                left_value_id: 0u64,
+                right_value_id: 0u64
+            };
+            fill_rev_induction_ops_loop(ops, count, idx + 1u64)
+        }
+    }
+}
+
+machine fill_rev_forwards_loop(
+    forwards: @mutable [|induction|::CycleParamForward],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= 64u64 && count <= forwards.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let rev: u64 = count - 1u64 - idx;
+            let param_id: u64 = 100u64 + rev;
+            let src_id: u64 = match rev == 0u64 {
+                true -> 500u64,
+                false -> 100u64 + (rev - 1u64)
+            };
+            forwards[idx] = |induction|::CycleParamForward {
+                target_block_id: 7u64,
+                parameter_value_id: param_id,
+                source_value_id: src_id
+            };
+            fill_rev_forwards_loop(forwards, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_induction_heapsort_reverse_ordered_64_units_and_transfers()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap
+{
+    // 64 reverse-ordered unit constants + 1 exact_add step (value 500 = 163 + unit_1000).
+    mutable ops: [|induction|::CycleScalarOp; 65];
+    fill_rev_induction_ops_loop(@mutable ops[..], 64u64, 0u64);
+    ops[64u64] = |induction|::CycleScalarOp {
+        op_kind: |induction|::IND_OP_EXACT_ADD,
+        has_scalar_result: true,
+        result_value_id: 500u64,
+        left_value_id: 163u64,
+        right_value_id: 1000u64
+    };
+
+    // 64 reverse-ordered forwarding edges forming a 64-hop cycle 100 <- 500 <-(step) 163 <- 162 <- ... <- 100.
+    mutable forwards: [|induction|::CycleParamForward; 64];
+    fill_rev_forwards_loop(@mutable forwards[..], 64u64, 0u64);
+
+    let cycle_blocks: [u64; 1] = [7u64];
+    mutable units_scratch: [u64; 64];
+    mutable edges_out: [|induction|::TransferEdge; 80];
+    let collected: |induction|::CollectTransfersOutcome = |induction|::collect_transfers(
+        @ops[..],
+        65u64,
+        @forwards[..],
+        64u64,
+        @cycle_blocks[..],
+        1u64,
+        @mutable units_scratch[..],
+        @mutable edges_out[..]
+    );
+    require_true(collected.edge_count == 65u64);
+    require_true(units_scratch[0u64] == 1000u64 && units_scratch[63u64] == 1063u64);
+    require_true(edges_out[0u64].result_value_id == 100u64 && edges_out[64u64].result_value_id == 500u64);
+
+    mutable pending: [|induction|::PendingStep; 128];
+    mutable seen: [|induction|::SeenPair; 80];
+    let hit: |induction|::StepsOutcome = |induction|::transfers_steps(
+        @edges_out[..],
+        65u64,
+        100u64,
+        @mutable pending[..],
+        @mutable seen[..],
+        collected.peak_scratch_bytes
+    );
+    require_true(hit.found);
+
+    // Unrelated value id has no unit-step cycle.
+    let miss: |induction|::StepsOutcome = |induction|::transfers_steps(
+        @edges_out[..],
+        65u64,
+        999u64,
+        @mutable pending[..],
+        @mutable seen[..],
+        collected.peak_scratch_bytes
+    );
+    require_true(!miss.found);
+}

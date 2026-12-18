@@ -1603,3 +1603,68 @@ public machine test_resolve_scalar_payload_path_unbounded_with_scratch()
     );
     require_true(deep_cycle.status == |scnw|::PAYLOAD_PATH_ERR_CYCLIC && deep_cycle.path_len == 0u64);
 }
+
+machine fill_rev_cstr_cells_loop(
+    segs: @mutable [|cstr|::PathSegment],
+    cells: @mutable [|cstr|::OriginalScalarCell],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= 64u64 && segs.length >= 128u64 && count <= cells.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            let rev: u64 = count - 1u64 - idx;
+            let seg_pos: u64 = idx * 2u64;
+            segs[seg_pos] = |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 1u64 };
+            segs[seg_pos + 1u64] = |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIXED_INDEX, value: rev };
+            let byte_val: u8 = match rev == 63u64 {
+                true -> 0u8,
+                false -> 65u8
+            };
+            cells[idx] = |cstr|::OriginalScalarCell {
+                path_start: seg_pos,
+                path_len: 2u64,
+                is_unsigned_8bit: true,
+                byte_value: byte_val
+            };
+            fill_rev_cstr_cells_loop(segs, cells, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_c_string_length_reverse_ordered_64_cells_heapsort()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    // 64 cells stored in reverse element-index order (63..0), with NUL at index 63 -> length 63.
+    mutable segs: [|cstr|::PathSegment; 128];
+    mutable cells: [|cstr|::OriginalScalarCell; 64];
+    fill_rev_cstr_cells_loop(@mutable segs[..], @mutable cells[..], 64u64, 0u64);
+    mutable scratch: [|cstr|::IndexedByteCell; 64];
+
+    // Start path is cell 63's path (index 0).
+    let ok_res: |cstr|::TerminatedLengthOutcome = |cstr|::terminated_length_from_original_cells(
+        @segs[..],
+        126u64,
+        2u64,
+        @cells[..],
+        64u64,
+        @mutable scratch[..]
+    );
+    require_true(ok_res.status == |cstr|::CSTR_STATUS_OK && ok_res.length == 63u64);
+
+    // Replacing the NUL terminator at index 63 with 'B' must fail closed with CSTR_ERR_MISSING_NUL.
+    cells[0u64].byte_value = 66u8;
+    let missing_nul: |cstr|::TerminatedLengthOutcome = |cstr|::terminated_length_from_original_cells(
+        @segs[..],
+        126u64,
+        2u64,
+        @cells[..],
+        64u64,
+        @mutable scratch[..]
+    );
+    require_true(missing_nul.status == |cstr|::CSTR_ERR_MISSING_NUL && missing_nul.length == 0u64);
+}

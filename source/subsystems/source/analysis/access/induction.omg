@@ -98,29 +98,106 @@ public machine binary_search_u64(
     }
 }
 
-machine insert_u64_sorted(
-    values: @mutable [u64],
-    slot: u64,
-    candidate: u64
-)
-    requires slot < values.length
-    terminates by slot
+machine u64_non_decreasing_loop(
+    values: @[u64],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= values.length
+    requires index <= count
+    terminates by count - index
 {
-    transition slot == 0u64 {
+    transition index < count {
+        false -> true,
         true -> {
-            values[0u64] = candidate;
-        },
+            transition index > 0u64 && values[index] < values[index - 1u64] {
+                true -> false,
+                false -> u64_non_decreasing_loop(values, count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine sift_down_u64_loop(
+    values: @mutable [u64],
+    root: u64,
+    end: u64,
+    fuel: u64
+)
+    requires end <= values.length
+    requires root < end
+    terminates by fuel
+{
+    transition fuel == 0u64 || root >= 9223372036854775807u64 {
+        true -> {},
         false -> {
-            let previous: u64 = values[slot - 1u64];
-            transition candidate < previous {
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    values[slot] = previous;
-                    insert_u64_sorted(values, slot - 1u64, candidate)
-                },
-                false -> {
-                    values[slot] = candidate;
+                    let best_l: u64 = match values[root] < values[left] {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match values[best_l] < values[right] {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = values[root];
+                            values[root] = values[best];
+                            values[best] = tmp;
+                            sift_down_u64_loop(values, best, end, fuel - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine build_u64_heap_loop(
+    values: @mutable [u64],
+    count: u64,
+    next_start: u64
+)
+    requires count <= values.length
+    requires next_start <= count
+    terminates by next_start
+{
+    transition next_start == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_start - 1u64;
+            sift_down_u64_loop(values, root, count, 64u64);
+            build_u64_heap_loop(values, count, root)
+        }
+    }
+}
+
+machine drain_u64_heap_loop(
+    values: @mutable [u64],
+    end: u64
+)
+    requires end <= values.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: u64 = values[0u64];
+            values[0u64] = values[last];
+            values[last] = top;
+            sift_down_u64_loop(values, 0u64, last, 64u64);
+            drain_u64_heap_loop(values, last)
         }
     }
 }
@@ -132,41 +209,131 @@ machine sort_u64_slice(
 )
     requires count <= values.length
     requires cursor <= count
-    terminates by count - cursor
 {
-    transition cursor == count {
-        true -> {},
-        false -> {
-            let candidate: u64 = values[cursor];
-            insert_u64_sorted(values, cursor, candidate);
-            sort_u64_slice(values, cursor + 1u64, count)
+    let _unused_cursor: u64 = cursor;
+    transition count > 1u64 && !u64_non_decreasing_loop(@values[..], count, 1u64) {
+        true -> {
+            build_u64_heap_loop(values, count, count / 2u64);
+            drain_u64_heap_loop(values, count);
+        },
+        false -> {}
+    }
+}
+
+machine transfer_less(
+    left: TransferEdge,
+    right: TransferEdge
+) -> bool {
+    match left.result_value_id != right.result_value_id {
+        true -> left.result_value_id < right.result_value_id,
+        false ->
+            match left.source_value_id != right.source_value_id {
+                true -> left.source_value_id < right.source_value_id,
+                false -> !left.unit_step && right.unit_step
+            }
+    }
+}
+
+machine transfers_non_decreasing_loop(
+    edges: @[TransferEdge],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= edges.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true -> {
+            transition index > 0u64 && edges[index].result_value_id < edges[index - 1u64].result_value_id {
+                true -> false,
+                false -> transfers_non_decreasing_loop(edges, count, index + 1u64)
+            }
         }
     }
 }
 
-machine insert_transfer_sorted(
+machine sift_down_transfer_loop(
     edges: @mutable [TransferEdge],
-    slot: u64,
-    candidate: TransferEdge
+    root: u64,
+    end: u64,
+    fuel: u64
 )
-    requires slot < edges.length
-    terminates by slot
+    requires end <= edges.length
+    requires root < end
+    terminates by fuel
 {
-    transition slot == 0u64 {
-        true -> {
-            edges[0u64] = candidate;
-        },
+    transition fuel == 0u64 || root >= 9223372036854775807u64 {
+        true -> {},
         false -> {
-            let previous: TransferEdge = edges[slot - 1u64];
-            transition candidate.result_value_id < previous.result_value_id {
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    edges[slot] = previous;
-                    insert_transfer_sorted(edges, slot - 1u64, candidate)
-                },
-                false -> {
-                    edges[slot] = candidate;
+                    let best_l: u64 = match transfer_less(edges[root], edges[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match transfer_less(edges[best_l], edges[right]) {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: TransferEdge = edges[root];
+                            edges[root] = edges[best];
+                            edges[best] = tmp;
+                            sift_down_transfer_loop(edges, best, end, fuel - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine build_transfer_heap_loop(
+    edges: @mutable [TransferEdge],
+    count: u64,
+    next_start: u64
+)
+    requires count <= edges.length
+    requires next_start <= count
+    terminates by next_start
+{
+    transition next_start == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_start - 1u64;
+            sift_down_transfer_loop(edges, root, count, 64u64);
+            build_transfer_heap_loop(edges, count, root)
+        }
+    }
+}
+
+machine drain_transfer_heap_loop(
+    edges: @mutable [TransferEdge],
+    end: u64
+)
+    requires end <= edges.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: TransferEdge = edges[0u64];
+            edges[0u64] = edges[last];
+            edges[last] = top;
+            sift_down_transfer_loop(edges, 0u64, last, 64u64);
+            drain_transfer_heap_loop(edges, last)
         }
     }
 }
@@ -178,15 +345,14 @@ public machine sort_transfers_by_result(
 )
     requires count <= edges.length
     requires cursor <= count
-    terminates by count - cursor
 {
-    transition cursor == count {
-        true -> {},
-        false -> {
-            let candidate: TransferEdge = edges[cursor];
-            insert_transfer_sorted(edges, cursor, candidate);
-            sort_transfers_by_result(edges, cursor + 1u64, count)
-        }
+    let _unused_cursor: u64 = cursor;
+    transition count > 1u64 && !transfers_non_decreasing_loop(@edges[..], count, 1u64) {
+        true -> {
+            build_transfer_heap_loop(edges, count, count / 2u64);
+            drain_transfer_heap_loop(edges, count);
+        },
+        false -> {}
     }
 }
 
