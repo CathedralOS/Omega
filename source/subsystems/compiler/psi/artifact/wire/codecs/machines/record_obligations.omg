@@ -99,8 +99,7 @@ public machine proves(
                 let ty: |scalar|::ScalarType = body.layout.fields[slot];
                 let value: |ranges|::ScalarInterval = match {
                     zero -> |scalar|::literal_range(0, ty),
-                    arg < arguments.length -> |operand_ranges|::of_value(body, table, arguments, params, prior, arguments[arg]),
-                    _ -> |ranges|::ScalarInterval { .. }
+                    _ -> |operand_ranges|::of_value(body, table, arguments, params, prior, arguments[arg])
                 };
                 fields[index] = |predicates|::Field { id: body.layout.field_ids[slot], value: value };
                 bind(body, table, arguments, params, prior, op, fields, index + 1)

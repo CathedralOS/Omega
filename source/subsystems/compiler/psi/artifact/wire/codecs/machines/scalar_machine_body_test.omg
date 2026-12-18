@@ -3129,6 +3129,23 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
     require_true(!|homes|::readable_record(@locals, 1));
     require_true(|homes|::mark_write(@mutable locals, 1, 0) && locals.written_parameters == 1);
 
+    // A constrained packed record has the same write authority. A
+    // whole-value leaf copy is a read even in the entry block.
+    locals.slots[0].primitive = false;
+    locals.slots[0].storage = 17;
+    locals.slots[0].count = 2;
+    locals.slots[0].requirements = |inputs|::RequirementSpan { start: 4, end: 67 };
+    let record: |homes|::Place = locals.slots[0];
+    require_true(|homes|::pass_record(@mutable locals, 1, write));
+    require_true(!|homes|::pass_record(@mutable locals, 1, shared));
+    require_true(!|homes|::pass_record(@mutable locals, 1, exclusive));
+    require_true(!|homes|::readable_record(@locals, 1));
+    require_true(!|homes|::bind_copy(@mutable locals, 1, 2, record));
+    require_true(|homes|::mark_write(@mutable locals, 1, 1) && locals.written_parameters == 3);
+    locals.readable_parameters = |sets|::single(1);
+    require_true(|homes|::bind_copy(@mutable locals, 1, 2, record));
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+
     // Place 8, one Referent segment, value 9.
     mutable wire: [u8; 21];
     wire[0] = 8;

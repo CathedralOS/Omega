@@ -2396,7 +2396,7 @@ machine read_operands(
                 !locals.slots[place_id - 1].live || primitive != locals.slots[place_id - 1].primitive -> false,
                 store && ((!entry && locals.closed && !|sets|::contains (locals.addressed, place_id)) || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::is_shared(locals, place_id)) ->
                     false,
-                |local_records|::is_write_only(locals, place_id) -> store && primitive && store_field_value(bytes, pos, op, locals, place_id, index),
+                |local_records|::is_write_only(locals, place_id) -> store && store_field_value(bytes, pos, op, locals, place_id, index),
                 !entry && (path.len == 0 || path.segments[0].tag != |paths|::SEG_FIXED_INDEX) && !|local_records|::readable_record(locals, place_id) && !|local_records|::live_sum(locals, place_id) ->
                     false,
                 !store -> {
