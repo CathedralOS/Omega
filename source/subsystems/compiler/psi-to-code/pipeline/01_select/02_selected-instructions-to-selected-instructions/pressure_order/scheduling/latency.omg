@@ -4,7 +4,7 @@
 // Pre-allocation list scheduling over pure arithmetic windows, bounded by
 // work budgets and checked by an independent dependency-inversion verifier.
 
-use pressure_order.omg as po;
+use reduction/reduction_model.omg as po;
 
 public const LATENCY_WIDTH: u64 = 32u64;
 public const LATENCY_MAX_BLOCK_ROWS: u64 = 1024u64;

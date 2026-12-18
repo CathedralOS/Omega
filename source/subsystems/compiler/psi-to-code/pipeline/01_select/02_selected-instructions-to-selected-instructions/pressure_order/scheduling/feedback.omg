@@ -3,7 +3,7 @@
 // loop-carried private XOR feedback exchange to reduce serial latency between
 // consecutive scalar calls without moving instructions.
 
-use pressure_order.omg as po;
+use reduction/reduction_model.omg as po;
 
 public const KIND_SHIFT_RIGHT_U64_IMM: u8 = 11u8;
 public const KIND_BITWISE_AND_I64_IMM: u8 = 12u8;

@@ -1,12 +1,12 @@
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use pressure_order.omg as po;
-use interactions.omg as inter;
-use predicates.omg as pred;
-use discovery.omg as disc;
-use feedback.omg as fb;
-use latency.omg as lat;
-use pressure_order_entrypoints.omg as po_ep;
+use reduction/reduction_model.omg as po;
+use reduction/interactions.omg as inter;
+use reduction/predicates.omg as pred;
+use reduction/discovery.omg as disc;
+use scheduling/feedback.omg as fb;
+use scheduling/latency.omg as lat;
+use pressure_order.omg as po_ep;
 
 public trait PressureOrderTests {
     machine run()
