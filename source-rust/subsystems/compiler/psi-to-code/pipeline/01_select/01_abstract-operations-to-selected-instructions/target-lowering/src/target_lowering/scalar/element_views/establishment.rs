@@ -42,6 +42,19 @@ pub(crate) fn source(
     if !matches!(source.access, terminal_psi::reading_borrow_pair_pattern!()) {
         return Err(invalid());
     }
+    let literal = if source.access == StructuralAccess::SharedBorrow
+        && source.path.is_empty()
+        && let Ok((identity, multiplicity, None)) =
+            backings.view_declaration(function, source.place)
+        && let Some(&(producer, _)) = backings.views.get(&source.place)
+        && structural_types
+            .get(identity)
+            .is_some_and(|row| row.shape.is_shared_readable_byte_view())
+    {
+        Some((identity, multiplicity, producer))
+    } else {
+        None
+    };
     let (root_structural_type, backing) =
         if let Some(semantic) = function.structural_parameter(source.place) {
             let parameter = parameters
@@ -54,6 +67,11 @@ pub(crate) fn source(
             (
                 semantic.structural_type,
                 TargetStructuralArgumentSource::from(parameter.placement.clone()),
+            )
+        } else if let Some((identity, _, psi_operation)) = literal {
+            (
+                identity,
+                TargetStructuralArgumentSource::EstablishedByteView { psi_operation },
             )
         } else if let Some(backing) = live_aggregate_backing(backings.homes, source.place) {
             backing
@@ -71,6 +89,11 @@ pub(crate) fn source(
         .homes
         .get(&source.place)
         .map(|home| (home.structural_type(), home.multiplicity(), home.access()))
+        .or_else(|| {
+            literal.map(|(identity, multiplicity, _)| {
+                (identity, multiplicity, StructuralAccess::SharedBorrow)
+            })
+        })
         .or_else(|| {
             function.arrival_parameter(source.place).map(|parameter| {
                 (

@@ -132,10 +132,38 @@ pub(crate) fn establish(
                     &signature.structural_types,
                 )
     });
+    // A literal publishes a descriptor pointing to static bytes.
+    // Validate its producer and type before using the completed pointer and length.
+    let literal = if source.path.is_empty()
+        && source.access == StructuralAccess::SharedBorrow
+        && let Some(StructuralPlaceKind::ByteSequenceLiteral {
+            structural_type, ..
+        }) = signature
+            .structural_place(source.place)
+            .map(|place| &place.kind)
+        && crate::instruction_selection::selection::reference_input::root_type(
+            function,
+            source.place,
+        ) == Some(*structural_type)
+    {
+        Some(terminal_psi::StructuralParameterDeclaration {
+            place: source.place,
+            position: 0,
+            structural_type: *structural_type,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        })
+    } else {
+        None
+    };
     let Some(root) = parameter
         .or(local_root.as_ref())
         .or(block_home.map(|(_, declaration)| declaration))
         .or(descriptor_root)
+        .or(literal.as_ref())
     else {
         return Err(invalid());
     };
@@ -207,7 +235,7 @@ pub(crate) fn establish(
             )?;
             pointer_slots = slots;
             base.ok_or_else(invalid)?
-        } else if parameter.is_some() || descriptor_root.is_some() {
+        } else if parameter.is_some() || descriptor_root.is_some() || literal.is_some() {
             if source.path.is_empty() {
                 builder
                     .transport
