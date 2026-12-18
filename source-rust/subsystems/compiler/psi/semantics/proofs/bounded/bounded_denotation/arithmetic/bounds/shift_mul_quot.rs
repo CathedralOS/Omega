@@ -1148,7 +1148,6 @@ impl Denotation {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn direct_quotient_core_bound(
         &mut self,
         lower: bool,
@@ -1895,7 +1894,6 @@ impl Denotation {
     /// Prove `Id Int (int_wrap_range lo modulus exact_t) exact_t` for `exact_t = operand ± raw_val`
     /// using carrier bounds, optional headroom conjunction premises, and an optional current bound
     /// on `operand`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn prove_wrap_no_wrap_eq(
         &mut self,
         ity: IntegerType,

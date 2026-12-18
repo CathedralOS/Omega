@@ -8,7 +8,6 @@ pub(super) struct PosHomomorphisms {
     pub(super) pos_to_int_pos: u32,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_pos_homomorphisms(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

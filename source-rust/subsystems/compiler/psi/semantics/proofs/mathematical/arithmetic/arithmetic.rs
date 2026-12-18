@@ -1110,7 +1110,6 @@ impl CheckedIntegerPrefix {
     /// Verifies a proof evidence record whose signature is strictly this
     /// verified prefix followed by `extra_declarations`, avoiding copying or
     /// comparing the prefix declaration slice on every obligation.
-    #[allow(clippy::too_many_arguments)]
     pub fn verify_delta_proof_evidence_with_assumption_count(
         &self,
         arena: &mut TermArena,

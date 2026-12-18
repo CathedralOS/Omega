@@ -321,7 +321,6 @@ fn mutual_in_bounds_defs(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn mutual_bounds_mono_proofs(
     arena: &mut TermArena,
     base: u32,

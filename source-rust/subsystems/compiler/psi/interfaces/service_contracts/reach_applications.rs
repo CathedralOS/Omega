@@ -12,7 +12,6 @@ pub type ClosedWriteFrameDependency = WriteFrameDependency<StructuralFieldId>;
 /// The template publishes each binder's admissible reach, independently of
 /// the callable chosen for this application. Use the service identities
 /// rather than their module-local coordinates in the commitment.
-#[allow(clippy::too_many_arguments)]
 pub fn closed_reach_template_commitment<'parameter, 'identity>(
     base: [u8; 32],
     parameters: impl IntoIterator<Item = &'parameter ClosedReachParameter>,

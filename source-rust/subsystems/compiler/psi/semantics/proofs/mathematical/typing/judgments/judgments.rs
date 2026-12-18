@@ -266,7 +266,6 @@ pub(crate) fn check_proof_evidence_context(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_proof_evidence_context_with_stack(
     arena: &mut TermArena,
     mut context: Context,

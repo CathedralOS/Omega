@@ -762,7 +762,6 @@ pub mod scalar_fragments {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn validate_fragment(
         materialization_len: usize,
         field: &str,

@@ -5,7 +5,6 @@ mod nat_bits;
 mod order_pow2;
 mod split_signed;
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::arithmetic) fn emit_bitwise_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

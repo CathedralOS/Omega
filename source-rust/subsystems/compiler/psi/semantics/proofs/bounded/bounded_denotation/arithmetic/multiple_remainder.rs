@@ -297,7 +297,6 @@ impl Denotation {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn collect_multiple_premises<'a>(
         &mut self,
         root_bound: &'a Proposition,
@@ -352,7 +351,6 @@ impl Denotation {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn discharge_multiple_disjs(
         &mut self,
         ctx: &MultipleContext<'_>,
@@ -472,7 +470,6 @@ impl Denotation {
         Ok(Some(result_ev))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn eliminate_factor_disjunction(
         &mut self,
         ctx: &MultipleContext<'_>,

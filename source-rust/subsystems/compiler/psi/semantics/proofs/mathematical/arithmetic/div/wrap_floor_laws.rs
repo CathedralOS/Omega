@@ -457,7 +457,6 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::arithmetic) fn emit_floor_div_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

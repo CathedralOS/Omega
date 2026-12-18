@@ -117,7 +117,6 @@ fn unwind_app(arena: &TermArena, mut term: TermHandle) -> (TermHandle, Vec<TermH
     (term, args)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_inductive_head(
     arena: &mut TermArena,
     signature: &Signature,
@@ -171,7 +170,6 @@ fn check_inductive_head(
     Ok((matched_m, indices))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_inductive_block(
     arena: &mut TermArena,
     signature: &mut Signature,

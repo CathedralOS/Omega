@@ -3,7 +3,6 @@ use super::nat_isqrt::NatIsqrtOps;
 use super::pos_homomorphisms::PosHomomorphisms;
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_pos_div_sqrt_ops(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

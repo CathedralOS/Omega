@@ -16,7 +16,6 @@ pub(super) struct NatDivOps {
     pub(super) nat_div_rem_unique: u32,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_nat_div_ops(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

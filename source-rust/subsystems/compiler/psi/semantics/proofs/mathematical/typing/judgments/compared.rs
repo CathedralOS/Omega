@@ -42,7 +42,6 @@ pub(super) fn finish_identity_motive<'a>(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn finish_motive_match<'a>(
     arena: &mut TermArena,
     context: &mut Context,

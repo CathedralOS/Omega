@@ -2,7 +2,6 @@ use super::bounds::DivBoundLaws;
 use super::core_rem::DivCoreRemLaws;
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_strict_mul_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

@@ -499,7 +499,6 @@ impl Denotation {
         Ok(self.id_elim(int, from, to, proof, base, body))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn source_binary_congruence(
         &mut self,
         int: TermHandle,
