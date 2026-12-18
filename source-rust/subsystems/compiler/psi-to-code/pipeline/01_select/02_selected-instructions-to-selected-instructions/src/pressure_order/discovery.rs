@@ -5,9 +5,12 @@ use selected_instructions::{
     terminator_successors,
 };
 
-#[derive(Default)]
+const NO_PRODUCER: (selected_instructions::SelectedBlockId, u32) =
+    (selected_instructions::SelectedBlockId(u32::MAX), u32::MAX);
+
+#[derive(Clone, Copy, Default)]
 struct Chain {
-    depth: usize,
+    depth: u32,
     shared: bool,
     constrained: bool,
     extended: bool,
@@ -16,8 +19,8 @@ struct Chain {
 pub(super) fn report(functions: &[SelectedFunction]) {
     let mut remaining = 262_144usize;
     let mut sites = 256usize;
-    let mut uses = Vec::<usize>::new();
-    let mut producers = Vec::<Option<(selected_instructions::SelectedBlockId, usize)>>::new();
+    let mut uses = Vec::<u32>::new();
+    let mut producers = Vec::<(selected_instructions::SelectedBlockId, u32)>::new();
     let mut chains = Vec::<Chain>::new();
     for function in functions {
         let machine = function.machine.get();
@@ -43,7 +46,8 @@ pub(super) fn report(functions: &[SelectedFunction]) {
         uses.resize(registers, 0);
         for row in function.instructions_and_terminators() {
             for value in row.vreg_uses() {
-                uses[value.0 as usize] += 1;
+                let slot = &mut uses[value.0 as usize];
+                *slot = slot.saturating_add(1);
             }
         }
         for block in &function.blocks {
@@ -53,16 +57,18 @@ pub(super) fn report(functions: &[SelectedFunction]) {
                         role,
                         EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
                     ) {
-                        uses[value.0 as usize] += 1;
+                        let slot = &mut uses[value.0 as usize];
+                        *slot = slot.saturating_add(1);
                     }
                 });
             }
         }
         producers.clear();
-        producers.resize(registers, None);
+        producers.resize(registers, NO_PRODUCER);
         for block in &function.blocks {
             chains.clear();
             let rows = &block.instructions;
+            chains.reserve(rows.len());
             for (position, row) in rows.iter().enumerate() {
                 let mut chain = Chain::default();
                 if reduction(row) && row.kind != Kind::WrappingSubtractI64 {
@@ -70,11 +76,12 @@ pub(super) fn report(functions: &[SelectedFunction]) {
                     chain.constrained = !movable(row, function);
                     for value in row.vreg_uses() {
                         let index = value.0 as usize;
-                        let Some((source_block, source)): Option<(_, usize)> = producers[index]
-                        else {
+                        let (source_block, source_position) = producers[index];
+                        if source_position == u32::MAX || source_block != block.id {
                             continue;
-                        };
-                        if source_block != block.id || rows[source].kind != row.kind {
+                        }
+                        let source = source_position as usize;
+                        if rows[source].kind != row.kind {
                             continue;
                         }
                         let input = &mut chains[source];
@@ -86,7 +93,7 @@ pub(super) fn report(functions: &[SelectedFunction]) {
                 }
                 chains.push(chain);
                 for value in row.vreg_defs() {
-                    producers[value.0 as usize] = Some((block.id, position));
+                    producers[value.0 as usize] = (block.id, position as u32);
                 }
             }
             for (row, chain) in rows.iter().zip(&chains) {
@@ -201,6 +208,44 @@ mod tests {
             events
                 .iter()
                 .any(|event| event == "reduction_scan site_limit")
+        );
+    }
+
+    #[test]
+    fn scans_chains_above_sixty_four_registers_and_reuses_scratch() {
+        let mut function = example(NativeTarget::windows_x64(), [0, 1, 2, 3]);
+        let template_row = function.blocks[0].instructions[9].clone();
+        let template_vreg = function.virtual_registers[10].clone();
+        let base_len = function.blocks[0].instructions.len() as u32;
+        for step in 0..70u32 {
+            let next_reg = VirtualRegisterId(base_len + step);
+            let prev_reg = VirtualRegisterId(base_len + step - 1);
+            let mut vreg = template_vreg.clone();
+            vreg.id = next_reg;
+            function.virtual_registers.push(vreg);
+            let mut row = template_row.clone();
+            row.id = selected_instructions::SelectedInstructionId(base_len + step);
+            row.operands[0].virtual_register = prev_reg;
+            row.operands[1].virtual_register = VirtualRegisterId(1);
+            row.operands[2].virtual_register = next_reg;
+            function.blocks[0].instructions.push(row);
+        }
+        let final_id = base_len + 69;
+        terminator_instruction_mut(&mut function.blocks[0].terminator).operands[0]
+            .virtual_register = VirtualRegisterId(final_id);
+        let mut constrained = function.clone();
+        constrained.blocks[0].instructions[40].operands[1].tied_to = Some(0);
+        let events = observe(&[function, constrained]);
+        assert_eq!(
+            events,
+            [
+                format!(
+                    "reduction_site block=0 root={final_id} kind=BitwiseXorI64 depth=73 shared=false constrained=false"
+                ),
+                format!(
+                    "reduction_site block=0 root={final_id} kind=BitwiseXorI64 depth=73 shared=false constrained=true"
+                ),
+            ]
         );
     }
 }
