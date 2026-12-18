@@ -796,3 +796,308 @@ public machine test_wired_counterexample_entrypoints()
     let u8_range: |rg|::UnsignedInterval = |ep|::counterexample_carrier_interval_u64(8u32);
     expect(u8_range.lo == 0u64 && u8_range.hi == 255u64);
 }
+
+public machine test_counterexample_300_vars_and_equalities_unbounded()
+    satisfies CounterexampleTests::run
+    crashes? Trap
+{
+    // 1. 300-variable range relaxation chain (> legacy 256 cap): v_0 <= v_1 <= ... <= v_299
+    // with v_0 in [100, 1000], v_1..v_298 in [0, 1000], v_299 in [0, 500].
+    mutable constraints: [|rg|::RangeConstraint; 299];
+    mutable lower_offsets: [u64; 301];
+    mutable lower_edges: [u64; 299];
+    mutable upper_offsets: [u64; 301];
+    mutable upper_edges: [u64; 299];
+    mutable intervals: [|rg|::UnsignedInterval; 300];
+    mutable in_wl_rg: [bool; 300];
+    mutable pop_counts: [u64; 300];
+    mutable wl_rg: [u64; 300];
+    init_300_range_chain(
+        @mutable constraints[..],
+        @mutable lower_offsets[..],
+        @mutable lower_edges[..],
+        @mutable upper_offsets[..],
+        @mutable upper_edges[..],
+        @mutable intervals[..],
+        0u64
+    );
+    intervals[0u64] = |rg|::UnsignedInterval { lo: 100u64, hi: 1000u64, nonempty: true };
+    intervals[299u64] = |rg|::UnsignedInterval { lo: 0u64, hi: 500u64, nonempty: true };
+    lower_offsets[300u64] = 299u64;
+    upper_offsets[300u64] = 299u64;
+
+    |ep|::counterexample_relax_var_orders_csr_worklist(
+        300u64,
+        @constraints[..],
+        @lower_offsets[..],
+        @lower_edges[..],
+        @upper_offsets[..],
+        @upper_edges[..],
+        @mutable intervals[..],
+        @mutable in_wl_rg[..],
+        @mutable pop_counts[..],
+        @mutable wl_rg[..]
+    );
+    expect(intervals[0u64].nonempty && intervals[0u64].lo == 100u64 && intervals[0u64].hi == 500u64);
+    expect(intervals[299u64].nonempty && intervals[299u64].lo == 100u64 && intervals[299u64].hi == 500u64);
+
+    // 2. 300-value reverse-ordered directed equation Kahn propagation (> legacy 256 cap).
+    mutable eq_rules: [|rg|::DirectedEquationRule; 299];
+    mutable eq_inputs: [u64; 299];
+    mutable unreached: [bool; 300];
+    mutable det_ok: [bool; 300];
+    mutable watch_off: [u64; 301];
+    mutable watch_rules: [u64; 299];
+    mutable rem_inputs: [u64; 299];
+    mutable eq_queue: [u64; 300];
+    mutable eq_queued: [bool; 300];
+    init_300_kahn(@mutable eq_rules[..], @mutable eq_inputs[..], @mutable unreached[..], @mutable det_ok[..], 0u64);
+    let det_all: u64 = |ep|::counterexample_propagate_determined_equations_kahn(
+        300u64,
+        @eq_rules[..],
+        @eq_inputs[..],
+        @unreached[..],
+        false,
+        0u64,
+        @mutable det_ok[..],
+        @mutable watch_off[..],
+        @mutable watch_rules[..],
+        @mutable rem_inputs[..],
+        @mutable eq_queue[..],
+        @mutable eq_queued[..]
+    );
+    expect(det_all == 300u64 && det_ok[299u64]);
+
+    // Negative twin: marking v_150 unreached halts determination at 150 values.
+    init_300_kahn(@mutable eq_rules[..], @mutable eq_inputs[..], @mutable unreached[..], @mutable det_ok[..], 0u64);
+    unreached[150u64] = true;
+    let det_partial: u64 = |ep|::counterexample_propagate_determined_equations_kahn(
+        300u64,
+        @eq_rules[..],
+        @eq_inputs[..],
+        @unreached[..],
+        false,
+        0u64,
+        @mutable det_ok[..],
+        @mutable watch_off[..],
+        @mutable watch_rules[..],
+        @mutable rem_inputs[..],
+        @mutable eq_queue[..],
+        @mutable eq_queued[..]
+    );
+    expect(det_partial == 150u64 && det_ok[149u64] && !det_ok[150u64] && !det_ok[299u64]);
+
+    // 3. 300-equality known-bits chain (> legacy 256 cap) in reverse order so watchers drive propagation.
+    mutable nodes: [|kb|::BitTermNode; 302];
+    mutable bit_eqs: [|kb|::BitEquality; 300];
+    mutable kb_watch_off: [u64; 301];
+    mutable kb_watch_eqs: [u64; 599];
+    mutable kb_vals: [|kb|::KnownBits; 300];
+    mutable kb_nbits: [|kb|::KnownBits; 302];
+    mutable kb_ntgts: [|kb|::KnownBits; 302];
+    mutable kb_evals: [u64; 300];
+    mutable kb_in_wl: [bool; 300];
+    mutable kb_wl: [u64; 300];
+    init_300_known_bits(
+        @mutable nodes[..],
+        @mutable bit_eqs[..],
+        @mutable kb_watch_off[..],
+        @mutable kb_watch_eqs[..],
+        @mutable kb_vals[..],
+        @mutable kb_nbits[..],
+        @mutable kb_ntgts[..],
+        0u64
+    );
+    nodes[300u64] = |kb|::BitTermNode {
+        kind: |kb|::TERM_CONST,
+        width: 64u32,
+        const_val: 42u64,
+        value_slot: 0u64,
+        left_node: 0u64,
+        right_node: 0u64
+    };
+    nodes[301u64] = |kb|::BitTermNode {
+        kind: |kb|::TERM_CONST,
+        width: 64u32,
+        const_val: 99u64,
+        value_slot: 0u64,
+        left_node: 0u64,
+        right_node: 0u64
+    };
+    kb_nbits[300u64] = |kb|::kb_unknown(64u32);
+    kb_nbits[301u64] = |kb|::kb_unknown(64u32);
+    kb_ntgts[300u64] = |kb|::kb_unknown(64u32);
+    kb_ntgts[301u64] = |kb|::kb_unknown(64u32);
+    kb_watch_off[300u64] = 599u64;
+
+    expect(|ep|::counterexample_propagate_equalities_worklist(
+        300u64,
+        302u64,
+        @bit_eqs[..],
+        @nodes[..],
+        @kb_watch_off[..],
+        @kb_watch_eqs[..],
+        @mutable kb_vals[..],
+        @mutable kb_nbits[..],
+        @mutable kb_ntgts[..],
+        @mutable kb_evals[..],
+        @mutable kb_in_wl[..],
+        @mutable kb_wl[..]
+    ));
+    expect(kb_vals[299u64].mask == |kb|::MAX_U64 && kb_vals[299u64].value == 42u64);
+
+    // Negative twin: conflicting constant (99 vs 42) at the tail of the 300-equality chain returns false.
+    bit_eqs[0u64] = |kb|::BitEquality { left_node: 299u64, right_node: 301u64 };
+    expect(!|ep|::counterexample_propagate_equalities_worklist(
+        300u64,
+        302u64,
+        @bit_eqs[..],
+        @nodes[..],
+        @kb_watch_off[..],
+        @kb_watch_eqs[..],
+        @mutable kb_vals[..],
+        @mutable kb_nbits[..],
+        @mutable kb_ntgts[..],
+        @mutable kb_evals[..],
+        @mutable kb_in_wl[..],
+        @mutable kb_wl[..]
+    ));
+
+    machine init_300_range_chain(
+        cons: @mutable [|rg|::RangeConstraint],
+        lo_off: @mutable [u64],
+        lo_edges: @mutable [u64],
+        hi_off: @mutable [u64],
+        hi_edges: @mutable [u64],
+        ivs: @mutable [|rg|::UnsignedInterval],
+        idx: u64
+    )
+        requires cons.length == 299u64
+        requires lo_off.length == 301u64 && lo_edges.length == 299u64
+        requires hi_off.length == 301u64 && hi_edges.length == 299u64
+        requires ivs.length == 300u64 && idx <= 300u64
+        terminates by 300u64 - idx
+    {
+        transition idx == 300u64 {
+            true -> {},
+            false -> {
+                ivs[idx] = |rg|::UnsignedInterval { lo: 0u64, hi: 1000u64, nonempty: true };
+                match idx < 299u64 {
+                    true -> {
+                        cons[idx] = |rg|::RangeConstraint {
+                            kind: |rg|::CONS_VAR_LE,
+                            left_var: idx,
+                            right_var: idx + 1u64,
+                            literal: 0u64
+                        };
+                        lo_off[idx] = idx;
+                        lo_edges[idx] = idx;
+                    },
+                    false -> {
+                        lo_off[idx] = 299u64;
+                    }
+                };
+                match idx == 0u64 {
+                    true -> {
+                        hi_off[0u64] = 0u64;
+                    },
+                    false -> {
+                        hi_off[idx] = idx - 1u64;
+                        hi_edges[idx - 1u64] = idx - 1u64;
+                    }
+                };
+                init_300_range_chain(cons, lo_off, lo_edges, hi_off, hi_edges, ivs, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_300_kahn(
+        rls: @mutable [|rg|::DirectedEquationRule],
+        inps: @mutable [u64],
+        unr: @mutable [bool],
+        det: @mutable [bool],
+        idx: u64
+    )
+        requires rls.length == 299u64 && inps.length == 299u64
+        requires unr.length == 300u64 && det.length == 300u64 && idx <= 300u64
+        terminates by 300u64 - idx
+    {
+        transition idx == 300u64 {
+            true -> {},
+            false -> {
+                unr[idx] = false;
+                det[idx] = idx == 0u64;
+                match idx < 299u64 {
+                    true -> {
+                        // Reverse order: rule idx defines v_{299 - idx} from v_{298 - idx}.
+                        rls[idx] = |rg|::DirectedEquationRule {
+                            subject_slot: 299u64 - idx,
+                            input_start: idx,
+                            input_end: idx + 1u64
+                        };
+                        inps[idx] = 298u64 - idx;
+                    },
+                    false -> {}
+                };
+                init_300_kahn(rls, inps, unr, det, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_300_known_bits(
+        nds: @mutable [|kb|::BitTermNode],
+        eqs_out: @mutable [|kb|::BitEquality],
+        w_off: @mutable [u64],
+        w_eqs: @mutable [u64],
+        vals_out: @mutable [|kb|::KnownBits],
+        nb_out: @mutable [|kb|::KnownBits],
+        nt_out: @mutable [|kb|::KnownBits],
+        idx: u64
+    )
+        requires nds.length == 302u64 && eqs_out.length == 300u64
+        requires w_off.length == 301u64 && w_eqs.length == 599u64
+        requires vals_out.length == 300u64 && nb_out.length == 302u64 && nt_out.length == 302u64
+        requires idx <= 300u64
+        terminates by 300u64 - idx
+    {
+        transition idx == 300u64 {
+            true -> {},
+            false -> {
+                let unk: |kb|::KnownBits = |kb|::kb_unknown(64u32);
+                nds[idx] = |kb|::BitTermNode {
+                    kind: |kb|::TERM_VALUE,
+                    width: 64u32,
+                    const_val: 0u64,
+                    value_slot: idx,
+                    left_node: 0u64,
+                    right_node: 0u64
+                };
+                vals_out[idx] = unk;
+                nb_out[idx] = unk;
+                nt_out[idx] = unk;
+                // Reverse-ordered equalities: eq[299] is v0 == 42; eq[299 - k] (k=1..299) is v_k == v_{k-1}.
+                match idx == 0u64 {
+                    true -> {
+                        eqs_out[299u64] = |kb|::BitEquality { left_node: 0u64, right_node: 300u64 };
+                    },
+                    false -> {
+                        eqs_out[299u64 - idx] = |kb|::BitEquality { left_node: idx, right_node: idx - 1u64 };
+                    }
+                };
+                // Value idx is watched by eq[299 - idx] (and eq[298 - idx] when idx < 299).
+                match idx < 299u64 {
+                    true -> {
+                        w_off[idx] = idx * 2u64;
+                        w_eqs[idx * 2u64] = 299u64 - idx;
+                        w_eqs[(idx * 2u64) + 1u64] = 298u64 - idx;
+                    },
+                    false -> {
+                        w_off[299u64] = 598u64;
+                        w_eqs[598u64] = 0u64;
+                    }
+                };
+                init_300_known_bits(nds, eqs_out, w_off, w_eqs, vals_out, nb_out, nt_out, idx + 1u64)
+            }
+        }
+    }
+}
