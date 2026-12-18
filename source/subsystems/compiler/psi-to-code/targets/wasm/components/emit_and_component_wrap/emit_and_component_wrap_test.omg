@@ -142,3 +142,184 @@ public machine test_component_shim_partition_and_wit_record_toposort()
     |emit_mod|::toposort_wit_records(too_many[0u64..17u64], @mutable topo);
     require_true(topo.status == |emit_mod|::TOPO_ERR_CAPACITY && topo.emitted_count == 0u64);
 }
+
+public machine test_materialized_entry_slots_into_exceeds_legacy_caps()
+    satisfies BackendWasmEmitAndComponentWrapTests::run
+    crashes? Trap
+{
+    let extent_spec: |emit_mod|::StructuralParamLayoutSpec = |emit_mod|::StructuralParamLayoutSpec {
+        size_bytes: 16u64,
+        align_bytes: 8u64,
+        field_count: 2u64,
+        first_field_offset: 0u64,
+        first_field_is_address: true,
+        second_field_offset: 8u64,
+        second_field_size: 8u64
+    };
+    let plain_spec: |emit_mod|::StructuralParamLayoutSpec = |emit_mod|::StructuralParamLayoutSpec {
+        size_bytes: 16u64,
+        align_bytes: 8u64,
+        field_count: 1u64,
+        first_field_offset: 0u64,
+        first_field_is_address: false,
+        second_field_offset: 0u64,
+        second_field_size: 0u64
+    };
+    mutable struct_params: [|emit_mod|::StructuralParamLayoutSpec; 18];
+    fill_plain_specs(0u64, plain_spec, @mutable struct_params[0u64..18u64]);
+    struct_params[0u64] = extent_spec;
+    struct_params[17u64] = extent_spec;
+
+    mutable out_slots: [|emit_mod|::MaterializedSlotRow; 28];
+    mutable summary: |emit_mod|::MaterializedEntryFrameSummary;
+
+    // 18 structural params (16 bytes each = 288 bytes) + 10 trailing sret slots (24 bytes each = 240 bytes) => 528 bytes (16-aligned).
+    |emit_mod|::plan_materialized_entry_slots_into(struct_params[0u64..18u64], 10u64, 24u64, @mutable out_slots[0u64..28u64], @mutable summary);
+    require_true(summary.ok && summary.slot_count == 28u64 && summary.frame_bytes == 528u64);
+    require_true(out_slots[0u64].offset_bytes == 0u64 && out_slots[0u64].init_extent_base);
+    require_true(out_slots[17u64].offset_bytes == 272u64 && out_slots[17u64].init_extent_base);
+    require_true(out_slots[18u64].offset_bytes == 288u64 && !out_slots[18u64].init_extent_base);
+    require_true(out_slots[27u64].offset_bytes == 504u64 && out_slots[27u64].size_bytes == 24u64 && !out_slots[27u64].init_extent_base);
+
+    // Negative twin: undersized output slice fails closed.
+    |emit_mod|::plan_materialized_entry_slots_into(struct_params[0u64..18u64], 10u64, 24u64, @mutable out_slots[0u64..27u64], @mutable summary);
+    require_true(!summary.ok && summary.slot_count == 0u64 && summary.frame_bytes == 0u64);
+
+    machine fill_plain_specs(
+        param_index: u64,
+        spec: |emit_mod|::StructuralParamLayoutSpec,
+        out_params: @mutable [|emit_mod|::StructuralParamLayoutSpec]
+    )
+        reaches none
+        requires param_index <= out_params.length
+        terminates by out_params.length - param_index
+    {
+        match param_index < out_params.length {
+            false -> {},
+            true -> {
+                out_params[param_index] = spec;
+                fill_plain_specs(param_index + 1u64, spec, out_params)
+            }
+        }
+    }
+}
+
+public machine test_toposort_wit_records_csr_exceeds_legacy_caps()
+    satisfies BackendWasmEmitAndComponentWrapTests::run
+    crashes? Trap
+{
+    // 20 records in reverse order: record 1 has 0 deps, records 2..19 depend on (id - 1),
+    // and record 20 depends on 6 earlier records [1, 4, 8, 12, 16, 19] (exceeding both 16-record and 4-dep caps).
+    mutable record_ids: [u64; 20];
+    mutable dep_starts: [u64; 20];
+    mutable dep_counts: [u64; 20];
+    mutable dep_ids: [u64; 24];
+
+    // Index 0 holds record 20 with 6 deps at dep_ids[0..6].
+    record_ids[0u64] = 20u64;
+    dep_starts[0u64] = 0u64;
+    dep_counts[0u64] = 6u64;
+    dep_ids[0u64] = 1u64;
+    dep_ids[1u64] = 4u64;
+    dep_ids[2u64] = 8u64;
+    dep_ids[3u64] = 12u64;
+    dep_ids[4u64] = 16u64;
+    dep_ids[5u64] = 19u64;
+
+    // Indices 1..19 hold records 19 down to 1.
+    fill_reverse_chain(
+        1u64,
+        @mutable record_ids[0u64..20u64],
+        @mutable dep_starts[0u64..20u64],
+        @mutable dep_counts[0u64..20u64],
+        @mutable dep_ids[0u64..24u64]
+    );
+
+    mutable out_order: [u64; 20];
+    mutable summary: |emit_mod|::WitRecordTopoSummary;
+    |emit_mod|::toposort_wit_records_csr(
+        record_ids[0u64..20u64],
+        dep_starts[0u64..20u64],
+        dep_counts[0u64..20u64],
+        dep_ids[0u64..24u64],
+        @mutable out_order[0u64..20u64],
+        @mutable summary
+    );
+    require_true(summary.status == |emit_mod|::TOPO_OK && summary.emitted_count == 20u64);
+    require_true(out_order[0u64] == 1u64 && out_order[18u64] == 19u64 && out_order[19u64] == 20u64);
+
+    // Negative twin 1: undersized output slice fails closed with TOPO_ERR_CAPACITY.
+    |emit_mod|::toposort_wit_records_csr(
+        record_ids[0u64..20u64],
+        dep_starts[0u64..20u64],
+        dep_counts[0u64..20u64],
+        dep_ids[0u64..24u64],
+        @mutable out_order[0u64..19u64],
+        @mutable summary
+    );
+    require_true(summary.status == |emit_mod|::TOPO_ERR_CAPACITY && summary.emitted_count == 0u64);
+
+    // Negative twin 2: out-of-range CSR dependency slice fails closed with TOPO_ERR_INVALID_DEPS.
+    dep_counts[0u64] = 25u64;
+    |emit_mod|::toposort_wit_records_csr(
+        record_ids[0u64..20u64],
+        dep_starts[0u64..20u64],
+        dep_counts[0u64..20u64],
+        dep_ids[0u64..24u64],
+        @mutable out_order[0u64..20u64],
+        @mutable summary
+    );
+    require_true(summary.status == |emit_mod|::TOPO_ERR_INVALID_DEPS && summary.emitted_count == 0u64);
+
+    // Negative twin 3: cycle in CSR graph fails closed with TOPO_ERR_CYCLE.
+    let cycle_ids: [u64; 2] = [10u64, 20u64];
+    let cycle_starts: [u64; 2] = [0u64, 1u64];
+    let cycle_counts: [u64; 2] = [1u64, 1u64];
+    let cycle_deps: [u64; 2] = [20u64, 10u64];
+    |emit_mod|::toposort_wit_records_csr(
+        cycle_ids[0u64..2u64],
+        cycle_starts[0u64..2u64],
+        cycle_counts[0u64..2u64],
+        cycle_deps[0u64..2u64],
+        @mutable out_order[0u64..2u64],
+        @mutable summary
+    );
+    require_true(summary.status == |emit_mod|::TOPO_ERR_CYCLE && summary.emitted_count == 0u64);
+
+    machine fill_reverse_chain(
+        slot_index: u64,
+        ids: @mutable [u64],
+        starts: @mutable [u64],
+        counts: @mutable [u64],
+        deps: @mutable [u64]
+    )
+        reaches none
+        requires ids.length == 20u64
+        requires starts.length == 20u64
+        requires counts.length == 20u64
+        requires deps.length == 24u64
+        requires slot_index >= 1u64 && slot_index <= 20u64
+        terminates by 20u64 - slot_index
+    {
+        match slot_index < 20u64 {
+            false -> {},
+            true -> {
+                let record_id: u64 = 20u64 - slot_index;
+                ids[slot_index] = record_id;
+                match slot_index < 19u64 {
+                    true -> {
+                        let dep_pos: u64 = 5u64 + slot_index;
+                        starts[slot_index] = dep_pos;
+                        counts[slot_index] = 1u64;
+                        deps[dep_pos] = record_id - 1u64;
+                    },
+                    false -> {
+                        starts[slot_index] = 0u64;
+                        counts[slot_index] = 0u64;
+                    }
+                };
+                fill_reverse_chain(slot_index + 1u64, ids, starts, counts, deps)
+            }
+        }
+    }
+}

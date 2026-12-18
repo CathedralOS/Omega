@@ -48,6 +48,12 @@ public data MaterializedSlotRow [copy] {
     init_extent_base: bool;
 }
 
+public data MaterializedEntryFrameSummary [copy] {
+    ok: bool;
+    slot_count: u64;
+    frame_bytes: u64;
+}
+
 public data MaterializedEntryFrame [copy] {
     ok: bool;
     slots: [MaterializedSlotRow; 16];
@@ -74,6 +80,11 @@ public data WitRecordNode [copy] {
     record_id: u64;
     dependency_count: u64;
     dependency_ids: [u64; 4];
+}
+
+public data WitRecordTopoSummary [copy] {
+    status: u64;
+    emitted_count: u64;
 }
 
 public data WitRecordTopoResult [copy] {
@@ -171,35 +182,37 @@ public machine plan_indirect_call_table(
     }
 }
 
-public machine plan_materialized_entry_slots(
+public machine plan_materialized_entry_slots_into(
     struct_params: @[StructuralParamLayoutSpec],
     trailing_addr_param_count: u64,
     sret_size_bytes: u64,
-    output: @mutable MaterializedEntryFrame
+    out_slots: @mutable [MaterializedSlotRow],
+    out_summary: @mutable MaterializedEntryFrameSummary
 )
     reaches none
-    requires trailing_addr_param_count <= 8u64
+    requires struct_params.length <= 1000000u64
+    requires trailing_addr_param_count <= 1000000u64
     requires sret_size_bytes <= 1000000u64
 {
-    output.slot_count = 0u64;
-    output.frame_bytes = 0u64;
-    match struct_params.length > MAX_MATERIALIZED_SLOTS || trailing_addr_param_count > MAX_MATERIALIZED_SLOTS - struct_params.length {
+    out_summary.slot_count = 0u64;
+    out_summary.frame_bytes = 0u64;
+    match struct_params.length > out_slots.length || trailing_addr_param_count > out_slots.length - struct_params.length {
         true -> {
-            output.ok = false;
+            out_summary.ok = false;
         },
         false -> {
-            output.ok = true;
+            out_summary.ok = true;
             mutable cursor: u64 = 0u64;
-            walk_struct_params(struct_params, 0u64, @mutable cursor, output);
-            walk_trailing_sret(trailing_addr_param_count, sret_size_bytes, 0u64, @mutable cursor, output);
-            match output.ok && cursor <= 1000000000u64 {
+            walk_struct_params(struct_params, 0u64, @mutable cursor, out_slots, out_summary);
+            walk_trailing_sret(trailing_addr_param_count, sret_size_bytes, 0u64, @mutable cursor, out_slots, out_summary);
+            match out_summary.ok && cursor <= 1000000000u64 {
                 true -> {
-                    output.frame_bytes = align_up_16(cursor);
+                    out_summary.frame_bytes = align_up_16(cursor);
                 },
                 false -> {
-                    output.ok = false;
-                    output.slot_count = 0u64;
-                    output.frame_bytes = 0u64;
+                    out_summary.ok = false;
+                    out_summary.slot_count = 0u64;
+                    out_summary.frame_bytes = 0u64;
                 }
             }
         }
@@ -209,47 +222,48 @@ public machine plan_materialized_entry_slots(
         params: @[StructuralParamLayoutSpec],
         param_index: u64,
         cursor_ref: @mutable u64,
-        frame: @mutable MaterializedEntryFrame
+        slots: @mutable [MaterializedSlotRow],
+        summary: @mutable MaterializedEntryFrameSummary
     )
         reaches none
         requires param_index <= params.length
         terminates by params.length - param_index
     {
-        match param_index < params.length && frame.ok {
+        match param_index < params.length && summary.ok {
             false -> {},
             true -> {
                 let spec: StructuralParamLayoutSpec = params[param_index];
                 match spec.align_bytes > 4096u64 || spec.size_bytes > 1000000u64 || $cursor_ref > 500000000u64 {
                     true -> {
-                        frame.ok = false;
+                        summary.ok = false;
                     },
                     false -> {
-                        let eff_align: u64 = match spec.align_bytes < 8u64 {
+                        let effective_align: u64 = match spec.align_bytes < 8u64 {
                             true -> 8u64,
                             false -> spec.align_bytes
                         };
-                        let eff_size: u64 = match spec.size_bytes < 8u64 {
+                        let effective_size: u64 = match spec.size_bytes < 8u64 {
                             true -> 8u64,
                             false -> spec.size_bytes
                         };
-                        let aligned_size: u64 = align_up_8(eff_size);
-                        let slot_offset: u64 = align_up_bounded($cursor_ref, eff_align);
-                        match slot_offset > 600000000u64 || aligned_size > 2000000u64 || frame.slot_count >= MAX_MATERIALIZED_SLOTS {
+                        let aligned_size: u64 = align_up_8(effective_size);
+                        let slot_offset: u64 = align_up_bounded($cursor_ref, effective_align);
+                        match slot_offset > 600000000u64 || aligned_size > 2000000u64 || summary.slot_count >= slots.length {
                             true -> {
-                                frame.ok = false;
+                                summary.ok = false;
                             },
                             false -> {
                                 let is_extent: bool = spec.field_count == 2u64 && spec.first_field_offset == 0u64 && spec.first_field_is_address
                                     && spec.second_field_offset == 8u64 && spec.second_field_size == 8u64;
-                                let write_index: u64 = frame.slot_count;
-                                frame.slots[write_index] = MaterializedSlotRow {
+                                let write_index: u64 = summary.slot_count;
+                                slots[write_index] = MaterializedSlotRow {
                                     offset_bytes: slot_offset,
                                     size_bytes: aligned_size,
                                     init_extent_base: is_extent
                                 };
-                                frame.slot_count = write_index + 1u64;
+                                summary.slot_count = write_index + 1u64;
                                 $cursor_ref = slot_offset + aligned_size;
-                                walk_struct_params(params, param_index + 1u64, cursor_ref, frame)
+                                walk_struct_params(params, param_index + 1u64, cursor_ref, slots, summary)
                             }
                         }
                     }
@@ -263,20 +277,21 @@ public machine plan_materialized_entry_slots(
         raw_sret_size: u64,
         trailing_index: u64,
         cursor_ref: @mutable u64,
-        frame: @mutable MaterializedEntryFrame
+        slots: @mutable [MaterializedSlotRow],
+        summary: @mutable MaterializedEntryFrameSummary
     )
         reaches none
-        requires trailing_count <= 8u64
+        requires trailing_count <= 1000000u64
         requires raw_sret_size <= 1000000u64
         requires trailing_index <= trailing_count
         terminates by trailing_count - trailing_index
     {
-        match trailing_index < trailing_count && frame.ok {
+        match trailing_index < trailing_count && summary.ok {
             false -> {},
             true ->
-                match $cursor_ref > 500000000u64 || frame.slot_count >= MAX_MATERIALIZED_SLOTS {
+                match $cursor_ref > 500000000u64 || summary.slot_count >= slots.length {
                     true -> {
-                        frame.ok = false;
+                        summary.ok = false;
                     },
                     false -> {
                         let slot_offset: u64 = align_up_8($cursor_ref);
@@ -287,22 +302,54 @@ public machine plan_materialized_entry_slots(
                         let aligned_size: u64 = align_up_8(base_size);
                         match slot_offset > 600000000u64 || aligned_size > 2000000u64 {
                             true -> {
-                                frame.ok = false;
+                                summary.ok = false;
                             },
                             false -> {
-                                let write_index: u64 = frame.slot_count;
-                                frame.slots[write_index] = MaterializedSlotRow {
+                                let write_index: u64 = summary.slot_count;
+                                slots[write_index] = MaterializedSlotRow {
                                     offset_bytes: slot_offset,
                                     size_bytes: aligned_size,
                                     init_extent_base: false
                                 };
-                                frame.slot_count = write_index + 1u64;
+                                summary.slot_count = write_index + 1u64;
                                 $cursor_ref = slot_offset + aligned_size;
-                                walk_trailing_sret(trailing_count, raw_sret_size, trailing_index + 1u64, cursor_ref, frame)
+                                walk_trailing_sret(trailing_count, raw_sret_size, trailing_index + 1u64, cursor_ref, slots, summary)
                             }
                         }
                     }
                 }
+        }
+    }
+}
+
+public machine plan_materialized_entry_slots(
+    struct_params: @[StructuralParamLayoutSpec],
+    trailing_addr_param_count: u64,
+    sret_size_bytes: u64,
+    output: @mutable MaterializedEntryFrame
+)
+    reaches none
+    requires trailing_addr_param_count <= 8u64
+    requires sret_size_bytes <= 1000000u64
+{
+    match struct_params.length > MAX_MATERIALIZED_SLOTS {
+        true -> {
+            output.ok = false;
+            output.slot_count = 0u64;
+            output.frame_bytes = 0u64;
+        },
+        false -> {
+            mutable summary: MaterializedEntryFrameSummary;
+            plan_materialized_entry_slots_into(
+                struct_params,
+                trailing_addr_param_count,
+                sret_size_bytes,
+                @mutable output.slots[0u64..MAX_MATERIALIZED_SLOTS],
+                @mutable summary
+            );
+            output.ok = summary.ok;
+            output.slot_count = summary.slot_count;
+            output.frame_bytes = summary.frame_bytes;
         }
     }
 }
@@ -369,6 +416,205 @@ public machine partition_component_core_imports(
     }
 }
 
+public machine toposort_wit_records_csr(
+    record_ids: @[u64],
+    dep_starts: @[u64],
+    dep_counts: @[u64],
+    dep_ids: @[u64],
+    out_emitted_order: @mutable [u64],
+    out_summary: @mutable WitRecordTopoSummary
+)
+    reaches none
+{
+    out_summary.emitted_count = 0u64;
+    match dep_starts.length != record_ids.length || dep_counts.length != record_ids.length {
+        true -> {
+            out_summary.status = TOPO_ERR_INVALID_DEPS;
+        },
+        false ->
+            match record_ids.length > out_emitted_order.length {
+                true -> {
+                    out_summary.status = TOPO_ERR_CAPACITY;
+                },
+                false ->
+                    match validate_dep_ranges(dep_starts, dep_counts, dep_ids.length, 0u64) {
+                        false -> {
+                            out_summary.status = TOPO_ERR_INVALID_DEPS;
+                        },
+                        true -> {
+                            let total_count: u64 = record_ids.length;
+                            out_summary.status = TOPO_OK;
+                            run_rounds(record_ids, dep_starts, dep_counts, dep_ids, total_count, out_emitted_order, out_summary, total_count);
+                        }
+                    }
+            }
+    };
+
+    machine validate_dep_ranges(
+        starts: @[u64],
+        counts: @[u64],
+        dep_pool_length: u64,
+        record_index: u64
+    ) -> bool
+        reaches none
+        requires starts.length == counts.length
+        requires record_index <= starts.length
+        terminates by starts.length - record_index
+    {
+        match record_index < starts.length {
+            false -> true,
+            true -> {
+                let dep_start: u64 = starts[record_index];
+                let dep_count: u64 = counts[record_index];
+                match dep_start <= dep_pool_length && dep_count <= dep_pool_length - dep_start {
+                    false -> false,
+                    true -> validate_dep_ranges(starts, counts, dep_pool_length, record_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_emitted(
+        emitted_order: @[u64],
+        bounded_emitted: u64,
+        target_id: u64,
+        emitted_index: u64
+    ) -> bool
+        reaches none
+        requires bounded_emitted <= emitted_order.length
+        requires emitted_index <= bounded_emitted
+        terminates by bounded_emitted - emitted_index
+    {
+        match emitted_index < bounded_emitted {
+            false -> false,
+            true ->
+                match emitted_order[emitted_index] == target_id {
+                    true -> true,
+                    false -> is_emitted(emitted_order, bounded_emitted, target_id, emitted_index + 1u64)
+                }
+        }
+    }
+
+    machine all_deps_emitted(
+        deps: @[u64],
+        dep_start: u64,
+        dep_count: u64,
+        dep_index: u64,
+        emitted_order: @[u64],
+        bounded_emitted: u64
+    ) -> bool
+        reaches none
+        requires dep_start <= deps.length
+        requires dep_count <= deps.length - dep_start
+        requires dep_index <= dep_count
+        requires bounded_emitted <= emitted_order.length
+        terminates by dep_count - dep_index
+    {
+        match dep_index < dep_count {
+            false -> true,
+            true ->
+                match is_emitted(emitted_order, bounded_emitted, deps[dep_start + dep_index], 0u64) {
+                    false -> false,
+                    true -> all_deps_emitted(deps, dep_start, dep_count, dep_index + 1u64, emitted_order, bounded_emitted)
+                }
+        }
+    }
+
+    machine scan_one_round(
+        ids: @[u64],
+        starts: @[u64],
+        counts: @[u64],
+        deps: @[u64],
+        total_count: u64,
+        record_index: u64,
+        emitted_order: @mutable [u64],
+        summary: @mutable WitRecordTopoSummary,
+        progressed_ref: @mutable bool
+    )
+        reaches none
+        requires total_count <= ids.length
+        requires total_count <= starts.length
+        requires total_count <= counts.length
+        requires total_count <= emitted_order.length
+        requires record_index <= total_count
+        terminates by total_count - record_index
+    {
+        match record_index < total_count {
+            false -> {},
+            true -> {
+                let record_id: u64 = ids[record_index];
+                let dep_start: u64 = starts[record_index];
+                let dep_count: u64 = counts[record_index];
+                let bounded_emitted: u64 = match summary.emitted_count <= emitted_order.length {
+                    true -> summary.emitted_count,
+                    false -> emitted_order.length
+                };
+                match !is_emitted(emitted_order[0u64..bounded_emitted], bounded_emitted, record_id, 0u64) {
+                    true ->
+                        match dep_start <= deps.length && dep_count <= deps.length - dep_start {
+                            false -> {
+                                summary.status = TOPO_ERR_INVALID_DEPS;
+                            },
+                            true ->
+                                match all_deps_emitted(deps, dep_start, dep_count, 0u64, emitted_order[0u64..bounded_emitted], bounded_emitted) {
+                                    true ->
+                                        match bounded_emitted < emitted_order.length {
+                                            true -> {
+                                                emitted_order[bounded_emitted] = record_id;
+                                                summary.emitted_count = bounded_emitted + 1u64;
+                                                $progressed_ref = true;
+                                            },
+                                            false -> {}
+                                        },
+                                    false -> {}
+                                }
+                        },
+                    false -> {}
+                };
+                scan_one_round(ids, starts, counts, deps, total_count, record_index + 1u64, emitted_order, summary, progressed_ref)
+            }
+        }
+    }
+
+    machine run_rounds(
+        ids: @[u64],
+        starts: @[u64],
+        counts: @[u64],
+        deps: @[u64],
+        total_count: u64,
+        emitted_order: @mutable [u64],
+        summary: @mutable WitRecordTopoSummary,
+        remaining_rounds: u64
+    )
+        reaches none
+        requires total_count <= ids.length
+        requires total_count <= starts.length
+        requires total_count <= counts.length
+        requires total_count <= emitted_order.length
+        terminates by remaining_rounds
+    {
+        match summary.emitted_count >= total_count {
+            true -> {},
+            false ->
+                match remaining_rounds == 0u64 {
+                    true -> {
+                        summary.status = TOPO_ERR_CYCLE;
+                    },
+                    false -> {
+                        mutable progressed: bool = false;
+                        scan_one_round(ids, starts, counts, deps, total_count, 0u64, emitted_order, summary, @mutable progressed);
+                        match !progressed {
+                            true -> {
+                                summary.status = TOPO_ERR_CYCLE;
+                            },
+                            false -> run_rounds(ids, starts, counts, deps, total_count, emitted_order, summary, remaining_rounds - 1u64)
+                        }
+                    }
+                }
+        }
+    }
+}
+
 public machine toposort_wit_records(
     records: @[WitRecordNode],
     output: @mutable WitRecordTopoResult
@@ -386,152 +632,116 @@ public machine toposort_wit_records(
                     output.status = TOPO_ERR_INVALID_DEPS;
                 },
                 true -> {
-                    let total: u64 = records.length;
-                    output.status = TOPO_OK;
-                    run_rounds(records, total, output, total);
+                    let total_count: u64 = records.length;
+                    mutable record_ids: [u64; 16];
+                    mutable dep_starts: [u64; 16];
+                    mutable dep_counts: [u64; 16];
+                    mutable dep_ids: [u64; 64];
+                    mutable flat_dep_count: u64 = 0u64;
+                    flatten_records(
+                        records,
+                        0u64,
+                        @mutable record_ids[0u64..16u64],
+                        @mutable dep_starts[0u64..16u64],
+                        @mutable dep_counts[0u64..16u64],
+                        @mutable dep_ids[0u64..64u64],
+                        @mutable flat_dep_count
+                    );
+                    let dep_pool_used: u64 = match flat_dep_count <= 64u64 {
+                        true -> flat_dep_count,
+                        false -> 64u64
+                    };
+                    mutable summary: WitRecordTopoSummary;
+                    toposort_wit_records_csr(
+                        record_ids[0u64..total_count],
+                        dep_starts[0u64..total_count],
+                        dep_counts[0u64..total_count],
+                        dep_ids[0u64..dep_pool_used],
+                        @mutable output.emitted_order[0u64..MAX_WIT_RECORDS],
+                        @mutable summary
+                    );
+                    output.status = summary.status;
+                    output.emitted_count = summary.emitted_count;
                 }
             }
     };
 
     machine validate_dep_counts(
         rows: @[WitRecordNode],
-        cursor: u64
+        record_index: u64
     ) -> bool
         reaches none
-        requires cursor <= rows.length
-        terminates by rows.length - cursor
+        requires record_index <= rows.length
+        terminates by rows.length - record_index
     {
-        match cursor < rows.length {
+        match record_index < rows.length {
             false -> true,
             true ->
-                match rows[cursor].dependency_count <= 4u64 {
+                match rows[record_index].dependency_count <= 4u64 {
                     false -> false,
-                    true -> validate_dep_counts(rows, cursor + 1u64)
+                    true -> validate_dep_counts(rows, record_index + 1u64)
                 }
         }
     }
 
-    machine is_emitted(
-        result: @WitRecordTopoResult,
-        bounded_emitted: u64,
-        target_id: u64,
-        cursor: u64
-    ) -> bool
-        reaches none
-        requires bounded_emitted <= MAX_WIT_RECORDS
-        requires cursor <= bounded_emitted
-        terminates by bounded_emitted - cursor
-    {
-        match cursor < bounded_emitted {
-            false -> false,
-            true ->
-                match result.emitted_order[cursor] == target_id {
-                    true -> true,
-                    false -> is_emitted(result, bounded_emitted, target_id, cursor + 1u64)
-                }
-        }
-    }
-
-    machine all_deps_emitted(
-        dep_ids: @[u64],
+    machine copy_record_deps(
+        source_deps: @[u64],
         dep_count: u64,
         dep_index: u64,
-        result: @WitRecordTopoResult,
-        bounded_emitted: u64
-    ) -> bool
+        dest_deps: @mutable [u64],
+        write_cursor_ref: @mutable u64
+    )
         reaches none
-        requires dep_count <= dep_ids.length
+        requires dep_count <= source_deps.length
         requires dep_index <= dep_count
-        requires bounded_emitted <= MAX_WIT_RECORDS
         terminates by dep_count - dep_index
     {
         match dep_index < dep_count {
-            false -> true,
-            true ->
-                match is_emitted(result, bounded_emitted, dep_ids[dep_index], 0u64) {
-                    false -> false,
-                    true -> all_deps_emitted(dep_ids, dep_count, dep_index + 1u64, result, bounded_emitted)
-                }
-        }
-    }
-
-    machine scan_one_round(
-        rows: @[WitRecordNode],
-        total_count: u64,
-        row_index: u64,
-        result: @mutable WitRecordTopoResult,
-        progressed_ref: @mutable bool
-    )
-        reaches none
-        requires total_count <= rows.length
-        requires total_count <= MAX_WIT_RECORDS
-        requires row_index <= total_count
-        terminates by total_count - row_index
-    {
-        match row_index < total_count {
             false -> {},
             true -> {
-                let row: WitRecordNode = rows[row_index];
-                let bounded_emitted: u64 = match result.emitted_count <= MAX_WIT_RECORDS {
-                    true -> result.emitted_count,
-                    false -> MAX_WIT_RECORDS
-                };
-                match !is_emitted(result, bounded_emitted, row.record_id, 0u64) {
-                    true ->
-                        match row.dependency_count <= 4u64 {
-                            false -> {
-                                result.status = TOPO_ERR_INVALID_DEPS;
-                            },
-                            true ->
-                                match all_deps_emitted(@row.dependency_ids[..], row.dependency_count, 0u64, result, bounded_emitted) {
-                                    true ->
-                                        match bounded_emitted < MAX_WIT_RECORDS {
-                                            true -> {
-                                                result.emitted_order[bounded_emitted] = row.record_id;
-                                                result.emitted_count = bounded_emitted + 1u64;
-                                                $progressed_ref = true;
-                                            },
-                                            false -> {}
-                                        },
-                                    false -> {}
-                                }
-                        },
+                let write_index: u64 = $write_cursor_ref;
+                match write_index < dest_deps.length {
+                    true -> {
+                        dest_deps[write_index] = source_deps[dep_index];
+                        $write_cursor_ref = write_index + 1u64;
+                    },
                     false -> {}
                 };
-                scan_one_round(rows, total_count, row_index + 1u64, result, progressed_ref)
+                copy_record_deps(source_deps, dep_count, dep_index + 1u64, dest_deps, write_cursor_ref)
             }
         }
     }
 
-    machine run_rounds(
+    machine flatten_records(
         rows: @[WitRecordNode],
-        total_count: u64,
-        result: @mutable WitRecordTopoResult,
-        remaining_rounds: u64
+        record_index: u64,
+        out_ids: @mutable [u64],
+        out_starts: @mutable [u64],
+        out_counts: @mutable [u64],
+        out_deps: @mutable [u64],
+        write_cursor_ref: @mutable u64
     )
         reaches none
-        requires total_count <= rows.length
-        requires total_count <= MAX_WIT_RECORDS
-        terminates by remaining_rounds
+        requires rows.length <= out_ids.length
+        requires rows.length <= out_starts.length
+        requires rows.length <= out_counts.length
+        requires record_index <= rows.length
+        terminates by rows.length - record_index
     {
-        match result.emitted_count >= total_count {
-            true -> {},
-            false ->
-                match remaining_rounds == 0u64 {
-                    true -> {
-                        result.status = TOPO_ERR_CYCLE;
-                    },
-                    false -> {
-                        mutable progressed: bool = false;
-                        scan_one_round(rows, total_count, 0u64, result, @mutable progressed);
-                        match !progressed {
-                            true -> {
-                                result.status = TOPO_ERR_CYCLE;
-                            },
-                            false -> run_rounds(rows, total_count, result, remaining_rounds - 1u64)
-                        }
-                    }
-                }
+        match record_index < rows.length {
+            false -> {},
+            true -> {
+                let row: WitRecordNode = rows[record_index];
+                let bounded_deps: u64 = match row.dependency_count <= 4u64 {
+                    true -> row.dependency_count,
+                    false -> 4u64
+                };
+                out_ids[record_index] = row.record_id;
+                out_starts[record_index] = $write_cursor_ref;
+                out_counts[record_index] = bounded_deps;
+                copy_record_deps(@row.dependency_ids[..], bounded_deps, 0u64, out_deps, write_cursor_ref);
+                flatten_records(rows, record_index + 1u64, out_ids, out_starts, out_counts, out_deps, write_cursor_ref)
+            }
         }
     }
 }
