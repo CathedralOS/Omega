@@ -144,3 +144,138 @@ public machine test_wired_all_forbidden_root_chains_entrypoints()
     assert_true(roots.count == 0u8);
     assert_true(|entrypoints|::forbidden_root_chains_classify_interval(-1i64, 0i64, roots) == |ifr|::INTERVAL_SAFE);
 }
+
+public machine test_unbounded_chains_and_full_i64_range()
+    satisfies BoundedForbiddenRootChainsTests::run
+    crashes? Trap
+{
+    // 1. Evidence length past 8-step cap AND past old mod-32 wrap (20 literal steps => 40, not 8!).
+    mutable lits20: [bool; 20];
+    fill_true_20(@mutable lits20[..], 0u64);
+    let ev_len: |frc|::EvidenceLenResult = |entrypoints|::forbidden_root_chains_expected_evidence_len_slice(@lits20[..]);
+    assert_true(ev_len.ok && ev_len.len == 40u64);
+
+    // 2. 12-step divisor solve & dividend eval past 8-step cap AND past old +-10000 / +-1000 numeric caps!
+    // Forward chain (12 steps): (((((((((((root + 100000) * 2) - 50000) + 1) ... )
+    // Simple reversible 12-step chain: 10x (+ 1000000), then * 3, then - 6000000.
+    // Reversed for solver: [Sub 6000000, Mul 3, Add 1000000 x 10].
+    // Forward at root = 2000000: ((2000000 + 10000000) * 3) - 6000000 = 36000000 - 6000000 = 30000000!
+    // Solve target = 30000000 => root = 2000000!
+    // Solve target = 30000001 => (36000001 / 3) not divisible => SOLVE_REFUTED!
+    let ops12: [u64; 12] = [
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_MUL,
+        |frc|::BIN_SUB
+    ];
+    let lits12: [i64; 12] = [
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        3i64,
+        6000000i64
+    ];
+    let rev_ops12: [u64; 12] = [
+        |frc|::BIN_SUB,
+        |frc|::BIN_MUL,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD,
+        |frc|::BIN_ADD
+    ];
+    let rev_lits12: [i64; 12] = [
+        6000000i64,
+        3i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64,
+        1000000i64
+    ];
+
+    let fwd_ev: |frc|::EvalResult = |entrypoints|::forbidden_root_chains_eval_dividend_slices(@ops12[..], @lits12[..], 2000000i64);
+    assert_true(fwd_ev.ok && fwd_ev.value == 30000000i64);
+    let rev_sol: |frc|::SolveResult = |entrypoints|::forbidden_root_chains_solve_divisor_slices(@rev_ops12[..], @rev_lits12[..], 30000000i64);
+    assert_true(rev_sol.kind == |frc|::SOLVE_ROOT && rev_sol.root_val == 2000000i64);
+    let rev_ref: |frc|::SolveResult = |entrypoints|::forbidden_root_chains_solve_divisor_slices(@rev_ops12[..], @rev_lits12[..], 30000001i64);
+    assert_true(rev_ref.kind == |frc|::SOLVE_REFUTED);
+
+    // Negative twin A: true i64 overflow (i64::MAX + 1 or i64::MIN / -1) fails closed (`SOLVE_NONE` / `!ok`).
+    let ovf_ops: [u64; 1] = [|frc|::BIN_ADD];
+    let ovf_lits: [i64; 1] = [1i64];
+    assert_true(!|entrypoints|::forbidden_root_chains_eval_dividend_slices(@ovf_ops[..], @ovf_lits[..], 9223372036854775807i64).ok);
+    let mul_m1_ops: [u64; 1] = [|frc|::BIN_MUL];
+    let mul_m1_lits: [i64; 1] = [-1i64];
+    let min_div_m1: |frc|::SolveResult = |entrypoints|::forbidden_root_chains_solve_divisor_slices(
+        @mul_m1_ops[..],
+        @mul_m1_lits[..],
+        -9223372036854775807i64 - 1i64
+    );
+    assert_true(min_div_m1.kind == |frc|::SOLVE_NONE);
+    // Negative twin B: mismatched ops/lits slice lengths fail closed.
+    assert_true(|entrypoints|::forbidden_root_chains_solve_divisor_slices(@rev_ops12[..], @rev_lits12[0u64..11u64], 0i64).kind == |frc|::SOLVE_NONE);
+    assert_true(!|entrypoints|::forbidden_root_chains_eval_dividend_slices(@ops12[..], @lits12[0u64..11u64], 0i64).ok);
+
+    // 3. Full i64 interval verdict past old +-1000000 cap (e.g. [i64::MIN, i64::MIN + 1] with 2 forbidden roots!).
+    let i64_min: i64 = -9223372036854775807i64 - 1i64;
+    let extreme_roots: |ifr|::InlineForbiddenRoots = |entrypoints|::forbidden_root_chains_collect_inline_roots(
+        i64_min,
+        i64_min + 1i64,
+        true,
+        i64_min,
+        true,
+        i64_min + 1i64,
+        i64_min,
+        i64_min
+    );
+    assert_true(extreme_roots.count == 2u8);
+    assert_true(|entrypoints|::forbidden_root_chains_classify_interval(i64_min, i64_min + 1i64, extreme_roots) == |ifr|::INTERVAL_ALL_FORBIDDEN);
+    // Negative twin: invalid InlineForbiddenRoots.count > 2 fails closed to INTERVAL_PARTIALLY_UNSAFE.
+    let bad_set: |ifr|::InlineForbiddenRoots = |ifr|::InlineForbiddenRoots { roots: [0i64, 1i64], count: 3u8 };
+    assert_true(|entrypoints|::forbidden_root_chains_classify_interval(0i64, 2i64, bad_set) == |ifr|::INTERVAL_PARTIALLY_UNSAFE);
+
+    // Branch classification through facade.
+    assert_true(|entrypoints|::forbidden_root_chains_classify_branches(rev_sol, rev_ref, 0i64, 1000i64, i64_min, 9223372036854775807i64, false, 0i64) == |frc|::VERDICT_SAFE_REFUTED_OR_OUTSIDE);
+
+    machine fill_true_20(
+        buf: @mutable [bool],
+        idx: u64
+    )
+        requires buf.length == 20u64 && idx <= 20u64
+        terminates by 20u64 - idx
+    {
+        transition idx == 20u64 {
+            true -> {},
+            false -> {
+                buf[idx] = true;
+                fill_true_20(buf, idx + 1u64)
+            }
+        }
+    }
+}

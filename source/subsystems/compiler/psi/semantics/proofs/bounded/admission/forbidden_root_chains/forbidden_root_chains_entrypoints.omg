@@ -10,6 +10,41 @@ public machine forbidden_root_chains_encode_disjunct_3(
     |chains|::encode_disjunct_3(disjunct_index)
 }
 
+public machine forbidden_root_chains_expected_evidence_len_slice(
+    has_literal: @[bool]
+) -> |chains|::EvidenceLenResult {
+    |chains|::expected_branch_evidence_len_slice(has_literal)
+}
+
+public machine forbidden_root_chains_solve_divisor_slices(
+    rev_ops: @[u64],
+    rev_lits: @[i64],
+    target_val: i64
+) -> |chains|::SolveResult {
+    |chains|::solve_divisor_chain_slices(rev_ops, rev_lits, target_val)
+}
+
+public machine forbidden_root_chains_eval_dividend_slices(
+    ops: @[u64],
+    lits: @[i64],
+    root_val: i64
+) -> |chains|::EvalResult {
+    |chains|::eval_dividend_chain_slices(ops, lits, root_val)
+}
+
+public machine forbidden_root_chains_classify_branches(
+    zero_solve: |chains|::SolveResult,
+    minus_one_solve: |chains|::SolveResult,
+    lo: i64,
+    hi: i64,
+    carrier_min: i64,
+    carrier_max: i64,
+    dividend_at_m1_ok: bool,
+    dividend_at_m1: i64
+) -> u64 {
+    |chains|::classify_forbidden_root_branches(zero_solve, minus_one_solve, lo, hi, carrier_min, carrier_max, dividend_at_m1_ok, dividend_at_m1)
+}
+
 public machine forbidden_root_chains_solve_divisor(
     rev_ops: [u64; 8],
     rev_lits: [i64; 8],

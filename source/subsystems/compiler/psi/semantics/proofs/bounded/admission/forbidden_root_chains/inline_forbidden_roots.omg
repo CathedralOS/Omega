@@ -71,10 +71,10 @@ public machine classify_forbidden_roots_interval(
     match set.count == 0u8 {
         true -> INTERVAL_SAFE,
         false ->
-            match lo <= hi && lo >= -1000000i64 && hi <= 1000000i64 {
+            match lo <= hi && set.count <= 2u8 {
                 true -> {
-                    let span: i64 = (hi - lo) + 1i64;
-                    let cnt: i64 = set.count as i64;
+                    let span: i128 = ((hi as i128) - (lo as i128)) + 1i128;
+                    let cnt: i128 = set.count as i128;
                     match span == cnt {
                         true -> INTERVAL_ALL_FORBIDDEN,
                         false -> INTERVAL_PARTIALLY_UNSAFE
