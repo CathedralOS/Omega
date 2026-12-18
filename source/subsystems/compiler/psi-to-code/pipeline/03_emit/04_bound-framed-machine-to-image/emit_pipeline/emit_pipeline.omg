@@ -110,7 +110,8 @@ const ARM64_OPC_ORR_W_BIT16: u32 = 839909376u32; // 0x3210_0000 (ORR Wd, Wn, #0x
 const ARM64_OPC_UXTB_W: u32 = 1392516096u32; // 0x5300_1C00 (UBFM Wd, Wn, #0, #7)
 const ARM64_OPC_UXTH_W: u32 = 1392524288u32; // 0x5300_3C00 (UBFM Wd, Wn, #0, #15)
 
-const MAX_BRANCH_PATCHES: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS;
+// Two outgoing edges per block plus the transfer from the prologue.
+const MAX_BRANCH_PATCHES: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64;
 const MAX_CALL_PATCHES: u64 = |bound_ir|::MAX_BOUND_FUNCTIONS;
 const PATCH_X86_REL32: u8 = 1u8;
 const PATCH_ARM64_B26: u8 = 2u8;
@@ -6141,6 +6142,29 @@ machine emit_x86_jcc_target(
     }
 }
 
+machine emit_jump_target(
+    text_store: @mutable [u8],
+    target_arch: u8,
+    emitted_block_count: u64,
+    target_block: u64,
+    text_len: u64,
+    workspace: @mutable EmitScratch
+) -> u64
+    requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS
+{
+    transition {
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 -> emit_x86_jmp_target(text_store, emitted_block_count, target_block, text_len, workspace),
+        target_arch == |bound_ir|::BOUND_ARCH_AARCH64 -> {
+            let next_len: u64 = append_u32_le_text(ARM64_OPC_B, text_len, text_store);
+            match next_len <= REL32_SPAN && record_branch_patch(workspace, text_len, target_block, PATCH_ARM64_B26, 0u8) {
+                true -> next_len,
+                false -> INVALID_OFFSET
+            }
+        },
+        _ -> INVALID_OFFSET
+    }
+}
+
 machine encode_terminator(
     text_store: @mutable [u8],
     target_arch: u8,
@@ -6173,51 +6197,23 @@ machine encode_terminator(
                         text_len: cursor.text_len,
                         encoded_count: cursor.encoded_count +% 1u64
                     },
-                false ->
-                    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                        true -> {
-                            let next_len: u64 = emit_x86_jmp_target(text_store, emitted_block_count, term.taken_target_block, cursor.text_len, workspace);
-                            match next_len <= REL32_SPAN {
-                                true -> EncodeCursor {
-                                        status: EMIT_OK,
-                                        site: 0u64,
-                                        text_len: next_len,
-                                        encoded_count: cursor.encoded_count +% 1u64
-                                    },
-                                false -> EncodeCursor {
-                                        status: EMIT_REFUSAL_CODE_ENCODING,
-                                        site: site,
-                                        text_len: 0u64,
-                                        encoded_count: cursor.encoded_count
-                                    }
+                false -> {
+                    let next_len: u64 = emit_jump_target(text_store, target_arch, emitted_block_count, term.taken_target_block, cursor.text_len, workspace);
+                    match next_len <= REL32_SPAN {
+                        true -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
                             }
-                        },
-                        false -> {
-                            let patch_off: u64 = cursor.text_len;
-                            let next_len: u64 = append_u32_le_text(ARM64_OPC_B, cursor.text_len, text_store);
-                            let recorded: bool = next_len <= REL32_SPAN && record_branch_patch(
-                                workspace,
-                                patch_off,
-                                term.taken_target_block,
-                                PATCH_ARM64_B26,
-                                0u8
-                            );
-                            match recorded {
-                                true -> EncodeCursor {
-                                        status: EMIT_OK,
-                                        site: 0u64,
-                                        text_len: next_len,
-                                        encoded_count: cursor.encoded_count +% 1u64
-                                    },
-                                false -> EncodeCursor {
-                                        status: EMIT_REFUSAL_CODE_ENCODING,
-                                        site: site,
-                                        text_len: 0u64,
-                                        encoded_count: cursor.encoded_count
-                                    }
-                            }
-                        }
                     }
+                }
             }
         },
         kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH -> {
@@ -7221,7 +7217,7 @@ machine emit_hosted_image(
                 let func: |bound_ir|::BoundFunctionEntry = prog.functions[fn_index];
                 let bstart: u64 = func.blocks_start;
                 let blen: u64 = func.blocks_len;
-                transition fn_index >= |bound_ir|::MAX_BOUND_FUNCTIONS - base || blen == 0u64 || bstart > |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart
+                transition fn_index >= |bound_ir|::MAX_BOUND_FUNCTIONS - base || blen == 0u64 || bstart >= |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart
                         || bstart > prog.block_count || blen > prog.block_count - bstart {
                     true -> EncodeCursor {
                             status: EMIT_REFUSAL_INVALID_SPAN,
@@ -7273,7 +7269,7 @@ machine emit_hosted_image(
                                     cursor.text_len,
                                     ws
                                 );
-                                let after_pro: u64 = emit_parameter_moves(
+                                let after_parameters: u64 = emit_parameter_moves(
                                     text_store,
                                     prog,
                                     fn_index,
@@ -7283,6 +7279,12 @@ machine emit_hosted_image(
                                     saved_entry,
                                     ws
                                 );
+                                // Calls and process startup must enter through the frame setup.
+                                // Only fall through when the first layout block is the declared entry.
+                                let after_pro: u64 = match after_parameters > REL32_SPAN || prog.blocks[bstart].block_id == func.entry_block_id {
+                                    true -> after_parameters,
+                                    false -> emit_jump_target(text_store, prog.target_arch, 0, func.entry_block_id, after_parameters, ws)
+                                };
                                 transition after_pro > REL32_SPAN {
                                     true ->
                                         EncodeCursor {
