@@ -103,6 +103,15 @@ public data ProjectedRow [copy] {
     audit: bool;
 }
 
+public data RowSliceBuilder [copy] {
+    limits: RowLimits;
+    expected_count: u64;
+    acceptance_only: bool;
+    row_count: u64;
+    owned_bytes: u64;
+    sequence_elements: u64;
+}
+
 public data RowBuilder [copy] {
     limits: RowLimits;
     expected_count: u64;
@@ -208,15 +217,59 @@ machine empty_row(
     }
 }
 
-public machine builder_init(
+machine checked_mul_loop(
+    a: u64,
+    b: u64,
+    acc: u64
+) -> CountResult
+    terminates by b
+{
+    transition b == 0u64 {
+        true -> CountResult { ok: true, total: acc },
+        false -> {
+            let need_add: bool = (b & 1u64) != 0u64;
+            let next_b: u64 = b / 2u64;
+            transition need_add && acc > MAX_U64 - a {
+                true -> CountResult { ok: false, total: 0u64 },
+                false -> {
+                    let next_acc: u64 = match need_add {
+                        true -> acc + a,
+                        false -> acc
+                    };
+                    transition next_b == 0u64 {
+                        true -> CountResult { ok: true, total: next_acc },
+                        false -> {
+                            transition a > MAX_U64 - a {
+                                true -> CountResult { ok: false, total: 0u64 },
+                                false -> checked_mul_loop(a + a, next_b, next_acc)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> CountResult {
+    transition a == 0u64 || b == 0u64 {
+        true -> CountResult { ok: true, total: 0u64 },
+        false -> checked_mul_loop(a, b, 0u64)
+    }
+}
+
+public machine row_slice_builder_init(
     limits: RowLimits,
     expected_count: u64,
     acceptance_only: bool,
-    out: @mutable RowBuilder
+    rows_capacity: u64,
+    out: @mutable RowSliceBuilder
 ) -> u8
-    ensures out.row_count <= MAX_ROWS
+    ensures out.row_count == 0u64
 {
-    let zero: ProjectedRow = empty_row();
     out.limits = RowLimits {
         maximum_rows: 0u64,
         maximum_owned_bytes: 0u64,
@@ -228,6 +281,37 @@ public machine builder_init(
     out.row_count = 0u64;
     out.owned_bytes = 0u64;
     out.sequence_elements = 0u64;
+    match expected_count > limits.maximum_rows || expected_count > rows_capacity {
+        true -> ERR_ROW_COUNT_CEILING,
+        false -> {
+            let table_res: CountResult = checked_mul_u64(expected_count, limits.row_slot_bytes);
+            match table_res.ok {
+                false -> ERR_OVERFLOW,
+                true ->
+                    match table_res.total > limits.maximum_owned_bytes {
+                        true -> ERR_OWNED_BYTES_EXCEEDED,
+                        false -> {
+                            out.limits = limits;
+                            out.expected_count = expected_count;
+                            out.acceptance_only = acceptance_only;
+                            out.owned_bytes = table_res.total;
+                            ERR_OK
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine builder_init(
+    limits: RowLimits,
+    expected_count: u64,
+    acceptance_only: bool,
+    out: @mutable RowBuilder
+) -> u8
+    ensures out.row_count <= MAX_ROWS
+{
+    let zero: ProjectedRow = empty_row();
     out.rows = [
         zero,
         zero,
@@ -246,26 +330,15 @@ public machine builder_init(
         zero,
         zero
     ];
-    match expected_count > limits.maximum_rows || expected_count > MAX_ROWS {
-        true -> ERR_ROW_COUNT_CEILING,
-        false ->
-            match limits.row_slot_bytes > MAX_U64 / MAX_ROWS {
-                true -> ERR_OVERFLOW,
-                false -> {
-                    let table_bytes: u64 = expected_count * limits.row_slot_bytes;
-                    match table_bytes > limits.maximum_owned_bytes {
-                        true -> ERR_OWNED_BYTES_EXCEEDED,
-                        false -> {
-                            out.limits = limits;
-                            out.expected_count = expected_count;
-                            out.acceptance_only = acceptance_only;
-                            out.owned_bytes = table_bytes;
-                            ERR_OK
-                        }
-                    }
-                }
-            }
-    }
+    mutable sb: RowSliceBuilder;
+    let err: u8 = row_slice_builder_init(limits, expected_count, acceptance_only, MAX_ROWS, @mutable sb);
+    out.limits = sb.limits;
+    out.expected_count = sb.expected_count;
+    out.acceptance_only = sb.acceptance_only;
+    out.row_count = sb.row_count;
+    out.owned_bytes = sb.owned_bytes;
+    out.sequence_elements = sb.sequence_elements;
+    err
 }
 
 machine checked_add_bounded(
@@ -285,9 +358,10 @@ machine checked_add_bounded(
     }
 }
 
-// 1:1 port of `Builder::push` budget charging and measure/emit agreement.
-public machine builder_push(
-    b: @mutable RowBuilder,
+// Unbounded caller-slice port of `Builder::push` budget charging and measure/emit agreement.
+public machine row_slice_builder_push(
+    b: @mutable RowSliceBuilder,
+    rows: @mutable [ProjectedRow],
     kind: u8,
     initial: bool,
     audit: bool,
@@ -299,16 +373,16 @@ public machine builder_push(
     emitted_text: u64,
     elements_used: u64
 ) -> u8
-    requires b.row_count <= MAX_ROWS
-    ensures b.row_count <= MAX_ROWS
+    requires b.row_count <= rows.length
+    ensures b.row_count <= rows.length
 {
     match !is_valid_row_kind(kind) {
         true -> ERR_UNKNOWN_KIND,
         false ->
             match b.acceptance_only && !retained_in_acceptance(kind, initial) {
                 true -> ERR_OK,
-                false ->
-                    match b.row_count >= b.expected_count || b.row_count >= MAX_ROWS {
+                false -> {
+                    transition b.row_count >= b.expected_count || b.row_count >= rows.length {
                         true -> ERR_ROW_COUNT_CEILING,
                         false -> {
                             let elem_res: CountResult = checked_add_bounded(b.sequence_elements, elements_used, b.limits.maximum_sequence_elements);
@@ -328,7 +402,7 @@ public machine builder_push(
                                                         false -> ERR_OWNED_BYTES_EXCEEDED,
                                                         true -> {
                                                             let idx: u64 = b.row_count;
-                                                            b.rows[idx] = ProjectedRow {
+                                                            rows[idx] = ProjectedRow {
                                                                 kind: kind,
                                                                 schema: PACKAGE_POLICY_BASELINE_VERSION,
                                                                 key_id: key_id,
@@ -350,8 +424,54 @@ public machine builder_push(
                             }
                         }
                     }
+                }
             }
     }
+}
+
+// 1:1 port of `Builder::push` budget charging and measure/emit agreement.
+public machine builder_push(
+    b: @mutable RowBuilder,
+    kind: u8,
+    initial: bool,
+    audit: bool,
+    key_id: u64,
+    key_bytes: u64,
+    measured_binary: u64,
+    emitted_binary: u64,
+    measured_text: u64,
+    emitted_text: u64,
+    elements_used: u64
+) -> u8
+    requires b.row_count <= MAX_ROWS
+    ensures b.row_count <= MAX_ROWS
+{
+    mutable sb: RowSliceBuilder = RowSliceBuilder {
+        limits: b.limits,
+        expected_count: b.expected_count,
+        acceptance_only: b.acceptance_only,
+        row_count: b.row_count,
+        owned_bytes: b.owned_bytes,
+        sequence_elements: b.sequence_elements
+    };
+    let err: u8 = row_slice_builder_push(
+        @mutable sb,
+        @mutable b.rows[..],
+        kind,
+        initial,
+        audit,
+        key_id,
+        key_bytes,
+        measured_binary,
+        emitted_binary,
+        measured_text,
+        emitted_text,
+        elements_used
+    );
+    b.row_count = sb.row_count;
+    b.owned_bytes = sb.owned_bytes;
+    b.sequence_elements = sb.sequence_elements;
+    err
 }
 
 machine row_less(
@@ -368,44 +488,41 @@ machine row_same_coord(
     a.kind == b.kind && a.key_id == b.key_id
 }
 
-machine is_strictly_sorted_loop(
-    rows: [ProjectedRow; 16],
-    index: u64,
-    remaining: u64
+machine is_strictly_sorted_slice_loop(
+    rows: @[ProjectedRow],
+    index: u64
 ) -> bool
-    requires index <= 15u64
-    requires remaining <= 15u64
-    requires index + remaining <= 15u64
-    terminates by remaining
+    requires index >= 1u64 && index <= rows.length
+    terminates by rows.length - index
 {
-    match remaining {
-        0u64 -> true,
-        _ ->
-            match row_less(rows[index], rows[index + 1u64]) {
+    transition index < rows.length {
+        false -> true,
+        true ->
+            match row_less(rows[index - 1u64], rows[index]) {
                 false -> false,
-                true -> is_strictly_sorted_loop(rows, index + 1u64, remaining - 1u64)
+                true -> is_strictly_sorted_slice_loop(rows, index + 1u64)
             }
     }
 }
 
-machine insert_row_loop(
-    rows: @mutable [ProjectedRow; 16],
+machine insert_row_slice_loop(
+    rows: @mutable [ProjectedRow],
     pos: u64,
     key: ProjectedRow
 )
-    requires pos <= 15u64
+    requires pos < rows.length
     terminates by pos
 {
-    match pos {
-        0u64 -> {
+    transition pos == 0u64 {
+        true -> {
             rows[0u64] = key;
         },
-        _ -> {
+        false -> {
             let prev: ProjectedRow = rows[pos - 1u64];
             match row_less(key, prev) {
                 true -> {
                     rows[pos] = prev;
-                    insert_row_loop(rows, pos - 1u64, key)
+                    insert_row_slice_loop(rows, pos - 1u64, key)
                 },
                 false -> {
                     rows[pos] = key;
@@ -415,67 +532,95 @@ machine insert_row_loop(
     }
 }
 
-machine sort_rows_loop(
-    rows: @mutable [ProjectedRow; 16],
-    index: u64,
-    remaining: u64
+machine sort_rows_slice_loop(
+    rows: @mutable [ProjectedRow],
+    index: u64
 )
-    requires index <= 16u64
-    requires remaining <= 16u64
-    requires index + remaining <= 16u64
-    terminates by remaining
+    requires index <= rows.length
+    terminates by rows.length - index
 {
-    match remaining {
-        0u64 -> {},
-        _ -> {
+    transition index < rows.length {
+        false -> {},
+        true -> {
             let key: ProjectedRow = rows[index];
-            insert_row_loop(rows, index, key);
-            sort_rows_loop(rows, index + 1u64, remaining - 1u64)
+            insert_row_slice_loop(rows, index, key);
+            sort_rows_slice_loop(rows, index + 1u64)
         }
     }
 }
 
-machine has_duplicate_coord_loop(
-    rows: [ProjectedRow; 16],
-    index: u64,
-    remaining: u64
+machine has_duplicate_coord_slice_loop(
+    rows: @[ProjectedRow],
+    index: u64
 ) -> bool
-    requires index <= 15u64
-    requires remaining <= 15u64
-    requires index + remaining <= 15u64
-    terminates by remaining
+    requires index >= 1u64 && index <= rows.length
+    terminates by rows.length - index
 {
-    match remaining {
-        0u64 -> false,
-        _ ->
-            match row_same_coord(rows[index], rows[index + 1u64]) {
+    transition index < rows.length {
+        false -> false,
+        true ->
+            match row_same_coord(rows[index - 1u64], rows[index]) {
                 true -> true,
-                false -> has_duplicate_coord_loop(rows, index + 1u64, remaining - 1u64)
+                false -> has_duplicate_coord_slice_loop(rows, index + 1u64)
             }
     }
 }
 
-machine validate_rows_loop(
-    rows: [ProjectedRow; 16],
-    index: u64,
-    remaining: u64
+machine validate_rows_slice_loop(
+    rows: @[ProjectedRow],
+    index: u64
 ) -> u8
-    requires index <= 16u64
-    requires remaining <= 16u64
-    requires index + remaining <= 16u64
-    terminates by remaining
+    requires index <= rows.length
+    terminates by rows.length - index
 {
-    match remaining {
-        0u64 -> ERR_OK,
-        _ -> {
+    transition index < rows.length {
+        false -> ERR_OK,
+        true -> {
             let row: ProjectedRow = rows[index];
             match !is_valid_row_kind(row.kind) {
                 true -> ERR_UNKNOWN_KIND,
                 false ->
                     match !is_current_schema_version(row.schema) {
                         true -> ERR_INVALID_SCHEMA,
-                        false -> validate_rows_loop(rows, index + 1u64, remaining - 1u64)
+                        false -> validate_rows_slice_loop(rows, index + 1u64)
                     }
+            }
+        }
+    }
+}
+
+// Unbounded caller-slice port of `Builder::finish`: exact count check, strictly-sorted
+// fast path, in-place sort on out-of-order input, and duplicate `(kind, key)` refusal.
+public machine row_slice_builder_finish(
+    b: @mutable RowSliceBuilder,
+    rows: @mutable [ProjectedRow]
+) -> u8
+    requires b.row_count <= rows.length
+    ensures b.row_count <= rows.length
+{
+    let count: u64 = b.row_count;
+    match count != b.expected_count {
+        true -> ERR_PROJECTION_COUNT_MISMATCH,
+        false -> {
+            let valid_err: u8 = validate_rows_slice_loop(@rows[0u64..count], 0u64);
+            match valid_err != ERR_OK {
+                true -> valid_err,
+                false -> {
+                    transition count <= 1u64 {
+                        true -> ERR_OK,
+                        false ->
+                            match is_strictly_sorted_slice_loop(@rows[0u64..count], 1u64) {
+                                true -> ERR_OK,
+                                false -> {
+                                    sort_rows_slice_loop(@mutable rows[0u64..count], 1u64);
+                                    match has_duplicate_coord_slice_loop(@rows[0u64..count], 1u64) {
+                                        true -> ERR_DUPLICATE_COORDINATE,
+                                        false -> ERR_OK
+                                    }
+                                }
+                            }
+                    }
+                }
             }
         }
     }
@@ -489,30 +634,13 @@ public machine builder_finish(
     requires b.row_count <= MAX_ROWS
     ensures b.row_count <= MAX_ROWS
 {
-    match b.row_count != b.expected_count {
-        true -> ERR_PROJECTION_COUNT_MISMATCH,
-        false -> {
-            let valid_err: u8 = validate_rows_loop(b.rows, 0u64, b.row_count);
-            match valid_err != ERR_OK {
-                true -> valid_err,
-                false ->
-                    match b.row_count <= 1u64 {
-                        true -> ERR_OK,
-                        false -> {
-                            let pairs: u64 = b.row_count - 1u64;
-                            match is_strictly_sorted_loop(b.rows, 0u64, pairs) {
-                                true -> ERR_OK,
-                                false -> {
-                                    sort_rows_loop(@mutable b.rows, 1u64, pairs);
-                                    match has_duplicate_coord_loop(b.rows, 0u64, pairs) {
-                                        true -> ERR_DUPLICATE_COORDINATE,
-                                        false -> ERR_OK
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
-        }
-    }
+    mutable sb: RowSliceBuilder = RowSliceBuilder {
+        limits: b.limits,
+        expected_count: b.expected_count,
+        acceptance_only: b.acceptance_only,
+        row_count: b.row_count,
+        owned_bytes: b.owned_bytes,
+        sequence_elements: b.sequence_elements
+    };
+    row_slice_builder_finish(@mutable sb, @mutable b.rows[..])
 }

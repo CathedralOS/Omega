@@ -127,3 +127,92 @@ public machine test_builder_budget_acceptance_filter_and_sort()
     assert_true(|pre|::builder_init(limits, 99u64, true, @mutable init_fail) == |pre|::ERR_ROW_COUNT_CEILING);
     assert_true(init_fail.expected_count == 0u64 && init_fail.row_count == 0u64 && init_fail.owned_bytes == 0u64);
 }
+
+machine push_reverse_rows(
+    b: @mutable |pre|::RowSliceBuilder,
+    rows: @mutable [|pre|::ProjectedRow],
+    idx: u64
+) -> u8
+    requires rows.length == 40u64 && b.row_count <= rows.length && idx <= 40u64
+    ensures b.row_count <= rows.length
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        false -> |pre|::ERR_OK,
+        true -> {
+            let rev_key: u64 = 39u64 - idx;
+            let err: u8 = |pre|::row_slice_builder_push(b, rows, |pre|::KIND_TERMINAL_PERMISSION, true, false, rev_key, 8u64, 20u64, 20u64, 10u64, 10u64, 2u64);
+            match err != |pre|::ERR_OK {
+                true -> err,
+                false -> push_reverse_rows(b, rows, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_sorted_40_rows(
+    rows: @[|pre|::ProjectedRow],
+    idx: u64
+) -> bool
+    requires rows.length == 40u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        false -> true,
+        true ->
+            match rows[idx].kind == |pre|::KIND_TERMINAL_PERMISSION && rows[idx].key_id == idx && rows[idx].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION {
+                true -> check_sorted_40_rows(rows, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine test_unbounded_policy_row_slice_builder()
+    satisfies PolicyRowsEncodingTests::run
+    crashes? Trap
+{
+    let limits: |pre|::RowLimits = |pre|::RowLimits {
+        maximum_rows: 64u64,
+        maximum_owned_bytes: 16384u64,
+        maximum_sequence_elements: 500u64,
+        row_slot_bytes: 64u64
+    };
+
+    // 1. 40 rows (> MAX_ROWS = 16) pushed in reverse order, skipping a non-acceptance row,
+    // then sorted and verified on finish().
+    mutable sb: |pre|::RowSliceBuilder;
+    mutable rows40: [|pre|::ProjectedRow; 40];
+    assert_true(|pre|::row_slice_builder_init(limits, 40u64, true, 40u64, @mutable sb) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_push(
+        @mutable sb,
+        @mutable rows40[..],
+        |pre|::KIND_PUBLIC_TRAIT,
+        false,
+        false,
+        999u64,
+        8u64,
+        20u64,
+        20u64,
+        10u64,
+        10u64,
+        2u64
+    ) == |pre|::ERR_OK);
+    assert_true(sb.row_count == 0u64);
+    assert_true(push_reverse_rows(@mutable sb, @mutable rows40[..], 0u64) == |pre|::ERR_OK);
+    assert_true(sb.row_count == 40u64 && sb.sequence_elements == 80u64 && sb.owned_bytes == 40u64 * 64u64 + 40u64 * 38u64);
+    assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows40[..]) == |pre|::ERR_OK);
+    assert_true(check_sorted_40_rows(@rows40[..], 0u64));
+
+    // Negative twin 1: undersized rows_capacity (39 < 40) fails closed at init.
+    mutable sb_small: |pre|::RowSliceBuilder;
+    assert_true(|pre|::row_slice_builder_init(limits, 40u64, false, 39u64, @mutable sb_small) == |pre|::ERR_ROW_COUNT_CEILING);
+
+    // Negative twin 2: duplicate coordinate at index 39 (past fixed-16 cap) fails closed on finish.
+    rows40[39u64].key_id = 0u64;
+    assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows40[..]) == |pre|::ERR_DUPLICATE_COORDINATE);
+    rows40[39u64].key_id = 39u64;
+
+    // Negative twin 3: invalid schema at index 39 fails closed on finish.
+    rows40[39u64].schema = 79u16;
+    assert_true(|pre|::row_slice_builder_finish(@mutable sb, @mutable rows40[..]) == |pre|::ERR_INVALID_SCHEMA);
+}
