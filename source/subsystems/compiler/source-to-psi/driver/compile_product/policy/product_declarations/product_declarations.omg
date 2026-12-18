@@ -341,68 +341,214 @@ public machine validate_test_group_formation(
     }
 }
 
-// A successful insertion (including a duplicate) always leaves a nonempty set.
-// Zero means there was no room for a new value.
-machine insert_sorted_unique_u64(
-    items: @mutable [u64],
-    current_count: u64,
-    value: u64
-) -> u64
+machine contains_sorted_u64(
+    values: @[u64],
+    count: u64,
+    target: u64
+) -> bool
     reaches none
-    requires current_count <= items.length
-    ensures result <= items.length
+    requires count <= values.length
 {
-    let position: u64 = lower_bound(@items[..], 0, current_count, value);
-    transition {
-        position < current_count && items[position] == value -> current_count,
-        current_count < items.length -> {
-            shift_right(items, position, current_count);
-            items[position] = value;
-            current_count + 1
-        },
-        _ -> 0
-    }
+    walk(values, 0u64, count, target)
 
-    machine lower_bound(
+    machine walk(
         values: @[u64],
-        start: u64,
-        end: u64,
-        identity: u64
-    ) -> u64
-        requires start <= end, end <= values.length
-        ensures start <= result, result <= end
-        terminates by end - start
+        lo: u64,
+        span: u64,
+        target: u64
+    ) -> bool
+        reaches none
+        requires lo <= values.length
+        requires span <= values.length - lo
+        terminates by span
     {
-        transition start < end {
-            false -> start,
-            true -> {
-                let middle: u64 = start + (end - start) / 2;
-                transition middle >= start && middle < end && middle - start < end - start && end - (middle + 1) < end - start {
-                    false -> start,
-                    true ->
-                        match values[middle] < identity {
-                            true -> lower_bound(values, middle + 1, end, identity),
-                            false -> lower_bound(values, start, middle, identity)
+        transition span == 0u64 {
+            true -> false,
+            false -> {
+                let half: u64 = span / 2u64;
+                transition half < span && half < values.length - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let v: u64 = values[mid];
+                        transition v == target {
+                            true -> true,
+                            false ->
+                                match v < target {
+                                    true -> {
+                                        let rem: u64 = span - half;
+                                        transition rem >= 1u64 {
+                                            true -> walk(values, mid + 1u64, rem - 1u64, target),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> walk(values, lo, half, target)
+                                }
                         }
+                    }
                 }
             }
         }
     }
+}
 
-    machine shift_right(
-        output: @mutable [u64],
-        position: u64,
-        end: u64
-    )
-        requires position <= end, end < output.length
-        terminates by end - position
-    {
-        transition position < end {
-            false -> {},
-            true -> {
-                output[end] = output[end - 1];
-                shift_right(output, position, end - 1)
+machine is_sorted_nondecreasing_u64(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    reaches none
+    requires count <= values.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match values[idx - 1u64] <= values[idx] {
+                true -> is_sorted_nondecreasing_u64(values, count, idx + 1u64),
+                false -> false
             }
+    }
+}
+
+machine sift_down_u64(
+    values: @mutable [u64],
+    root: u64,
+    end: u64
+) -> u64
+    reaches none
+    requires end <= values.length
+    requires root <= end
+    terminates by end - root
+{
+    transition end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+        false -> root,
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < end && root < end && left < 18446744073709551615u64 {
+                false -> root,
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_after_left: u64 = match values[left] > values[root] {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match values[right] > values[best_after_left] {
+                                true -> right,
+                                false -> best_after_left
+                            },
+                        false -> best_after_left
+                    };
+                    transition best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: u64 = values[root];
+                            values[root] = values[best];
+                            values[best] = tmp;
+                            sift_down_u64(values, best, end)
+                        },
+                        false -> root
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_u64(
+    values: @mutable [u64],
+    remaining: u64,
+    count: u64
+) -> u64
+    reaches none
+    requires count <= values.length
+    requires remaining <= count
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> count,
+        false -> {
+            let root: u64 = remaining - 1u64;
+            let _: u64 = sift_down_u64(values, root, count);
+            heapify_u64(values, root, count)
+        }
+    }
+}
+
+machine drain_heap_u64(
+    values: @mutable [u64],
+    end: u64
+) -> u64
+    reaches none
+    requires end <= values.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> end,
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: u64 = values[0u64];
+            values[0u64] = values[last];
+            values[last] = top;
+            let _: u64 = sift_down_u64(values, 0u64, last);
+            drain_heap_u64(values, last)
+        }
+    }
+}
+
+machine dedup_sorted_u64(
+    values: @mutable [u64],
+    count: u64,
+    read_idx: u64,
+    write_len: u64
+) -> u64
+    reaches none
+    requires count <= values.length
+    requires write_len >= 1u64
+    requires write_len <= read_idx
+    requires read_idx <= count
+    ensures result <= count
+    terminates by count - read_idx
+{
+    transition read_idx < count {
+        false -> write_len,
+        true -> {
+            let cur: u64 = values[read_idx];
+            transition values[write_len - 1u64] == cur {
+                true -> dedup_sorted_u64(values, count, read_idx + 1u64, write_len),
+                false -> {
+                    values[write_len] = cur;
+                    dedup_sorted_u64(values, count, read_idx + 1u64, write_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Sorts and deduplicates `values[0..count]` in-place in O(N log N) time
+// (with an O(N) fast-path when already non-decreasing).
+machine sort_and_dedup_u64(
+    values: @mutable [u64],
+    count: u64
+) -> u64
+    reaches none
+    requires count <= values.length
+    ensures result <= values.length
+{
+    transition count <= 1u64 {
+        true -> count,
+        false -> {
+            match is_sorted_nondecreasing_u64(@values[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    let _: u64 = heapify_u64(values, count / 2u64, count);
+                    let _: u64 = drain_heap_u64(values, count);
+                }
+            };
+            dedup_sorted_u64(values, count, 1u64, 1u64)
         }
     }
 }
@@ -457,7 +603,7 @@ public machine admit_service_audits(
     let status: u8 = validate_authored(sorted_formations, OP_SERVICE_AUDIT, 0);
     transition status == DECL_OK {
         false -> refused(status),
-        true -> walk_executed(has_valid_build_activation, sorted_formations, executed_events, 0, service_symbol_ids, 0)
+        true -> walk_executed(has_valid_build_activation, sorted_formations, executed_events, 0, service_symbol_ids, 0, true)
     }
 
     machine walk_executed(
@@ -466,15 +612,23 @@ public machine admit_service_audits(
         events: @[ExecutedDeclarationEvent],
         index: u64,
         services: @mutable [u64],
-        count: u64
+        count: u64,
+        sorted_unique: bool
     ) -> DeclarationAdmission
         requires index <= events.length, count <= services.length
         ensures result.count <= services.length
         terminates by events.length - index
     {
         transition {
-            index == events.length -> DeclarationAdmission { status: DECL_OK, count: count },
-            events[index].operation != OP_SERVICE_AUDIT -> walk_executed(valid_activation, formations, events, index + 1, services, count),
+            index == events.length -> {
+                let final_count: u64 = match sorted_unique {
+                    true -> count,
+                    false -> sort_and_dedup_u64(services, count)
+                };
+                DeclarationAdmission { status: DECL_OK, count: final_count }
+            },
+            events[index].operation != OP_SERVICE_AUDIT ->
+                walk_executed(valid_activation, formations, events, index + 1, services, count, sorted_unique),
             _ -> {
                 let matched: FormationMatchResult = find_executed_formation_index(valid_activation, formations, events[index]);
                 let formation_index: u64 = matched.formation_index;
@@ -482,10 +636,30 @@ public machine admit_service_audits(
                     matched.status != DECL_OK -> refused(matched.status),
                     formation_index >= formations.length -> refused(DECL_OCCURRENCE_MISSING),
                     _ -> {
-                        let next_count: u64 = insert_sorted_unique_u64(services, count, formations[formation_index].primary_symbol_id);
-                        transition next_count == 0 {
-                            true -> refused(DECL_CAPACITY_EXCEEDED),
-                            false -> walk_executed(valid_activation, formations, events, index + 1, services, next_count)
+                        let sym: u64 = formations[formation_index].primary_symbol_id;
+                        transition count < services.length {
+                            true -> {
+                                services[count] = sym;
+                                walk_executed(valid_activation, formations, events, index + 1, services, count + 1, false)
+                            },
+                            false -> {
+                                let dedup_len: u64 = match sorted_unique {
+                                    true -> count,
+                                    false -> sort_and_dedup_u64(services, count)
+                                };
+                                transition contains_sorted_u64(@services[..], dedup_len, sym) {
+                                    true -> walk_executed(valid_activation, formations, events, index + 1, services, dedup_len, true),
+                                    false -> {
+                                        transition dedup_len < services.length {
+                                            false -> refused(DECL_CAPACITY_EXCEEDED),
+                                            true -> {
+                                                services[dedup_len] = sym;
+                                                walk_executed(valid_activation, formations, events, index + 1, services, dedup_len + 1, false)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -500,8 +674,9 @@ data ReachQueueUpdate [copy] {
 }
 
 // Mark each reach handle on discovery. Each node needs one mark and each
-// reachable node needs one queue slot. Consumed slots hold the sorted unique
-// identity prefix. Only that prefix is published on success.
+// reachable node needs one queue slot. As BFS consumes `queue[cursor]`, it
+// overwrites that slot with the node's identity and sorts/deduplicates the
+// completed prefix once in O(V log V) with heapsort.
 public machine expand_deferred_service_identities(
     service_symbol_id: u64,
     authored_path_id: u64,
@@ -521,7 +696,7 @@ public machine expand_deferred_service_identities(
             clear_marks(seen, reach_nodes.length);
             seen[root] = true;
             identities[0] = root + 1;
-            walk_graph(reach_nodes, parent_ids, @mutable seen[0..reach_nodes.length], identities, 0, 1, 0, authored_path_id)
+            walk_graph(reach_nodes, parent_ids, @mutable seen[0..reach_nodes.length], identities, 0, 1, authored_path_id)
         }
     }
 
@@ -603,19 +778,21 @@ public machine expand_deferred_service_identities(
         queue: @mutable [u64],
         cursor: u64,
         count: u64,
-        written: u64,
         path: u64
     ) -> DeferredServiceIdentities
-        requires written <= cursor, cursor <= queue.length, count <= queue.length
+        requires cursor <= count, count <= queue.length
         ensures result.identity_count <= queue.length
         terminates by queue.length - cursor
     {
         transition cursor < count {
-            false -> DeferredServiceIdentities {
+            false -> {
+                let unique_count: u64 = sort_and_dedup_u64(queue, cursor);
+                DeferredServiceIdentities {
                     status: DECL_OK,
                     authored_path_id: path,
-                    identity_count: written
-                },
+                    identity_count: unique_count
+                }
+            },
             true -> {
                 let handle: u64 = queue[cursor];
                 transition handle > 0 && handle - 1 < nodes.length {
@@ -628,11 +805,11 @@ public machine expand_deferred_service_identities(
                             false -> failure(DECL_OPERAND_INVALID, path),
                             true -> {
                                 let next: ReachQueueUpdate = enqueue_parents(parent_ids, start, end, seen, queue, count);
-                                transition next.status == DECL_OK {
+                                transition next.status == DECL_OK && cursor + 1 <= next.count {
                                     false -> failure(next.status, path),
                                     true -> {
-                                        let size: u64 = insert_sorted_unique_u64(@mutable queue[0..cursor + 1], written, node.application_identity_id);
-                                        walk_graph(nodes, parent_ids, seen, queue, cursor + 1, next.count, size, path)
+                                        queue[cursor] = node.application_identity_id;
+                                        walk_graph(nodes, parent_ids, seen, queue, cursor + 1, next.count, path)
                                     }
                                 }
                             }

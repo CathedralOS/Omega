@@ -483,3 +483,71 @@ public machine test_interleaved_declarations_past_sixteen()
         }
     }
 }
+
+public machine test_service_audit_buffered_duplicate_compaction()
+    satisfies CompilerDriverProductDeclarationsTests::run
+    crashes? Trap
+{
+    // 4 distinct audit formations exercised by 12 events with duplicates so a
+    // tight 4-slot output slice triggers mid-stream sort-and-dedup compaction.
+    mutable formations: [|decls|::AuthoredFormationRow; 4];
+    mutable events: [|decls|::ExecutedDeclarationEvent; 12];
+    init_dup_audits(@mutable formations[..], @mutable events[..], 0);
+
+    mutable services: [u64; 4];
+    let exact: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], events[..], @mutable services[..]);
+    require_true(exact.status == |decls|::DECL_OK && exact.count == 4);
+    require_true(services[0] == 100 && services[1] == 200 && services[2] == 300 && services[3] == 400);
+
+    // Negative twin 1: 3-slot slice refuses when 4 distinct services are admitted.
+    let tight: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], events[..], @mutable services[0..3]);
+    require_true(tight.status == |decls|::DECL_CAPACITY_EXCEEDED && tight.count == 0);
+
+    // Negative twin 2: 0-slot slice refuses non-empty audit events cleanly.
+    let zero_buf: |decls|::DeclarationAdmission = |decls|::admit_service_audits(true, formations[..], events[0..1], @mutable services[0..0]);
+    require_true(zero_buf.status == |decls|::DECL_CAPACITY_EXCEEDED && zero_buf.count == 0);
+
+    machine init_dup_audits(
+        formations: @mutable [|decls|::AuthoredFormationRow],
+        events: @mutable [|decls|::ExecutedDeclarationEvent],
+        idx: u64
+    )
+        requires formations.length == 4, events.length == 12, idx <= 12
+        terminates by 12 - idx
+    {
+        transition idx < 12 {
+            false -> {},
+            true -> {
+                let slot: u64 = idx % 4;
+                let occ: |decls|::DeclarationOccurrenceKey = |decls|::DeclarationOccurrenceKey { source_id: 2, span_start: slot * 10, span_end: slot * 10 + 5 };
+                match idx < 4 {
+                    true -> {
+                        formations[idx] = |decls|::AuthoredFormationRow {
+                            occurrence: occ,
+                            operation: |decls|::OP_SERVICE_AUDIT,
+                            author_symbol_id: 9,
+                            author_in_build_scope: true,
+                            request_signature_id: idx + 1,
+                            shape_valid: true,
+                            operand_count: 1,
+                            primary_symbol_id: (4 - idx) * 100,
+                            primary_is_boundary: true,
+                            ..
+                        };
+                    },
+                    false -> {}
+                };
+                events[idx] = |decls|::ExecutedDeclarationEvent {
+                    occurrence: occ,
+                    operation: |decls|::OP_SERVICE_AUDIT,
+                    author_symbol_id: 9,
+                    has_valid_author: true,
+                    request_signature_id: slot + 1,
+                    has_evaluated_configuration: true,
+                    ..
+                };
+                init_dup_audits(formations, events, idx + 1)
+            }
+        }
+    }
+}
