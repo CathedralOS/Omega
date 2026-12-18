@@ -737,22 +737,32 @@ machine merge_captured_pass(
     width: u64,
     pos: u64
 )
-    requires len <= src.length && len <= dst.length && len <= 4611686018427387903u64
+    requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
     terminates by len - pos
 {
-    transition len - pos <= width {
+    let remaining_after_pos: u64 = len - pos;
+    transition remaining_after_pos <= width {
         true -> copy_captured_range(src, dst, pos, len),
         false -> {
-            let mid: u64 = pos + width;
-            transition len - mid <= width {
-                true -> merge_captured_run(src, dst, mid, len, pos, mid, pos),
-                false -> {
-                    let right: u64 = mid + width;
-                    merge_captured_run(src, dst, mid, right, pos, mid, pos);
-                    match right <= len && len - right < len - pos {
-                        true -> merge_captured_pass(src, dst, len, width, right),
-                        false -> {}
+            let tail_after_mid: u64 = remaining_after_pos - width;
+            let mid_index: u64 = len - tail_after_mid;
+            transition pos <= mid_index && mid_index <= len {
+                false -> {},
+                true -> {
+                    transition tail_after_mid <= width {
+                        true -> merge_captured_run(src, dst, mid_index, len, pos, mid_index, pos),
+                        false -> {
+                            let tail_after_right: u64 = tail_after_mid - width;
+                            let right_index: u64 = len - tail_after_right;
+                            transition mid_index <= right_index && right_index <= len && len - right_index < len - pos {
+                                false -> {},
+                                true -> {
+                                    merge_captured_run(src, dst, mid_index, right_index, pos, mid_index, pos);
+                                    merge_captured_pass(src, dst, len, width, right_index)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -765,14 +775,13 @@ machine mergesort_captured_rounds(
     b: @mutable [CapturedEntryKeyed],
     len: u64,
     width: u64,
-    in_b: bool,
-    rounds_left: u64
+    in_b: bool
 )
-    requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
+    requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
-    terminates by rounds_left
+    terminates by len - width
 {
-    transition width >= len || rounds_left == 0u64 {
+    transition width >= len {
         true ->
             match in_b {
                 true -> copy_captured_range(@b[..], a, 0u64, len),
@@ -783,11 +792,15 @@ machine mergesort_captured_rounds(
                 true -> merge_captured_pass(@b[..], a, len, width, 0u64),
                 false -> merge_captured_pass(@a[..], b, len, width, 0u64)
             };
-            let next_width: u64 = match width <= len - width {
-                true -> width + width,
+            let remaining_width: u64 = len - width;
+            let next_width: u64 = match width <= remaining_width {
+                true -> len - (remaining_width - width),
                 false -> len
             };
-            mergesort_captured_rounds(a, b, len, next_width, !in_b, rounds_left - 1u64)
+            transition next_width <= len && len - next_width < len - width {
+                true -> mergesort_captured_rounds(a, b, len, next_width, !in_b),
+                false -> {}
+            }
         }
     }
 }
@@ -807,11 +820,7 @@ public machine finalize_captured_entries_last_wins_with_scratch(
         false -> {
             match captured_entries_sorted_loop(@entries[..], len, 1u64) {
                 true -> {},
-                false ->
-                    match len <= 4611686018427387903u64 {
-                        true -> mergesort_captured_rounds(entries, scratch, len, 1u64, false, 64u64),
-                        false -> sort_captured_entries(entries, len, 1u64)
-                    }
+                false -> mergesort_captured_rounds(entries, scratch, len, 1u64, false)
             };
             compact_last_wins(entries, len, 1u64, 0u64)
         }

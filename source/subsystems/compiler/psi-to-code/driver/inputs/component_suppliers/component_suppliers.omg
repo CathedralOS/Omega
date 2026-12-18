@@ -768,43 +768,37 @@ machine entries_sorted_by_key(
 
 machine sift_down_entries(
     entries: @mutable [SupplierEntry],
-    root: u64,
-    end: u64
-) -> u64
-    requires end <= entries.length
-    requires root <= end
-    terminates by end - root
+    root_index: u64,
+    heap_size: u64
+)
+    requires heap_size <= entries.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
-        false -> root,
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end && root < end && left < 18446744073709551615u64 {
-                false -> root,
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_after_left: u64 = match entries[left].package_key > entries[root].package_key {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match entries[right].package_key > entries[best_after_left].package_key {
-                                true -> right,
-                                false -> best_after_left
-                            },
-                        false -> best_after_left
-                    };
-                    match best > root && best < end && end - best < end - root {
-                        true -> {
-                            let tmp: SupplierEntry = entries[root];
-                            entries[root] = entries[best];
-                            entries[best] = tmp;
-                            sift_down_entries(entries, best, end)
-                        },
-                        false -> root
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match entries[right_child].package_key > entries[left_child].package_key {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && entries[largest_child].package_key > entries[root_index].package_key {
+                true -> {
+                    let saved_root: SupplierEntry = entries[root_index];
+                    entries[root_index] = entries[largest_child];
+                    entries[largest_child] = saved_root;
+                    sift_down_entries(entries, largest_child, heap_size)
+                },
+                false -> {}
             }
         }
     }
@@ -814,37 +808,37 @@ machine heapify_entries(
     entries: @mutable [SupplierEntry],
     remaining: u64,
     count: u64
-) -> u64
+)
     requires count <= entries.length
     requires remaining <= count
     terminates by remaining
 {
-    match remaining == 0u64 {
-        true -> count,
+    transition remaining == 0u64 {
+        true -> {},
         false -> {
-            let root: u64 = remaining - 1u64;
-            let _: u64 = sift_down_entries(entries, root, count);
-            heapify_entries(entries, root, count)
+            let root_index: u64 = remaining - 1u64;
+            sift_down_entries(entries, root_index, count);
+            heapify_entries(entries, root_index, count)
         }
     }
 }
 
 machine drain_heap_entries(
     entries: @mutable [SupplierEntry],
-    end: u64
-) -> u64
-    requires end <= entries.length
-    terminates by end
+    heap_size: u64
+)
+    requires heap_size <= entries.length
+    terminates by heap_size
 {
-    match end <= 1u64 {
-        true -> end,
+    transition heap_size <= 1u64 {
+        true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: SupplierEntry = entries[0u64];
-            entries[0u64] = entries[last];
-            entries[last] = top;
-            let _: u64 = sift_down_entries(entries, 0u64, last);
-            drain_heap_entries(entries, last)
+            let last_index: u64 = heap_size - 1u64;
+            let saved_root: SupplierEntry = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = saved_root;
+            sift_down_entries(entries, 0u64, last_index);
+            drain_heap_entries(entries, last_index)
         }
     }
 }
@@ -861,8 +855,8 @@ machine sort_entries_by_key_heapsort(
             match entries_sorted_by_key(@entries[..], count, 1u64) {
                 true -> count,
                 false -> {
-                    let _: u64 = heapify_entries(entries, count / 2u64, count);
-                    let _: u64 = drain_heap_entries(entries, count);
+                    heapify_entries(entries, count / 2u64, count);
+                    drain_heap_entries(entries, count);
                     count
                 }
             }
@@ -949,7 +943,10 @@ machine verify_sorted_loop(
                                             ),
                                         false ->
                                             match st == STATE_OPEN {
-                                                true -> VerifySuppliersResult { code: ERR_CYCLIC_SUPPLIER_SELECTION, verified_len: verified_len },
+                                                true -> VerifySuppliersResult {
+                                                        code: ERR_CYCLIC_SUPPLIER_SELECTION,
+                                                        verified_len: verified_len
+                                                    },
                                                 false ->
                                                     match p_idx < pub_owner_keys.length {
                                                         false -> VerifySuppliersResult { code: ERR_PACKAGE_OWNER_MISMATCH, verified_len: verified_len },
@@ -958,7 +955,8 @@ machine verify_sorted_loop(
                                                                 true -> VerifySuppliersResult { code: ERR_PACKAGE_OWNER_MISMATCH, verified_len: verified_len },
                                                                 false ->
                                                                     match dep_offsets.length >= 2u64 && p_idx < dep_offsets.length - 1u64 {
-                                                                        false -> VerifySuppliersResult { code: ERR_MISSING_DEPENDENCY, verified_len: verified_len },
+                                                                        false ->
+                                                                            VerifySuppliersResult { code: ERR_MISSING_DEPENDENCY, verified_len: verified_len },
                                                                         true -> {
                                                                             let d_start: u64 = dep_offsets[p_idx];
                                                                             let d_end: u64 = dep_offsets[p_idx + 1u64];
@@ -983,8 +981,7 @@ machine verify_sorted_loop(
                                                                                         sp
                                                                                     );
                                                                                     let next_sp: u64 = pushed.pos;
-                                                                                    match pushed.found && next_sp <= stack_kind.length
-                                                                                            && next_sp <= stack_pkg.length
+                                                                                    match pushed.found && next_sp <= stack_kind.length && next_sp <= stack_pkg.length
                                                                                             && next_sp <= stack_pub.length {
                                                                                         false ->
                                                                                             VerifySuppliersResult {
