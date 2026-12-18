@@ -308,3 +308,115 @@ public machine test_preparation_result_shape_and_retained_backing()
     let res_bad: |ad|::PrepShapeResult = |ad|::check_preparation_result_shape(@cases[..], @fields[..], prep_owned_mismatch);
     require_true(res_bad.status == |ad|::PREP_ERR_BAD_RETAINED_BACKING);
 }
+
+data LargeDemandScratch {
+    machines: [|ad|::FrameMachineRow; 4200];
+    calls: [|ad|::FrameCallRow; 4200];
+    crossings: [|ad|::CrossingRow; 1];
+    seen: [bool; 4200];
+    queue: [u64; 4204];
+    children_scratch: [u64; 4];
+    out_frames: [u64; 4200];
+    out_crossings: [u64; 4];
+}
+
+public machine test_unbounded_4200_machines_caller_demand_and_heapsort()
+    satisfies ActivationDemandTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeDemandScratch;
+    fill_4200_demand(@mutable scratch.machines[..], @mutable scratch.calls[..], 0u64);
+    scratch.crossings[0u64] = |ad|::CrossingRow { crossing_id: 99u64, has_plan: true };
+    scratch.machines[4199u64].crossing_start = 0u64;
+    scratch.machines[4199u64].crossing_len = 1u64;
+    let empty_descs: [|ad|::CallableDescRow; 0] = [];
+
+    // 1. 4200-machine chain (> old 4096 queue/seen caps) with descending frame IDs sorted ascending via heapsort.
+    let res: |ad|::DemandResult = |ad|::project_caller_demand(
+        @scratch.machines[..],
+        @scratch.calls[0u64..4199u64],
+        @empty_descs[..],
+        @scratch.crossings[..],
+        0u64,
+        @mutable scratch.seen[..],
+        @mutable scratch.queue[..],
+        @mutable scratch.children_scratch[..],
+        @mutable scratch.out_frames[..],
+        @mutable scratch.out_crossings[..],
+        5000u64
+    );
+    require_true(res.status == |ad|::DEMAND_OK && res.frame_count == 4200u64 && res.crossing_count == 1u64);
+    require_true(scratch.out_frames[0u64] == 1000u64 && scratch.out_frames[4199u64] == 5199u64);
+    require_true(scratch.out_crossings[0u64] == 99u64);
+
+    // 2. Negative twin: exhausted fuel fails closed with DEMAND_ERR_CAPACITY.
+    let low_fuel: |ad|::DemandResult = |ad|::project_caller_demand(
+        @scratch.machines[..],
+        @scratch.calls[0u64..4199u64],
+        @empty_descs[..],
+        @scratch.crossings[..],
+        0u64,
+        @mutable scratch.seen[..],
+        @mutable scratch.queue[..],
+        @mutable scratch.children_scratch[..],
+        @mutable scratch.out_frames[..],
+        @mutable scratch.out_crossings[..],
+        100u64
+    );
+    require_true(low_fuel.status == |ad|::DEMAND_ERR_CAPACITY);
+
+    // 3. Negative twin: duplicate frame identity at tail node 4199 fails closed with DEMAND_ERR_DUP_FRAME.
+    scratch.machines[4199u64].frame_identity = scratch.machines[0u64].frame_identity;
+    let dup_res: |ad|::DemandResult = |ad|::project_caller_demand(
+        @scratch.machines[..],
+        @scratch.calls[0u64..4199u64],
+        @empty_descs[..],
+        @scratch.crossings[..],
+        0u64,
+        @mutable scratch.seen[..],
+        @mutable scratch.queue[..],
+        @mutable scratch.children_scratch[..],
+        @mutable scratch.out_frames[..],
+        @mutable scratch.out_crossings[..],
+        5000u64
+    );
+    require_true(dup_res.status == |ad|::DEMAND_ERR_DUP_FRAME);
+
+    machine fill_4200_demand(
+        machines: @mutable [|ad|::FrameMachineRow],
+        calls: @mutable [|ad|::FrameCallRow],
+        idx: u64
+    )
+        requires machines.length == 4200u64 && calls.length == 4200u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                let has_next: bool = idx + 1u64 < 4200u64;
+                let clen: u64 = match has_next {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                match has_next {
+                    true -> {
+                        calls[idx] = |ad|::FrameCallRow {
+                            kind: |ad|::CALL_DIRECT_MACHINE,
+                            target_or_contract: idx + 1u64
+                        };
+                    },
+                    false -> {}
+                };
+                machines[idx] = |ad|::FrameMachineRow {
+                    has_declaration: true,
+                    frame_identity: 1000u64 + (4199u64 - idx),
+                    call_start: idx,
+                    call_len: clen,
+                    crossing_start: 0u64,
+                    crossing_len: 0u64
+                };
+                fill_4200_demand(machines, calls, idx + 1u64)
+            }
+        }
+    }
+}
