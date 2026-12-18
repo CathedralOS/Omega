@@ -1895,6 +1895,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
             }
+            (
+                ExpressionNode::Integer(literal),
+                ValueType::Scalar(ScalarType::IeeeFloat(fmt), _),
+            ) if literal.landing().is_none() => {
+                if let Some(ieee) = float_value_from_integer_literal(literal, fmt) {
+                    expr.kind = ExpressionKind::Float(ieee);
+                    expr.result = Some(ValueType::plain(ScalarType::IeeeFloat(fmt)));
+                }
+            }
             (ExpressionNode::Float(spelling), ValueType::Scalar(ScalarType::IeeeFloat(fmt), _)) => {
                 if let Some(literal) = spelling.literal(self.context.syntax)
                     && literal.landing().is_none()
@@ -4298,6 +4307,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionNode::Integer(literal) => {
                 let target_type = result_type
                     .or_else(|| literal.landing().is_none().then_some(expected).flatten());
+                if literal.landing().is_none()
+                    && let Some(ValueType::Scalar(ScalarType::IeeeFloat(format), _)) = target_type
+                    && let Some(ieee) = float_value_from_integer_literal(&literal, format)
+                {
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Float(ieee),
+                        result: Some(ValueType::plain(ScalarType::IeeeFloat(format))),
+                        source,
+                    });
+                }
                 let effective_type = match target_type {
                     Some(ty)
                         if !(literal.is_negative()
@@ -5264,6 +5284,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     {
                         left.kind = ExpressionKind::Integer(coerced);
                         left.result = Some(ValueType::plain(peer_scalar));
+                    } else if let (
+                        ExpressionNode::Integer(literal),
+                        Some(ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
+                    ) = (
+                        self.context.syntax.expressions.expression(binary.right),
+                        left.result,
+                    ) && literal.landing().is_none()
+                        && right.result != Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)))
+                        && let Some(ieee) = float_value_from_integer_literal(literal, peer_fmt)
+                    {
+                        right.kind = ExpressionKind::Float(ieee);
+                        right.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
+                    } else if let (
+                        ExpressionNode::Integer(literal),
+                        Some(ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
+                    ) = (
+                        self.context.syntax.expressions.expression(binary.left),
+                        right.result,
+                    ) && literal.landing().is_none()
+                        && left.result != Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)))
+                        && let Some(ieee) = float_value_from_integer_literal(literal, peer_fmt)
+                    {
+                        left.kind = ExpressionKind::Float(ieee);
+                        left.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
                     } else if let (
                         ExpressionNode::Float(spelling),
                         Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
@@ -12491,6 +12535,28 @@ fn builtin_integer_bound_expression(
         result: Some(result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Integer(int_ty)))),
         source,
     })
+}
+
+fn float_value_from_integer_literal(
+    literal: &numeric_literals::IntegerLiteral,
+    format: IeeeFloatFormat,
+) -> Option<semantic_vocabulary::IeeeFloatValue> {
+    use semantic_vocabulary::IeeeFloatValue;
+    if let Some(signed) = literal.decimal_value_i128() {
+        return Some(match format {
+            IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32((signed as f32).to_bits()),
+            IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64((signed as f64).to_bits()),
+        });
+    }
+    if !literal.is_negative()
+        && let Some(unsigned) = literal.magnitude_u128()
+    {
+        return Some(match format {
+            IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32((unsigned as f32).to_bits()),
+            IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64((unsigned as f64).to_bits()),
+        });
+    }
+    None
 }
 
 fn integer_value_from_literal(

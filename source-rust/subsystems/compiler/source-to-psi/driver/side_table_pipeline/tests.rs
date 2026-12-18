@@ -7088,3 +7088,100 @@ public machine main() -> bool {
         "selected machine exceeding callable contract service ceiling must fail closed"
     );
 }
+
+#[test]
+fn atomic_generic_cell_member_calls_resolve_and_enforce_resident_domains() {
+    let valid_source = r#"
+domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
+data Cell { value: Atomic<u32 in AtMost<100>>; }
+
+machine swap_value(cell: @Atomic<u32 in AtMost<100>>, next: u32 in AtMost<100>) -> u32 ensures result <= 100 {
+    let previous: u32 in AtMost<100> = cell.swap(next, NoOrdering);
+    previous as -AtMost<100>
+}
+
+machine mutate(cell: @Cell, mask: u32) -> u32 requires mask <= 63 ensures result <= 100 {
+    let prior: u32 in AtMost<100> = cell.value.fetch_and(mask, NoOrdering);
+    prior as -AtMost<100>
+}
+
+public machine main() -> u32 {
+    let cell: Cell;
+    cell.value.store(99 as +AtMost<100>, NoOrdering);
+    let swapped: u32 = swap_value(@cell.value, 42 as +AtMost<100>);
+    let prior: u32 = mutate(@cell, 63);
+    let observed: u32 = cell.value.load(NoOrdering) as -AtMost<100>;
+    swapped + prior + observed
+}
+"#;
+    assert!(
+        check_additive_pipeline(valid_source).is_ok(),
+        "parameterized Atomic<T in D> member calls must resolve and check cleanly: {:?}",
+        check_additive_pipeline(valid_source).err()
+    );
+
+    // Negative twin: supplying an undomained operand to a domain-qualified Atomic cell must fail closed.
+    let invalid_source = r#"
+domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
+data Cell { value: Atomic<u32 in AtMost<100>>; }
+
+machine write_raw(cell: @Atomic<u32 in AtMost<100>>, raw: u32) {
+    cell.store(raw, NoOrdering);
+}
+
+public machine main() {
+    let cell: Cell;
+    write_raw(@cell.value, 10);
+}
+"#;
+    let Err(errors) = check_additive_pipeline(invalid_source) else {
+        panic!("undomained operand to Atomic<u32 in AtMost<100>> must fail closed");
+    };
+    assert!(
+        errors.iter().any(|diagnostic| diagnostic.message.contains(
+            "atomic operand must have the cell's exact resident type, including its domains"
+        )),
+        "expected atomic resident domain diagnostic, got: {errors:?}"
+    );
+}
+
+#[test]
+fn untyped_integer_literal_and_unary_negation_in_float_expressions_lower_as_float_constants() {
+    let valid_source = r#"
+public machine polynomial(angle: f64) -> f64 {
+    let square: f64 = angle * angle;
+    let shifted: f64 = 1 + square;
+    let negated: f64 = -shifted;
+    negated
+}
+
+public machine narrow(value: f32) -> f32 {
+    let shifted: f32 = 2 + value;
+    -shifted
+}
+
+public machine main() -> f64 {
+    polynomial(0.5)
+}
+"#;
+    assert!(
+        check_additive_pipeline(valid_source).is_ok(),
+        "untyped integer literals and unary negation in float expressions must lower as float constants: {:?}",
+        check_additive_pipeline(valid_source).err()
+    );
+
+    // Negative twin: a suffixed integer literal must not coerce to a float operand.
+    let invalid_source = r#"
+public machine bad(angle: f64) -> f64 {
+    1u64 + angle
+}
+
+public machine main() -> f64 {
+    bad(0.5)
+}
+"#;
+    assert!(
+        check_additive_pipeline(invalid_source).is_err(),
+        "suffixed integer literal `1u64` in float addition must fail closed"
+    );
+}
