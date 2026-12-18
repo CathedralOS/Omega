@@ -1633,6 +1633,10 @@ pub struct SideTableLoweredRoots {
         semantic_vocabulary::BoundaryMachineId,
         source_text::SourceId,
     )>,
+    specialized_boundary_operands: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        Vec<(semantic_vocabulary::CallingOperandKind, String)>,
+    )>,
 }
 
 /// A private helper with erased indexed arguments is internal to the checked
@@ -1760,6 +1764,10 @@ impl SideTableLoweredRoots {
             .flatten()
     }
 
+    pub fn service_owners(&self) -> &[Option<symbol_resolved_trees::side_table::SymbolId>] {
+        &self.service_owners
+    }
+
     pub fn service_for_symbol(
         &self,
         owner: symbol_resolved_trees::side_table::SymbolId,
@@ -1776,6 +1784,15 @@ impl SideTableLoweredRoots {
             .iter()
             .position(|candidate| *candidate == Some(owner))?;
         semantic_vocabulary::ServiceId::new(index as u64 + 1)
+    }
+
+    pub(super) fn specialized_boundary_operands(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<&[(semantic_vocabulary::CallingOperandKind, String)]> {
+        self.specialized_boundary_operands
+            .iter()
+            .find_map(|(id, operands)| (*id == boundary).then_some(operands.as_slice()))
     }
 
     /// Once proof scopes have their source identities, consumers that only
@@ -2523,6 +2540,60 @@ fn lower_from_side_tables_internal(
     elaboration.names = names;
     activation::publish(&context, &mut elaboration.module)
         .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Machine(reason)))?;
+    if !context.disambiguated_boundaries.is_empty() {
+        use application_identity::conformance_identity::{
+            MachineOperandSelectionIdentity, requirement_application_commitment,
+        };
+        use terminal_psi::{CheckedBoundaryExecution, CheckedMachineSpecialization};
+        let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+        for (boundary_id, base_callable) in &context.disambiguated_boundaries {
+            let Some(boundary) = elaboration
+                .module
+                .interfaces
+                .boundary_machines
+                .iter_mut()
+                .find(|row| row.id == *boundary_id)
+            else {
+                continue;
+            };
+            let Some(declaration) = boundary.declaration.as_mut() else {
+                continue;
+            };
+            if declaration.source.specialization.is_some()
+                || !matches!(
+                    declaration.execution,
+                    CheckedBoundaryExecution::EmptyRunRelease
+                        | CheckedBoundaryExecution::RunPartition(_)
+                        | CheckedBoundaryExecution::RunSlice(_)
+                        | CheckedBoundaryExecution::ByteRun(_)
+                        | CheckedBoundaryExecution::ZeroedRun { .. }
+                        | CheckedBoundaryExecution::AccessInitialize
+                        | CheckedBoundaryExecution::AccessMoveOut
+                        | CheckedBoundaryExecution::AccessRelocate
+                        | CheckedBoundaryExecution::AccessView
+                )
+            {
+                continue;
+            }
+            let template_callable = identities.intern(base_callable);
+            let commitment = requirement_application_commitment(
+                base_callable,
+                &[MachineOperandSelectionIdentity::Const(
+                    boundary_id.get().to_string(),
+                )],
+            )
+            .unwrap_or([1; 32]);
+            declaration.source.specialization = Some(CheckedMachineSpecialization {
+                capture: None,
+                template: declaration.source.machine.clone(),
+                template_entry: declaration.source.state.clone(),
+                template_callable,
+                template_semantic_declaration: declaration.source.semantic_declaration,
+                commitment,
+            });
+        }
+        elaboration.module.identities = identities.build();
+    }
     elaboration.callback_bound_violations = context.callback_bound_violations.clone();
     elaboration.boundary_display_names = context.boundary_display_names.clone();
     elaboration
@@ -4323,6 +4394,68 @@ fn lower_from_side_tables_internal(
         }
     }
 
+    let specialized_boundary_operands = context
+        .specialized_boundary_methods
+        .iter()
+        .filter_map(|method| {
+            use application_identity::type_identity::{
+                compiler_type_identity, encoding::atom, vocabulary::IndexForm,
+            };
+            use semantic_vocabulary::CallingOperandKind;
+            use typed_trees::side_table::TypeId;
+            let total = method.type_args.len().max(
+                method
+                    .const_overrides
+                    .iter()
+                    .map(|&(slot, _)| slot + 1)
+                    .max()
+                    .unwrap_or(0),
+            );
+            if total == 0 {
+                return None;
+            }
+            let mut operands = Vec::with_capacity(total);
+            for slot in 0..total {
+                if let Some(&(_, value)) =
+                    method.const_overrides.iter().find(|&&(ci, _)| ci == slot)
+                {
+                    operands.push((
+                        CallingOperandKind::Const,
+                        atom(IndexForm::Integer, &value.to_string()),
+                    ));
+                    continue;
+                }
+                let raw = method.type_args.get(slot).copied().unwrap_or(0);
+                let ty_id = TypeId::new(raw)?;
+                if let Some(value) = context.typed.type_pool.const_u64_value(ty_id) {
+                    operands.push((
+                        CallingOperandKind::Const,
+                        atom(IndexForm::Integer, &value.to_string()),
+                    ));
+                    continue;
+                }
+                let prim = match ty_id {
+                    TypeId::BOOL => Some("bool"),
+                    TypeId::I8 => Some("i8"),
+                    TypeId::I16 => Some("i16"),
+                    TypeId::I32 => Some("i32"),
+                    TypeId::I64 => Some("i64"),
+                    TypeId::U8 => Some("u8"),
+                    TypeId::U16 => Some("u16"),
+                    TypeId::U32 => Some("u32"),
+                    TypeId::U64 => Some("u64"),
+                    _ => None,
+                };
+                if let Some(name) = prim {
+                    operands.push((CallingOperandKind::Type, compiler_type_identity(name)));
+                    continue;
+                }
+                return None;
+            }
+            Some((method.boundary_id, operands))
+        })
+        .collect();
+
     let roots = SideTableLoweredRoots {
         service_aliases: context.service_aliases.clone(),
         private_helpers: context
@@ -4357,6 +4490,7 @@ fn lower_from_side_tables_internal(
         policy_machines,
         machine_sources,
         boundary_sources,
+        specialized_boundary_operands,
     };
     attach_prepared_providers(
         entry,

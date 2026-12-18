@@ -7925,3 +7925,237 @@ fn package_review_delegates_only_the_named_boundary_input() {
     }
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn shared_slice_of_shared_byte_views_crosses_boundary_under_live_run() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp_dir =
+        std::env::temp_dir().join(format!("omega_shared_slice_of_byte_views_twins_{unique}"));
+    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let publish_inline = |name: &str,
+                          src: &str|
+     -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+        let entry = temp_dir.join(format!("{name}.omg"));
+        std::fs::write(&entry, src).expect("write test case");
+        let import_roots = super::SideTableImportRoots::with_library_root(&library);
+        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )?;
+        let produced = publish_syntax_via_side_tables(request)?;
+        assert!(produced.evidence().is_some());
+        produced.into_portable_publication().map_err(|error| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "additive portable publication seal failed: {error:?}"
+            ))]
+        })
+    };
+
+    let valid_source = r#"
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+
+public data Vault {
+    secret: [u8; 4];
+    public_bytes: [u8; 4];
+}
+
+public domain Vault::Sealed access VaultAccess;
+VaultAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only { routes: [|reflect|::callable(VaultStore::open)] }
+        );
+        |access|::allow_readers(
+            @mutable plan,
+            |reflect|::field(Vault::secret),
+            [|reflect|::callable(VaultStore::open)]
+        );
+        plan
+    }
+}
+
+public boundary trait VaultStore {
+    machine open() -> Vault in Vault::Sealed reaches none;
+}
+
+public boundary trait ProcessLaunch {}
+
+public boundary trait Launcher {
+    machine spawn(
+        executable: @[u8],
+        arguments: @[@[u8]]
+    ) -> u64
+    blocks?
+    reaches ProcessLaunch;
+}
+
+machine helper(vault: @Vault in Vault::Sealed) -> u64
+reaches Launcher + ProcessLaunch
+blocks? {
+    let empty_args: [@[u8]; 0] = [];
+    let literal_args: [@[u8]; 1] = ["arg"];
+    let local_bytes: [u8; 4] = [1, 2, 3, 4];
+    let local_args: [@[u8]; 1] = [@local_bytes[..]];
+    let _first: u64 = blocks? Launcher::spawn("tool", @empty_args[..]);
+    let _second: u64 = blocks? Launcher::spawn("tool", @literal_args[..]);
+    let third: u64 = blocks? Launcher::spawn("tool", @local_args[..]);
+    let _keep_vault: u8 = vault.public_bytes[0];
+    third
+}
+
+public machine main(vault: @Vault in Vault::Sealed) -> u64
+reaches Launcher + ProcessLaunch
+blocks? {
+    blocks? helper(vault)
+}
+"#;
+    let artifact = publish_inline("shared_slice_of_bytes_positive", valid_source)
+        .unwrap_or_else(|errors| {
+            panic!(
+                "ungoverned @[@[u8]] boundary arguments must pass alongside restricted storage: {errors:?}"
+            )
+        });
+    assert_sealed_psi_artifact(&artifact);
+
+    // Negative twin: passing a reader-restricted byte slice inside `@[@[u8]]`
+    // must still fail closed.
+    let restricted_source = valid_source.replace(
+        "let local_args: [@[u8]; 1] = [@local_bytes[..]];",
+        "let local_args: [@[u8]; 1] = [@vault.secret[..]];",
+    );
+    assert!(
+        publish_inline("shared_slice_of_bytes_negative", &restricted_source).is_err(),
+        "a reader-restricted byte slice inside @[@[u8]] must fail closed"
+    );
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn authorized_boundary_operations_on_access_policy_domain_twins() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp_dir =
+        std::env::temp_dir().join(format!("omega_authorized_boundary_access_policy_{unique}"));
+    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let publish_inline = |name: &str,
+                          src: &str|
+     -> Result<CanonicalTerminalArtifact, Vec<diagnostics::Diagnostic>> {
+        let entry = temp_dir.join(format!("{name}.omg"));
+        std::fs::write(&entry, src).expect("write test case");
+        let import_roots = super::SideTableImportRoots::with_library_root(&library);
+        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )?;
+        let produced = publish_syntax_via_side_tables(request)?;
+        assert!(produced.evidence().is_some());
+        produced.into_portable_publication().map_err(|error| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "additive portable publication seal failed: {error:?}"
+            ))]
+        })
+    };
+
+    let valid_source = r#"
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+
+public data DirCursor {
+    handle: u64;
+    offset: u64;
+}
+
+public domain DirCursor::Open access DirCursorAccess;
+DirCursorAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only { routes: [|reflect|::callable(DirService::open_dir)] }
+        );
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(DirService::read_next)]);
+        |access|::allow_writers(@mutable plan, |reflect|::field(DirCursor::handle), []);
+        |access|::allow_readers(
+            @mutable plan,
+            |reflect|::field(DirCursor::handle),
+            [|reflect|::callable(DirService::read_next), |reflect|::callable(DirService::close_dir)]
+        );
+        plan
+    }
+}
+
+public data ReadDir [linear] {
+    cursor: DirCursor in DirCursor::Open;
+}
+
+public data OpenDirResult {
+    case Error;
+    case Ok(directory: ReadDir);
+}
+
+public boundary trait DirService {
+    machine open_dir(path: @[u8]) -> OpenDirResult blocks? reaches none;
+    machine read_next(directory: @mutable ReadDir) -> u64 blocks? reaches none;
+    machine close_dir(directory: ReadDir) -> u64 blocks? reaches none;
+}
+
+public boundary trait UnauthorizedDirService {
+    machine steal(directory: @mutable ReadDir) -> u64 blocks? reaches none;
+}
+
+machine scan_helper(dir_handle: @mutable ReadDir) -> u64
+reaches DirService
+blocks? {
+    blocks? DirService::read_next(dir_handle)
+}
+
+public machine main() -> u64
+reaches DirService
+blocks? {
+    match blocks? DirService::open_dir("src") {
+        OpenDirResult::Error -> 0u64,
+        OpenDirResult::Ok { directory } -> {
+            let count: u64 = blocks? scan_helper(@mutable directory);
+            _ = blocks? DirService::close_dir(move directory);
+            count
+        }
+    }
+}
+"#;
+    let artifact = publish_inline("authorized_dir_positive", valid_source)
+        .unwrap_or_else(|errors| {
+            panic!(
+                "authorized open/read_next/close_dir boundary calls on governed ReadDir must pass: {errors:?}"
+            )
+        });
+    assert_sealed_psi_artifact(&artifact);
+
+    // Negative twin: calling an unauthorized boundary trait on `@mutable ReadDir`
+    // must still fail closed.
+    let unauthorized_source = valid_source
+        .replace(
+            "reaches DirService",
+            "reaches DirService + UnauthorizedDirService",
+        )
+        .replace(
+            "blocks? DirService::read_next(dir_handle)",
+            "blocks? UnauthorizedDirService::steal(dir_handle)",
+        );
+    assert!(
+        publish_inline("authorized_dir_negative", &unauthorized_source).is_err(),
+        "an unauthorized boundary trait mutating governed ReadDir must fail closed"
+    );
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

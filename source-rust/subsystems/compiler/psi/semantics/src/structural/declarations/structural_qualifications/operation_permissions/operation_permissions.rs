@@ -1942,6 +1942,7 @@ impl<'a> Permissions<'_, 'a> {
         {
             return Ok(false);
         }
+        let types = self.analysis.type_index();
         match &header.result {
             terminal_psi::BoundaryMachineResult::Unit => {}
             terminal_psi::BoundaryMachineResult::Scalar(value) => {
@@ -1950,12 +1951,23 @@ impl<'a> Permissions<'_, 'a> {
                 }
             }
             terminal_psi::BoundaryMachineResult::Structural(result) => {
-                if result
+                let result_governed_unauthorized = result
                     .qualifications
                     .iter()
                     .copied()
                     .chain(result.projected_qualifications.iter().map(|row| row.domain))
-                    .any(|id| has_operation_rules(self.module, id))
+                    .filter(|id| has_operation_rules(self.module, *id))
+                    .any(|id| {
+                        !crate::borrowed_result_leaves(
+                            types,
+                            result.structural_type,
+                            result.multiplicity,
+                            0,
+                        )
+                        .is_ok_and(|leaves| leaves.is_empty())
+                            || !self.boundary_authorizes_issuance(header, id)
+                    });
+                if result_governed_unauthorized
                     || type_has_governed_scalar(self.module, result.structural_type)
                 {
                     return Ok(false);
@@ -1968,19 +1980,24 @@ impl<'a> Permissions<'_, 'a> {
             .zip(structural_arguments)
             .zip(&call.argument_contents)
         {
-            if formal.access != actual.access
-                || formal
-                    .qualifications
+            let mut allowed_domains = Vec::new();
+            for id in formal.qualifications.iter().copied().chain(
+                formal
+                    .projected_qualifications
                     .iter()
-                    .copied()
-                    .chain(
-                        formal
-                            .projected_qualifications
-                            .iter()
-                            .chain(&formal.additional_input_qualifications)
-                            .map(|row| row.domain),
-                    )
-                    .any(|id| has_operation_rules(self.module, id))
+                    .chain(&formal.additional_input_qualifications)
+                    .map(|row| row.domain),
+            ) {
+                if has_operation_rules(self.module, id) {
+                    if !self.boundary_authorizes_access(header, id, formal.access) {
+                        return Ok(false);
+                    }
+                    if !allowed_domains.contains(&id) {
+                        allowed_domains.push(id);
+                    }
+                }
+            }
+            if formal.access != actual.access
                 || type_has_governed_scalar(self.module, formal.structural_type)
             {
                 return Ok(false);
@@ -1988,13 +2005,63 @@ impl<'a> Permissions<'_, 'a> {
             // A mutable slice transfers one loan. Check every possible
             // backing for writes before discharging that loan.
             let types = self.analysis.type_index();
-            if let Some(elements) = boundary_accesses::inline_view_elements(
-                types,
-                formal,
-                query.as_ref(),
-                terminal_psi::StructuralAccess::MutableBorrow,
-            ) {
+            if allowed_domains.is_empty()
+                && let Some(elements) = boundary_accesses::inline_view_elements(
+                    types,
+                    formal,
+                    query.as_ref(),
+                    terminal_psi::StructuralAccess::MutableBorrow,
+                )
+            {
                 if !self.query_is_ungoverned(machine, position, &elements, true)? {
+                    return Ok(false);
+                }
+                continue;
+            }
+            // A shared slice of shared readable byte views (such as `@[@[u8]]`)
+            // or inline data lends read-only access to the outer slice backing
+            // and to each element's backing. Account for both so reader-restricted
+            // arrays or nested governed byte views still fail closed.
+            if allowed_domains.is_empty()
+                && formal.access == terminal_psi::StructuralAccess::SharedBorrow
+                && formal.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
+                && let Some(outer_query) = query.as_ref()
+                && let Some(view_declaration) = types.find(formal.structural_type)
+                && let terminal_psi::StructuralTypeShape::ElementView {
+                    element,
+                    access: view_access,
+                } = view_declaration.shape
+                && matches!(
+                    view_access,
+                    None | Some(terminal_psi::StructuralAccess::SharedBorrow)
+                )
+                && !type_has_governed_scalar(self.module, element)
+                && crate::shared_mutation_indexed(types, formal.structural_type, &[])
+                    == crate::SharedMutation::None
+                && crate::shared_mutation_indexed(types, element, &[])
+                    == crate::SharedMutation::None
+                && types.find(element).is_some_and(|element_type| {
+                    matches!(
+                        element_type.shape,
+                        terminal_psi::StructuralTypeShape::ByteSequence(carrier)
+                            if carrier.is_shared_readable_view()
+                    ) || crate::borrowed_result_leaves(
+                        types,
+                        element,
+                        terminal_psi::StructuralMultiplicity::Unrestricted,
+                        0,
+                    )
+                    .is_ok_and(|leaves| leaves.is_empty())
+                })
+            {
+                let mut element_query = outer_query.clone();
+                element_query.steps.push(DescriptorContentsStep::Element {
+                    element,
+                    selector: None,
+                });
+                if !self.query_is_ungoverned(machine, position, outer_query, false)?
+                    || !self.query_is_ungoverned(machine, position, &element_query, false)?
+                {
                     return Ok(false);
                 }
                 continue;
@@ -2003,7 +2070,8 @@ impl<'a> Permissions<'_, 'a> {
             // The query below follows those bytes through callers, including
             // views into arrays whose owners restrict reads. Nested loans
             // still require their own account.
-            let shared_bytes = formal.access == terminal_psi::StructuralAccess::SharedBorrow
+            let shared_bytes = allowed_domains.is_empty()
+                && formal.access == terminal_psi::StructuralAccess::SharedBorrow
                 && formal.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
                 && query.is_some()
                 && types.find(formal.structural_type).is_some_and(|ty| {
@@ -2033,7 +2101,7 @@ impl<'a> Permissions<'_, 'a> {
             let view;
             let query = match query {
                 Some(query) => query,
-                None if !may_write => {
+                None if !may_write && allowed_domains.is_empty() => {
                     let Some(container) =
                         self.shared_byte_element_view(machine, actual.place, &actual.path)?
                     else {
@@ -2044,11 +2112,80 @@ impl<'a> Permissions<'_, 'a> {
                 }
                 None => return Ok(false),
             };
-            if !self.query_is_ungoverned(machine, position, query, may_write)? {
+            if !self.query_is_ungoverned_outside(
+                machine,
+                position,
+                query,
+                may_write,
+                &allowed_domains,
+            )? {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    fn boundary_route_matches(
+        header: &terminal_psi::BoundaryMachineDeclaration,
+        route: &StructuralEstablishmentRoute,
+    ) -> bool {
+        let Some(declaration) = &header.declaration else {
+            return false;
+        };
+        matches!(
+            route,
+            StructuralEstablishmentRoute::BoundaryRequirement {
+                declaration: route_decl,
+                requirement_identity,
+            } if *route_decl == declaration.source.state && *requirement_identity == header.identity
+        )
+    }
+
+    fn boundary_authorizes_issuance(
+        &self,
+        header: &terminal_psi::BoundaryMachineDeclaration,
+        domain_id: StructuralDomainId,
+    ) -> bool {
+        domain(self.module, domain_id)
+            .and_then(|entry| entry.access_policy.as_ref())
+            .is_some_and(|policy| {
+                policy.issuance.as_ref().is_some_and(|routes| {
+                    routes
+                        .iter()
+                        .any(|(_, route)| Self::boundary_route_matches(header, route))
+                })
+            })
+    }
+
+    fn boundary_authorizes_access(
+        &self,
+        header: &terminal_psi::BoundaryMachineDeclaration,
+        domain_id: StructuralDomainId,
+        access: terminal_psi::StructuralAccess,
+    ) -> bool {
+        let Some(policy) =
+            domain(self.module, domain_id).and_then(|entry| entry.access_policy.as_ref())
+        else {
+            return false;
+        };
+        let in_writers = policy.writers.iter().any(|(_, callers)| {
+            callers
+                .iter()
+                .any(|(_, route)| Self::boundary_route_matches(header, route))
+        });
+        let in_readers = policy.readers.iter().any(|(_, callers)| {
+            callers
+                .iter()
+                .any(|(_, route)| Self::boundary_route_matches(header, route))
+        });
+        match access {
+            terminal_psi::StructuralAccess::MutableBorrow
+            | terminal_psi::StructuralAccess::WriteOnlyBorrow => {
+                in_writers || (policy.writers.is_empty() && in_readers)
+            }
+            terminal_psi::StructuralAccess::Owned
+            | terminal_psi::StructuralAccess::SharedBorrow => in_readers || in_writers,
+        }
     }
 
     // An indexed byte is a scalar, so it has no element descriptor. A
@@ -2077,9 +2214,15 @@ impl<'a> Permissions<'_, 'a> {
         }))
     }
 
-    fn has_any_operation_rule(&self, requirements: &[PolicyRequirement]) -> bool {
+    fn has_any_operation_rule_outside(
+        &self,
+        requirements: &[PolicyRequirement],
+        allowed: &[StructuralDomainId],
+    ) -> bool {
         requirements.iter().any(|requirement| match requirement {
-            PolicyRequirement::Structural(id, _, _) => has_operation_rules(self.module, *id),
+            PolicyRequirement::Structural(id, _, _) => {
+                has_operation_rules(self.module, *id) && !allowed.contains(id)
+            }
             PolicyRequirement::Scalar(id) => scalar_has_operation_rules(self.module, *id),
         })
     }
@@ -2091,9 +2234,20 @@ impl<'a> Permissions<'_, 'a> {
         query: &DescriptorContentsQuery,
         may_write: bool,
     ) -> Judged<bool> {
+        self.query_is_ungoverned_outside(machine, position, query, may_write, &[])
+    }
+
+    fn query_is_ungoverned_outside(
+        &mut self,
+        machine: MachineId,
+        position: DescriptorPosition,
+        query: &DescriptorContentsQuery,
+        may_write: bool,
+        allowed_domains: &[StructuralDomainId],
+    ) -> Judged<bool> {
         let mut displayed = Vec::new();
         self.requirements(machine, position, query, true, &mut displayed)?;
-        if self.has_any_operation_rule(&displayed) {
+        if self.has_any_operation_rule_outside(&displayed, allowed_domains) {
             return Ok(false);
         }
         let root_type = match self.descriptor(machine)?.place_types.get(&query.root) {
@@ -2118,7 +2272,13 @@ impl<'a> Permissions<'_, 'a> {
                 ) {
                     continue;
                 }
-                if !self.origin_is_ungoverned(machine, position, source, may_write)? {
+                if !self.origin_is_ungoverned_outside(
+                    machine,
+                    position,
+                    source,
+                    may_write,
+                    allowed_domains,
+                )? {
                     return Ok(false);
                 }
             }
@@ -2153,7 +2313,13 @@ impl<'a> Permissions<'_, 'a> {
                             completed: Some(_), ..
                         } => return Ok(false),
                     };
-                    if !self.origin_is_ungoverned(machine, position, source, may_write)? {
+                    if !self.origin_is_ungoverned_outside(
+                        machine,
+                        position,
+                        source,
+                        may_write,
+                        allowed_domains,
+                    )? {
                         return Ok(false);
                     }
                 }
@@ -2253,7 +2419,13 @@ impl<'a> Permissions<'_, 'a> {
                     return Ok(false);
                 };
                 for source in origins {
-                    if !self.origin_is_ungoverned(machine, position, source, may_write)? {
+                    if !self.origin_is_ungoverned_outside(
+                        machine,
+                        position,
+                        source,
+                        may_write,
+                        allowed_domains,
+                    )? {
                         return Ok(false);
                     }
                 }
@@ -2262,12 +2434,13 @@ impl<'a> Permissions<'_, 'a> {
         }
     }
 
-    fn origin_is_ungoverned(
+    fn origin_is_ungoverned_outside(
         &mut self,
         machine: MachineId,
         position: DescriptorPosition,
         source: DescriptorSourceOrigin,
         may_write: bool,
+        allowed_domains: &[StructuralDomainId],
     ) -> Judged<bool> {
         let original = Subject {
             machine,
@@ -2380,7 +2553,7 @@ impl<'a> Permissions<'_, 'a> {
                     &mut requirements,
                 )?;
             }
-            if self.has_any_operation_rule(&requirements) {
+            if self.has_any_operation_rule_outside(&requirements, allowed_domains) {
                 return Ok(false);
             }
             let Ok(callers) = self.callers(&subject) else {

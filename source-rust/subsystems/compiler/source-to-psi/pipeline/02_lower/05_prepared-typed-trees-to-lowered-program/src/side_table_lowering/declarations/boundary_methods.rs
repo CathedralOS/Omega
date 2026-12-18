@@ -223,16 +223,21 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         }
         file.logical_filename().ok()
     });
+    let base_qualified = if companion == Some(BuildCompanionFile::BuildFilesystem) {
+        format!("build::{trait_name}::{method_name}")
+    } else {
+        format!("{trait_name}::{method_name}")
+    };
     let qualified = if type_args.is_empty()
         || !context
             .specialized_boundary_methods
             .iter()
             .any(|method| method.requirement.signature == sig_handle)
     {
-        format!("{trait_name}::{method_name}")
+        base_qualified
     } else {
         format!(
-            "{trait_name}::{method_name}#{}",
+            "{base_qualified}#{}",
             context.specialized_boundary_methods.len() + 1
         )
     };
@@ -334,7 +339,7 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
             .map(crate::publication::reach::SourceInvocation::Parameter)
             .collect();
         boundary.result_lifetime_inputs = lifetime_inputs;
-        if type_args.is_empty() && request.is_none() && description.is_none() {
+        if request.is_none() && description.is_none() {
             let signature = context.syntax.items.state_signature(sig_handle);
             let parameters = context
                 .syntax
