@@ -27,3 +27,38 @@ public machine admits_unsigned_imm12(
 ) -> bool {
     |si|::admits_unsigned_imm12(arch, val)
 }
+
+public machine fold_block_scalar_immediates_with_scratch(
+    arch: u8,
+    insts: @mutable [|si|::ScalarInst],
+    count: u64,
+    consts_gen: @mutable u32,
+    consts_stamps: @mutable [u32],
+    consts_values: @mutable [u64],
+    clean_gen: @mutable u32,
+    clean_stamps: @mutable [u32],
+    clean_values: @mutable [u64],
+    masked_gen: @mutable u32,
+    masked_stamps: @mutable [u32],
+    masked_values: @mutable [u64]
+) -> u64
+    requires count <= insts.length
+    requires consts_stamps.length == consts_values.length
+    requires clean_stamps.length == clean_values.length
+    requires masked_stamps.length == masked_values.length
+{
+    |si|::fold_block_scalar_immediates_with_scratch(
+        arch,
+        insts,
+        count,
+        consts_gen,
+        consts_stamps,
+        consts_values,
+        clean_gen,
+        clean_stamps,
+        clean_values,
+        masked_gen,
+        masked_stamps,
+        masked_values
+    )
+}
