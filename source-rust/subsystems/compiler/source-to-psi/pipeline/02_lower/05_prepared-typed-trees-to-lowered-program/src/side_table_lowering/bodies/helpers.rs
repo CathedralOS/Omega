@@ -4,21 +4,25 @@ use super::*;
 
 pub(super) fn lower_user_measure_ranking(
     lowerer: &mut BodyLowerer<'_, '_>,
-    view_name: &str,
+    ranking_view: arena::HandleSpan<syntax_trees::identifier::Identifier>,
     subject_handle: ExpressionHandle,
 ) -> Checked<Option<Vec<Expression>>> {
-    let measure_def = lowerer.context.syntax.root_items().find_map(|item| {
+    let syntax = lowerer.context.syntax;
+    let view_members = syntax.items.identifier_path_members(ranking_view);
+    if view_members.is_empty() {
+        return Ok(None);
+    }
+    let measure_def = syntax.root_items().find_map(|item| {
         let syntax_trees::declarations::Item::Measure(measure) = item else {
             return None;
         };
-        let last_name = lowerer
-            .context
-            .syntax
-            .items
-            .identifier_path_members(measure.name)
-            .last()
-            .map(|ident| ident.as_str(lowerer.context.syntax));
-        (last_name == Some(view_name)).then(|| measure.clone())
+        let measure_members = syntax.items.identifier_path_members(measure.name);
+        let matches_path = measure_members.len() == view_members.len()
+            && measure_members
+                .iter()
+                .zip(view_members.iter())
+                .all(|(left, right)| left.as_str(syntax) == right.as_str(syntax));
+        matches_path.then(|| measure.clone())
     });
     let Some(measure_def) = measure_def else {
         return Ok(None);
