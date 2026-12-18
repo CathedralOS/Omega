@@ -275,9 +275,10 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                 && (!declaration.is_public
                     || !declaration.is_boundary
                     || !sibling_source(context, source, declared_source)))
-                || !declaration.type_parameters.is_empty()
-                || !requirement.type_parameters.is_empty()
-                || (!declaration.is_boundary && !requirement.lifetime_parameters.is_empty())
+                || (!declaration.is_boundary
+                    && (!declaration.type_parameters.is_empty()
+                        || !requirement.type_parameters.is_empty()
+                        || !requirement.lifetime_parameters.is_empty()))
             {
                 return None;
             }
@@ -376,7 +377,12 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                             && result_type.is_some()
                             && context.type_reference_type(state.return_type) == result_type
                     };
-                    if !machine.type_parameters.is_empty() || !signature_matches {
+                    let generic_boundary_requirement = declaration.is_boundary
+                        && (!declaration.type_parameters.is_empty()
+                            || !requirement.type_parameters.is_empty());
+                    if !generic_boundary_requirement
+                        && (!machine.type_parameters.is_empty() || !signature_matches)
+                    {
                         return None;
                     }
                     bodies.push(plan.machine_id);
