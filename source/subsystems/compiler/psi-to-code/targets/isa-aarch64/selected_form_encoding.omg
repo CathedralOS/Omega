@@ -12,6 +12,7 @@ use encoding/immediate_offset.omg as io;
 public const BRK_0: u32 = 3558866944u32; // 0xd420_0000
 public const DMB_ISH: u32 = 3573759935u32; // 0xd503_3fbf
 public const CLREX: u32 = 3573759839u32; // 0xd503_3f5f
+public const CPU_PAUSE_YIELD: u32 = 3573751871u32; // 0xd503_203f
 public const BL_ZERO: u32 = 2483027968u32; // 0x9400_0000
 public const SVC_0: u32 = 3556769793u32; // 0xd400_0001
 public const SVC_80: u32 = 3556773889u32; // 0xd400_1001
@@ -361,6 +362,22 @@ public machine encode_branch_if_zero(
                         _ -> |io|::AppendBytesResult { ok: false, next_len: pos }
                     }
             },
+        _ -> |io|::AppendBytesResult { ok: false, next_len: pos }
+    }
+}
+
+// Mirrors `selected_form_encoding/control/branch_forms.rs::encode_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form`.
+public machine encode_fused_compare_i64_zero_branch_nonzero_to_cbnz(
+    out: @mutable [u8],
+    pos: u64,
+    reg: u8,
+    byte_disp: i64
+) -> |io|::AppendBytesResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+{
+    match reg <= 30u8 && (byte_disp % 4i64) == 0i64 && byte_disp >= -1048576i64 && byte_disp < 1048576i64 {
+        true -> push_word_le(out, pos, word_cbnz(reg, byte_disp / 4i64)),
         _ -> |io|::AppendBytesResult { ok: false, next_len: pos }
     }
 }

@@ -1840,3 +1840,25 @@ public machine encode_hosted_write_byte_form(
         _ -> fail_at(0u64)
     }
 }
+
+// Mirrors `selected_form_encoding/core_encoding/selected_forms.rs` (`RegisterOperation::PrefetchRead`).
+// Encodes `prfm pldl1keep, [xbase]` (`streaming == false`) or `prfm pldl1strm, [xbase]` (`streaming == true`).
+public machine encode_prefetch_read(
+    base: u8,
+    streaming: bool,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    transition base <= 30u8 {
+        true -> {
+            let stream_bit: u32 = match streaming {
+                true -> 1u32,
+                false -> 0u32
+            };
+            let word: u32 = 4185915392u32 | ((base as u32) << 5u32) | stream_bit; // 0xf980_0000
+            push_w(out, 0u64, word)
+        },
+        _ -> fail_at(0u64)
+    }
+}

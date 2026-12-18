@@ -122,3 +122,44 @@ public machine macho_validate_component_exports(
 ) -> u8 {
     |im_sc|::validate_component_exports(pool, exports, text_len)
 }
+
+public machine macho_isa_import_thunk_size(
+    isa: u8
+) -> u64 {
+    |im_isa|::macho_isa_import_thunk_size(isa)
+}
+
+public machine macho_validate_dylib_mapping(
+    bytes: @[u8],
+    layout: |im_map|::FinalImageLayout,
+    final_text: @[u8],
+    final_data: @[u8],
+    bss_bytes: u64,
+    isa: u8,
+    expected_install_name: @[u8]
+) -> u8 {
+    |im_map|::validate_macho_dylib_mapping(bytes, layout, final_text, final_data, bss_bytes, isa, expected_install_name)
+}
+
+public machine macho_validate_shared_library_exports(
+    pool: @[u8],
+    exports: @[|im_sc|::MachoSharedLibraryExportInput],
+    text_len: u64,
+    data_len: u64
+) -> u8 {
+    |im_sc|::validate_shared_library_exports(pool, exports, text_len, data_len)
+}
+
+public machine macho_build_shared_library_export_entries(
+    pool: @[u8],
+    exports: @[|im_sc|::MachoSharedLibraryExportInput],
+    text_len: u64,
+    data_len: u64,
+    text_offset: u64,
+    data_offset: u64,
+    out_entries: @mutable [|im_exp|::ExportEntry]
+) -> |im_sc|::SharedLibraryExportBuildResult
+    ensures result.entry_count <= out_entries.length
+{
+    |im_sc|::build_shared_library_export_entries(pool, exports, text_len, data_len, text_offset, data_offset, out_entries)
+}

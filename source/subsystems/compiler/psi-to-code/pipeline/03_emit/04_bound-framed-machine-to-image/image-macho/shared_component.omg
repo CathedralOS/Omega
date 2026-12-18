@@ -40,6 +40,19 @@ public data ExportIntervalResult [copy] {
     terminal_count: u64;
 }
 
+public data MachoSharedLibraryExportInput [copy] {
+    name: |mimp|::TextSpan;
+    section: u8;
+    is_function: bool;
+    symbol_offset: u64;
+    symbol_size: u64;
+}
+
+public data SharedLibraryExportBuildResult [copy] {
+    status: u8;
+    entry_count: u64;
+}
+
 machine read_le_u32(
     bytes: @[u8],
     off: u64
@@ -1339,6 +1352,170 @@ public machine validate_macho_export_trie_interval(
                         }
                     }
                 }
+        }
+    }
+}
+
+// Validates Mach-O foreign shared-library exports (non-empty NUL-free unique
+// names backed by complete emitted `.text` functions or `.data` initialized
+// data objects; rejects `.bss` and unresolved sections).
+// Mirrors `validate_shared_library_exports` + `selected_addresses` in `shared_component.rs`.
+public machine validate_shared_library_exports(
+    pool: @[u8],
+    exports: @[MachoSharedLibraryExportInput],
+    text_len: u64,
+    data_len: u64
+) -> u8
+    reaches none
+{
+    match exports.length == 0u64 {
+        true -> SC_ERR_INVALID,
+        false -> check_each(pool, exports, text_len, data_len, 0u64, true)
+    }
+
+    machine check_each(
+        pool: @[u8],
+        exports: @[MachoSharedLibraryExportInput],
+        text_len: u64,
+        data_len: u64,
+        idx: u64,
+        names_strict: bool
+    ) -> u8
+        requires idx <= exports.length
+        reaches none
+        terminates by exports.length - idx
+    {
+        transition idx < exports.length {
+            false ->
+                match !names_strict && has_dup_name(pool, exports, 0u64) {
+                    true -> SC_ERR_INVALID,
+                    false -> SC_OK
+                },
+            true -> {
+                let entry: MachoSharedLibraryExportInput = exports[idx];
+                let text_ok: bool = entry.section == |mreb|::SECTION_TEXT && entry.is_function && entry.symbol_size > 0u64 && entry.symbol_size <= text_len
+                    && entry.symbol_offset <= text_len - entry.symbol_size;
+                let data_ok: bool = entry.section == |mreb|::SECTION_DATA && !entry.is_function && entry.symbol_size > 0u64 && entry.symbol_size <= data_len
+                    && entry.symbol_offset <= data_len - entry.symbol_size;
+                let invalid_entry: bool = entry.name.len == 0u64 || span_contains_zero(pool, entry.name) || (!text_ok && !data_ok);
+                match invalid_entry {
+                    true -> SC_ERR_INVALID,
+                    false ->
+                        match idx == 0u64 {
+                            true -> check_each(pool, exports, text_len, data_len, 1u64, names_strict),
+                            false -> {
+                                let previous: MachoSharedLibraryExportInput = exports[idx - 1u64];
+                                match span_eq(pool, previous.name, entry.name) {
+                                    true -> SC_ERR_INVALID,
+                                    false -> {
+                                        let next_strict: bool = names_strict && span_lt(pool, previous.name, entry.name);
+                                        check_each(pool, exports, text_len, data_len, idx + 1u64, next_strict)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine has_dup_name(
+        pool: @[u8],
+        exports: @[MachoSharedLibraryExportInput],
+        export_index: u64
+    ) -> bool
+        requires export_index <= exports.length
+        reaches none
+        terminates by exports.length - export_index
+    {
+        transition export_index < exports.length {
+            false -> false,
+            true ->
+                match has_dup_name_after(pool, exports, exports[export_index].name, export_index + 1u64) {
+                    true -> true,
+                    false -> has_dup_name(pool, exports, export_index + 1u64)
+                }
+        }
+    }
+
+    machine has_dup_name_after(
+        pool: @[u8],
+        exports: @[MachoSharedLibraryExportInput],
+        target_name: |mimp|::TextSpan,
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= exports.length
+        reaches none
+        terminates by exports.length - scan_index
+    {
+        transition scan_index < exports.length {
+            false -> false,
+            true ->
+                match span_eq(pool, target_name, exports[scan_index].name) {
+                    true -> true,
+                    false -> has_dup_name_after(pool, exports, target_name, scan_index + 1u64)
+                }
+        }
+    }
+}
+
+// Validates foreign shared-library exports and populates Mach-O export-trie
+// `ExportEntry` addresses (`text_offset + symbol_offset` for `.text`,
+// `data_offset + symbol_offset` for `.data`).
+// Mirrors `selected_addresses` in `shared_component.rs`.
+public machine build_shared_library_export_entries(
+    pool: @[u8],
+    exports: @[MachoSharedLibraryExportInput],
+    text_len: u64,
+    data_len: u64,
+    text_offset: u64,
+    data_offset: u64,
+    out_entries: @mutable [|mexp|::ExportEntry]
+) -> SharedLibraryExportBuildResult
+    ensures result.entry_count <= out_entries.length
+    reaches none
+{
+    match validate_shared_library_exports(pool, exports, text_len, data_len) != SC_OK {
+        true -> SharedLibraryExportBuildResult { status: SC_ERR_INVALID, entry_count: 0u64 },
+        false ->
+            match exports.length > out_entries.length {
+                true -> SharedLibraryExportBuildResult { status: SC_ERR_BUFFER_TOO_SMALL, entry_count: 0u64 },
+                false -> fill(exports, text_offset, data_offset, out_entries, 0u64)
+            }
+    }
+
+    machine fill(
+        exports: @[MachoSharedLibraryExportInput],
+        text_offset: u64,
+        data_offset: u64,
+        out_entries: @mutable [|mexp|::ExportEntry],
+        idx: u64
+    ) -> SharedLibraryExportBuildResult
+        requires exports.length <= out_entries.length && idx <= exports.length
+        ensures result.entry_count <= out_entries.length
+        reaches none
+        terminates by exports.length - idx
+    {
+        transition idx < exports.length {
+            false -> SharedLibraryExportBuildResult { status: SC_OK, entry_count: exports.length },
+            true -> {
+                let entry: MachoSharedLibraryExportInput = exports[idx];
+                let section_offset: u64 = match entry.section == |mreb|::SECTION_TEXT {
+                    true -> text_offset,
+                    false -> data_offset
+                };
+                match entry.symbol_offset > 18446744073709551615u64 - section_offset {
+                    true -> SharedLibraryExportBuildResult { status: SC_ERR_INVALID, entry_count: 0u64 },
+                    false -> {
+                        out_entries[idx] = |mexp|::ExportEntry {
+                            name_start: entry.name.start,
+                            name_len: entry.name.len,
+                            address: section_offset + entry.symbol_offset
+                        };
+                        fill(exports, text_offset, data_offset, out_entries, idx + 1u64)
+                    }
+                }
+            }
         }
     }
 }

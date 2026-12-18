@@ -2198,6 +2198,115 @@ public machine test_wired_all_image_macho_entrypoints(
     assert_true(|m_ep|::macho_validate_executable_mapping(@bad_img[..], lay, @empty_bytes[..], @empty_bytes[..], 0u64, |misa|::MACHO_ISA_AARCH64) != |mmap|::MAP_OK);
     let empty_exports: [|msc|::MachoComponentExportInput; 0] = [];
     assert_true(|m_ep|::macho_validate_component_exports("", @empty_exports[..], 16u64) != |msc|::SC_OK);
+
+    // 5. isa import thunk sizes (ARM64 = 12, x86_64 = 6, unknown = 0)
+    assert_true(|m_ep|::macho_isa_import_thunk_size(|misa|::MACHO_ISA_AARCH64) == 12u64);
+    assert_true(|m_ep|::macho_isa_import_thunk_size(|misa|::MACHO_ISA_X86_64) == 6u64);
+    assert_true(|m_ep|::macho_isa_import_thunk_size(|misa|::MACHO_ISA_NONE) == 0u64);
+
+    // 6. Foreign shared-library exports (.text function + .data object) & end-to-end MH_DYLIB loader mapping
+    let foreign_pool: @[u8] = "_export_fn_export_data";
+    mutable foreign_exports: [|msc|::MachoSharedLibraryExportInput; 2] = [
+        |msc|::MachoSharedLibraryExportInput {
+            name: |mimp|::TextSpan { start: 0u64, len: 10u64 },
+            section: |mreb|::SECTION_TEXT,
+            is_function: true,
+            symbol_offset: 0u64,
+            symbol_size: 4u64
+        },
+        |msc|::MachoSharedLibraryExportInput {
+            name: |mimp|::TextSpan { start: 10u64, len: 12u64 },
+            section: |mreb|::SECTION_DATA,
+            is_function: false,
+            symbol_offset: 0u64,
+            symbol_size: 8u64
+        }
+    ];
+    assert_true(|m_ep|::macho_validate_shared_library_exports(foreign_pool, @foreign_exports[..], 4u64, 8u64) == |msc|::SC_OK);
+    // Negative twins: .bss section, data marked as function, and duplicate name rejected.
+    foreign_exports[1u64].section = |mreb|::SECTION_BSS;
+    assert_true(|m_ep|::macho_validate_shared_library_exports(foreign_pool, @foreign_exports[..], 4u64, 8u64) != |msc|::SC_OK);
+    foreign_exports[1u64].section = |mreb|::SECTION_DATA;
+    foreign_exports[1u64].is_function = true;
+    assert_true(|m_ep|::macho_validate_shared_library_exports(foreign_pool, @foreign_exports[..], 4u64, 8u64) != |msc|::SC_OK);
+    foreign_exports[1u64].is_function = false;
+    foreign_exports[1u64].name = foreign_exports[0u64].name;
+    assert_true(|m_ep|::macho_validate_shared_library_exports(foreign_pool, @foreign_exports[..], 4u64, 8u64) != |msc|::SC_OK);
+    foreign_exports[1u64].name = |mimp|::TextSpan { start: 10u64, len: 12u64 };
+
+    // Build ExportEntry list, encode trie, emit ARM64 MH_DYLIB, and verify with macho_validate_dylib_mapping!
+    let dylib_text: [u8; 4] = [0xc0u8, 0x03u8, 0x5fu8, 0xd6u8]; // ret
+    let dylib_data: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    let install_name: @[u8] = "@rpath/libforeign_test.dylib";
+    let built_entries: |msc|::SharedLibraryExportBuildResult = |m_ep|::macho_build_shared_library_export_entries(
+        foreign_pool,
+        @foreign_exports[..],
+        4u64,
+        8u64,
+        0x400u64,
+        0x4000u64,
+        @mutable bufs.export_entries[..]
+    );
+    assert_true(built_entries.status == |msc|::SC_OK && built_entries.entry_count == 2u64);
+    assert_true(bufs.export_entries[0u64].address == 0x400u64 && bufs.export_entries[1u64].address == 0x4000u64);
+    let trie_enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        foreign_pool,
+        @bufs.export_entries[0u64..2u64],
+        @mutable bufs.trie_scratch,
+        @mutable bufs.trie_buf[..]
+    );
+    assert_true(trie_enc.status == |mexp|::EXPORT_OK && trie_enc.bytes_written > 0u64);
+    let dylib_emitted: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @dylib_text[..],
+        @dylib_data[..],
+        0u64,
+        1u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        libsys,
+        @bufs.dylib_roster[0u64..1u64],
+        install_name,
+        @bufs.trie_buf[0u64..trie_enc.bytes_written],
+        install_name,
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(dylib_emitted.status == |memit|::EMIT_OK && dylib_emitted.bytes_written > 0u64);
+    let dylib_layout: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
+        text_address: dylib_emitted.plan.text_address,
+        data_address: dylib_emitted.plan.data_address,
+        bss_address: dylib_emitted.plan.bss_address
+    };
+    assert_true(|m_ep|::macho_validate_dylib_mapping(
+        @bufs.arm64_out[0u64..dylib_emitted.bytes_written],
+        dylib_layout,
+        @dylib_text[..],
+        @dylib_data[..],
+        0u64,
+        |misa|::MACHO_ISA_AARCH64,
+        install_name
+    ) == |mmap|::MAP_OK);
+    // Negative twins: wrong install name or validating a dylib as an executable must fail closed!
+    assert_true(|m_ep|::macho_validate_dylib_mapping(
+        @bufs.arm64_out[0u64..dylib_emitted.bytes_written],
+        dylib_layout,
+        @dylib_text[..],
+        @dylib_data[..],
+        0u64,
+        |misa|::MACHO_ISA_AARCH64,
+        "@rpath/libother.dylib"
+    ) != |mmap|::MAP_OK);
+    assert_true(|m_ep|::macho_validate_executable_mapping(
+        @bufs.arm64_out[0u64..dylib_emitted.bytes_written],
+        dylib_layout,
+        @dylib_text[..],
+        @dylib_data[..],
+        0u64,
+        |misa|::MACHO_ISA_AARCH64
+    ) != |mmap|::MAP_OK);
 }
 
 // Compile the group once. Each case still starts with fresh local storage.
