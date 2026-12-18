@@ -517,3 +517,139 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
     assert_true(canonical.ok && canonical.operand_count == 3u64 && canonical.commute_swaps == 3u64);
     assert_true(operands_out[0u64] == 0u64 && operands_out[1u64] == 2u64 && operands_out[2u64] == 1u64);
 }
+
+machine dirty_bool_buf_loop(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = true;
+            dirty_bool_buf_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine fill_apply_chain_loop(
+    nodes: @mutable [|abs|::TermNode],
+    fn_node: u64,
+    idx: u64,
+    end_idx: u64
+)
+    requires end_idx <= nodes.length && idx >= 1u64 && idx <= end_idx
+    terminates by end_idx - idx
+{
+    transition idx < end_idx {
+        false -> {},
+        true -> {
+            nodes[idx] = make_app(fn_node, idx - 1u64);
+            fill_apply_chain_loop(nodes, fn_node, idx + 1u64, end_idx)
+        }
+    }
+}
+
+machine fill_diamond_term_dag_loop(
+    nodes: @mutable [|abs|::TermNode],
+    idx: u64,
+    end_idx: u64
+)
+    requires end_idx <= nodes.length && idx >= 1u64 && idx <= end_idx
+    terminates by end_idx - idx
+{
+    transition idx < end_idx {
+        false -> {},
+        true -> {
+            nodes[idx] = make_app(idx - 1u64, idx - 1u64);
+            fill_diamond_term_dag_loop(nodes, idx + 1u64, end_idx)
+        }
+    }
+}
+
+public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction()
+    satisfies EqualityTests::run
+    crashes? Trap
+{
+    // 1. O(1) bitshift preorder_weight / postorder_weight exact values.
+    assert_true(|abs|::preorder_weight(30u64) == 1u64);
+    assert_true(|abs|::preorder_weight(29u64) == 3u64);
+    assert_true(|abs|::preorder_weight(0u64) == 2147483647u64);
+    assert_true(|abs|::postorder_weight(30u64, 2u8) == 1u64);
+    assert_true(|abs|::postorder_weight(30u64, 1u8) == 1u64);
+    assert_true(|abs|::postorder_weight(30u64, 0u8) == 1u64);
+    assert_true(|abs|::postorder_weight(29u64, 1u8) == 3u64);
+    assert_true(|abs|::postorder_weight(29u64, 0u8) == 5u64);
+    assert_true(|abs|::postorder_weight(0u64, 0u8) == 4294967293u64);
+
+    // 2. Build a 50-level nested Apply(f, Apply(f, ... Var(0))) chain (> old MAX_TREE_DEPTH = 30).
+    // 0: Const(7) (f), 1: Var(0), 2..51: 50 nested Apply(0, i-1), 52: Const(999) (absent).
+    mutable nodes: [|abs|::TermNode; 256];
+    nodes[0u64] = make_const(7u64);
+    nodes[1u64] = |abs|::TermNode { kind: |abs|::TERM_VAR, payload: 0u64, left: |abs|::NO_TERM, right: |abs|::NO_TERM };
+    fill_apply_chain_loop(@mutable nodes[..], 0u64, 2u64, 52u64);
+    nodes[52u64] = make_const(999u64);
+
+    mutable depth_stack: [|abs|::DepthNode; 128];
+    mutable eq_stack: [|abs|::EqPair; 128];
+    mutable walk_stack: [|abs|::WalkFrame; 128];
+    mutable walk_results: [u64; 128];
+    mutable visited: [bool; 256];
+    dirty_bool_buf_loop(@mutable visited[..], 0u64);
+
+    // term_size_with_scratch: 50 Apply + 50 Const(f) + 1 Var(0) = 101.
+    assert_true(|abs|::term_size_with_scratch(@nodes[..], 53u64, 51u64, @mutable depth_stack[..]) == 101u64);
+
+    // mentions_with_scratch finds Var(0) at depth 50 and rejects absent Const(999).
+    assert_true(|abs|::mentions_with_scratch(@nodes[..], 53u64, 1u64, 51u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
+    assert_true(!|abs|::mentions_with_scratch(@nodes[..], 53u64, 52u64, 51u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
+    // Negative twin: undersized visited fails closed.
+    assert_true(!|abs|::mentions_with_scratch(@nodes[..], 53u64, 1u64, 51u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[0u64..52u64]));
+
+    // shift_term_with_scratch: delta == 0 fast path allocates zero nodes.
+    let zero_shift: |abs|::ArenaWriteResult = |abs|::shift_term_with_scratch(@mutable nodes[..], 53u64, 51u64, 0u64, 0u64, @mutable walk_stack[..], @mutable walk_results[..]);
+    assert_true(zero_shift.ok && zero_shift.handle == 51u64 && zero_shift.next_len == 53u64);
+
+    // shift_term_with_scratch by +2 at depth 50 -> structurally equal under shift +2, not +1.
+    let shifted: |abs|::ArenaWriteResult = |abs|::shift_term_with_scratch(@mutable nodes[..], 53u64, 51u64, 0u64, 2u64, @mutable walk_stack[..], @mutable walk_results[..]);
+    assert_true(shifted.ok && shifted.next_len <= 256u64);
+    assert_true(|abs|::structurally_equal_shifted_with_scratch(@nodes[..], shifted.next_len, 51u64, shifted.handle, 2u64, @mutable eq_stack[..]));
+    assert_true(!|abs|::structurally_equal_shifted_with_scratch(@nodes[..], shifted.next_len, 51u64, shifted.handle, 1u64, @mutable eq_stack[..]));
+    // Negative twin: undersized eq_stack (10 for depth 50) fails closed.
+    assert_true(!|abs|::structurally_equal_shifted_with_scratch(@nodes[..], shifted.next_len, 51u64, shifted.handle, 2u64, @mutable eq_stack[0u64..10u64]));
+
+    // abstracted_with_scratch on a 45-level chain (depth > 30): abstracting Var(0) replaces the
+    // shifted Var(1) leaf back with Var(0), producing a term structurally equal to the original 45-level chain!
+    let abs_res: |abs|::ArenaWriteResult = |abs|::abstracted_with_scratch(
+        @mutable nodes[..],
+        53u64,
+        46u64,
+        1u64,
+        @mutable walk_stack[..],
+        @mutable walk_results[..],
+        @mutable eq_stack[..]
+    );
+    assert_true(abs_res.ok && abs_res.next_len <= 256u64);
+    assert_true(|abs|::structurally_equal_shifted_with_scratch(@nodes[..], abs_res.next_len, 46u64, abs_res.handle, 0u64, @mutable eq_stack[..]));
+    // Negative twin: undersized walk_stack (10 for depth 45) fails closed.
+    assert_true(!|abs|::abstracted_with_scratch(
+        @mutable nodes[..],
+        53u64,
+        46u64,
+        1u64,
+        @mutable walk_stack[0u64..10u64],
+        @mutable walk_results[..],
+        @mutable eq_stack[..]
+    ).ok);
+
+    // 3. 40-level diamond Apply-DAG (2^40 unmemoized paths): mentions_with_scratch finishes in O(V)!
+    mutable dag: [|abs|::TermNode; 42];
+    dag[0u64] = make_const(5u64);
+    fill_diamond_term_dag_loop(@mutable dag[..], 1u64, 41u64);
+    dag[41u64] = make_const(999u64);
+    assert_true(!|abs|::mentions_with_scratch(@dag[..], 42u64, 41u64, 40u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
+    assert_true(|abs|::mentions_with_scratch(@dag[..], 42u64, 0u64, 40u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
+}
+
