@@ -1922,3 +1922,56 @@ public machine test_unbounded_aggregate_argument_planned_scratch_into()
     );
     assert_true(!r_leg.ok && r_leg.error_code == |aal|::AGG_ERR_CAPACITY);
 }
+
+public machine test_sort_normalized_foreign_operands_with_scratch_stable_and_fail_closed()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    let z: |cl|::ForeignSortedOperand = |cl|::ForeignSortedOperand {
+        is_float_class: false,
+        position: 0u32,
+        vreg: 0u64
+    };
+    mutable ops: [|cl|::ForeignSortedOperand; 8] = [
+        |cl|::ForeignSortedOperand { is_float_class: true, position: 2u32, vreg: 101u64 },
+        |cl|::ForeignSortedOperand { is_float_class: false, position: 3u32, vreg: 102u64 },
+        |cl|::ForeignSortedOperand { is_float_class: true, position: 1u32, vreg: 103u64 },
+        |cl|::ForeignSortedOperand { is_float_class: false, position: 1u32, vreg: 104u64 },
+        |cl|::ForeignSortedOperand { is_float_class: true, position: 2u32, vreg: 201u64 },
+        |cl|::ForeignSortedOperand { is_float_class: false, position: 1u32, vreg: 204u64 },
+        |cl|::ForeignSortedOperand { is_float_class: false, position: 2u32, vreg: 107u64 },
+        |cl|::ForeignSortedOperand { is_float_class: true, position: 1u32, vreg: 203u64 }
+    ];
+    mutable scratch: [|cl|::ForeignSortedOperand; 8] = [z, z, z, z, z, z, z, z];
+    mutable small_scratch: [|cl|::ForeignSortedOperand; 4] = [z, z, z, z];
+    mutable out_regs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Negative twin: undersized scratch fails closed when sorting is needed.
+    let too_small: bool = |cl|::sort_normalized_foreign_operands_with_scratch(
+        @mutable ops[..],
+        8u64,
+        @mutable small_scratch[..],
+        @mutable out_regs[..]
+    );
+    assert_true(!too_small);
+
+    // Positive: non-float precedes float, sorted by position, preserving input order on equal keys.
+    let ok: bool = |cl|::sort_normalized_foreign_operands_with_scratch(
+        @mutable ops[..],
+        8u64,
+        @mutable scratch[..],
+        @mutable out_regs[..]
+    );
+    assert_true(ok);
+    assert_true(out_regs[0u64] == 104u64 && out_regs[1u64] == 204u64 && out_regs[2u64] == 107u64 && out_regs[3u64] == 102u64);
+    assert_true(out_regs[4u64] == 103u64 && out_regs[5u64] == 203u64 && out_regs[6u64] == 101u64 && out_regs[7u64] == 201u64);
+
+    // Already-sorted fast path succeeds even with undersized scratch.
+    let presorted_ok: bool = |cl|::sort_normalized_foreign_operands_with_scratch(
+        @mutable ops[..],
+        8u64,
+        @mutable small_scratch[..],
+        @mutable out_regs[..]
+    );
+    assert_true(presorted_ok && out_regs[0u64] == 104u64 && out_regs[7u64] == 201u64);
+}
