@@ -336,7 +336,11 @@ machine emit(
                 let member: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
                 match member != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
                     true -> {
-                        let mask: u8 = collect_clause_crash_mask(roots, roots.signatures.items[slot].clauses, 0u32, 0u8);
+                        // An empty clause list still declares a zero crash ceiling.
+                        let mask: u8 = match roots.signatures.items[slot].clauses.count > 0u32 {
+                            true -> collect_clause_crash_mask(roots, roots.signatures.items[slot].clauses, 0u32, 0u8),
+                            false -> 0u8
+                        };
                         |lpir|::record_requirement_crash_ceiling(program, member, mask);
                     },
                     false -> {}
@@ -390,7 +394,7 @@ machine emit(
             _ -> {
                 let edge: |machine_decl|::SatisfiesClause = roots.clauses.realizations[clause - 1u64];
                 let ref_idx: u64 = edge.trait_reference.arena_index as u64;
-                let req_span: |rel|::ByteSpan = edge.requirement.source_span.span;
+                let req_span: |rel|::SyntaxSpan = edge.requirement.source_span.span;
                 transition {
                     ref_idx == 0u64 || ref_idx > resolved.type_syms.length -> |rside|::SYMBOL_NONE,
                     req_span.start >= req_span.end || req_span.end > source.length -> |rside|::SYMBOL_NONE,
