@@ -431,30 +431,35 @@ machine accepted_contains_target_bsearch(
     pool: @[u8],
     accepted: @[TargetIdentityEntry],
     needle: TargetIdentityEntry,
-    lo: u64,
-    hi: u64,
-    remaining: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> bool
-    requires lo <= hi && hi <= accepted.length
-    terminates by remaining
+    requires low_index <= accepted.length && remaining_span <= accepted.length - low_index
+    terminates by remaining_span
     reaches none
 {
-    transition remaining == 0u64 || lo >= hi {
+    transition remaining_span == 0u64 {
         true -> false,
         false -> {
-            let span: u64 = hi - lo;
-            let half: u64 = span / 2u64;
-            transition half < span {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < accepted.length - low_index {
                 false -> false,
                 true -> {
-                    let mid: u64 = lo + half;
+                    let mid: u64 = low_index + half_span;
                     let ord: i8 = cmp_span_bytes(pool, accepted[mid].identity_span, needle.identity_span);
                     match ord == 0i8 {
                         true -> target_entry_eq(pool, accepted[mid], needle),
                         false ->
                             match ord < 0i8 {
-                                true -> accepted_contains_target_bsearch(pool, accepted, needle, mid + 1u64, hi, remaining - 1u64),
-                                false -> accepted_contains_target_bsearch(pool, accepted, needle, lo, mid, remaining - 1u64)
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= accepted.length && next_span <= accepted.length - next_low && next_span < remaining_span {
+                                        true -> accepted_contains_target_bsearch(pool, accepted, needle, next_low, next_span),
+                                        false -> false
+                                    }
+                                },
+                                false -> accepted_contains_target_bsearch(pool, accepted, needle, low_index, half_span)
                             }
                     }
                 }
@@ -480,7 +485,7 @@ machine verify_targets_in_lock_slice_loop(
         false -> SelectTargetsResult { status: INSPECT_OK, count: count, offending_target_id: 0u32 },
         true -> {
             let found: bool = match accepted_sorted {
-                true -> accepted_contains_target_bsearch(pool, accepted, targets[idx], 0u64, accepted.length, 65u64),
+                true -> accepted_contains_target_bsearch(pool, accepted, targets[idx], 0u64, accepted.length),
                 false -> accepted_contains_target_loop(pool, accepted, targets[idx], 0u64)
             };
             match found {
