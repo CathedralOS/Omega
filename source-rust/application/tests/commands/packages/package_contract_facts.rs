@@ -391,3 +391,74 @@ fn review_retains_public_domains_traits_and_conformances() {
         false,
     );
 }
+
+#[test]
+fn review_retains_boundary_traits_services_and_checked_adapter_providers() {
+    // Public boundary trait reaching another public boundary trait.
+    review_signature(
+        "public boundary trait Base {
+             machine ping() -> u64 reaches none;
+         }
+         public boundary trait Bridge {
+             machine forward() -> u64 reaches Base;
+         }",
+        true,
+    );
+    // Negative twin: a public boundary trait cannot reach a private boundary trait.
+    review_signature(
+        "boundary trait Hidden {
+             machine ping() -> u64 reaches none;
+         }
+         public boundary trait Leak {
+             machine forward() -> u64 reaches Hidden;
+         }",
+        false,
+    );
+    // Pure-Omega selected boundary provider (`CheckedAdapter`) with a checked call.
+    let build = r#"use api.omg as app;
+        machine build(plan: @mutable BuildPlan) {
+            plan.product = BuildProduct::Package { name: "boundary_provider" };
+            Build::select_provider::<|app|::ReadValue, |app|::DefaultRead>(plan, linux_x86_64);
+        }"#;
+    let api = r#"boundary trait ReadValue {
+            machine read() -> u64 reaches none;
+        }
+        DefaultRead satisfies ReadValue {
+            machine read() -> u64 { 7u64 }
+        }
+        public machine observe() -> u64 reaches ReadValue {
+            ReadValue::read()
+        }"#;
+    let (accepted, diagnostic) = project::check(
+        "review-checked-adapter-provider",
+        &[("build.omg", build), ("api.omg", api)],
+        &[
+            "packages",
+            "update",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--project",
+            ".",
+        ],
+    );
+    assert!(accepted, "{diagnostic}");
+    // Negative twin: calling a boundary without a selected provider stays fail-closed.
+    let unprovided_build = r#"machine build(plan: @mutable BuildPlan) {
+            plan.product = BuildProduct::Package { name: "boundary_unprovided" };
+        }"#;
+    let (accepted, _diagnostic) = project::check(
+        "review-unprovided-boundary",
+        &[("build.omg", unprovided_build), ("api.omg", api)],
+        &[
+            "packages",
+            "update",
+            "--offline",
+            "--target",
+            "linux_x86_64",
+            "--project",
+            ".",
+        ],
+    );
+    assert!(!accepted);
+}
