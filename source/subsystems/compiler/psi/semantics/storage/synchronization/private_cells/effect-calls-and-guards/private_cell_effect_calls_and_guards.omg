@@ -6,6 +6,12 @@
 
 public const CALL_NONE: u64 = 255u64;
 
+public const SCHED_OK: u64 = 0u64;
+public const SCHED_ERR_INVALID_ENTRY: u64 = 1u64;
+public const SCHED_ERR_CAPACITY: u64 = 2u64;
+public const SCHED_ERR_OVERFLOW: u64 = 3u64;
+const MAX_SCHED_NODES: u64 = 1000000000u64;
+
 public const BRANCH_OK: u64 = 0u64;
 public const BRANCH_DEADLOCK: u64 = 1u64;
 public const BRANCH_UNPROVED: u64 = 2u64;
@@ -38,6 +44,15 @@ public data CallScheduleResult [copy] {
     dfs_allocs: u64;
 }
 
+public data CallScheduleSliceResult [copy] {
+    status: u64;
+    used_leaf_fast_path: bool;
+    used_returned_guard_fast_path: bool;
+    program_size: u64;
+    order_len: u64;
+    dfs_allocs: u64;
+}
+
 public data BranchOutcome [copy] {
     when_count: u64;
     feasible: bool;
@@ -64,107 +79,375 @@ public data HeldValueResult [copy] {
     held_value: u64;
 }
 
-data VisitState [copy] {
-    visited: [bool; 4];
-    order: [u64; 4];
+data VisitSliceState [copy] {
     order_len: u64;
     program_size: u64;
-    pending_id: [u64; 16];
-    pending_exp: [bool; 16];
-    pending_len: u64;
+    status: u64;
 }
 
-machine is_active_local_callee(
+data PushResult [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
+machine is_active_local_callee_bounded(
     callee: u64,
-    is_guard: bool
+    is_guard: bool,
+    node_count: u64
 ) -> bool {
-    callee < 4u64 && !is_guard
+    callee != CALL_NONE && callee < node_count && !is_guard
 }
 
-machine add_ops(
-    state: @mutable VisitState,
-    ops: u64
-) {
-    let cur: u64 = state.program_size & 1048575u64;
-    let safe_ops: u64 = ops & 1048575u64;
-    state.program_size = cur + safe_ops;
-}
-
-machine push_order(
-    state: @mutable VisitState,
-    id: u64
-) {
-    let idx: u64 = state.order_len;
-    transition (idx < 4u64) {
-        true -> {
-            state.order[idx] = id;
-            state.order_len = idx + 1u64;
-        },
-        false -> {}
-    }
-}
-
-machine push_pending(
-    state: @mutable VisitState,
-    id: u64,
-    expanded: bool
-) {
-    let idx: u64 = state.pending_len;
-    transition (idx < 16u64) {
-        true -> {
-            state.pending_id[idx] = id;
-            state.pending_exp[idx] = expanded;
-            state.pending_len = idx + 1u64;
-        },
-        false -> {}
-    }
-}
-
-machine maybe_push_callee(
-    state: @mutable VisitState,
-    callee: u64,
-    is_guard: bool
-) {
-    transition (is_active_local_callee(callee, is_guard)) {
-        true -> push_pending(state, callee, false),
-        false -> {}
-    }
-}
-
-machine dfs_loop(
-    nodes: @[MachineCallNode],
-    state: @mutable VisitState,
-    rem: u64
+machine clear_visited_slice_loop(
+    visited: @mutable [bool],
+    idx: u64,
+    len: u64
 )
-    terminates by rem
+    requires len <= visited.length && idx <= len
+    terminates by len - idx
 {
-    let len: u64 = state.pending_len;
-    transition (rem == 0u64 || len == 0u64 || len > 16u64) {
+    transition (idx >= len) {
         true -> {},
         false -> {
-            let top: u64 = (len - 1u64) & 15u64;
-            let id: u64 = state.pending_id[top];
-            let expanded: bool = state.pending_exp[top];
-            state.pending_len = top;
+            visited[idx] = false;
+            clear_visited_slice_loop(visited, idx + 1u64, len)
+        }
+    }
+}
+
+machine add_ops_checked(
+    state: @mutable VisitSliceState,
+    ops: u64
+) -> bool {
+    let cur: u64 = state.program_size;
+    transition (ops > 18446744073709551615u64 - cur) {
+        true -> {
+            state.status = SCHED_ERR_OVERFLOW;
+            false
+        },
+        false -> {
+            state.program_size = cur + ops;
+            true
+        }
+    }
+}
+
+machine push_pending_slice(
+    state: @mutable VisitSliceState,
+    pending_id: @mutable [u64],
+    pending_exp: @mutable [bool],
+    pending_cap: u64,
+    pending_len: u64,
+    id: u64,
+    expanded: bool
+) -> PushResult
+    requires pending_cap <= pending_id.length && pending_cap <= pending_exp.length
+    requires pending_len <= pending_cap
+    ensures result.next_len <= pending_cap
+{
+    transition (pending_len < pending_cap) {
+        false -> {
+            state.status = SCHED_ERR_CAPACITY;
+            PushResult { ok: false, next_len: pending_len }
+        },
+        true -> {
+            pending_id[pending_len] = id;
+            pending_exp[pending_len] = expanded;
+            PushResult { ok: true, next_len: pending_len + 1u64 }
+        }
+    }
+}
+
+machine maybe_push_callee_slice(
+    state: @mutable VisitSliceState,
+    pending_id: @mutable [u64],
+    pending_exp: @mutable [bool],
+    pending_cap: u64,
+    pending_len: u64,
+    callee: u64,
+    is_guard: bool,
+    node_count: u64
+) -> PushResult
+    requires pending_cap <= pending_id.length && pending_cap <= pending_exp.length
+    requires pending_len <= pending_cap
+    ensures result.next_len <= pending_cap
+{
+    transition (is_active_local_callee_bounded(callee, is_guard, node_count)) {
+        false -> PushResult { ok: true, next_len: pending_len },
+        true -> push_pending_slice(state, pending_id, pending_exp, pending_cap, pending_len, callee, false)
+    }
+}
+
+machine dfs_slice_loop(
+    nodes: @[MachineCallNode],
+    visited: @mutable [bool],
+    out_order: @mutable [u64],
+    pending_id: @mutable [u64],
+    pending_exp: @mutable [bool],
+    pending_cap: u64,
+    pending_len: u64,
+    state: @mutable VisitSliceState,
+    rem_unvisited: u64
+)
+    requires nodes.length <= MAX_SCHED_NODES && pending_cap <= MAX_SCHED_NODES
+    requires nodes.length <= visited.length && nodes.length <= out_order.length
+    requires pending_cap <= pending_id.length && pending_cap <= pending_exp.length
+    requires pending_len <= pending_cap && rem_unvisited <= nodes.length
+    terminates by 4u64 * rem_unvisited + pending_len
+{
+    transition (state.status != SCHED_OK || pending_len == 0u64) {
+        true -> {},
+        false -> {
+            let top: u64 = pending_len - 1u64;
+            let id: u64 = pending_id[top];
+            let expanded: bool = pending_exp[top];
             transition (expanded) {
                 true -> {
-                    push_order(state, id);
-                    dfs_loop(nodes, state, rem - 1u64)
+                    let oidx: u64 = state.order_len;
+                    transition (oidx < out_order.length) {
+                        false -> {
+                            state.status = SCHED_ERR_CAPACITY;
+                        },
+                        true -> {
+                            out_order[oidx] = id;
+                            state.order_len = oidx + 1u64;
+                            dfs_slice_loop(nodes, visited, out_order, pending_id, pending_exp, pending_cap, top, state, rem_unvisited)
+                        }
+                    }
                 },
                 false -> {
-                    transition (id >= 4u64 || id >= nodes.length) {
-                        true -> dfs_loop(nodes, state, rem - 1u64),
+                    transition (id >= nodes.length) {
+                        true -> dfs_slice_loop(nodes, visited, out_order, pending_id, pending_exp, pending_cap, top, state, rem_unvisited),
                         false -> {
-                            transition (state.visited[id]) {
-                                true -> dfs_loop(nodes, state, rem - 1u64),
+                            transition (visited[id]) {
+                                true -> dfs_slice_loop(nodes, visited, out_order, pending_id, pending_exp, pending_cap, top, state, rem_unvisited),
                                 false -> {
-                                    state.visited[id] = true;
-                                    let node: MachineCallNode = nodes[id];
-                                    add_ops(state, node.op_count);
-                                    push_pending(state, id, true);
-                                    maybe_push_callee(state, node.callee0, node.callee0_is_guard);
-                                    maybe_push_callee(state, node.callee1, node.callee1_is_guard);
-                                    dfs_loop(nodes, state, rem - 1u64)
+                                    transition (rem_unvisited == 0u64) {
+                                        true -> {
+                                            state.status = SCHED_ERR_CAPACITY;
+                                        },
+                                        false -> {
+                                            visited[id] = true;
+                                            let node: MachineCallNode = nodes[id];
+                                            let ok_ops: bool = add_ops_checked(state, node.op_count);
+                                            transition (!ok_ops) {
+                                                true -> {},
+                                                false -> {
+                                                    let p0: PushResult = push_pending_slice(state, pending_id, pending_exp, pending_cap, top, id, true);
+                                                    let p1: PushResult = match p0.ok {
+                                                        true ->
+                                                            maybe_push_callee_slice(
+                                                                state,
+                                                                pending_id,
+                                                                pending_exp,
+                                                                pending_cap,
+                                                                p0.next_len,
+                                                                node.callee0,
+                                                                node.callee0_is_guard,
+                                                                nodes.length
+                                                            ),
+                                                        false -> p0
+                                                    };
+                                                    let p2: PushResult = match p1.ok {
+                                                        true ->
+                                                            maybe_push_callee_slice(
+                                                                state,
+                                                                pending_id,
+                                                                pending_exp,
+                                                                pending_cap,
+                                                                p1.next_len,
+                                                                node.callee1,
+                                                                node.callee1_is_guard,
+                                                                nodes.length
+                                                            ),
+                                                        false -> p1
+                                                    };
+                                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                                    let next_len: u64 = p2.next_len;
+                                                    transition (p2.ok && 4u64 * next_rem + next_len < 4u64 * rem_unvisited + pending_len) {
+                                                        true ->
+                                                            dfs_slice_loop(
+                                                                nodes,
+                                                                visited,
+                                                                out_order,
+                                                                pending_id,
+                                                                pending_exp,
+                                                                pending_cap,
+                                                                next_len,
+                                                                state,
+                                                                next_rem
+                                                            ),
+                                                        false -> {}
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Caller-owned slice variant of `schedule_normal_effects` lifting the 4-node, 16-stack,
+/// 32-step, and 20-bit `program_size` caps with explicit fail-closed status reporting.
+public machine schedule_normal_effects_slice(
+    nodes: @[MachineCallNode],
+    entry: u64,
+    visited: @mutable [bool],
+    out_order: @mutable [u64],
+    pending_id: @mutable [u64],
+    pending_exp: @mutable [bool]
+) -> CallScheduleSliceResult {
+    transition (entry >= nodes.length || nodes.length > MAX_SCHED_NODES) {
+        true ->
+            CallScheduleSliceResult {
+                status: SCHED_ERR_INVALID_ENTRY,
+                used_leaf_fast_path: false,
+                used_returned_guard_fast_path: false,
+                program_size: 0u64,
+                order_len: 0u64,
+                dfs_allocs: 0u64
+            },
+        false -> {
+            let root: MachineCallNode = nodes[entry];
+            transition (root.returns_guard) {
+                true ->
+                    CallScheduleSliceResult {
+                        status: SCHED_OK,
+                        used_leaf_fast_path: false,
+                        used_returned_guard_fast_path: true,
+                        program_size: 0u64,
+                        order_len: 0u64,
+                        dfs_allocs: 0u64
+                    },
+                false -> {
+                    let has_local: bool = is_active_local_callee_bounded(root.callee0, root.callee0_is_guard, nodes.length) || is_active_local_callee_bounded(
+                        root.callee1,
+                        root.callee1_is_guard,
+                        nodes.length
+                    );
+                    transition (!has_local) {
+                        true -> {
+                            transition (out_order.length == 0u64) {
+                                true ->
+                                    CallScheduleSliceResult {
+                                        status: SCHED_ERR_CAPACITY,
+                                        used_leaf_fast_path: false,
+                                        used_returned_guard_fast_path: false,
+                                        program_size: 0u64,
+                                        order_len: 0u64,
+                                        dfs_allocs: 0u64
+                                    },
+                                false -> {
+                                    out_order[0u64] = entry;
+                                    CallScheduleSliceResult {
+                                        status: SCHED_OK,
+                                        used_leaf_fast_path: true,
+                                        used_returned_guard_fast_path: false,
+                                        program_size: root.op_count,
+                                        order_len: 1u64,
+                                        dfs_allocs: 0u64
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let raw_cap: u64 = match pending_id.length <= pending_exp.length {
+                                true -> pending_id.length,
+                                false -> pending_exp.length
+                            };
+                            let pending_cap: u64 = match raw_cap <= MAX_SCHED_NODES {
+                                true -> raw_cap,
+                                false -> MAX_SCHED_NODES
+                            };
+                            transition (visited.length < nodes.length || out_order.length < nodes.length || pending_cap == 0u64) {
+                                true ->
+                                    CallScheduleSliceResult {
+                                        status: SCHED_ERR_CAPACITY,
+                                        used_leaf_fast_path: false,
+                                        used_returned_guard_fast_path: false,
+                                        program_size: 0u64,
+                                        order_len: 0u64,
+                                        dfs_allocs: 0u64
+                                    },
+                                false -> {
+                                    clear_visited_slice_loop(visited, 0u64, nodes.length);
+                                    mutable state: VisitSliceState = VisitSliceState {
+                                        order_len: 0u64,
+                                        program_size: root.op_count,
+                                        status: SCHED_OK
+                                    };
+                                    visited[entry] = true;
+                                    let p0: PushResult = push_pending_slice(@mutable state, pending_id, pending_exp, pending_cap, 0u64, entry, true);
+                                    let p1: PushResult = match p0.ok {
+                                        true ->
+                                            maybe_push_callee_slice(
+                                                @mutable state,
+                                                pending_id,
+                                                pending_exp,
+                                                pending_cap,
+                                                p0.next_len,
+                                                root.callee0,
+                                                root.callee0_is_guard,
+                                                nodes.length
+                                            ),
+                                        false -> p0
+                                    };
+                                    let p2: PushResult = match p1.ok {
+                                        true ->
+                                            maybe_push_callee_slice(
+                                                @mutable state,
+                                                pending_id,
+                                                pending_exp,
+                                                pending_cap,
+                                                p1.next_len,
+                                                root.callee1,
+                                                root.callee1_is_guard,
+                                                nodes.length
+                                            ),
+                                        false -> p1
+                                    };
+                                    match p2.ok {
+                                        true -> {
+                                            dfs_slice_loop(
+                                                nodes,
+                                                visited,
+                                                out_order,
+                                                pending_id,
+                                                pending_exp,
+                                                pending_cap,
+                                                p2.next_len,
+                                                @mutable state,
+                                                nodes.length - 1u64
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                    transition (state.status == SCHED_OK) {
+                                        true ->
+                                            CallScheduleSliceResult {
+                                                status: SCHED_OK,
+                                                used_leaf_fast_path: false,
+                                                used_returned_guard_fast_path: false,
+                                                program_size: state.program_size,
+                                                order_len: state.order_len,
+                                                dfs_allocs: 1u64
+                                            },
+                                        false ->
+                                            CallScheduleSliceResult {
+                                                status: state.status,
+                                                used_leaf_fast_path: false,
+                                                used_returned_guard_fast_path: false,
+                                                program_size: 0u64,
+                                                order_len: 0u64,
+                                                dfs_allocs: 1u64
+                                            }
+                                    }
                                 }
                             }
                         }
@@ -191,95 +474,28 @@ public machine schedule_normal_effects(
                 dfs_allocs: 0u64
             },
         false -> {
-            let root: MachineCallNode = nodes[entry];
-            transition (root.returns_guard) {
-                true ->
-                    CallScheduleResult {
-                        used_leaf_fast_path: false,
-                        used_returned_guard_fast_path: true,
-                        program_size: 0u64,
-                        order: order,
-                        order_len: 0u64,
-                        dfs_allocs: 0u64
-                    },
-                false -> {
-                    let has_local: bool = is_active_local_callee(root.callee0, root.callee0_is_guard) || is_active_local_callee(
-                        root.callee1,
-                        root.callee1_is_guard
-                    );
-                    transition (!has_local) {
-                        true -> {
-                            order[0u64] = entry;
-                            CallScheduleResult {
-                                used_leaf_fast_path: true,
-                                used_returned_guard_fast_path: false,
-                                program_size: root.op_count & 1048575u64,
-                                order: order,
-                                order_len: 1u64,
-                                dfs_allocs: 0u64
-                            }
-                        },
-                        false -> {
-                            mutable state: VisitState = VisitState {
-                                visited: [false, false, false, false],
-                                order: order,
-                                order_len: 0u64,
-                                program_size: 0u64,
-                                pending_id: [
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64,
-                                    0u64
-                                ],
-                                pending_exp: [
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false,
-                                    false
-                                ],
-                                pending_len: 0u64
-                            };
-                            state.visited[entry] = true;
-                            add_ops(@mutable state, root.op_count);
-                            push_pending(@mutable state, entry, true);
-                            maybe_push_callee(@mutable state, root.callee0, root.callee0_is_guard);
-                            maybe_push_callee(@mutable state, root.callee1, root.callee1_is_guard);
-                            dfs_loop(nodes, @mutable state, 32u64);
-                            CallScheduleResult {
-                                used_leaf_fast_path: false,
-                                used_returned_guard_fast_path: false,
-                                program_size: state.program_size,
-                                order: state.order,
-                                order_len: state.order_len,
-                                dfs_allocs: 1u64
-                            }
-                        }
-                    }
-                }
+            let cap: u64 = match nodes.length <= 4u64 {
+                true -> nodes.length,
+                false -> 4u64
+            };
+            mutable visited: [bool; 4] = [false, false, false, false];
+            mutable pending_id: [u64; 16] = zero_value::<[u64; 16]>();
+            mutable pending_exp: [bool; 16] = zero_value::<[bool; 16]>();
+            let res: CallScheduleSliceResult = schedule_normal_effects_slice(
+                @nodes[0u64..cap],
+                entry,
+                @mutable visited[..],
+                @mutable order[..],
+                @mutable pending_id[..],
+                @mutable pending_exp[..]
+            );
+            CallScheduleResult {
+                used_leaf_fast_path: res.used_leaf_fast_path,
+                used_returned_guard_fast_path: res.used_returned_guard_fast_path,
+                program_size: res.program_size,
+                order: order,
+                order_len: res.order_len,
+                dfs_allocs: res.dfs_allocs
             }
         }
     }
@@ -315,12 +531,12 @@ machine join_branches_loop(
     has_failure: bool,
     failure_code: u64,
     opaque: bool,
-    feasible_count: u64,
-    rem: u64
+    feasible_count: u64
 ) -> JoinReplayResult
-    terminates by rem
+    requires idx <= count && count <= branches.length && feasible_count <= idx
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= branches.length) {
+    transition (idx >= count) {
         true -> {
             transition (feasible_count == 0u64) {
                 true ->
@@ -394,11 +610,10 @@ machine join_branches_loop(
                         has_failure,
                         failure_code,
                         opaque,
-                        feasible_count,
-                        rem - 1u64
+                        feasible_count
                     ),
                 false -> {
-                    let next_feas: u64 = (feasible_count & 15u64) + 1u64;
+                    let next_feas: u64 = feasible_count + 1u64;
                     transition (b.status == BRANCH_OK) {
                         true -> {
                             transition (has_joined) {
@@ -414,8 +629,7 @@ machine join_branches_loop(
                                         has_failure,
                                         failure_code,
                                         opaque,
-                                        next_feas,
-                                        rem - 1u64
+                                        next_feas
                                     ),
                                 true -> {
                                     let same_scalar: bool = has_scalar && b.has_scalar && scalar_val == b.scalar_value;
@@ -430,8 +644,7 @@ machine join_branches_loop(
                                         has_failure,
                                         failure_code,
                                         opaque,
-                                        next_feas,
-                                        rem - 1u64
+                                        next_feas
                                     )
                                 }
                             }
@@ -450,8 +663,7 @@ machine join_branches_loop(
                                         has_failure,
                                         failure_code,
                                         true,
-                                        next_feas,
-                                        rem - 1u64
+                                        next_feas
                                     ),
                                 false -> {
                                     // Non-deadlock failure supersedes deadlock
@@ -469,8 +681,7 @@ machine join_branches_loop(
                                                 true,
                                                 b.status,
                                                 opaque,
-                                                next_feas,
-                                                rem - 1u64
+                                                next_feas
                                             ),
                                         false ->
                                             join_branches_loop(
@@ -484,8 +695,7 @@ machine join_branches_loop(
                                                 has_failure,
                                                 failure_code,
                                                 opaque,
-                                                next_feas,
-                                                rem - 1u64
+                                                next_feas
                                             )
                                     }
                                 }
@@ -512,7 +722,7 @@ public machine apply_normal_effects_join(
             },
         false -> {
             let skipped_common: bool = all_unconditional_loop(branches, 0u64, count, count);
-            join_branches_loop(branches, 0u64, count, skipped_common, false, false, 0u64, false, BRANCH_OK, false, 0u64, count)
+            join_branches_loop(branches, 0u64, count, skipped_common, false, false, 0u64, false, BRANCH_OK, false, 0u64)
         }
     }
 }
