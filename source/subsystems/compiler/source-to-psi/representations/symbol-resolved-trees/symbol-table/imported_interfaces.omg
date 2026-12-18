@@ -1,0 +1,258 @@
+// Stage 02 representation records for pre-verified upstream modular `.psi`
+// Section 6 (`PSISUM\0\0` + `PSIALN\0\0`) interface summaries.
+//
+// 1:1 Omega port of the Stage 02 imported-interface records from PR #21533
+// (`source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/side_table.rs`).
+// All collections operate on caller-owned slices with zero fixed hard caps and
+// O(log K) binary search over symbol-sorted bindings.
+
+use resolved_syntax_side_table.omg as rside;
+
+// Strongly-typed public declaration kinds projected from a verified Section 6
+// `.psi` (`PSISUM\0\0`) interface summary into Stage 02.
+public const IMPORTED_DECL_KIND_DATA: u8 = 1u8;
+public const IMPORTED_DECL_KIND_MACHINE: u8 = 2u8;
+public const IMPORTED_DECL_KIND_TRAIT: u8 = 3u8;
+public const IMPORTED_DECL_KIND_CONFORMANCE: u8 = 4u8;
+public const IMPORTED_DECL_KIND_DOMAIN: u8 = 5u8;
+public const IMPORTED_DECL_KIND_CONST: u8 = 6u8;
+public const IMPORTED_DECL_KIND_PROPOSITION: u8 = 7u8;
+
+// One verified public declaration row from an upstream Section 6 `.psi`
+// interface summary. `name_start..name_start + name_len` indexes a caller-owned
+// UTF-8 name byte slice so declaration names have zero fixed length cap.
+public data ImportedPublicDeclaration [copy] {
+    decl_id: u64;
+    kind: u8;
+    name_start: u64;
+    name_len: u64;
+    flags: u32;
+    abi_hash: u64;
+}
+
+// Verified 64-byte `MachineSummary` fields plus per-machine `content_sha256`
+// projected from an admitted Section 6 `.psi` (`PSISUM\0\0` / `PSIALN\0\0`) artifact.
+public data ImportedMachineSummary [copy] {
+    decl_id: u64;
+    reaches_mask: u64;
+    write_frame: u64;
+    ret_lo: i64;
+    ret_hi: i64;
+    abi_hash: u64;
+    crashes_mask: u32;
+    flags: u32;
+    frame_bytes: u32;
+    code_offset: u32;
+    content_sha256: [u8; 32];
+}
+
+// Verified upstream package interface header and flat slice spans admitted for
+// O(interface size) Stage 02 resolution without lexing or parsing upstream bodies.
+public data ImportedInterfaceHeader [copy] {
+    package_id: u64;
+    program_fingerprint: [u8; 32];
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    decl_start: u64;
+    decl_count: u64;
+    machine_start: u64;
+    machine_count: u64;
+}
+
+// Stage 02 symbol binding linking an allocated 1-based symbol ID to an imported
+// Section 6 public declaration row.
+public data ImportedSymbolBinding [copy] {
+    symbol: u32;
+    interface_index: u32;
+    decl_id: u64;
+    kind: u8;
+    abi_hash: u64;
+}
+
+// Stage 02 binding linking an allocated 1-based symbol ID to its verified
+// upstream 64-byte `ImportedMachineSummary`.
+public data ResolvedImportedMachine [copy] {
+    symbol: u32;
+    interface_index: u32;
+    summary: ImportedMachineSummary;
+}
+
+public data ImportedLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine bytes32_zero(
+) -> [u8; 32]
+    reaches none
+{
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+public machine bytes32_is_zero(
+    digest: [u8; 32]
+) -> bool
+    reaches none
+{
+    scan_zero(@digest[..], 0u64)
+
+    machine scan_zero(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        reaches none
+        requires bytes.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> true,
+            true ->
+                match bytes[byte_index] != 0u8 {
+                    true -> false,
+                    false -> scan_zero(bytes, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine imported_decl_kind_valid(
+    kind: u8
+) -> bool
+    reaches none
+{
+    kind >= IMPORTED_DECL_KIND_DATA && kind <= IMPORTED_DECL_KIND_PROPOSITION
+}
+
+public machine imported_decl_kind_to_symbol_kind(
+    kind: u8
+) -> u8
+    reaches none
+{
+    transition {
+        kind == IMPORTED_DECL_KIND_DATA -> |rside|::KIND_DATA,
+        kind == IMPORTED_DECL_KIND_MACHINE -> |rside|::KIND_MACHINE,
+        kind == IMPORTED_DECL_KIND_TRAIT -> |rside|::KIND_TRAIT,
+        kind == IMPORTED_DECL_KIND_CONFORMANCE -> |rside|::KIND_CONFORMANCE,
+        kind == IMPORTED_DECL_KIND_DOMAIN -> |rside|::KIND_DOMAIN,
+        kind == IMPORTED_DECL_KIND_CONST -> |rside|::KIND_CONSTANT,
+        kind == IMPORTED_DECL_KIND_PROPOSITION -> |rside|::KIND_PROPOSITION,
+        _ -> |rside|::KIND_ROOT
+    }
+}
+
+// O(log K) binary search for an imported Section 6 public declaration binding
+// by Stage 02 symbol ID over a symbol-sorted slice.
+public machine lookup_imported_symbol(
+    bindings: @[ImportedSymbolBinding],
+    target_symbol: u32
+) -> ImportedLookupResult
+    reaches none
+    ensures !result.found || result.index < bindings.length
+{
+    search_loop(bindings, target_symbol, 0u64, bindings.length)
+
+    machine search_loop(
+        bindings: @[ImportedSymbolBinding],
+        target_symbol: u32,
+        lower_bound: u64,
+        upper_bound: u64
+    ) -> ImportedLookupResult
+        reaches none
+        requires lower_bound <= upper_bound && upper_bound <= bindings.length
+        ensures !result.found || result.index < bindings.length
+        terminates by upper_bound - lower_bound
+    {
+        transition lower_bound < upper_bound {
+            false -> ImportedLookupResult { found: false, index: 0u64 },
+            true -> {
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                transition midpoint >= lower_bound && midpoint < upper_bound && midpoint - lower_bound < upper_bound - lower_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound {
+                    false -> ImportedLookupResult { found: false, index: 0u64 },
+                    true -> {
+                        let entry_symbol: u32 = bindings[midpoint].symbol;
+                        transition {
+                            entry_symbol == target_symbol -> ImportedLookupResult { found: true, index: midpoint },
+                            entry_symbol < target_symbol -> search_loop(bindings, target_symbol, midpoint + 1u64, upper_bound),
+                            _ -> search_loop(bindings, target_symbol, lower_bound, midpoint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(log K) binary search for an imported 64-byte `ImportedMachineSummary` by
+// Stage 02 symbol ID over a symbol-sorted slice.
+public machine lookup_imported_machine_summary(
+    machines: @[ResolvedImportedMachine],
+    target_symbol: u32
+) -> ImportedLookupResult
+    reaches none
+    ensures !result.found || result.index < machines.length
+{
+    search_loop(machines, target_symbol, 0u64, machines.length)
+
+    machine search_loop(
+        machines: @[ResolvedImportedMachine],
+        target_symbol: u32,
+        lower_bound: u64,
+        upper_bound: u64
+    ) -> ImportedLookupResult
+        reaches none
+        requires lower_bound <= upper_bound && upper_bound <= machines.length
+        ensures !result.found || result.index < machines.length
+        terminates by upper_bound - lower_bound
+    {
+        transition lower_bound < upper_bound {
+            false -> ImportedLookupResult { found: false, index: 0u64 },
+            true -> {
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                transition midpoint >= lower_bound && midpoint < upper_bound && midpoint - lower_bound < upper_bound - lower_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound {
+                    false -> ImportedLookupResult { found: false, index: 0u64 },
+                    true -> {
+                        let entry_symbol: u32 = machines[midpoint].symbol;
+                        transition {
+                            entry_symbol == target_symbol -> ImportedLookupResult { found: true, index: midpoint },
+                            entry_symbol < target_symbol -> search_loop(machines, target_symbol, midpoint + 1u64, upper_bound),
+                            _ -> search_loop(machines, target_symbol, lower_bound, midpoint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

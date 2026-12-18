@@ -1,0 +1,728 @@
+// Fail-closed modular `.psi` Section 6 interface summary store (`OMGS6C01`
+// persistent envelope codec, `PSISUM\0\0` / `PSIALN\0\0` header & parity
+// verifier, Stage 02 `ImportedMachineSummary` projection, and flat sorted-slice
+// in-process cache).
+//
+// 1:1 Omega port of PR #21533
+// (`source-rust/subsystems/compiler/source-to-psi/driver/interface_summary_store.rs`).
+//
+// Lives under `driver/core_store/` so `compiler_source_to_psi` respects strict
+// `check-boundary` isolation (depends only on `{wire}` and `{symbol_table}`).
+
+use {symbol_table}/imported_interfaces.omg as imp;
+use {wire}/codec_bytes.omg as cb;
+use {wire}/hashes/digest_encoder.omg as de;
+
+// ---- Persistent container envelope constants (`OMGS6C01`) ----
+
+public const STORE_CONTAINER_MAGIC: [u8; 8] = [79u8, 77u8, 71u8, 83u8, 54u8, 67u8, 48u8, 49u8];
+public const PSISUM_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 83u8, 85u8, 77u8, 0u8, 0u8];
+public const PSIALN_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 76u8, 78u8, 0u8, 0u8];
+public const STORE_CONTAINER_VERSION: u16 = 1u16;
+// 8 (magic) + 2 (version) + 2 (reserved_a) + 2 (vocab_marker) + 2 (reserved_b)
+// + 8 (package_id) + 32 (program_fingerprint) + 32 (section6_abi_hash)
+// + 32 (aligned_abi_hash) + 32 (content_sha256) + 8 (section6_len) + 8 (aligned_len)
+// = 168 bytes fixed header before payload + 32-byte trailer digest.
+public const STORE_HEADER_BYTES: u64 = 168u64;
+public const STORE_TRAILER_BYTES: u64 = 32u64;
+const U64_MAX: u64 = 18446744073709551615u64;
+
+// ---- Typed fail-closed miss / status codes ----
+
+public const STORE_OK: u8 = 0u8;
+public const STORE_MISS_NOT_STORED: u8 = 1u8;
+public const STORE_MISS_INVALID_CONTAINER_MAGIC: u8 = 2u8;
+public const STORE_MISS_UNSUPPORTED_CONTAINER_VERSION: u8 = 3u8;
+public const STORE_MISS_TRUNCATED_CONTAINER: u8 = 4u8;
+public const STORE_MISS_INTEGRITY_DIGEST_MISMATCH: u8 = 5u8;
+public const STORE_MISS_SUMMARY_VERIFICATION_FAILED: u8 = 6u8;
+public const STORE_MISS_ALIGNED_VIEW_VERIFICATION_FAILED: u8 = 7u8;
+public const STORE_MISS_MACHINE_SUMMARY_PARITY_MISMATCH: u8 = 8u8;
+public const STORE_MISS_MACHINE_SUMMARY_RECORD_MISMATCH: u8 = 9u8;
+public const STORE_MISS_OUTPUT_TOO_SMALL: u8 = 10u8;
+public const STORE_MISS_UNTRUSTED_PRODUCER: u8 = 11u8;
+
+// ---- POD records ----
+
+public data UpstreamSourceSpan [copy] {
+    path_start: u64;
+    path_len: u64;
+    source_start: u64;
+    source_len: u64;
+}
+
+public data EnvelopeCommitments [copy] {
+    vocabulary_marker: u16;
+    package_id: u64;
+    program_fingerprint: [u8; 32];
+    section6_abi_hash: [u8; 32];
+    aligned_abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+}
+
+public data StoreEnvelopeEncodeResult [copy] {
+    status: u8;
+    written_bytes: u64;
+}
+
+public data VerifiedEnvelopeSlice [copy] {
+    status: u8;
+    detail_code: u64;
+    commitments: EnvelopeCommitments;
+    section6_start: u64;
+    section6_len: u64;
+    aligned_start: u64;
+    aligned_len: u64;
+}
+
+public data MachineParityResult [copy] {
+    status: u8;
+    mismatch_index: u64;
+    projected_count: u64;
+}
+
+// Flat sorted-slice in-process cache slot (zero HashMap / BTreeMap).
+public data InProcessInterfaceSlot [copy] {
+    package_key: [u8; 32];
+    package_id: u64;
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    machine_count: u32;
+    decl_count: u32;
+    entry_index: u64;
+}
+
+public data InProcessLookupResult [copy] {
+    found: bool;
+    slot_index: u64;
+}
+
+// ---- Byte & digest helpers ----
+
+public machine bytes32_eq(
+    left: [u8; 32],
+    right: [u8; 32]
+) -> bool
+    reaches none
+{
+    cmp_loop(@left[..], @right[..], 0u64)
+
+    machine cmp_loop(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        reaches none
+        requires left.length == 32u64 && right.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> true,
+            true ->
+                match left[byte_index] == right[byte_index] {
+                    true -> cmp_loop(left, right, byte_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine read_bytes32(
+    bytes: @[u8],
+    start: u64
+) -> [u8; 32]
+    requires bytes.length >= 32u64 && start <= bytes.length - 32u64
+{
+    let src: @[u8] = @bytes[start..(start + 32u64)];
+    mutable out: [u8; 32] = |imp|::bytes32_zero();
+    copy_loop(src, @mutable out, 0u64);
+    out
+
+    machine copy_loop(
+        src: @[u8],
+        dst: @mutable [u8; 32],
+        byte_index: u64
+    )
+        requires src.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> {},
+            true -> {
+                dst[byte_index] = src[byte_index];
+                copy_loop(src, dst, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine write_slice(
+    dst: @mutable [u8],
+    dst_start: u64,
+    src: @[u8]
+)
+    requires dst_start <= dst.length && src.length <= dst.length - dst_start
+{
+    copy_loop(dst, dst_start, src, 0u64);
+
+    machine copy_loop(
+        dst: @mutable [u8],
+        dst_start: u64,
+        src: @[u8],
+        byte_index: u64
+    )
+        requires dst_start <= dst.length && src.length <= dst.length - dst_start && byte_index <= src.length
+        terminates by src.length - byte_index
+    {
+        transition byte_index < src.length {
+            false -> {},
+            true -> {
+                dst[dst_start + byte_index] = src[byte_index];
+                copy_loop(dst, dst_start, src, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine magic_matches(
+    bytes: @[u8],
+    expected: @[u8]
+) -> bool {
+    match bytes.length < expected.length {
+        true -> false,
+        false -> cmp_loop(bytes, expected, 0u64)
+    }
+
+    machine cmp_loop(
+        bytes: @[u8],
+        expected: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires bytes.length >= expected.length && byte_index <= expected.length
+        terminates by expected.length - byte_index
+    {
+        transition byte_index < expected.length {
+            false -> true,
+            true ->
+                match bytes[byte_index] == expected[byte_index] {
+                    true -> cmp_loop(bytes, expected, byte_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// Lexicographic comparison of two 32-byte keys: returns -1, 0, or 1.
+public machine compare_key32(
+    left: [u8; 32],
+    right: [u8; 32]
+) -> i8
+    reaches none
+{
+    cmp_loop(@left[..], @right[..], 0u64)
+
+    machine cmp_loop(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> i8
+        reaches none
+        requires left.length == 32u64 && right.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> 0i8,
+            true -> {
+                let left_byte: u8 = left[byte_index];
+                let right_byte: u8 = right[byte_index];
+                transition {
+                    left_byte < right_byte -> -1i8,
+                    left_byte > right_byte -> 1i8,
+                    _ -> cmp_loop(left, right, byte_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Computes the deterministic cryptographic cache key binding compiler identity,
+// package name, and exact upstream source paths and bytes.
+public machine package_interface_source_key(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    compiler_id: @[u8],
+    package_name: @[u8],
+    units: @[UpstreamSourceSpan],
+    path_bytes: @[u8],
+    source_bytes: @[u8]
+) -> [u8; 32] {
+    let domain: [u8; 33] = "omega-psi-section6-package-key-v1";
+    |de|::dde_init(digest_enc, @domain[..]);
+    |de|::dde_bytes(digest_enc, compiler_id);
+    |de|::dde_bytes(digest_enc, package_name);
+    hash_units(digest_enc, units, path_bytes, source_bytes, 0u64);
+    |de|::dde_finish(digest_enc)
+
+    machine hash_units(
+        digest_enc: @mutable |de|::DomainDigestEncoder,
+        units: @[UpstreamSourceSpan],
+        path_bytes: @[u8],
+        source_bytes: @[u8],
+        unit_index: u64
+    )
+        requires unit_index <= units.length
+        terminates by units.length - unit_index
+    {
+        transition unit_index < units.length {
+            false -> {},
+            true -> {
+                let unit: UpstreamSourceSpan = units[unit_index];
+                let path_ok: bool = unit.path_start <= path_bytes.length && unit.path_len <= path_bytes.length - unit.path_start;
+                let src_ok: bool = unit.source_start <= source_bytes.length && unit.source_len <= source_bytes.length - unit.source_start;
+                match path_ok {
+                    true -> |de|::dde_bytes(digest_enc, @path_bytes[unit.path_start..(unit.path_start + unit.path_len)]),
+                    false -> |de|::dde_len(digest_enc, 0u64)
+                };
+                match src_ok {
+                    true -> |de|::dde_bytes(digest_enc, @source_bytes[unit.source_start..(unit.source_start + unit.source_len)]),
+                    false -> |de|::dde_len(digest_enc, 0u64)
+                };
+                hash_units(digest_enc, units, path_bytes, source_bytes, unit_index + 1u64)
+            }
+        }
+    }
+}
+
+machine compute_envelope_digest(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    package_key: [u8; 32],
+    body: @[u8]
+) -> [u8; 32] {
+    let domain: [u8; 30] = "omega-psi-section6-envelope-v1";
+    |de|::dde_init(digest_enc, @domain[..]);
+    |de|::dde_bytes(digest_enc, @package_key[..]);
+    |de|::dde_bytes(digest_enc, body);
+    |de|::dde_finish(digest_enc)
+}
+
+public machine encoded_store_envelope_len(
+    section6_len: u64,
+    aligned_len: u64
+) -> u64
+    reaches none
+{
+    let fixed_bytes: u64 = STORE_HEADER_BYTES + STORE_TRAILER_BYTES;
+    let max_payload: u64 = U64_MAX - fixed_bytes;
+    transition {
+        section6_len > max_payload -> U64_MAX,
+        aligned_len > max_payload - section6_len -> U64_MAX,
+        _ -> fixed_bytes + section6_len + aligned_len
+    }
+}
+
+// Encodes verified Section 6 `PSISUM\0\0` and `PSIALN\0\0` payloads into a
+// persistent `OMGS6C01` store envelope with trailing BLAKE3 integrity digest
+// bound to `package_key`.
+public machine encode_store_envelope(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    package_key: [u8; 32],
+    commitments: EnvelopeCommitments,
+    section6_bytes: @[u8],
+    aligned_bytes: @[u8],
+    out: @mutable [u8]
+) -> StoreEnvelopeEncodeResult
+    ensures result.written_bytes <= out.length
+{
+    let fixed_bytes: u64 = STORE_HEADER_BYTES + STORE_TRAILER_BYTES;
+    let psisum_magic: [u8; 8] = PSISUM_MAGIC;
+    let psialn_magic: [u8; 8] = PSIALN_MAGIC;
+    let commitments_ok: bool = commitments.vocabulary_marker != 0u16 && commitments.package_id != 0u64 && !|imp|::bytes32_is_zero(commitments.program_fingerprint)
+        && !|imp|::bytes32_is_zero(commitments.section6_abi_hash) && !|imp|::bytes32_is_zero(commitments.aligned_abi_hash) && !|imp|::bytes32_is_zero(commitments.content_sha256);
+    transition {
+        !commitments_ok -> StoreEnvelopeEncodeResult {
+                status: STORE_MISS_SUMMARY_VERIFICATION_FAILED,
+                written_bytes: 0u64
+            },
+        !magic_matches(section6_bytes, @psisum_magic[..]) -> StoreEnvelopeEncodeResult {
+                status: STORE_MISS_SUMMARY_VERIFICATION_FAILED,
+                written_bytes: 0u64
+            },
+        !magic_matches(aligned_bytes, @psialn_magic[..]) ->
+            StoreEnvelopeEncodeResult {
+                status: STORE_MISS_ALIGNED_VIEW_VERIFICATION_FAILED,
+                written_bytes: 0u64
+            },
+        out.length < fixed_bytes -> StoreEnvelopeEncodeResult { status: STORE_MISS_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
+        _ -> {
+            let max_body: u64 = out.length - STORE_TRAILER_BYTES;
+            let avail_for_s6: u64 = max_body - STORE_HEADER_BYTES;
+            transition section6_bytes.length > avail_for_s6 {
+                true -> StoreEnvelopeEncodeResult { status: STORE_MISS_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
+                false -> {
+                    let s6_end: u64 = STORE_HEADER_BYTES + section6_bytes.length;
+                    let avail_for_aln: u64 = max_body - s6_end;
+                    transition aligned_bytes.length > avail_for_aln || aligned_bytes.length > U64_MAX - s6_end {
+                        true -> StoreEnvelopeEncodeResult { status: STORE_MISS_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
+                        false -> {
+                            let body_len: u64 = s6_end + aligned_bytes.length;
+                            transition body_len > U64_MAX - STORE_TRAILER_BYTES {
+                                true -> StoreEnvelopeEncodeResult { status: STORE_MISS_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
+                                false -> {
+                                    let total_len: u64 = body_len + STORE_TRAILER_BYTES;
+                                    let magic: [u8; 8] = STORE_CONTAINER_MAGIC;
+                                    let ver_bytes: [u8; 2] = |cb|::u16_to_le_bytes(STORE_CONTAINER_VERSION);
+                                    let zero2: [u8; 2] = [0u8, 0u8];
+                                    let vocab_bytes: [u8; 2] = |cb|::u16_to_le_bytes(commitments.vocabulary_marker);
+                                    let pkg_bytes: [u8; 8] = |cb|::u64_to_le_bytes(commitments.package_id);
+                                    let s6_len_bytes: [u8; 8] = |cb|::u64_to_le_bytes(section6_bytes.length);
+                                    let aln_len_bytes: [u8; 8] = |cb|::u64_to_le_bytes(aligned_bytes.length);
+
+                                    write_slice(out, 0u64, @magic[..]);
+                                    write_slice(out, 8u64, @ver_bytes[..]);
+                                    write_slice(out, 10u64, @zero2[..]);
+                                    write_slice(out, 12u64, @vocab_bytes[..]);
+                                    write_slice(out, 14u64, @zero2[..]);
+                                    write_slice(out, 16u64, @pkg_bytes[..]);
+                                    write_slice(out, 24u64, @commitments.program_fingerprint[..]);
+                                    write_slice(out, 56u64, @commitments.section6_abi_hash[..]);
+                                    write_slice(out, 88u64, @commitments.aligned_abi_hash[..]);
+                                    write_slice(out, 120u64, @commitments.content_sha256[..]);
+                                    write_slice(out, 152u64, @s6_len_bytes[..]);
+                                    write_slice(out, 160u64, @aln_len_bytes[..]);
+                                    write_slice(out, STORE_HEADER_BYTES, section6_bytes);
+                                    write_slice(out, s6_end, aligned_bytes);
+
+                                    let digest: [u8; 32] = compute_envelope_digest(digest_enc, package_key, @out[0u64..body_len]);
+                                    write_slice(out, body_len, @digest[..]);
+                                    StoreEnvelopeEncodeResult { status: STORE_OK, written_bytes: total_len }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine empty_verified_envelope(
+    status: u8,
+    detail_code: u64
+) -> VerifiedEnvelopeSlice
+    reaches none
+{
+    VerifiedEnvelopeSlice {
+        status: status,
+        detail_code: detail_code,
+        commitments: EnvelopeCommitments {
+            vocabulary_marker: 0u16,
+            package_id: 0u64,
+            program_fingerprint: |imp|::bytes32_zero(),
+            section6_abi_hash: |imp|::bytes32_zero(),
+            aligned_abi_hash: |imp|::bytes32_zero(),
+            content_sha256: |imp|::bytes32_zero()
+        },
+        section6_start: 0u64,
+        section6_len: 0u64,
+        aligned_start: 0u64,
+        aligned_len: 0u64
+    }
+}
+
+// Strictly verifies an `OMGS6C01` persistent envelope bound to `package_key`,
+// failing closed on truncation, bad magic, unsupported version, nonzero reserved
+// bytes, BLAKE3 integrity digest mismatch, zero commitments, untrusted producer,
+// or invalid `PSISUM\0\0` / `PSIALN\0\0` payload magics.
+public machine decode_and_verify_store_envelope(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    package_key: [u8; 32],
+    host_explicitly_trusts_producer: bool,
+    envelope_bytes: @[u8]
+) -> VerifiedEnvelopeSlice {
+    transition envelope_bytes.length < STORE_HEADER_BYTES + STORE_TRAILER_BYTES {
+        true -> empty_verified_envelope(STORE_MISS_TRUNCATED_CONTAINER, 0u64),
+        false -> {
+            let body_len: u64 = envelope_bytes.length - STORE_TRAILER_BYTES;
+            let body: @[u8] = @envelope_bytes[0u64..body_len];
+            let trailing_digest: [u8; 32] = read_bytes32(envelope_bytes, body_len);
+            let magic: [u8; 8] = STORE_CONTAINER_MAGIC;
+            transition !magic_matches(body, @magic[..]) {
+                true -> empty_verified_envelope(STORE_MISS_INVALID_CONTAINER_MAGIC, 0u64),
+                false -> {
+                    let version: u16 = |cb|::u16_from_le_bytes(body[8u64], body[9u64]);
+                    let reserved_a: u16 = |cb|::u16_from_le_bytes(body[10u64], body[11u64]);
+                    let vocab_raw: u16 = |cb|::u16_from_le_bytes(body[12u64], body[13u64]);
+                    let reserved_b: u16 = |cb|::u16_from_le_bytes(body[14u64], body[15u64]);
+                    transition {
+                        version != STORE_CONTAINER_VERSION -> empty_verified_envelope(STORE_MISS_UNSUPPORTED_CONTAINER_VERSION, version as u64),
+                        reserved_a != 0u16 || reserved_b != 0u16 -> empty_verified_envelope(STORE_MISS_INTEGRITY_DIGEST_MISMATCH, 0u64),
+                        !host_explicitly_trusts_producer -> empty_verified_envelope(STORE_MISS_UNTRUSTED_PRODUCER, 0u64),
+                        _ -> {
+                            let expected_digest: [u8; 32] = compute_envelope_digest(digest_enc, package_key, body);
+                            transition !bytes32_eq(trailing_digest, expected_digest) {
+                                true -> empty_verified_envelope(STORE_MISS_INTEGRITY_DIGEST_MISMATCH, 0u64),
+                                false -> {
+                                    let package_id: u64 = |cb|::u64_from_le_bytes(
+                                        body[16u64],
+                                        body[17u64],
+                                        body[18u64],
+                                        body[19u64],
+                                        body[20u64],
+                                        body[21u64],
+                                        body[22u64],
+                                        body[23u64]
+                                    );
+                                    let fingerprint: [u8; 32] = read_bytes32(body, 24u64);
+                                    let section6_abi_hash: [u8; 32] = read_bytes32(body, 56u64);
+                                    let aligned_abi_hash: [u8; 32] = read_bytes32(body, 88u64);
+                                    let content_sha256: [u8; 32] = read_bytes32(body, 120u64);
+                                    let section6_len: u64 = |cb|::u64_from_le_bytes(
+                                        body[152u64],
+                                        body[153u64],
+                                        body[154u64],
+                                        body[155u64],
+                                        body[156u64],
+                                        body[157u64],
+                                        body[158u64],
+                                        body[159u64]
+                                    );
+                                    let aligned_len: u64 = |cb|::u64_from_le_bytes(
+                                        body[160u64],
+                                        body[161u64],
+                                        body[162u64],
+                                        body[163u64],
+                                        body[164u64],
+                                        body[165u64],
+                                        body[166u64],
+                                        body[167u64]
+                                    );
+                                    let payload_avail: u64 = body.length - STORE_HEADER_BYTES;
+                                    let commitments_ok: bool = vocab_raw != 0u16 && package_id != 0u64 && !|imp|::bytes32_is_zero(fingerprint)
+                                        && !|imp|::bytes32_is_zero(section6_abi_hash) && !|imp|::bytes32_is_zero(aligned_abi_hash) && !|imp|::bytes32_is_zero(content_sha256);
+                                    transition {
+                                        section6_len > payload_avail || aligned_len != payload_avail - section6_len ->
+                                            empty_verified_envelope(STORE_MISS_TRUNCATED_CONTAINER, 0u64),
+                                        !commitments_ok -> empty_verified_envelope(STORE_MISS_SUMMARY_VERIFICATION_FAILED, 0u64),
+                                        _ -> {
+                                            let section6_end: u64 = STORE_HEADER_BYTES + section6_len;
+                                            let s6_slice: @[u8] = @body[STORE_HEADER_BYTES..section6_end];
+                                            let aln_slice: @[u8] = @body[section6_end..body.length];
+                                            let psisum_magic: [u8; 8] = PSISUM_MAGIC;
+                                            let psialn_magic: [u8; 8] = PSIALN_MAGIC;
+                                            transition {
+                                                !magic_matches(s6_slice, @psisum_magic[..]) ->
+                                                    empty_verified_envelope(STORE_MISS_SUMMARY_VERIFICATION_FAILED, 0u64),
+                                                !magic_matches(aln_slice, @psialn_magic[..]) ->
+                                                    empty_verified_envelope(STORE_MISS_ALIGNED_VIEW_VERIFICATION_FAILED, 0u64),
+                                                _ ->
+                                                    VerifiedEnvelopeSlice {
+                                                        status: STORE_OK,
+                                                        detail_code: 0u64,
+                                                        commitments: EnvelopeCommitments {
+                                                            vocabulary_marker: vocab_raw,
+                                                            package_id: package_id,
+                                                            program_fingerprint: fingerprint,
+                                                            section6_abi_hash: section6_abi_hash,
+                                                            aligned_abi_hash: aligned_abi_hash,
+                                                            content_sha256: content_sha256
+                                                        },
+                                                        section6_start: STORE_HEADER_BYTES,
+                                                        section6_len: section6_len,
+                                                        aligned_start: section6_end,
+                                                        aligned_len: aligned_len
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verifies record-for-record `ImportedMachineSummary` parity between decoded
+// `PSISUM\0\0` and `PSIALN\0\0` machine summary tables and writes the verified
+// records to `out_machines`.
+public machine verify_machine_summary_parity(
+    summary_machines: @[|imp|::ImportedMachineSummary],
+    aligned_machines: @[|imp|::ImportedMachineSummary],
+    out_machines: @mutable [|imp|::ImportedMachineSummary]
+) -> MachineParityResult
+    reaches none
+{
+    transition {
+        summary_machines.length != aligned_machines.length ->
+            MachineParityResult {
+                status: STORE_MISS_MACHINE_SUMMARY_PARITY_MISMATCH,
+                mismatch_index: aligned_machines.length,
+                projected_count: 0u64
+            },
+        summary_machines.length > out_machines.length ->
+            MachineParityResult {
+                status: STORE_MISS_OUTPUT_TOO_SMALL,
+                mismatch_index: 0u64,
+                projected_count: 0u64
+            },
+        _ -> check_loop(summary_machines, aligned_machines, out_machines, 0u64)
+    }
+
+    machine records_equal(
+        left: |imp|::ImportedMachineSummary,
+        right: |imp|::ImportedMachineSummary
+    ) -> bool
+        reaches none
+    {
+        left.decl_id == right.decl_id && left.reaches_mask == right.reaches_mask && left.write_frame == right.write_frame && left.ret_lo == right.ret_lo
+            && left.ret_hi == right.ret_hi && left.abi_hash == right.abi_hash && left.crashes_mask == right.crashes_mask && left.flags == right.flags
+            && left.frame_bytes == right.frame_bytes && left.code_offset == right.code_offset && bytes32_eq(left.content_sha256, right.content_sha256)
+    }
+
+    machine check_loop(
+        summary_machines: @[|imp|::ImportedMachineSummary],
+        aligned_machines: @[|imp|::ImportedMachineSummary],
+        out_machines: @mutable [|imp|::ImportedMachineSummary],
+        index: u64
+    ) -> MachineParityResult
+        reaches none
+        requires summary_machines.length == aligned_machines.length && summary_machines.length <= out_machines.length && index <= summary_machines.length
+        terminates by summary_machines.length - index
+    {
+        transition index < summary_machines.length {
+            false -> MachineParityResult {
+                    status: STORE_OK,
+                    mismatch_index: 0u64,
+                    projected_count: index
+                },
+            true -> {
+                let s_rec: |imp|::ImportedMachineSummary = summary_machines[index];
+                let a_rec: |imp|::ImportedMachineSummary = aligned_machines[index];
+                match records_equal(s_rec, a_rec) {
+                    false -> MachineParityResult {
+                            status: STORE_MISS_MACHINE_SUMMARY_RECORD_MISMATCH,
+                            mismatch_index: index,
+                            projected_count: 0u64
+                        },
+                    true -> {
+                        out_machines[index] = a_rec;
+                        check_loop(summary_machines, aligned_machines, out_machines, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Flat sorted-slice in-process store (zero HashMap / BTreeMap) ----
+
+public machine lookup_in_process_interface(
+    slots: @[InProcessInterfaceSlot],
+    active_count: u64,
+    package_key: [u8; 32]
+) -> InProcessLookupResult
+    reaches none
+    requires active_count <= slots.length
+    ensures result.slot_index <= active_count && (!result.found || result.slot_index < active_count)
+{
+    search_loop(slots, package_key, 0u64, active_count)
+
+    machine search_loop(
+        slots: @[InProcessInterfaceSlot],
+        package_key: [u8; 32],
+        lower_bound: u64,
+        upper_bound: u64
+    ) -> InProcessLookupResult
+        reaches none
+        requires lower_bound <= upper_bound && upper_bound <= slots.length
+        ensures result.slot_index <= upper_bound && (!result.found || result.slot_index < upper_bound)
+        terminates by upper_bound - lower_bound
+    {
+        transition lower_bound < upper_bound {
+            false -> InProcessLookupResult { found: false, slot_index: lower_bound },
+            true -> {
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                transition midpoint >= lower_bound && midpoint < upper_bound && midpoint - lower_bound < upper_bound - lower_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound {
+                    false -> InProcessLookupResult { found: false, slot_index: lower_bound },
+                    true -> {
+                        let ordering: i8 = compare_key32(slots[midpoint].package_key, package_key);
+                        transition {
+                            ordering == 0i8 -> InProcessLookupResult { found: true, slot_index: midpoint },
+                            ordering < 0i8 -> search_loop(slots, package_key, midpoint + 1u64, upper_bound),
+                            _ -> search_loop(slots, package_key, lower_bound, midpoint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine insert_in_process_interface_sorted(
+    slots: @mutable [InProcessInterfaceSlot],
+    active_count: u64,
+    slot: InProcessInterfaceSlot
+) -> u64
+    reaches none
+    requires active_count <= slots.length && slots.length > 0u64
+    ensures result <= slots.length
+{
+    let probe: InProcessLookupResult = lookup_in_process_interface(@slots[..], active_count, slot.package_key);
+    transition {
+        probe.found && probe.slot_index < active_count -> {
+            slots[probe.slot_index] = slot;
+            active_count
+        },
+        active_count < slots.length && probe.slot_index <= active_count -> {
+            shift_right(slots, probe.slot_index, active_count);
+            slots[probe.slot_index] = slot;
+            active_count + 1u64
+        },
+        _ -> {
+            let target_index: u64 = match probe.slot_index > 0u64 && probe.slot_index <= active_count {
+                true -> probe.slot_index - 1u64,
+                false -> 0u64
+            };
+            shift_left(slots, 0u64, target_index);
+            slots[target_index] = slot;
+            active_count
+        }
+    }
+
+    machine shift_right(
+        slots: @mutable [InProcessInterfaceSlot],
+        position: u64,
+        end_index: u64
+    )
+        reaches none
+        requires position <= end_index && end_index < slots.length
+        terminates by end_index - position
+    {
+        transition position < end_index {
+            false -> {},
+            true -> {
+                slots[end_index] = slots[end_index - 1u64];
+                shift_right(slots, position, end_index - 1u64)
+            }
+        }
+    }
+
+    machine shift_left(
+        slots: @mutable [InProcessInterfaceSlot],
+        cursor: u64,
+        target_index: u64
+    )
+        reaches none
+        requires cursor <= target_index && target_index < slots.length
+        terminates by target_index - cursor
+    {
+        transition cursor < target_index {
+            false -> {},
+            true -> {
+                slots[cursor] = slots[cursor + 1u64];
+                shift_left(slots, cursor + 1u64, target_index)
+            }
+        }
+    }
+}
