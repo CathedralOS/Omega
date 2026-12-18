@@ -242,3 +242,115 @@ public machine test_proof_outputs_and_borrow_wire_codecs()
     );
     require_true(bad_seg_sel.code == |ppb|::ERR_VALUE_OVERFLOW && bad_seg_sel.offset == 0u64);
 }
+
+public machine test_hypothesis_header_slice_roundtrip_exceeds_legacy_caps()
+    satisfies ProofParamsAndBorrowsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 18 data subjects (> MAX_LIST = 8) encode to 16 + 18 * 16 = 304 bytes (> MAX_BUF = 256).
+    mutable subjects: [|ppb|::DataSubjectRow; 18];
+    fill_subjects(0u64, @mutable subjects[0u64..18u64]);
+
+    mutable wire_buf: [u8; 512];
+    let written: |ppb|::WireCursor = |ppb|::write_hypothesis_header_slice(@mutable wire_buf[0u64..512u64], 0u64, 3u32, @subjects[0u64..18u64], 2u32, 5u32, 0u32);
+    require_true(written.code == |ppb|::OK && written.offset == 304u64);
+
+    mutable decoded_subjects: [|ppb|::DataSubjectRow; 18];
+    let decoded: |ppb|::ReadHypothesisHeader = |ppb|::read_hypothesis_header_into(
+        @wire_buf[0u64..512u64],
+        written.offset,
+        0u64,
+        @mutable decoded_subjects[0u64..18u64]
+    );
+    require_true(decoded.code == |ppb|::OK && decoded.offset == 304u64);
+    require_true(decoded.param_count == 3u32 && decoded.subject_count == 18u64 && decoded.requires_count == 2u32 && decoded.ensures_count == 5u32);
+    require_true(decoded_subjects[0u64].place == 100u64 && decoded_subjects[0u64].structural_type == 500u64);
+    require_true(decoded_subjects[17u64].place == 117u64 && decoded_subjects[17u64].structural_type == 517u64);
+
+    // Negative twin 1: nested proof parameters rejected on slice writer.
+    let bad_nested: |ppb|::WireCursor = |ppb|::write_hypothesis_header_slice(
+        @mutable wire_buf[0u64..512u64],
+        0u64,
+        3u32,
+        @subjects[0u64..18u64],
+        2u32,
+        5u32,
+        1u32
+    );
+    require_true(bad_nested.code == |ppb|::ERR_NESTED_PROOF_PARAMS && bad_nested.offset == 0u64);
+
+    // Negative twin 2: undersized wire buffer fails closed with ERR_BUFFER_TOO_SMALL.
+    let small_buf_write: |ppb|::WireCursor = |ppb|::write_hypothesis_header_slice(
+        @mutable wire_buf[0u64..303u64],
+        0u64,
+        3u32,
+        @subjects[0u64..18u64],
+        2u32,
+        5u32,
+        0u32
+    );
+    require_true(small_buf_write.code == |ppb|::ERR_BUFFER_TOO_SMALL);
+
+    // Negative twin 3: undersized decoded subjects slice fails closed with ERR_LIST_TOO_LONG.
+    let rewritten: |ppb|::WireCursor = |ppb|::write_hypothesis_header_slice(
+        @mutable wire_buf[0u64..512u64],
+        0u64,
+        3u32,
+        @subjects[0u64..18u64],
+        2u32,
+        5u32,
+        0u32
+    );
+    require_true(rewritten.code == |ppb|::OK && rewritten.offset == 304u64);
+    let too_small_out: |ppb|::ReadHypothesisHeader = |ppb|::read_hypothesis_header_into(
+        @wire_buf[0u64..512u64],
+        rewritten.offset,
+        0u64,
+        @mutable decoded_subjects[0u64..17u64]
+    );
+    require_true(too_small_out.code == |ppb|::ERR_LIST_TOO_LONG);
+
+    // Negative twin 4: truncated wire stream fails closed with ERR_UNEXPECTED_END.
+    let trunc_read: |ppb|::ReadHypothesisHeader = |ppb|::read_hypothesis_header_into(
+        @wire_buf[0u64..512u64],
+        300u64,
+        0u64,
+        @mutable decoded_subjects[0u64..18u64]
+    );
+    require_true(trunc_read.code == |ppb|::ERR_UNEXPECTED_END);
+
+    // Negative twin 5: zero subject place ID rejected with ERR_ZERO_ID.
+    subjects[9u64].place = 0u64;
+    let bad_zero_subject: |ppb|::WireCursor = |ppb|::write_hypothesis_header_slice(
+        @mutable wire_buf[0u64..512u64],
+        0u64,
+        3u32,
+        @subjects[0u64..18u64],
+        2u32,
+        5u32,
+        0u32
+    );
+    require_true(bad_zero_subject.code == |ppb|::ERR_ZERO_ID);
+
+    machine fill_subjects(
+        subject_index: u64,
+        out_rows: @mutable [|ppb|::DataSubjectRow]
+    )
+        reaches none
+        requires out_rows.length <= 1000u64
+        requires subject_index <= out_rows.length
+        terminates by out_rows.length - subject_index
+    {
+        match subject_index < out_rows.length {
+            false -> {},
+            true -> {
+                out_rows[subject_index] = |ppb|::DataSubjectRow {
+                    place: 100u64 + subject_index,
+                    structural_type: 500u64 + subject_index
+                };
+                fill_subjects(subject_index + 1u64, out_rows)
+            }
+        }
+    }
+}
