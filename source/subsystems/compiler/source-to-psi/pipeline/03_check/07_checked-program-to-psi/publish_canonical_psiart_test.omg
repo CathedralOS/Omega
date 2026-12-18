@@ -3626,6 +3626,18 @@ public machine test_exact_binary_sites_retain_policy_and_local_obligation(
     require_ok(product.ok && product.written > 0 && bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_EXACT_INTEGER_MULTIPLY);
     require_ok(bufs.workspace.input.evidence_seal_count == 1 && bufs.workspace.input.evidence_seals[0].obligation_id == 1);
 
+    // The same exact operation must follow its machine's result clauses.
+    verdict.checked_machine_count = program.machine_count;
+    program.guarantees[0] = |lowered_ir|::ScalarGuarantee::Other;
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 0, maximum: 500 };
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.machines[0].contract_ensure_count == 1 && bufs.workspace.input.struct_ops[0].id_c == 2 && bufs.workspace.input.evidence_seals[0].obligation_id == 2);
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 400, maximum: 500 };
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.machines[0].contract_ensure_count == 2 && bufs.workspace.input.struct_ops[0].id_c == 3 && bufs.workspace.input.evidence_seals[0].obligation_id == 3);
+    program.guarantees[0] = |lowered_ir|::ScalarGuarantee::Absent;
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Unrestricted;
+
     // An unrelated range cannot authorize the operation even if the bit survives.
     verdict.ranges[0] = |checked_verdict|::unsigned_interval(20, 20);
     let stale: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(

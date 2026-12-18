@@ -3479,7 +3479,11 @@ machine translate_program(
                                                             entry_block: local_entry_block == 1,
                                                             forwarded_return: 0,
                                                             machine_id: machine_id,
-                                                            next_obligation_id: 1,
+                                                            next_obligation_id: |scalar_contracts|::first_body_obligation(
+                                                                program.guarantees[machine_slot],
+                                                                program.result_ranges[machine_slot],
+                                                                return_scalar_type
+                                                            ),
                                                             error_code: CANONICAL_PUB_OK,
                                                             next_op_id: 1u64,
                                                             first_storage: first_storage,
@@ -3532,7 +3536,8 @@ machine translate_program(
                                                         };
                                                         transition {
                                                             final_state.error_code != CANONICAL_PUB_OK -> final_state.error_code,
-                                                            !emitted_contract.ok -> CANONICAL_PUB_UNSUPPORTED_OP,
+                                                            !emitted_contract.ok || (emitted_contract.ensure_count as u64) >= initial_state.next_obligation_id ->
+                                                                CANONICAL_PUB_UNSUPPORTED_OP,
                                                             emitted_contract.use_legacy_guarantee && (!consistent_guarantee(program.guarantees[machine_slot], program.result_ranges[machine_slot], return_scalar_type.width) || verdict.checked_machine_count != program.machine_count || verdict.unproved_obligations != 0 || return_is_unit || return_scalar_type.signed || declared_mask != 0 || program.residual_ensures[machine_slot]) ->
                                                                 CANONICAL_PUB_UNSUPPORTED_OP,
 
