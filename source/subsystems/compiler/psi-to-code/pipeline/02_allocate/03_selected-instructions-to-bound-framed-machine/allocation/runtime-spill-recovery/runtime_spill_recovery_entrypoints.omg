@@ -1,6 +1,7 @@
 // Unified entrypoints for all 5 `runtime_spill_recovery` modules:
 // `candidates`, `frontier`, `next_use`, `traffic`, and `uses`.
 
+use {wire}/codec_bytes.omg as cb;
 use candidates.omg as cand;
 use frontier.omg as fr;
 use next_use.omg as nu;
@@ -30,6 +31,20 @@ public machine spill_recovery_discount_conditional_cold_call_depths_euler(
         && block_count <= depths.length
 {
     |cand|::discount_conditional_cold_call_depths_euler(block_count, has_call, latches, latch_count, dom_tin, dom_tout, depths)
+}
+
+public machine spill_recovery_collect_natural_loop_latches_csr(
+    block_count: u64,
+    succ_offsets: @[u32],
+    succ_targets: @[u32],
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    latches_out: @mutable [u32]
+) -> |cb|::OptU64
+    requires block_count <= 4294967295u64 && block_count + 1u64 <= succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length
+    ensures result.value <= latches_out.length
+{
+    |cand|::collect_natural_loop_latches_csr(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_out)
 }
 
 // 2. frontier.omg
@@ -197,4 +212,16 @@ public machine spill_recovery_classify_spill_width(
     integer_bits: u16
 ) -> u8 {
     |u|::classify_spill_width(scalar_kind, integer_bits)
+}
+
+public machine spill_recovery_collect_established_stores_with_scratch(
+    accesses: @[|u|::MemoryAccessRow],
+    access_count: u64,
+    definition_inst: u32,
+    out_stores: @mutable [u32],
+    establishing: @mutable [|u|::OpPlace]
+) -> |cb|::OptU64
+    requires access_count <= accesses.length
+{
+    |u|::collect_established_stores_with_scratch(accesses, access_count, definition_inst, out_stores, establishing)
 }

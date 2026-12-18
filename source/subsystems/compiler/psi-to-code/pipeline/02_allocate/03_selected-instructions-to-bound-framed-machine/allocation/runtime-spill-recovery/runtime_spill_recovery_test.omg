@@ -836,10 +836,16 @@ public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_fr
         role: |u|::ROLE_WRITE_PLACE
     };
     mutable big_est: [|u|::OpPlace; 36];
-    let ok_36: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(@big_rows[..], 37u64, 10u32, @mutable overflow_stores[..], @mutable big_est[..]);
+    let ok_36: |cb|::OptU64 = |rsre|::spill_recovery_collect_established_stores_with_scratch(
+        @big_rows[..],
+        37u64,
+        10u32,
+        @mutable overflow_stores[..],
+        @mutable big_est[..]
+    );
     require_true(ok_36.some && ok_36.value == 1u64 && overflow_stores[0u64] == 77u32);
     mutable short_est: [|u|::OpPlace; 35];
-    let fail_short: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(
+    let fail_short: |cb|::OptU64 = |rsre|::spill_recovery_collect_established_stores_with_scratch(
         @big_rows[..],
         37u64,
         10u32,
@@ -1088,7 +1094,7 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
 
     // Positive: collect latches from CSR (> 64 blocks) finds exactly latch 70.
     mutable latches: [u32; 4];
-    let latch_res: |cb|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+    let latch_res: |cb|::OptU64 = |rsre|::spill_recovery_collect_natural_loop_latches_csr(
         72u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -1130,7 +1136,7 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
 
     // Negative twin 4: inverted Euler interval (tin > tout) -> both latch collection and discounting fail closed.
     dom_tin[69u64] = 75u32;
-    let bad_euler_latches: |cb|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+    let bad_euler_latches: |cb|::OptU64 = |rsre|::spill_recovery_collect_natural_loop_latches_csr(
         72u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -1161,7 +1167,7 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
     // Negative twin 6: collect_natural_loop_latches_csr rejects zero-capacity output buffer,
     // out-of-bounds successor target, and non-monotonic CSR offsets.
     mutable empty_latches: [u32; 0] = [];
-    let cap_fail: |cb|::OptU64 = |cand|::collect_natural_loop_latches_csr(
+    let cap_fail: |cb|::OptU64 = |rsre|::spill_recovery_collect_natural_loop_latches_csr(
         72u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -1426,7 +1432,13 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
     mutable stores48: [u32; 48];
     mutable stores32: [u32; 32];
     fill_accesses144(@mutable accesses144[..], 0u64);
-    let s_ok: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(@accesses144[..], 144u64, 7u32, @mutable stores48[..], @mutable est48[..]);
+    let s_ok: |cb|::OptU64 = |rsre|::spill_recovery_collect_established_stores_with_scratch(
+        @accesses144[..],
+        144u64,
+        7u32,
+        @mutable stores48[..],
+        @mutable est48[..]
+    );
     require_true(s_ok.some && s_ok.value == 48u64);
     verify_stores48(@stores48[..], 0u64);
     require_true(|u|::contains_u32(@stores48[..], 48u64, 500u32));
@@ -1434,9 +1446,21 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
     require_true(!|u|::contains_u32(@stores48[..], 48u64, 999u32));
 
     // Undersized scratch (32 < 48) and undersized output (32 < 48) both fail closed.
-    let s_small_est: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(@accesses144[..], 144u64, 7u32, @mutable stores48[..], @mutable est32[..]);
+    let s_small_est: |cb|::OptU64 = |rsre|::spill_recovery_collect_established_stores_with_scratch(
+        @accesses144[..],
+        144u64,
+        7u32,
+        @mutable stores48[..],
+        @mutable est32[..]
+    );
     require_true(!s_small_est.some);
-    let s_small_out: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(@accesses144[..], 144u64, 7u32, @mutable stores32[..], @mutable est48[..]);
+    let s_small_out: |cb|::OptU64 = |rsre|::spill_recovery_collect_established_stores_with_scratch(
+        @accesses144[..],
+        144u64,
+        7u32,
+        @mutable stores32[..],
+        @mutable est48[..]
+    );
     require_true(!s_small_out.some);
 
     machine fill_pairs72(
