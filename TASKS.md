@@ -10,5 +10,5 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 ## Compiler and proof closure
 
-- **LAYOUT-RENAME.** Rename `FixedLayout<Value>` to `Layout<Value>` and align `OmegaLayout` default-policy references across `source/library/core/memory/layout.omg`, `source-rust/`, `source/`, tests, samples, and remaining `wiki/` references to match [wiki/spec/layouts/plans.md](wiki/spec/layouts/plans.md).
-  Acceptance: `git grep FixedLayout` returns zero matches in `source/`, `source-rust/`, `tests/`, `samples/`, and `wiki/spec/`, and the layout/codec tests pass.
+- **OMEGA-LAYOUT-POLICY.** Expose `OmegaLayout<Value>` / `OmegaPolicy<Value>` in `source/library/core/memory/` as the named default `Layout<Value>` policy matching [wiki/spec/layouts/plans.md](wiki/spec/layouts/plans.md).
+  Acceptance: `OmegaLayout<T>` resolves as a `LayoutStorage<T, OmegaPolicy<T>>` alias whose validated plan matches default Omega storage across layout queries, recasts, and native/Psi tests.

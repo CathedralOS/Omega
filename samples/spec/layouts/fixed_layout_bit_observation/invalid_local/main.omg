@@ -1,10 +1,10 @@
-// Fact: An ordinary FixedLayout<PackedFlags> application preserves Delivered on mode, so reading mode and subtracting 5u3 remains justified through every transport, and a shared byte observation sees the complete authored fragmented encoding 171u8.
+// Fact: An ordinary Layout<PackedFlags> application preserves Delivered on mode, so reading mode and subtracting 5u3 remains justified through every transport, and a shared byte observation sees the complete authored fragmented encoding 171u8.
 // Expected exit: 0
 use {omega}/language/core/memory/layout.omg;
 public domain u3::Delivered requires self >= 5u3 && self <= 7u3;
 public domain u4::Nibble requires self <= 15u4;
 public data PackedFlags [copy] { present: bool; mode: u3 in Delivered; code: u4 in Nibble; }
-CompactBits satisfies |layout|::FixedLayout<PackedFlags> {
+CompactBits satisfies |layout|::Layout<PackedFlags> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
     mutable entries: [|layout|::FieldEntry; 64];
     entries[0] = |layout|::FieldEntry {

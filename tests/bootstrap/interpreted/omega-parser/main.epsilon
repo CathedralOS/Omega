@@ -33,7 +33,7 @@ machine Main::main(@mutable self) {
     self.check_syntax_refused(16, 17);
     self.check_designator_bodies("machine first(x:u8)->u8{ /* } */ transition x {0->7, _->42} } Local satisfies Service { machine provide()->u8 {42} }");
     self.check_callable_fields("machine sample(input:Samples, n:u8)->u8{(input.at)((input.pick)(), n)}");
-    self.check_implementation_parameters("public BuildLayout<T,const Width:u64> satisfies |layout|::FixedLayout<T> { public machine plan(value:T)->T {value} } Private<'a> satisfies Device {} Plain satisfies Device {}");
+    self.check_implementation_parameters("public BuildLayout<T,const Width:u64> satisfies |layout|::Layout<T> { public machine plan(value:T)->T {value} } Private<'a> satisfies Device {} Plain satisfies Device {}");
     self.parser.parse_view("public Duplicate<T,T> satisfies Device {}");
     self.check_syntax_refused(19, 20);
     self.check_membership_terms("machine test()->bool { pick() in A | B & Rules::C }");
@@ -58,7 +58,7 @@ machine Main::main(@mutable self) {
     self.check_syntax_refused(22, 23);
     self.check_transition_block("machine read(flag:bool)->u8 {transition flag {true->{let item:u8=42; item},false->7}}");
     self.check_callback_destinations("boundary trait Registrar { machine install<const Chosen: Handler::run>(native callback head from Chosen, value:u8, native callback tail from Chosen); machine plain(value:u8); }");
-    self.check_conformance_target("Layout satisfies |layout|::FixedLayout<Box<Text>, 4> { }");
+    self.check_conformance_target("Layout satisfies |layout|::Layout<Box<Text>, 4> { }");
     self.parser.parse_view("Bad satisfies Layout<Text,> {}");
     self.check_syntax_refused(26, 27);
     self.parser.parse_view("machine f<T>()->bool requires T == @[u8] {true}");
@@ -2539,7 +2539,7 @@ machine Main::check_conformance_target(@mutable self, source: @[u8]) {
         let first: OmegaTypeReferenceSyntax = self.parser.type_references[row.payload0];
         let head: OmegaTypeReferenceSyntax = self.parser.type_references[first.payload0];
         let inner: OmegaTypeReferenceSyntax = self.parser.type_references[first.payload1];
-        assert self.parser.scan.span_equals(source, head.payload0, head.payload1, "|layout|::FixedLayout") == 1;
+        assert self.parser.scan.span_equals(source, head.payload0, head.payload1, "|layout|::Layout") == 1;
         self.check_application_node(row.payload0, first.payload0, first.payload1);
         self.check_application_node(first.payload1, inner.payload0, inner.payload1);
         self.check_integer_pattern_span(source, row.payload1, "4");

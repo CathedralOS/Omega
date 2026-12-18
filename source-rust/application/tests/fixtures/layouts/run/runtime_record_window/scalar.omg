@@ -3,7 +3,7 @@ use {omega}/language/core/memory/layout.omg;
 data Bytes { buf: [u8; 48]; }
 data Map = |layout|::LayoutStorage<Bytes, MapLayout>;
 
-MapLayout satisfies |layout|::FixedLayout<Bytes> {
+MapLayout satisfies |layout|::Layout<Bytes> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };

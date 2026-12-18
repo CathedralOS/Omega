@@ -9,7 +9,7 @@ public data Cell { held: u64; }
 public domain Cell::Placed access CellAccess;
 public data CellStorage = |layout|::LayoutStorage<Cell, CellLayout>;
 
-public CellLayout satisfies |layout|::FixedLayout<Cell> {
+public CellLayout satisfies |layout|::Layout<Cell> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];

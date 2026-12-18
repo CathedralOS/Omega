@@ -776,7 +776,7 @@ public machine entry() crashes? Trap terminates? {
 }
 "#,
     },
-    // 5. FixedLayout with fragmented bitfields and byte-view reinterpretation
+    // 5. Layout with fragmented bitfields and byte-view reinterpretation
     TortureProgram {
         name: "packed_bitfield_layout",
         enable_inlining: false,
@@ -788,7 +788,7 @@ public data FrameHeader [copy] {
     #3 marker: u8;
 }
 
-WireFrameHeader satisfies |layout|::FixedLayout<FrameHeader> {
+WireFrameHeader satisfies |layout|::Layout<FrameHeader> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 1 } };

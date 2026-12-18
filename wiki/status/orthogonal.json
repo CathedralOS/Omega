@@ -54,7 +54,7 @@
       "id": "A8",
       "short": "Layouts/Asm",
       "name": "Layouts, Views & Asm",
-      "variants": "FixedLayout, LayoutStorage, C layout, proof-gated recasts (@a[i..j] as @T), byte views, checked asm, TryFrom / Representation codecs",
+      "variants": "Layout, LayoutStorage, C layout, proof-gated recasts (@a[i..j] as @T), byte views, checked asm, TryFrom / Representation codecs",
       "spec": "wiki/spec/layouts/plans.md"
     },
     {
@@ -135,7 +135,7 @@
         "A7:A9": { "status": "covered", "label": "Gen quot", "summary": "Parameterized quotient literals (`local`/`parameter`/`invalid_local`) and static evidence premises pass native + Psi twins.", "spec": "wiki/spec/proofs/quotients.md", "sample": "samples/spec/verification/quotient_closed_literal" },
         "A7:A10": { "status": "covered", "label": "Providers", "summary": "Parameterized boundary traits and `select_provider` (Direct & Independent) verified through review.", "spec": "wiki/spec/build/provider_selection.md", "sample": "samples/spec/build/task_runtime_start" },
 
-        "A8:A8": { "status": "covered", "label": "Codecs", "summary": "`FixedLayout`, `LayoutStorage`, byte views, and `|conversion|::TryFrom` roundtrips agree on Psi and native.", "spec": "wiki/spec/layouts/codecs.md", "sample": "samples/spec/layouts/buffered_representation_agreement" },
+        "A8:A8": { "status": "covered", "label": "Codecs", "summary": "`Layout`, `LayoutStorage`, byte views, and `|conversion|::TryFrom` roundtrips agree on Psi and native.", "spec": "wiki/spec/layouts/codecs.md", "sample": "samples/spec/layouts/buffered_representation_agreement" },
         "A8:A9": { "status": "covered", "label": "Asm rank", "summary": "Checked `asm` clobbers, fences, flags, and ranking edges verified by the lowered-form checker.", "spec": "wiki/spec/language/assembly.md" },
         "A8:A10": { "status": "covered", "label": "Stack/ABI", "summary": "Register and multi-argument stack calling plans (9-arg and 32-arg) and placed entry RAM pass native + Psi twins; `EntryStackRealization` and `PrivateCallbackSlot` are verified in Rust integration tests.", "spec": "wiki/spec/build/calling_plans.md", "sample": "samples/spec/build/register_stack_arg_calling_plan" },
 
@@ -158,7 +158,7 @@
         "A1:A5": { "status": "covered", "label": "Callables", "summary": "Effect tags and runtime/generic callable ceiling narrowing landed in Track B (PR #10199).", "spec": "wiki/spec/language/effects.md", "sample": "source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower.omg" },
         "A1:A6": { "status": "covered", "label": "Domain carr", "summary": "Domain carriers and predicates verified via hosted Rust-vs-Omega comparison suites (`domain_carriers.py`, `domain_predicates.py`).", "spec": "wiki/spec/language/domains.md", "sample": "source/application/tests/domain_carriers.py" },
         "A1:A7": { "status": "covered", "label": "some S", "summary": "Existential `some S` witness packing, opening, and escape rejection landed in Track B (PR #10199).", "spec": "wiki/spec/language/some_packages.md", "sample": "source/subsystems/compiler/source-to-psi/representations/mono.omg" },
-        "A1:A8": { "status": "covered", "label": "Layouts", "summary": "`FixedLayout`, `LayoutStorage`, `AccessPolicy`, and `TryFrom` codecs landed in Track A (PR #9736).", "spec": "wiki/spec/layouts/plans.md", "sample": "source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/plan_eval.omg" },
+        "A1:A8": { "status": "covered", "label": "Layouts", "summary": "`Layout`, `LayoutStorage`, `AccessPolicy`, and `TryFrom` codecs landed in Track A (PR #9736).", "spec": "wiki/spec/layouts/plans.md", "sample": "source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/plan_eval.omg" },
         "A1:A9": { "status": "covered", "label": "Math kernel", "summary": "Constructive dependent type / proof evidence kernel (`math-kernel/`) and affine/float proof chains pass `292/292` `--self-test`.", "spec": "wiki/spec/proofs/foundation.md", "sample": "source/subsystems/compiler/math-kernel/typing.omg" },
         "A1:A10": { "status": "covered", "label": "ABI/Entry", "summary": "6-target ABI codegen, `build_entry.py` parity, and `>512`-decl `ProgramArena` cap lift landed in PR #9736 and PR #10047.", "spec": "wiki/spec/build/calling_plans.md", "sample": "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit.omg" },
 
@@ -207,7 +207,7 @@
         "A7:A9": { "status": "partial", "label": "Gen proof", "summary": "Kernel supports polymorphic proof evidence records; cross-package lemma citation parity tracked in M6.", "spec": "wiki/spec/proofs/foundation.md" },
         "A7:A10": { "status": "covered", "label": "Providers", "summary": "`verify_provider.omg`, `ProviderTable`, Track B provider hooks (#10199), and `TaskRuntime` provider wiring (#10450, #10489) all landed on `main`.", "spec": "wiki/spec/build/provider_selection.md", "sample": "source/subsystems/compiler/psi-to-code/representations/verify_provider.omg" },
 
-        "A8:A8": { "status": "covered", "label": "Codecs", "summary": "`FixedLayout`, `AccessPolicy`, `LayoutStorage` recasts, and `TryFrom` codecs landed in Track A (PR #9736).", "spec": "wiki/spec/layouts/plans.md" },
+        "A8:A8": { "status": "covered", "label": "Codecs", "summary": "`Layout`, `AccessPolicy`, `LayoutStorage` recasts, and `TryFrom` codecs landed in Track A (PR #9736).", "spec": "wiki/spec/layouts/plans.md" },
         "A8:A9": { "status": "partial", "label": "Obj verify", "summary": "`obj_verify.omg` and `verify_corresp.omg` verify emitted code correspondence.", "spec": "wiki/spec/language/assembly.md", "sample": "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/obj_verify.omg" },
         "A8:A10": { "status": "covered", "label": "6 targets", "summary": "All 6 hosted emitters landed: ELF64 (x64/ARM64), Mach-O (ARM64 + `macho64_x64.omg` in PR #9736), and PE64 (x64/ARM64).", "spec": "wiki/spec/build/calling_plans.md", "sample": "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/macho64_x64.omg" },
 

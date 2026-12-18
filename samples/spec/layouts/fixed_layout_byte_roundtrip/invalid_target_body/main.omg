@@ -8,7 +8,7 @@ data Payload [copy] requires self.second >= 42u64 {
     second: u64;
     last: u16;
 }
-Spread satisfies |layout|::FixedLayout<Payload> {
+Spread satisfies |layout|::Layout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };

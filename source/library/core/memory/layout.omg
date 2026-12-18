@@ -6,7 +6,7 @@ use types/option.omg;
 // Layout policies (wiki/spec/layouts/plans.md).
 //
 // Memory layout is defined in libraries, not hard-coded in the compiler. A
-// layout policy is a named implementation of `FixedLayout<T>` whose
+// layout policy is a named implementation of `Layout<T>` whose
 // `plan(schema, target)` machine is pure and guaranteed to terminate, so the
 // compiler can run it at compile time. The compiler supplies the `Schema` and
 // target facts, checks the returned `LayoutPlan` (rejecting invalid plans as
@@ -126,14 +126,14 @@ public data LayoutPlan {
 }
 
 // Marks a native-only callback slot that does not correspond to a source field.
-// `Layout` is the `FixedLayout<T>` implementation allowed to place the slot,
+// `Policy` is the `Layout<T>` implementation allowed to place the slot,
 // and `Requirement` names the callback machine. A named implementation such as
 // `CallbackSlot satisfies PrivateCallbackSlot<Record, Spread, |reflect|::callable(Callback::call)> { }`
 // does nothing until that layout policy places it with
 // `layout_plan_place_private<Implementation>`; other policies cannot place it.
 // A callback passed as a standalone foreign ABI parameter is declared on its
 // foreign registration signature instead of using a layout slot.
-public trait PrivateCallbackSlot<T, const Layout: FixedLayout<T>, const Requirement: |reflect|::CallableInfo> {}
+public trait PrivateCallbackSlot<T, const Policy: Layout<T>, const Requirement: |reflect|::CallableInfo> {}
 
 // Returns `plan` unchanged at the value level so layout helpers can compose
 // plans without exposing private fields in `LayoutPlan`. The static
@@ -280,7 +280,7 @@ public data AccessCallerRule<'text> {
 }
 
 // Complete access policy for a type. Memory layout is chosen separately
-// through `FixedLayout`, and neither plan supplies backing memory. The array
+// through `Layout`, and neither plan supplies backing memory. The array
 // capacities bound plan construction size; overflow is rejected rather than
 // truncated.
 public data AccessPlan<'text>
@@ -549,7 +549,7 @@ boundary machine accessor_swap<T>(
     value: T
 ) -> T satisfies Swappable<Accessor<T>, T>::swap;
 
-// Opaque compile-time target description passed to `FixedLayout::plan`. User
+// Opaque compile-time target description passed to `Layout::plan`. User
 // code cannot construct it, and `plan` declares `reaches none` so the compiler
 // can safely evaluate it at compile time.
 public boundary data LayoutTarget;
@@ -569,11 +569,11 @@ public boundary machine layout_target_facts<'target>(
 ) -> LayoutTargetFacts<'target>
     reaches none;
 
-// Storage type pairing a value type `T` with a validated `FixedLayout<T>`
+// Storage type pairing a value type `T` with a validated `Layout<T>`
 // policy, adding no wrapper fields or extra header.
-public boundary data LayoutStorage<T, const Policy: FixedLayout<T>>;
+public boundary data LayoutStorage<T, const Policy: Layout<T>>;
 
-public trait FixedLayout<T> {
+public trait Layout<T> {
     machine plan(
         schema: Schema,
         target: LayoutTarget

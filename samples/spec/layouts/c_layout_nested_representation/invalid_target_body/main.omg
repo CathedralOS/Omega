@@ -4,7 +4,7 @@ use {omega}/language/core/memory/c_layout.omg;
 use {omega}/language/core/memory/layout.omg;
 
 data Payload [copy] { first: u8; second: u64; last: u16; }
-Spread satisfies |layout|::FixedLayout<Payload> {
+Spread satisfies |layout|::Layout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };

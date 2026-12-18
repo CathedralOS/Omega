@@ -49,7 +49,7 @@ test('declarations record qualifier and owner', () => {
     '    access VecCellPolicy;',
     'public domain [u8]::Path',
     '    access PathPolicy;',
-    'public VecCellLayout satisfies FixedLayout<VecCell> {',
+    'public VecCellLayout satisfies Layout<VecCell> {',
     '    public machine plan(schema: Schema) -> LayoutPlan {}',
     '}',
     'public trait Calling<Policy satisfies CallingPolicy>',
