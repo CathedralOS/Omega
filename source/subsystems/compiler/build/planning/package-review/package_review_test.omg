@@ -2681,3 +2681,171 @@ public machine test_wired_all_package_review_entrypoints(
     require_true(|pre|::review_validate_type_parameter_kind(1u8) == |tt|::TT_OK);
     require_true(|pre|::review_validate_type_parameter_kind(99u8) == |tt|::TT_ERR_HIGHER_ORDER_PARAM);
 }
+
+machine fill_140_left_spine_expr(
+    nodes: @mutable [|cr|::ContractExprNode],
+    index: u64
+)
+    requires nodes.length == 142u64 && index <= 140u64
+    terminates by 140u64 - index
+{
+    transition index < 140u64 {
+        true -> {
+            let right_leaf: u32 = match index == 0u64 {
+                true -> 141u32,
+                false -> 140u32
+            };
+            let left_child: u32 = match index + 1u64 == 140u64 {
+                true -> 140u32,
+                false -> (index + 1u64) as u32
+            };
+            nodes[index] = |cr|::ContractExprNode {
+                kind: |cr|::EXPR_BINARY_ADD_SUB_MUL,
+                left_index: left_child,
+                right_index: right_leaf
+            };
+            fill_140_left_spine_expr(nodes, index + 1u64)
+        },
+        false -> {
+            nodes[140u64] = |cr|::ContractExprNode { kind: |cr|::EXPR_OTHER, left_index: 0u32, right_index: 0u32 };
+            nodes[141u64] = |cr|::ContractExprNode {
+                kind: |cr|::EXPR_INTEGER_EMBED_CALL,
+                left_index: 0u32,
+                right_index: 0u32
+            };
+        }
+    }
+}
+
+// Build a 100-deep left spine of binary add/sub/mul AST nodes (depth 101 <= CONTRACT_MAX_DEPTH=128)
+// where each spine node's right child is a 3-node subtree (except node 0's right child which holds
+// AST_INTEGER_EMBED), totaling 300+ nodes so legacy 256-step `node_is_math_integer` exhausts budget.
+machine fill_wide_contract_ast_tree(
+    nodes: @mutable [|dcc|::ContractAstNode],
+    index: u64
+)
+    requires nodes.length == 303u64 && index <= 100u64
+    terminates by 100u64 - index
+{
+    transition index < 100u64 {
+        true -> {
+            let branch_base: u64 = 100u64 + index * 2u64;
+            let left_child: u64 = match index + 1u64 == 100u64 {
+                true -> 300u64,
+                false -> index + 1u64
+            };
+            let right_child: u64 = match index == 0u64 {
+                true -> 301u64,
+                false -> branch_base
+            };
+            nodes[index] = |dcc|::ContractAstNode {
+                node_kind: |dcc|::AST_BINARY_ADD_SUB_MUL,
+                arith_domain_tag: |cr|::ARITH_EXACT,
+                ref_access_tag: 0u8,
+                requires_math_int: index == 0u64,
+                has_left_child: true,
+                left_child_index: left_child,
+                has_right_child: true,
+                right_child_index: right_child
+            };
+            nodes[branch_base] = |dcc|::ContractAstNode {
+                node_kind: |dcc|::AST_BINARY_ADD_SUB_MUL,
+                arith_domain_tag: |cr|::ARITH_EXACT,
+                ref_access_tag: 0u8,
+                requires_math_int: false,
+                has_left_child: true,
+                left_child_index: branch_base + 1u64,
+                has_right_child: true,
+                right_child_index: 300u64
+            };
+            nodes[branch_base + 1u64] = |dcc|::ContractAstNode {
+                node_kind: |dcc|::AST_NAME,
+                arith_domain_tag: 0u8,
+                ref_access_tag: 0u8,
+                requires_math_int: false,
+                has_left_child: false,
+                left_child_index: 0u64,
+                has_right_child: false,
+                right_child_index: 0u64
+            };
+            fill_wide_contract_ast_tree(nodes, index + 1u64)
+        },
+        false -> {
+            nodes[300u64] = |dcc|::ContractAstNode {
+                node_kind: |dcc|::AST_NAME,
+                arith_domain_tag: 0u8,
+                ref_access_tag: 0u8,
+                requires_math_int: false,
+                has_left_child: false,
+                left_child_index: 0u64,
+                has_right_child: false,
+                right_child_index: 0u64
+            };
+            nodes[301u64] = |dcc|::ContractAstNode {
+                node_kind: |dcc|::AST_INTEGER_EMBED,
+                arith_domain_tag: 0u8,
+                ref_access_tag: 0u8,
+                requires_math_int: false,
+                has_left_child: false,
+                left_child_index: 0u64,
+                has_right_child: false,
+                right_child_index: 0u64
+            };
+            nodes[302u64] = nodes[300u64];
+        }
+    }
+}
+
+public machine test_contract_math_integer_with_scratch_above_caps(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. contracts_review: 140-deep left spine pushes 140 right children (> 128 stack cap).
+    mutable expr_nodes: [|cr|::ContractExprNode; 142];
+    fill_140_left_spine_expr(@mutable expr_nodes[..], 0u64);
+    let legacy_deep: |cr|::MathIntCheckResult = |cr|::expr_is_mathematical_integer(@expr_nodes[..], 0u64, 512u64);
+    require_true(legacy_deep.status == |cr|::CONTRACT_ERR_INVALID_OR_DEEP && !legacy_deep.is_math_int);
+
+    mutable expr_stack: [u64; 160];
+    let scratch_deep: |cr|::MathIntCheckResult = |cr|::expr_is_mathematical_integer_with_scratch(@expr_nodes[..], 0u64, @mutable expr_stack[..], 512u64);
+    require_true(scratch_deep.status == |cr|::CONTRACT_OK && scratch_deep.is_math_int);
+
+    let empty_stack_res: |cr|::MathIntCheckResult = |cr|::expr_is_mathematical_integer_with_scratch(
+        @expr_nodes[..],
+        0u64,
+        @mutable expr_stack[0u64..0u64],
+        512u64
+    );
+    require_true(empty_stack_res.status == |cr|::CONTRACT_ERR_INVALID_OR_DEEP && !empty_stack_res.is_math_int);
+
+    // 2. declaration_and_contract_closure: 300+ node tree of depth 101 <= 128 exceeds legacy 256-step math budget.
+    mutable ast_nodes: [|dcc|::ContractAstNode; 303];
+    fill_wide_contract_ast_tree(@mutable ast_nodes[..], 0u64);
+    mutable worklist: [|dcc|::ContractWorkItem; 160];
+
+    let legacy_ast: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree(@ast_nodes[..], 0u64, @mutable worklist[..], 1024u64);
+    require_true(legacy_ast.status == |dcc|::CLOSURE_ERR_MATH_INT_REQUIRED && !legacy_ast.root_is_math_integer);
+
+    mutable math_stack: [u64; 160];
+    let scratch_ast: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree_with_math_scratch(
+        @ast_nodes[..],
+        0u64,
+        @mutable worklist[..],
+        1024u64,
+        @mutable math_stack[..],
+        1024u64
+    );
+    require_true(scratch_ast.status == |dcc|::CLOSURE_OK && scratch_ast.root_is_math_integer);
+
+    let empty_math_ast: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree_with_math_scratch(
+        @ast_nodes[..],
+        0u64,
+        @mutable worklist[..],
+        1024u64,
+        @mutable math_stack[0u64..0u64],
+        1024u64
+    );
+    require_true(empty_math_ast.status == |dcc|::CLOSURE_ERR_MATH_INT_REQUIRED && !empty_math_ast.root_is_math_integer);
+}

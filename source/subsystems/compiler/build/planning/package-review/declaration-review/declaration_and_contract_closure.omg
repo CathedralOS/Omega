@@ -394,13 +394,19 @@ public machine aggregate_callable_body_effects(
 
 machine node_is_math_integer(
     nodes: @[ContractAstNode],
-    node_index: u64
+    node_index: u64,
+    stack: @mutable [u64],
+    step_budget: u64
 ) -> bool
     requires node_index < nodes.length
 {
-    mutable stack: [u64; 128];
-    stack[0u64] = node_index;
-    walk(nodes, @mutable stack[..], 1u64, 256u64)
+    transition stack.length == 0u64 {
+        true -> false,
+        false -> {
+            stack[0u64] = node_index;
+            walk(nodes, stack, 1u64, step_budget)
+        }
+    }
 
     machine walk(
         ns: @[ContractAstNode],
@@ -472,13 +478,31 @@ machine ref_access_tag_is_valid(
 }
 
 // Mirrors `contracts.rs`: bounded worklist validation of a flat contract AST
-// enforcing depth <= 128, valid child indices, admitted arithmetic domains,
-// admitted reference accesses, and mathematical-integer operand checks.
+// using a legacy 128-frame / 256-step mathematical-integer scratch wrapper over
+// `validate_contract_expression_tree_with_math_scratch`.
 public machine validate_contract_expression_tree(
     nodes: @[ContractAstNode],
     root_index: u64,
     worklist: @mutable [ContractWorkItem],
     step_budget: u64
+) -> ContractTreeOutcome
+    requires worklist.length > 0u64
+{
+    mutable math_stack: [u64; 128];
+    validate_contract_expression_tree_with_math_scratch(nodes, root_index, worklist, step_budget, @mutable math_stack[..], 256u64)
+}
+
+// Mirrors `contracts.rs`: bounded worklist validation of a flat contract AST
+// enforcing depth <= 128, valid child indices, admitted arithmetic domains,
+// admitted reference accesses, and mathematical-integer operand checks using
+// caller-supplied `math_stack` and `math_step_budget`.
+public machine validate_contract_expression_tree_with_math_scratch(
+    nodes: @[ContractAstNode],
+    root_index: u64,
+    worklist: @mutable [ContractWorkItem],
+    step_budget: u64,
+    math_stack: @mutable [u64],
+    math_step_budget: u64
 ) -> ContractTreeOutcome
     requires worklist.length > 0u64
 {
@@ -490,9 +514,9 @@ public machine validate_contract_expression_tree(
                 root_is_math_integer: false
             },
         false -> {
-            let root_math: bool = node_is_math_integer(nodes, root_index);
+            let root_math: bool = node_is_math_integer(nodes, root_index, math_stack, math_step_budget);
             worklist[0u64] = ContractWorkItem { node_index: root_index, depth: 0u64 };
-            walk_worklist(nodes, worklist, 1u64, step_budget, 0u64, 0u64, root_math)
+            walk_worklist(nodes, worklist, 1u64, step_budget, math_stack, math_step_budget, 0u64, 0u64, root_math)
         }
     }
 
@@ -501,6 +525,8 @@ public machine validate_contract_expression_tree(
         stack: @mutable [ContractWorkItem],
         stack_len: u64,
         remaining_steps: u64,
+        math_stack: @mutable [u64],
+        math_step_budget: u64,
         visited_count: u64,
         peak_depth: u64,
         root_math: bool
@@ -560,7 +586,12 @@ public machine validate_contract_expression_tree(
                                                 let arith_bad: bool = (node.node_kind == AST_BINARY_ADD_SUB_MUL || node.node_kind == AST_BINARY_OTHER)
                                                     && !arith_domain_tag_is_valid(node.arith_domain_tag);
                                                 let ref_bad: bool = node.node_kind == AST_REF_ACCESS && !ref_access_tag_is_valid(node.ref_access_tag);
-                                                let math_bad: bool = node.requires_math_int && !node_is_math_integer(ast_nodes, item.node_index);
+                                                let math_bad: bool = node.requires_math_int && !node_is_math_integer(
+                                                    ast_nodes,
+                                                    item.node_index,
+                                                    math_stack,
+                                                    math_step_budget
+                                                );
                                                 match arith_bad {
                                                     true ->
                                                         ContractTreeOutcome {
@@ -627,6 +658,8 @@ public machine validate_contract_expression_tree(
                                                                                                     stack,
                                                                                                     popped_len + 2u64,
                                                                                                     remaining_steps - 1u64,
+                                                                                                    math_stack,
+                                                                                                    math_step_budget,
                                                                                                     next_visited,
                                                                                                     next_peak,
                                                                                                     root_math
@@ -645,6 +678,8 @@ public machine validate_contract_expression_tree(
                                                                                                     stack,
                                                                                                     popped_len + 1u64,
                                                                                                     remaining_steps - 1u64,
+                                                                                                    math_stack,
+                                                                                                    math_step_budget,
                                                                                                     next_visited,
                                                                                                     next_peak,
                                                                                                     root_math
@@ -662,6 +697,8 @@ public machine validate_contract_expression_tree(
                                                                                                             stack,
                                                                                                             popped_len + 1u64,
                                                                                                             remaining_steps - 1u64,
+                                                                                                            math_stack,
+                                                                                                            math_step_budget,
                                                                                                             next_visited,
                                                                                                             next_peak,
                                                                                                             root_math
@@ -673,6 +710,8 @@ public machine validate_contract_expression_tree(
                                                                                                             stack,
                                                                                                             popped_len,
                                                                                                             remaining_steps - 1u64,
+                                                                                                            math_stack,
+                                                                                                            math_step_budget,
                                                                                                             next_visited,
                                                                                                             next_peak,
                                                                                                             root_math
