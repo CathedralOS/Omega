@@ -316,66 +316,7 @@ pub fn review_package_providers_via_side_tables(
     // selected closure, so we walk and verify the full graph first, extract
     // `component_assumptions`, and then retain only immediate `direct` suppliers
     // as candidates for this Product's provider slots.
-    // @Cleanup: this worklist traversal duplicates `review_publication_providers`.
-    let mut pending = direct.clone();
-    pending.reverse();
-    let mut imported: Vec<(
-        semantic_vocabulary::PackageKeyIdentity,
-        std::sync::Arc<component_description::VerifiedComponent>,
-    )> = Vec::with_capacity(direct.len());
-    while let Some(package) = pending.pop() {
-        let Err(insert_at) = search_imported_package(&imported, package) else {
-            continue;
-        };
-        let description = inputs.independent_component_description(package).ok_or_else(|| {
-            vec![
-                Diagnostic::error(format!(
-                    "completed Product for `{}` has no exported provider description for this target",
-                    inputs.package_label(package)
-                ))
-                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-            ]
-        })?;
-        let verified = component_description::verify_component(
-            description.description(),
-            &component_description::ComponentVerificationRequest {
-                expected_subject: description.expected_subject(),
-                accepted_schemas: [component_description::COMPONENT_DESCRIPTION_SCHEMA]
-                    .into_iter()
-                    .collect(),
-                accepted_assumptions:
-                    component_description::AcceptedComponentAssumptions::PendingConsumerAcceptance,
-            },
-        )
-        .map_err(|why| {
-            vec![
-                Diagnostic::error(why.to_string())
-                    .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-            ]
-        })?;
-        let mut added = false;
-        for &supplier in description.independent_suppliers() {
-            if search_imported_package(&imported, supplier).is_err() {
-                pending.push(supplier);
-                added = true;
-            }
-        }
-        if added {
-            pending.sort_unstable_by(|left, right| right.cmp(left));
-            pending.dedup();
-        }
-        imported.insert(insert_at, (package, std::sync::Arc::new(verified)));
-    }
-    let component_assumptions = runtime_consent::component_assumptions(
-        imported.iter().map(|(key, value)| (*key, value.as_ref())),
-    )?;
-    let mut direct_index = 0usize;
-    imported.retain(|(package, _)| {
-        while direct_index < direct.len() && direct[direct_index] < *package {
-            direct_index += 1;
-        }
-        direct_index < direct.len() && direct[direct_index] == *package
-    });
+    let (imported, component_assumptions) = expand_verified_supplier_closure(&direct, inputs)?;
     let subject = checked.psi().view().identity();
     let authorized = authorize_current_compilation(std::sync::Arc::clone(checked.psi()))?;
     let native_bindings = checked
@@ -520,61 +461,9 @@ fn review_publication_providers(
         ]
     })?;
     // :SupplierClosureFilter
-    // Reverse-sorted worklist so `pop` visits packages in ascending PackageKeyIdentity order.
-    let mut pending = direct.clone();
-    pending.reverse();
-    let mut imported: Vec<(
-        semantic_vocabulary::PackageKeyIdentity,
-        std::sync::Arc<component_description::VerifiedComponent>,
-    )> = Vec::with_capacity(direct.len());
-    while let Some(package) = pending.pop() {
-        let Err(insert_at) = search_imported_package(&imported, package) else {
-            continue;
-        };
-        let description = inputs.independent_component_description(package)
-            .ok_or_else(|| vec![Diagnostic::error(format!("completed Product for `{}` has no exported provider description for this target", inputs.package_label(package))).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)])?;
-        let verified = component_description::verify_component(
-            description.description(),
-            &component_description::ComponentVerificationRequest {
-                expected_subject: description.expected_subject(),
-                accepted_schemas: [component_description::COMPONENT_DESCRIPTION_SCHEMA]
-                    .into_iter()
-                    .collect(),
-                accepted_assumptions:
-                    component_description::AcceptedComponentAssumptions::PendingConsumerAcceptance,
-            },
-        )
-        .map_err(|why| {
-            vec![
-                Diagnostic::error(why.to_string())
-                    .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-            ]
-        })?;
-        let mut added = false;
-        for &supplier in description.independent_suppliers() {
-            if search_imported_package(&imported, supplier).is_err() {
-                pending.push(supplier);
-                added = true;
-            }
-        }
-        if added {
-            pending.sort_unstable_by(|left, right| right.cmp(left));
-            pending.dedup();
-        }
-        imported.insert(insert_at, (package, std::sync::Arc::new(verified)));
-    }
-    let component_assumptions = runtime_consent::component_assumptions(
-        imported.iter().map(|(key, value)| (*key, value.as_ref())),
-    )?;
     // Consent covers the entire selected closure. Only the immediate suppliers
     // are candidates for this Product's provider slots.
-    let mut direct_index = 0usize;
-    imported.retain(|(package, _)| {
-        while direct_index < direct.len() && direct[direct_index] < *package {
-            direct_index += 1;
-        }
-        direct_index < direct.len() && direct[direct_index] == *package
-    });
+    let (imported, component_assumptions) = expand_verified_supplier_closure(&direct, inputs)?;
     let (artifact, providers, _) = publication.into_parts();
     let subject = artifact.view().identity();
     let authorized = authorize_current_compilation(artifact)?;
@@ -597,6 +486,110 @@ fn review_publication_providers(
             )
         }),
     })
+}
+
+fn push_pending_suppliers_descending<T>(
+    pending: &mut Vec<semantic_vocabulary::PackageKeyIdentity>,
+    pending_strictly_desc: &mut bool,
+    imported: &[(semantic_vocabulary::PackageKeyIdentity, T)],
+    suppliers: &[semantic_vocabulary::PackageKeyIdentity],
+) {
+    let mut added = false;
+    for &supplier in suppliers {
+        if search_imported_package(imported, supplier).is_err() {
+            if pending.is_empty() {
+                *pending_strictly_desc = true;
+            } else if *pending_strictly_desc && pending.last().is_some_and(|&top| top <= supplier) {
+                *pending_strictly_desc = false;
+            }
+            pending.push(supplier);
+            added = true;
+        }
+    }
+    if added && pending.len() > 1 && !*pending_strictly_desc {
+        pending.sort_unstable_by(|left, right| right.cmp(left));
+        pending.dedup();
+        *pending_strictly_desc = true;
+    }
+}
+
+type DirectImportedProviders = Vec<(
+    semantic_vocabulary::PackageKeyIdentity,
+    std::sync::Arc<component_description::VerifiedComponent>,
+)>;
+
+fn expand_verified_supplier_closure(
+    direct: &[semantic_vocabulary::PackageKeyIdentity],
+    inputs: &package_compilation::PackageCompilationInputs,
+) -> Result<
+    (
+        DirectImportedProviders,
+        Vec<review_evidence::record::PackagePolicyComponentAssumption>,
+    ),
+    Vec<Diagnostic>,
+> {
+    // Reverse-sorted worklist so `pop` visits packages in ascending `PackageKeyIdentity` order.
+    let mut pending = direct.to_vec();
+    pending.reverse();
+    let mut pending_strictly_desc = pending.windows(2).all(|pair| pair[0] > pair[1]);
+    let mut imported: DirectImportedProviders = Vec::with_capacity(direct.len());
+    while let Some(package) = pending.pop() {
+        if pending.len() <= 1 {
+            pending_strictly_desc = true;
+        }
+        let Err(insert_at) = search_imported_package(&imported, package) else {
+            continue;
+        };
+        let description = inputs.independent_component_description(package).ok_or_else(|| {
+            vec![
+                Diagnostic::error(format!(
+                    "completed Product for `{}` has no exported provider description for this target",
+                    inputs.package_label(package)
+                ))
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+            ]
+        })?;
+        let verified = component_description::verify_component(
+            description.description(),
+            &component_description::ComponentVerificationRequest {
+                expected_subject: description.expected_subject(),
+                accepted_schemas: [component_description::COMPONENT_DESCRIPTION_SCHEMA]
+                    .into_iter()
+                    .collect(),
+                accepted_assumptions:
+                    component_description::AcceptedComponentAssumptions::PendingConsumerAcceptance,
+            },
+        )
+        .map_err(|why| {
+            vec![
+                Diagnostic::error(why.to_string())
+                    .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+            ]
+        })?;
+        push_pending_suppliers_descending(
+            &mut pending,
+            &mut pending_strictly_desc,
+            &imported,
+            description.independent_suppliers(),
+        );
+        let entry = (package, std::sync::Arc::new(verified));
+        if insert_at == imported.len() {
+            imported.push(entry);
+        } else {
+            imported.insert(insert_at, entry);
+        }
+    }
+    let component_assumptions = runtime_consent::component_assumptions(
+        imported.iter().map(|(key, value)| (*key, value.as_ref())),
+    )?;
+    let mut direct_index = 0usize;
+    imported.retain(|(package, _)| {
+        while direct_index < direct.len() && direct[direct_index] < *package {
+            direct_index += 1;
+        }
+        direct_index < direct.len() && direct[direct_index] == *package
+    });
+    Ok((imported, component_assumptions))
 }
 
 // Fast-path endpoint checks before binary search so ascending worklist insertions
@@ -2154,5 +2147,39 @@ machine main() -> bool {
             panic!("expected Artifact::Psi");
         };
         assert_eq!(float_psi_artifact.to_bytes(), float_compiled.psi.to_bytes());
+    }
+
+    #[test]
+    fn pending_suppliers_worklist_fast_path_and_dedup() {
+        let pkg = |byte: u8| {
+            semantic_vocabulary::PackageKeyIdentity::from_digest([byte; 32])
+                .expect("non-zero package key")
+        };
+        let mut pending = vec![pkg(30), pkg(20), pkg(10)];
+        let mut strictly_desc = true;
+        let imported = vec![(pkg(5), ())];
+
+        // Strictly smaller pushes preserve strictly-descending order without sorting.
+        push_pending_suppliers_descending(
+            &mut pending,
+            &mut strictly_desc,
+            &imported,
+            &[pkg(8), pkg(6), pkg(5)],
+        );
+        assert!(strictly_desc);
+        assert_eq!(pending, vec![pkg(30), pkg(20), pkg(10), pkg(8), pkg(6)]);
+
+        // Out-of-order and duplicate diamond pushes trigger sort + dedup and restore the invariant.
+        push_pending_suppliers_descending(
+            &mut pending,
+            &mut strictly_desc,
+            &imported,
+            &[pkg(15), pkg(8), pkg(25), pkg(5), pkg(25)],
+        );
+        assert!(strictly_desc);
+        assert_eq!(
+            pending,
+            vec![pkg(30), pkg(25), pkg(20), pkg(15), pkg(10), pkg(8), pkg(6)]
+        );
     }
 }
