@@ -721,3 +721,178 @@ public machine test_runtime_split_entrypoints_wiring()
     );
     assert_true(rw_res.status == |ad|::ERR_UNSUPPORTED_VALUE);
 }
+
+public machine test_admit_def_split_euler_1200_blocks_above_1024()
+    satisfies Stage03RuntimeSplitTests::run
+    crashes? Trap
+{
+    // 1,200 blocks (> legacy 1,024-block O(B^2) matrix cap):
+    // - Block 500: [501, 1898] dominates block 1199 [1200, 1201] and itself.
+    // - Block 1198: disjoint sibling [2397, 2398] (not dominated by 500).
+    // - Block 1197: unreachable [0, 0].
+    mutable dom_tin: [u32; 1200];
+    mutable dom_tout: [u32; 1200];
+    init_1200_euler(@mutable dom_tin[..], @mutable dom_tout[..], 0u64);
+    dom_tin[500u64] = 501u32;
+    dom_tout[500u64] = 1898u32;
+    dom_tin[1197u64] = 0u32;
+    dom_tout[1197u64] = 0u32;
+    dom_tin[1198u64] = 2397u32;
+    dom_tout[1198u64] = 2398u32;
+    dom_tin[1199u64] = 1200u32;
+    dom_tout[1199u64] = 1201u32;
+
+    let victim: |ad|::VictimSpec = |ad|::VictimSpec {
+        vreg: 4u64,
+        origin_is_instr_result: true,
+        source_value: 10u64,
+        scalar_kind: |ad|::SCALAR_INT,
+        int_bits: 64u64,
+        int_is_address: false,
+        reg_class: 1u64,
+        has_entry_fixed_view: false,
+        valid_def_site: true,
+        has_fixed_def: true
+    };
+    let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
+        available: true,
+        valid_use_def_pair: true,
+        use_class: 1u64,
+        def_class: 1u64,
+        clean_operands: true,
+        clean_effects: true
+    };
+    let no_edges: [|ad|::EdgeBindingRow; 0] = [];
+    let no_refs: [|ad|::StructuralRefRow; 0] = [];
+    mutable use_blocks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Positive twin: def at block 500, uses at blocks 500 and 1199 -> SPLIT_OK.
+    mutable ops: [|ad|::SplitOperandRow; 3] = [
+        |ad|::SplitOperandRow {
+            block_idx: 500u64,
+            instr_idx: 1u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 4u64,
+            access: |ad|::ACCESS_DEF,
+            has_fixed_view: true,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        },
+        |ad|::SplitOperandRow {
+            block_idx: 500u64,
+            instr_idx: 3u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 4u64,
+            access: |ad|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        },
+        |ad|::SplitOperandRow {
+            block_idx: 1199u64,
+            instr_idx: 0u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 4u64,
+            access: |ad|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        }
+    ];
+    let ok_res: |ad|::SplitAdmissionResult = |ep|::runtime_split_admit_def_split_euler(
+        victim,
+        copy_i64,
+        copy_i64,
+        @ops[..],
+        @no_edges[..],
+        @no_refs[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        8u64,
+        100u64,
+        55u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(ok_res.status == |ad|::SPLIT_OK && ok_res.def_block_idx == 500u64 && ok_res.use_count == 2u64 && ok_res.use_blocks_len == 2u64);
+
+    // Negative twin 1: use in non-dominated sibling block 1198 -> ERR_UNSUPPORTED_USE.
+    ops[2u64].block_idx = 1198u64;
+    let non_dom_res: |ad|::SplitAdmissionResult = |ep|::runtime_split_admit_def_split_euler(
+        victim,
+        copy_i64,
+        copy_i64,
+        @ops[..],
+        @no_edges[..],
+        @no_refs[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        8u64,
+        100u64,
+        55u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(non_dom_res.status == |ad|::ERR_UNSUPPORTED_USE);
+
+    // Negative twin 2: use in unreachable block 1197 (tin == 0) -> ERR_UNSUPPORTED_USE.
+    ops[2u64].block_idx = 1197u64;
+    let unreach_res: |ad|::SplitAdmissionResult = |ep|::runtime_split_admit_def_split_euler(
+        victim,
+        copy_i64,
+        copy_i64,
+        @ops[..],
+        @no_edges[..],
+        @no_refs[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        8u64,
+        100u64,
+        55u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(unreach_res.status == |ad|::ERR_UNSUPPORTED_USE);
+
+    // Negative twin 3: mismatched dom_tin / dom_tout lengths fail closed.
+    ops[2u64].block_idx = 1199u64;
+    let mismatch_res: |ad|::SplitAdmissionResult = |ep|::runtime_split_admit_def_split_euler(
+        victim,
+        copy_i64,
+        copy_i64,
+        @ops[..],
+        @no_edges[..],
+        @no_refs[..],
+        @dom_tin[..],
+        @dom_tout[0u64..1199u64],
+        8u64,
+        100u64,
+        55u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(mismatch_res.status == |ad|::ERR_UNSUPPORTED_USE);
+
+    machine init_1200_euler(
+        tin: @mutable [u32],
+        tout: @mutable [u32],
+        idx: u64
+    )
+        requires tin.length == 1200u64 && tout.length == 1200u64 && idx <= 1200u64
+        terminates by 1200u64 - idx
+    {
+        transition idx == 1200u64 {
+            true -> {},
+            false -> {
+                tin[idx] = (idx + 1u64) as u32;
+                tout[idx] = (2400u64 - idx) as u32;
+                init_1200_euler(tin, tout, idx + 1u64)
+            }
+        }
+    }
+}

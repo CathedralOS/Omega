@@ -28,3 +28,46 @@ public machine runtime_split_apply_def_split_rewrite(
 ) -> |rw|::RewriteSummary {
     |rw|::apply_def_split_rewrite(admitted, victim_vreg, use_blocks, operands, edges, settlements)
 }
+
+public machine runtime_split_admit_def_split_euler(
+    victim: |ad|::VictimSpec,
+    copy_i64: |ad|::CopyRowSpec,
+    copy_f64: |ad|::CopyRowSpec,
+    operands: @[|ad|::SplitOperandRow],
+    edges: @[|ad|::EdgeBindingRow],
+    structural_refs: @[|ad|::StructuralRefRow],
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    max_use_budget: u64,
+    next_instr_id: u64,
+    next_vreg_id: u64,
+    out_use_blocks: @mutable [u64]
+) -> |ad|::SplitAdmissionResult {
+    |ad|::admit_def_split_euler(
+        victim,
+        copy_i64,
+        copy_f64,
+        operands,
+        edges,
+        structural_refs,
+        dom_tin,
+        dom_tout,
+        max_use_budget,
+        next_instr_id,
+        next_vreg_id,
+        out_use_blocks
+    )
+}
+
+public machine runtime_split_split_before_fixed_use(
+    victim: |ad|::VictimSpec,
+    copy_i64: |ad|::CopyRowSpec,
+    copy_f64: |ad|::CopyRowSpec,
+    block_dominated: @[bool],
+    operands: @mutable [|ad|::SplitOperandRow],
+    settlements: @mutable [|rw|::SettlementRow],
+    next_instr_id: u64,
+    next_vreg_id: u64
+) -> |rw|::BeforeUseResult {
+    |rw|::split_before_fixed_use(victim, copy_i64, copy_f64, block_dominated, operands, settlements, next_instr_id, next_vreg_id)
+}

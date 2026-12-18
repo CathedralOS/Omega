@@ -377,16 +377,52 @@ machine verify_dominated_uses_step(
     }
 }
 
-// Admits a post-definition runtime split for `victim`.
-public machine admit_def_split(
+// Checks O(1) Euler-tour dominance (`tin[def] <= tin[use] && tout[use] <= tout[def]`,
+// requiring non-zero timestamps so unreachable blocks fail closed) for every recorded use block.
+machine verify_dominated_uses_euler_step(
+    use_blocks: @[u64],
+    use_blocks_len: u64,
+    idx: u64,
+    def_block: u64,
+    dom_tin: @[u32],
+    dom_tout: @[u32]
+) -> bool
+    requires idx <= use_blocks_len
+    terminates by use_blocks_len - idx
+{
+    match idx < use_blocks_len {
+        false -> true,
+        true ->
+            match idx < use_blocks.length && dom_tin.length == dom_tout.length && def_block < dom_tin.length {
+                false -> false,
+                true -> {
+                    let ub: u64 = use_blocks[idx];
+                    let dom_ok: bool = match ub < dom_tin.length {
+                        true -> {
+                            let def_in: u32 = dom_tin[def_block];
+                            let def_out: u32 = dom_tout[def_block];
+                            let use_in: u32 = dom_tin[ub];
+                            let use_out: u32 = dom_tout[ub];
+                            def_in != 0u32 && use_in != 0u32 && def_in <= use_in && use_out <= def_out
+                        },
+                        false -> false
+                    };
+                    match dom_ok {
+                        false -> false,
+                        true -> verify_dominated_uses_euler_step(use_blocks, use_blocks_len, idx + 1u64, def_block, dom_tin, dom_tout)
+                    }
+                }
+            }
+    }
+}
+
+machine admit_def_split_scan(
     victim: VictimSpec,
     copy_i64: CopyRowSpec,
     copy_f64: CopyRowSpec,
     operands: @[SplitOperandRow],
     edges: @[EdgeBindingRow],
     structural_refs: @[StructuralRefRow],
-    num_blocks: u64,
-    dom_matrix: @[bool],
     max_use_budget: u64,
     next_instr_id: u64,
     next_vreg_id: u64,
@@ -472,26 +508,15 @@ public machine admit_def_split(
                                                                                     match edge_scan.uses > max_use_budget {
                                                                                         true -> split_err(ERR_BUDGET_EXCEEDED),
                                                                                         false ->
-                                                                                            match !verify_dominated_uses_step(
-                                                                                                    out_use_blocks,
-                                                                                                    edge_scan.use_blocks_len,
-                                                                                                    0u64,
-                                                                                                    def_op.block_idx,
-                                                                                                    num_blocks,
-                                                                                                    dom_matrix
-                                                                                                ) {
-                                                                                                true -> split_err(ERR_UNSUPPORTED_USE),
-                                                                                                false ->
-                                                                                                    SplitAdmissionResult {
-                                                                                                        status: SPLIT_OK,
-                                                                                                        copy_kind: copy_kind,
-                                                                                                        def_block_idx: def_op.block_idx,
-                                                                                                        def_instr_idx: def_op.instr_idx,
-                                                                                                        use_count: edge_scan.uses,
-                                                                                                        use_blocks_len: edge_scan.use_blocks_len,
-                                                                                                        fresh_instr_id: next_instr_id,
-                                                                                                        fresh_vreg_id: next_vreg_id
-                                                                                                    }
+                                                                                            SplitAdmissionResult {
+                                                                                                status: SPLIT_OK,
+                                                                                                copy_kind: copy_kind,
+                                                                                                def_block_idx: def_op.block_idx,
+                                                                                                def_instr_idx: def_op.instr_idx,
+                                                                                                use_count: edge_scan.uses,
+                                                                                                use_blocks_len: edge_scan.use_blocks_len,
+                                                                                                fresh_instr_id: next_instr_id,
+                                                                                                fresh_vreg_id: next_vreg_id
                                                                                             }
                                                                                     }
                                                                             }
@@ -506,6 +531,81 @@ public machine admit_def_split(
                             }
                         }
                     }
+            }
+    }
+}
+
+// Admits a post-definition runtime split for `victim` using an O(B^2) dominance matrix.
+public machine admit_def_split(
+    victim: VictimSpec,
+    copy_i64: CopyRowSpec,
+    copy_f64: CopyRowSpec,
+    operands: @[SplitOperandRow],
+    edges: @[EdgeBindingRow],
+    structural_refs: @[StructuralRefRow],
+    num_blocks: u64,
+    dom_matrix: @[bool],
+    max_use_budget: u64,
+    next_instr_id: u64,
+    next_vreg_id: u64,
+    out_use_blocks: @mutable [u64]
+) -> SplitAdmissionResult {
+    let scanned: SplitAdmissionResult = admit_def_split_scan(
+        victim,
+        copy_i64,
+        copy_f64,
+        operands,
+        edges,
+        structural_refs,
+        max_use_budget,
+        next_instr_id,
+        next_vreg_id,
+        out_use_blocks
+    );
+    match scanned.status != SPLIT_OK {
+        true -> scanned,
+        false ->
+            match !verify_dominated_uses_step(@out_use_blocks[..], scanned.use_blocks_len, 0u64, scanned.def_block_idx, num_blocks, dom_matrix) {
+                true -> split_err(ERR_UNSUPPORTED_USE),
+                false -> scanned
+            }
+    }
+}
+
+// Admits a post-definition runtime split for `victim` using O(B) Euler-tour dominance
+// intervals (`dom_tin`, `dom_tout`), lifting the 1,024-block O(B^2) matrix ceiling.
+public machine admit_def_split_euler(
+    victim: VictimSpec,
+    copy_i64: CopyRowSpec,
+    copy_f64: CopyRowSpec,
+    operands: @[SplitOperandRow],
+    edges: @[EdgeBindingRow],
+    structural_refs: @[StructuralRefRow],
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    max_use_budget: u64,
+    next_instr_id: u64,
+    next_vreg_id: u64,
+    out_use_blocks: @mutable [u64]
+) -> SplitAdmissionResult {
+    let scanned: SplitAdmissionResult = admit_def_split_scan(
+        victim,
+        copy_i64,
+        copy_f64,
+        operands,
+        edges,
+        structural_refs,
+        max_use_budget,
+        next_instr_id,
+        next_vreg_id,
+        out_use_blocks
+    );
+    match scanned.status != SPLIT_OK {
+        true -> scanned,
+        false ->
+            match !verify_dominated_uses_euler_step(@out_use_blocks[..], scanned.use_blocks_len, 0u64, scanned.def_block_idx, dom_tin, dom_tout) {
+                true -> split_err(ERR_UNSUPPORTED_USE),
+                false -> scanned
             }
     }
 }
