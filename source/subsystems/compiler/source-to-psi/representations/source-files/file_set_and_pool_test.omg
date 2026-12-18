@@ -3,6 +3,7 @@
 
 use file_set.omg as fs;
 use project_pool.omg as pool;
+use source_files_entrypoints.omg as sfe;
 
 public data FileSetAndPoolTestBufs {
     spill_a: [u64; 16];
@@ -125,19 +126,23 @@ public machine test_file_set_inline_and_spill_operations(
     require_true(|fs|::file_set_insert(@mutable set_b, @mutable bufs.spill_b[..], 1100u64));
     require_true(!|fs|::file_set_is_subset_of(@set_b, @bufs.spill_b[..], @set_a, @bufs.spill_a[..]));
 
-    require_true(|fs|::file_set_union_into(@mutable set_a, @mutable bufs.spill_a[..], @set_b, @bufs.spill_b[..]));
+    require_true(|sfe|::sf_file_set_union_into(@mutable set_a, @mutable bufs.spill_a[..], @set_b, @bufs.spill_b[..]));
     require_true(|fs|::file_set_is_subset_of(@set_b, @bufs.spill_b[..], @set_a, @bufs.spill_a[..]));
     require_true(|fs|::file_set_count(@set_a, @bufs.spill_a[..]) == 7u64);
 
-    |fs|::file_set_difference_into(@mutable set_a, @mutable bufs.spill_a[..], @set_b, @bufs.spill_b[..]);
+    |sfe|::sf_file_set_difference_into(@mutable set_a, @mutable bufs.spill_a[..], @set_b, @bufs.spill_b[..]);
     require_true(|fs|::file_set_count(@set_a, @bufs.spill_a[..]) == 3u64);
     require_true(|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 0u64));
     require_true(|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 255u64));
     require_true(|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 256u64));
     require_true(!|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 1000u64));
 
-    |fs|::file_set_intersect_into(@mutable set_a, @mutable bufs.spill_a[..], @set_b, @bufs.spill_b[..]);
+    |sfe|::sf_file_set_intersect_into(@mutable set_a, @mutable bufs.spill_a[..], @set_b, @bufs.spill_b[..]);
     require_true(|fs|::file_set_is_empty(@set_a, @bufs.spill_a[..]));
+
+    // Fail-closed union check: undersized spill slice refuses union with spill-bearing set_b.
+    mutable tiny_union: |fs|::FileSet = |fs|::file_set_empty();
+    require_true(!|sfe|::sf_file_set_union_into(@mutable tiny_union, @mutable bufs.small_spill[..], @set_b, @bufs.spill_b[..]));
 
     // Remove and O(dirty) clear.
     |fs|::file_set_remove(@mutable set_b, @mutable bufs.spill_b[..], 1000u64);

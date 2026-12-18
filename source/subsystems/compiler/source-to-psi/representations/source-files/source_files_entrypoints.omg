@@ -35,6 +35,33 @@ public machine sf_file_set_words_needed(
     |fs|::file_set_words_needed(max_file_id)
 }
 
+public machine sf_file_set_union_into(
+    dst: @mutable |fs|::FileSet,
+    dst_spill: @mutable [u64],
+    src: @|fs|::FileSet,
+    src_spill: @[u64]
+) -> bool {
+    |fs|::file_set_union_into(dst, dst_spill, src, src_spill)
+}
+
+public machine sf_file_set_intersect_into(
+    dst: @mutable |fs|::FileSet,
+    dst_spill: @mutable [u64],
+    src: @|fs|::FileSet,
+    src_spill: @[u64]
+) {
+    |fs|::file_set_intersect_into(dst, dst_spill, src, src_spill);
+}
+
+public machine sf_file_set_difference_into(
+    dst: @mutable |fs|::FileSet,
+    dst_spill: @mutable [u64],
+    src: @|fs|::FileSet,
+    src_spill: @[u64]
+) {
+    |fs|::file_set_difference_into(dst, dst_spill, src, src_spill);
+}
+
 // Wires direct module `project_pool`.
 public machine sf_pool_span_empty(
 ) -> |pp|::PoolByteSpan {
