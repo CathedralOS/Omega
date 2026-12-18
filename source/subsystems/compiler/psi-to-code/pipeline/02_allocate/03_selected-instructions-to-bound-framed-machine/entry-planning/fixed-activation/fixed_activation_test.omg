@@ -626,3 +626,149 @@ public machine test_wired_all_fixed_activation_entrypoints()
     let empty_imp: |imp|::ImportBodyResources = |entrypoints|::fixed_activation_empty_import_resources();
     assert_eq_u64(empty_imp.local_stack_bytes, 0u64);
 }
+
+machine zero_bools_loop(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            zero_bools_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_split_activation_machines_into()
+    satisfies FixedActivationTests::run
+    crashes? Trap
+{
+    // 128 machines (> legacy 64-bit mask cap): entry machine 100 and helper 110 suspend;
+    // callees 80 and 125 do not suspend. Duplicate (100, 80) deduplicates cleanly;
+    // suspending-to-suspending (100, 110) and non-suspending caller (80, 125) are skipped.
+    mutable may_suspend128: [bool; 128];
+    zero_bools_loop(@mutable may_suspend128[..], 0u64);
+    may_suspend128[100u64] = true;
+    may_suspend128[110u64] = true;
+
+    let empty_val: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
+        present: false,
+        is_borrowed_ref: false,
+        byte_size: 0u64,
+        alignment: 1u64
+    };
+    let demands: [|fa|::SplitCalleeDemandRow; 5] = [
+        |fa|::SplitCalleeDemandRow {
+            caller: 100u64,
+            callee: 80u64,
+            outgoing_copy_bytes: 16u64,
+            callee_ceiling_bytes: 128u64,
+            callee_stack_alignment: 16u64
+        },
+        |fa|::SplitCalleeDemandRow {
+            caller: 100u64,
+            callee: 80u64,
+            outgoing_copy_bytes: 16u64,
+            callee_ceiling_bytes: 128u64,
+            callee_stack_alignment: 16u64
+        },
+        |fa|::SplitCalleeDemandRow {
+            caller: 100u64,
+            callee: 110u64,
+            outgoing_copy_bytes: 0u64,
+            callee_ceiling_bytes: 64u64,
+            callee_stack_alignment: 16u64
+        },
+        |fa|::SplitCalleeDemandRow {
+            caller: 80u64,
+            callee: 125u64,
+            outgoing_copy_bytes: 0u64,
+            callee_ceiling_bytes: 64u64,
+            callee_stack_alignment: 16u64
+        },
+        |fa|::SplitCalleeDemandRow {
+            caller: 110u64,
+            callee: 125u64,
+            outgoing_copy_bytes: 32u64,
+            callee_ceiling_bytes: 192u64,
+            callee_stack_alignment: 32u64
+        }
+    ];
+    mutable sites: [|fa|::SplitSwitchSiteRow; 8];
+
+    let plan_ok: |fa|::SplitPlanResult = |entrypoints|::fixed_activation_measure_activation_storage_into(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_SPLIT,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        100u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        @may_suspend128[..],
+        @demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(plan_ok.status, |fa|::FIX_STATUS_OK);
+    assert_true(plan_ok.root_may_suspend);
+    assert_eq_u64(plan_ok.switch_count, 2u64);
+    assert_eq_u64(sites[0u64].caller, 100u64);
+    assert_eq_u64(sites[0u64].callee, 80u64);
+    assert_eq_u64(sites[1u64].caller, 110u64);
+    assert_eq_u64(sites[1u64].callee, 125u64);
+
+    // Negative twin 1: OOB caller (>= may_suspend.length) fails closed with FIX_STATUS_CAPACITY_EXCEEDED.
+    let oob_caller_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 128u64, callee: 80u64, outgoing_copy_bytes: 0u64, callee_ceiling_bytes: 64u64, callee_stack_alignment: 16u64 }];
+    let plan_oob_caller: |fa|::SplitPlanResult = |entrypoints|::fixed_activation_measure_activation_storage_into(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_SPLIT,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        100u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        @may_suspend128[..],
+        @oob_caller_demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(plan_oob_caller.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 2: legacy 64-machine bitmask facade refuses entry_machine 100 >= 64.
+    let plan_leg: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_SPLIT,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        100u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        0u64,
+        @demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(plan_leg.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
+}

@@ -30,3 +30,43 @@ public machine fixed_activation_plan_import_program(
 ) -> |import_recipes|::ImportProgramPlanResult {
     |import_recipes|::plan_import_program(expected_target_key, object_format, arch, inputs, out_retained)
 }
+
+public machine fixed_activation_measure_activation_storage_into(
+    arch: u64,
+    storage: u64,
+    owner_register_clobbered: bool,
+    shadow_bytes: u64,
+    call_stack_alignment: u64,
+    control_bytes: u64,
+    argument: |fixed_activation|::ValueHomeSpec,
+    result: |fixed_activation|::ValueHomeSpec,
+    entry_machine: u64,
+    entry_overhead: u64,
+    full_body_ceiling: u64,
+    full_body_alignment: u64,
+    retained_body_ceiling: u64,
+    retained_body_alignment: u64,
+    may_suspend: @[bool],
+    callee_demands: @[|fixed_activation|::SplitCalleeDemandRow],
+    out_sites: @mutable [|fixed_activation|::SplitSwitchSiteRow]
+) -> |fixed_activation|::SplitPlanResult {
+    |fixed_activation|::measure_activation_storage_into(
+        arch,
+        storage,
+        owner_register_clobbered,
+        shadow_bytes,
+        call_stack_alignment,
+        control_bytes,
+        argument,
+        result,
+        entry_machine,
+        entry_overhead,
+        full_body_ceiling,
+        full_body_alignment,
+        retained_body_ceiling,
+        retained_body_alignment,
+        may_suspend,
+        callee_demands,
+        out_sites
+    )
+}

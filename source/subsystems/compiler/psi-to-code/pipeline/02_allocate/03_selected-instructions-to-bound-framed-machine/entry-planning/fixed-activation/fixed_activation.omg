@@ -441,18 +441,20 @@ data CollectSwitchesResult [copy] {
     exec_align: u64;
 }
 
-machine zero_seen_callee_masks(
-    seen_callees_by_caller: @mutable [u64],
-    caller_index: u64
+machine unpack_may_suspend_mask(
+    mask: u64,
+    out: @mutable [bool],
+    idx: u64
 )
-    requires caller_index <= seen_callees_by_caller.length
-    terminates by seen_callees_by_caller.length - caller_index
+    requires out.length == 64u64
+    requires idx <= 64u64
+    terminates by 64u64 - idx
 {
-    match caller_index < seen_callees_by_caller.length {
+    match idx < 64u64 {
         false -> {},
         true -> {
-            seen_callees_by_caller[caller_index] = 0u64;
-            zero_seen_callee_masks(seen_callees_by_caller, caller_index + 1u64)
+            out[idx] = (mask & (1u64 << idx)) != 0u64;
+            unpack_may_suspend_mask(mask, out, idx + 1u64)
         }
     }
 }
@@ -483,14 +485,13 @@ machine site_already_recorded_step(
 machine collect_split_switches_step(
     arch: u64,
     shadow_bytes: u64,
-    may_suspend_mask: u64,
+    may_suspend: @[bool],
     demands: @[SplitCalleeDemandRow],
     cursor: u64,
     end: u64,
     max_exec: u64,
     exec_align: u64,
     written: u64,
-    seen_callees_by_caller: @mutable [u64],
     out_sites: @mutable [SplitSwitchSiteRow]
 ) -> CollectSwitchesResult
     requires end <= demands.length
@@ -507,8 +508,8 @@ machine collect_split_switches_step(
             },
         true -> {
             let row: SplitCalleeDemandRow = demands[cursor];
-            // A caller outside the 64-bit may-suspend mask cannot be classified safely.
-            match row.caller < 64u64 {
+            // A caller outside the may_suspend slice cannot be classified safely.
+            match row.caller < may_suspend.length {
                 false -> CollectSwitchesResult {
                         status: FIX_STATUS_CAPACITY_EXCEEDED,
                         switch_count: written,
@@ -516,41 +517,28 @@ machine collect_split_switches_step(
                         exec_align: exec_align
                     },
                 true -> {
-                    let caller_suspends: bool = (may_suspend_mask & machine_bit(row.caller)) != 0u64;
-                    let callee_suspends: bool = (may_suspend_mask & machine_bit(row.callee)) != 0u64;
+                    let caller_suspends: bool = may_suspend[row.caller];
+                    let callee_suspends: bool = match row.callee < may_suspend.length {
+                        true -> may_suspend[row.callee],
+                        false -> false
+                    };
                     match !caller_suspends || callee_suspends {
                         true ->
-                            collect_split_switches_step(
-                                arch,
-                                shadow_bytes,
-                                may_suspend_mask,
-                                demands,
-                                cursor + 1u64,
-                                end,
-                                max_exec,
-                                exec_align,
-                                written,
-                                seen_callees_by_caller,
-                                out_sites
-                            ),
+                            collect_split_switches_step(arch, shadow_bytes, may_suspend, demands, cursor + 1u64, end, max_exec, exec_align, written, out_sites),
                         false -> {
-                            let already_seen: bool = match row.caller < seen_callees_by_caller.length && row.callee < 64u64 {
-                                true -> (seen_callees_by_caller[row.caller] & machine_bit(row.callee)) != 0u64,
-                                false -> site_already_recorded_step(out_sites, 0u64, written, row.caller, row.callee)
-                            };
+                            let already_seen: bool = site_already_recorded_step(@out_sites[..], 0u64, written, row.caller, row.callee);
                             match already_seen {
                                 true ->
                                     collect_split_switches_step(
                                         arch,
                                         shadow_bytes,
-                                        may_suspend_mask,
+                                        may_suspend,
                                         demands,
                                         cursor + 1u64,
                                         end,
                                         max_exec,
                                         exec_align,
                                         written,
-                                        seen_callees_by_caller,
                                         out_sites
                                     ),
                                 false -> {
@@ -604,12 +592,6 @@ machine collect_split_switches_step(
                                                                                 exec_align: exec_align
                                                                             },
                                                                         true -> {
-                                                                            match row.caller < seen_callees_by_caller.length && row.callee < 64u64 {
-                                                                                true -> {
-                                                                                    seen_callees_by_caller[row.caller] = seen_callees_by_caller[row.caller] | machine_bit(row.callee);
-                                                                                },
-                                                                                false -> {}
-                                                                            };
                                                                             out_sites[written] = SplitSwitchSiteRow {
                                                                                 caller: row.caller,
                                                                                 callee: row.callee,
@@ -618,14 +600,13 @@ machine collect_split_switches_step(
                                                                             collect_split_switches_step(
                                                                                 arch,
                                                                                 shadow_bytes,
-                                                                                may_suspend_mask,
+                                                                                may_suspend,
                                                                                 demands,
                                                                                 cursor + 1u64,
                                                                                 end,
                                                                                 max_u64(max_exec, callee_total.value),
                                                                                 max_u64(exec_align, row.callee_stack_alignment),
                                                                                 written + 1u64,
-                                                                                seen_callees_by_caller,
                                                                                 out_sites
                                                                             )
                                                                         }
@@ -696,9 +677,9 @@ machine finalize_split_plan(
     }
 }
 
-// Measures Fixed or Split activation storage, computing retained vs. execution
-// stack budgets, split switch sites, and final packed FixedActivationLayout.
-public machine measure_activation_storage(
+// Measures Fixed or Split activation storage for arbitrary machine counts via
+// `may_suspend: @[bool]`, lifting the legacy 64-machine bitmask cap.
+public machine measure_activation_storage_into(
     arch: u64,
     storage: u64,
     owner_register_clobbered: bool,
@@ -713,7 +694,7 @@ public machine measure_activation_storage(
     full_body_alignment: u64,
     retained_body_ceiling: u64,
     retained_body_alignment: u64,
-    may_suspend_mask: u64,
+    may_suspend: @[bool],
     callee_demands: @[SplitCalleeDemandRow],
     out_sites: @mutable [SplitSwitchSiteRow]
 ) -> SplitPlanResult {
@@ -743,10 +724,10 @@ public machine measure_activation_storage(
                                             finalize_split_plan(packed, true, full_stack_sum.value, full_align, 0u32, 16u32, 0u64)
                                         },
                                         1u64 ->
-                                            match entry_machine < 64u64 {
+                                            match entry_machine < may_suspend.length {
                                                 false -> fail_split_plan(FIX_STATUS_CAPACITY_EXCEEDED),
                                                 true -> {
-                                                    let root_suspends: bool = (may_suspend_mask & machine_bit(entry_machine)) != 0u64;
+                                                    let root_suspends: bool = may_suspend[entry_machine];
                                                     match root_suspends {
                                                         false -> {
                                                             let aligned_exec: CheckedU64 = checked_next_multiple_of_u64(full_stack_sum.value, full_align);
@@ -781,19 +762,16 @@ public machine measure_activation_storage(
                                                                         false -> fail_split_plan(FIX_STATUS_OVERFLOW),
                                                                         true -> {
                                                                             let ret_align: u64 = max_u64(retained_body_alignment, call_stack_alignment);
-                                                                            mutable seen_callees_by_caller: [u64; 64];
-                                                                            zero_seen_callee_masks(@mutable seen_callees_by_caller[..], 0u64);
                                                                             let collected: CollectSwitchesResult = collect_split_switches_step(
                                                                                 arch,
                                                                                 shadow_bytes,
-                                                                                may_suspend_mask,
+                                                                                may_suspend,
                                                                                 callee_demands,
                                                                                 0u64,
                                                                                 callee_demands.length,
                                                                                 0u64,
                                                                                 call_stack_alignment,
                                                                                 0u64,
-                                                                                @mutable seen_callees_by_caller[..],
                                                                                 out_sites
                                                                             );
                                                                             match collected.status == FIX_STATUS_OK {
@@ -847,4 +825,47 @@ public machine measure_activation_storage(
             }
         }
     }
+}
+
+// Legacy 64-machine bitmask facade delegating to `measure_activation_storage_into`.
+public machine measure_activation_storage(
+    arch: u64,
+    storage: u64,
+    owner_register_clobbered: bool,
+    shadow_bytes: u64,
+    call_stack_alignment: u64,
+    control_bytes: u64,
+    argument: ValueHomeSpec,
+    result: ValueHomeSpec,
+    entry_machine: u64,
+    entry_overhead: u64,
+    full_body_ceiling: u64,
+    full_body_alignment: u64,
+    retained_body_ceiling: u64,
+    retained_body_alignment: u64,
+    may_suspend_mask: u64,
+    callee_demands: @[SplitCalleeDemandRow],
+    out_sites: @mutable [SplitSwitchSiteRow]
+) -> SplitPlanResult {
+    mutable may_suspend: [bool; 64];
+    unpack_may_suspend_mask(may_suspend_mask, @mutable may_suspend[..], 0u64);
+    measure_activation_storage_into(
+        arch,
+        storage,
+        owner_register_clobbered,
+        shadow_bytes,
+        call_stack_alignment,
+        control_bytes,
+        argument,
+        result,
+        entry_machine,
+        entry_overhead,
+        full_body_ceiling,
+        full_body_alignment,
+        retained_body_ceiling,
+        retained_body_alignment,
+        @may_suspend[..],
+        callee_demands,
+        out_sites
+    )
 }
