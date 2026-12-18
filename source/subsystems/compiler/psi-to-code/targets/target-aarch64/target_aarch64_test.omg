@@ -150,7 +150,14 @@ public machine test_abi_thunks_frames_floats_and_saturating(
         |fs|::TRUNC_DOMAIN_TRAPPING,
         0u8
     ) == 64u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_NAN, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8, 0u8) == 16u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_FINITE, |fs|::FLOAT_FMT_BINARY32, 0u8, 0u8, 0u8) == 16u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_NORMAL, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8, 0u8) == 20u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_INFINITE, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8, 0u8) == 28u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_SUBNORMAL, |fs|::FLOAT_FMT_BINARY32, 0u8, 0u8, 0u8) == 28u16);
     assert_true(|fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_CLASSIFY, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8, 0u8) == 112u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_COMPARE, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8, |fs|::CMP_OP_NOT_EQUAL) == 20u16);
+    assert_true(|fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_COMPARE, |fs|::FLOAT_FMT_BINARY32, 0u8, 0u8, |fs|::CMP_OP_LESS_OR_EQUAL) == 20u16);
 
     // Saturating realizations.
     let r_addu64: |sat|::SaturatingRealization = |sat|::realization_of(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_U64);

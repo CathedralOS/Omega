@@ -58,6 +58,18 @@ const fn f_cmp(equal: bool, double: bool, vd: u8, vn: u8, vm: u8) -> u32 {
         | vd as u32
 }
 
+const fn f_cmge(double: bool, vd: u8, vn: u8, vm: u8) -> u32 {
+    0x7e20_e400 | ((double as u32) << 22) | ((vm as u32) << 16) | ((vn as u32) << 5) | vd as u32
+}
+
+const fn ror_self(wide: bool, rd: u8, shift: u8) -> u32 {
+    (if wide { 0x93c0_0000 } else { 0x1380_0000 })
+        | ((rd as u32) << 16)
+        | ((shift as u32) << 10)
+        | ((rd as u32) << 5)
+        | rd as u32
+}
+
 const fn i_to_f(wide: bool, double: bool, unsigned: bool, vd: u8, rn: u8) -> u32 {
     0x1e22_0000
         | ((wide as u32) << 31)
@@ -146,22 +158,80 @@ fn append_narrow_truncation(w: &mut enc::WordBuf<32>, double: bool, target: C, s
     }
 }
 
+// Emits compact, NZCV-preserving AArch64 predicate sequences directly on the
+// IEEE-754 representation instead of running the 20-word full classifier.
+fn append_predicate_words(w: &mut enc::WordBuf<32>, form: IeeeFloatArithmeticForm, regs: &[u8]) {
+    let double = !form.is_binary32();
+    let (src, res) = (regs[0], regs[1]);
+    let (exp_first, exp_w, exp_max, mag_w, frac_w) = if double {
+        (52_u8, 11_u8, 2047_u16, 63_u8, 52_u8)
+    } else {
+        (23, 8, 255, 31, 23)
+    };
+    let add_op = if double { 0x9100_0000 } else { 0x1100_0000 };
+    let sub_op = if double { 0xd100_0000 } else { 0x5100_0000 };
+    match form.operation {
+        Op::IsNan => {
+            // `fcmeq v, v, v` yields all-ones for every non-NaN and 0 for NaN;
+            // adding 1 wraps all-ones to 0 and maps 0 to 1 without clobbering NZCV.
+            w.extend_slice(&[
+                enc::fmov_to_v(double, L, src),
+                f_cmp(true, double, L, L, L),
+                enc::fmov_to_g(double, res, L),
+                enc::rri12(add_op, res, res, 1),
+            ]);
+        }
+        Op::IsFinite => {
+            w.extend_slice(&[
+                enc::ubfm(double, res, src, exp_first, exp_first + exp_w - 1),
+                enc::rri12(sub_op, res, res, exp_max),
+                enc::cbz(res, 2),
+                enc::movz(res, 1, 0),
+            ]);
+        }
+        Op::IsNormal => {
+            w.extend_slice(&[
+                enc::ubfm(double, res, src, exp_first, exp_first + exp_w - 1),
+                enc::cbz(res, 4),
+                enc::rri12(sub_op, res, res, exp_max),
+                enc::cbz(res, 2),
+                enc::movz(res, 1, 0),
+            ]);
+        }
+        Op::IsInfinite => {
+            // Clearing the sign bit and rotating right by `frac_w` places `exp` in
+            // the low bits and `frac` in the high bits; `sub #exp_max` is zero iff
+            // `exp == exp_max && frac == 0`.
+            w.extend_slice(&[
+                enc::ubfm(double, res, src, 0, mag_w - 1),
+                ror_self(double, res, frac_w),
+                enc::rri12(sub_op, res, res, exp_max),
+                enc::cbz(res, 3),
+                enc::movz(res, 0, 0),
+                enc::b(2),
+                enc::movz(res, 1, 0),
+            ]);
+        }
+        Op::IsSubnormal => {
+            w.extend_slice(&[
+                enc::ubfm(double, res, src, 0, mag_w - 1),
+                enc::cbz(res, 6),
+                enc::ubfm(double, res, res, frac_w, mag_w - 1),
+                enc::cbz(res, 3),
+                enc::movz(res, 0, 0),
+                enc::b(2),
+                enc::movz(res, 1, 0),
+            ]);
+        }
+        _ => unreachable!("predicate operation"),
+    }
+}
+
 fn append_classify_words(w: &mut enc::WordBuf<32>, form: IeeeFloatArithmeticForm, regs: &[u8]) {
     let double = !form.is_binary32();
     let res = regs[1];
     let restore = enc::fmov_to_g(true, res, L);
-    let output = |cls: u16| {
-        let imm = match form.operation {
-            Op::Classify => cls,
-            Op::IsNan => u16::from(cls == 0),
-            Op::IsInfinite => u16::from(cls == 1),
-            Op::IsFinite => u16::from(cls >= 2),
-            Op::IsNormal => u16::from(cls == 2),
-            Op::IsSubnormal => u16::from(cls == 3),
-            _ => unreachable!("classification operation"),
-        };
-        enc::movz(res, imm, 0)
-    };
+    let output = |cls: u16| enc::movz(res, cls, 0);
     let (exp_first, exp_w, exp_max, mag_w, frac_w) = if double {
         (52_u8, 11_u8, 2047_u16, 63_u8, 52_u8)
     } else {
@@ -193,19 +263,16 @@ fn append_classify_words(w: &mut enc::WordBuf<32>, form: IeeeFloatArithmeticForm
         enc::b(2), // 18 -> end (20)
         // inf (19):
         output(1),
+        // Sign bit tagging (skipped for NaN = class 0).
+        enc::cbz(res, 8), // 20 -> done (28)
+        enc::fmov_to_v(true, R, res),
+        restore,
+        enc::ubfm(true, res, res, if double { 63 } else { 31 }, 63),
+        enc::ubfm(true, res, res, 32, 31),
+        enc::fmov_to_v(true, L, res),
+        enc::rrr(0x0ea0_1c00, L, L, R),
+        restore,
     ]);
-    if form.operation == Op::Classify {
-        w.extend_slice(&[
-            enc::cbz(res, 8), // 20 -> done (28)
-            enc::fmov_to_v(true, R, res),
-            restore,
-            enc::ubfm(true, res, res, if double { 63 } else { 31 }, 63),
-            enc::ubfm(true, res, res, 32, 31),
-            enc::fmov_to_v(true, L, res),
-            enc::rrr(0x0ea0_1c00, L, L, R),
-            restore,
-        ]);
-    }
 }
 
 // Saves FPCR into scratch `M`, sets RMode bits [23:22] for the single op, and
@@ -268,44 +335,30 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
                 f_one(double, 0b00_0011, L, L),
             );
         }
-        Op::IsNan
-        | Op::IsInfinite
-        | Op::IsFinite
-        | Op::IsNormal
-        | Op::IsSubnormal
-        | Op::Classify => append_classify_words(&mut w, form, regs),
+        Op::IsNan | Op::IsInfinite | Op::IsFinite | Op::IsNormal | Op::IsSubnormal => {
+            append_predicate_words(&mut w, form, regs)
+        }
+        Op::Classify => append_classify_words(&mut w, form, regs),
         Op::Compare(cmp) => {
+            let cmp_word = match cmp {
+                Rel::Equal | Rel::NotEqual => f_cmp(true, double, M, L, R),
+                Rel::Less => f_cmp(false, double, M, R, L),
+                Rel::Greater => f_cmp(false, double, M, L, R),
+                Rel::LessOrEqual => f_cmge(double, M, R, L),
+                Rel::GreaterOrEqual => f_cmge(double, M, L, R),
+            };
+            let finish = if cmp == Rel::NotEqual {
+                enc::rri12(if double { 0x9100_0000 } else { 0x1100_0000 }, res, res, 1)
+            } else {
+                enc::ubfm(true, res, res, 0, 0)
+            };
             w.extend_slice(&[
                 enc::fmov_to_v(double, L, regs[0]),
                 enc::fmov_to_v(double, R, regs[1]),
-            ]);
-            match cmp {
-                Rel::Equal | Rel::NotEqual => w.push(f_cmp(true, double, M, L, R)),
-                Rel::Less => w.push(f_cmp(false, double, M, R, L)),
-                Rel::Greater => w.push(f_cmp(false, double, M, L, R)),
-                Rel::LessOrEqual | Rel::GreaterOrEqual => {
-                    let (a, b) = if cmp == Rel::LessOrEqual {
-                        (R, L)
-                    } else {
-                        (L, R)
-                    };
-                    w.extend_slice(&[
-                        f_cmp(true, double, M, L, R),
-                        f_cmp(false, double, L, a, b),
-                        enc::rrr(0x0ea0_1c00, M, M, L),
-                    ]);
-                }
-            }
-            w.extend_slice(&[
+                cmp_word,
                 enc::fmov_to_g(double, res, M),
-                enc::ubfm(true, res, res, 0, 0),
+                finish,
             ]);
-            if cmp == Rel::NotEqual {
-                w.extend_slice(&[
-                    enc::rri12(0xd100_0000, res, res, 1),
-                    enc::ubfm(true, res, res, 0, 0),
-                ]);
-            }
         }
         Op::FusedMultiplyAdd | Op::DirectedFusedMultiplyAdd { .. } => {
             w.extend_slice(&[

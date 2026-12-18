@@ -6214,3 +6214,310 @@ fn aarch64_atomic_ordering_instructions_emit_acquire_release_and_full_barriers()
         assert_eq!(words_of(memory_fence.bytes()), vec![expected_word]);
     }
 }
+
+#[test]
+fn compact_ieee_float_predicates_and_compares_execute_exact_semantics() {
+    use semantic_vocabulary::IeeeFloatComparisonOperation as Rel;
+
+    // Minimal exact A64 instruction simulator for the emitted float predicate/compare subset.
+    fn run_a64_float_seq(bytes: &[u8], init_x: &[(u8, u64)], out_reg: u8) -> u64 {
+        assert_eq!(bytes.len() % 4, 0);
+        let words: Vec<u32> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
+            .collect();
+        let mut x = [0u64; 32];
+        let mut v = [0u64; 32];
+        for &(r, val) in init_x {
+            x[r as usize] = val;
+        }
+        let mut pc: isize = 0;
+        let mut steps = 0usize;
+        while pc >= 0 && (pc as usize) < words.len() {
+            steps += 1;
+            assert!(steps <= 64, "loop did not terminate");
+            let w = words[pc as usize];
+            let rd = (w & 0x1f) as usize;
+            let rn = ((w >> 5) & 0x1f) as usize;
+            let rm = ((w >> 16) & 0x1f) as usize;
+            if (w & 0xffff_fc00) == 0x9e67_0000 {
+                // fmov dRd, xRn
+                v[rd] = x[rn];
+            } else if (w & 0xffff_fc00) == 0x1e27_0000 {
+                // fmov sRd, wRn
+                v[rd] = u64::from(x[rn] as u32);
+            } else if (w & 0xffff_fc00) == 0x9e66_0000 {
+                // fmov xRd, dRn
+                x[rd] = v[rn];
+            } else if (w & 0xffff_fc00) == 0x1e26_0000 {
+                // fmov wRd, sRn
+                x[rd] = u64::from(v[rn] as u32);
+            } else if matches!(w & 0xffa0_fc00, 0x5e20_e400 | 0x7e20_e400 | 0x7ea0_e400) {
+                let double = ((w >> 22) & 1) != 0;
+                let op = w & 0xffa0_fc00;
+                let pred = if double {
+                    let a = f64::from_bits(v[rn]);
+                    let b = f64::from_bits(v[rm]);
+                    match op {
+                        0x5e20_e400 => a == b,
+                        0x7e20_e400 => a >= b,
+                        0x7ea0_e400 => a > b,
+                        _ => unreachable!(),
+                    }
+                } else {
+                    let a = f32::from_bits(v[rn] as u32);
+                    let b = f32::from_bits(v[rm] as u32);
+                    match op {
+                        0x5e20_e400 => a == b,
+                        0x7e20_e400 => a >= b,
+                        0x7ea0_e400 => a > b,
+                        _ => unreachable!(),
+                    }
+                };
+                v[rd] = if pred {
+                    if double {
+                        u64::MAX
+                    } else {
+                        u64::from(u32::MAX)
+                    }
+                } else {
+                    0
+                };
+            } else if (w & 0xffc0_0000) == 0xd340_0000 || (w & 0xffc0_0000) == 0x5300_0000 {
+                // ubfm (64-bit or 32-bit, immr <= imms bitfield extract)
+                let wide = (w >> 31) != 0;
+                let immr = (w >> 16) & 0x3f;
+                let imms = (w >> 10) & 0x3f;
+                assert!(imms >= immr, "unexpected ubfm shift form {w:#010x}");
+                let width = imms - immr + 1;
+                let mask = if width == 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << width) - 1
+                };
+                let src = if wide { x[rn] } else { u64::from(x[rn] as u32) };
+                x[rd] = (src >> immr) & mask;
+            } else if (w & 0xffe0_0000) == 0x93c0_0000 || (w & 0xffe0_0000) == 0x1380_0000 {
+                // extr (ror when rn == rm)
+                let wide = (w >> 31) != 0;
+                let shift = (w >> 10) & 0x3f;
+                assert_eq!(rn, rm);
+                x[rd] = if wide {
+                    x[rn].rotate_right(shift)
+                } else {
+                    u64::from((x[rn] as u32).rotate_right(shift))
+                };
+            } else if (w & 0x7fc0_0000) == 0x1100_0000 || (w & 0x7fc0_0000) == 0x5100_0000 {
+                // add / sub imm12 (unshifted)
+                let wide = (w >> 31) != 0;
+                let is_sub = ((w >> 30) & 1) != 0;
+                let imm = u64::from((w >> 10) & 0xfff);
+                x[rd] = if wide {
+                    if is_sub {
+                        x[rn].wrapping_sub(imm)
+                    } else {
+                        x[rn].wrapping_add(imm)
+                    }
+                } else {
+                    let a = x[rn] as u32;
+                    let b = imm as u32;
+                    u64::from(if is_sub {
+                        a.wrapping_sub(b)
+                    } else {
+                        a.wrapping_add(b)
+                    })
+                };
+            } else if (w & 0xff00_0000) == 0xb400_0000 {
+                // cbz xRt, off
+                let raw = ((w >> 5) & 0x7ffff) as i32;
+                let off = ((raw << 13) >> 13) as isize;
+                if x[rd] == 0 {
+                    pc += off;
+                    continue;
+                }
+            } else if (w & 0xfc00_0000) == 0x1400_0000 {
+                // b off
+                let raw = (w & 0x03ff_ffff) as i32;
+                let off = ((raw << 6) >> 6) as isize;
+                pc += off;
+                continue;
+            } else if (w & 0xff80_0000) == 0xd280_0000 {
+                // movz xRd, imm16, lsl #hw*16
+                let hw = ((w >> 21) & 3) * 16;
+                let imm = u64::from((w >> 5) & 0xffff);
+                x[rd] = imm << hw;
+            } else {
+                panic!("unsupported A64 word in float test simulator: {w:#010x}");
+            }
+            pc += 1;
+        }
+        assert_eq!(pc as usize, words.len(), "branched past end of sequence");
+        x[out_reg as usize]
+    }
+
+    let p = phys();
+    let f64_samples: &[f64] = &[
+        0.0,
+        -0.0,
+        f64::from_bits(1),
+        f64::from_bits((1u64 << 63) | 1),
+        f64::MIN_POSITIVE,
+        1.5,
+        -42.25,
+        f64::MAX,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        f64::from_bits(0x7ff0_0000_0000_0001),
+        f64::from_bits(0xfff8_0000_0000_0001),
+    ];
+    let f32_samples: &[f32] = &[
+        0.0,
+        -0.0,
+        f32::from_bits(1),
+        f32::from_bits((1u32 << 31) | 1),
+        f32::MIN_POSITIVE,
+        1.5,
+        -42.25,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        f32::from_bits(0x7f80_0001),
+        f32::from_bits(0xffc0_0001),
+    ];
+
+    for (op, expected_bytes) in [
+        (IeeeFloatArithmeticOperation::IsNan, 16usize),
+        (IeeeFloatArithmeticOperation::IsFinite, 16),
+        (IeeeFloatArithmeticOperation::IsNormal, 20),
+        (IeeeFloatArithmeticOperation::IsInfinite, 28),
+        (IeeeFloatArithmeticOperation::IsSubnormal, 28),
+    ] {
+        for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
+            let form = IeeeFloatArithmeticForm {
+                operation: op,
+                format,
+            };
+            for reg_pair in [&["x1", "x2"][..], &["x0", "x0"][..]] {
+                let ops = vs(p, reg_pair);
+                let encoded = encode_aarch64_selected_form(
+                    p,
+                    Kind::NearestIeeeFloatArithmetic { form },
+                    key(Fam::NearestIeeeFloatArithmetic(form)),
+                    &ops,
+                )
+                .unwrap();
+                assert_eq!(encoded.bytes().len(), expected_bytes, "{form:?}");
+                let (src_r, dst_r) = if reg_pair[0] == "x0" { (0, 0) } else { (1, 2) };
+                if format == IeeeFloatFormat::Binary64 {
+                    for &val in f64_samples {
+                        let expected = match op {
+                            IeeeFloatArithmeticOperation::IsNan => val.is_nan(),
+                            IeeeFloatArithmeticOperation::IsFinite => val.is_finite(),
+                            IeeeFloatArithmeticOperation::IsNormal => val.is_normal(),
+                            IeeeFloatArithmeticOperation::IsInfinite => val.is_infinite(),
+                            IeeeFloatArithmeticOperation::IsSubnormal => val.is_subnormal(),
+                            _ => unreachable!(),
+                        };
+                        let got =
+                            run_a64_float_seq(encoded.bytes(), &[(src_r, val.to_bits())], dst_r);
+                        assert_eq!(
+                            got,
+                            u64::from(expected),
+                            "{form:?} on {val:?} ({reg_pair:?})"
+                        );
+                    }
+                } else {
+                    for &val in f32_samples {
+                        let expected = match op {
+                            IeeeFloatArithmeticOperation::IsNan => val.is_nan(),
+                            IeeeFloatArithmeticOperation::IsFinite => val.is_finite(),
+                            IeeeFloatArithmeticOperation::IsNormal => val.is_normal(),
+                            IeeeFloatArithmeticOperation::IsInfinite => val.is_infinite(),
+                            IeeeFloatArithmeticOperation::IsSubnormal => val.is_subnormal(),
+                            _ => unreachable!(),
+                        };
+                        // Populate dirty upper 32 bits to verify f32 ignores bits [63:32].
+                        let dirty = 0xdead_beef_0000_0000u64 | u64::from(val.to_bits());
+                        let got = run_a64_float_seq(encoded.bytes(), &[(src_r, dirty)], dst_r);
+                        assert_eq!(
+                            got,
+                            u64::from(expected),
+                            "{form:?} on {val:?} ({reg_pair:?})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    for rel in [
+        Rel::Equal,
+        Rel::NotEqual,
+        Rel::Less,
+        Rel::LessOrEqual,
+        Rel::Greater,
+        Rel::GreaterOrEqual,
+    ] {
+        for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
+            let form = IeeeFloatArithmeticForm {
+                operation: IeeeFloatArithmeticOperation::Compare(rel),
+                format,
+            };
+            let ops = vs(p, &["x1", "x2", "x0"]);
+            let encoded = encode_aarch64_selected_form(
+                p,
+                Kind::NearestIeeeFloatArithmetic { form },
+                key(Fam::NearestIeeeFloatArithmetic(form)),
+                &ops,
+            )
+            .unwrap();
+            assert_eq!(encoded.bytes().len(), 20, "{form:?}");
+            if format == IeeeFloatFormat::Binary64 {
+                for &a in &[0.0, -0.0, -1.0, 1.0, f64::INFINITY, f64::NAN] {
+                    for &b in &[0.0, -0.0, -1.0, 1.0, f64::INFINITY, f64::NAN] {
+                        let expected = match rel {
+                            Rel::Equal => a == b,
+                            Rel::NotEqual => a != b,
+                            Rel::Less => a < b,
+                            Rel::LessOrEqual => a <= b,
+                            Rel::Greater => a > b,
+                            Rel::GreaterOrEqual => a >= b,
+                        };
+                        let got = run_a64_float_seq(
+                            encoded.bytes(),
+                            &[(1, a.to_bits()), (2, b.to_bits())],
+                            0,
+                        );
+                        assert_eq!(got, u64::from(expected), "{form:?} on ({a:?}, {b:?})");
+                    }
+                }
+            } else {
+                for &a in &[0.0f32, -0.0, -1.0, 1.0, f32::INFINITY, f32::NAN] {
+                    for &b in &[0.0f32, -0.0, -1.0, 1.0, f32::INFINITY, f32::NAN] {
+                        let expected = match rel {
+                            Rel::Equal => a == b,
+                            Rel::NotEqual => a != b,
+                            Rel::Less => a < b,
+                            Rel::LessOrEqual => a <= b,
+                            Rel::Greater => a > b,
+                            Rel::GreaterOrEqual => a >= b,
+                        };
+                        let got = run_a64_float_seq(
+                            encoded.bytes(),
+                            &[
+                                (1, 0xaaaa_0000_0000_0000 | u64::from(a.to_bits())),
+                                (2, 0x5555_0000_0000_0000 | u64::from(b.to_bits())),
+                            ],
+                            0,
+                        );
+                        assert_eq!(got, u64::from(expected), "{form:?} on ({a:?}, {b:?})");
+                    }
+                }
+            }
+        }
+    }
+}

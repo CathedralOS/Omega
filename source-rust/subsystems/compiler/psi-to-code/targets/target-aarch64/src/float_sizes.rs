@@ -18,13 +18,12 @@ pub fn ieee_float_arithmetic_size(form: IeeeFloatArithmeticForm) -> MachineSizeK
     use IeeeFloatArithmeticOperation::*;
     use IeeeFloatIntegerCarrier::*;
     use IeeeFloatToIntegerDomain::{Exact, Saturating, Trapping};
-    use semantic_vocabulary::IeeeFloatComparisonOperation::*;
 
     // @Volatile: exact byte counts must stay in sync with the AArch64 float
     // encoder sequences (every AArch64 instruction is 4 bytes regardless of bank).
     let (binary32, binary64) = match form.operation {
         Add | Subtract | Multiply | Divide => (16, 16),
-        Minimum | Maximum | FusedMultiplyAdd | Compare(Equal | Less | Greater) => (20, 20),
+        Minimum | Maximum | FusedMultiplyAdd => (20, 20),
         Negate | SquareRoot | ConvertFormat | FromInteger(I8 | I16 | U8 | U16) => (12, 12),
         FromInteger(I32 | I64 | U32 | U64) => (8, 8),
         TruncateToInteger { target, domain } => match (domain, target) {
@@ -37,9 +36,11 @@ pub fn ieee_float_arithmetic_size(form: IeeeFloatArithmeticForm) -> MachineSizeK
             (Trapping, U8 | U16 | U32 | U64) => (60, 56),
         },
         MultiplyThenAdd => (24, 24),
-        IsNan | IsInfinite | IsFinite | IsNormal | IsSubnormal => (80, 80),
+        IsNan | IsFinite => (16, 16),
+        IsNormal => (20, 20),
+        IsInfinite | IsSubnormal => (28, 28),
         Classify => (112, 112),
-        Compare(NotEqual | LessOrEqual | GreaterOrEqual) => (28, 28),
+        Compare(_) => (20, 20),
         DirectedBinary { .. } => (40, 40),
         DirectedSquareRoot { .. } => (36, 36),
         DirectedFusedMultiplyAdd { .. } => (44, 44),
