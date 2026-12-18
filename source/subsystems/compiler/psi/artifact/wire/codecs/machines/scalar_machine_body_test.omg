@@ -1144,8 +1144,8 @@ public machine test_forwarded_writes_translate_by_place_and_field()
     require_true(|inputs|::append(@mutable table, @mutable parameters, |inputs|::Input { place: 2, access: loan, count: 2,.. }));
     require_true(|inputs|::append(@mutable table, @mutable arguments, |inputs|::Input { place: 2, access: loan, count: 2,.. }));
     let starts: [u8; 2] = [0, 3];
-    let callee: |frames|::Frame = |frames|::Frame { writable: true, precise: true, fields: 2 };
-    mutable caller: |frames|::Frame = |frames|::Frame { writable: true, precise: true, fields: 0 };
+    let callee: |frames|::Frame = |frames|::Frame { writable: true, precise: true, fields: 2, .. };
+    mutable caller: |frames|::Frame = |frames|::Frame { writable: true, precise: true, fields: 0, .. };
     require_true(!|frames|::covers_call(@table, arguments, parameters, caller, callee, @starts[..]));
     caller.fields = 2;
     require_true(!|frames|::covers_call(@table, arguments, parameters, caller, callee, @starts[..]));
@@ -4649,10 +4649,11 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
             ..
         };
         let body: |body|::ScalarBodyResult = |body|::ScalarBodyResult { operation_count: 1, site_count: 1, .. };
+        mutable records: |inputs|::Table;
         mutable effects: |callbacks|::Effects;
         transition {
             header.status != |decl|::CALLABLE_OK || header.next_offset != 112 -> |callbacks|::Selection { .. },
-            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @mutable effects) -> |callbacks|::Selection { .. },
+            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @records, @mutable effects) -> |callbacks|::Selection { .. },
             pos.offset != input.length || !effects.terminates || effects.crashes != 0 -> |callbacks|::Selection { .. },
             _ -> ops[0].selection
         }
@@ -4704,4 +4705,85 @@ public machine test_whole_array_copy_requires_the_same_unrestricted_storage()
     target.multiplicity = |tags|::MULTIPLICITY_AFFINE;
     require_true(!|body|::whole_array_copy(@source, @target));
     require_true(!|body|::whole_array_copy(@target, @source));
+}
+
+// Rust static_callable_type_requirements/local with two machine parameters
+// selecting the same increment. Both calls use ordinal one, after an erased
+// type parameter. The bytes are the authored order, declaration and application.
+public machine test_closed_callbacks_project_the_selected_formal_through_each_call()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable input: [u8; 527];
+    require_true(|bytes|::write_bytes(
+        @mutable input[..],
+        0,
+        "\x01\x54\x01\0\0\x55\x01\0\0\x56\x01\0\0\x01\0\0\0\x14\0\0\0\x57\x01\0\0\xbb\0\0\0\xbe\x49\x07\xa8\xb2\x13\x1f\xf9\xea\x4b\x52\x4d\x1d\x13\x7f\xb6\x85\x44\x29\x12\x64\x12\xcd\x6b\x92\x8e\xf2\x32\x72\x86\x21\xb4\0\0\x01\x5b\x01\0\0\x5c\x01\0\0\x5d\x01\0\0\x5b\x01\0\0\x6b\xf5\x93\x9d\xab\x77\x14\x97\x15\x13\xaa\x70\xb5\x25\x53\x79\x0e\xe6\x2d\x1b\xf9\x7b\x8b\xc9\xa1\x5c\x29\xdb\xcf\x3f\x29\xef\0\x01\x5b\x01\0\0\x43\xf5\x93\x9d\xab\x77\x14\x97\x15\x13\xaa\x70\xb5\x25\x53\x79\x0e\xe6\x2d\x1b\xf9\x7b\x8b\xc9\xa1\x5c\x29\xdb\xcf\x3f\x29\xef\xbe\x49\x07\xa8\xb2\x13\x1f\xf9\xea\x4b\x52\x4d\x1d\x13\x7f\xb6\x85\x44\x29\x12\x64\x12\xcd\x6b\x92\x8e\xf2\x32\x72\x86\x21\xb4\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\x02\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x6b\xf5\x93\x9d\xab\x77\x14\x97\x15\x13\xaa\x70\xb5\x25\x53\x79\x0e\xe6\x2d\x1b\xf9\x7b\x8b\xc9\xa1\x5c\x29\xdb\xcf\x3f\x29\xef\x03\0\0\0\0\x03\x03\x03\0\0\0\0\x05\0\0\0\x61\x72\x67\x5f\x30\x04\0\0\0\0\0\0\0\0\0\x01\x01\x01\x01\0\0\0\0\0\x01\x52\x01\0\0\xad\x0e\xbb\xe7\x38\x34\xaf\x75\x13\xf5\xc2\x06\xce\x33\xb8\xb7\xee\x14\x01\xab\x41\x49\x25\xc5\x44\x73\x1b\xd9\x07\x82\x02\xfe\0\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\x27\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\x01\x01\x01\x01\0\0\0\0\0\x01\x52\x01\0\0\xad\x0e\xbb\xe7\x38\x34\xaf\x75\x13\xf5\xc2\x06\xce\x33\xb8\xb7\xee\x14\x01\xab\x41\x49\x25\xc5\x44\x73\x1b\xd9\x07\x82\x02\xfe\0\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\x27\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0"
+    ).ok);
+    let selected: |callbacks|::Selection = read(@input[..], 1, |tags|::ACCESS_MUTABLE_BORROW);
+    require_true(selected.identity == 338 && selected.writes == 1 && selected.terminates);
+    mutable callee: |body|::ScalarBodyResult;
+    callee.semantic_declaration = selected.identity;
+    callee.contract = selected.contract;
+    callee.termination_guaranteed = true;
+    callee.frame = |frames|::Frame { precise: true, writable: true, fields: 1, roots: 1, .. };
+    require_true(|callbacks|::matches(@selected, @callee));
+    callee.frame.has_paths = true;
+    require_true(!|callbacks|::matches(@selected, @callee));
+    callee.frame.has_paths = false;
+    callee.frame.roots = 2;
+    require_true(!|callbacks|::matches(@selected, @callee));
+    // Neither an unrelated local nor a read-only argument can discharge
+    // the write projection on the second occurrence.
+    require_true(read(@input[..], 2, |tags|::ACCESS_MUTABLE_BORROW).identity == 0);
+    require_true(read(@input[..], 1, |tags|::ACCESS_SHARED_BORROW).identity == 0);
+    // The repeated selection still owes the same public contract.
+    input[113 + 306] = 0;
+    require_true(read(@input[..], 1, |tags|::ACCESS_MUTABLE_BORROW).identity == 0);
+    input[113 + 306] = 173;
+    // A different target formal cannot receive this write.
+    input[113 + 138] = 1;
+    require_true(read(@input[..], 1, |tags|::ACCESS_MUTABLE_BORROW).identity == 0);
+    input[113 + 138] = 0;
+    input[0] = 0;
+    require_true(read(@input[..], 1, |tags|::ACCESS_MUTABLE_BORROW).identity == 0);
+
+    machine read(
+        input: @[u8],
+        place: u64,
+        access: u8
+    ) -> |callbacks|::Selection {
+        mutable types: [u32; 1];
+        let header: |decl|::DecodeMachineDeclResult = |decl|::decode_machine_declaration(input, 1, @mutable types[..]);
+        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: header.next_offset, .. };
+        mutable records: |inputs|::Table;
+        records.count = 2;
+        records.rows[0] = |inputs|::Input { place: 1, count: 1, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+        records.rows[1] = |inputs|::Input { place: place, count: 1, access: access, .. };
+        mutable ops: [|body|::ScalarOperation; 2];
+        ops[0] = |body|::ScalarOperation {
+            id: 1,
+            kind: |body|::UNIT_CALL,
+            has_binding: true,
+            binder: 1,
+            callee: 39,
+            record_arguments: |inputs|::Span { count: 1, .. },
+            ..
+        };
+        ops[1] = ops[0];
+        ops[1].id = 2;
+        ops[1].record_arguments.first = 1;
+        mutable body: |body|::ScalarBodyResult;
+        body.operation_count = 2;
+        body.site_count = 2;
+        body.layout.parameters.start = 1;
+        body.layout.parameters.span.count = 1;
+        mutable effects: |callbacks|::Effects;
+        transition {
+            header.status != |decl|::CALLABLE_OK || pos.offset != 113 -> |callbacks|::Selection { .. },
+            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @records, @mutable effects) -> |callbacks|::Selection { .. },
+            pos.offset != input.length || !effects.terminates || effects.crashes != 0 || effects.writes != 1 -> |callbacks|::Selection { .. },
+            _ -> ops[1].selection
+        }
+    }
 }

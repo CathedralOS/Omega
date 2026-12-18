@@ -1,0 +1,257 @@
+// Closed write dependencies use structural formal numbers. Only the
+// portable commitment uses positions in the authored parameter order.
+use codecs/layout/record_inputs.omg as inputs;
+use {psi_callable_encoding}/contracts.omg as contract;
+use {wire}/cursor.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
+
+data Projection [copy] {
+    binder: u32;
+    callee: u32;
+    target: u32;
+    authored: u64;
+    used: bool;
+}
+
+public data Projections {
+    rows: [Projection; 64];
+    count: u64;
+    published: u64;
+}
+
+// Read a precise selected frame of whole formal roots. A nonempty
+// suffix needs field-identity substitution and cannot become a root.
+public machine selected(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    writes: @mutable u64
+) -> bool {
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
+    let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+    $writes = 0;
+    tag.ok && tag.value == 1 && n.ok && n.value <= 64 && roots(input, pos, writes, 0, n.value as u64)
+
+    machine roots(
+        input: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        writes: @mutable u64,
+        minimum: u64,
+        n: u64
+    ) -> bool
+        terminates by n
+    {
+        transition n == 0 {
+            true -> true,
+            false -> {
+                let index: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+                let fields: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+                let i: u64 = index.value as u64;
+                transition {
+                    !index.ok || i < minimum || i >= 64 || !fields.ok || fields.value != 0 -> false,
+                    _ -> {
+                        $writes = $writes | (1u64 <<% i);
+                        roots(input, pos, writes, i + 1, n - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// After the Invoked prefix the direct profile admits exact whole
+// targets. Preserve the canonical order (binder, callee, target).
+public machine read(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    formals: |inputs|::Formals,
+    scalars: u64,
+    out: @mutable Projections,
+    n: u64
+) -> bool {
+    let arity: u64 = scalars +| (formals.span.count as u64);
+    let end: u64 = formals.start;
+    out.count = n;
+    transition {
+        n == 0 -> true,
+        n > out.rows.length || end < arity || end > input.length -> false,
+        _ -> decode(input, pos, @input[end - arity..end], @mutable out.rows[..n], 0)
+    }
+    machine decode(
+        input: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        order: @[u8],
+        rows: @mutable [Projection],
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i == rows.length {
+            true -> true,
+            false -> {
+                let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
+                let binder: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+                let callee: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+                let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
+                let target: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+                let depth: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+                let authored: u64 = position(order, target.value, 0);
+                transition {
+                    !tag.ok || tag.value != 1 || !binder.ok || !callee.ok || callee.value >= 64 -> false,
+                    !kind.ok || kind.value != 1 || !target.ok || target.value >= 64 || !depth.ok || depth.value != 0 -> false,
+                    authored >= order.length -> false,
+                    _ -> {
+                        rows[i] = Projection {
+                            binder: binder.value,
+                            callee: callee.value,
+                            target: target.value,
+                            authored: authored,
+                            ..
+                        };
+                        transition i > 0 && !before(rows[i - 1], rows[i]) {
+                            true -> false,
+                            false -> decode(input, pos, order, rows, i + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine before(
+        a: Projection,
+        b: Projection
+    ) -> bool {
+        transition {
+            a.binder != b.binder -> a.binder < b.binder,
+            a.callee != b.callee -> a.callee < b.callee,
+            _ -> a.target < b.target
+        }
+    }
+    machine position(
+        order: @[u8],
+        ordinal: u32,
+        i: u64
+    ) -> u64
+        requires i <= order.length
+        terminates by order.length - i
+    {
+        transition {
+            i == order.length -> i,
+            order[i] == |contract|::PARAM_KIND_SCALAR -> position(order, ordinal, i + 1),
+            order[i] != |contract|::PARAM_KIND_STRUCTURAL -> order.length,
+            ordinal == 0 -> i,
+            _ -> position(order, ordinal - 1, i + 1)
+        }
+    }
+}
+
+public machine commit(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    projections: @Projections,
+    i: u64
+) -> bool
+    requires i <= 64
+    terminates by 64 - i
+{
+    transition {
+        i == projections.count -> true,
+        i >= 64 || i >= projections.rows.length -> false,
+        _ -> {
+            let row: Projection = projections.rows[i];
+            |digest|::dde_byte(encoder, 1);
+            |digest|::dde_u64(encoder, row.binder as u64);
+            |digest|::dde_u64(encoder, row.callee as u64);
+            |digest|::dde_byte(encoder, 1);
+            |digest|::dde_byte(encoder, 0);
+            |digest|::dde_u64(encoder, row.authored);
+            |digest|::dde_len(encoder, 0);
+            commit(encoder, projections, i + 1)
+        }
+    }
+}
+
+// Every writable actual must have a corresponding projection, even
+// when this particular selection publishes no write to that formal.
+public machine apply(
+    table: @|inputs|::Table,
+    actual: |inputs|::Span,
+    parameters: |inputs|::Span,
+    binder: u32,
+    writes: u64,
+    out: @mutable Projections
+) -> bool {
+    let begin: u64 = actual.first as u64;
+    let end: u64 = begin + (actual.count as u64);
+    end <= table.count && end <= table.rows.length && begin <= end && walk(@table.rows[begin..end], parameters, binder, writes, out, 0)
+
+    machine walk(
+        args: @[|inputs|::Input],
+        parameters: |inputs|::Span,
+        binder: u32,
+        writes: u64,
+        out: @mutable Projections,
+        i: u64
+    ) -> bool
+        requires i <= args.length
+        terminates by args.length - i
+    {
+        transition {
+            i == args.length -> writes == 0,
+            i >= 64 -> false,
+            _ -> {
+                let row: |inputs|::Input = args[i];
+                let written: bool = (writes & 1) != 0;
+                let writable: bool = |inputs|::writable(row.access);
+                transition {
+                    written && !writable -> false,
+                    writable && (row.place == 0 || row.place >(parameters.count as u64) || row.place > 64) -> false,
+                    writable && !consume(out, binder, i, row.place -| 1, 0) -> false,
+                    _ -> {
+                        match written {
+                            true -> {
+                                out.published = out.published | (1u64 <<% (row.place -| 1));
+                            },
+                            false -> {}
+                        };
+                        walk(args, parameters, binder, writes >>% 1, out, i + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine consume(
+        out: @mutable Projections,
+        binder: u32,
+        callee: u64,
+        target: u64,
+        i: u64
+    ) -> bool
+        requires i <= 64
+        terminates by 64 - i
+    {
+        transition {
+            i >= out.count || i >= 64 || i >= out.rows.length -> false,
+            out.rows[i].binder != binder || (out.rows[i].callee as u64) != callee || (out.rows[i].target as u64) != target ->
+                consume(out, binder, callee, target, i + 1),
+            _ -> {
+                out.rows[i].used = true;
+                true
+            }
+        }
+    }
+}
+
+public machine complete(
+    projections: @Projections,
+    i: u64
+) -> bool
+    requires i <= 64
+    terminates by 64 - i
+{
+    transition {
+        i == projections.count -> true,
+        i >= 64 || i >= projections.rows.length || !projections.rows[i].used -> false,
+        _ -> complete(projections, i + 1)
+    }
+}

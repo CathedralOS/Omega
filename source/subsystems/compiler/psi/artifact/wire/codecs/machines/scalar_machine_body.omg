@@ -3615,6 +3615,7 @@ machine requirements(
 }
 
 machine contract_tail(
+    table: @|inputs|::Table,
     header: @|declaration|::CheckedMachineDeclaration,
     operations: @mutable [ScalarOperation],
     services: u64,
@@ -3643,11 +3644,11 @@ machine contract_tail(
                 // Only the crash axis may carry a guarantee in this profile.
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !crash_promise(bytes, pos, body) -> false,
                 // Published suspension and blocking, then the retained application.
-                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !|callbacks|::read(bytes, pos, header, operations, body, @mutable effects) -> false,
+                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !|callbacks|::read(bytes, pos, header, operations, body, table, @mutable effects) -> false,
                 // Checked service ceiling and no synchronous entries, then optional writes.
                 !service_ceiling(bytes, pos, services, false) || !count_is(bytes, pos, 0) || !published_writes(bytes, pos, locals, body) -> false,
                 !termination_promise(bytes, pos, body) -> false,
-                header.has_specialization && (!body.has_empty_write_frame || body.termination_guaranteed != effects.terminates || declared_mask != effects.crashes) ->
+                header.has_specialization && (!|callbacks|::published(effects.writes, body) || body.termination_guaranteed != effects.terminates || declared_mask != effects.crashes) ->
                     false,
                 // Content claims (empty), then published crash_routes, then the erased and membership lists, requirements and guarantees.
                 !empty_lists(bytes, pos, 1) -> false,
@@ -3996,15 +3997,15 @@ machine signature(
                                 decl.declaration.result_type,
                                 multiplicity.value
                             ) && empty_lists(bytes, pos, 2) && result_origins(bytes, pos, locals, body.record_result.reference, @mutable body.origins)
-                                && contract_tail(@decl.declaration, operations, services, bytes, pos, values, locals, body)
+                                && contract_tail(table, @decl.declaration, operations, services, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
-                            contract_tail(@decl.declaration, operations, services, bytes, pos, values, locals, body)
+                            contract_tail(table, @decl.declaration, operations, services, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
                             body.result = value_decl(qualifications, bytes, pos);
-                            body.result.id != 0 && contract_tail(@decl.declaration, operations, services, bytes, pos, values, locals, body)
+                            body.result.id != 0 && contract_tail(table, @decl.declaration, operations, services, bytes, pos, values, locals, body)
                         },
                         _ -> false
                     }
