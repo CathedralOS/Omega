@@ -391,3 +391,83 @@ public machine cand_retained_review_merge_sorted_slice(
 {
     |brs|::retained_review_merge_sorted_slice(slots, current_count, additions)
 }
+
+public machine cand_decide_occurrence_resolution_slices(
+    occ_plan: |cand|::AdmittedOccurrencePlan,
+    obs: @|cand|::OccurrenceCompileObservation,
+    has_prior: bool,
+    prior: @|cand|::RetainedOccurrenceState,
+    bundled_slots: @[|brs|::RetainedReviewSlot],
+    bundled_count: u64
+) -> u8
+    reaches none
+{
+    |cand|::decide_occurrence_resolution_slices(occ_plan, obs, has_prior, prior, bundled_slots, bundled_count)
+}
+
+public machine cand_run_review_pass_slices(
+    packages: @[|cand|::CandidatePackageDescriptor],
+    root_idx: u64,
+    custody_entries: @[|rs|::SourceCustodyEntry],
+    custody_count: u64,
+    occurrences: @[|cand|::AdmittedOccurrencePlan],
+    occurrence_count: u64,
+    observations: @[|cand|::OccurrenceCompileObservation],
+    has_prior: bool,
+    prior_states: @[|cand|::RetainedOccurrenceState],
+    prior_count: u64,
+    bundled_slots: @[|brs|::RetainedReviewSlot],
+    bundled_count: u64,
+    has_execution_profile: bool,
+    execution_profile_id: u32,
+    retain_source_reviews: bool,
+    reviews_out: @mutable [|rs|::CompilerIssuedPackageReview],
+    reviews_out_count: @mutable u64,
+    states_out: @mutable [|cand|::RetainedOccurrenceState],
+    review_pos_product: @mutable [u64],
+    review_pos_build: @mutable [u64],
+    audit_summaries: @mutable [|occ|::RetainedReviewSummary]
+) -> |cand|::RetainedPassResult
+    reaches none
+{
+    |cand|::run_review_pass_slices(
+        packages,
+        root_idx,
+        custody_entries,
+        custody_count,
+        occurrences,
+        occurrence_count,
+        observations,
+        has_prior,
+        prior_states,
+        prior_count,
+        bundled_slots,
+        bundled_count,
+        has_execution_profile,
+        execution_profile_id,
+        retain_source_reviews,
+        reviews_out,
+        reviews_out_count,
+        states_out,
+        review_pos_product,
+        review_pos_build,
+        audit_summaries
+    )
+}
+
+public machine cand_review_slice_count_for(
+    reviews: @[|rs|::CompilerIssuedPackageReview],
+    count: u64,
+    package_id: u32
+) -> u64 {
+    |rs|::review_slice_count_for(reviews, count, package_id)
+}
+
+public machine cand_review_slice_occurrence(
+    reviews: @[|rs|::CompilerIssuedPackageReview],
+    count: u64,
+    package_id: u32,
+    purpose: u8
+) -> |rs|::OptReviewIndex {
+    |rs|::review_slice_occurrence(reviews, count, package_id, purpose)
+}
