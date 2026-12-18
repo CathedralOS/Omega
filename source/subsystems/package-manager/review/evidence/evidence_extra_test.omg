@@ -985,7 +985,7 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
 
     mutable s_nodes: [u64; 16];
     mutable s_depths: [u64; 16];
-    assert_true(|rce|::validate_structural_scalar_with_scratch(
+    assert_true(|ee|::ev_dir_validate_structural_scalar_with_scratch(
         @scalars[..],
         @empty_segs[..],
         0u64,
@@ -999,7 +999,7 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
     assert_true(|rce|::validate_structural_scalar(@scalars[..], @empty_segs[..], 0u64, 1u64, 0u64) == |rce|::STRUCT_ERR_NESTING_LIMIT);
     mutable short_nodes: [u64; 5];
     mutable short_depths: [u64; 5];
-    assert_true(|rce|::validate_structural_scalar_with_scratch(
+    assert_true(|ee|::ev_dir_validate_structural_scalar_with_scratch(
         @scalars[..],
         @empty_segs[..],
         0u64,
@@ -1010,7 +1010,7 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
         4096u64
     ) == |rce|::STRUCT_ERR_NESTING_LIMIT);
     mutable empty_u64: [u64; 0];
-    assert_true(|rce|::validate_structural_scalar_with_scratch(
+    assert_true(|ee|::ev_dir_validate_structural_scalar_with_scratch(
         @scalars[..],
         @empty_segs[..],
         0u64,
@@ -1036,7 +1036,7 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
     };
     mutable b_nodes: [u64; 16];
     mutable b_depths: [u64; 16];
-    assert_true(|rce|::validate_structural_boolean_with_scratch(
+    assert_true(|ee|::ev_dir_validate_structural_boolean_with_scratch(
         @bools[..],
         @scalars[..],
         @empty_segs[..],
@@ -1050,7 +1050,7 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
         4096u64,
         4096u64
     ) == |rce|::STRUCT_VALID_OK);
-    assert_true(|rce|::validate_structural_boolean_with_scratch(
+    assert_true(|ee|::ev_dir_validate_structural_boolean_with_scratch(
         @bools[..],
         @scalars[..],
         @empty_segs[..],
@@ -1067,7 +1067,7 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
     // Legacy wrapper and empty bool/scalar scratch fail closed.
     assert_true(|rce|::validate_structural_boolean(@bools[..], @scalars[..], @empty_segs[..], 0u64, 1u64, 0u64) == |rce|::STRUCT_ERR_NESTING_LIMIT);
     assert_true(|rce|::validate_structural_boolean(@bools[..], @scalars[..], @empty_segs[..], 11u64, 1u64, 0u64) == |rce|::STRUCT_ERR_NESTING_LIMIT);
-    assert_true(|rce|::validate_structural_boolean_with_scratch(
+    assert_true(|ee|::ev_dir_validate_structural_boolean_with_scratch(
         @bools[..],
         @scalars[..],
         @empty_segs[..],
@@ -1081,6 +1081,15 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
         64u64,
         4096u64
     ) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+
+    // Raw-slice writer facade: positive append and overflow fail-closed check.
+    mutable raw_writer: |enc|::PolicyBinaryWriter = |ee|::ev_dir_writer_new(8u64, 4u64);
+    mutable raw_out: [u8; 8];
+    let chunk4: [u8; 4] = [0x41u8, 0x42u8, 0x43u8, 0x44u8];
+    assert_true(|ee|::ev_dir_writer_push_raw_slice(@mutable raw_writer, @mutable raw_out[..], @chunk4[..]) == |enc|::ENCODE_STATUS_OK);
+    assert_true(raw_writer.byte_offset == 4u64 && raw_out[0u64] == 0x41u8 && raw_out[3u64] == 0x44u8);
+    let chunk5: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+    assert_true(|ee|::ev_dir_writer_push_raw_slice(@mutable raw_writer, @mutable raw_out[..], @chunk5[..]) == |enc|::ENCODE_STATUS_BUFFER_FULL);
 }
 
 machine init_car_shapes_and_fields_loop(
