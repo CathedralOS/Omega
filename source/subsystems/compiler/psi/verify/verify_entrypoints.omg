@@ -2,6 +2,7 @@
 use aspects.omg as asp;
 use refusals.omg as ref;
 use verify.omg as ver;
+use {psi_semantics}/psi_semantics_envelope_part2.omg as semantic_closure;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_publication_records}/checked_program_entry.omg;
 use {psi_publication_records}/published_entry.omg;
@@ -22,6 +23,12 @@ public machine refusal_code(
 }
 
 // verify.omg
+
+public machine verify_semantic_packages(
+    spec: |semantic_closure|::PsiSemanticsPart2ClosureSpec
+) -> bool {
+    |ver|::verify_semantic_packages(spec)
+}
 
 public machine target_entry(
     target: @[u8]

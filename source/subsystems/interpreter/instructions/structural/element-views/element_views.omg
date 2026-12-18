@@ -1,9 +1,11 @@
 // 1:1 Omega port of
 // source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/element_views.rs.
 
-public const ACCESS_OWNED: u8 = 0u8;
-public const ACCESS_SHARED_BORROW: u8 = 1u8;
-public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+use {compiler_psi}/runtime_semantics.omg as referent;
+
+public const ACCESS_OWNED: u8 = |referent|::ACCESS_OWNED;
+public const ACCESS_SHARED_BORROW: u8 = |referent|::ACCESS_SHARED_BORROW;
+public const ACCESS_MUTABLE_BORROW: u8 = |referent|::ACCESS_MUTABLE_BORROW;
 public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
 
 public const BACKING_STRUCTURAL: u8 = 0u8;
@@ -52,23 +54,11 @@ public machine access_admits_referent(
     requested: u8,
     source: u8
 ) -> bool {
-    let valid_requested: bool = requested >= ACCESS_SHARED_BORROW && requested <= ACCESS_WRITE_ONLY_BORROW;
-    let valid_source: bool = source >= ACCESS_SHARED_BORROW && source <= ACCESS_WRITE_ONLY_BORROW;
-    transition (!valid_requested || !valid_source) {
-        true -> false,
-        false -> {
-            transition (requested == source) {
-                true -> true,
-                false -> {
-                    transition (source == ACCESS_MUTABLE_BORROW) {
-                        true -> {
-                            requested == ACCESS_SHARED_BORROW || requested == ACCESS_WRITE_ONLY_BORROW
-                        },
-                        false -> false
-                    }
-                }
-            }
-        }
+    // The original binding supplies the permission ceiling. Write-only
+    // access is an interpreter mode outside the shared/mutable Psi pair.
+    transition requested == ACCESS_WRITE_ONLY_BORROW {
+        true -> source == ACCESS_MUTABLE_BORROW || source == ACCESS_WRITE_ONLY_BORROW,
+        false -> |referent|::borrow_admitted(requested, source)
     }
 }
 
@@ -107,7 +97,7 @@ public machine element_view_subslice(
 ) -> SubsliceResult {
     let len: u64 = element_view_len(view);
     let ws: u64 = view.window_start;
-    transition (start > end || end > len || !access_admits_referent(access, view.access) || ws > U64_MAX_EV - start || ws > U64_MAX_EV - end) {
+    transition !|referent|::subslice_in_bounds(start, end, len) || !access_admits_referent(access, view.access) || ws > U64_MAX_EV - start || ws > U64_MAX_EV - end {
         true -> SubsliceResult { ok: false, view: view },
         false ->
             SubsliceResult {

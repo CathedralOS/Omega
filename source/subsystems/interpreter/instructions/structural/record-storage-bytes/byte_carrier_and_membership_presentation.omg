@@ -5,10 +5,12 @@
 //   - source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_array.rs
 //   - source-rust/subsystems/compiler/psi/semantics/src/descriptors/membership_presentations.rs
 
-public const FIELD_CARRIER_BOOLEAN: u8 = 0u8;
-public const FIELD_CARRIER_INTEGER: u8 = 1u8;
-public const FIELD_CARRIER_BOUNDED_INTEGER: u8 = 2u8;
-public const FIELD_CARRIER_OTHER: u8 = 3u8;
+use {compiler_psi}/runtime_semantics.omg as carriers;
+
+public const FIELD_CARRIER_BOOLEAN: u8 = |carriers|::LEAF_BOOL;
+public const FIELD_CARRIER_INTEGER: u8 = |carriers|::LEAF_INT;
+public const FIELD_CARRIER_BOUNDED_INTEGER: u8 = |carriers|::LEAF_BOUNDED_INT;
+public const FIELD_CARRIER_OTHER: u8 = |carriers|::LEAF_OTHER;
 
 public const SHAPE_FIXED_ARRAY: u8 = 0u8;
 public const SHAPE_PRIMITIVE_SCALAR: u8 = 1u8;
@@ -66,7 +68,7 @@ public machine fits_byte_carrier_layout_at(
 ) -> bool
     reaches none
 {
-    (byte_offset <= byte_extent) && (layout_size <= (byte_extent - byte_offset))
+    |carriers|::byte_carrier_fits_at(layout_size, byte_offset, byte_extent)
 }
 
 // Mirrors `byte_carriers::leaf_scalar_carriers`: returns byte size (> 0) or 0 if invalid.
@@ -75,18 +77,9 @@ public machine leaf_scalar_carrier_byte_size(
 ) -> u64
     reaches none
 {
-    match field_spec.is_erased {
+    match field_spec.is_erased || (field_spec.carrier_kind != FIELD_CARRIER_BOOLEAN && !field_spec.has_known_bit_width) {
         true -> 0u64,
-        false ->
-            match field_spec.carrier_kind == FIELD_CARRIER_BOOLEAN {
-                true -> 1u64,
-                false ->
-                    match (field_spec.carrier_kind == FIELD_CARRIER_INTEGER || field_spec.carrier_kind == FIELD_CARRIER_BOUNDED_INTEGER) && field_spec.has_known_bit_width
-                            && field_spec.bit_width > 0u64 && ((field_spec.bit_width % 8u64) == 0u64) {
-                        true -> field_spec.bit_width / 8u64,
-                        false -> 0u64
-                    }
-            }
+        false -> |carriers|::leaf_scalar_byte_width(field_spec.carrier_kind, field_spec.bit_width)
     }
 }
 

@@ -2845,7 +2845,7 @@ public machine write_place_le_scalar(
     let is_unsigned: bool = scalar_value.tag == |vals|::VAL_INT && scalar_value.sign == |places|::INT_WIRE_UNSIGNED;
     let is_address: bool = scalar_value.sign == |places|::INT_WIRE_ADDRESS;
     let write_width: u64 = |bs_write|::write_width_for_bits(is_unsigned, is_address, scalar_value.width_bits as u64);
-    transition write_width == 0u64 || claimed_length != binding.len || byte_index > claimed_length || write_width > claimed_length - byte_index {
+    transition claimed_length != binding.len || !|bs_write|::byte_access_in_bounds(write_width, byte_index, claimed_length) {
         true -> false,
         false -> store_le_bytes(vm, binding, byte_index, write_width, scalar_value.lo)
     }
@@ -2862,7 +2862,7 @@ machine store_le_bytes(
         true -> false,
         false -> {
             let empty_window: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-            let encoded: |bs_write|::ByteWriteResult = |bs_write|::apply_le_byte_write(empty_window, write_width, write_width, 0u64, write_width, bits);
+            let encoded: |bs_write|::ByteWriteResult = |bs_write|::encode_le_lanes(empty_window, 0u64, write_width, bits);
             transition encoded.ok {
                 false -> false,
                 true -> commit_le_bytes_loop(vm, binding, byte_index, @encoded.bytes, write_width, 0u64)

@@ -263,6 +263,16 @@ public machine test_byte_carrier_layout_sorted_array_path_and_membership_present
     assert_true(!|bcmp|::validate_byte_carrier_fields(@valid_fields[..], 3u64, 9u64));
     assert_true(|bcmp|::fits_byte_carrier_layout_at(4u64, 12u64, 16u64));
     assert_true(!|bcmp|::fits_byte_carrier_layout_at(5u64, 12u64, 16u64));
+    assert_true(!|bcmp|::fits_byte_carrier_layout_at(18446744073709551615u64, 1u64, 18446744073709551615u64));
+    let unknown: |bcmp|::ByteCarrierFieldSpec = |bcmp|::ByteCarrierFieldSpec {
+        bit_width: 32u64,
+        byte_offset: 0u64,
+        is_erased: false,
+        carrier_kind: |bcmp|::FIELD_CARRIER_INTEGER,
+        has_known_bit_width: false,
+        logical_matches_stored: true
+    };
+    assert_true(|bcmp|::leaf_scalar_carrier_byte_size(unknown) == 0u64);
 
     let non_byte_field: [|bcmp|::ByteCarrierFieldSpec; 1] = [|bcmp|::ByteCarrierFieldSpec { is_erased: false, carrier_kind: |bcmp|::FIELD_CARRIER_INTEGER, has_known_bit_width: true, bit_width: 13u64, logical_matches_stored: true, byte_offset: 0u64 }];
     assert_true(!|bcmp|::validate_byte_carrier_fields(@non_byte_field[..], 1u64, 8u64));

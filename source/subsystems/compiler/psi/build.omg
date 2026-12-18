@@ -8,6 +8,9 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_psi" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics/access/referent" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics/descriptors/membership-presentations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics/scalars/byte-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
