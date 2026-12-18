@@ -404,6 +404,42 @@ fn repeated_range_test_routes_exhaustion_to_return_and_short_ranges_to_scalar() 
         conditional(&fragment, 3).when_taken_block,
         SelectedBlockId(5)
     );
+    let latch = conditional(&fragment, 4);
+    assert_eq!(latch.predicate, Predicate::U64LessThanV1);
+    assert_eq!(latch.when_taken_block, SelectedBlockId(1));
+    assert_eq!(latch.when_fallthrough_block, SelectedBlockId(5));
+    assert_eq!(latch.when_taken_edge, latch.when_fallthrough_edge);
+    assert_eq!(
+        fragment.blocks[4].instructions[0].bytes,
+        [add_imm(3, 3, 1).to_le_bytes(), range.to_le_bytes()].concat()
+    );
+}
+
+#[test]
+fn rotated_counter_keeps_the_unsigned_cutoff_even_when_the_stride_skips_it() {
+    let update = add_imm(3, 3, 64);
+    let compare = compare_immediate(3, 964);
+    let exit = If(Predicate::U64GreaterOrEqualV1, 2);
+    let fragment = placed(&[(&[compare], exit), (&[update], Jump(0)), (&[], Return)]);
+    let latch = conditional(&fragment, 1);
+    assert_eq!(latch.predicate, Predicate::U64LessThanV1);
+    assert_eq!(latch.byte_displacement, -8);
+    assert_eq!(latch.when_taken_block, SelectedBlockId(1));
+    assert_eq!(
+        fragment.blocks[1].instructions[0].bytes,
+        [update.to_le_bytes(), compare.to_le_bytes()].concat()
+    );
+    for (header, arithmetic) in [
+        (&[add_imm(5, 5, 1), compare][..], update),
+        (&[compare][..], add_imm(5, 5, 1)),
+        (&[compare][..], add_imm(3, 5, 1)),
+    ] {
+        let fragment = placed(&[(header, exit), (&[arithmetic], Jump(0)), (&[], Return)]);
+        assert!(matches!(
+            fragment.blocks[1].instructions[1].branch.as_deref(),
+            Some(Branch::Jump(_))
+        ));
+    }
 }
 
 #[test]

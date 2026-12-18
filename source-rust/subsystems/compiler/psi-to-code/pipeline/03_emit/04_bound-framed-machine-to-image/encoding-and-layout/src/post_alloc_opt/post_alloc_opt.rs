@@ -115,8 +115,7 @@ pub(crate) fn optimize_function_fragment(
                     scratch,
                 );
             }
-            changed |=
-                aarch64_control::rotate_register_tests(fragment, context.controls, &successors);
+            changed |= aarch64_control::rotate_loop_tests(fragment, context.controls, &successors);
             if let Some(contracts) = context.contracts {
                 changed |= aarch64_arguments::shorten_tail_copies(fragment, contracts);
             }

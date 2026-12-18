@@ -2,7 +2,7 @@
 //! physical registers are both available. Preserve the original Psi edges.
 //! Placement patches the physical destinations after byte removal.
 
-use super::aarch64_decode::{REG_FLAGS, decode_aarch64, read_u32_le};
+use super::aarch64_decode::{REG_FLAGS, decode_aarch64, match_add_sub_imm64, read_u32_le};
 use super::spill_reload::SuccessorGraph;
 use super::{ForeignSiteSet, is_region_eligible};
 use crate::pgo_layout::ResolvedControls;
@@ -278,16 +278,59 @@ fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) -> b
     redirected
 }
 
-/// A loop headed by a register test alone can repeat that test at the latch.
-/// The original guard still rejects zero trips. The latch now branches directly
-/// to the body and falls through to the adjacent exit. Both paths still take
-/// the original unconditional Psi edge. Neither CBZ nor CBNZ modifies NZCV.
-pub(super) fn rotate_register_tests(
+fn inert(row: &Row) -> bool {
+    row.bytes.is_empty()
+        && row.branch.is_none()
+        && matches!(row.control, Control::None)
+        && row.internal_machine_fixup.is_none()
+        && row.image_address_fixup.is_none()
+        && row.normalized_foreign_call_fixup.is_none()
+}
+
+/// A compare-only header can repeat its exact comparison at the end of the
+/// counter update. Both paths then see the same NZCV, even for a stride that
+/// steps past the bound. Keep the branch in its own row for PC-relative patching.
+fn append_counter_test(header: &Block, body: &mut [Row], sites: &ForeignSiteSet) -> bool {
+    let Some((compare, _)) = guard(header) else {
+        return false;
+    };
+    if !header.instructions[..header.instructions.len() - 2]
+        .iter()
+        .all(inert)
+    {
+        return false;
+    }
+    let Some(update) = body.iter_mut().rev().find(|row| !inert(row)) else {
+        return false;
+    };
+    if !is_region_eligible(update, Architecture::Aarch64, sites) {
+        return false;
+    }
+    let Some(counter) = read_u32_le(&update.bytes).and_then(match_add_sub_imm64) else {
+        return false;
+    };
+    if counter.rd == REGISTER
+        || counter.rd != counter.rn
+        || counter.delta == 0
+        || decode_aarch64(compare).reads & (1 << counter.rd) == 0
+    {
+        return false;
+    }
+    update.bytes.extend_from_slice(&compare.to_le_bytes());
+    true
+}
+
+/// Repeat a test-only loop header at the latch. The original guard rejects
+/// zero trips. The latch branches directly to the body and falls through to
+/// the adjacent exit. Both paths still take the original unconditional Psi
+/// edge. CBZ and CBNZ leave flags intact, and ordinary CMP reproduces them.
+pub(super) fn rotate_loop_tests(
     fragment: &mut FunctionFragment,
     controls: &mut ResolvedControls,
     successors: &SuccessorGraph,
 ) -> bool {
     let mut backedges = Vec::new();
+    let mut sites = ForeignSiteSet::default();
     for index in 1..fragment.blocks.len().saturating_sub(1) {
         let &[target] = successors.of(index) else {
             continue;
@@ -300,22 +343,17 @@ pub(super) fn rotate_register_tests(
         let Some((test, prefix)) = header.instructions.split_last() else {
             continue;
         };
-        // Allocation can leave zero-width rows for coalesced entry copies.
-        // The header must execute no work other than the register test.
-        if prefix.iter().any(|row| {
-            !row.bytes.is_empty()
-                || row.branch.is_some()
-                || !matches!(row.control, Control::None)
-                || row.internal_machine_fixup.is_some()
-                || row.image_address_fixup.is_some()
-                || row.normalized_foreign_call_fixup.is_some()
-        }) {
+        let Some(word) = read_u32_le(&test.bytes) else {
             continue;
-        }
+        };
         let first_body_block = earlier
             .get(target as usize + 1)
             .map_or(body.block, |block| block.block);
-        let Some(latch) = body.instructions.last_mut() else {
+        let register_test = word & 0x7e00_0000 == 0x3400_0000;
+        if !register_test {
+            sites.populate_from_rows(&body.instructions);
+        }
+        let Some((latch, updates)) = body.instructions.split_last_mut() else {
             continue;
         };
         let (Some(Branch::Conditional(condition)), Some(Branch::Jump(jump))) =
@@ -326,8 +364,9 @@ pub(super) fn rotate_register_tests(
         if jump.target_block != header.block
             || condition.when_taken_block != exit.block
             || condition.when_fallthrough_block != first_body_block
-            || condition.decoded_register_reads.len() != 1
-            || !read_u32_le(&test.bytes).is_some_and(|word| word & 0x7e00_0000 == 0x3400_0000)
+            || (register_test
+                && (condition.decoded_register_reads.len() != 1 || !prefix.iter().all(inert)))
+            || (!register_test && word & 0xff00_0010 != 0x5400_0000)
             || latch.bytes.len() != 4
             || latch.internal_machine_fixup.is_some()
             || latch.image_address_fixup.is_some()
@@ -346,6 +385,9 @@ pub(super) fn rotate_register_tests(
             || template.footprint.register_reads != condition.decoded_register_reads
             || template.footprint.encoded != condition.decoded_effects
         {
+            continue;
+        }
+        if !register_test && !append_counter_test(header, updates, &sites) {
             continue;
         }
         let mut backedge = condition.clone();
