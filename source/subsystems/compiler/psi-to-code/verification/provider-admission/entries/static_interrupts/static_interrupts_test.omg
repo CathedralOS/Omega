@@ -1334,3 +1334,661 @@ public machine test_unbounded_pre_install_reachability_csr()
         @mutable queue[..]
     ) == |si|::SI_ERR_INVALID_CFG);
 }
+
+public machine test_unbounded_admit_static_interrupts()
+    satisfies StaticInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 48 boundaries (>16), 48 ops (>32), 48 reached (>32), 24 registrations (>16),
+    // 48 callbacks (>32), 24 helpers (>16), 24 proposals (>16), 24 occurrences (>16),
+    // 24 registrars (>16), 24 binders (>16).
+    mutable bounds: [|si|::BoundaryDecl; 48];
+    mutable operations: [|si|::ModuleOperation; 48];
+    mutable reached: [|si|::OperationSite; 48];
+    mutable registrations: [|si|::CheckedRegistration; 24];
+    mutable callbacks: [|si|::CheckedCallback; 48];
+    mutable helpers: [|si|::AdmittedHelperRow; 24];
+    mutable proposals: [|si|::InstalledInterruptProposal; 24];
+    mutable occurrences: [|si|::RetainedOccurrence; 24];
+    mutable registrars: [|si|::SelectedRegistrar; 24];
+    mutable binders: [|si|::RegistrarBinder; 24];
+    fill_48_admit_fixture(
+        0u64,
+        @mutable bounds[..],
+        @mutable operations[..],
+        @mutable reached[..],
+        @mutable registrations[..],
+        @mutable callbacks[..],
+        @mutable helpers[..],
+        @mutable proposals[..],
+        @mutable occurrences[..],
+        @mutable registrars[..],
+        @mutable binders[..]
+    );
+
+    // 1. Strictly-sorted zero-scratch fast path.
+    mutable empty_bound_idx: [|si|::SiKeyIndex; 0];
+    mutable empty_reached_scratch: [|si|::OperationSite; 0];
+    mutable empty_covered_scratch: [|si|::OperationSite; 0];
+    mutable empty_op_idx: [|si|::SiSiteIndex; 0];
+    mutable empty_reg_idx: [|si|::SiSiteIndex; 0];
+    mutable empty_cb_idx: [|si|::SiCallbackIndex; 0];
+    mutable apps_out: [u64; 24];
+    mutable placements_out: [u64; 24];
+
+    let sorted_summary: |si|::UnboundedAdmitSummary = |si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        false,
+        @reached[..],
+        @bounds[..],
+        @operations[..],
+        @registrations[..],
+        @callbacks[..],
+        @helpers[..],
+        @proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable empty_bound_idx[..],
+        @mutable empty_reached_scratch[..],
+        @mutable empty_covered_scratch[..],
+        @mutable empty_op_idx[..],
+        @mutable empty_reg_idx[..],
+        @mutable empty_cb_idx[..],
+        @mutable apps_out[..],
+        @mutable placements_out[..]
+    );
+    require_true(sorted_summary.status == |si|::SI_OK && !sorted_summary.empty_fast_path && sorted_summary.admitted_count == 24u64);
+    require_true(verify_24_admitted_outputs(@apps_out[..], @placements_out[..], 0u64));
+
+    // 2. Reversed (unsorted) inputs exercise O(N log N) heapsort index paths and agree bit-for-bit.
+    mutable rev_bounds: [|si|::BoundaryDecl; 48];
+    mutable rev_ops: [|si|::ModuleOperation; 48];
+    mutable rev_reached: [|si|::OperationSite; 48];
+    mutable rev_regs: [|si|::CheckedRegistration; 24];
+    mutable rev_cbs: [|si|::CheckedCallback; 48];
+    mutable rev_helpers: [|si|::AdmittedHelperRow; 24];
+    mutable rev_proposals: [|si|::InstalledInterruptProposal; 24];
+    reverse_48_admit_tables(
+        0u64,
+        @bounds[..],
+        @operations[..],
+        @reached[..],
+        @callbacks[..],
+        @mutable rev_bounds[..],
+        @mutable rev_ops[..],
+        @mutable rev_reached[..],
+        @mutable rev_cbs[..]
+    );
+    reverse_24_admit_tables(0u64, @registrations[..], @helpers[..], @proposals[..], @mutable rev_regs[..], @mutable rev_helpers[..], @mutable rev_proposals[..]);
+
+    mutable bound_idx_scratch: [|si|::SiKeyIndex; 48];
+    mutable reached_scratch: [|si|::OperationSite; 48];
+    mutable covered_scratch: [|si|::OperationSite; 24];
+    mutable op_idx_scratch: [|si|::SiSiteIndex; 48];
+    mutable reg_idx_scratch: [|si|::SiSiteIndex; 24];
+    mutable cb_idx_scratch: [|si|::SiCallbackIndex; 48];
+    mutable apps_unsorted: [u64; 24];
+    mutable placements_unsorted: [u64; 24];
+
+    let unsorted_summary: |si|::UnboundedAdmitSummary = |si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        false,
+        @rev_reached[..],
+        @rev_bounds[..],
+        @rev_ops[..],
+        @rev_regs[..],
+        @rev_cbs[..],
+        @rev_helpers[..],
+        @rev_proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable bound_idx_scratch[..],
+        @mutable reached_scratch[..],
+        @mutable covered_scratch[..],
+        @mutable op_idx_scratch[..],
+        @mutable reg_idx_scratch[..],
+        @mutable cb_idx_scratch[..],
+        @mutable apps_unsorted[..],
+        @mutable placements_unsorted[..]
+    );
+    require_true(unsorted_summary.status == |si|::SI_OK && !unsorted_summary.empty_fast_path && unsorted_summary.admitted_count == 24u64);
+    require_true(verify_24_admitted_outputs(@apps_unsorted[..], @placements_unsorted[..], 0u64));
+
+    // 3. Empty fast path (no helpers, no proposals, no reached registrations).
+    let no_helpers: [|si|::AdmittedHelperRow; 0] = [];
+    let no_proposals: [|si|::InstalledInterruptProposal; 0] = [];
+    let no_reached: [|si|::OperationSite; 0] = [];
+    let empty_summary: |si|::UnboundedAdmitSummary = |si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        false,
+        @no_reached[..],
+        @bounds[..],
+        @operations[..],
+        @registrations[..],
+        @callbacks[..],
+        @no_helpers[..],
+        @no_proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable empty_bound_idx[..],
+        @mutable empty_reached_scratch[..],
+        @mutable empty_covered_scratch[..],
+        @mutable empty_op_idx[..],
+        @mutable empty_reg_idx[..],
+        @mutable empty_cb_idx[..],
+        @mutable apps_out[..],
+        @mutable placements_out[..]
+    );
+    require_true(empty_summary.status == |si|::SI_OK && empty_summary.empty_fast_path && empty_summary.admitted_count == 0u64);
+
+    // 4. Negative twins.
+    // 4a. Program PSI mismatch.
+    require_true(|si|::admit_static_interrupts_unbounded(
+        900u64,
+        901u64,
+        1u64,
+        false,
+        @reached[..],
+        @bounds[..],
+        @operations[..],
+        @registrations[..],
+        @callbacks[..],
+        @helpers[..],
+        @proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable empty_bound_idx[..],
+        @mutable empty_reached_scratch[..],
+        @mutable empty_covered_scratch[..],
+        @mutable empty_op_idx[..],
+        @mutable empty_reg_idx[..],
+        @mutable empty_cb_idx[..],
+        @mutable apps_out[..],
+        @mutable placements_out[..]
+    ).status == |si|::SI_ERR_PROGRAM_MISMATCH);
+
+    // 4b. Wasm unsupported when interrupts are active.
+    require_true(|si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        true,
+        @reached[..],
+        @bounds[..],
+        @operations[..],
+        @registrations[..],
+        @callbacks[..],
+        @helpers[..],
+        @proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable empty_bound_idx[..],
+        @mutable empty_reached_scratch[..],
+        @mutable empty_covered_scratch[..],
+        @mutable empty_op_idx[..],
+        @mutable empty_reg_idx[..],
+        @mutable empty_cb_idx[..],
+        @mutable apps_out[..],
+        @mutable placements_out[..]
+    ).status == |si|::SI_ERR_WASM_UNSUPPORTED);
+
+    // 4c. Duplicate operation (sorted zero-scratch fast path).
+    mutable dup_sorted_ops: [|si|::ModuleOperation; 48] = operations;
+    dup_sorted_ops[5u64] = dup_sorted_ops[4u64];
+    require_true(|si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        false,
+        @reached[..],
+        @bounds[..],
+        @dup_sorted_ops[..],
+        @registrations[..],
+        @callbacks[..],
+        @helpers[..],
+        @proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable empty_bound_idx[..],
+        @mutable empty_reached_scratch[..],
+        @mutable empty_covered_scratch[..],
+        @mutable empty_op_idx[..],
+        @mutable empty_reg_idx[..],
+        @mutable empty_cb_idx[..],
+        @mutable apps_out[..],
+        @mutable placements_out[..]
+    ).status == |si|::SI_ERR_DUPLICATE_OPERATION);
+
+    // 4d. Duplicate registration on unsorted path.
+    mutable dup_regs: [|si|::CheckedRegistration; 24] = rev_regs;
+    dup_regs[19u64] = dup_regs[3u64];
+    require_true(|si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        false,
+        @rev_reached[..],
+        @rev_bounds[..],
+        @rev_ops[..],
+        @dup_regs[..],
+        @rev_cbs[..],
+        @rev_helpers[..],
+        @rev_proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable bound_idx_scratch[..],
+        @mutable reached_scratch[..],
+        @mutable covered_scratch[..],
+        @mutable op_idx_scratch[..],
+        @mutable reg_idx_scratch[..],
+        @mutable cb_idx_scratch[..],
+        @mutable apps_unsorted[..],
+        @mutable placements_unsorted[..]
+    ).status == |si|::SI_ERR_DUPLICATE_REGISTRATION);
+
+    // 4e. Duplicate callback on unsorted path.
+    mutable dup_cbs: [|si|::CheckedCallback; 48] = rev_cbs;
+    dup_cbs[40u64] = dup_cbs[2u64];
+    require_true(|si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        false,
+        @rev_reached[..],
+        @rev_bounds[..],
+        @rev_ops[..],
+        @rev_regs[..],
+        @dup_cbs[..],
+        @rev_helpers[..],
+        @rev_proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable bound_idx_scratch[..],
+        @mutable reached_scratch[..],
+        @mutable covered_scratch[..],
+        @mutable op_idx_scratch[..],
+        @mutable reg_idx_scratch[..],
+        @mutable cb_idx_scratch[..],
+        @mutable apps_unsorted[..],
+        @mutable placements_unsorted[..]
+    ).status == |si|::SI_ERR_DUPLICATE_CALLBACK);
+
+    // 4f. Duplicate application / placement in proposals.
+    mutable dup_proposals: [|si|::InstalledInterruptProposal; 24] = proposals;
+    dup_proposals[23u64] = dup_proposals[0u64];
+    require_true(|si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        false,
+        @reached[..],
+        @bounds[..],
+        @operations[..],
+        @registrations[..],
+        @callbacks[..],
+        @helpers[..],
+        @dup_proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable empty_bound_idx[..],
+        @mutable empty_reached_scratch[..],
+        @mutable empty_covered_scratch[..],
+        @mutable empty_op_idx[..],
+        @mutable empty_reg_idx[..],
+        @mutable empty_cb_idx[..],
+        @mutable apps_out[..],
+        @mutable placements_out[..]
+    ).status == |si|::SI_ERR_DUPLICATE_APP_OR_PLACEMENT);
+
+    // 4g. Missing reached handler when one proposal is omitted.
+    require_true(|si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        false,
+        @reached[..],
+        @bounds[..],
+        @operations[..],
+        @registrations[..],
+        @callbacks[..],
+        @helpers[..],
+        @proposals[0u64..23u64],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable empty_bound_idx[..],
+        @mutable empty_reached_scratch[..],
+        @mutable empty_covered_scratch[..],
+        @mutable empty_op_idx[..],
+        @mutable empty_reg_idx[..],
+        @mutable empty_cb_idx[..],
+        @mutable apps_out[..],
+        @mutable placements_out[..]
+    ).status == |si|::SI_ERR_MISSING_REACHED_HANDLER);
+
+    // 4h. Undersized op_idx_scratch on unsorted operations fails closed with SI_ERR_CAPACITY.
+    require_true(|si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        false,
+        @rev_reached[..],
+        @rev_bounds[..],
+        @rev_ops[..],
+        @rev_regs[..],
+        @rev_cbs[..],
+        @rev_helpers[..],
+        @rev_proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable bound_idx_scratch[..],
+        @mutable reached_scratch[..],
+        @mutable covered_scratch[..],
+        @mutable op_idx_scratch[0u64..32u64],
+        @mutable reg_idx_scratch[..],
+        @mutable cb_idx_scratch[..],
+        @mutable apps_unsorted[..],
+        @mutable placements_unsorted[..]
+    ).status == |si|::SI_ERR_CAPACITY);
+
+    // 4i. Undersized admitted_apps_out (16 < 24) fails closed with SI_ERR_CAPACITY.
+    require_true(|si|::admit_static_interrupts_unbounded(
+        900u64,
+        900u64,
+        1u64,
+        false,
+        @reached[..],
+        @bounds[..],
+        @operations[..],
+        @registrations[..],
+        @callbacks[..],
+        @helpers[..],
+        @proposals[..],
+        @occurrences[..],
+        @registrars[..],
+        @binders[..],
+        @mutable empty_bound_idx[..],
+        @mutable empty_reached_scratch[..],
+        @mutable empty_covered_scratch[..],
+        @mutable empty_op_idx[..],
+        @mutable empty_reg_idx[..],
+        @mutable empty_cb_idx[..],
+        @mutable apps_out[0u64..16u64],
+        @mutable placements_out[..]
+    ).status == |si|::SI_ERR_CAPACITY);
+
+    machine fill_48_admit_fixture(
+        entry_index: u64,
+        dest_bounds: @mutable [|si|::BoundaryDecl],
+        dest_ops: @mutable [|si|::ModuleOperation],
+        dest_reached: @mutable [|si|::OperationSite],
+        dest_regs: @mutable [|si|::CheckedRegistration],
+        dest_cbs: @mutable [|si|::CheckedCallback],
+        dest_helpers: @mutable [|si|::AdmittedHelperRow],
+        dest_proposals: @mutable [|si|::InstalledInterruptProposal],
+        dest_occurrences: @mutable [|si|::RetainedOccurrence],
+        dest_registrars: @mutable [|si|::SelectedRegistrar],
+        dest_binders: @mutable [|si|::RegistrarBinder]
+    )
+        reaches none
+        requires dest_bounds.length == 48u64
+        requires dest_ops.length == 48u64
+        requires dest_reached.length == 48u64
+        requires dest_regs.length == 24u64
+        requires dest_cbs.length == 48u64
+        requires dest_helpers.length == 24u64
+        requires dest_proposals.length == 24u64
+        requires dest_occurrences.length == 24u64
+        requires dest_registrars.length == 24u64
+        requires dest_binders.length == 24u64
+        requires entry_index <= 24u64
+        terminates by 24u64 - entry_index
+    {
+        transition entry_index < 24u64 {
+            false -> {},
+            true -> {
+                let installer_boundary: u64 = 1000u64 + entry_index * 2u64;
+                let helper_boundary: u64 = 1000u64 + entry_index * 2u64 + 1u64;
+                let registrar_boundary: u64 = 5000u64 + entry_index;
+                let registrar_app_id: u64 = 6000u64 + entry_index;
+                let application_index: u64 = 7000u64 + entry_index;
+                let machine_id: u64 = 10u64 + entry_index;
+                let install_op_id: u64 = 1u64;
+                let helper_op_id: u64 = 2u64;
+
+                dest_bounds[entry_index * 2u64] = |si|::BoundaryDecl {
+                    boundary_id: installer_boundary,
+                    static_interrupt_op: |si|::SI_OP_INSTALL,
+                    policy_allowed: true,
+                    in_catalog: true
+                };
+                dest_bounds[entry_index * 2u64 + 1u64] = |si|::BoundaryDecl {
+                    boundary_id: helper_boundary,
+                    static_interrupt_op: |si|::SI_OP_READ_VECTOR,
+                    policy_allowed: true,
+                    in_catalog: true
+                };
+
+                dest_ops[entry_index * 2u64] = |si|::ModuleOperation {
+                    machine_id: machine_id,
+                    operation_id: install_op_id,
+                    kind: |si|::OP_KIND_BOUNDARY_CALL,
+                    boundary_id: installer_boundary
+                };
+                dest_ops[entry_index * 2u64 + 1u64] = |si|::ModuleOperation {
+                    machine_id: machine_id,
+                    operation_id: helper_op_id,
+                    kind: |si|::OP_KIND_BOUNDARY_CALL,
+                    boundary_id: helper_boundary
+                };
+
+                dest_reached[entry_index * 2u64] = |si|::OperationSite { machine_id: machine_id, operation_id: install_op_id };
+                dest_reached[entry_index * 2u64 + 1u64] = |si|::OperationSite { machine_id: machine_id, operation_id: helper_op_id };
+
+                dest_helpers[entry_index] = |si|::AdmittedHelperRow {
+                    machine_id: machine_id,
+                    operation_id: helper_op_id,
+                    kind: |si|::SI_OP_READ_VECTOR
+                };
+
+                dest_regs[entry_index] = |si|::CheckedRegistration {
+                    machine_id: machine_id,
+                    operation_id: install_op_id,
+                    installer_boundary: installer_boundary,
+                    registrar_boundary: registrar_boundary,
+                    registrar_app_id: registrar_app_id
+                };
+
+                // Reached callback matching proposal `entry_index`.
+                dest_cbs[entry_index] = |si|::CheckedCallback {
+                    machine_id: machine_id,
+                    operation_id: install_op_id,
+                    application_index: application_index,
+                    entry_admitted: true,
+                    registrar_machine: machine_id,
+                    registrar_op: install_op_id,
+                    static_machine_ordinal: 100u64 + entry_index,
+                    requirement: 200u64 + entry_index,
+                    body_contract: 300u64 + entry_index
+                };
+                // Unreached extra callback (machine_id >= 200) pushing callbacks above MAX_CALLBACKS=32.
+                dest_cbs[24u64 + entry_index] = |si|::CheckedCallback {
+                    machine_id: 200u64 + entry_index,
+                    operation_id: 9u64,
+                    application_index: 9000u64 + entry_index,
+                    entry_admitted: true,
+                    registrar_machine: 200u64 + entry_index,
+                    registrar_op: 9u64,
+                    static_machine_ordinal: 400u64 + entry_index,
+                    requirement: 500u64 + entry_index,
+                    body_contract: 600u64 + entry_index
+                };
+
+                dest_occurrences[entry_index] = |si|::RetainedOccurrence {
+                    present: true,
+                    application_index: application_index,
+                    terminal_operation: install_op_id,
+                    callback_thunk_identity: 8000u64 + entry_index,
+                    boundary_entry_plan: 8100u64 + entry_index,
+                    entry_parameters_hash: 8200u64 + entry_index,
+                    thunk_entry: 1u64,
+                    custody_ok: true
+                };
+
+                dest_registrars[entry_index] = |si|::SelectedRegistrar {
+                    present: true,
+                    boundary_id: registrar_boundary,
+                    application_id: registrar_app_id,
+                    commitment: 8300u64 + entry_index,
+                    plan_id: 8400u64 + entry_index,
+                    expected_geometry_hash: 8500u64 + entry_index
+                };
+
+                dest_binders[entry_index] = |si|::RegistrarBinder {
+                    registrar_boundary: registrar_boundary,
+                    registrar_app_id: registrar_app_id,
+                    static_machine_ordinal: 100u64 + entry_index,
+                    requirement_identity: 200u64 + entry_index,
+                    binder_id: 8600u64 + entry_index,
+                    requirement_id: 8700u64 + entry_index,
+                    invokes_synchronously: true
+                };
+
+                dest_proposals[entry_index] = |si|::InstalledInterruptProposal {
+                    machine_id: machine_id,
+                    operation_id: install_op_id,
+                    placement_index: entry_index,
+                    callback_caller_psi: 900u64,
+                    callback_thunk_placement: entry_index,
+                    callback_thunk_identity: 8000u64 + entry_index,
+                    application_index: application_index,
+                    static_machine_ordinal: 100u64 + entry_index,
+                    canonical_requirement_overload: 200u64 + entry_index,
+                    contract_commitment: 300u64 + entry_index,
+                    boundary_entry_plan: 8100u64 + entry_index,
+                    entry_parameters_hash: 8200u64 + entry_index,
+                    materialization: |si|::Materialization {
+                        present: true,
+                        registrar_app_id: registrar_app_id,
+                        registrar_commitment: 8300u64 + entry_index,
+                        registrar_plan_id: 8400u64 + entry_index,
+                        binder_id: 8600u64 + entry_index,
+                        requirement_id: 8700u64 + entry_index,
+                        registrar_invokes_callback: true,
+                        destination_geometry_hash: 8500u64 + entry_index
+                    }
+                };
+
+                fill_48_admit_fixture(
+                    entry_index + 1u64,
+                    dest_bounds,
+                    dest_ops,
+                    dest_reached,
+                    dest_regs,
+                    dest_cbs,
+                    dest_helpers,
+                    dest_proposals,
+                    dest_occurrences,
+                    dest_registrars,
+                    dest_binders
+                )
+            }
+        }
+    }
+
+    machine reverse_48_admit_tables(
+        row_index: u64,
+        src_bounds: @[|si|::BoundaryDecl],
+        src_ops: @[|si|::ModuleOperation],
+        src_reached: @[|si|::OperationSite],
+        src_cbs: @[|si|::CheckedCallback],
+        dst_bounds: @mutable [|si|::BoundaryDecl],
+        dst_ops: @mutable [|si|::ModuleOperation],
+        dst_reached: @mutable [|si|::OperationSite],
+        dst_cbs: @mutable [|si|::CheckedCallback]
+    )
+        reaches none
+        requires src_bounds.length == 48u64 && dst_bounds.length == 48u64
+        requires src_ops.length == 48u64 && dst_ops.length == 48u64
+        requires src_reached.length == 48u64 && dst_reached.length == 48u64
+        requires src_cbs.length == 48u64 && dst_cbs.length == 48u64
+        requires row_index <= 48u64
+        terminates by 48u64 - row_index
+    {
+        transition row_index < 48u64 {
+            false -> {},
+            true -> {
+                let src_pos: u64 = 47u64 - row_index;
+                dst_bounds[row_index] = src_bounds[src_pos];
+                dst_ops[row_index] = src_ops[src_pos];
+                dst_reached[row_index] = src_reached[src_pos];
+                dst_cbs[row_index] = src_cbs[src_pos];
+                reverse_48_admit_tables(row_index + 1u64, src_bounds, src_ops, src_reached, src_cbs, dst_bounds, dst_ops, dst_reached, dst_cbs)
+            }
+        }
+    }
+
+    machine reverse_24_admit_tables(
+        row_index: u64,
+        src_regs: @[|si|::CheckedRegistration],
+        src_helpers: @[|si|::AdmittedHelperRow],
+        src_proposals: @[|si|::InstalledInterruptProposal],
+        dst_regs: @mutable [|si|::CheckedRegistration],
+        dst_helpers: @mutable [|si|::AdmittedHelperRow],
+        dst_proposals: @mutable [|si|::InstalledInterruptProposal]
+    )
+        reaches none
+        requires src_regs.length == 24u64 && dst_regs.length == 24u64
+        requires src_helpers.length == 24u64 && dst_helpers.length == 24u64
+        requires src_proposals.length == 24u64 && dst_proposals.length == 24u64
+        requires row_index <= 24u64
+        terminates by 24u64 - row_index
+    {
+        transition row_index < 24u64 {
+            false -> {},
+            true -> {
+                let src_pos: u64 = 23u64 - row_index;
+                dst_regs[row_index] = src_regs[src_pos];
+                dst_helpers[row_index] = src_helpers[src_pos];
+                dst_proposals[row_index] = src_proposals[src_pos];
+                reverse_24_admit_tables(row_index + 1u64, src_regs, src_helpers, src_proposals, dst_regs, dst_helpers, dst_proposals)
+            }
+        }
+    }
+
+    machine verify_24_admitted_outputs(
+        apps: @[u64],
+        placements: @[u64],
+        entry_index: u64
+    ) -> bool
+        reaches none
+        requires apps.length == 24u64 && placements.length == 24u64 && entry_index <= 24u64
+        terminates by 24u64 - entry_index
+    {
+        transition entry_index < 24u64 {
+            false -> true,
+            true ->
+                match apps[entry_index] == 7000u64 + entry_index && placements[entry_index] == entry_index {
+                    true -> verify_24_admitted_outputs(apps, placements, entry_index + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
