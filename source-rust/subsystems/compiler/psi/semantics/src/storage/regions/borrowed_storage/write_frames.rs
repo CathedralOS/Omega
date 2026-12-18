@@ -793,14 +793,82 @@ pub fn portable_write_frame_dependency(
     }))
 }
 
+/// Flat CSR argument target mapping per callee formal at a forwarded generic call site.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ForwardedWriteFrameArgTargets {
+    offsets: Vec<u32>,
+    targets: Vec<terminal_psi::WriteFrameTarget<semantic_vocabulary::StructuralFieldId>>,
+}
+
+impl ForwardedWriteFrameArgTargets {
+    pub(crate) fn with_capacity(slot_count: usize, target_count: usize) -> Self {
+        let mut offsets = Vec::with_capacity(slot_count.saturating_add(1));
+        offsets.push(0);
+        Self {
+            offsets,
+            targets: Vec::with_capacity(target_count),
+        }
+    }
+
+    pub(crate) fn push_target(
+        &mut self,
+        target: terminal_psi::WriteFrameTarget<semantic_vocabulary::StructuralFieldId>,
+    ) {
+        self.targets.push(target);
+    }
+
+    pub(crate) fn finish_slot(&mut self) -> Result<(), &'static str> {
+        let slot_start = *self.offsets.last().unwrap_or(&0) as usize;
+        let slot = &mut self.targets[slot_start..];
+        if slot.len() > 1 && !slot.is_sorted_by(|left, right| left < right) {
+            slot.sort_unstable();
+            let mut unique_len = 1usize;
+            for read in 1..slot.len() {
+                if slot[read] != slot[unique_len - 1] {
+                    if unique_len != read {
+                        slot.swap(unique_len, read);
+                    }
+                    unique_len += 1;
+                }
+            }
+            self.targets.truncate(slot_start + unique_len);
+        }
+        let end = u32::try_from(self.targets.len())
+            .map_err(|_| "forwarded write-frame argument targets overflowed u32 offsets")?;
+        self.offsets.push(end);
+        Ok(())
+    }
+
+    pub fn len(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn slot(
+        &self,
+        callee_formal: u32,
+    ) -> &[terminal_psi::WriteFrameTarget<semantic_vocabulary::StructuralFieldId>] {
+        let index = callee_formal as usize;
+        let Some(&start) = self.offsets.get(index) else {
+            return &[];
+        };
+        let Some(&end) = self.offsets.get(index + 1) else {
+            return &[];
+        };
+        &self.targets[start as usize..end as usize]
+    }
+}
+
 /// One forwarded generic call site's argument mapping for write-frame propagation.
 #[derive(Debug, Clone)]
 pub struct ForwardedWriteFrameSite {
     pub site: terminal_psi::CallSite,
     pub callee: MachineId,
     pub bindings: Vec<(u32, u32)>,
-    pub arg_targets:
-        Vec<Vec<terminal_psi::WriteFrameTarget<semantic_vocabulary::StructuralFieldId>>>,
+    pub arg_targets: ForwardedWriteFrameArgTargets,
 }
 
 /// Direct fixed writes, direct static callback projections, and forwarded generic
@@ -1048,20 +1116,21 @@ pub fn direct_write_frame_dependencies(
         terminal_psi::normalize_write_frame_dependency(&mut term);
         let mut forwarded = Vec::with_capacity(raw.forwarded.len());
         for site in raw.forwarded {
-            let mut arg_targets = Vec::with_capacity(site.arg_targets.len());
-            for targets in site.arg_targets {
-                let mut translated = Vec::with_capacity(targets.len());
-                for target in targets {
-                    translated.push(
-                        translate_raw_target(machine, &target)
+            let slot_count = site.arg_targets.slot_count();
+            let mut arg_targets = ForwardedWriteFrameArgTargets::with_capacity(
+                slot_count,
+                site.arg_targets.targets.len(),
+            );
+            for formal in 0..slot_count {
+                for target in site.arg_targets.slot(formal) {
+                    arg_targets.push_target(
+                        translate_raw_target(machine, target)
                             .map_err(|detail| WriteFrameError::at(request.owner, detail))?,
                     );
                 }
-                if translated.len() > 1 && !translated.is_sorted_by(|left, right| left < right) {
-                    translated.sort_unstable();
-                    translated.dedup();
-                }
-                arg_targets.push(translated);
+                arg_targets
+                    .finish_slot()
+                    .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
             }
             forwarded.push(ForwardedWriteFrameSite {
                 site: site.site,
@@ -1173,5 +1242,55 @@ mod tests {
             error.detail,
             "cannot read the storage used by a body with a published write frame"
         );
+    }
+
+    #[test]
+    fn forwarded_arg_targets_csr_sorts_dedups_per_slot_and_isolates_boundaries() {
+        use terminal_psi::WriteFrameTarget;
+
+        let empty = ForwardedWriteFrameArgTargets::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert!(empty.slot(0).is_empty());
+
+        let t1 = WriteFrameTarget::Exact {
+            formal: 0,
+            fields: Vec::new(),
+        };
+        let t2 = WriteFrameTarget::Whole {
+            formal: 1,
+            fields: Vec::new(),
+        };
+        let t3 = WriteFrameTarget::Opaque;
+
+        let mut csr = ForwardedWriteFrameArgTargets::with_capacity(4, 6);
+        // Slot 0: unsorted with duplicates
+        csr.push_target(t3.clone());
+        csr.push_target(t1.clone());
+        csr.push_target(t3.clone());
+        csr.push_target(t2.clone());
+        csr.push_target(t1.clone());
+        csr.finish_slot().unwrap();
+
+        // Slot 1: empty
+        csr.finish_slot().unwrap();
+
+        // Slot 2: repeats targets from slot 0 (must not merge across slot boundary)
+        csr.push_target(t2.clone());
+        csr.push_target(t1.clone());
+        csr.finish_slot().unwrap();
+
+        // Slot 3: already strictly sorted single target
+        csr.push_target(t3.clone());
+        csr.finish_slot().unwrap();
+
+        assert!(!csr.is_empty());
+        assert_eq!(csr.len(), 4);
+        assert_eq!(csr.slot(0), &[t1.clone(), t2.clone(), t3.clone()]);
+        assert_eq!(csr.slot(1), &[]);
+        assert_eq!(csr.slot(2), &[t1, t2]);
+        assert_eq!(csr.slot(3), &[t3]);
+        assert_eq!(csr.slot(4), &[]);
+        assert_eq!(csr.slot(u32::MAX), &[]);
     }
 }

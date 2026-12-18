@@ -180,11 +180,7 @@ fn validate_write_frame_body(
             .ok_or("closed forwarded call callee has no retained application")?;
         let substituted = terminal_psi::substitute_write_frame_dependency(
             &callee_app.write_frame_dependency,
-            |callee_formal| {
-                site.arg_targets
-                    .get(callee_formal as usize)
-                    .map_or(&[][..], Vec::as_slice)
-            },
+            |callee_formal| site.arg_targets.slot(callee_formal),
             |callee_binder| {
                 if let Ok(pos) = site
                     .bindings
