@@ -444,68 +444,57 @@ machine copy_reviewed_imports(
 
 machine sift_down_reviewed_imports(
     rows: @mutable [ReviewedImportRow],
-    start: u64,
-    end: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires start <= end && end <= rows.length
-    terminates by end - start
+    requires root_index <= heap_size && heap_size <= rows.length
+    terminates by heap_size - root_index
 {
-    transition start < end {
-        false -> done(),
-        true ->
-            match start <= 4611686018427387903u64 {
-                false -> done(),
+    transition root_index < heap_size {
+        false -> {},
+        true -> {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
+                false -> {},
                 true -> {
-                    let rem: u64 = end - 1u64;
-                    let dbl: u64 = start + start;
-                    let left: u64 = dbl + 1u64;
-                    match left < end {
-                        false -> done(),
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
                         true -> {
-                            let best_left: u64 = match compare_reviewed_import_key(
-                                    rows[left].target,
-                                    rows[left].locator_hi,
-                                    rows[left].locator_lo,
-                                    rows[start].target,
-                                    rows[start].locator_hi,
-                                    rows[start].locator_lo
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match compare_reviewed_import_key(
+                                    rows[right_child].target,
+                                    rows[right_child].locator_hi,
+                                    rows[right_child].locator_lo,
+                                    rows[left_child].target,
+                                    rows[left_child].locator_hi,
+                                    rows[left_child].locator_lo
                                 ) > 0i8 {
-                                true -> left,
-                                false -> start
-                            };
-                            let largest: u64 = match left < rem && best_left < end {
-                                false -> best_left,
-                                true -> {
-                                    let right: u64 = left + 1u64;
-                                    match right < end && compare_reviewed_import_key(
-                                            rows[right].target,
-                                            rows[right].locator_hi,
-                                            rows[right].locator_lo,
-                                            rows[best_left].target,
-                                            rows[best_left].locator_hi,
-                                            rows[best_left].locator_lo
-                                        ) > 0i8 {
-                                        true -> right,
-                                        false -> best_left
-                                    }
-                                }
-                            };
-                            match largest > start && largest < end && end - largest < end - start {
-                                false -> done(),
-                                true -> {
-                                    let tmp: ReviewedImportRow = rows[start];
-                                    rows[start] = rows[largest];
-                                    rows[largest] = tmp;
-                                    sift_down_reviewed_imports(rows, largest, end)
-                                }
+                                true -> right_child,
+                                false -> left_child
                             }
+                        },
+                        false -> left_child
+                    };
+                    transition heap_size - largest_child < heap_size - root_index && compare_reviewed_import_key(
+                            rows[largest_child].target,
+                            rows[largest_child].locator_hi,
+                            rows[largest_child].locator_lo,
+                            rows[root_index].target,
+                            rows[root_index].locator_hi,
+                            rows[root_index].locator_lo
+                        ) > 0i8 {
+                        false -> {},
+                        true -> {
+                            let saved_root: ReviewedImportRow = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = saved_root;
+                            sift_down_reviewed_imports(rows, largest_child, heap_size)
                         }
                     }
                 }
             }
-    }
-
-    machine done() {
+        }
     }
 }
 

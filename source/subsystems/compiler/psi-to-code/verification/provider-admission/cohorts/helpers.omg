@@ -12,7 +12,6 @@ public const HELPER_ERR_WRONG_ACK_APP: u8 = 5u8;
 public const HELPER_ERR_BAD_ENTRY_COUNT: u8 = 6u8;
 public const HELPER_ERR_CAPACITY: u8 = 7u8;
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
 const ROOT_LINEAR_DEDUP_LIMIT: u64 = 16u64;
 
 public data HelperAnswer [copy] {
@@ -97,33 +96,33 @@ public machine sort_helpers_by_site(
 
     machine sift_down(
         xs: @mutable [|co|::AdmittedInstalledInterruptHelper],
-        start: u64,
-        end: u64,
-        fuel: u64
+        root_index: u64,
+        heap_size: u64
     )
-        requires start < end && end <= xs.length
-        terminates by fuel
+        requires root_index < heap_size && heap_size <= xs.length
+        terminates by heap_size - root_index
     {
-        transition fuel > 0u64 && start <= HEAPSORT_MAX_ROOT {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let dbl: u64 = start + start;
-                let left: u64 = dbl + 1u64;
-                match left < end {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < end && |co|::site_lt(helper_site(xs[left]), helper_site(xs[right])) {
-                            true -> right,
-                            _ -> left
-                        };
-                        match |co|::site_lt(helper_site(xs[start]), helper_site(xs[best])) {
-                            true -> {
-                                let tmp: |co|::AdmittedInstalledInterruptHelper = xs[start];
-                                xs[start] = xs[best];
-                                xs[best] = tmp;
-                                sift_down(xs, best, end, fuel - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match |co|::site_lt(helper_site(xs[left_child]), helper_site(xs[right_child])) {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && |co|::site_lt(helper_site(xs[root_index]), helper_site(xs[largest_child])) {
+                    true -> {
+                        let saved_root: |co|::AdmittedInstalledInterruptHelper = xs[root_index];
+                        xs[root_index] = xs[largest_child];
+                        xs[largest_child] = saved_root;
+                        sift_down(xs, largest_child, heap_size)
                     },
                     _ -> {}
                 }
@@ -134,17 +133,17 @@ public machine sort_helpers_by_site(
 
     machine build_heap(
         xs: @mutable [|co|::AdmittedInstalledInterruptHelper],
-        n: u64,
+        heap_size: u64,
         remaining: u64
     )
-        requires n <= xs.length && remaining <= n
+        requires heap_size <= xs.length && remaining <= heap_size
         terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {
-                let node: u64 = remaining - 1u64;
-                sift_down(xs, node, n, n);
-                build_heap(xs, n, node)
+                let root_index: u64 = remaining - 1u64;
+                sift_down(xs, root_index, heap_size);
+                build_heap(xs, heap_size, root_index)
             },
             _ -> {}
         }
@@ -152,19 +151,19 @@ public machine sort_helpers_by_site(
 
     machine extract_heap(
         xs: @mutable [|co|::AdmittedInstalledInterruptHelper],
-        heap_len: u64
+        heap_size: u64
     )
-        requires heap_len <= xs.length
-        terminates by heap_len
+        requires heap_size <= xs.length
+        terminates by heap_size
     {
-        transition heap_len > 1u64 {
+        transition heap_size > 1u64 {
             true -> {
-                let last: u64 = heap_len - 1u64;
-                let top: |co|::AdmittedInstalledInterruptHelper = xs[0u64];
-                xs[0u64] = xs[last];
-                xs[last] = top;
-                sift_down(xs, 0u64, last, last);
-                extract_heap(xs, last)
+                let last_index: u64 = heap_size - 1u64;
+                let saved_root: |co|::AdmittedInstalledInterruptHelper = xs[0u64];
+                xs[0u64] = xs[last_index];
+                xs[last_index] = saved_root;
+                sift_down(xs, 0u64, last_index);
+                extract_heap(xs, last_index)
             },
             _ -> {}
         }
@@ -187,33 +186,33 @@ public machine sort_scopes_by_site(
 
     machine sift_down(
         xs: @mutable [|co|::AdmittedInstalledInterruptScopeView],
-        start: u64,
-        end: u64,
-        fuel: u64
+        root_index: u64,
+        heap_size: u64
     )
-        requires start < end && end <= xs.length
-        terminates by fuel
+        requires root_index < heap_size && heap_size <= xs.length
+        terminates by heap_size - root_index
     {
-        transition fuel > 0u64 && start <= HEAPSORT_MAX_ROOT {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let dbl: u64 = start + start;
-                let left: u64 = dbl + 1u64;
-                match left < end {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < end && |co|::site_lt(scope_site(xs[left]), scope_site(xs[right])) {
-                            true -> right,
-                            _ -> left
-                        };
-                        match |co|::site_lt(scope_site(xs[start]), scope_site(xs[best])) {
-                            true -> {
-                                let tmp: |co|::AdmittedInstalledInterruptScopeView = xs[start];
-                                xs[start] = xs[best];
-                                xs[best] = tmp;
-                                sift_down(xs, best, end, fuel - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match |co|::site_lt(scope_site(xs[left_child]), scope_site(xs[right_child])) {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && |co|::site_lt(scope_site(xs[root_index]), scope_site(xs[largest_child])) {
+                    true -> {
+                        let saved_root: |co|::AdmittedInstalledInterruptScopeView = xs[root_index];
+                        xs[root_index] = xs[largest_child];
+                        xs[largest_child] = saved_root;
+                        sift_down(xs, largest_child, heap_size)
                     },
                     _ -> {}
                 }
@@ -224,17 +223,17 @@ public machine sort_scopes_by_site(
 
     machine build_heap(
         xs: @mutable [|co|::AdmittedInstalledInterruptScopeView],
-        n: u64,
+        heap_size: u64,
         remaining: u64
     )
-        requires n <= xs.length && remaining <= n
+        requires heap_size <= xs.length && remaining <= heap_size
         terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {
-                let node: u64 = remaining - 1u64;
-                sift_down(xs, node, n, n);
-                build_heap(xs, n, node)
+                let root_index: u64 = remaining - 1u64;
+                sift_down(xs, root_index, heap_size);
+                build_heap(xs, heap_size, root_index)
             },
             _ -> {}
         }
@@ -242,19 +241,19 @@ public machine sort_scopes_by_site(
 
     machine extract_heap(
         xs: @mutable [|co|::AdmittedInstalledInterruptScopeView],
-        heap_len: u64
+        heap_size: u64
     )
-        requires heap_len <= xs.length
-        terminates by heap_len
+        requires heap_size <= xs.length
+        terminates by heap_size
     {
-        transition heap_len > 1u64 {
+        transition heap_size > 1u64 {
             true -> {
-                let last: u64 = heap_len - 1u64;
-                let top: |co|::AdmittedInstalledInterruptScopeView = xs[0u64];
-                xs[0u64] = xs[last];
-                xs[last] = top;
-                sift_down(xs, 0u64, last, last);
-                extract_heap(xs, last)
+                let last_index: u64 = heap_size - 1u64;
+                let saved_root: |co|::AdmittedInstalledInterruptScopeView = xs[0u64];
+                xs[0u64] = xs[last_index];
+                xs[last_index] = saved_root;
+                sift_down(xs, 0u64, last_index);
+                extract_heap(xs, last_index)
             },
             _ -> {}
         }
@@ -277,33 +276,33 @@ public machine sort_entries_by_key(
 
     machine sift_down(
         xs: @mutable [|co|::AdmittedInstalledInterruptEntryView],
-        start: u64,
-        end: u64,
-        fuel: u64
+        root_index: u64,
+        heap_size: u64
     )
-        requires start < end && end <= xs.length
-        terminates by fuel
+        requires root_index < heap_size && heap_size <= xs.length
+        terminates by heap_size - root_index
     {
-        transition fuel > 0u64 && start <= HEAPSORT_MAX_ROOT {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let dbl: u64 = start + start;
-                let left: u64 = dbl + 1u64;
-                match left < end {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < end && entry_key_lt(entry_view_key(xs[left]), entry_view_key(xs[right])) {
-                            true -> right,
-                            _ -> left
-                        };
-                        match entry_key_lt(entry_view_key(xs[start]), entry_view_key(xs[best])) {
-                            true -> {
-                                let tmp: |co|::AdmittedInstalledInterruptEntryView = xs[start];
-                                xs[start] = xs[best];
-                                xs[best] = tmp;
-                                sift_down(xs, best, end, fuel - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match entry_key_lt(entry_view_key(xs[left_child]), entry_view_key(xs[right_child])) {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && entry_key_lt(entry_view_key(xs[root_index]), entry_view_key(xs[largest_child])) {
+                    true -> {
+                        let saved_root: |co|::AdmittedInstalledInterruptEntryView = xs[root_index];
+                        xs[root_index] = xs[largest_child];
+                        xs[largest_child] = saved_root;
+                        sift_down(xs, largest_child, heap_size)
                     },
                     _ -> {}
                 }
@@ -314,17 +313,17 @@ public machine sort_entries_by_key(
 
     machine build_heap(
         xs: @mutable [|co|::AdmittedInstalledInterruptEntryView],
-        n: u64,
+        heap_size: u64,
         remaining: u64
     )
-        requires n <= xs.length && remaining <= n
+        requires heap_size <= xs.length && remaining <= heap_size
         terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {
-                let node: u64 = remaining - 1u64;
-                sift_down(xs, node, n, n);
-                build_heap(xs, n, node)
+                let root_index: u64 = remaining - 1u64;
+                sift_down(xs, root_index, heap_size);
+                build_heap(xs, heap_size, root_index)
             },
             _ -> {}
         }
@@ -332,19 +331,19 @@ public machine sort_entries_by_key(
 
     machine extract_heap(
         xs: @mutable [|co|::AdmittedInstalledInterruptEntryView],
-        heap_len: u64
+        heap_size: u64
     )
-        requires heap_len <= xs.length
-        terminates by heap_len
+        requires heap_size <= xs.length
+        terminates by heap_size
     {
-        transition heap_len > 1u64 {
+        transition heap_size > 1u64 {
             true -> {
-                let last: u64 = heap_len - 1u64;
-                let top: |co|::AdmittedInstalledInterruptEntryView = xs[0u64];
-                xs[0u64] = xs[last];
-                xs[last] = top;
-                sift_down(xs, 0u64, last, last);
-                extract_heap(xs, last)
+                let last_index: u64 = heap_size - 1u64;
+                let saved_root: |co|::AdmittedInstalledInterruptEntryView = xs[0u64];
+                xs[0u64] = xs[last_index];
+                xs[last_index] = saved_root;
+                sift_down(xs, 0u64, last_index);
+                extract_heap(xs, last_index)
             },
             _ -> {}
         }
@@ -367,33 +366,33 @@ machine sort_entry_keys_heapsort(
 
     machine sift_down(
         xs: @mutable [EntryKey],
-        start: u64,
-        end: u64,
-        fuel: u64
+        root_index: u64,
+        heap_size: u64
     )
-        requires start < end && end <= xs.length
-        terminates by fuel
+        requires root_index < heap_size && heap_size <= xs.length
+        terminates by heap_size - root_index
     {
-        transition fuel > 0u64 && start <= HEAPSORT_MAX_ROOT {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let dbl: u64 = start + start;
-                let left: u64 = dbl + 1u64;
-                match left < end {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < end && entry_key_lt(xs[left], xs[right]) {
-                            true -> right,
-                            _ -> left
-                        };
-                        match entry_key_lt(xs[start], xs[best]) {
-                            true -> {
-                                let tmp: EntryKey = xs[start];
-                                xs[start] = xs[best];
-                                xs[best] = tmp;
-                                sift_down(xs, best, end, fuel - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match entry_key_lt(xs[left_child], xs[right_child]) {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && entry_key_lt(xs[root_index], xs[largest_child]) {
+                    true -> {
+                        let saved_root: EntryKey = xs[root_index];
+                        xs[root_index] = xs[largest_child];
+                        xs[largest_child] = saved_root;
+                        sift_down(xs, largest_child, heap_size)
                     },
                     _ -> {}
                 }
@@ -404,17 +403,17 @@ machine sort_entry_keys_heapsort(
 
     machine build_heap(
         xs: @mutable [EntryKey],
-        cnt: u64,
+        heap_size: u64,
         remaining: u64
     )
-        requires cnt <= xs.length && remaining <= cnt
+        requires heap_size <= xs.length && remaining <= heap_size
         terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {
-                let node: u64 = remaining - 1u64;
-                sift_down(xs, node, cnt, cnt);
-                build_heap(xs, cnt, node)
+                let root_index: u64 = remaining - 1u64;
+                sift_down(xs, root_index, heap_size);
+                build_heap(xs, heap_size, root_index)
             },
             _ -> {}
         }
@@ -422,19 +421,19 @@ machine sort_entry_keys_heapsort(
 
     machine extract_heap(
         xs: @mutable [EntryKey],
-        heap_len: u64
+        heap_size: u64
     )
-        requires heap_len <= xs.length
-        terminates by heap_len
+        requires heap_size <= xs.length
+        terminates by heap_size
     {
-        transition heap_len > 1u64 {
+        transition heap_size > 1u64 {
             true -> {
-                let last: u64 = heap_len - 1u64;
-                let top: EntryKey = xs[0u64];
-                xs[0u64] = xs[last];
-                xs[last] = top;
-                sift_down(xs, 0u64, last, last);
-                extract_heap(xs, last)
+                let last_index: u64 = heap_size - 1u64;
+                let saved_root: EntryKey = xs[0u64];
+                xs[0u64] = xs[last_index];
+                xs[last_index] = saved_root;
+                sift_down(xs, 0u64, last_index);
+                extract_heap(xs, last_index)
             },
             _ -> {}
         }

@@ -675,8 +675,6 @@ machine bsearch_demanded_pos(
     }
 }
 
-const DEM_HEAPSORT_MAX_ROOT: u64 = 9223372036854775806u64;
-
 machine demanded_is_strictly_sorted(
     arr: @[DemandedRow],
     i: u64,
@@ -697,33 +695,33 @@ machine demanded_is_strictly_sorted(
 
 machine sift_down_demanded(
     arr: @mutable [DemandedRow],
-    root: u64,
-    heap_len: u64,
-    fuel: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires heap_len <= arr.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= arr.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 && root <= DEM_HEAPSORT_MAX_ROOT {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let dbl: u64 = root + root;
-            let left: u64 = dbl + 1u64;
-            match left < heap_len {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let largest: u64 = match right < heap_len && arr[right].boundary_id > arr[left].boundary_id {
-                        true -> right,
-                        _ -> left
-                    };
-                    match arr[largest].boundary_id > arr[root].boundary_id {
-                        true -> {
-                            let tmp: DemandedRow = arr[root];
-                            arr[root] = arr[largest];
-                            arr[largest] = tmp;
-                            sift_down_demanded(arr, largest, heap_len, fuel - 1u64)
-                        },
-                        _ -> {}
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match arr[right_child].boundary_id > arr[left_child].boundary_id {
+                        true -> right_child,
+                        _ -> left_child
                     }
+                },
+                _ -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && arr[largest_child].boundary_id > arr[root_index].boundary_id {
+                true -> {
+                    let saved_root: DemandedRow = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = saved_root;
+                    sift_down_demanded(arr, largest_child, heap_size)
                 },
                 _ -> {}
             }
@@ -734,17 +732,17 @@ machine sift_down_demanded(
 
 machine build_demanded_heap(
     arr: @mutable [DemandedRow],
-    n: u64,
-    rem: u64
+    heap_size: u64,
+    remaining: u64
 )
-    requires n <= arr.length && rem <= n
-    terminates by rem
+    requires heap_size <= arr.length && remaining <= heap_size
+    terminates by remaining
 {
-    transition rem > 0u64 {
+    transition remaining > 0u64 {
         true -> {
-            let node: u64 = rem - 1u64;
-            sift_down_demanded(arr, node, n, 64u64);
-            build_demanded_heap(arr, n, node)
+            let root_index: u64 = remaining - 1u64;
+            sift_down_demanded(arr, root_index, heap_size);
+            build_demanded_heap(arr, heap_size, root_index)
         },
         _ -> {}
     }
@@ -752,19 +750,19 @@ machine build_demanded_heap(
 
 machine drain_demanded_heap(
     arr: @mutable [DemandedRow],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= arr.length
-    terminates by heap_len
+    requires heap_size <= arr.length
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         true -> {
-            let last: u64 = heap_len - 1u64;
-            let tmp: DemandedRow = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            sift_down_demanded(arr, 0u64, last, 64u64);
-            drain_demanded_heap(arr, last)
+            let last_index: u64 = heap_size - 1u64;
+            let saved_root: DemandedRow = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = saved_root;
+            sift_down_demanded(arr, 0u64, last_index);
+            drain_demanded_heap(arr, last_index)
         },
         _ -> {}
     }
