@@ -2,8 +2,8 @@
 
 use {stage02_blocks_and_spelled_integers}/spelled_integer_carriers.omg as n_spelled;
 use {stage02_body_expression_symbols}/body_expression_symbols.omg as n_body;
-use {stage02_clause_resolution}/domain_zero_gates.omg as n_clause;
-use {stage02_clause_resolution}/clause_resolution_entrypoints.omg as n_clause_ep;
+use {stage02_clause_resolution}/domains/domain_zero_gates.omg as n_clause;
+use {stage02_clause_resolution}/clause_resolution.omg as n_clause_ep;
 use {stage02_declaration_targets_and_domains}/domain_homes_and_static_namespaces.omg as n_decl;
 use {stage02_namespace_resolution}/declaration_and_trait_scopes.omg as n_nsres;
 use {stage02_namespace_validation}/evidence_and_imports.omg as n_nsval;

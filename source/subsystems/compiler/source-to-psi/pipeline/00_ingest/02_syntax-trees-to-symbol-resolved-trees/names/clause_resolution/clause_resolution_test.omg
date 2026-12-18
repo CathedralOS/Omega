@@ -1,10 +1,10 @@
-use domain_zero_gates.omg;
-use domain_fact_expressions.omg;
-use mathematical_binders_and_clauses.omg;
-use contract_and_case_guards.omg;
-use contract_value_symbols.omg;
-use proposition_and_math_scope.omg;
-use clause_resolution_entrypoints.omg as cre;
+use domains/domain_zero_gates.omg;
+use domains/domain_fact_expressions.omg;
+use math/mathematical_binders_and_clauses.omg;
+use contracts/contract_and_case_guards.omg;
+use contracts/contract_value_symbols.omg;
+use math/proposition_and_math_scope.omg;
+use clause_resolution.omg as cre;
 
 public trait Stage02ClauseResolutionTests {
     machine run()

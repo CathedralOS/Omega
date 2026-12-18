@@ -1,13 +1,17 @@
-// Unified entrypoints for all 6 `stage02_clause_resolution` modules across
-// contract/case guards, contract value symbols, domain fact expressions,
-// domain zero gates, mathematical binders/clauses, and proposition/math scopes.
+// Entry point for `stage02_clause_resolution`.
+//
+// Directory map:
+// - `clause_resolution.omg` — package entry point across contract, domain, and mathematical clause resolution
+// - `contracts/` — contract/case guards and contract value symbols (`contract_and_case_guards`, `contract_value_symbols`)
+// - `domains/` — domain fact expressions and zero gates (`domain_fact_expressions`, `domain_zero_gates`)
+// - `math/` — mathematical binders/clauses and proposition scopes (`mathematical_binders_and_clauses`, `proposition_and_math_scope`)
 
-use contract_and_case_guards.omg as ccg;
-use contract_value_symbols.omg as cvs;
-use domain_fact_expressions.omg as dfe;
-use domain_zero_gates.omg as dzg;
-use mathematical_binders_and_clauses.omg as mbc;
-use proposition_and_math_scope.omg as pms;
+use contracts/contract_and_case_guards.omg as ccg;
+use contracts/contract_value_symbols.omg as cvs;
+use domains/domain_fact_expressions.omg as dfe;
+use domains/domain_zero_gates.omg as dzg;
+use math/mathematical_binders_and_clauses.omg as mbc;
+use math/proposition_and_math_scope.omg as pms;
 
 // 1. contract_and_case_guards.omg
 public machine cr_same_case_subject(
