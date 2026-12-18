@@ -247,6 +247,9 @@ public data CaseFields [copy] {
 
 public data Place [copy] {
     multiplicity: u8;
+    // A constructor identifies one case of this place. A zero tag
+    // supplies no evidence, even for a case with an empty payload.
+    selected_case: u64;
     first_case: u64;
     case_count: u64;
     order: u64;
@@ -334,9 +337,6 @@ public data Locals {
     vacant: u64;
     discard: u64;
     ordered: bool;
-    // A known whole case can be observed only along a straight-line
-    // prefix, while the single affine root remains live.
-    selected_case: u64;
     closed: bool;
     total: u64;
 }
@@ -401,7 +401,6 @@ public machine declarations(
     locals.vacant = 0;
     locals.discard = 0;
     locals.ordered = false;
-    locals.selected_case = 0;
     locals.closed = false;
     locals.roots = |sets|::PlaceSet { .. };
     locals.plain = |sets|::PlaceSet { .. };
@@ -959,6 +958,48 @@ machine read_cases(
                 }
             }
         }
+    }
+}
+
+// Keep the constructor identity on the storage declaration. Branches
+// carry availability through the same root and copy sets as records.
+public machine bind_case(
+    locals: @mutable Locals,
+    place: u64,
+    tag: u64
+) -> bool {
+    transition {
+        tag == 0 || place == 0 || place > locals.count || place > locals.slots.length -> false,
+        _ -> {
+            let home: Place = locals.slots[place - 1];
+            transition {
+                !home.live || home.selected_case != 0 || case_fields(locals, home, tag, home.case_count).case_id != tag -> false,
+                home.multiplicity == |tags|::MULTIPLICITY_AFFINE && !owns_root(locals, place) -> false,
+                _ -> {
+                    locals.slots[place - 1].selected_case = tag;
+                    match home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED {
+                        true -> {
+                            locals.copies = |sets|::set(locals.copies, place, true);
+                        },
+                        false -> {
+                            locals.plain = |sets|::set(locals.plain, place, true);
+                        }
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine active_case(
+    locals: @Locals,
+    place: u64
+) -> u64 {
+    transition {
+        place == 0 || place > locals.count || place > locals.slots.length -> 0,
+        !locals.slots[place - 1].live || (!owns_root(locals, place) && !|sets|::contains (locals.copies, place)) -> 0,
+        _ -> locals.slots[place - 1].selected_case
     }
 }
 
@@ -1894,6 +1935,7 @@ public machine transfer(
             let target: Place = locals.slots[destination - 1];
             transition {
                 !value.live || !target.live || value.storage != target.storage || target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
+                value.case_count != 0 && !bind_case(locals, destination, value.selected_case) -> false,
                 _ -> {
                     consume(locals, source);
                     true

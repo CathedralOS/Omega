@@ -1325,8 +1325,9 @@ machine read_membership(
 ) -> bool {
     let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     let id: u64 = |local_records|::local_id(locals, place.value);
+    let selected: u64 = |local_records|::active_case(locals, id);
     transition {
-        !place.ok || id == 0 || id > locals.slots.length || !|sets|::equal(locals.roots, |sets|::single(id)) || locals.selected_case == 0 -> false,
+        !place.ok || id == 0 || id > locals.slots.length || selected == 0 -> false,
         !is_boolean(op.result.scalar_type) || !count_is(bytes, pos, 0) -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[id - 1];
@@ -1336,7 +1337,7 @@ machine read_membership(
                 !home.live || !key.ok || key.value == 0 || item.case_id != key.value -> false,
                 _ -> {
                     op.kind = BOOLEAN_CONSTANT;
-                    op.constant = match key.value == locals.selected_case {
+                    op.constant = match key.value == selected {
                         true -> 1u64,
                         false -> 0u64
                     };
@@ -1862,7 +1863,6 @@ machine read_operands(
             }
         },
         direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> call_operands(bytes, pos, op, site, records, arguments, locals, entry),
-        locals.closed && (case_constructor(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
         op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH ->
             read_collection(bytes, pos, op, locals),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
@@ -1906,15 +1906,13 @@ machine read_operands(
                 row.place_start < home.first || base > arguments.length || row.count > arguments.length - base -> false,
                 _ -> {
                     op.left = produced.prefix.slot_id;
-                    match |sets|::equal(locals.roots, |sets|::single(produced.prefix.slot_id)) {
-                        true -> {
-                            locals.selected_case = id.value;
-                        },
-                        false -> {}
-                    };
                     op.right = id.value;
                     op.constant = row.place_start - home.first;
-                    read_initializers(bytes, pos, locals, records, op, row.place_start, @mutable arguments[..base + row.count], row.count)
+                    read_initializers(bytes, pos, locals, records, op, row.place_start, @mutable arguments[..base + row.count], row.count) && |local_records|::bind_case(
+                        locals,
+                        op.left,
+                        id.value
+                    )
                 }
             }
         },
