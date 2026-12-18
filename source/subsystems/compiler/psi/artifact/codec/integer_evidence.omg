@@ -1314,14 +1314,11 @@ machine scalar_range(
     }
 }
 
-public machine encode_index(
-    w: @mutable Payload,
-    identity: u64,
+machine index_range(
     ty: |scalar|::ScalarType,
     index: u64,
-    extent: u64,
-    fact: OperandFact
-) -> bool {
+    extent: u64
+) -> RangeGoal {
     let checks: |projections|::FixedIndexChecks = |projections|::fixed_index_checks(index, ty.signed, ty.width, extent);
     let shape: u8 = match {
         !checks.valid -> |goal|::PROP_ERR,
@@ -1330,13 +1327,41 @@ public machine encode_index(
         checks.below_extent -> |goal|::PROP_UPPER_ONLY,
         _ -> |goal|::PROP_TRUTH
     };
+    transition {
+        shape == |goal|::PROP_ERR || ty.tag != |places|::SCALAR_INTEGER || extent == 0 -> RangeGoal { .. },
+        _ -> scalar_range(shape, extent as i128, true)
+    }
+}
+
+public machine encode_index_goal(
+    w: @mutable Payload,
+    index: |scalar|::RuntimeIndex
+) -> bool {
+    let q: RangeGoal = index_range(index.carrier, index.value, index.extent);
+    w.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+    w.carrier = index.carrier;
+    w.right = index.value;
+    transition q.formed {
+        false -> false,
+        true -> {
+            range_question(w, q);
+            w.cursor.ok
+        }
+    }
+}
+
+public machine encode_index(
+    w: @mutable Payload,
+    identity: u64,
+    ty: |scalar|::ScalarType,
+    index: u64,
+    extent: u64,
+    fact: OperandFact
+) -> bool {
     w.cursor = |bytes|::WriteResult { .. };
     w.carrier = ty;
     w.right = index;
-    transition {
-        shape == |goal|::PROP_ERR || ty.tag != |places|::SCALAR_INTEGER || extent == 0 -> false,
-        _ -> encode_range(w, identity, scalar_range(shape, extent as i128, true), fact)
-    }
+    encode_range(w, identity, index_range(ty, index, extent), fact)
 }
 
 // The decoder has only declarations. The producer additionally has

@@ -1419,6 +1419,8 @@ machine decode_operation_payload(
                 false -> |codec|::CODEC_ERR_INVALID_TAG
             }
         },
+        operation_tag == 89u8 -> decode_projected_place_only(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 108u8 -> decode_projected_place_only(reader, bytes, keys, sites, 0, goals),
         operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
         operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, keys, sites, operation_tag),
         operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, keys, sites, operation_tag),
@@ -1581,7 +1583,6 @@ machine decode_operation_kind_mid(
         operation_tag == 83u8 -> decode_establish_structural_case(reader, bytes, keys, sites),
         operation_tag == 84u8 -> decode_structural_leaf_copy(reader, bytes, keys, sites),
         operation_tag == 85u8 -> skip_canonical_structural_field(reader, bytes),
-        operation_tag == 89u8 || operation_tag == 108u8 -> decode_projected_place_only(reader, bytes, keys, sites),
         operation_tag == 90u8 -> decode_projected_primitive_store(reader, bytes, keys, sites),
         operation_tag == 91u8 -> decode_trapping_integer(reader, bytes).inputs.status,
         operation_tag == 92u8 -> decode_element_view_read(reader, bytes, keys, sites, true),
@@ -2134,11 +2135,13 @@ machine decode_projected_place_only(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let place_status: u8 = |wire|::read_id(reader, bytes).status;
     match place_status == |codec|::CODEC_OK {
-        true -> skip_nonempty_structural_path(reader, bytes, keys, sites),
+        true -> read_nonempty_path(reader, bytes, keys, sites, operation, goals),
         false -> place_status
     }
 }
@@ -5733,11 +5736,23 @@ machine skip_nonempty_structural_path(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
+    mutable empty: [|evidence|::GoalLink; 1];
+    read_nonempty_path(reader, bytes, keys, sites, 0, @mutable empty[..0])
+}
+
+machine read_nonempty_path(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
+) -> u8 {
     let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     transition {
         segment_count.status != |codec|::CODEC_OK -> segment_count.status,
         segment_count.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> skip_path_segments(reader, bytes, keys, sites, segment_count.value, true)
+        _ -> read_path_segments(reader, bytes, keys, sites, segment_count.value, true, operation, goals)
     }
 }
 
@@ -5761,6 +5776,20 @@ machine skip_path_segments(
     sites: @mutable |evidence|::SiteMatches,
     remaining_segments: u64,
     operand_only: bool
+) -> u8 {
+    mutable empty: [|evidence|::GoalLink; 1];
+    read_path_segments(reader, bytes, keys, sites, remaining_segments, operand_only, 0, @mutable empty[..0])
+}
+
+machine read_path_segments(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    remaining_segments: u64,
+    operand_only: bool,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8
     terminates by remaining_segments
 {
@@ -5779,11 +5808,18 @@ machine skip_path_segments(
                         _ -> {
                             match operand_only && tag_result.value == |places|::SEG_RUNTIME_INDEX {
                                 true -> {
-                                    |evidence|::observe(keys, sites, segment_result.value.u64_b);
+                                    let i: u64 = |evidence|::match_index(keys, sites, segment_result.value.u64_b);
+                                    match operation != 0 && i < keys.length && i < goals.length {
+                                        true -> {
+                                            goals[i].psi_operation = operation;
+                                            goals[i].projection_index = segment_result.value.u64_a;
+                                        },
+                                        false -> {}
+                                    };
                                 },
                                 false -> {}
                             };
-                            skip_path_segments(reader, bytes, keys, sites, remaining_segments - 1u64, operand_only)
+                            read_path_segments(reader, bytes, keys, sites, remaining_segments - 1u64, operand_only, operation, goals)
                         }
                     }
                 }

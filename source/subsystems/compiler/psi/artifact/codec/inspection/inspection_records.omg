@@ -327,18 +327,24 @@ public machine valid_goals(
                 transition {
                     link.site.operation == 0 -> verify(section, links, expected, index + 1),
                     !|integer|::encode_goal(expected, link.site) -> false,
-                    _ -> {
-                        let offset: u64 = link.start;
-                        let n: u64 = expected.cursor.next_pos;
-                        transition {
-                            link.fingerprint_start > section.length || section.length - link.fingerprint_start < 32 -> false,
-                            offset > link.fingerprint_start || n > link.fingerprint_start - offset || n > expected.bytes.length -> false,
-                            !same(@section[offset..offset + n], @expected.bytes[..n], 0) -> false,
-                            _ -> verify(section, links, expected, index + 1)
-                        }
-                    }
+                    !goal_matches(section, link, expected) -> false,
+                    _ -> verify(section, links, expected, index + 1)
                 }
             }
         }
+    }
+}
+
+public machine goal_matches(
+    section: @[u8],
+    link: |evidence|::GoalLink,
+    expected: @|integer|::Payload
+) -> bool {
+    let offset: u64 = link.start;
+    let n: u64 = expected.cursor.next_pos;
+    transition {
+        link.fingerprint_start > section.length || section.length - link.fingerprint_start < 32 -> false,
+        !expected.cursor.ok || n == 0 || offset > link.fingerprint_start || n > link.fingerprint_start - offset || n > expected.bytes.length -> false,
+        _ -> same(@section[offset..offset + n], @expected.bytes[..n], 0)
     }
 }

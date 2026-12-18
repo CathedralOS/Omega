@@ -2845,11 +2845,9 @@ machine block_requirements(
                 true -> {
                     let row: PublishedStructOp = input.struct_ops[op.constant];
                     let tag: u8 = row.op_tag;
-                    (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0 || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(
-                        input,
-                        row.first_a as u64,
-                        row.count_a as u64
-                    )))) || tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
+                    (tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && indexed(input, row.first_a as u64, row.count_a as u64)) || (is_struct_direct_call_tag(tag)
+                        && (row.count_b != 0 || row.sub_tag != 0 || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(input, row.first_a as u64, row.count_a as u64))))
+                        || tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
                 },
                 false -> scalar_call_obligations(input, op)
             };
@@ -2858,6 +2856,20 @@ machine block_requirements(
                 false ->
                     block_requirements(input, first_op, count, offset + 1, extended || structural || op.result.scalar_type.tag == |places|::SCALAR_IEEE_FLOAT)
             }
+        }
+    }
+
+    machine indexed(
+        input: @CanonicalPublishInput,
+        first: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || first >= input.path_segs.length || remaining > input.path_segs.length - first -> false,
+            input.path_segs[first].tag == |places|::SEG_RUNTIME_INDEX -> true,
+            _ -> indexed(input, first + 1, remaining - 1)
         }
     }
 }

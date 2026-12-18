@@ -341,6 +341,9 @@ public data IntegerSite [copy] {
 // are relative to the evidence section and valid only after intact receipt.
 public data GoalLink [copy] {
     psi_operation: u64;
+    // Runtime index SSA value on a projected primitive read. Its
+    // bounds depend on the place layout, not the operation result.
+    projection_index: u64;
     start: u64;
     fingerprint_start: u64;
     site: IntegerSite;
@@ -586,6 +589,28 @@ public machine integer_seal(
                 }
             }
         }
+    }
+}
+
+// Runtime projections are matched by the structural path reader. They
+// have no integer opcode. The selected body supplies the array extent
+// and the declared index type for the canonical goal comparison.
+public machine projection_goal(
+    keys: @[|prefix|::IdentitySlot],
+    goals: @[GoalLink],
+    owner: u64,
+    operation: u64,
+    value: u64,
+    obligation: u64,
+    work: @mutable |loading|::LoadAccount
+) -> GoalLink {
+    let position: ProbeResult = seal_position(keys, owner, obligation, work);
+    let i: u64 = position.index;
+    transition {
+        position.exhausted || i >= keys.length || i >= goals.length || owner == 0 || obligation == 0 -> GoalLink { .. },
+        operation == 0 || value == 0 || goals[i].psi_operation != operation || goals[i].projection_index != value || goals[i].site.operation != 0 ->
+            GoalLink { .. },
+        _ -> goals[i]
     }
 }
 
