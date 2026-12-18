@@ -107,3 +107,70 @@ public machine execute_byte_sequence_read(
 ) -> |obs|::ByteSeqReadResult {
     |obs|::execute_byte_sequence_read(bytes, byte_index, byte_length, result_bits)
 }
+
+public machine decode_byte_carrier_record_slices(
+    bytes: @[u64],
+    byte_length: u64,
+    start_index: u64,
+    is_plain_unrestricted: bool,
+    total_size: u64,
+    fields: @[|br|::ByteRecordLeaf],
+    field_count: u64,
+    require_ordered_pair: bool,
+    out_values: @mutable [u64]
+) -> |br|::DecodedByteRecordSliceOutcome {
+    |br|::decode_byte_carrier_record_slices(
+        bytes,
+        byte_length,
+        start_index,
+        is_plain_unrestricted,
+        total_size,
+        fields,
+        field_count,
+        require_ordered_pair,
+        out_values
+    )
+}
+
+public machine decode_zeroed_byte_carrier_record_slices(
+    byte_length: u64,
+    start_index: u64,
+    is_plain_unrestricted: bool,
+    total_size: u64,
+    fields: @[|br|::ByteRecordLeaf],
+    field_count: u64,
+    out_values: @mutable [u64]
+) -> |br|::DecodedByteRecordSliceOutcome {
+    |br|::decode_zeroed_byte_carrier_record_slices(byte_length, start_index, is_plain_unrestricted, total_size, fields, field_count, out_values)
+}
+
+public machine verify_copied_referents_shared_slice(
+    rows: @[|lc|::ReferentRow],
+    row_count: u64,
+    identity: u64,
+    filter_by_segment: bool,
+    root_segment: u64,
+    require_exact_referent: bool
+) -> |lc|::LeafCopyCheckResult {
+    |lc|::verify_copied_referents_shared_slice(rows, row_count, identity, filter_by_segment, root_segment, require_exact_referent)
+}
+
+public machine resolve_package_owner_member_slice(
+    owners: @[|obs|::OwnerStorageRow],
+    owner_count: u64,
+    identity: u64,
+    path_depth: u64,
+    public_type: u64,
+    public_field: u64
+) -> |obs|::OwnerRemapResult {
+    |obs|::resolve_package_owner_member_slice(owners, owner_count, identity, path_depth, public_type, public_field)
+}
+
+public machine execute_byte_sequence_read_slice(
+    bytes: @[u64],
+    byte_index: u64,
+    byte_length: u64,
+    result_bits: u64
+) -> |obs|::ByteSeqReadResult {
+    |obs|::execute_byte_sequence_read_slice(bytes, byte_index, byte_length, result_bits)
+}

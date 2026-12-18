@@ -462,3 +462,172 @@ public machine test_decode_zeroed_byte_carrier_record()
     let bad_plain: |br|::DecodedByteRecord = |br|::decode_zeroed_byte_carrier_record(64u64, 0u64, false, layout);
     assert_true(bad_plain.status == |br|::DECODE_MALFORMED);
 }
+
+machine populate_eight_fields_and_bytes(
+    bytes: @mutable [u64],
+    fields: @mutable [|br|::ByteRecordLeaf],
+    field_index: u64,
+    field_count: u64
+)
+    requires field_index <= field_count
+    requires field_count == 8u64
+    requires bytes.length >= 40u64
+    requires fields.length >= 8u64
+    terminates by field_count - field_index
+{
+    transition field_index < field_count {
+        false -> {},
+        true -> {
+            let offset: u64 = field_index * 4u64;
+            let base: u64 = 8u64 + offset;
+            bytes[base] = 10u64 + field_index;
+            bytes[base + 1u64] = 1u64;
+            bytes[base + 2u64] = 0u64;
+            bytes[base + 3u64] = 0u64;
+            fields[field_index] = |br|::ByteRecordLeaf {
+                field_id: 1u64 + field_index,
+                offset: offset,
+                byte_width: 4u64,
+                max_value: 1000u64,
+                has_field_qualifications: false
+            };
+            populate_eight_fields_and_bytes(bytes, fields, field_index + 1u64, field_count)
+        }
+    }
+}
+
+machine populate_sorted_referents(
+    rows: @mutable [|lc|::ReferentRow],
+    row_index: u64,
+    row_count: u64
+)
+    requires row_index <= row_count
+    requires row_count == 16u64
+    requires rows.length >= 16u64
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> {},
+        true -> {
+            let identity: u64 = 100u64 + (row_index / 2u64) * 100u64;
+            let is_shared: bool = identity != 800u64 || (row_index % 2u64) == 0u64;
+            rows[row_index] = |lc|::ReferentRow {
+                opaque_identity: identity,
+                root_segment: row_index % 2u64,
+                has_root_segment: true,
+                is_shared_borrow: is_shared
+            };
+            populate_sorted_referents(rows, row_index + 1u64, row_count)
+        }
+    }
+}
+
+machine populate_ten_owners(
+    owners: @mutable [|obs|::OwnerStorageRow],
+    row_index: u64,
+    row_count: u64
+)
+    requires row_index <= row_count
+    requires row_count == 10u64
+    requires owners.length >= 10u64
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> {},
+        true -> {
+            owners[row_index] = |obs|::OwnerStorageRow {
+                opaque_identity: 500u64,
+                depth: row_index,
+                stored_type: 900u64 + row_index,
+                remapped_field: 70u64 + row_index,
+                present: true,
+                ambiguous: row_index == 9u64
+            };
+            populate_ten_owners(owners, row_index + 1u64, row_count)
+        }
+    }
+}
+
+public machine test_structural_copy_observe_unbounded_slices()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap
+{
+    // 1. Byte record decoding: 40-byte buffer (> legacy 16) and 8 fields (> legacy 4) at start_index 8.
+    mutable bytes_40: [u64; 40];
+    mutable fields_8: [|br|::ByteRecordLeaf; 8];
+    populate_eight_fields_and_bytes(@mutable bytes_40[..], @mutable fields_8[..], 0u64, 8u64);
+    mutable decoded_8: [u64; 8];
+    let rec_ok: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_byte_carrier_record_slices(
+        @bytes_40[..],
+        40u64,
+        8u64,
+        true,
+        32u64,
+        @fields_8[..],
+        8u64,
+        true,
+        @mutable decoded_8[..]
+    );
+    assert_true(rec_ok.status == |br|::DECODE_OK && rec_ok.field_count == 8u64);
+    assert_true(decoded_8[0u64] == 266u64 && decoded_8[7u64] == 273u64);
+
+    // Negative twin: undersized output slice fails closed.
+    let rec_short: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_byte_carrier_record_slices(
+        @bytes_40[..],
+        40u64,
+        8u64,
+        true,
+        32u64,
+        @fields_8[..],
+        8u64,
+        true,
+        @mutable decoded_8[0u64..4u64]
+    );
+    assert_true(rec_short.status == |br|::DECODE_MALFORMED);
+
+    // Zeroed 8-field decode over a 1024-byte unmaterialized byte array.
+    let zero_ok: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_zeroed_byte_carrier_record_slices(
+        1024u64,
+        992u64,
+        true,
+        32u64,
+        @fields_8[..],
+        8u64,
+        @mutable decoded_8[..]
+    );
+    assert_true(zero_ok.status == |br|::DECODE_OK && decoded_8[0u64] == 0u64 && decoded_8[7u64] == 0u64);
+
+    // 2. Leaf-copy referent check over 16 sorted rows (> legacy MAX_REFERENTS = 8).
+    mutable referents_16: [|lc|::ReferentRow; 16];
+    populate_sorted_referents(@mutable referents_16[..], 0u64, 16u64);
+    let ref_ok: |lc|::LeafCopyCheckResult = |entry|::verify_copied_referents_shared_slice(@referents_16[..], 16u64, 700u64, false, 0u64, true);
+    assert_true(ref_ok.status == |lc|::COPY_OK && ref_ok.rows_scanned == 3u64);
+    // Negative twin: identity 800 has a mutable referent -> COPY_REFERENT_NOT_SHARED.
+    let ref_mut: |lc|::LeafCopyCheckResult = |entry|::verify_copied_referents_shared_slice(@referents_16[..], 16u64, 800u64, false, 0u64, true);
+    assert_true(ref_mut.status == |lc|::COPY_REFERENT_NOT_SHARED);
+    // Negative twin: missing required exact referent -> COPY_MALFORMED.
+    let ref_missing: |lc|::LeafCopyCheckResult = |entry|::verify_copied_referents_shared_slice(@referents_16[..], 16u64, 950u64, false, 0u64, true);
+    assert_true(ref_missing.status == |lc|::COPY_MALFORMED);
+
+    // 3. Structural observations: 10 package owners (> legacy MAX_OWNERS = 4) and 32-byte sequence read (> legacy 16).
+    mutable owners_10: [|obs|::OwnerStorageRow; 10];
+    populate_ten_owners(@mutable owners_10[..], 0u64, 10u64);
+    let remap_ok: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member_slice(@owners_10[..], 10u64, 500u64, 8u64, 1u64, 42u64);
+    assert_true(remap_ok.status == |obs|::OBS_OK && remap_ok.field_id == 78u64);
+    let remap_ambig: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member_slice(@owners_10[..], 10u64, 500u64, 9u64, 1u64, 42u64);
+    assert_true(remap_ambig.status == |obs|::OBS_MALFORMED);
+
+    mutable seq_32: [u64; 32];
+    seq_32[24u64] = 0x78u64;
+    seq_32[25u64] = 0x56u64;
+    seq_32[26u64] = 0x34u64;
+    seq_32[27u64] = 0x12u64;
+    seq_32[28u64] = 0xf0u64;
+    seq_32[29u64] = 0xdeu64;
+    seq_32[30u64] = 0xbcu64;
+    seq_32[31u64] = 0x9au64;
+    let seq_ok: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read_slice(@seq_32[..], 24u64, 32u64, 64u64);
+    assert_true(seq_ok.status == |obs|::OBS_OK && seq_ok.value == 0x9abcdef012345678u64);
+    let seq_oob: |obs|::ByteSeqReadResult = |entry|::execute_byte_sequence_read_slice(@seq_32[..], 25u64, 32u64, 64u64);
+    assert_true(seq_oob.status == |obs|::OBS_MALFORMED);
+}
