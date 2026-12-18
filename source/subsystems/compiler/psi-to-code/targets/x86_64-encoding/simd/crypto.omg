@@ -1,7 +1,7 @@
 // Legacy register-to-register AES-NI and SHA-NI instruction encoding and decoding.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/x86_64-encoding/src/crypto.rs` 1:1.
 
-use packed_types.omg as pt;
+use simd/packed_types.omg as pt;
 
 public const CRYPTO_AES_ENCRYPT_ROUND: u8 = 0u8;
 public const CRYPTO_AES_ENCRYPT_LAST_ROUND: u8 = 1u8;

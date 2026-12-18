@@ -2,8 +2,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/x86_64-encoding/src/packed_integer/vex_decode.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use packed_types.omg as pt;
-use vex_encode.omg as ve;
+use simd/packed_types.omg as pt;
+use vex/vex_encode.omg as ve;
 
 machine u8_to_i32_signed(
     b: u8

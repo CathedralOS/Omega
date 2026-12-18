@@ -1,15 +1,18 @@
-// Unified entrypoints for all 8 `backend_x86_64_encoding` modules:
-// `crypto`, `evex`, `packed_integer`, `packed_types`, `port_write`,
-// `sse`, `vex_decode`, and `vex_encode`.
+// Canonical entry point and facade for `backend_x86_64_encoding`.
+//
+// Directory map:
+// - Root: `port_write`, `x86_64_encoding` (entry facade)
+// - `simd/`: `crypto`, `evex`, `packed_integer`, `packed_types`, `sse`
+// - `vex/`: `vex_decode`, `vex_encode`
 
-use crypto.omg as cr;
-use evex.omg as ev;
-use packed_integer.omg as pi;
-use packed_types.omg as pt;
 use port_write.omg as pw;
-use sse.omg;
-use vex_decode.omg as vd;
-use vex_encode.omg as ve;
+use simd/crypto.omg as cr;
+use simd/evex.omg as ev;
+use simd/packed_integer.omg as pi;
+use simd/packed_types.omg as pt;
+use simd/sse.omg;
+use vex/vex_decode.omg as vd;
+use vex/vex_encode.omg as ve;
 
 // 1. crypto.omg
 public machine x86_decode_crypto_instruction(

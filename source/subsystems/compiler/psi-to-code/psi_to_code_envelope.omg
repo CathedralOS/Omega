@@ -3,8 +3,8 @@ use {psi_to_native_representations}/psi_to_native_representations.omg as ptn_sub
 use {backend_target_layout}/boundary_values.omg as ptn_sub_01;
 use {backend_register_environment}/register_environment.omg as ptn_sub_02;
 use {backend_runtime_abi}/storage/borrowed_storage.omg as ptn_sub_03;
-use {backend_x86_64_encoding}/crypto.omg as ptn_sub_04;
-use {backend_x86_64_encoding}/packed_types.omg as ptn_x86_pt;
+use {backend_x86_64_encoding}/simd/crypto.omg as ptn_sub_04;
+use {backend_x86_64_encoding}/simd/packed_types.omg as ptn_x86_pt;
 use {psi_to_native_verification}/psi_to_native_verification.omg as ptn_sub_05;
 use {psi_to_native_verification}/psi_to_native_verification_entrypoints.omg as verification;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;

@@ -1,12 +1,12 @@
 // Public entry for x86-64 SSE/VEX/EVEX packed-integer/float instruction encoding and decoding.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/x86_64-encoding/src/packed_integer.rs` 1:1.
 
-use packed_types.omg as pt;
-use crypto.omg as cr;
-use evex.omg;
-use sse.omg;
-use vex_encode.omg as ve;
-use vex_decode.omg as vd;
+use simd/crypto.omg as cr;
+use simd/evex.omg;
+use simd/packed_types.omg as pt;
+use simd/sse.omg;
+use vex/vex_decode.omg as vd;
+use vex/vex_encode.omg as ve;
 
 public machine encode_instruction(
     insn: |pt|::PackedInstruction

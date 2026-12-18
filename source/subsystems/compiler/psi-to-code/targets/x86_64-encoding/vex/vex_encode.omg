@@ -1,7 +1,7 @@
 // Canonical 2-byte/3-byte VEX-128 and VEX-256 packed-integer/float instruction encoder.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/x86_64-encoding/src/packed_integer/vex_encode.rs` 1:1.
 
-use packed_types.omg as pt;
+use simd/packed_types.omg as pt;
 
 machine vex_reg(
     map: u8,
