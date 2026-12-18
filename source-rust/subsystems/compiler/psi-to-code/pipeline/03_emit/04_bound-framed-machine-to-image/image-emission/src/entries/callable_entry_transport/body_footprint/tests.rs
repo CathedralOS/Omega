@@ -357,3 +357,103 @@ fn x86_64_ymm_upper_lane_clobbers_map_to_vector_calling_identity() {
     .unwrap();
     assert!(effects.validate(&plan.plan().state).is_ok());
 }
+
+#[test]
+fn find_machine_entry_handles_direct_slot_sorted_and_unsorted_tables() {
+    let m = |id: u64| MachineId::new(id).unwrap();
+    let dense = [(m(1), 10u32), (m(2), 20), (m(3), 30)];
+    assert_eq!(
+        find_machine_entry(&dense, true, m(2), |row| row.0),
+        Some(&(m(2), 20))
+    );
+    assert_eq!(find_machine_entry(&dense, true, m(4), |row| row.0), None);
+
+    let sparse_sorted = [(m(2), 20u32), (m(5), 50), (m(5), 51), (m(9), 90)];
+    assert_eq!(
+        find_machine_entry(&sparse_sorted, true, m(5), |row| row.0),
+        Some(&(m(5), 50))
+    );
+    assert_eq!(
+        find_machine_entry(&sparse_sorted, true, m(9), |row| row.0),
+        Some(&(m(9), 90))
+    );
+    assert_eq!(
+        find_machine_entry(&sparse_sorted, true, m(7), |row| row.0),
+        None
+    );
+
+    let unsorted = [(m(9), 90u32), (m(2), 20), (m(5), 50)];
+    assert_eq!(
+        find_machine_entry(&unsorted, false, m(5), |row| row.0),
+        Some(&(m(5), 50))
+    );
+    assert_eq!(
+        find_machine_entry(&unsorted, false, m(3), |row| row.0),
+        None
+    );
+}
+
+#[test]
+fn unique_key_lookup_handles_small_direct_sorted_and_unsorted_index_modes() {
+    let m = |id: u64| MachineId::new(id).unwrap();
+    let key = |row: &(MachineId, SelectedInstructionId, u32)| (row.0, row.1);
+
+    let small = [
+        (m(2), SelectedInstructionId(4), 10u32),
+        (m(1), SelectedInstructionId(2), 20),
+        (m(2), SelectedInstructionId(4), 30),
+    ];
+    let small_lookup = UniqueKeyLookup::new(&small, key);
+    assert!(matches!(small_lookup, UniqueKeyLookup::SmallLinear(_, _)));
+    assert_eq!(
+        small_lookup.find_unique((m(1), SelectedInstructionId(2))),
+        Ok(&small[1])
+    );
+    assert_eq!(
+        small_lookup.find_unique((m(2), SelectedInstructionId(4))),
+        Err(UniqueKeyLookupError::Ambiguous)
+    );
+    assert_eq!(
+        small_lookup.find_unique((m(9), SelectedInstructionId(0))),
+        Err(UniqueKeyLookupError::Missing)
+    );
+
+    let sorted: Vec<_> = (1u64..=10)
+        .map(|id| (m(id), SelectedInstructionId(id as u32), id as u32 * 10))
+        .chain(std::iter::once((m(10), SelectedInstructionId(10), 999)))
+        .collect();
+    let sorted_lookup = UniqueKeyLookup::new(&sorted, key);
+    assert!(matches!(sorted_lookup, UniqueKeyLookup::DirectSorted(_, _)));
+    assert_eq!(
+        sorted_lookup.find_unique((m(4), SelectedInstructionId(4))),
+        Ok(&sorted[3])
+    );
+    assert_eq!(
+        sorted_lookup.find_unique((m(10), SelectedInstructionId(10))),
+        Err(UniqueKeyLookupError::Ambiguous)
+    );
+    assert_eq!(
+        sorted_lookup.find_unique((m(4), SelectedInstructionId(5))),
+        Err(UniqueKeyLookupError::Missing)
+    );
+
+    let mut unsorted = sorted.clone();
+    unsorted.reverse();
+    let unsorted_lookup = UniqueKeyLookup::new(&unsorted, key);
+    assert!(matches!(
+        unsorted_lookup,
+        UniqueKeyLookup::SortedIndex(_, _)
+    ));
+    assert_eq!(
+        unsorted_lookup.find_unique((m(4), SelectedInstructionId(4))),
+        Ok(&unsorted[7])
+    );
+    assert_eq!(
+        unsorted_lookup.find_unique((m(10), SelectedInstructionId(10))),
+        Err(UniqueKeyLookupError::Ambiguous)
+    );
+    assert_eq!(
+        unsorted_lookup.find_unique((m(11), SelectedInstructionId(11))),
+        Err(UniqueKeyLookupError::Missing)
+    );
+}

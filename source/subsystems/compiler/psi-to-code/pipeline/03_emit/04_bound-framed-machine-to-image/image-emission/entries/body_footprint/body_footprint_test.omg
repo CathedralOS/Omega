@@ -1,8 +1,16 @@
 use body_footprint.omg as bf;
 
+public data BodyFootprintTestFn = machine() crashes? Trap;
+
 public trait BodyFootprintTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_body_footprint_test<const Test: BodyFootprintTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(
@@ -109,4 +117,47 @@ public machine test_unsorted_lookup_unknown_family_and_opaque_validation_fail_cl
 
     let bad_mask: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(|bf|::PREEMPTION_UNMASKED, |bf|::PREEMPTION_UNMASKED, 0u64, 128u64);
     assert_true(bad_mask.status == |bf|::ERR_UNSUPPORTED && !bad_mask.opaque_control && bad_mask.added_states == 0u64 && bad_mask.added_clobbers == 0u64);
+}
+
+public machine test_soa_cursor_and_unique_key_lookups()
+    satisfies BodyFootprintTests::run
+    crashes? Trap
+{
+    let machines: [u64; 5] = [1u64, 1u64, 2u64, 2u64, 4u64];
+    let instructions: [u64; 5] = [10u64, 20u64, 5u64, 15u64, 0u64];
+    assert_true(|bf|::row_keys_strictly_sorted_soa(@machines[..], @instructions[..]));
+    assert_true(|bf|::row_keys_sorted_soa(@machines[..], @instructions[..]));
+    assert_true(|bf|::find_machine_start_soa(@machines[..], 2u64) == 2u64);
+    assert_true(|bf|::find_machine_start_soa(@machines[..], 3u64) == 4u64);
+
+    let hit0: |bf|::CursorLookupResult = |bf|::lookup_encoded_row_with_cursor_soa(@machines[..], @instructions[..], 2u64, 2u64, 5u64);
+    assert_true(hit0.found && hit0.index == 2u64 && hit0.next_cursor == 3u64);
+
+    let hit_skip1: |bf|::CursorLookupResult = |bf|::lookup_encoded_row_with_cursor_soa(@machines[..], @instructions[..], 0u64, 1u64, 20u64);
+    assert_true(hit_skip1.found && hit_skip1.index == 1u64 && hit_skip1.next_cursor == 2u64);
+
+    let hit_bs: |bf|::CursorLookupResult = |bf|::lookup_encoded_row_with_cursor_soa(@machines[..], @instructions[..], 0u64, 4u64, 0u64);
+    assert_true(hit_bs.found && hit_bs.index == 4u64 && hit_bs.next_cursor == 5u64);
+
+    let miss_cur: |bf|::CursorLookupResult = |bf|::lookup_encoded_row_with_cursor_soa(@machines[..], @instructions[..], 2u64, 2u64, 9u64);
+    assert_true(!miss_cur.found && miss_cur.next_cursor == 2u64);
+
+    let dup_machines: [u64; 4] = [1u64, 2u64, 2u64, 3u64];
+    let dup_instructions: [u64; 4] = [1u64, 7u64, 7u64, 2u64];
+    assert_true(!|bf|::row_keys_strictly_sorted_soa(@dup_machines[..], @dup_instructions[..]));
+    assert_true(|bf|::row_keys_sorted_soa(@dup_machines[..], @dup_instructions[..]));
+
+    let uniq_hit: |bf|::UniqueKeyLookupResult = |bf|::find_unique_row_key_soa(@dup_machines[..], @dup_instructions[..], 3u64, 2u64);
+    assert_true(uniq_hit.status == |bf|::UNIQUE_KEY_OK && uniq_hit.index == 3u64);
+
+    let uniq_amb: |bf|::UniqueKeyLookupResult = |bf|::find_unique_row_key_soa(@dup_machines[..], @dup_instructions[..], 2u64, 7u64);
+    assert_true(uniq_amb.status == |bf|::UNIQUE_KEY_AMBIGUOUS);
+
+    let uniq_miss: |bf|::UniqueKeyLookupResult = |bf|::find_unique_row_key_soa(@dup_machines[..], @dup_instructions[..], 9u64, 0u64);
+    assert_true(uniq_miss.status == |bf|::UNIQUE_KEY_MISSING);
+
+    let bad_machines: [u64; 2] = [3u64, 1u64];
+    let bad_instructions: [u64; 2] = [0u64, 0u64];
+    let uniq_unsorted: |bf|::UniqueKeyLookupResult = |bf|::find_unique_row_key_soa(@bad_machines[..], @bad_instructions[..], 1u64, 0u64);
+    assert_true(uniq_unsorted.status == |bf|::UNIQUE_KEY_MISSING);
 }
