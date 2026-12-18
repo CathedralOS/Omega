@@ -1,6 +1,6 @@
 // Unit & parity tests for `call_slots.omg`.
 
-use call_slots.omg as cs;
+use calls/call_slots.omg as cs;
 
 public data CallSlotsTestBufs {
     dummy: u8;

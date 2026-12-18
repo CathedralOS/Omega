@@ -1,15 +1,21 @@
-// Canonical entrypoint facade for `selected_instructions_operations`, wiring
-// all 8 direct modules (`aarch64_logical_immediate`, `atomic`, `call_helpers`,
-// `call_slots`, `ieee_float_arithmetic`, `instruction_forms`,
-// `instruction_introspection`, and `values`).
+// Entry point and directory map for `selected_instruction_operations`:
+//
+// Root vocabulary:
+//   - `atomic.omg` : atomic operation kinds, widths, and orderings
+//   - `values.omg` : selected value and operand records
+//
+// Sub-rooms (mirroring `selected-instructions/src/operations/`):
+//   - `calls/`        : call argument helpers and local call-slot bindings
+//   - `instructions/` : instruction forms, introspection, IEEE float forms,
+//                       and AArch64 logical immediate encoding
 
-use aarch64_logical_immediate.omg as op_a64;
+use instructions/aarch64_logical_immediate.omg as op_a64;
 use atomic.omg as op_at;
-use call_helpers.omg as op_ch;
-use call_slots.omg as op_cs;
-use ieee_float_arithmetic.omg as op_fp;
-use instruction_forms.omg as op_forms;
-use instruction_introspection.omg as op_ii;
+use calls/call_helpers.omg as op_ch;
+use calls/call_slots.omg as op_cs;
+use instructions/ieee_float_arithmetic.omg as op_fp;
+use instructions/instruction_forms.omg as op_forms;
+use instructions/instruction_introspection.omg as op_ii;
 use values.omg as op_vals;
 
 public machine ops_aarch64_logical_immediate_encoding(

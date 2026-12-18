@@ -13,7 +13,7 @@ use {native_selected_instructions}/shifted_alu.omg;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as scalar_imm;
 use {selected_address_fold_and_state}/address_fold.omg as addr_fold;
 use {selected_ccmp}/ccmp_model.omg as ccmp_mod;
-use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
+use {selected_instruction_operations}/instructions/aarch64_logical_immediate.omg as a64_imm;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength_red;
 
 const MAX_REWRITE_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;

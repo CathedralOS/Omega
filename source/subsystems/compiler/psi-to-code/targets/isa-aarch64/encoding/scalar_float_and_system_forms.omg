@@ -10,7 +10,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {backend_target_aarch64}/model/saturating_forms.omg as sat;
-use {selected_instruction_operations}/aarch64_logical_immediate.omg as logical;
+use {selected_instruction_operations}/instructions/aarch64_logical_immediate.omg as logical;
 use encoding/immediate_offset.omg as io;
 use selected_form_encoding.omg as sfe;
 

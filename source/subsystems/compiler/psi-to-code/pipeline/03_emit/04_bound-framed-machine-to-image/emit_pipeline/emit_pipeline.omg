@@ -15,7 +15,7 @@ use {omega}/language/core/cryptography/sha256.omg;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use {backend_isa_alpha}/tape.omg as alpha_tape;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
-use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
+use {selected_instruction_operations}/instructions/aarch64_logical_immediate.omg as a64_imm;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {backend_target_x86_64}/model/form_effects.omg as x86_effects;
