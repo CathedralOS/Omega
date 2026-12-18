@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -146,4 +145,116 @@ public machine test_recursion_crash_contracts_and_theorems()
     mutable ta_bad: |cr|::TheoremApplicationHeader = ta_ok;
     ta_bad.instantiation_count = 0u32;
     require_true(!|cr|::theorem_application_arity_matches(tc, ta_bad));
+}
+
+machine fill_content_slices_48(
+    inputs: @mutable [|cr|::ContentClaimProjection],
+    outputs: @mutable [|cr|::ContentClaimProjection],
+    addrs: @mutable [|cr|::ContentBackingAddressTransport],
+    keys: @mutable [u64],
+    vals: @mutable [u64],
+    idx: u64
+)
+    requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && keys.length == 48u64 && vals.length == 48u64 && idx <= 48u64
+    reaches none
+    terminates by 48u64 - idx
+{
+    match idx < 48u64 {
+        true -> {
+            let root_id: u64 = idx + 1u64;
+            let rev_id: u64 = 48u64 - idx;
+            keys[idx] = root_id;
+            vals[idx] = rev_id;
+            inputs[idx] = |cr|::ContentClaimProjection {
+                claim: 1u64,
+                projection: 2u64,
+                place_root: root_id,
+                path_hash: idx
+            };
+            outputs[idx] = |cr|::ContentClaimProjection {
+                claim: 3u64,
+                projection: 4u64,
+                place_root: root_id,
+                path_hash: idx
+            };
+            addrs[idx] = |cr|::ContentBackingAddressTransport {
+                in_claim: 1u64,
+                in_place_root: root_id,
+                out_claim: 3u64,
+                out_place_root: rev_id
+            };
+            fill_content_slices_48(inputs, outputs, addrs, keys, vals, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine verify_sorted_content_slices_48(
+    inputs: @[|cr|::ContentClaimProjection],
+    outputs: @[|cr|::ContentClaimProjection],
+    addrs: @[|cr|::ContentBackingAddressTransport],
+    idx: u64
+) -> bool
+    requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && idx <= 48u64
+    reaches none
+    terminates by 48u64 - idx
+{
+    match idx < 48u64 {
+        false -> true,
+        true -> {
+            let expected: u64 = idx + 1u64;
+            let rev_expected: u64 = 48u64 - idx;
+            match inputs[idx].place_root == expected && outputs[idx].place_root == expected && addrs[idx].in_place_root == expected && addrs[idx].out_place_root == rev_expected {
+                false -> false,
+                true -> verify_sorted_content_slices_48(inputs, outputs, addrs, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_content_derivation_map_places_unbounded_slices()
+    satisfies ContentAndRecursionTests::run
+    crashes? Trap
+{
+    // 48 inputs, 48 outputs, 48 boundary addresses (> legacy 16-item cap).
+    mutable conservation: |cr|::ContentConservationPair = |cr|::ContentConservationPair {
+        algebra: 7u64,
+        left_proj: 5u64,
+        left_root: 1u64,
+        right_proj: 5u64,
+        right_root: 48u64
+    };
+    mutable inputs: [|cr|::ContentClaimProjection; 48];
+    mutable outputs: [|cr|::ContentClaimProjection; 48];
+    mutable addrs: [|cr|::ContentBackingAddressTransport; 48];
+    mutable keys: [u64; 48];
+    mutable vals: [u64; 48];
+    fill_content_slices_48(@mutable inputs[..], @mutable outputs[..], @mutable addrs[..], @mutable keys[..], @mutable vals[..], 0u64);
+
+    // Reverse remap 1..48 -> 48..1 forces O(N log N) heapsort across all 3 slices and flips conservation roots back to (1, 48).
+    |cr|::content_derivation_map_places_slice(
+        @mutable conservation,
+        |cr|::CUSTODY_BOUNDARY,
+        @mutable inputs[..],
+        @mutable outputs[..],
+        @mutable addrs[..],
+        @keys[..],
+        @vals[..]
+    );
+    require_true(conservation.left_root == 1u64 && conservation.right_root == 48u64);
+    require_true(verify_sorted_content_slices_48(@inputs[..], @outputs[..], @addrs[..], 0u64));
+
+    // Second pass with identity map exercises the O(N) already-sorted fast path; CUSTODY_DERIVED leaves addresses untouched.
+    let saved_addr0: u64 = addrs[0u64].in_place_root;
+    |cr|::content_derivation_map_places_slice(
+        @mutable conservation,
+        |cr|::CUSTODY_DERIVED,
+        @mutable inputs[..],
+        @mutable outputs[..],
+        @mutable addrs[..],
+        @keys[0u64..0u64],
+        @vals[0u64..0u64]
+    );
+    require_true(addrs[0u64].in_place_root == saved_addr0);
+    require_true(verify_sorted_content_slices_48(@inputs[..], @outputs[..], @addrs[..], 0u64));
 }

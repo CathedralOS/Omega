@@ -194,168 +194,304 @@ machine lookup_place_map_loop(
 
 machine map_projections_loop(
     projs: @mutable [ContentClaimProjection],
-    len: u32,
     keys: @[u64],
     vals: @[u64],
-    idx: u32
+    idx: u64
 )
-    requires (idx as u64) <= projs.length
+    requires idx <= projs.length
     reaches none
-    terminates by projs.length - (idx as u64)
+    terminates by projs.length - idx
 {
-    match idx >= len || (idx as u64) >= projs.length {
+    match idx >= projs.length {
         true -> {},
         _ -> {
-            let old_root: u64 = projs[idx as u64].place_root;
-            projs[idx as u64].place_root = lookup_place_map_loop(keys, vals, old_root, 0u64);
-            map_projections_loop(projs, len, keys, vals, idx + 1u32)
+            let old_root: u64 = projs[idx].place_root;
+            projs[idx].place_root = lookup_place_map_loop(keys, vals, old_root, 0u64);
+            map_projections_loop(projs, keys, vals, idx + 1u64)
         }
     }
 }
 
-machine sort_projs_inner(
+machine sift_down_projs(
     projs: @mutable [ContentClaimProjection],
-    j: u32
+    root: u64,
+    heap_len: u64,
+    fuel: u64
 )
+    requires heap_len <= projs.length && root < heap_len
     reaches none
-    terminates by j
+    terminates by fuel
 {
-    match j == 0u32 || (j as u64) >= projs.length {
-        true -> {},
-        _ -> {
-            let prev: u32 = j - 1u32;
-            match claim_projection_cmp(projs[prev as u64], projs[j as u64]) > 0i8 {
+    match fuel > 0u64 && root <= 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root + root + 1u64;
+            match left < heap_len {
                 true -> {
-                    let tmp: ContentClaimProjection = projs[prev as u64];
-                    projs[prev as u64] = projs[j as u64];
-                    projs[j as u64] = tmp;
-                    sort_projs_inner(projs, prev)
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len && claim_projection_cmp(projs[left], projs[right]) < 0i8 {
+                        true -> right,
+                        false -> left
+                    };
+                    match claim_projection_cmp(projs[root], projs[largest]) < 0i8 {
+                        true -> {
+                            let tmp: ContentClaimProjection = projs[root];
+                            projs[root] = projs[largest];
+                            projs[largest] = tmp;
+                            sift_down_projs(projs, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                _ -> {}
+                false -> {}
             }
+        },
+        false -> {}
+    }
+}
+
+machine heapify_projs(
+    projs: @mutable [ContentClaimProjection],
+    len: u64,
+    remaining: u64
+)
+    requires len <= projs.length && remaining <= len
+    reaches none
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_projs(projs, root, len, 64u64);
+            heapify_projs(projs, len, root)
         }
     }
 }
 
-machine sort_projs_outer(
+machine drain_heap_projs(
     projs: @mutable [ContentClaimProjection],
-    len: u32,
-    i: u32
+    heap_len: u64
 )
-    requires (i as u64) <= projs.length
+    requires heap_len <= projs.length
     reaches none
-    terminates by projs.length - (i as u64)
+    terminates by heap_len
 {
-    match i == 0u32 || i >= len || (i as u64) >= projs.length {
+    match heap_len <= 1u64 {
         true -> {},
-        _ -> {
-            sort_projs_inner(projs, i);
-            sort_projs_outer(projs, len, i + 1u32)
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let tmp: ContentClaimProjection = projs[0u64];
+            projs[0u64] = projs[last];
+            projs[last] = tmp;
+            sift_down_projs(projs, 0u64, last, 64u64);
+            drain_heap_projs(projs, last)
+        }
+    }
+}
+
+machine heapsort_projs(
+    projs: @mutable [ContentClaimProjection]
+)
+    reaches none
+{
+    let len: u64 = projs.length;
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            heapify_projs(projs, len, len / 2u64);
+            drain_heap_projs(projs, len)
         }
     }
 }
 
 machine map_addrs_loop(
     addrs: @mutable [ContentBackingAddressTransport],
-    len: u32,
     keys: @[u64],
     vals: @[u64],
-    idx: u32
+    idx: u64
 )
-    requires (idx as u64) <= addrs.length
+    requires idx <= addrs.length
     reaches none
-    terminates by addrs.length - (idx as u64)
+    terminates by addrs.length - idx
 {
-    match idx >= len || (idx as u64) >= addrs.length {
+    match idx >= addrs.length {
         true -> {},
         _ -> {
-            let in_r: u64 = addrs[idx as u64].in_place_root;
-            let out_r: u64 = addrs[idx as u64].out_place_root;
-            addrs[idx as u64].in_place_root = lookup_place_map_loop(keys, vals, in_r, 0u64);
-            addrs[idx as u64].out_place_root = lookup_place_map_loop(keys, vals, out_r, 0u64);
-            map_addrs_loop(addrs, len, keys, vals, idx + 1u32)
+            let in_r: u64 = addrs[idx].in_place_root;
+            let out_r: u64 = addrs[idx].out_place_root;
+            addrs[idx].in_place_root = lookup_place_map_loop(keys, vals, in_r, 0u64);
+            addrs[idx].out_place_root = lookup_place_map_loop(keys, vals, out_r, 0u64);
+            map_addrs_loop(addrs, keys, vals, idx + 1u64)
         }
     }
 }
 
-machine sort_addrs_inner(
+machine sift_down_addrs(
     addrs: @mutable [ContentBackingAddressTransport],
-    j: u32
+    root: u64,
+    heap_len: u64,
+    fuel: u64
 )
+    requires heap_len <= addrs.length && root < heap_len
     reaches none
-    terminates by j
+    terminates by fuel
 {
-    match j == 0u32 || (j as u64) >= addrs.length {
-        true -> {},
-        _ -> {
-            let prev: u32 = j - 1u32;
-            match address_transport_cmp(addrs[prev as u64], addrs[j as u64]) > 0i8 {
+    match fuel > 0u64 && root <= 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root + root + 1u64;
+            match left < heap_len {
                 true -> {
-                    let tmp: ContentBackingAddressTransport = addrs[prev as u64];
-                    addrs[prev as u64] = addrs[j as u64];
-                    addrs[j as u64] = tmp;
-                    sort_addrs_inner(addrs, prev)
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len && address_transport_cmp(addrs[left], addrs[right]) < 0i8 {
+                        true -> right,
+                        false -> left
+                    };
+                    match address_transport_cmp(addrs[root], addrs[largest]) < 0i8 {
+                        true -> {
+                            let tmp: ContentBackingAddressTransport = addrs[root];
+                            addrs[root] = addrs[largest];
+                            addrs[largest] = tmp;
+                            sift_down_addrs(addrs, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                _ -> {}
+                false -> {}
             }
+        },
+        false -> {}
+    }
+}
+
+machine heapify_addrs(
+    addrs: @mutable [ContentBackingAddressTransport],
+    len: u64,
+    remaining: u64
+)
+    requires len <= addrs.length && remaining <= len
+    reaches none
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_addrs(addrs, root, len, 64u64);
+            heapify_addrs(addrs, len, root)
         }
     }
 }
 
-machine sort_addrs_outer(
+machine drain_heap_addrs(
     addrs: @mutable [ContentBackingAddressTransport],
-    len: u32,
-    i: u32
+    heap_len: u64
 )
-    requires (i as u64) <= addrs.length
+    requires heap_len <= addrs.length
     reaches none
-    terminates by addrs.length - (i as u64)
+    terminates by heap_len
 {
-    match i == 0u32 || i >= len || (i as u64) >= addrs.length {
+    match heap_len <= 1u64 {
         true -> {},
-        _ -> {
-            sort_addrs_inner(addrs, i);
-            sort_addrs_outer(addrs, len, i + 1u32)
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let tmp: ContentBackingAddressTransport = addrs[0u64];
+            addrs[0u64] = addrs[last];
+            addrs[last] = tmp;
+            sift_down_addrs(addrs, 0u64, last, 64u64);
+            drain_heap_addrs(addrs, last)
+        }
+    }
+}
+
+machine heapsort_addrs(
+    addrs: @mutable [ContentBackingAddressTransport]
+)
+    reaches none
+{
+    let len: u64 = addrs.length;
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            heapify_addrs(addrs, len, len / 2u64);
+            drain_heap_addrs(addrs, len)
         }
     }
 }
 
 machine projs_is_sorted(
     projs: @[ContentClaimProjection],
-    len: u32,
-    i: u32
+    i: u64
 ) -> bool
-    requires (i as u64) <= projs.length
+    requires i <= projs.length
     reaches none
-    terminates by projs.length - (i as u64)
+    terminates by projs.length - i
 {
-    match i == 0u32 || i >= len || (i as u64) >= projs.length {
+    match i == 0u64 || i >= projs.length {
         true -> true,
         _ ->
-            match claim_projection_cmp(projs[(i - 1u32) as u64], projs[i as u64]) > 0i8 {
+            match claim_projection_cmp(projs[i - 1u64], projs[i]) > 0i8 {
                 true -> false,
-                _ -> projs_is_sorted(projs, len, i + 1u32)
+                _ -> projs_is_sorted(projs, i + 1u64)
             }
     }
 }
 
 machine addrs_is_sorted(
     addrs: @[ContentBackingAddressTransport],
-    len: u32,
-    i: u32
+    i: u64
 ) -> bool
-    requires (i as u64) <= addrs.length
+    requires i <= addrs.length
     reaches none
-    terminates by addrs.length - (i as u64)
+    terminates by addrs.length - i
 {
-    match i == 0u32 || i >= len || (i as u64) >= addrs.length {
+    match i == 0u64 || i >= addrs.length {
         true -> true,
         _ ->
-            match address_transport_cmp(addrs[(i - 1u32) as u64], addrs[i as u64]) > 0i8 {
+            match address_transport_cmp(addrs[i - 1u64], addrs[i]) > 0i8 {
                 true -> false,
-                _ -> addrs_is_sorted(addrs, len, i + 1u32)
+                _ -> addrs_is_sorted(addrs, i + 1u64)
             }
     }
+}
+
+// Caller-owned slice variant of `content_derivation_map_places` removing the legacy
+// 16-entry fixed-array caps and upgrading sorting to O(N) sorted fast path + O(N log N) heapsort.
+public machine content_derivation_map_places_slice(
+    conservation: @mutable ContentConservationPair,
+    custody_kind: u8,
+    inputs: @mutable [ContentClaimProjection],
+    outputs: @mutable [ContentClaimProjection],
+    addresses: @mutable [ContentBackingAddressTransport],
+    keys: @[u64],
+    vals: @[u64]
+)
+    reaches none
+{
+    let old_l: u64 = conservation.left_root;
+    let old_r: u64 = conservation.right_root;
+    conservation.left_root = lookup_place_map_loop(keys, vals, old_l, 0u64);
+    conservation.right_root = lookup_place_map_loop(keys, vals, old_r, 0u64);
+    $conservation = canonicalize_conservation($conservation);
+    map_projections_loop(inputs, keys, vals, 0u64);
+    map_projections_loop(outputs, keys, vals, 0u64);
+    match inputs.length > 1u64 && !projs_is_sorted(@inputs[..], 1u64) {
+        true -> heapsort_projs(inputs),
+        _ -> {}
+    };
+    match outputs.length > 1u64 && !projs_is_sorted(@outputs[..], 1u64) {
+        true -> heapsort_projs(outputs),
+        _ -> {}
+    };
+    match custody_kind == CUSTODY_BOUNDARY {
+        true -> {
+            map_addrs_loop(addresses, keys, vals, 0u64);
+            match addresses.length > 1u64 && !addrs_is_sorted(@addresses[..], 1u64) {
+                true -> heapsort_addrs(addresses),
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
 }
 
 // 1:1 with `content.rs::ContentTransformationDerivation::map_places` (in-place + canonical sort)
@@ -366,34 +502,27 @@ public machine content_derivation_map_places(
 )
     reaches none
 {
-    let old_l: u64 = st.conservation.left_root;
-    let old_r: u64 = st.conservation.right_root;
-    st.conservation.left_root = lookup_place_map_loop(keys, vals, old_l, 0u64);
-    st.conservation.right_root = lookup_place_map_loop(keys, vals, old_r, 0u64);
-    st.conservation = canonicalize_conservation(st.conservation);
-    let in_len: u32 = st.input_len;
-    let out_len: u32 = st.output_len;
-    map_projections_loop(@mutable st.inputs[..], in_len, keys, vals, 0u32);
-    map_projections_loop(@mutable st.outputs[..], out_len, keys, vals, 0u32);
-    match in_len > 1u32 && !projs_is_sorted(@st.inputs[..], in_len, 1u32) {
-        true -> sort_projs_outer(@mutable st.inputs[..], in_len, 1u32),
-        _ -> {}
+    let in_len: u64 = match (st.input_len as u64) <= 16u64 {
+        true -> st.input_len as u64,
+        _ -> 16u64
     };
-    match out_len > 1u32 && !projs_is_sorted(@st.outputs[..], out_len, 1u32) {
-        true -> sort_projs_outer(@mutable st.outputs[..], out_len, 1u32),
-        _ -> {}
+    let out_len: u64 = match (st.output_len as u64) <= 16u64 {
+        true -> st.output_len as u64,
+        _ -> 16u64
     };
-    match st.custody_kind == 1u8 {
-        true -> {
-            let addr_len: u32 = st.address_len;
-            map_addrs_loop(@mutable st.addresses[..], addr_len, keys, vals, 0u32);
-            match addr_len > 1u32 && !addrs_is_sorted(@st.addresses[..], addr_len, 1u32) {
-                true -> sort_addrs_outer(@mutable st.addresses[..], addr_len, 1u32),
-                _ -> {}
-            };
-        },
-        _ -> {}
+    let addr_len: u64 = match (st.address_len as u64) <= 16u64 {
+        true -> st.address_len as u64,
+        _ -> 16u64
     };
+    content_derivation_map_places_slice(
+        @mutable st.conservation,
+        st.custody_kind,
+        @mutable st.inputs[0u64..in_len],
+        @mutable st.outputs[0u64..out_len],
+        @mutable st.addresses[0u64..addr_len],
+        keys,
+        vals
+    );
 }
 
 // ---- evidence/operation_crash_contracts.rs ----
