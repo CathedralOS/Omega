@@ -2,6 +2,7 @@
 
 use control_flow/edges.omg as ed;
 use proofs/propositions.omg as pr;
+use lowered_program_entrypoints.omg as lpe;
 
 public data PropEdgeTestBufs {
     mp: |pr|::MachinePropositions;
@@ -370,4 +371,157 @@ public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
         @mutable stack[..],
         @mutable visited[..]
     ));
+}
+
+public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
+    bufs: @mutable PropEdgeTestBufs
+)
+    satisfies PropositionsEdgesTests::run
+    crashes? Trap
+{
+    |ed|::edge_row_init(@mutable bufs.normal_edge, 1u64, |ed|::Destination { kind: |ed|::DEST_BLOCK, block_id: 2u64 });
+
+    // 61 dispositions (> legacy 16 cap, including obligation 0) checked in O(N) with 61 prime slots at 100% load.
+    mutable disps: [|ed|::Disposition; 61];
+    mutable slots: [u64; 61];
+    fill_dirty_u64(@mutable slots[..], 0u64);
+    let disp_len: u64 = push_dispositions(@mutable disps[..], 0u64, 0u64, 61u64);
+    require_true(disp_len == 61u64);
+
+    // Full slice push fails closed without advancing length.
+    let overflow_disp: |ed|::PushSliceOutcome = |lpe|::lp_edge_push_disposition_slice(
+        @mutable disps[..],
+        disp_len,
+        999u64,
+        |ed|::Fate { kind: |ed|::FATE_CLEANED_UP, home: 0u64 }
+    );
+    require_true(!overflow_disp.ok && overflow_disp.next_len == 61u64);
+
+    // Contains check finds obligation 0 and obligation 60*7=420, misses 999, and fails closed on len > slice.length.
+    require_true(|lpe|::lp_edge_contains_obligation_slice(@disps[..], 61u64, 0u64));
+    require_true(|lpe|::lp_edge_contains_obligation_slice(@disps[..], 61u64, 420u64));
+    require_true(!|lpe|::lp_edge_contains_obligation_slice(@disps[..], 61u64, 999u64));
+    require_true(!|lpe|::lp_edge_contains_obligation_slice(@disps[..], 62u64, 0u64));
+
+    // O(N) indexed duplicate check on dirty 61-prime slots at 100% load: all unique.
+    require_true(|lpe|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 61u64, @mutable slots[..]) == |ed|::DUP_STATUS_UNIQUE);
+
+    // Undersized slots (60 < 61) and over-length disposition_len (62 > 61) fail closed with CAPACITY_EXCEEDED.
+    require_true(|lpe|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 61u64, @mutable slots[..60u64]) == |ed|::DUP_STATUS_CAPACITY_EXCEEDED);
+    require_true(|lpe|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 62u64, @mutable slots[..]) == |ed|::DUP_STATUS_CAPACITY_EXCEEDED);
+
+    // Inject duplicate of obligation 0 at last index -> DUP_STATUS_DUPLICATE.
+    disps[60u64] = |ed|::Disposition {
+        obligation: 0u64,
+        fate: |ed|::Fate { kind: |ed|::FATE_DISCARDED, home: 0u64 }
+    };
+    require_true(|lpe|::lp_edge_has_duplicate_obligation_indexed(@disps[..], 61u64, @mutable slots[..]) == |ed|::DUP_STATUS_DUPLICATE);
+
+    // Destination compatibility across all 61 dispositions and fail-closed over-length check.
+    let block_dest: |ed|::Destination = |ed|::Destination { kind: |ed|::DEST_BLOCK, block_id: 7u64 };
+    let exit_dest: |ed|::Destination = |ed|::Destination { kind: |ed|::DEST_NO_NORMAL, block_id: 0u64 };
+    require_true(|lpe|::lp_edge_dispositions_match_destination_slice(block_dest, @disps[..], 61u64));
+    require_true(!|lpe|::lp_edge_dispositions_match_destination_slice(exit_dest, @disps[..], 61u64));
+    require_true(!|lpe|::lp_edge_dispositions_match_destination_slice(block_dest, @disps[..], 62u64));
+    disps[60u64] = |ed|::Disposition {
+        obligation: 0u64,
+        fate: |ed|::Fate { kind: |ed|::FATE_ABANDONED, home: 0u64 }
+    };
+    require_true(!|lpe|::lp_edge_dispositions_match_destination_slice(block_dest, @disps[..], 61u64));
+
+    // 40 invocation actuals and 40 requirements (> legacy 16 caps) + full-slice fail-closed refusal.
+    mutable actuals: [|ed|::Actual; 40];
+    mutable reqs: [u64; 40];
+    let act_len: u64 = push_actuals(@mutable actuals[..], 0u64, 0u64, 40u64);
+    let req_len: u64 = push_reqs(@mutable reqs[..], 0u64, 0u64, 40u64);
+    require_true(act_len == 40u64 && req_len == 40u64);
+    require_true(actuals[39u64].id == 39u64 && reqs[39u64] == 139u64);
+    let act_full: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_actual_slice(
+        @mutable actuals[..],
+        act_len,
+        |ed|::Actual { kind: |ed|::ACTUAL_VALUE, id: 40u64 }
+    );
+    let req_full: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_requirement_slice(@mutable reqs[..], req_len, 140u64);
+    require_true(!act_full.ok && act_full.next_len == 40u64 && !req_full.ok && req_full.next_len == 40u64);
+
+    machine fill_dirty_u64(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        match idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = 888u64;
+                fill_dirty_u64(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine push_dispositions(
+        buf: @mutable [|ed|::Disposition],
+        cur_len: u64,
+        step: u64,
+        limit: u64
+    ) -> u64
+        requires step <= limit && limit <= 61u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        match step < limit {
+            false -> cur_len,
+            true -> {
+                let res: |ed|::PushSliceOutcome = |lpe|::lp_edge_push_disposition_slice(
+                    buf,
+                    cur_len,
+                    step * 7u64,
+                    |ed|::Fate { kind: |ed|::FATE_CONTINUES, home: step }
+                );
+                require_true(res.ok);
+                push_dispositions(buf, res.next_len, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine push_actuals(
+        buf: @mutable [|ed|::Actual],
+        cur_len: u64,
+        step: u64,
+        limit: u64
+    ) -> u64
+        requires step <= limit && limit <= 40u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        match step < limit {
+            false -> cur_len,
+            true -> {
+                let res: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_actual_slice(buf, cur_len, |ed|::Actual { kind: |ed|::ACTUAL_VALUE, id: step });
+                require_true(res.ok);
+                push_actuals(buf, res.next_len, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine push_reqs(
+        buf: @mutable [u64],
+        cur_len: u64,
+        step: u64,
+        limit: u64
+    ) -> u64
+        requires step <= limit && limit <= 40u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        match step < limit {
+            false -> cur_len,
+            true -> {
+                let res: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_requirement_slice(buf, cur_len, 100u64 + step);
+                require_true(res.ok);
+                push_reqs(buf, res.next_len, step + 1u64, limit)
+            }
+        }
+    }
 }
