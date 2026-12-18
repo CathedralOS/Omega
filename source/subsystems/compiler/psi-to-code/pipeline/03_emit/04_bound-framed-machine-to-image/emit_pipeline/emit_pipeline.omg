@@ -30,7 +30,7 @@ use {native_image_elf}/static_executable.omg as elf_static;
 use {image_pe}/emit_pe.omg as pe_emit;
 use {image_pe}/headers.omg as pe_headers;
 use {image_macho}/emit_macho.omg as macho_emit;
-use {image_macho}/imports.omg as macho_imports;
+use {image_macho}/dyld_linking/imports.omg as macho_imports;
 use {image_macho}/isa.omg as macho_isa;
 
 public const EMIT_OK: u32 = 0u32;

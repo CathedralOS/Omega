@@ -1,19 +1,21 @@
-// Canonical entrypoint facade for `image_macho`, wiring all 11 direct Mach-O
-// modules (`code_signature`, `emit_macho`, `exports`, `imports`, `isa`,
-// `load_commands`, `loader_fixups`, `loader_mapping`, `plan`, `rebases`, and
-// `shared_component`).
+// Named package entry point for `image-macho/` (`image_macho`):
+// - Root: `emit_macho.omg` (executable image emission), `isa.omg`, `plan.omg`,
+//   and `code_signature.omg` (ad-hoc SHA-256 signing).
+// - `dyld_linking/`: `imports.omg`, `load_commands.omg`, `loader_fixups.omg`,
+//   `loader_mapping.omg`, and `rebases.omg`.
+// - `shared_component/`: `shared_component.omg` and `exports.omg`.
 
 use code_signature.omg as im_cs;
 use emit_macho.omg as im_emit;
-use exports.omg as im_exp;
-use imports.omg as im_imp;
 use isa.omg as im_isa;
-use load_commands.omg as im_lc;
-use loader_fixups.omg as im_fix;
-use loader_mapping.omg as im_map;
 use plan.omg as im_plan;
-use rebases.omg as im_reb;
-use shared_component.omg as im_sc;
+use dyld_linking/imports.omg as im_imp;
+use dyld_linking/load_commands.omg as im_lc;
+use dyld_linking/loader_fixups.omg as im_fix;
+use dyld_linking/loader_mapping.omg as im_map;
+use dyld_linking/rebases.omg as im_reb;
+use shared_component/exports.omg as im_exp;
+use shared_component/shared_component.omg as im_sc;
 
 public machine macho_align_up(
     value: u64,

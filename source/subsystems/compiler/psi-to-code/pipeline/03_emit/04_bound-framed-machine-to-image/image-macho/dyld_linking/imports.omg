@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho/src/dyld_linking/imports.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use rebases.omg as mreb;
+use dyld_linking/rebases.omg as mreb;
 
 public const IMPORT_OK: u8 = 0u8;
 public const IMPORT_ERR_TOO_MANY_DYLIBS: u8 = 1u8;

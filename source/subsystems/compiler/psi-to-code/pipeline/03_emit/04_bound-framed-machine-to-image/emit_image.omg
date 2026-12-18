@@ -30,7 +30,7 @@ use {image_pe}/emit_pe.omg as image_pe;
 use {image_pe}/headers.omg as pe_headers;
 use {image_pe}/imports.omg as pe_imports;
 use {image_macho}/emit_macho.omg as image_macho;
-use {image_macho}/imports.omg as macho_imports;
+use {image_macho}/dyld_linking/imports.omg as macho_imports;
 use {image_macho}/isa.omg as macho_isa;
 use {image_emission_structural_validation}/structural_validation.omg;
 use {native_artifact_emission_and_identity}/artifact_emission_and_identity.omg as artifact_emission;
