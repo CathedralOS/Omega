@@ -805,3 +805,83 @@ public machine test_wired_ieee_float_arithmetic_entrypoints()
     require_true(|ep|::ieee_float_status_is_ok(|ifl|::FloatStatus::Ok));
     require_true(!|ep|::ieee_float_status_is_ok(|ifl|::FloatStatus::ErrCustody));
 }
+
+machine fill_80_float_intervals(
+    intervals: @mutable [|ifa|::IntraBlockFloatInterval],
+    i: u64
+)
+    requires intervals.length == 80u64 && i <= 78u64
+    terminates by 78u64 - i
+{
+    match i == 78u64 {
+        true -> {},
+        false -> {
+            let start_u32: u32 = (3u64 * i) as u32;
+            intervals[i] = |ifa|::IntraBlockFloatInterval {
+                value_id: (100u64 + i) as u32,
+                def_index: start_u32,
+                last_use_index: start_u32 + 2u32,
+                eligible: true
+            };
+            fill_80_float_intervals(intervals, i + 1u64)
+        }
+    }
+}
+
+public machine test_pack_intra_block_float_candidates_with_scratch_above_64_and_256()
+    satisfies IeeeFloatArithmeticTests::run
+    crashes? Trap
+{
+    // 80 intervals (> old 64 cap) across 300 instructions (> old 256 cap).
+    // Intervals 0..78 are disjoint on [0..233]; intervals 78 and 79 overlap on [290..299].
+    mutable intervals: [|ifa|::IntraBlockFloatInterval; 80];
+    fill_80_float_intervals(@mutable intervals[..], 0u64);
+    intervals[78u64] = |ifa|::IntraBlockFloatInterval {
+        value_id: 200u32,
+        def_index: 290u32,
+        last_use_index: 299u32,
+        eligible: true
+    };
+    intervals[79u64] = |ifa|::IntraBlockFloatInterval {
+        value_id: 201u32,
+        def_index: 292u32,
+        last_use_index: 299u32,
+        eligible: true
+    };
+    mutable visited: [bool; 80];
+    mutable pressure: [u64; 300];
+    mutable selected: [u32; 80];
+
+    // Positive twin (pressure_cap = 2): all 80 intervals fit, ending with 200 and 201.
+    let count_cap2: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
+        @intervals[..],
+        300u64,
+        2u64,
+        @mutable visited[..],
+        @mutable pressure[..],
+        @mutable selected[..]
+    );
+    require_true(count_cap2 == 80u64 && selected[78u64] == 200u32 && selected[79u64] == 201u32);
+
+    // Pressure-cap negative twin (pressure_cap = 1): interval 79 (def 292) is rejected by overlap with 78 (def 290).
+    let count_cap1: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
+        @intervals[..],
+        300u64,
+        1u64,
+        @mutable visited[..],
+        @mutable pressure[..],
+        @mutable selected[..]
+    );
+    require_true(count_cap1 == 79u64 && selected[78u64] == 200u32);
+
+    // Zero-budget twin returns 0.
+    let count_zero: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
+        @intervals[..],
+        300u64,
+        0u64,
+        @mutable visited[..],
+        @mutable pressure[..],
+        @mutable selected[..]
+    );
+    require_true(count_zero == 0u64);
+}
