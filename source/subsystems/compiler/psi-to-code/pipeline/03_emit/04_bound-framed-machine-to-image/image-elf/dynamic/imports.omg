@@ -3,7 +3,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
-use dynamic_tables.omg as dt;
+use dynamic/tables.omg as dt;
 
 public const ELF_IMPORT_OK: u8 = 0u8;
 public const ELF_IMPORT_ERR_DUPLICATE_SYMBOL: u8 = 1u8;

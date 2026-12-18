@@ -1,16 +1,16 @@
 use {native_image}/relocations.omg as image_reloc;
 use linked_executable.omg as linker;
-use version_requirements.omg as requirements;
+use dynamic/version_requirements.omg as requirements;
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 use static_executable.omg as se;
-use dynamic_tables.omg as dt;
-use dynamic_layout.omg as dl;
-use dynamic_executable.omg as de;
-use dynamic_relocation.omg as dr;
+use dynamic/tables.omg as dt;
+use dynamic/layout.omg as dl;
+use dynamic/executable.omg as de;
+use dynamic/relocation.omg as dr;
 use shared_component.omg as sc;
-use imports.omg as imp;
-use image_elf_entrypoints.omg as iee;
+use dynamic/imports.omg as imp;
+use image_elf.omg as iee;
 
 public data ElfTestBufs {
     file_buf: [u8; 16384];

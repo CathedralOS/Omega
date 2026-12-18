@@ -8,8 +8,8 @@
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 use static_executable.omg as se;
-use dynamic_tables.omg as dt;
-use imports.omg as imp;
+use dynamic/tables.omg as dt;
+use dynamic/imports.omg as imp;
 
 public const SECTION_NAME_TABLE_INDEX: u16 = 13u16;
 public const COMPLETE_SECTION_NAME_TABLE_LEN: u64 = 122u64;

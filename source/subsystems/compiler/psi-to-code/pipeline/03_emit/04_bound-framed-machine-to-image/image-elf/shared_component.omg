@@ -4,7 +4,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
-use dynamic_tables.omg as dt;
+use dynamic/tables.omg as dt;
 use static_executable.omg as se;
 
 public const SHARED_OK: u8 = 0u8;

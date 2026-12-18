@@ -4,12 +4,12 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {backend_target}/target_profile.omg as tp;
 use {wire}/codec_bytes.omg as cb;
 use {native_image}/relocations.omg as image_reloc;
-use imports.omg as imp;
-use dynamic_tables.omg as dt;
-use dynamic_relocation.omg as rel;
-use dynamic_layout.omg as layout;
-use dynamic_executable.omg as exe;
-use version_requirements.omg as versions;
+use dynamic/imports.omg as imp;
+use dynamic/tables.omg as dt;
+use dynamic/relocation.omg as rel;
+use dynamic/layout.omg;
+use dynamic/executable.omg as exe;
+use dynamic/version_requirements.omg as versions;
 
 public data Call [copy] {
     relocation_offset: u64;

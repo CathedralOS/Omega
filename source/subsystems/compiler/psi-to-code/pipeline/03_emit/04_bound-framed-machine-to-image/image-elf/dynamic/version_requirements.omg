@@ -1,8 +1,8 @@
 // Version requirements for imports whose names have already been interned
 // into the canonical, byte-sorted .dynstr. Offsets therefore order and
 // identify names exactly as Rust's (object, version) byte keys do.
-use imports.omg;
-use dynamic_tables.omg as tables;
+use dynamic/imports.omg;
+use dynamic/tables.omg;
 
 public data VersionPair [copy] {
     file: u32;

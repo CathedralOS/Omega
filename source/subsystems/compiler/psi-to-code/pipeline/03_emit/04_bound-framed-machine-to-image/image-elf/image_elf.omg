@@ -1,20 +1,26 @@
-// Unified entrypoints for all 9 `native_image_elf` modules:
-// `dynamic_executable`, `dynamic_layout`, `dynamic_relocation`,
-// `dynamic_tables`, `imports`, `linked_executable`, `shared_component`,
-// `static_executable`, and `version_requirements`.
+// Entry point and directory map for `native_image_elf` (ELF64 image emission):
+//
+// Root products:
+//   - `static_executable.omg` : static ET_EXEC ELF64 layout, headers, and framed emission
+//   - `linked_executable.omg` : end-to-end dynamically linked executable assembly
+//   - `shared_component.omg`  : ET_DYN shared-component (.so) emission and relocations
+//
+// Sub-rooms:
+//   - `dynamic/` : ELF dynamic-linking tables, layout, imports, version requirements,
+//                  relocation patching, and dynamic executable byte emission
 
 use {wire}/codec_bytes.omg as cb;
-use dynamic_executable.omg as de;
-use dynamic_layout.omg as dl;
-use dynamic_relocation.omg as dr;
-use dynamic_tables.omg as dt;
-use imports.omg as imp;
+use dynamic/executable.omg as de;
+use dynamic/layout.omg as dl;
+use dynamic/relocation.omg as dr;
+use dynamic/tables.omg as dt;
+use dynamic/imports.omg as imp;
 use linked_executable.omg as le;
 use shared_component.omg as sc;
 use static_executable.omg as se;
-use version_requirements.omg as vr;
+use dynamic/version_requirements.omg as vr;
 
-// 1. dynamic_executable.omg
+// 1. dynamic/executable.omg
 public machine elf_emit_dynamic_executable(
     plan: @|dl|::DynamicLayoutPlan,
     text_bytes: @[u8],
@@ -58,7 +64,7 @@ public machine elf_emit_dynamic_executable(
     )
 }
 
-// 2. dynamic_layout.omg
+// 2. dynamic/layout.omg
 public machine elf_complete_section_name_table(
 ) -> @[u8]
     reaches none
@@ -66,7 +72,7 @@ public machine elf_complete_section_name_table(
     |dl|::complete_section_name_table()
 }
 
-// 3. dynamic_relocation.omg
+// 3. dynamic/relocation.omg
 public machine elf_validate_general_slot(
     data_len: u64,
     offset: u64,
@@ -77,7 +83,7 @@ public machine elf_validate_general_slot(
     |dr|::validate_general_slot(data_len, offset, byte_width)
 }
 
-// 4. dynamic_tables.omg
+// 4. dynamic/tables.omg
 public machine elf_sysv_hash(
     bytes: @[u8]
 ) -> u32 {
@@ -128,7 +134,7 @@ public machine elf_require_disjoint_fragments_with_scratch(
     |dt|::require_disjoint_fragments_with_scratch(frags, sorted)
 }
 
-// 5. imports.omg
+// 5. dynamic/imports.omg
 public machine elf_format_origin_component_path(
     filename: @[u8],
     out: @mutable [u8]
@@ -206,7 +212,7 @@ public machine elf_page_size(
     |se|::elf_page_size(arch)
 }
 
-// 9. version_requirements.omg
+// 9. dynamic/version_requirements.omg
 public machine elf_valid_version_name(
     strings: @[u8],
     span: |dt|::NameSpan
