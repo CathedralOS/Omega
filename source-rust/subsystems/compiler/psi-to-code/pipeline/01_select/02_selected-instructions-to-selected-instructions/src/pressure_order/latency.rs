@@ -79,43 +79,56 @@ fn conflict(first: &SelectedInstruction, second: &SelectedInstruction) -> bool {
 // clobber of each unit even when intervening LEAs leave flags alone. Freeze
 // at least one row at the boundary so the permutation always fits the mask.
 fn prefix(rows: &[SelectedInstruction]) -> &[SelectedInstruction] {
-    let limit = rows
-        .iter()
-        .enumerate()
-        .position(|(position, row)| {
-            row.clobbers.iter().any(|unit| {
-                !rows[position + 1..]
-                    .iter()
-                    .any(|later| later.clobbers.contains(unit))
-            })
-        })
-        .unwrap_or_else(|| rows.len().saturating_sub(1));
-    &rows[..limit]
+    let mut earliest = rows.len().saturating_sub(1);
+    let mut seen_inline = [register_model::RegisterUnitId(0); 16];
+    let mut seen_inline_len = 0usize;
+    let mut seen_overflow: Vec<register_model::RegisterUnitId> = Vec::new();
+    for (position, row) in rows.iter().enumerate().rev() {
+        for &unit in &row.clobbers {
+            let already_seen =
+                seen_inline[..seen_inline_len].contains(&unit) || seen_overflow.contains(&unit);
+            if !already_seen {
+                if seen_inline_len < seen_inline.len() {
+                    seen_inline[seen_inline_len] = unit;
+                    seen_inline_len += 1;
+                } else {
+                    seen_overflow.push(unit);
+                }
+                earliest = position;
+            }
+        }
+    }
+    &rows[..earliest]
 }
 
 #[derive(Clone, Copy, Debug)]
 struct WindowOrder {
-    slots: [usize; WIDTH],
-    len: usize,
+    slots: [u8; WIDTH],
+    len: u8,
 }
 
 impl WindowOrder {
-    fn as_slice(&self) -> &[usize] {
-        &self.slots[..self.len]
+    fn as_slice(&self) -> &[u8] {
+        &self.slots[..usize::from(self.len)]
     }
 }
 
 impl std::ops::Deref for WindowOrder {
-    type Target = [usize];
+    type Target = [u8];
 
-    fn deref(&self) -> &[usize] {
+    fn deref(&self) -> &[u8] {
         self.as_slice()
     }
 }
 
 impl<const N: usize> PartialEq<[usize; N]> for WindowOrder {
     fn eq(&self, other: &[usize; N]) -> bool {
-        self.as_slice() == other.as_slice()
+        self.as_slice().len() == N
+            && self
+                .as_slice()
+                .iter()
+                .zip(other)
+                .all(|(&slot, &expected)| usize::from(slot) == expected)
     }
 }
 
@@ -133,9 +146,9 @@ fn plan(rows: &[SelectedInstruction], distance: usize) -> Option<WindowOrder> {
     }
     let mut predecessors = [0u32; WIDTH];
     let mut successors = [0u32; WIDTH];
-    let mut heights = [0usize; WIDTH];
+    let mut heights = [0u8; WIDTH];
     for (position, row) in rows.iter().enumerate().rev() {
-        let mut tail = 0;
+        let mut tail = 0u8;
         for successor in position + 1..rows.len() {
             if conflict(row, &rows[successor]) {
                 predecessors[successor] |= 1 << position;
@@ -143,13 +156,13 @@ fn plan(rows: &[SelectedInstruction], distance: usize) -> Option<WindowOrder> {
                 tail = tail.max(heights[successor]);
             }
         }
-        heights[position] = latency(row) + tail;
+        heights[position] = (latency(row) as u8).saturating_add(tail);
     }
     let mut pending = u32::MAX >> (WIDTH - rows.len());
-    let mut ready = [0usize; WIDTH];
-    let mut cycle = 0;
-    let mut order = [0usize; WIDTH];
-    let mut order_len = 0;
+    let mut ready = [0u16; WIDTH];
+    let mut cycle = 0u16;
+    let mut order = [0u8; WIDTH];
+    let mut order_len = 0usize;
     while pending != 0 {
         let first = pending.trailing_zeros() as usize;
         let next = (first..rows.len().min(first + distance + 1))
@@ -165,57 +178,83 @@ fn plan(rows: &[SelectedInstruction], distance: usize) -> Option<WindowOrder> {
             })?;
         cycle = cycle.max(ready[next]);
         pending &= !(1 << next);
-        order[order_len] = next;
+        order[order_len] = next as u8;
         order_len += 1;
-        let ready_at = cycle + latency(&rows[next]);
+        let ready_at = cycle.saturating_add(latency(&rows[next]) as u16);
         let mut rem = successors[next];
         while rem != 0 {
             let successor = rem.trailing_zeros() as usize;
             rem &= rem - 1;
             ready[successor] = ready[successor].max(ready_at);
         }
-        cycle += 1;
+        cycle = cycle.saturating_add(1);
     }
     order[..order_len]
         .iter()
-        .copied()
-        .ne(0..rows.len())
+        .enumerate()
+        .any(|(index, &slot)| usize::from(slot) != index)
         .then_some(WindowOrder {
             slots: order,
-            len: order_len,
+            len: order_len as u8,
         })
 }
 
 // Independently check each inversion by walking register uses and definitions.
 // Keep the final flag clobber fixed outside the permutation.
-fn valid(rows: &[SelectedInstruction], order: &[usize]) -> bool {
+fn valid(rows: &[SelectedInstruction], order: &[u8]) -> bool {
     if rows.len() != order.len() || rows.len() > WIDTH {
         return false;
     }
     let mut seen = 0u32;
-    for &position in order {
+    for &slot in order {
+        let position = usize::from(slot);
         let Some(row) = rows.get(position) else {
             return false;
         };
-        if seen & (1 << position) != 0 {
+        if seen & (1u32 << position) != 0 {
             return false;
         }
-        for (index, earlier) in rows[..position].iter().enumerate() {
-            if seen & (1 << index) == 0
-                && (earlier.vreg_defs().any(|value| {
-                    row.vreg_uses()
-                        .chain(row.vreg_defs())
-                        .any(|other| other == value)
-                }) || earlier
-                    .vreg_uses()
-                    .any(|value| row.vreg_defs().any(|other| other == value)))
+        let mut unseen = ((1u32 << position) - 1) & !seen;
+        while unseen != 0 {
+            let index = unseen.trailing_zeros() as usize;
+            unseen &= unseen - 1;
+            let earlier = &rows[index];
+            if earlier.vreg_defs().any(|value| {
+                row.vreg_uses()
+                    .chain(row.vreg_defs())
+                    .any(|other| other == value)
+            }) || earlier
+                .vreg_uses()
+                .any(|value| row.vreg_defs().any(|other| other == value))
             {
                 return false;
             }
         }
-        seen |= 1 << position;
+        seen |= 1u32 << position;
     }
     true
+}
+
+fn apply_permutation_in_place<T>(slice: &mut [T], order: &[u8]) {
+    debug_assert_eq!(slice.len(), order.len());
+    debug_assert!(order.len() <= WIDTH);
+    let mut placed = 0u32;
+    for start in 0..order.len() {
+        if placed & (1u32 << start) != 0 {
+            continue;
+        }
+        let mut dst = start;
+        placed |= 1u32 << dst;
+        loop {
+            let src = usize::from(order[dst]);
+            if src == start {
+                break;
+            }
+            slice.swap(dst, src);
+            dst = src;
+            placed |= 1u32 << dst;
+        }
+    }
 }
 
 pub(crate) fn apply(
@@ -228,7 +267,6 @@ pub(crate) fn apply(
     let mut candidates = budget.candidates().min(256);
     let mut commits = budget.commits().min(64);
     let mut changes: Vec<(usize, WindowOrder)> = Vec::new();
-    let mut original: Vec<SelectedInstruction> = Vec::new();
     for function in functions {
         if commits == 0 || candidates == 0 || visits == 0 {
             break;
@@ -283,11 +321,11 @@ pub(crate) fn apply(
             );
             let instructions = &mut function.blocks[0].instructions;
             for &(start, order) in &changes {
-                original.clear();
-                original.extend_from_slice(&instructions[start..start + order.len]);
-                for (index, &source) in order.as_slice().iter().enumerate() {
-                    instructions[start + index].clone_from(&original[source]);
-                }
+                let order_slice = order.as_slice();
+                apply_permutation_in_place(
+                    &mut instructions[start..start + order_slice.len()],
+                    order_slice,
+                );
             }
             renumber_function(function);
             commits -= 1;
@@ -410,5 +448,32 @@ mod tests {
             original.blocks[0].instructions[10]
         );
         assert!(function.ids_are_positions());
+    }
+
+    #[test]
+    fn in_place_permutation_and_overflow_clobber_prefix_match_spec() {
+        let mut items = vec![10, 20, 30, 40, 50, 60, 70, 80];
+        let order = [0u8, 2, 4, 1, 3, 7, 5, 6];
+        let expected: Vec<i32> = order.iter().map(|&idx| items[usize::from(idx)]).collect();
+        apply_permutation_in_place(&mut items, &order);
+        assert_eq!(items, expected);
+
+        let mut rows = arithmetic();
+        for row in &mut rows {
+            row.clobbers.clear();
+        }
+        for unit_id in 0u16..20 {
+            rows[1]
+                .clobbers
+                .push(register_model::RegisterUnitId(unit_id));
+            if unit_id != 18 {
+                rows[4]
+                    .clobbers
+                    .push(register_model::RegisterUnitId(unit_id));
+            }
+        }
+        assert_eq!(prefix(&rows), &rows[..1]);
+        rows[4].clobbers.push(register_model::RegisterUnitId(18));
+        assert_eq!(prefix(&rows), &rows[..4]);
     }
 }

@@ -183,17 +183,6 @@ fn private_chain(
     feedback: VirtualRegisterId,
     independent: VirtualRegisterId,
 ) -> bool {
-    let mut mentions = [0usize; 256];
-    for row in function.instructions_and_terminators() {
-        for operand in &row.operands {
-            mentions[operand.virtual_register.0 as usize] += 1;
-        }
-    }
-    for block in &function.blocks {
-        for edge in terminator_successors(&block.terminator) {
-            successor_registers(edge, |_, value| mentions[value.0 as usize] += 1);
-        }
-    }
     let Some((_, prefix)) = window.split_last() else {
         return false;
     };
@@ -203,6 +192,21 @@ fn private_chain(
             .any(|value| value == feedback || value == independent)
         {
             return false;
+        }
+    }
+    let mut mentions = [0u16; 256];
+    for row in function.instructions_and_terminators() {
+        for operand in &row.operands {
+            let slot = &mut mentions[operand.virtual_register.0 as usize];
+            *slot = slot.saturating_add(1);
+        }
+    }
+    for block in &function.blocks {
+        for edge in terminator_successors(&block.terminator) {
+            successor_registers(edge, |_, value| {
+                let slot = &mut mentions[value.0 as usize];
+                *slot = slot.saturating_add(1);
+            });
         }
     }
     for row in prefix {
@@ -282,7 +286,11 @@ fn has_serial_work(callee: &SelectedFunction, argument: register_model::Register
         return false;
     }
     let block = &callee.blocks[0];
-    let mut depths = [None::<usize>; 64];
+    if !matches!(block.terminator, SelectedTerminator::Return { .. }) {
+        return false;
+    }
+    const UNSET_DEPTH: u8 = u8::MAX;
+    let mut depths = [UNSET_DEPTH; 64];
     for register in &callee.virtual_registers {
         if register.entry_fixed_view == Some(argument)
             && matches!(
@@ -290,33 +298,42 @@ fn has_serial_work(callee: &SelectedFunction, argument: register_model::Register
                 VirtualRegisterOrigin::EntryParameter { .. }
             )
         {
-            depths[register.id.0 as usize] = Some(0);
+            depths[register.id.0 as usize] = 0;
         }
     }
     for row in &block.instructions {
         let cost = if row.kind == Kind::CopyI64 {
-            0
+            0u8
         } else if matches!(
             row.kind,
             Kind::BitwiseAndI64Immediate { .. }
                 | Kind::ShiftRightU64Immediate { .. }
                 | Kind::BitwiseOrI64
         ) {
-            1
+            1u8
         } else {
             return false;
         };
-        let depth = row
-            .vreg_uses()
-            .filter_map(|value| depths[value.0 as usize])
-            .max()
-            .map(|depth| depth + cost);
+        let mut best_depth = UNSET_DEPTH;
+        for value in row.vreg_uses() {
+            let depth = depths[value.0 as usize];
+            if depth != UNSET_DEPTH && (best_depth == UNSET_DEPTH || depth > best_depth) {
+                best_depth = depth;
+            }
+        }
+        let next_depth = if best_depth == UNSET_DEPTH {
+            UNSET_DEPTH
+        } else {
+            best_depth.saturating_add(cost).min(UNSET_DEPTH - 1)
+        };
         for result in row.vreg_defs() {
-            depths[result.0 as usize] = depth;
+            depths[result.0 as usize] = next_depth;
         }
     }
-    matches!(block.terminator, SelectedTerminator::Return { .. })
-        && terminator_instruction(&block.terminator)
-            .vreg_uses()
-            .any(|value| depths[value.0 as usize].is_some_and(|depth| depth >= 2))
+    terminator_instruction(&block.terminator)
+        .vreg_uses()
+        .any(|value| {
+            let depth = depths[value.0 as usize];
+            depth != UNSET_DEPTH && depth >= 2
+        })
 }
