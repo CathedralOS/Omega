@@ -1,6 +1,6 @@
 // The parser returns one command or usage error. The application dispatches this value.
 use arguments/build_inputs.omg as capture;
-use {omega_package_manager}/driver/command_plan.omg as planning;
+use {omega_package_manager}/driver/planning/command_plan.omg as planning;
 use {cli_options}/compile.omg;
 use {cli_options}/build_section.omg as section;
 

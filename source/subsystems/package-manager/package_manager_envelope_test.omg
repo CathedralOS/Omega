@@ -1,10 +1,10 @@
 use package_manager_envelope.omg as env;
 use package_manager_entrypoints.omg as pm_ep;
 use driver/driver.omg as pm_drv;
-use driver/build_edit.omg as pm_bedit;
-use driver/publication_recovery.omg as pm_precov;
-use driver/review_admission.omg as pm_radm;
+use driver/review/build_edit.omg as pm_bedit;
+use driver/review/review_admission.omg as pm_radm;
 use driver/staged_entry.omg as pm_sentry;
+use driver/transactions/publication_recovery.omg as pm_precov;
 use {shapes_and_policy_validation}/boundary_shape_graph.omg as bsg;
 use {signature_and_declaration_validation}/declaration_and_boundary_validation.omg as dbv;
 

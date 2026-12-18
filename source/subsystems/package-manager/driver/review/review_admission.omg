@@ -1,9 +1,9 @@
 // Admission after ruling out a publication journal under the transaction
 // lock. These results describe current files only. They never authorize a
 // proposal, accept policy, or issue a publication action.
-use driver/accepted_graph.omg;
+use driver/planning/accepted_graph.omg;
 use driver/driver.omg as package_driver;
-use driver/proposal_recovery.omg as proposal_codec;
+use driver/transactions/proposal_recovery.omg as proposal_codec;
 use {source_acquisition_selection}/selection.omg;
 use {wire}/hashes/blake3.omg;
 
