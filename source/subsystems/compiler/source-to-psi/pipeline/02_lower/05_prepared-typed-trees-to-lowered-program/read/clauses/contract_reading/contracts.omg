@@ -352,9 +352,7 @@ machine count_places_loop(
 public machine formal_place(
     slots: @[ClauseSlot],
     slot_index: u64
-) -> PlaceLookupResult
-    requires slots.length <= 1024u64
-{
+) -> PlaceLookupResult {
     match slot_index > slots.length {
         true -> PlaceLookupResult { status: STATUS_FOREIGN, place_id: 0u64 },
         false ->
@@ -369,7 +367,10 @@ public machine formal_place(
                     },
                 false -> {
                     let earlier: u64 = count_places_loop(slots, slot_index, 0u64, 0u64);
-                    PlaceLookupResult { status: STATUS_OK, place_id: earlier + 1u64 }
+                    match earlier < 18446744073709551615u64 {
+                        true -> PlaceLookupResult { status: STATUS_OK, place_id: earlier + 1u64 },
+                        false -> PlaceLookupResult { status: STATUS_UNSUPPORTED, place_id: 0u64 }
+                    }
                 }
             }
     }
