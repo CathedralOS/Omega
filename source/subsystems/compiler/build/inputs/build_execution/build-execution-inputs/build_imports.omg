@@ -9,11 +9,20 @@ use installed_library.omg as optional_files;
 use {build_inputs_import_resolution}/file_imports.omg as files;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {build_inputs}/package_construction.omg as bytes;
+use {build_inputs}/dependency_graph.omg as graph;
 
 public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
 public const CATALOG_FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
 public const FILE_COUNT: u64 = CATALOG_FILE_COUNT;
 public const IMPORT_CAPACITY: u64 = 128;
+
+// Each request borrows the same canonical closure used for admission.
+// No path grant or package roots are copied into this table.
+public data Scope [copy] {
+    case Build;
+    case Standalone;
+    case Product(root: |graph|::PackageKeyDigest);
+}
 
 public data Target [copy] {
     case Installed(slot: u64);
@@ -53,6 +62,9 @@ public data EntryImports [copy] {
     used: u64;
     entry_length: u64;
     local_paths: [|custody|::TextSpan; IMPORT_CAPACITY];
+    // Zero is the entry package. Dependencies use their one-based
+    // index in the closed package set, independent of the issuing alias.
+    owners: [u64; IMPORT_CAPACITY];
     local_count: u64;
     packages: [PendingPackage; IMPORT_CAPACITY];
     package_count: u64;
@@ -78,7 +90,7 @@ public machine request(
     ordinal: u64,
     imports: @mutable EntryImports
 ) -> bool {
-    request_in_scope(source, source_id, generation, root, members, ordinal, imports, |files|::SCOPE_BUILD)
+    request_in_scope(source, source_id, generation, root, members, ordinal, imports, Scope::Build)
 }
 
 machine request_in_scope(
@@ -89,13 +101,36 @@ machine request_in_scope(
     members: @[|ids|::Identifier],
     ordinal: u64,
     imports: @mutable EntryImports,
-    scope: u8
+    context: Scope
 ) -> bool {
+    mutable packages: [|graph|::PackageKeyDigest; 1];
+    mutable edges: [|graph|::PackageDependencyEdge; 1];
+    !(context in Scope::Product) && select_import(source, source_id, generation, root, members, ordinal, imports, context, @packages[..0], @edges[..0], "")
+}
+
+public machine select_import(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    root: |ids|::Identifier,
+    members: @[|ids|::Identifier],
+    ordinal: u64,
+    imports: @mutable EntryImports,
+    context: Scope,
+    packages: @[|graph|::PackageKeyDigest],
+    edges: @[|graph|::PackageDependencyEdge],
+    aliases: @[u8]
+) -> bool {
+    let scope: u8 = match context in Scope::Build {
+        true -> |files|::SCOPE_BUILD,
+        false -> |files|::SCOPE_PRODUCT
+    };
     let at: u64 = imports.count;
     let start: u64 = root.source_span.span.start;
     let end: u64 = root.source_span.span.end;
     transition {
         root.kind != |ids|::IDENT_KIND_MISSING && (!valid(source.length, source_id, generation, root) || start >= end || end > source.length) -> false,
+        context in Scope::Product && (imports.entry_length == 0 || source_id > imports.local_count || source_id > imports.owners.length) -> false,
         imports.capture_only && scope != |files|::SCOPE_BUILD -> false,
         imports.capture_only && root.kind != |ids|::IDENT_KIND_MISSING -> true,
         members.length == 0 || !valid_members(source.length, source_id, generation, members, 0) -> false,
@@ -107,10 +142,22 @@ machine request_in_scope(
                 false -> false,
                 true -> {
                     let name: @[u8] = @text.owned_bytes[..length];
+                    let owner: u64 = match context in Scope::Product && source_id > 0 && source_id <= imports.owners.length {
+                        true -> imports.owners[source_id - 1],
+                        false -> 0
+                    };
                     transition {
-                        root.kind == |ids|::IDENT_KIND_MISSING -> local_path(name, source_id, ordinal, imports),
+                        owner > packages.length -> false,
+                        root.kind == |ids|::IDENT_KIND_MISSING -> local_path(name, source_id, ordinal, owner, imports),
                         !|bytes|::bytes_equal(@source[start..end], "omega") ->
-                            scope == |files|::SCOPE_BUILD && pending_package(@source[start..end], name, source_id, generation, ordinal, imports),
+                            match context {
+                                Scope::Build -> pending_package(@source[start..end], name, source_id, generation, ordinal, imports),
+                                Scope::Standalone -> false,
+                                Scope::Product { root as entry } -> {
+                                    let slot: u64 = dependency(entry, packages, edges, aliases, owner, @source[start..end]);
+                                    slot < packages.length && local_path(name, source_id, ordinal, slot + 1, imports)
+                                }
+                            },
                         at >= imports.edges.length -> false,
                         _ -> {
                             let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
@@ -245,6 +292,30 @@ machine write_path(
     }
 }
 
+machine dependency(
+    entry: |graph|::PackageKeyDigest,
+    packages: @[|graph|::PackageKeyDigest],
+    edges: @[|graph|::PackageDependencyEdge],
+    aliases: @[u8],
+    owner: u64,
+    name: @[u8]
+) -> u64 {
+    transition owner > packages.length {
+        true -> packages.length,
+        false -> {
+            let requester: |graph|::PackageKeyDigest = match owner == 0 {
+                true -> entry,
+                false -> packages[owner - 1]
+            };
+            let at: u64 = |graph|::product_edge(edges, aliases, @requester, name);
+            transition {
+                at >= edges.length || |graph|::digest_eq(@edges[at].target, @entry) -> packages.length,
+                _ -> |graph|::binary_search_package(packages, @edges[at].target)
+            }
+        }
+    }
+}
+
 machine pending_package(
     root: @[u8],
     name: @[u8],
@@ -291,13 +362,14 @@ machine local_path(
     name: @[u8],
     source_id: u64,
     ordinal: u64,
+    owner: u64,
     imports: @mutable EntryImports
 ) -> bool {
     let at: u64 = imports.count;
-    transition at < imports.edges.length {
+    transition at < imports.edges.length && (owner == 0 || !|bytes|::bytes_equal(name, "build")) {
         false -> false,
         true -> {
-            let reserved: Reservation = reserve(name, imports);
+            let reserved: Reservation = reserve(name, owner, imports);
             transition {
                 reserved in Reservation::Invalid -> false,
                 imports.capture_only -> true,
@@ -325,7 +397,7 @@ public machine enqueue_local(
     name: @[u8],
     imports: @mutable EntryImports
 ) -> u64 {
-    match reserve(name, imports) {
+    match reserve(name, 0, imports) {
         Reservation::Local { slot } -> slot,
         _ -> IMPORT_CAPACITY
     }
@@ -335,22 +407,24 @@ public machine enqueue_local(
 // against the existing, validated spelling before checking append capacity.
 machine reserve(
     name: @[u8],
+    owner: u64,
     imports: @mutable EntryImports
 ) -> Reservation {
     let used: u64 = imports.used;
     let entry: u64 = imports.entry_length;
     let count: u64 = imports.local_count;
-    let slot: u64 = lookup_local(imports, name, true);
+    let slot: u64 = lookup_local(imports, name, true, owner);
     transition {
         name.length == 0 || count > imports.local_paths.length || entry > used || used > imports.paths.length || slot > count -> Reservation::Invalid,
-        entry > 0 && entry <= imports.paths.length && matches_path(@imports.paths[..entry], name, true) -> Reservation::Entry,
+        owner == 0 && entry > 0 && entry <= imports.paths.length && matches_path(@imports.paths[..entry], name, true) -> Reservation::Entry,
         slot < count -> Reservation::Local { slot: slot },
-        count >= imports.local_paths.length -> Reservation::Invalid,
+        count >= imports.local_paths.length || count >= imports.owners.length -> Reservation::Invalid,
         _ -> {
             let limit: u64 = write_path(@mutable imports.paths[..], used, name);
             transition limit > used {
                 false -> Reservation::Invalid,
                 true -> {
+                    imports.owners[count] = owner;
                     imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
                     imports.used = limit;
                     imports.local_count = count + 1;
@@ -417,24 +491,27 @@ public machine local_slot(
     imports: @EntryImports,
     relative: @[u8]
 ) -> u64 {
-    lookup_local(imports, relative, false)
+    lookup_local(imports, relative, false, 0)
 }
 
 machine lookup_local(
     imports: @EntryImports,
     relative: @[u8],
-    stem: bool
+    stem: bool,
+    owner: u64
 ) -> u64 {
     let count: u64 = imports.local_count;
     let used: u64 = imports.used;
-    transition count <= imports.local_paths.length && used <= imports.paths.length {
-        true -> find(@imports.paths[..used], @imports.local_paths[..count], relative, stem, 0),
+    transition count <= imports.local_paths.length && count <= imports.owners.length && used <= imports.paths.length {
+        true -> find(@imports.paths[..used], @imports.local_paths[..count], @imports.owners[..count], owner, relative, stem, 0),
         false -> IMPORT_CAPACITY
     }
 
     machine find(
         pool: @[u8],
         paths: @[|custody|::TextSpan],
+        owners: @[u64],
+        owner: u64,
         name: @[u8],
         stem_only: bool,
         index: u64
@@ -450,8 +527,8 @@ machine lookup_local(
                 let end: u64 = start +| len;
                 transition {
                     start > end || end > pool.length || end - start != len -> IMPORT_CAPACITY,
-                    matches_path(@pool[start..end], name, stem_only) -> index,
-                    _ -> find(pool, paths, name, stem_only, index + 1)
+                    index < owners.length && owners[index] == owner && matches_path(@pool[start..end], name, stem_only) -> index,
+                    _ -> find(pool, paths, owners, owner, name, stem_only, index + 1)
                 }
             }
         }

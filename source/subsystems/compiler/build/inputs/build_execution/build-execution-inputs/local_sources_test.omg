@@ -1,3 +1,4 @@
+use {build_inputs}/dependency_graph.omg as graph;
 use build_imports.omg as authored;
 use prelude_sources.omg as prelude;
 use local_sources.omg;
@@ -331,4 +332,120 @@ public machine test_named_product_keeps_one_owner_across_imports()
     files[0].package_identity = key;
     files[1].package_identity = key;
     check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+}
+
+public machine test_product_paths_are_scoped_to_the_issuing_package()
+    satisfies LocalSourceTests::run
+    crashes? Trap
+{
+    mutable packages: [|graph|::PackageKeyDigest; 3];
+    packages[0].bytes[31] = 1;
+    packages[1].bytes[31] = 2;
+    packages[2].bytes[31] = 3;
+    mutable edges: [|graph|::PackageDependencyEdge; 3];
+    edges[0] = |graph|::PackageDependencyEdge {
+        requester: packages[0],
+        target: packages[1],
+        purpose: |graph|::PURPOSE_PRODUCT,
+        alias_offset: 0,
+        alias_len: 3
+    };
+    edges[1] = |graph|::PackageDependencyEdge {
+        requester: packages[0],
+        target: packages[1],
+        purpose: |graph|::PURPOSE_PRODUCT,
+        alias_offset: 3,
+        alias_len: 3
+    };
+    edges[2] = |graph|::PackageDependencyEdge {
+        requester: packages[1],
+        target: packages[2],
+        purpose: |graph|::PURPOSE_PRODUCT,
+        alias_offset: 0,
+        alias_len: 3
+    };
+    let scope: |authored|::Scope = |authored|::Scope::Product { root: packages[0] };
+    mutable input: |authored|::EntryImports;
+    check(|local_sources|::begin("main.omg", @mutable input));
+    check(qualified("libmain", 0, 1, 0, @packages[..], @edges[..], @mutable input));
+    check(qualified("twomain", 0, 1, 1, @packages[..], @edges[..], @mutable input));
+    check(input.local_count == 1 && input.owners[0] == 2 && input.count == 2);
+    check(|authored|::local_slot(@input, "main.omg") == input.local_count);
+    check(!qualified("twomain", 1, 2, 0, @packages[..], @edges[..], @mutable input));
+    check(!qualified("libbuild", 1, 2, 0, @packages[..], @edges[..], @mutable input));
+    check(qualified("libmain", 1, 2, 0, @packages[..], @edges[..], @mutable input));
+    check(input.local_count == 2 && input.owners[1] == 3);
+    check(!qualified("libmain", 2, 3, 0, @packages[..], @edges[..], @mutable input));
+    check(!qualified("libmain", 3, 4, 0, @packages[..], @edges[..], @mutable input));
+    let local: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(2, |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 0, end: 4 } })];
+    check(|authored|::select_import("main", 1, 2, |ids|::ident_missing(), @local[..], 1, @mutable input, scope, @packages[..], @edges[..], "libtwo"));
+    check(input.local_count == 2 && input.count == 4 && input.package_count == 0);
+    check(input.edges[3].ordinal == 1);
+    let target: |authored|::Target = input.edges[3].target;
+    check(
+        match target {
+            |authored|::Target::Local { slot } -> slot == 0,
+            _ -> false
+        }
+    );
+    check(|graph|::product_edge(@edges[..], "li", @packages[0], "lib") == 3);
+
+    // All three pages have the same logical name. Their identities must
+    // match the queue before publishing a single import binding.
+    mutable files: [|custody|::SourceFile; 3];
+    mutable pool: [u8; 32];
+    |authored|::copy_path(@mutable pool[..], "main.omgmain.omgmain.omg", 0);
+    files[0] = file(0, 8);
+    files[1] = file(8, 8);
+    files[2] = file(16, 8);
+    files[1].source_id.index = 1;
+    files[2].source_id.index = 2;
+    files[0].has_package_identity = true;
+    files[1].has_package_identity = true;
+    files[2].has_package_identity = true;
+    let key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: packages[0].bytes };
+    files[0].package_identity = key;
+    files[1].package_identity.digest = packages[1].bytes;
+    files[2].package_identity.digest = packages[2].bytes;
+    mutable output: |prelude|::PreparedSources;
+    check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(|local_sources|::assemble_product(key, @packages[..], @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(output.file_count == 3 && output.import_count == 4);
+    check(output.imports[0].declaration_source_id == 1 && output.imports[1].declaration_source_id == 1);
+    check(output.imports[2].declaration_source_id == 2 && output.imports[3].declaration_source_id == 1);
+    files[0].package_identity.digest[31] = 9;
+    check(!|local_sources|::assemble_product(files[0].package_identity, @packages[..], @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    files[0].package_identity = key;
+    files[2].package_identity = files[1].package_identity;
+    check(!|local_sources|::assemble_product(key, @packages[..], @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
+    check(output.file_count == 0 && output.import_count == 0);
+
+    machine qualified(
+        text: @[u8],
+        id: u64,
+        generation: u32,
+        ordinal: u64,
+        packages: @[|graph|::PackageKeyDigest],
+        edges: @[|graph|::PackageDependencyEdge],
+        imports: @mutable |authored|::EntryImports
+    ) -> bool {
+        let root: |ids|::Identifier = |ids|::ident_source_backed(
+            generation,
+            |rel|::SyntaxSourceSpan { source_id: id, span: |rel|::SyntaxSpan { start: 0, end: 3 } }
+        );
+        let path: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(generation, |rel|::SyntaxSourceSpan { source_id: id, span: |rel|::SyntaxSpan { start: 3, end: text.length } })];
+        packages.length > 0 && |authored|::select_import(
+            text,
+            id,
+            generation,
+            root,
+            @path[..],
+            ordinal,
+            imports,
+            |authored|::Scope::Product { root: packages[0] },
+            packages,
+            edges,
+            "libtwo"
+        )
+    }
 }

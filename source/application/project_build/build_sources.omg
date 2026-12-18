@@ -235,7 +235,8 @@ public machine read<'stage>(
 {
     transition {
         slot == imports.local_count -> true,
-        slot >= captured.files.length || slot >= imports.local_paths.length || captured.used > pool.length -> false,
+        slot >= captured.files.length || slot >= imports.local_paths.length || slot >= imports.owners.length || imports.owners[slot] != 0 || captured.used > pool.length ->
+            false,
         _ -> {
             let path: |custody|::TextSpan = imports.local_paths[slot];
             let first: u64 = path.start;
