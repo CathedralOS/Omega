@@ -432,3 +432,130 @@ public machine test_wired_all_constants_classification_entrypoints()
     assert_equal_bool(|entrypoints|::constants_classification_is_structural_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_INTEGER), true);
     assert_equal_bool(|entrypoints|::constants_classification_is_builtin_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_NONE), false);
 }
+
+// 6. Caller-supplied visited bitmap lifts the legacy 1024-node cap in literal and initializer walks.
+public machine test_literal_and_initializer_walkers_with_visited_above_1024_nodes()
+    satisfies Stage02ConstantsClassificationTests::run
+    crashes? Trap
+{
+    mutable type_nodes: [|scalar_and_literal_classification|::ConstantTypeNode; 2];
+    type_nodes[0u64] = |scalar_and_literal_classification|::ConstantTypeNode {
+        node_kind: |scalar_and_literal_classification|::TYPE_NODE_FIXED_ARRAY_LITERAL,
+        builtin_atom: |scalar_and_literal_classification|::BUILTIN_ATOM_NONE,
+        element_type_node: 1u32,
+        generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
+    };
+    type_nodes[1u64] = |scalar_and_literal_classification|::ConstantTypeNode {
+        node_kind: |scalar_and_literal_classification|::TYPE_NODE_NAMED,
+        builtin_atom: |scalar_and_literal_classification|::BUILTIN_ATOM_INTEGER,
+        element_type_node: |scalar_and_literal_classification|::CONSTANT_ABSENT,
+        generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
+    };
+    mutable lit_exprs: [|scalar_and_literal_classification|::LiteralExpressionNode; 1100];
+    lit_exprs[0u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+        node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_ARRAY,
+        child_start: 0u32,
+        child_count: 1u32
+    };
+    lit_exprs[1099u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+        node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_SCALAR,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    mutable child_indices: [u32; 1];
+    child_indices[0u64] = 1099u32;
+    mutable work_stack: [u32; 8];
+    mutable visited: [u64; 18];
+
+    // Legacy 16-word (1024-node) wrapper fails closed on expression index 1099.
+    assert_equal_bool(
+        |scalar_and_literal_classification|::is_primitive_literal_declaration(
+            @type_nodes[..],
+            0u32,
+            @lit_exprs[..],
+            @child_indices[..],
+            0u32,
+            @mutable work_stack[..]
+        ),
+        false
+    );
+
+    // Caller-supplied 18-word (1152-node) bitmap validates scalar leaf at index 1099.
+    assert_equal_bool(
+        |scalar_and_literal_classification|::is_primitive_literal_declaration_with_visited(
+            @type_nodes[..],
+            0u32,
+            @lit_exprs[..],
+            @child_indices[..],
+            0u32,
+            @mutable work_stack[..],
+            @mutable visited[..]
+        ),
+        true
+    );
+
+    // Empty visited bitmap fails closed (`false`).
+    assert_equal_bool(
+        |scalar_and_literal_classification|::is_primitive_literal_declaration_with_visited(
+            @type_nodes[..],
+            0u32,
+            @lit_exprs[..],
+            @child_indices[..],
+            0u32,
+            @mutable work_stack[..],
+            @mutable visited[0u64..0u64]
+        ),
+        false
+    );
+
+    // Initializer evaluation walker: composite literal whose closed scalar child sits at index 1099.
+    mutable init_exprs: [|initializer_evaluation_and_dependencies|::InitializerExpressionRow; 1100];
+    init_exprs[0u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+        expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_COMPOSITE_LITERAL,
+        child_start: 0u32,
+        child_count: 1u32
+    };
+    init_exprs[1099u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+        expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_CLOSED_SCALAR,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+
+    // Legacy 16-word wrapper conservatively requires evaluation (`true`) at index 1099.
+    assert_equal_bool(
+        |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation(
+            false,
+            0u32,
+            @init_exprs[..],
+            @child_indices[..],
+            @mutable work_stack[..]
+        ),
+        true
+    );
+
+    // Caller-supplied 18-word bitmap proves no build-time evaluation is required (`false`).
+    assert_equal_bool(
+        |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation_with_visited(
+            false,
+            0u32,
+            @init_exprs[..],
+            @child_indices[..],
+            @mutable work_stack[..],
+            @mutable visited[..]
+        ),
+        false
+    );
+
+    // Empty visited bitmap fails closed (`true`, conservatively requires evaluation).
+    assert_equal_bool(
+        |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation_with_visited(
+            false,
+            0u32,
+            @init_exprs[..],
+            @child_indices[..],
+            @mutable work_stack[..],
+            @mutable visited[0u64..0u64]
+        ),
+        true
+    );
+}
