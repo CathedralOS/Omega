@@ -106,3 +106,37 @@ public machine ou_validate_unit_machine_order(
 ) -> |ou_sc|::SeedOrderCheck {
     |ou_sc|::validate_unit_machine_order(machine_ids)
 }
+
+public machine ou_reconstruct_function_seed_with_scratch(
+    machine_id: u64,
+    function_parameter_count: u64,
+    blocks: @[|ou_sc|::SeedBlockInput],
+    structural_parameter_places: @[u64],
+    block_structural_parameter_places: @[u64],
+    has_structural_result: bool,
+    structural_result_place: u64,
+    entry_claims: @[|ou_sc|::SeedEntryClaim],
+    operations: @[|ou_sc|::SeedOperationPlace],
+    declared_places_out: @mutable [u64],
+    entry_claims_out: @mutable [u64],
+    effect_links_out: @mutable [|ou_sc|::SeedNodeEffectLink]
+) -> |ou_sc|::SeedFunctionSummary
+    ensures result.declared_place_count <= declared_places_out.length
+    ensures result.entry_claim_count <= entry_claims_out.length
+    ensures result.node_count <= effect_links_out.length
+{
+    |ou_sc|::reconstruct_function_seed_with_scratch(
+        machine_id,
+        function_parameter_count,
+        blocks,
+        structural_parameter_places,
+        block_structural_parameter_places,
+        has_structural_result,
+        structural_result_place,
+        entry_claims,
+        operations,
+        declared_places_out,
+        entry_claims_out,
+        effect_links_out
+    )
+}
