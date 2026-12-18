@@ -31,3 +31,13 @@ public machine sync_facts_page_of_key(
 ) -> u64 {
     |branch_facts|::page_of_key(key)
 }
+
+public machine sync_facts_compute_block_reach_states_unbounded(
+    blocks: @[|async_mutations|::BlockDesc],
+    entry_slot: u64,
+    caller_state: u64,
+    states_out: @mutable [u8],
+    stack_buf: @mutable [u64]
+) -> bool {
+    |async_mutations|::compute_block_reach_states_unbounded(blocks, entry_slot, caller_state, states_out, stack_buf)
+}
