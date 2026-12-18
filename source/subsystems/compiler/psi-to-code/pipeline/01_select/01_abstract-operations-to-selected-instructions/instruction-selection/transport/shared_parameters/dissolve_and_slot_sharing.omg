@@ -28,6 +28,9 @@ public const ACCESS_ROLE_WRITE_LOCAL: u8 = 3u8;
 public const ACCESS_ROLE_WRITE_PLACE_LIKE: u8 = 4u8;
 
 public const COPY_INST_LOAD_OR_STORE_OR_OFFSET: u8 = 1u8;
+public const COPY_INST_PACKED_LOAD_OR_STORE: u8 = 2u8;
+public const COPY_INST_BYTE_COUNT: u8 = 3u8;
+public const COPY_INST_COPY_BYTES: u8 = 4u8;
 public const COPY_INST_OTHER: u8 = 0u8;
 
 public data SlotLayoutInfo [copy] {
@@ -63,6 +66,10 @@ public data MemoryAccessRow [copy] {
 public data CopyInstRow [copy] {
     instruction_id: u32;
     opcode_class: u8;
+    // Only a whole, non-streaming copy and its private count definition
+    // use these fields. The definition carries the unsigned byte extent.
+    count_register: u32;
+    byte_count: u32;
 }
 
 public data CanonicalInvariantEntry [copy] {
@@ -680,6 +687,42 @@ machine check_copy_accesses_rows(
     }
 }
 
+// The emitter may use scalar or packed transfers for the same owned copy.
+// Its bulk form is indivisible. Never consume a stray constant or a dynamic
+// byte copy just because its instruction id is inside the recorded range.
+machine is_copy_instruction(
+    instructions: @[CopyInstRow],
+    index: u64,
+    range_start: u32,
+    range_end: u32,
+    copy_byte_size: u32
+) -> bool
+    requires index < instructions.length && range_start < range_end
+{
+    let row: CopyInstRow = instructions[index];
+    transition {
+        row.opcode_class == COPY_INST_LOAD_OR_STORE_OR_OFFSET || row.opcode_class == COPY_INST_PACKED_LOAD_OR_STORE -> true,
+        range_end - range_start != 2u32 -> false,
+        row.opcode_class == COPY_INST_BYTE_COUNT && index + 1u64 < instructions.length ->
+            bulk_pair(row, instructions[index + 1u64], range_start, range_end, copy_byte_size),
+        row.opcode_class == COPY_INST_COPY_BYTES && index > 0u64 -> bulk_pair(instructions[index - 1u64], row, range_start, range_end, copy_byte_size),
+        _ -> false
+    }
+
+    machine bulk_pair(
+        count: CopyInstRow,
+        transfer: CopyInstRow,
+        range_start: u32,
+        range_end: u32,
+        copy_byte_size: u32
+    ) -> bool
+        requires range_start < range_end
+    {
+        count.instruction_id == range_start && transfer.instruction_id == range_end - 1u32 && count.opcode_class == COPY_INST_BYTE_COUNT && transfer.opcode_class == COPY_INST_COPY_BYTES
+            && count.byte_count == copy_byte_size && count.count_register == transfer.count_register
+    }
+}
+
 // Unbounded 1:1 port of `dissolve` + `copying_only` + `copy_unwritten` lifting
 // the 64-instruction bitmask range limit via caller-supplied `seen_in_range`.
 public machine check_owned_copy_dissolvable_with_scratch(
@@ -708,7 +751,7 @@ public machine check_owned_copy_dissolvable_with_scratch(
                 false -> false,
                 true -> {
                     clear_seen(seen_in_range, range_len, 0u64);
-                    let covered: u64 = scan_copy_insts_unbounded(instructions, range_start, range_end, range_len, seen_in_range, 0u64, 0u64);
+                    let covered: u64 = scan_copy_insts_unbounded(instructions, range_start, range_end, copy_byte_size, range_len, seen_in_range, 0u64, 0u64);
                     match covered == range_len {
                         false -> false,
                         true -> check_copy_accesses_rows(copy_slot_id, copy_operation_id, copy_place_id, range_start, range_end, memory_accesses, 0u64)
@@ -739,6 +782,7 @@ public machine check_owned_copy_dissolvable_with_scratch(
         instructions: @[CopyInstRow],
         range_start: u32,
         range_end: u32,
+        copy_byte_size: u32,
         range_len: u64,
         seen: @mutable [bool],
         inst_index: u64,
@@ -754,9 +798,9 @@ public machine check_owned_copy_dissolvable_with_scratch(
             true -> {
                 let row: CopyInstRow = instructions[inst_index];
                 match row.instruction_id >= range_start && row.instruction_id < range_end {
-                    false -> scan_copy_insts_unbounded(instructions, range_start, range_end, range_len, seen, inst_index + 1u64, covered_count),
+                    false -> scan_copy_insts_unbounded(instructions, range_start, range_end, copy_byte_size, range_len, seen, inst_index + 1u64, covered_count),
                     true ->
-                        match row.opcode_class != COPY_INST_LOAD_OR_STORE_OR_OFFSET {
+                        match !is_copy_instruction(instructions, inst_index, range_start, range_end, copy_byte_size) {
                             true -> 0u64,
                             false -> {
                                 let offset: u64 = (row.instruction_id - range_start) as u64;
@@ -771,7 +815,16 @@ public machine check_owned_copy_dissolvable_with_scratch(
                                             },
                                             false -> covered_count
                                         };
-                                        scan_copy_insts_unbounded(instructions, range_start, range_end, range_len, seen, inst_index + 1u64, next_covered)
+                                        scan_copy_insts_unbounded(
+                                            instructions,
+                                            range_start,
+                                            range_end,
+                                            copy_byte_size,
+                                            range_len,
+                                            seen,
+                                            inst_index + 1u64,
+                                            next_covered
+                                        )
                                     }
                                 }
                             }
@@ -809,7 +862,7 @@ public machine check_owned_copy_dissolvable(
                 false -> false,
                 true -> {
                     let target_mask: u64 = low_bits_mask_u64(range_len);
-                    let seen_mask: u64 = scan_copy_insts(instructions, range_start, range_end, 0u64, 0u64, false);
+                    let seen_mask: u64 = scan_copy_insts(instructions, range_start, range_end, copy_byte_size, 0u64, 0u64, false);
                     match seen_mask == target_mask {
                         false -> false,
                         true -> check_copy_accesses_rows(copy_slot_id, copy_operation_id, copy_place_id, range_start, range_end, memory_accesses, 0u64)
@@ -823,6 +876,7 @@ public machine check_owned_copy_dissolvable(
         instructions: @[CopyInstRow],
         range_start: u32,
         range_end: u32,
+        copy_byte_size: u32,
         inst_index: u64,
         seen_mask: u64,
         saw_invalid: bool
@@ -841,14 +895,14 @@ public machine check_owned_copy_dissolvable(
             false -> {
                 let row: CopyInstRow = instructions[inst_index];
                 match row.instruction_id >= range_start && row.instruction_id < range_end {
-                    false -> scan_copy_insts(instructions, range_start, range_end, inst_index + 1u64, seen_mask, false),
+                    false -> scan_copy_insts(instructions, range_start, range_end, copy_byte_size, inst_index + 1u64, seen_mask, false),
                     true ->
-                        match row.opcode_class != COPY_INST_LOAD_OR_STORE_OR_OFFSET {
+                        match !is_copy_instruction(instructions, inst_index, range_start, range_end, copy_byte_size) {
                             true -> 0u64,
                             false -> {
                                 let bit_offset: u64 = (row.instruction_id - range_start) as u64;
                                 let next_mask: u64 = seen_mask | bit_mask_u64(bit_offset);
-                                scan_copy_insts(instructions, range_start, range_end, inst_index + 1u64, next_mask, false)
+                                scan_copy_insts(instructions, range_start, range_end, copy_byte_size, inst_index + 1u64, next_mask, false)
                             }
                         }
                 }

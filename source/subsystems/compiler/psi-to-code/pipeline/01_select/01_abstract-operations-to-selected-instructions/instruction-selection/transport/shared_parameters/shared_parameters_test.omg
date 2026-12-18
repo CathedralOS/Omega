@@ -452,15 +452,21 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
     let copy_insts: [|dss|::CopyInstRow; 3] = [
         |dss|::CopyInstRow {
             instruction_id: 10u32,
-            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET
+            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
+            count_register: 0u32,
+            byte_count: 0u32
         },
         |dss|::CopyInstRow {
             instruction_id: 11u32,
-            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET
+            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
+            count_register: 0u32,
+            byte_count: 0u32
         },
         |dss|::CopyInstRow {
             instruction_id: 12u32,
-            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET
+            opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
+            count_register: 0u32,
+            byte_count: 0u32
         }
     ];
     let copy_accesses: [|dss|::MemoryAccessRow; 2] = [
@@ -513,6 +519,79 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
         @copy_insts[..],
         @bad_copy_accesses[..]
     ));
+}
+
+machine expect_copy_decision(
+    instructions: @[|dss|::CopyInstRow],
+    byte_size: u32,
+    unwritten: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    mutable accesses: [|dss|::MemoryAccessRow; 1];
+    mutable seen: [bool; 2];
+    require_true(|dss|::check_owned_copy_dissolvable(
+        true,
+        byte_size,
+        byte_size,
+        30u32,
+        80u32,
+        40u32,
+        10u32,
+        12u32,
+        false,
+        false,
+        unwritten,
+        instructions,
+        @accesses[0u64..0u64]
+    ) == expected);
+    require_true(|dss|::check_owned_copy_dissolvable_with_scratch(
+        true,
+        byte_size,
+        byte_size,
+        30u32,
+        80u32,
+        40u32,
+        10u32,
+        12u32,
+        false,
+        false,
+        unwritten,
+        instructions,
+        @accesses[0u64..0u64],
+        @mutable seen[..]
+    ) == expected);
+}
+
+public machine test_owned_bulk_and_packed_transfers()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    mutable instructions: [|dss|::CopyInstRow; 2] = [
+        |dss|::CopyInstRow {
+            instruction_id: 10u32,
+            opcode_class: |dss|::COPY_INST_BYTE_COUNT,
+            count_register: 7u32,
+            byte_count: 96u32
+        },
+        |dss|::CopyInstRow {
+            instruction_id: 11u32,
+            opcode_class: |dss|::COPY_INST_COPY_BYTES,
+            count_register: 7u32,
+            byte_count: 0u32
+        }
+    ];
+    expect_copy_decision(@instructions[..], 96u32, true, true);
+    expect_copy_decision(@instructions[..], 96u32, false, false);
+    expect_copy_decision(@instructions[..], 88u32, true, false);
+    expect_copy_decision(@instructions[0u64..1u64], 96u32, true, false);
+    instructions[1u64].count_register = 8u32;
+    expect_copy_decision(@instructions[..], 96u32, true, false);
+    instructions[1u64].opcode_class = |dss|::COPY_INST_PACKED_LOAD_OR_STORE;
+    expect_copy_decision(@instructions[..], 96u32, true, false);
+    instructions[0u64].opcode_class = |dss|::COPY_INST_PACKED_LOAD_OR_STORE;
+    expect_copy_decision(@instructions[..], 32u32, true, true);
 }
 
 public machine test_wired_shared_parameters_entrypoints()
@@ -778,7 +857,9 @@ machine fill_80_copy_insts(
         true -> {
             insts[i] = |dss|::CopyInstRow {
                 instruction_id: (100u64 + i) as u32,
-                opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET
+                opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET,
+                count_register: 0u32,
+                byte_count: 0u32
             };
             fill_80_copy_insts(insts, i + 1u64)
         }
@@ -922,7 +1003,12 @@ public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
         @mutable seen_buf[..]
     ));
     // Negative twin 2: non-copy opcode at instruction 179 fails closed.
-    copy_insts[79u64] = |dss|::CopyInstRow { instruction_id: 179u32, opcode_class: |dss|::COPY_INST_OTHER };
+    copy_insts[79u64] = |dss|::CopyInstRow {
+        instruction_id: 179u32,
+        opcode_class: |dss|::COPY_INST_OTHER,
+        count_register: 0u32,
+        byte_count: 0u32
+    };
     require_true(!|dss|::check_owned_copy_dissolvable_with_scratch(
         true,
         640u32,
