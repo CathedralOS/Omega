@@ -351,29 +351,81 @@ machine pieces_sorted_step(
     }
 }
 
-machine shift_piece_step(
+machine sift_down_pieces(
     pieces: @mutable [ValuePiece],
-    pos: u64,
-    key: ValuePiece
+    heap_count: u64,
+    root: u64,
+    fuel: u64
 )
-    requires pos < pieces.length
-    terminates by pos
+    requires heap_count <= pieces.length
+    terminates by fuel
 {
-    match pos > 0u64 {
-        false -> {
-            pieces[0u64] = key;
-        },
+    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev: ValuePiece = pieces[pos - 1u64];
-            match (prev.value_byte_offset as u64) >(key.value_byte_offset as u64) {
+            let left: u64 = (root * 2u64) + 1u64;
+            match left < heap_count && left < pieces.length {
+                false -> {},
                 true -> {
-                    pieces[pos] = prev;
-                    shift_piece_step(pieces, pos - 1u64, key)
-                },
-                false -> {
-                    pieces[pos] = key;
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < pieces.length {
+                        true ->
+                            match (pieces[left].value_byte_offset as u64) < (pieces[right].value_byte_offset as u64) {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < pieces.length && (pieces[root].value_byte_offset as u64) < (pieces[best].value_byte_offset as u64) {
+                        true -> {
+                            let tmp: ValuePiece = pieces[root];
+                            pieces[root] = pieces[best];
+                            pieces[best] = tmp;
+                            sift_down_pieces(pieces, heap_count, best, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
+        }
+    }
+}
+
+machine build_pieces_heap(
+    pieces: @mutable [ValuePiece],
+    heap_count: u64,
+    remaining: u64
+)
+    requires heap_count <= pieces.length
+    requires remaining <= heap_count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_pieces(pieces, heap_count, root, 64u64);
+            build_pieces_heap(pieces, heap_count, root)
+        }
+    }
+}
+
+machine drain_pieces_heap(
+    pieces: @mutable [ValuePiece],
+    remaining: u64
+)
+    requires remaining <= pieces.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: ValuePiece = pieces[0u64];
+            pieces[0u64] = pieces[last];
+            pieces[last] = top;
+            sift_down_pieces(pieces, last, 0u64, 64u64);
+            drain_pieces_heap(pieces, last)
         }
     }
 }
@@ -381,20 +433,16 @@ machine shift_piece_step(
 machine sort_pieces_step(
     pieces: @mutable [ValuePiece],
     count: u64,
-    idx: u64
+    _idx: u64
 )
     requires count <= pieces.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx
 {
-    match idx < count {
-        false -> {},
+    match count > 1u64 {
         true -> {
-            let key: ValuePiece = pieces[idx];
-            shift_piece_step(pieces, idx, key);
-            sort_pieces_step(pieces, count, idx + 1u64)
-        }
+            build_pieces_heap(pieces, count, count / 2u64);
+            drain_pieces_heap(pieces, count);
+        },
+        false -> {}
     }
 }
 

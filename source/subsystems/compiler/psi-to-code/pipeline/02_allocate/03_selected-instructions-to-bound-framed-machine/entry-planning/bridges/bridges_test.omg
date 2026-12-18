@@ -432,3 +432,60 @@ public machine test_bridges_entrypoints_wiring()
     assert_true(|ep|::bridges_extent_u32(true, 32u32) == 8u32);
     assert_true(|ep|::bridges_extent_u32(false, 32u32) == 32u32);
 }
+
+machine fill_reverse_value_locs_step(
+    locs: @mutable [|bv|::ValueLocationSpec],
+    idx: u64
+)
+    requires idx <= 24u64
+    requires locs.length == 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> {},
+        true -> {
+            let rev: u64 = 23u64 - idx;
+            locs[idx] = |bv|::ValueLocationSpec {
+                loc_kind: |bv|::LOC_STACK,
+                reg_id: 0u64,
+                stack_byte_offset: (rev * 8u64) as u32,
+                value_byte_offset: (rev * 8u64) as u32,
+                byte_size: 8u32,
+                indirect_ptr_is_reg: false,
+                indirect_has_copy: false
+            };
+            fill_reverse_value_locs_step(locs, idx + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_pieces_step(
+    pieces: @[|bv|::ValuePiece],
+    idx: u64
+) -> bool
+    requires idx <= 24u64
+    requires pieces.length == 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        false -> true,
+        true ->
+            match (pieces[idx].value_byte_offset as u64) == idx * 8u64 && pieces[idx].byte_size == 8u8 {
+                false -> false,
+                true -> verify_sorted_pieces_step(pieces, idx + 1u64)
+            }
+    }
+}
+
+public machine test_build_value_pieces_24_reverse_locations_heapsort()
+    satisfies EntryBridgesTests::run
+    crashes? Trap
+{
+    mutable locs: [|bv|::ValueLocationSpec; 24];
+    fill_reverse_value_locs_step(@mutable locs[..], 0u64);
+    mutable pieces: [|bv|::ValuePiece; 24];
+    let res: |bv|::BuildPiecesResult = |bv|::build_value_pieces(@locs[..], false, 192u32, @mutable pieces[..]);
+    assert_eq_u64(res.status, |bv|::BR_STATUS_OK);
+    assert_eq_u64(res.piece_count, 24u64);
+    assert_true(verify_sorted_pieces_step(@pieces[..], 0u64));
+}

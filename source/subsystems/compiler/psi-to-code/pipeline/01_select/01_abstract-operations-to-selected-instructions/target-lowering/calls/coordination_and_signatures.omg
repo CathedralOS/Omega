@@ -134,28 +134,81 @@ machine is_sorted_u64(
     }
 }
 
-machine insert_u64(
+machine sift_down_u64(
     arr: @mutable [u64],
-    pos: u64
+    heap_count: u64,
+    root: u64,
+    fuel: u64
 )
-    requires pos < arr.length
-    terminates by pos
+    requires heap_count <= arr.length
+    terminates by fuel
 {
-    transition pos > 0u64 {
+    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev: u64 = arr[pos - 1u64];
-            let cur: u64 = arr[pos];
-            transition cur < prev {
+            let left: u64 = (root * 2u64) + 1u64;
+            match left < heap_count && left < arr.length {
+                false -> {},
                 true -> {
-                    arr[pos - 1u64] = cur;
-                    arr[pos] = prev;
-                    insert_u64(arr, pos - 1u64)
-                },
-                _ -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < arr.length {
+                        true ->
+                            match arr[left] < arr[right] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < arr.length && arr[root] < arr[best] {
+                        true -> {
+                            let tmp: u64 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_u64(arr, heap_count, best, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
-        },
-        _ -> {
+        }
+    }
+}
+
+machine build_u64_heap(
+    arr: @mutable [u64],
+    heap_count: u64,
+    remaining: u64
+)
+    requires heap_count <= arr.length
+    requires remaining <= heap_count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_u64(arr, heap_count, root, 64u64);
+            build_u64_heap(arr, heap_count, root)
+        }
+    }
+}
+
+machine drain_u64_heap(
+    arr: @mutable [u64],
+    remaining: u64
+)
+    requires remaining <= arr.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: u64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            sift_down_u64(arr, last, 0u64, 64u64);
+            drain_u64_heap(arr, last)
         }
     }
 }
@@ -163,18 +216,20 @@ machine insert_u64(
 machine sort_u64(
     arr: @mutable [u64],
     len: u64,
-    idx: u64
+    _idx: u64
 )
-    requires len <= arr.length && idx <= len
-    terminates by len - idx
+    requires len <= arr.length
 {
-    transition idx < len {
-        true -> {
-            insert_u64(arr, idx);
-            sort_u64(arr, len, idx + 1u64)
-        },
-        _ -> {
-        }
+    match len <= 1u64 {
+        true -> {},
+        false ->
+            match is_sorted_u64(@arr[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    build_u64_heap(arr, len, len / 2u64);
+                    drain_u64_heap(arr, len);
+                }
+            }
     }
 }
 
@@ -318,51 +373,138 @@ public machine index_settlement_bindings(
                 site_id: 0u64,
                 boundary_id: 0u64
             },
-        _ -> check_and_copy(declared_boundaries, settlement_boundaries, out_settlements, 0u64)
+        _ -> {
+            let n: u64 = settlement_boundaries.length;
+            copy_u64_step(settlement_boundaries, out_settlements, n, 0u64);
+            sort_u64(out_settlements, n, 0u64);
+            transition n >= 2u64 && has_adjacent_dup_u64(@out_settlements[..], n, 1u64) {
+                true -> find_first_error_in_source_order(declared_boundaries, settlement_boundaries, 0u64),
+                false -> find_first_unknown_in_source_order(declared_boundaries, settlement_boundaries, 0u64)
+            }
+        }
     }
 
-    machine check_and_copy(
-        decl: @[u64],
+    machine copy_u64_step(
         src: @[u64],
         dst: @mutable [u64],
+        n: u64,
+        idx: u64
+    )
+        requires n <= src.length && n <= dst.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {},
+            true -> {
+                dst[idx] = src[idx];
+                copy_u64_step(src, dst, n, idx + 1u64)
+            }
+        }
+    }
+
+    machine has_adjacent_dup_u64(
+        arr: @[u64],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= arr.length && idx >= 1u64 && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> false,
+            true ->
+                match arr[idx - 1u64] == arr[idx] {
+                    true -> true,
+                    false -> has_adjacent_dup_u64(arr, n, idx + 1u64)
+                }
+        }
+    }
+
+    machine prefix_contains_u64(
+        src: @[u64],
+        end: u64,
+        target: u64,
+        i: u64
+    ) -> bool
+        requires end <= src.length && i <= end
+        terminates by end - i
+    {
+        transition i < end {
+            false -> false,
+            true ->
+                match src[i] == target {
+                    true -> true,
+                    false -> prefix_contains_u64(src, end, target, i + 1u64)
+                }
+        }
+    }
+
+    machine find_first_error_in_source_order(
+        decl: @[u64],
+        src: @[u64],
         idx: u64
     ) -> SettlementOutcome
-        requires idx <= src.length && src.length <= dst.length
+        requires idx <= src.length
         terminates by src.length - idx
     {
         transition idx < src.length {
+            false -> SettlementOutcome {
+                    status: SR_OK,
+                    machine_id: 0u64,
+                    site_id: 0u64,
+                    boundary_id: 0u64
+                },
             true -> {
                 let b: u64 = src[idx];
-                transition contains_sorted_u64(dst, idx, b) {
+                match prefix_contains_u64(src, idx, b, 0u64) {
                     true -> SettlementOutcome {
                             status: SR_ERR_DUPLICATE_SETTLEMENT,
                             machine_id: 0u64,
                             site_id: 0u64,
                             boundary_id: b
                         },
-                    _ -> {
-                        transition contains_sorted_u64(decl, decl.length, b) {
-                            true -> {
-                                dst[idx] = b;
-                                insert_u64(dst, idx);
-                                check_and_copy(decl, src, dst, idx + 1u64)
-                            },
-                            _ -> SettlementOutcome {
+                    false ->
+                        match contains_sorted_u64(decl, decl.length, b) {
+                            true -> find_first_error_in_source_order(decl, src, idx + 1u64),
+                            false -> SettlementOutcome {
                                     status: SR_ERR_UNKNOWN_SETTLEMENT,
                                     machine_id: 0u64,
                                     site_id: 0u64,
                                     boundary_id: b
                                 }
                         }
-                    }
                 }
-            },
-            _ -> SettlementOutcome {
+            }
+        }
+    }
+
+    machine find_first_unknown_in_source_order(
+        decl: @[u64],
+        src: @[u64],
+        idx: u64
+    ) -> SettlementOutcome
+        requires idx <= src.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            false -> SettlementOutcome {
                     status: SR_OK,
                     machine_id: 0u64,
                     site_id: 0u64,
                     boundary_id: 0u64
+                },
+            true -> {
+                let b: u64 = src[idx];
+                match contains_sorted_u64(decl, decl.length, b) {
+                    true -> find_first_unknown_in_source_order(decl, src, idx + 1u64),
+                    false -> SettlementOutcome {
+                            status: SR_ERR_UNKNOWN_SETTLEMENT,
+                            machine_id: 0u64,
+                            site_id: 0u64,
+                            boundary_id: b
+                        }
                 }
+            }
         }
     }
 }
@@ -431,8 +573,7 @@ public machine validate_settlement_roster(
             true -> len,
             _ -> {
                 match is_sorted_u64(@buf[..], len, 1u64) {
-                    true -> {
-                    },
+                    true -> {},
                     _ -> {
                         sort_u64(buf, len, 1u64);
                     }
@@ -472,8 +613,7 @@ public machine validate_settlement_roster(
                     dst[idx] = src[idx].boundary_id;
                     copy_ib(src, n, dst, idx + 1u64)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
