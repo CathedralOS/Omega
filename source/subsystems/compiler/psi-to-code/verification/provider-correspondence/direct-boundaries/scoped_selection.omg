@@ -95,7 +95,7 @@ machine collect_unbound_boundaries_loop(
         true -> {
             let b: |sch|::BoundaryDeclInput = boundaries[bi];
             let reached: bool = match reached_sorted {
-                true -> |sch|::binary_search_u64_loop(reached_boundary_ids, 0u64, reached_boundary_ids.length, b.id, 64u64),
+                true -> |sch|::binary_search_u64_loop(reached_boundary_ids, 0u64, reached_boundary_ids.length, b.id),
                 _ -> u64_in_slice_loop(reached_boundary_ids, reached_boundary_ids.length, b.id, 0u64)
             };
             transition !reached {
@@ -115,7 +115,7 @@ machine collect_unbound_boundaries_loop(
                         true -> SCOPED_ERR_EMPTY_BOUNDARY_ID,
                         _ -> {
                             let authored: bool = match authored_sorted {
-                                true -> |sch|::binary_search_u64_loop(authored_req_ids, 0u64, authored_req_ids.length, b.identity_id, 64u64),
+                                true -> |sch|::binary_search_u64_loop(authored_req_ids, 0u64, authored_req_ids.length, b.identity_id),
                                 _ -> u64_in_slice_loop(authored_req_ids, authored_req_ids.length, b.identity_id, 0u64)
                             };
                             transition authored {

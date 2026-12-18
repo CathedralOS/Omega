@@ -217,7 +217,7 @@ public machine leaf_matches_any_sorted_requirement(
         true -> false,
         _ ->
             match unbound_len > 8u64 {
-                true -> |sch|::binary_search_u64_loop(sorted_unbound, 0u64, unbound_len, leaf.row_requirement_identity, 64u64),
+                true -> |sch|::binary_search_u64_loop(sorted_unbound, 0u64, unbound_len, leaf.row_requirement_identity),
                 _ -> u64_in_slice_loop(sorted_unbound, 0u64, unbound_len, leaf.row_requirement_identity, 0u64)
             }
     }
