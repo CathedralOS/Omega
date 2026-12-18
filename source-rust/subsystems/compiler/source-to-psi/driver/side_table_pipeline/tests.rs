@@ -7009,6 +7009,24 @@ public machine main() -> u64 {
         panic!("irrefutable subject binding in match and transition must pass: {errors:?}")
     });
 
+    let affine = positive.replace("Inspection [copy]", "Inspection");
+    check_additive_pipeline(&affine).unwrap_or_else(|errors| {
+        panic!("a whole subject can be consumed once in either fallback arm: {errors:?}")
+    });
+    let twice = affine.replace(
+        "other -> report(other)",
+        "other -> { _ = report(other); report(other) }",
+    );
+    let errors = check_additive_pipeline(&twice)
+        .err()
+        .expect("a second use must not reacquire the subject");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("owned storage is used after its value was transferred or consumed")),
+        "{errors:?}"
+    );
+
     // Negative twin: returning 0 from the irrefutable subject-binding arm must still fail the postcondition.
     let negative = positive.replace("other -> report(other)", "other -> 0u64");
     let errors = check_additive_pipeline(&negative)
