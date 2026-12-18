@@ -193,8 +193,7 @@ machine shift_u64_right(
     terminates by idx
 {
     transition idx > from && idx < buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[idx] = buf[idx - 1u64];
             shift_u64_right(buf, from, idx - 1u64)
@@ -421,8 +420,7 @@ machine shift_alloc_right(
     terminates by idx
 {
     transition idx > from && idx < buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[idx] = buf[idx - 1u64];
             shift_alloc_right(buf, from, idx - 1u64)

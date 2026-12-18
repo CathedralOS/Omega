@@ -233,8 +233,7 @@ public machine match_private_entry_ram_recipes(
         terminates by parameter_count - ordinal_index
     {
         transition ordinal_index < parameter_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 table[ordinal_index] = RECIPE_INDEX_ABSENT;
                 clear_ordinal_table(table, parameter_count, ordinal_index + 1u64)
@@ -252,8 +251,7 @@ public machine match_private_entry_ram_recipes(
         terminates by recipe_list.length - recipe_index
     {
         transition recipe_index < recipe_list.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let runtime_ordinal: u64 = recipe_list[recipe_index].runtime_position as u64;
                 match runtime_ordinal < parameter_count && runtime_ordinal < table.length {

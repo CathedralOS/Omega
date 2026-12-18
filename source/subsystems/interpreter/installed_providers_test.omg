@@ -3,7 +3,6 @@ use engine_test.omg as fixtures;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
-use {psi_wire_service_schema_wire}/service_schema_wire.omg as schema;
 
 public trait InstalledProviderTests {
     machine run(
@@ -43,7 +42,7 @@ public machine test_install_joins_the_selected_target_schema_and_body(
     bufs.tables.service_schemas[0].application = 2;
     bufs.tables.provider_selections[0].target_start = 1;
     bufs.tables.provider_selections[0].target_length = 12;
-    bufs.tables.provider_selections[0].composition_mode = |schema|::TAG_COMPOSITION_FUSED;
+    bufs.tables.provider_selections[0].composition_mode = 2u8;
     bufs.tables.provider_selections[0].schema_declaration = 1;
     bufs.tables.provider_selections[0].schema_application = 2;
     bufs.tables.provider_selections[0].provider_identity = 3;
@@ -57,6 +56,9 @@ public machine test_install_joins_the_selected_target_schema_and_body(
     mutable bodies: [u64; 1];
     let text: @[u8] = "_linux_x86_64";
     let target: @[u8] = "linux_x86_64";
+    // Independent composition must refuse even with a matching target and body.
+    |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..]));
+    bufs.tables.provider_selections[0].composition_mode = 1u8;
     |fixtures|::require_ok(|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..]) && bodies[0] == 43);
     |fixtures|::require_ok(!|providers|::install(text, "linux_arm64", @counts, @bufs.tables, @mutable bodies[..]));
     |fixtures|::require_ok(!|providers|::install(text, target, @counts, @bufs.tables, @mutable bodies[..0]));

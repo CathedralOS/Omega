@@ -90,8 +90,7 @@ machine copy_slice_loop(
     terminates by src.length - idx
 {
     transition idx < src.length && idx < dst.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[idx] = src[idx];
             copy_slice_loop(dst, src, idx + 1u64)
@@ -106,12 +105,10 @@ machine copy_bytes_at(
     _idx: u64
 ) {
     transition src.length <= dst.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             transition dst_off <= dst.length - src.length {
-                false -> {
-                },
+                false -> {},
                 true -> copy_slice_loop(@mutable dst[dst_off..dst_off + src.length], src, 0u64)
             }
         }
@@ -371,8 +368,7 @@ public machine geometry_read(
                                                 }
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     transition sub_err != WIRE_OK {
                                         true -> GeometryReadResult { err: sub_err, geometry: empty_g, cursor: cursor },
