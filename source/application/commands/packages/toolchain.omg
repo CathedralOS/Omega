@@ -437,7 +437,8 @@ public machine capture_linux(
     }
 }
 
-public machine capture_windows(
+machine capture_environment(
+    windows: bool,
     expected: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch
@@ -461,7 +462,7 @@ public machine capture_windows(
                     match |argv|::ProcessEnvironmentReader::read_executable_path(@mutable executable[..]) {
                         |argv|::EnvironmentRead::Ok { length } ->
                             match length > 0 && length < executable.length {
-                                true -> blocks? installed_from_executable(@executable[..length], expected.length == 0, true, @mutable path[..]),
+                                true -> blocks? installed_from_executable(@executable[..length], expected.length == 0, windows, @mutable path[..]),
                                 false -> Location::Invalid
                             },
                         _ -> Location::Invalid
@@ -473,13 +474,37 @@ public machine capture_windows(
                 Location::Root { length } -> {
                     transition length >= path.length {
                         true -> Snapshot::Unavailable,
-                        false -> blocks? verify_captured(@path[..length], true, expected, payload, scratch)
+                        false -> blocks? verify_captured(@path[..length], windows, expected, payload, scratch)
                     }
                 },
                 _ -> Snapshot::Unavailable
             }
         }
     }
+}
+
+public machine capture_windows(
+    expected: @[u8],
+    payload: @mutable [u8],
+    scratch: @mutable |capture|::PackageAuditScratch
+) -> Snapshot
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    blocks? capture_environment(true, expected, payload, scratch)
+}
+
+public machine capture_darwin(
+    expected: @[u8],
+    payload: @mutable [u8],
+    scratch: @mutable |capture|::PackageAuditScratch
+) -> Snapshot
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    blocks? capture_environment(false, expected, payload, scratch)
 }
 
 public machine capture_host(
@@ -495,6 +520,7 @@ public machine capture_host(
     transition {
         profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> blocks? capture_linux(expected, payload, scratch),
         profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 -> blocks? capture_windows(expected, payload, scratch),
+        profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 -> blocks? capture_darwin(expected, payload, scratch),
         _ -> Snapshot::Unavailable
     }
 }
