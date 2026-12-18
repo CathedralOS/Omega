@@ -232,3 +232,56 @@ public machine test_git_cache_metadata_exact_capacity()
     assert_true(layout.reallocs == 0u64);
     assert_true(layout.framed_fields == 3u64);
 }
+
+machine fill_hex_bytes_loop(
+    buf: @mutable [u8],
+    byte_val: u8,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition (idx >= buf.length) {
+        true -> {},
+        false -> {
+            buf[idx] = byte_val;
+            fill_hex_bytes_loop(buf, byte_val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_oid_algorithm_decode_and_verify()
+    satisfies GitObjectAndCacheIdentityTests::run
+    crashes? Trap
+{
+    mutable sha1_buf: [u8; 40];
+    fill_hex_bytes_loop(@mutable sha1_buf[..], 97u8, 0u64); // 'a' * 40 -> 0xaa * 20
+    let alg1: |gi|::AlgResult = |gi|::git_object_algorithm_slice(@sha1_buf[..]);
+    assert_true(alg1.err == |gi|::OID_OK && alg1.algorithm == |gi|::ALG_SHA1);
+    let dec1: |gi|::DecodeOidResult = |gi|::decode_git_object_id_slice(@sha1_buf[..], |gi|::ALG_SHA1);
+    assert_true(dec1.err == |gi|::OID_OK && dec1.byte_len == 20u64 && dec1.bytes[0u64] == 170u8 && dec1.bytes[19u64] == 170u8);
+
+    mutable sha256_buf: [u8; 64];
+    fill_hex_bytes_loop(@mutable sha256_buf[..], 53u8, 0u64); // '5' * 64 -> 0x55 * 32
+    let alg2: |gi|::AlgResult = |gi|::git_object_algorithm_slice(@sha256_buf[..]);
+    assert_true(alg2.err == |gi|::OID_OK && alg2.algorithm == |gi|::ALG_SHA256);
+    let dec2: |gi|::DecodeOidResult = |gi|::decode_git_object_id_slice(@sha256_buf[..], |gi|::ALG_SHA256);
+    assert_true(dec2.err == |gi|::OID_OK && dec2.byte_len == 32u64 && dec2.bytes[0u64] == 85u8 && dec2.bytes[31u64] == 85u8);
+
+    // 80-byte slice (>64-byte fixed array cap) cleanly fails closed as invalid spelling.
+    mutable long_oid: [u8; 80];
+    fill_hex_bytes_loop(@mutable long_oid[..], 97u8, 0u64);
+    assert_true(|gi|::git_object_algorithm_slice(@long_oid[..]).err == |gi|::ERR_INVALID_SPELLING);
+    assert_true(|gi|::decode_git_object_id_slice(@long_oid[..], |gi|::ALG_SHA256).err == |gi|::ERR_INVALID_SPELLING);
+
+    // Verify exact match vs length mismatch vs digest mismatch on slices.
+    let v_ok: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity_slice(@sha256_buf[..], @sha256_buf[..], 12345u64, |gi|::ALG_SHA256, false);
+    assert_true(v_ok.err == |gi|::OID_OK && v_ok.header_len_digits == 5u64);
+    let v_len_mis: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity_slice(@sha256_buf[..], @sha1_buf[..], 12345u64, |gi|::ALG_SHA256, false);
+    assert_true(v_len_mis.err == |gi|::ERR_DIGEST_MISMATCH);
+    mutable sha256_other: [u8; 64];
+    fill_hex_bytes_loop(@mutable sha256_other[..], 53u8, 0u64);
+    sha256_other[63u64] = 54u8;
+    let v_diff: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity_slice(@sha256_buf[..], @sha256_other[..], 12345u64, |gi|::ALG_SHA256, false);
+    assert_true(v_diff.err == |gi|::ERR_DIGEST_MISMATCH);
+}

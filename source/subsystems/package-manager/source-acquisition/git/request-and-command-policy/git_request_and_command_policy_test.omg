@@ -143,3 +143,55 @@ public machine test_command_and_cache_reconciliation_precedence()
     assert_true(|gp|::reconcile_git_cache_operation_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_OK, true, |gp|::OUTCOME_OK) == |gp|::OUTCOME_GIT_FAILED);
     assert_true(|gp|::reconcile_git_cache_operation_result(|gp|::OUTCOME_OK, |gp|::OUTCOME_OK, false, |gp|::OUTCOME_INVALIDATION_FAILED) == |gp|::OUTCOME_OK);
 }
+
+machine fill_long_revision_96_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 96u64 && idx <= 96u64
+    terminates by 96u64 - idx
+{
+    transition (idx >= 96u64) {
+        true -> {},
+        false -> {
+            // "aaaaaaa/aaaaaaa/.../aaaaaaa" (96 bytes, valid ref segments)
+            buf[idx] = match idx % 8u64 == 7u64 && idx < 95u64 {
+                true -> 47u8,
+                false -> 97u8
+            };
+            fill_long_revision_96_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_git_revision_96()
+    satisfies GitRequestAndCommandPolicyTests::run
+    crashes? Trap
+{
+    mutable rev: [u8; 96];
+    fill_long_revision_96_loop(@mutable rev[..], 0u64);
+    let ok: |gp|::RevisionCheckResult = |gp|::validate_git_revision_slice(@rev[..], 128u64);
+    assert_true(ok.err == |gp|::REV_OK && ok.passes == 1u64);
+
+    // Exceeding caller max_len fails closed with REV_TOO_LONG.
+    let too_long: |gp|::RevisionCheckResult = |gp|::validate_git_revision_slice(@rev[..], 80u64);
+    assert_true(too_long.err == |gp|::REV_TOO_LONG && too_long.passes == 0u64);
+
+    // Trailing ".lock" past byte 64 (bytes 91..96) fails closed with REV_INVALID.
+    rev[91u64] = 46u8;
+    rev[92u64] = 108u8;
+    rev[93u64] = 111u8;
+    rev[94u64] = 99u8;
+    rev[95u64] = 107u8;
+    assert_true(|gp|::validate_git_revision_slice(@rev[..], 128u64).err == |gp|::REV_INVALID);
+    rev[91u64] = 97u8;
+    rev[92u64] = 97u8;
+    rev[93u64] = 97u8;
+    rev[94u64] = 97u8;
+    rev[95u64] = 97u8;
+
+    // Double dot ".." past byte 64 (bytes 82..83) fails closed with REV_INVALID.
+    rev[82u64] = 46u8;
+    rev[83u64] = 46u8;
+    assert_true(|gp|::validate_git_revision_slice(@rev[..], 128u64).err == |gp|::REV_INVALID);
+}
