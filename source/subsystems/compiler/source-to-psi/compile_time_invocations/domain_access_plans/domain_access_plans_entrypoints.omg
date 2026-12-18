@@ -37,6 +37,42 @@ public machine symbol_key_equal(
     |reflection|::symbol_key_equal(left_symbol, right_symbol)
 }
 
+public machine byte_span_equals_slice(
+    pool: @[u8],
+    span: |reflection|::ByteSpan,
+    expected_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    |reflection|::byte_span_equals_slice(pool, span, expected_bytes)
+}
+
+public machine values_equal_with_scratch(
+    nodes: @[|reflection|::ValueNode],
+    fields: @[|reflection|::NamedFieldSlot],
+    array_elements: @[u32],
+    byte_pool: @[u8],
+    left_node_index: u32,
+    right_node_index: u32,
+    left_stack: @mutable [u32],
+    right_stack: @mutable [u32],
+    remaining_steps: u64
+) -> bool
+    reaches none
+{
+    |reflection|::values_equal_with_scratch(
+        nodes,
+        fields,
+        array_elements,
+        byte_pool,
+        left_node_index,
+        right_node_index,
+        left_stack,
+        right_stack,
+        remaining_steps
+    )
+}
+
 public machine empty_observation_row(
 ) -> |returned_plan|::ObservationRow
     reaches none
