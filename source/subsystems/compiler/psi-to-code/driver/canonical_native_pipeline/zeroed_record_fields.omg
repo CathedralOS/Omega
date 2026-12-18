@@ -41,6 +41,7 @@ data FieldBytes [copy] {
 }
 
 data RecordHome [copy] {
+    reference: bool;
     address: u64;
     count: u64;
     slot: u32;
@@ -497,6 +498,34 @@ machine initialize_record(
     }
 }
 
+// Reference results alias the borrowed home. Its fields retain their
+// storage widths even though the return register carries one address.
+machine bind_reference(
+    locals: @mutable LocalFields,
+    place: u64,
+    address: u64
+) -> bool {
+    transition address > 0 && address < |ir|::MAX_ABSTRACT_VREGS && place > 0 && place <= locals.homes.length && establish(locals, place, 1) {
+        false -> false,
+        true -> {
+            locals.homes[place - 1].address = address;
+            locals.homes[place - 1].reference = true;
+            true
+        }
+    }
+}
+
+public machine bind_result(
+    locals: @mutable LocalFields,
+    result: |inputs|::RecordResult,
+    reg: u64
+) -> bool {
+    transition result.reference {
+        true -> result.count == 1 && bind_reference(locals, result.place, reg),
+        false -> bind_record(locals, result.place, reg, result.count)
+    }
+}
+
 // Incoming parameters and call results both define consecutive registers
 // in declaration order. Use the same field homes and reaching definitions.
 public machine bind_record(
@@ -552,7 +581,14 @@ public machine return_fields(
             transition {
                 count == 1 -> {
                     mutable value: [u64; 1];
-                    match forward_fields(locals, place, operations, cursor, @mutable value[..]) {
+                    let ok: bool = match locals.homes[place - 1].reference {
+                        true -> {
+                            value[0] = locals.homes[place - 1].address;
+                            value[0] != 0
+                        },
+                        false -> forward_fields(locals, place, operations, cursor, @mutable value[..])
+                    };
+                    match ok {
                         true ->
                             |ir|::AdmittedBlockInput {
                                 terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
@@ -1275,6 +1311,22 @@ public machine lower(
     let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
+        |body|::reference_operation(op.kind) -> {
+            let ok: bool = match {
+                !unit || op.left == 0 || op.left > locals.homes.length -> false,
+                op.kind == |structural|::OP_RELEASE_REFERENCE -> {
+                    let live: bool = locals.homes[op.left - 1].reference;
+                    locals.homes[op.left - 1] = RecordHome { .. };
+                    live
+                },
+                op.right == 0 || op.right > locals.homes.length -> false,
+                _ -> {
+                    let address: u64 = locals.homes[op.right - 1].address;
+                    bind_reference(locals, op.left, address)
+                }
+            };
+            FieldStep { ok: ok, next_dest: dest }
+        },
         |body|::local_move(op.kind) -> {
             FieldStep {
                 ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0 && (op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL

@@ -138,6 +138,12 @@ machine inventory_rows(
                 false -> false
             }
         },
+        !selected && records[index].header.shape.shape_tag == |types|::TAG_REFERENCE -> {
+            transition scalar_reference(records, index) {
+                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
+                false -> false
+            }
+        },
         !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let row: |catalog|::StructuralRow = records[index];
             let element: u64 = storage_index(records, row.target_type, 0);
@@ -227,6 +233,11 @@ public data Place [copy] {
     first: u64;
     count: u64;
     primitive: bool;
+    // A reference has its own affine identity. Its scalar layout describes
+    // the referent, with access fixed by the storage declaration.
+    referent: u64;
+    access: u8;
+    origin: u64;
     // Record arrays flatten one field range per element. Scalar arrays
     // use their argument spans without allocating field slots.
     record_element: u64;
@@ -274,6 +285,9 @@ public data Locals {
     retire: |sets|::PlaceSet;
     wire_base: u64;
     result_place: u64;
+    open_reference: u64;
+    returned_parameters: |sets|::PlaceSet;
+    returned_access: u8;
     slots: [Place; |sets|::CAPACITY];
     // One bit per machine-local place. Copies, moves and cleanups can affect
     // one root without disturbing the rest of the live record set.
@@ -346,6 +360,9 @@ public machine declarations(
     locals.parameter_fields = 0;
     locals.wire_base = first;
     locals.result_place = 0;
+    locals.open_reference = 0;
+    locals.returned_parameters = |sets|::PlaceSet { .. };
+    locals.returned_access = 0;
     locals.arrival_count = 0;
     locals.count = n.value as u64;
     locals.retire = |sets|::PlaceSet { .. };
@@ -491,10 +508,13 @@ machine record_layout(
         _ -> {
             let prior: Place = locals.slots[remaining - 1];
             transition prior.storage == storage && prior.count != 0 && prior.case_count == 0 && prior.extent == 0 {
-                true -> Place {
+                true ->
+                    Place {
                         storage: storage,
                         multiplicity: prior.multiplicity,
                         primitive: prior.primitive,
+                        referent: prior.referent,
+                        access: prior.access,
                         first: prior.first,
                         count: prior.count,
                         ..
@@ -601,14 +621,30 @@ machine record_index(
     }
 }
 
+machine scalar_reference(
+    records: @[|catalog|::StructuralRow],
+    index: u64
+) -> bool {
+    transition index < records.length {
+        false -> false,
+        true -> {
+            let row: |catalog|::StructuralRow = records[index];
+            let target: u64 = storage_index(records, row.target_type, 0);
+            row.header.shape.shape_tag == |types|::TAG_REFERENCE && row.header.multiplicity == |tags|::MULTIPLICITY_AFFINE && plain_local(@row)
+                && |inputs|::borrowed(row.target_access) && target < index && records[target].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR
+        }
+    }
+}
+
 public machine result_matches(
     records: @[|catalog|::StructuralRow],
     storage: u64,
     declared: u32,
     multiplicity: u8
 ) -> bool {
-    let row: u64 = record_index(records, storage, true);
-    row < records.length && declared != 0 && records[row].header.identity == declared && records[row].header.multiplicity == multiplicity
+    let row: u64 = storage_index(records, storage, 0);
+    row < records.length && (scalar_reference(records, row) || record_index(records, storage, true) == row) && declared != 0 && records[row].header.identity == declared
+        && records[row].header.multiplicity == multiplicity
 }
 
 machine read_storage(
@@ -624,6 +660,13 @@ machine read_storage(
     transition {
         index == records.length -> false,
         records[index].header.type_id != place.storage -> read_storage(bytes, records, place, locals, index + 1),
+        records[index].header.shape.shape_tag == |types|::TAG_REFERENCE -> {
+            place.multiplicity = records[index].header.multiplicity;
+            place.referent = records[index].target_type;
+            place.access = records[index].target_access;
+            let target: u64 = storage_index(records, place.referent, 0);
+            scalar_reference(records, index) && target < records.length && read_slots(bytes, records, @records[target], locals, false, false)
+        },
         records[index].header.shape.shape_tag == |types|::TAG_SUM -> {
             let row: |catalog|::StructuralRow = records[index];
             place.multiplicity = row.header.multiplicity;
@@ -1397,6 +1440,35 @@ machine owns_root(
     |sets|::contains (locals.roots, place)
 }
 
+public machine finish_reference(
+    locals: @mutable Locals,
+    place: u64,
+    returning: bool
+) -> bool {
+    transition {
+        place == 0 || place > locals.slots.length || place != locals.open_reference || !owns_root(locals, place) -> false,
+        _ -> {
+            let home: Place = locals.slots[place - 1];
+            transition {
+                home.referent == 0 || !home.live -> false,
+                returning && (home.origin == 0 || home.origin > |sets|::CAPACITY) -> false,
+                _ -> {
+                    match returning {
+                        true -> {
+                            locals.returned_access = home.access;
+                            locals.returned_parameters = |sets|::set(locals.returned_parameters, home.origin, true);
+                        },
+                        false -> {}
+                    };
+                    locals.open_reference = 0;
+                    consume(locals, place);
+                    true
+                }
+            }
+        }
+    }
+}
+
 // Unrestricted temporaries can have a RetireHome on the next jump.
 // An affine argument transfers its cleanup obligation to the callee.
 // A borrowed argument leaves the caller's owner unchanged.
@@ -1412,7 +1484,7 @@ public machine pass_record(
         _ -> {
             let home: Place = locals.slots[place - 1];
             transition {
-                !home.live || home.case_count != 0 || home.count == 0 || home.extent != 0 -> false,
+                !home.live || home.referent != 0 || home.case_count != 0 || home.count == 0 || home.extent != 0 -> false,
                 is_shared(locals, place) -> access == |tags|::ACCESS_SHARED_BORROW,
                 |sets|::contains (locals.mutable_parameters, place) -> loan,
                 stable_record(locals, place) -> {

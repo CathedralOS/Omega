@@ -2374,6 +2374,74 @@ public machine test_dispatch_arrival()
     require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
 }
 
+public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.wire_base = 6;
+    locals.count = 4;
+    locals.roots = |sets|::single(4);
+    locals.open_reference = 4;
+    locals.slots[3] = |homes|::Place {
+        referent: 1,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        live: true,
+        ..
+    };
+    require_true(!|homes|::finish_reference(@mutable locals, 4, true));
+    locals.slots[3].origin = 2;
+    require_true(!|homes|::finish_reference(@mutable locals, 2, true));
+    require_true(|homes|::finish_reference(@mutable locals, 4, true));
+    require_true(!|homes|::finish_reference(@mutable locals, 4, false));
+    require_true(|sets|::empty(locals.roots));
+
+    // One root result, one origin with an empty projection. The second
+    // parameter has wire ID 8 in this machine.
+    mutable wire: [u8; 27] = [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        |tags|::ACCESS_SHARED_BORROW,
+        1,
+        0,
+        0,
+        0,
+        0
+    ];
+    mutable pos: |cursor|::Cursor;
+    require_true(|body|::result_origins(@wire[..], @mutable pos, @locals, true) && pos.offset == wire.length);
+    pos.offset = 0;
+    wire[13] = 7;
+    require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true));
+    pos.offset = 0;
+    wire[13] = 8;
+    wire[21] = |tags|::ACCESS_MUTABLE_BORROW;
+    require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true));
+    pos.offset = 0;
+    wire[21] = |tags|::ACCESS_SHARED_BORROW;
+    wire[23] = 1;
+    require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true));
+}
+
 public machine test_call_compares_all_structural_result_fields_in_declaration_order()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
@@ -2388,10 +2456,10 @@ public machine test_call_compares_all_structural_result_fields_in_declaration_or
     callee.result.scalar_type = |body|::unit_result_type();
     callee.layout.fields[0] = caller.layout.fields[2];
     callee.layout.fields[1] = caller.layout.fields[3];
-    callee.record_result = |inputs|::RecordResult { place: 1, storage: 7, first: 0, count: 2 };
+    callee.record_result = |inputs|::RecordResult { place: 1, storage: 7, first: 0, count: 2, .. };
     mutable ops: [|body|::ScalarOperation; 1];
     ops[0].kind = |body|::SCALAR_CALL;
-    ops[0].record_result = |inputs|::RecordResult { place: 5, storage: 7, first: 2, count: 2 };
+    ops[0].record_result = |inputs|::RecordResult { place: 5, storage: 7, first: 2, count: 2, .. };
     ops[0].result.scalar_type = |body|::unit_result_type();
     mutable args: [u64; 1];
     mutable params: [|body|::ScalarValue; 1];
