@@ -14,3 +14,19 @@ public machine wide_int_empty_frame_slot(
 ) -> |wl|::WideFrameSlot {
     |wl|::empty_wide_frame_slot()
 }
+
+public machine wide_int_emit_wide_call_into(
+    st: @mutable |wl|::WideState,
+    insts: @mutable [|wl|::WideInst],
+    slots: @mutable [|wl|::WideFrameSlot],
+    regs: @mutable [|wl|::WideRegRecord],
+    wide_defs: @mutable [|wl|::WideDef],
+    narrow_defs: @[|wl|::NarrowDef],
+    spec: |wl|::WideCallSpec,
+    arg_operands: @[u64],
+    result_locations: @[|w|::WideLocationSpec],
+    call_operands_out: @mutable [u64],
+    res_regs_scratch: @mutable [u64]
+) -> |wl|::WideCallEmitResult {
+    |wl|::emit_wide_call_into(st, insts, slots, regs, wide_defs, narrow_defs, spec, arg_operands, result_locations, call_operands_out, res_regs_scratch)
+}

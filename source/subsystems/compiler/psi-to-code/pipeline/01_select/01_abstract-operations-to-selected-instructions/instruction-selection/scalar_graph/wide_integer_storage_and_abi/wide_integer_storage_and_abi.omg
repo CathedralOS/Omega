@@ -614,7 +614,7 @@ public machine plan_wide_call_result(
         selector_insert_index: 0u64,
         needs_post_call_stores: false
     };
-    match !shape_matches || has_structural_result || arg_operand_count > 65536u64 {
+    match !shape_matches || has_structural_result || arg_operand_count > 1073741823u64 {
         true -> invalid,
         false ->
             match is_indirect {
@@ -634,7 +634,7 @@ public machine plan_wide_call_result(
                     }
                 },
                 false ->
-                    match locations.length == 0u64 || locations.length > 64u64 || !all_register_locations_loop(locations, 0u64) {
+                    match locations.length == 0u64 || locations.length > 1073741823u64 || !all_register_locations_loop(locations, 0u64) {
                         true -> invalid,
                         false -> {
                             let res_regs: u64 = locations.length;

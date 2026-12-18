@@ -2169,7 +2169,7 @@ machine store_call_result_regs_loop(
     }
 }
 
-public machine emit_wide_call(
+public machine emit_wide_call_into(
     st: @mutable WideState,
     insts: @mutable [WideInst],
     slots: @mutable [WideFrameSlot],
@@ -2179,7 +2179,8 @@ public machine emit_wide_call(
     spec: WideCallSpec,
     arg_operands: @[u64],
     result_locations: @[|w|::WideLocationSpec],
-    call_operands_out: @mutable [u64]
+    call_operands_out: @mutable [u64],
+    res_regs_scratch: @mutable [u64]
 ) -> WideCallEmitResult {
     let failed: WideCallEmitResult = WideCallEmitResult {
         handled: false,
@@ -2207,7 +2208,6 @@ public machine emit_wide_call(
                     copy_u64_slice_loop(arg_operands, call_operands_out, 0u64, arg_operands.length);
                     mutable op_len: u64 = arg_operands.length;
                     let dst_slot: u64 = ensure_wide_scalar_slot(st, slots, spec.result_value_id, spec.bit_width);
-                    mutable res_regs: [u64; 64];
                     match plan.is_indirect {
                         true -> {
                             let dst_ptr: u64 = emit_slot_addr(st, insts, regs, dst_slot);
@@ -2222,12 +2222,12 @@ public machine emit_wide_call(
                             }
                         },
                         false ->
-                            match result_locations.length <= 64u64 {
+                            match result_locations.length <= res_regs_scratch.length {
                                 true -> {
-                                    op_len = alloc_call_result_regs_loop(st, regs, result_locations, 0u64, call_operands_out, op_len, @mutable res_regs[..]);
+                                    op_len = alloc_call_result_regs_loop(st, regs, result_locations, 0u64, call_operands_out, op_len, res_regs_scratch);
                                 },
                                 false -> {
-                                    fail_wide(st, WIDE_ERR_UNSUPPORTED_SHAPE);
+                                    fail_wide(st, WIDE_ERR_CAPACITY);
                                 }
                             }
                     };
@@ -2257,10 +2257,10 @@ public machine emit_wide_call(
                         false -> {}
                     };
                     push_inst(st, insts, WideInstKind::CallAggregate, spec.target_id, op_len, plan.result_reg_count, dst_slot, 0u64, 0u64);
-                    match plan.needs_post_call_stores && result_locations.length <= 64u64 {
+                    match st.ok && plan.needs_post_call_stores && result_locations.length <= res_regs_scratch.length {
                         true -> {
                             let dst_ptr: u64 = emit_slot_addr(st, insts, regs, dst_slot);
-                            store_call_result_regs_loop(st, insts, result_locations, @res_regs[..], dst_ptr, 0u64);
+                            store_call_result_regs_loop(st, insts, result_locations, @res_regs_scratch[..], dst_ptr, 0u64);
                         },
                         false -> {}
                     };
@@ -2275,6 +2275,22 @@ public machine emit_wide_call(
             }
         }
     }
+}
+
+public machine emit_wide_call(
+    st: @mutable WideState,
+    insts: @mutable [WideInst],
+    slots: @mutable [WideFrameSlot],
+    regs: @mutable [WideRegRecord],
+    wide_defs: @mutable [WideDef],
+    narrow_defs: @[NarrowDef],
+    spec: WideCallSpec,
+    arg_operands: @[u64],
+    result_locations: @[|w|::WideLocationSpec],
+    call_operands_out: @mutable [u64]
+) -> WideCallEmitResult {
+    mutable res_regs_scratch: [u64; 64];
+    emit_wide_call_into(st, insts, slots, regs, wide_defs, narrow_defs, spec, arg_operands, result_locations, call_operands_out, @mutable res_regs_scratch[..])
 }
 
 machine load_return_regs_loop(
