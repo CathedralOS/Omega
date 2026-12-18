@@ -17,6 +17,42 @@ public machine content_ancestry_traversal_table_empty(
     |arrivals|::traversal_table_empty()
 }
 
+public machine content_ancestry_traversal_slice_header_empty(
+) -> |arrivals|::TraversalSliceHeader {
+    |arrivals|::traversal_slice_header_empty()
+}
+
+public machine content_ancestry_traversal_slice_get(
+    header: @|arrivals|::TraversalSliceHeader,
+    entries: @[|arrivals|::TraversalTableEntry],
+    slots: @[u32],
+    key_high: u64,
+    key_low: u64
+) -> |arrivals|::TraversalLookup {
+    |arrivals|::traversal_slice_get(header, entries, slots, key_high, key_low)
+}
+
+public machine content_ancestry_traversal_slice_insert_if_absent(
+    header: @mutable |arrivals|::TraversalSliceHeader,
+    entries: @mutable [|arrivals|::TraversalTableEntry],
+    slots: @mutable [u32],
+    key_high: u64,
+    key_low: u64,
+    value: u64
+) -> bool {
+    |arrivals|::traversal_slice_insert_if_absent(header, entries, slots, key_high, key_low, value)
+}
+
+public machine content_ancestry_entered_frontier_record_slice(
+    header: @mutable |arrivals|::TraversalSliceHeader,
+    entries: @mutable [|arrivals|::TraversalTableEntry],
+    slots: @mutable [u32],
+    block_id: u64,
+    frontier_fingerprint: u64
+) -> u64 {
+    |arrivals|::entered_frontier_record_slice(header, entries, slots, block_id, frontier_fingerprint)
+}
+
 public machine content_ancestry_run_partition_expected_inputs(
     is_merge: bool
 ) -> u64 {

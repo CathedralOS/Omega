@@ -376,3 +376,308 @@ public machine entered_frontier_record(
             }
     }
 }
+
+// --- Unbounded slice traversal & entered-frontier table ---
+
+public const TRAVERSAL_SLICE_MAX_U32_INDEX: u64 = 4294967294u64;
+
+public data TraversalSliceHeader [copy] {
+    entry_count: u64;
+    use_slots: bool;
+}
+
+public machine traversal_slice_header_empty(
+) -> TraversalSliceHeader {
+    TraversalSliceHeader { entry_count: 0u64, use_slots: false }
+}
+
+machine traversal_key_hash_slot_bounded(
+    key_high: u64,
+    key_low: u64,
+    slot_count: u64
+) -> u64
+    requires slot_count > 0u64
+    ensures result < slot_count
+{
+    let high_low: u64 = key_high & 4294967295u64;
+    let high_high: u64 = (key_high >> 32u64) & 4294967295u64;
+    let low_low: u64 = key_low & 4294967295u64;
+    let low_high: u64 = (key_low >> 32u64) & 4294967295u64;
+    let mixed: u64 = (high_low * 2654435761u64) ^ (high_high * 2246822519u64) ^ (low_low * 3266489917u64) ^ (low_high * 2654435761u64);
+    let folded: u64 = mixed ^ (mixed >> 16u64);
+    folded % slot_count
+}
+
+machine zero_traversal_slots_loop(
+    slots: @mutable [u32],
+    slot_index: u64
+)
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
+{
+    transition slot_index < slots.length {
+        false -> {},
+        true -> {
+            slots[slot_index] = 0u32;
+            zero_traversal_slots_loop(slots, slot_index + 1u64)
+        }
+    }
+}
+
+machine traversal_linear_find_slice(
+    entries: @[TraversalTableEntry],
+    entry_count: u64,
+    key_high: u64,
+    key_low: u64,
+    entry_index: u64
+) -> u64
+    requires entry_count <= entries.length
+    requires entry_index <= entry_count
+    ensures result <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index < entry_count {
+        false -> entry_count,
+        true ->
+            match entries[entry_index].key_high == key_high && entries[entry_index].key_low == key_low {
+                true -> entry_index,
+                false -> traversal_linear_find_slice(entries, entry_count, key_high, key_low, entry_index + 1u64)
+            }
+    }
+}
+
+machine traversal_probe_find_slice(
+    entries: @[TraversalTableEntry],
+    entry_count: u64,
+    slots: @[u32],
+    key_high: u64,
+    key_low: u64,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires entry_count <= entries.length
+    requires slots.length > 0u64
+    requires slot_position < slots.length
+    requires probe_step <= slots.length
+    ensures result <= entry_count
+    terminates by slots.length - probe_step
+{
+    match probe_step < slots.length {
+        false -> entry_count,
+        true -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> entry_count,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < entry_count {
+                        false -> entry_count,
+                        true ->
+                            match entries[entry_index].key_high == key_high && entries[entry_index].key_low == key_low {
+                                true -> entry_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_position + 1u64 == slots.length {
+                                        true -> 0u64,
+                                        false -> slot_position + 1u64
+                                    };
+                                    traversal_probe_find_slice(entries, entry_count, slots, key_high, key_low, next_slot, probe_step + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine traversal_find_entry_slice(
+    header: @TraversalSliceHeader,
+    entries: @[TraversalTableEntry],
+    slots: @[u32],
+    key_high: u64,
+    key_low: u64
+) -> u64
+    requires header.entry_count <= entries.length
+    ensures result <= header.entry_count
+{
+    match header.use_slots && slots.length > 0u64 {
+        false -> traversal_linear_find_slice(entries, header.entry_count, key_high, key_low, 0u64),
+        true ->
+            traversal_probe_find_slice(
+                entries,
+                header.entry_count,
+                slots,
+                key_high,
+                key_low,
+                traversal_key_hash_slot_bounded(key_high, key_low, slots.length),
+                0u64
+            )
+    }
+}
+
+machine traversal_place_slot_slice(
+    slots: @mutable [u32],
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+) -> bool
+    requires entry_index <= TRAVERSAL_SLICE_MAX_U32_INDEX
+    requires slots.length > 0u64
+    requires slot_position < slots.length
+    requires probe_step <= slots.length
+    terminates by slots.length - probe_step
+{
+    match probe_step < slots.length {
+        false -> false,
+        true -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> {
+                    slots[slot_position] = (entry_index + 1u64) as u32;
+                    true
+                },
+                true -> {
+                    let next_slot: u64 = match slot_position + 1u64 == slots.length {
+                        true -> 0u64,
+                        false -> slot_position + 1u64
+                    };
+                    traversal_place_slot_slice(slots, entry_index, next_slot, probe_step + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine traversal_rebuild_slots_slice(
+    entries: @[TraversalTableEntry],
+    entry_count: u64,
+    slots: @mutable [u32],
+    entry_index: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires entry_index <= entry_count
+    requires slots.length > 0u64
+    terminates by entry_count - entry_index
+{
+    match entry_index < entry_count {
+        false -> true,
+        true ->
+            match entry_index <= TRAVERSAL_SLICE_MAX_U32_INDEX {
+                false -> false,
+                true -> {
+                    let slot_position: u64 = traversal_key_hash_slot_bounded(entries[entry_index].key_high, entries[entry_index].key_low, slots.length);
+                    match traversal_place_slot_slice(slots, entry_index, slot_position, 0u64) {
+                        false -> false,
+                        true -> traversal_rebuild_slots_slice(entries, entry_count, slots, entry_index + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine traversal_slice_get(
+    header: @TraversalSliceHeader,
+    entries: @[TraversalTableEntry],
+    slots: @[u32],
+    key_high: u64,
+    key_low: u64
+) -> TraversalLookup {
+    match header.entry_count <= entries.length {
+        false -> TraversalLookup { found: false, value: 0u64 },
+        true -> {
+            let entry_index: u64 = traversal_find_entry_slice(header, entries, slots, key_high, key_low);
+            match entry_index < header.entry_count {
+                false -> TraversalLookup { found: false, value: 0u64 },
+                true -> TraversalLookup { found: true, value: entries[entry_index].value }
+            }
+        }
+    }
+}
+
+public machine traversal_slice_insert_if_absent(
+    header: @mutable TraversalSliceHeader,
+    entries: @mutable [TraversalTableEntry],
+    slots: @mutable [u32],
+    key_high: u64,
+    key_low: u64,
+    value: u64
+) -> bool {
+    match header.entry_count <= entries.length {
+        false -> false,
+        true -> {
+            let existing: u64 = traversal_find_entry_slice(header, @entries[..], @slots[..], key_high, key_low);
+            match existing < header.entry_count {
+                true -> false,
+                false ->
+                    match header.entry_count < entries.length && header.entry_count <= TRAVERSAL_SLICE_MAX_U32_INDEX {
+                        false -> false,
+                        true -> {
+                            let entry_index: u64 = header.entry_count;
+                            match header.use_slots {
+                                true ->
+                                    match slots.length > entry_index {
+                                        false -> false,
+                                        true -> {
+                                            entries[entry_index] = TraversalTableEntry { key_high: key_high, key_low: key_low, value: value };
+                                            let slot_position: u64 = traversal_key_hash_slot_bounded(key_high, key_low, slots.length);
+                                            match traversal_place_slot_slice(slots, entry_index, slot_position, 0u64) {
+                                                false -> false,
+                                                true -> {
+                                                    header.entry_count = entry_index + 1u64;
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    },
+                                false -> {
+                                    entries[entry_index] = TraversalTableEntry { key_high: key_high, key_low: key_low, value: value };
+                                    let next_count: u64 = entry_index + 1u64;
+                                    header.entry_count = next_count;
+                                    match next_count > TRAVERSAL_INLINE_LIMIT && slots.length >= next_count && slots.length > 0u64 {
+                                        false -> true,
+                                        true -> {
+                                            zero_traversal_slots_loop(slots, 0u64);
+                                            match traversal_rebuild_slots_slice(@entries[..], next_count, slots, 0u64) {
+                                                false -> false,
+                                                true -> {
+                                                    header.use_slots = true;
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine entered_frontier_record_slice(
+    header: @mutable TraversalSliceHeader,
+    entries: @mutable [TraversalTableEntry],
+    slots: @mutable [u32],
+    block_id: u64,
+    frontier_fingerprint: u64
+) -> u64 {
+    match header.entry_count <= entries.length {
+        false -> ENTERED_FULL,
+        true -> {
+            let existing: u64 = traversal_find_entry_slice(header, @entries[..], @slots[..], 0u64, block_id);
+            match existing < header.entry_count {
+                true ->
+                    match entries[existing].value == frontier_fingerprint {
+                        true -> ENTERED_MATCHING,
+                        false -> ENTERED_AMBIGUOUS
+                    },
+                false ->
+                    match traversal_slice_insert_if_absent(header, entries, slots, 0u64, block_id, frontier_fingerprint) {
+                        true -> ENTERED_NEW,
+                        false -> ENTERED_FULL
+                    }
+            }
+        }
+    }
+}

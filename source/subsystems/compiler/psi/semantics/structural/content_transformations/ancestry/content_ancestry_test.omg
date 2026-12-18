@@ -266,3 +266,119 @@ public machine test_wired_all_content_ancestry_entrypoints()
     let pair: |fp|::TwoClaimPair = |entrypoints|::content_ancestry_canonicalize_two_claims(9u64, 4u64);
     assert_true(pair.len == 2u64 && pair.c0 == 4u64 && pair.c1 == 9u64);
 }
+
+machine fill_traversal_slices_loop(
+    completed_header: @mutable |ar|::TraversalSliceHeader,
+    completed_entries: @mutable [|ar|::TraversalTableEntry],
+    completed_slots: @mutable [u32],
+    entered_header: @mutable |ar|::TraversalSliceHeader,
+    entered_entries: @mutable [|ar|::TraversalTableEntry],
+    entered_slots: @mutable [u32],
+    step: u64,
+    limit: u64
+)
+    requires step <= limit
+    requires limit <= 1024u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key_high: u64 = step + 1u64;
+            let key_low: u64 = (step + 1u64) * 3u64;
+            let value: u64 = (step + 1u64) * 17u64;
+            assert_true(|entrypoints|::content_ancestry_traversal_slice_insert_if_absent(
+                completed_header,
+                completed_entries,
+                completed_slots,
+                key_high,
+                key_low,
+                value
+            ));
+            assert_true(!|entrypoints|::content_ancestry_traversal_slice_insert_if_absent(
+                completed_header,
+                completed_entries,
+                completed_slots,
+                key_high,
+                key_low,
+                value + 1u64
+            ));
+            assert_true(|entrypoints|::content_ancestry_entered_frontier_record_slice(entered_header, entered_entries, entered_slots, key_high, value) == |ar|::ENTERED_NEW);
+            assert_true(|entrypoints|::content_ancestry_entered_frontier_record_slice(entered_header, entered_entries, entered_slots, key_high, value) == |ar|::ENTERED_MATCHING);
+            assert_true(|entrypoints|::content_ancestry_entered_frontier_record_slice(entered_header, entered_entries, entered_slots, key_high, value + 1u64) == |ar|::ENTERED_AMBIGUOUS);
+            fill_traversal_slices_loop(completed_header, completed_entries, completed_slots, entered_header, entered_entries, entered_slots, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_traversal_slices_loop(
+    completed_header: @|ar|::TraversalSliceHeader,
+    completed_entries: @[|ar|::TraversalTableEntry],
+    completed_slots: @[u32],
+    step: u64,
+    limit: u64
+)
+    requires step <= limit
+    requires limit <= 1024u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let hit: |ar|::TraversalLookup = |entrypoints|::content_ancestry_traversal_slice_get(
+                completed_header,
+                completed_entries,
+                completed_slots,
+                step + 1u64,
+                (step + 1u64) * 3u64
+            );
+            assert_true(hit.found && hit.value == (step + 1u64) * 17u64);
+            verify_traversal_slices_loop(completed_header, completed_entries, completed_slots, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_traversal_and_entered_frontier_unbounded_slices_over_64_entries()
+    satisfies ContentAncestryTests::run
+    crashes? Trap
+{
+    mutable completed_header: |ar|::TraversalSliceHeader = |entrypoints|::content_ancestry_traversal_slice_header_empty();
+    mutable completed_entries: [|ar|::TraversalTableEntry; 80];
+    mutable completed_slots: [u32; 192];
+    mutable entered_header: |ar|::TraversalSliceHeader = |entrypoints|::content_ancestry_traversal_slice_header_empty();
+    mutable entered_entries: [|ar|::TraversalTableEntry; 80];
+    mutable entered_slots: [u32; 192];
+
+    fill_traversal_slices_loop(
+        @mutable completed_header,
+        @mutable completed_entries[..],
+        @mutable completed_slots[..],
+        @mutable entered_header,
+        @mutable entered_entries[..],
+        @mutable entered_slots[..],
+        0u64,
+        80u64
+    );
+    assert_true(completed_header.use_slots && completed_header.entry_count == 80u64);
+    assert_true(entered_header.use_slots && entered_header.entry_count == 80u64);
+    verify_traversal_slices_loop(@completed_header, @completed_entries[..], @completed_slots[..], 0u64, 80u64);
+    assert_true(!|entrypoints|::content_ancestry_traversal_slice_get(@completed_header, @completed_entries[..], @completed_slots[..], 999u64, 999u64).found);
+    // Capacity boundary: 81st entry fails closed.
+    assert_true(!|entrypoints|::content_ancestry_traversal_slice_insert_if_absent(
+        @mutable completed_header,
+        @mutable completed_entries[..],
+        @mutable completed_slots[..],
+        999u64,
+        999u64,
+        1u64
+    ));
+    assert_true(|entrypoints|::content_ancestry_entered_frontier_record_slice(
+        @mutable entered_header,
+        @mutable entered_entries[..],
+        @mutable entered_slots[..],
+        999u64,
+        1u64
+    ) == |ar|::ENTERED_FULL);
+}
