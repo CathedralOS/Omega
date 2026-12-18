@@ -12,10 +12,9 @@ use {native_intrinsics}/intrinsics.omg as native_intrinsics;
 use {backend_register_environment}/register_environment.omg;
 use {backend_calling_conventions}/vocabulary.omg as calling_vocabulary;
 use refusals.omg;
-use abi_and_layout.omg;
-use register_and_call_abi.omg as reg_abi;
+use stages/abi_and_layout.omg;
+use stages/register_and_call_abi.omg as reg_abi;
 use target_abi_driver.omg as driver;
-use target_abi_driver_entrypoints.omg as tadep;
 
 public trait TargetAbiDriverTests {
     machine run(
@@ -497,38 +496,38 @@ public machine test_target_abi_driver_entrypoints()
     crashes? Trap
 {
     // abi_and_layout
-    assert_true(|tadep|::is_hosted_native_profile(|target_profile|::PROFILE_LINUX_X64));
-    assert_true(!|tadep|::is_hosted_native_profile(|target_profile|::PROFILE_NONE));
+    assert_true(|driver|::is_hosted_native_profile(|target_profile|::PROFILE_LINUX_X64));
+    assert_true(!|driver|::is_hosted_native_profile(|target_profile|::PROFILE_NONE));
 
     // arch_lowering_and_isa
-    let iret: [u8; 2] = |tadep|::arch_x86_interrupt_return_bytes();
+    let iret: [u8; 2] = |driver|::driver_x86_interrupt_return_bytes();
     assert_true(iret[0u64] == 0x48u8 && iret[1u64] == 0xcfu8);
     let good_ret_regs: [u8; 1] = [0u8];
     let bad_ret_regs: [u8; 0] = [];
-    assert_true(|tadep|::arch_x86_validate_return_home(false, 1u8, @good_ret_regs[..]));
-    assert_true(!|tadep|::arch_x86_validate_return_home(false, 1u8, @bad_ret_regs[..]));
-    assert_true(!|tadep|::arch_aarch64_pairable_registers(0u8, 1u8, 1u8, 2u8));
+    assert_true(|driver|::driver_x86_validate_return_home(false, 1u8, @good_ret_regs[..]));
+    assert_true(!|driver|::driver_x86_validate_return_home(false, 1u8, @bad_ret_regs[..]));
+    assert_true(!|driver|::driver_aarch64_pairable_registers(0u8, 1u8, 1u8, 2u8));
 
     // refusals
-    let zero_d: [u8; 32] = |tadep|::zero_digest32();
-    assert_true(!|tadep|::digest32_is_nonzero(@zero_d));
+    let zero_d: [u8; 32] = |driver|::zero_digest32();
+    assert_true(!|driver|::digest32_is_nonzero(@zero_d));
     mutable nonzero_d: [u8; 32] = zero_d;
     nonzero_d[0u64] = 1u8;
-    assert_true(|tadep|::digest32_is_nonzero(@nonzero_d));
+    assert_true(|driver|::digest32_is_nonzero(@nonzero_d));
 
     // register_and_call_abi
     mutable empty_row: |reg_abi|::RegisterEnvironmentRow;
-    let plan_bad: |reg_abi|::RegisterEnvironmentPlan = |tadep|::check_register_request(@empty_row, false, 0u16);
+    let plan_bad: |reg_abi|::RegisterEnvironmentPlan = |driver|::check_register_request(@empty_row, false, 0u16);
     assert_true(!plan_bad.ok);
     empty_row.plan.ok = true;
-    let plan_ok: |reg_abi|::RegisterEnvironmentPlan = |tadep|::check_register_request(@empty_row, false, 0u16);
+    let plan_ok: |reg_abi|::RegisterEnvironmentPlan = |driver|::check_register_request(@empty_row, false, 0u16);
     assert_true(plan_ok.ok);
 
     // target_abi_driver
-    let req: |driver|::TargetAbiDriverRequest = |tadep|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
+    let req: |driver|::TargetAbiDriverRequest = |driver|::default_driver_request_for_profile(|target_profile|::PROFILE_LINUX_X64);
     assert_true(req.profile == |target_profile|::PROFILE_LINUX_X64);
-    assert_true(|tadep|::driver_x86_validate_return_home(false, 1u8, @good_ret_regs[..]));
-    assert_true(!|tadep|::driver_x86_validate_return_home(false, 1u8, @bad_ret_regs[..]));
+    assert_true(|driver|::driver_x86_validate_return_home(false, 1u8, @good_ret_regs[..]));
+    assert_true(!|driver|::driver_x86_validate_return_home(false, 1u8, @bad_ret_regs[..]));
 }
 
 machine run_subtest_with_workspace<const Test: TargetAbiDriverTestFn>()

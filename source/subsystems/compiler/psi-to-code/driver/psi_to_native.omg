@@ -23,7 +23,6 @@ use {admitted_native_inputs_to_abstract_operations}/admit_entrypoints.omg as sta
 use {backend_image_emission}/image/validation/final_image_validation.omg as final_img;
 use {backend_native_artifact}/native_artifact.omg as nat_art;
 use {backend_target_abi_driver}/target_abi_driver.omg as target_abi;
-use {backend_target_abi_driver}/target_abi_driver_entrypoints.omg as target_abi_ep;
 use {backend_wasm}/binary/validator_binary.omg as wasm_val;
 use {backend_wasm}/lowering/lower_activation.omg as wasm_act;
 use {backend_wasm}/wasm_entrypoints.omg as wasm_target;
@@ -346,7 +345,7 @@ public machine admit_saved_psi_synchronization(
 public machine is_hosted_native_profile(
     profile: u8
 ) -> bool {
-    |target_abi_ep|::is_hosted_native_profile(profile)
+    |target_abi|::is_hosted_native_profile(profile)
 }
 
 // Validates a core WebAssembly module binary through `backend_wasm`.
