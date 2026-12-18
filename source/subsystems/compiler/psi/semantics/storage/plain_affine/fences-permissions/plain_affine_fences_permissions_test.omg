@@ -339,3 +339,98 @@ public machine test_propagate_machine_fences_csr()
     |pafp|::propagate_machine_fences_csr(6u64, @local_fences[..], @caller_offsets[..], @caller_slots[..], @mutable fences_out[..], @mutable tiny_pending[..]);
     require_true(fences_out[0u64] == |pafp|::FENCE_UNKNOWN_ACCESS && fences_out[2u64] == |pafp|::FENCE_SERVICE_REACH);
 }
+
+data LargeFencesScratch {
+    nodes: [|pafp|::TypePermNodeRow; 1200];
+    visited: [bool; 1200];
+    pending: [u64; 1204];
+    local_fences: [u64; 1200];
+    edges: [|pafp|::CallEdgeRow; 1200];
+    fences_out: [u64; 1200];
+}
+
+public machine test_unbounded_1200_callable_formal_and_fence_propagation()
+    satisfies PlainAffineFencesPermissionsTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeFencesScratch;
+    fill_1200_chain(@mutable scratch.nodes[..], @mutable scratch.local_fences[..], @mutable scratch.edges[..], 0u64);
+
+    // 1. any_structural_formal_may_hold_callable scales past the old 1024-node cap (1200-node chain).
+    let formals: [u64; 1] = [0u64];
+    let empty_fields: [|pafp|::TypePermFieldRow; 0] = [];
+    require_true(!|pafp|::any_structural_formal_may_hold_callable(
+        @scratch.nodes[..],
+        @empty_fields[..],
+        @formals[..],
+        @mutable scratch.visited[..],
+        @mutable scratch.pending[..],
+        2000u64
+    ));
+
+    // Negative twin: exhausted fuel fails closed (reports callable reachable).
+    require_true(|pafp|::any_structural_formal_may_hold_callable(
+        @scratch.nodes[..],
+        @empty_fields[..],
+        @formals[..],
+        @mutable scratch.visited[..],
+        @mutable scratch.pending[..],
+        100u64
+    ));
+
+    // Negative twin: callable leaf at tail node 1199 is detected across all 1200 hops.
+    scratch.nodes[1199u64].shape_kind = |pafp|::SHAPE_CALLABLE_SCALAR;
+    require_true(|pafp|::any_structural_formal_may_hold_callable(
+        @scratch.nodes[..],
+        @empty_fields[..],
+        @formals[..],
+        @mutable scratch.visited[..],
+        @mutable scratch.pending[..],
+        2000u64
+    ));
+
+    // 2. propagate_machine_fences scales past the old 1024-machine cap without per-step unfenced rescans.
+    //    Chain of 5 edges: 1195 -> 1196 -> 1197 -> 1198 -> 1199 (locally fenced with FENCE_SERVICE_REACH).
+    scratch.local_fences[1199u64] = |pafp|::FENCE_SERVICE_REACH;
+    let short_edges: [|pafp|::CallEdgeRow; 4] = [
+        |pafp|::CallEdgeRow { caller: 1195u64, callee: 1196u64 },
+        |pafp|::CallEdgeRow { caller: 1196u64, callee: 1197u64 },
+        |pafp|::CallEdgeRow { caller: 1197u64, callee: 1198u64 },
+        |pafp|::CallEdgeRow { caller: 1198u64, callee: 1199u64 }
+    ];
+    |pafp|::propagate_machine_fences(@scratch.local_fences[..], @short_edges[..], @mutable scratch.fences_out[..], @mutable scratch.pending[..], 32u64);
+    require_true(scratch.fences_out[1195u64] == |pafp|::FENCE_SERVICE_REACH);
+    require_true(scratch.fences_out[1199u64] == |pafp|::FENCE_SERVICE_REACH);
+    require_true(scratch.fences_out[0u64] == |pafp|::FENCE_NONE);
+
+    // Negative twin: exhausted fuel conservatively fences all unfenced machines across all 1200 slots.
+    |pafp|::propagate_machine_fences(@scratch.local_fences[..], @short_edges[..], @mutable scratch.fences_out[..], @mutable scratch.pending[..], 2u64);
+    require_true(scratch.fences_out[0u64] == |pafp|::FENCE_UNKNOWN_ACCESS && scratch.fences_out[1199u64] == |pafp|::FENCE_SERVICE_REACH);
+
+    machine fill_1200_chain(
+        nodes: @mutable [|pafp|::TypePermNodeRow],
+        local_fences: @mutable [u64],
+        edges: @mutable [|pafp|::CallEdgeRow],
+        idx: u64
+    )
+        requires nodes.length == 1200u64 && local_fences.length == 1200u64 && edges.length == 1200u64 && idx <= 1200u64
+        terminates by 1200u64 - idx
+    {
+        transition idx < 1200u64 {
+            false -> {},
+            true -> {
+                local_fences[idx] = |pafp|::FENCE_NONE;
+                edges[idx] = |pafp|::CallEdgeRow { caller: idx, callee: idx };
+                match idx == 1199u64 {
+                    true -> {
+                        nodes[idx] = make_node(|pafp|::SHAPE_PLAIN_SCALAR, |pafp|::MULT_UNRESTRICTED, true, false, true, true, false, 0u64, 0u64, 0u64);
+                    },
+                    false -> {
+                        nodes[idx] = make_node(|pafp|::SHAPE_FIXED_ARRAY, |pafp|::MULT_UNRESTRICTED, true, false, true, true, false, idx + 1u64, 0u64, 0u64);
+                    }
+                };
+                fill_1200_chain(nodes, local_fences, edges, idx + 1u64)
+            }
+        }
+    }
+}
