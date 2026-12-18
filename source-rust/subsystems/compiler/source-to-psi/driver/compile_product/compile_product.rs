@@ -671,6 +671,24 @@ impl PackageDeclarations {
         )
     }
 
+    /// Match a resolved built-in `size_of::<T>()` or `align_of::<T>()` call route.
+    pub fn data_layout_query(
+        &self,
+        expression: syntax_trees::expression::ExpressionHandle,
+    ) -> Option<language_core::data_layout_queries::DataLayoutQueryKind> {
+        let syntax = &self.syntax;
+        match syntax
+            .resolved
+            .call_route_for_expression(&syntax.dense_index, expression)
+            .map(|route| route.kind)
+        {
+            Some(symbol_resolved_trees::side_table::CallRouteKind::DataLayout(query)) => {
+                Some(query)
+            }
+            _ => None,
+        }
+    }
+
     pub fn is_representation_trait(
         &self,
         files: &crate::source_inputs::SourceMap,
