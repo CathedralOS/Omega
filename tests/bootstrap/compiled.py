@@ -97,6 +97,8 @@ def native_target():
         return "linux"
     if (system, machine) == ("Darwin", "arm64"):
         return "macos"
+    if (system, machine) == ("Darwin", "x86_64"):
+        return "macos-x64"
     if system == "Windows" and machine in ("AMD64", "x86_64"):
         return "windows"
     return None
@@ -106,7 +108,7 @@ def native_extension():
     target = native_target()
     if target == "windows":
         return ".exe"
-    if target == "macos":
+    if target in ("macos", "macos-x64"):
         return ".macho"
     return ".elf"
 
@@ -122,6 +124,9 @@ def gamma_backend_source(target):
     elif target in ("macos", "macos-live"):
         policy = "live" if target == "macos-live" else "cumulative"
         backend = ["macos_arm64/native.gamma", f"linux_x86_64/pairs/{policy}.gamma"]
+    elif target in ("macos-x64", "macos-x64-live"):
+        policy = "live" if target == "macos-x64-live" else "cumulative"
+        backend = ["macos_x86_64/native.gamma", f"linux_x86_64/pairs/{policy}.gamma"]
     elif target == "windows":
         backend = ["windows_x86_64/native.gamma"]
     else:
@@ -145,7 +150,7 @@ def executable(artifact, target):
     if target in ("linux", "linux-live"):
         artifact.chmod(0o700)
         return artifact
-    if target in ("macos", "macos-live"):
+    if target in ("macos", "macos-live", "macos-x64", "macos-x64-live"):
         program = artifact.with_suffix("")
         shutil.copyfile(artifact, program)
         program.chmod(0o700)
@@ -169,7 +174,7 @@ def gamma_program(host, runner, source, artifact, seconds):
     """
     if host == "gamma":
         return runner, gamma_request(source)
-    if host not in ("alpha", "linux", "macos", "windows"):
+    if host not in ("alpha", "linux", "macos", "macos-x64", "windows"):
         raise ValueError(f"unknown Gamma host {host!r}")
     produce(runner, source, artifact, seconds)
     return executable(artifact, host), b""
