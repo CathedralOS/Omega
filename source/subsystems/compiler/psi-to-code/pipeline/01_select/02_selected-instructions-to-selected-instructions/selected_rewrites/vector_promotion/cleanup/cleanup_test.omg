@@ -1694,3 +1694,217 @@ public machine test_wired_cleanup_direct_modules_entrypoints()
     require_true(!|ce|::cleanup_has_any_obligations(@no_obls[..], @no_inlined[..]));
     require_true(|ce|::cleanup_has_any_obligations(@some_obls[..], @no_inlined[..]));
 }
+
+public machine test_dead_local_stores_cfg_csr_unbounded()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    // 12 disjoint 4-byte slots (> MAX_SLOTS=8), 24-block chain (> MAX_CFG_BLOCKS=8),
+    // and 12 instructions in block 0 (> MAX_BLOCK_INSTRUCTIONS=8):
+    // - Block 0 stores to all 12 slots (slots 0..11) with work_units = 1 each.
+    // - Blocks 1..22 are pure forwarding blocks (0 insts).
+    // - Block 23 loads ONLY slots 0..5 (6 live slots); slots 6..11 are dead across all 24 blocks!
+    mutable slots: [|dls|::SlotLayout; 12];
+    init_slots(@mutable slots[..], 0u64);
+
+    mutable blocks: [|dls|::StoreCleanBlockCsr; 24];
+    mutable succ_targets: [u64; 23];
+    init_blocks(@mutable blocks[..], @mutable succ_targets[..], 0u64);
+
+    mutable insts: [|dls|::StoreCleanInstruction; 18];
+    init_insts(@mutable insts[..], 0u64);
+
+    mutable summaries: [|dls|::BlockGenKill; 24];
+    mutable pred_offsets: [u64; 25];
+    mutable pred_cursor: [u64; 24];
+    mutable pred_sources: [u64; 23];
+    mutable worklist: [u64; 24];
+    mutable in_worklist: [bool; 24];
+    mutable live_in: [u64; 24];
+    mutable live_out: [u64; 24];
+    mutable removed_flags: [bool; 18];
+
+    // 1. Positive twin: 6 dead stores in block 0 (slots 6..11) are eliminated and provenance transfers to terminator.
+    let res: |dls|::DeadStoreCsrPassSummary = |ce|::cleanup_eliminate_dead_local_stores_cfg_csr(
+        @slots[..],
+        @mutable blocks[..],
+        @mutable insts[..],
+        @succ_targets[..],
+        @mutable summaries[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursor[..],
+        @mutable pred_sources[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable live_in[..],
+        @mutable live_out[..],
+        @mutable removed_flags[..]
+    );
+    require_true(res.valid && res.any_removed && res.removed_count == 6u64 && blocks[0u64].inst_count == 6u64 && blocks[0u64].terminator_provenance_work_units == 6u64
+        && insts[0u64].slot_index == 0u64 && insts[5u64].slot_index == 5u64);
+
+    // 2. Negative twin: out-of-range successor target fails closed (`!bad_res.valid`).
+    succ_targets[10u64] = 99u64;
+    let bad_res: |dls|::DeadStoreCsrPassSummary = |ce|::cleanup_eliminate_dead_local_stores_cfg_csr(
+        @slots[..],
+        @mutable blocks[..],
+        @mutable insts[..],
+        @succ_targets[..],
+        @mutable summaries[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursor[..],
+        @mutable pred_sources[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable live_in[..],
+        @mutable live_out[..],
+        @mutable removed_flags[..]
+    );
+    require_true(!bad_res.valid);
+    succ_targets[10u64] = 11u64;
+
+    // 3. Negative twin: undersized pred_offsets scratch fails closed (`!small_res.valid`).
+    let small_res: |dls|::DeadStoreCsrPassSummary = |ce|::cleanup_eliminate_dead_local_stores_cfg_csr(
+        @slots[..],
+        @mutable blocks[..],
+        @mutable insts[..],
+        @succ_targets[..],
+        @mutable summaries[..],
+        @mutable pred_offsets[0u64..16u64],
+        @mutable pred_cursor[..],
+        @mutable pred_sources[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable live_in[..],
+        @mutable live_out[..],
+        @mutable removed_flags[..]
+    );
+    require_true(!small_res.valid);
+
+    machine init_slots(
+        s: @mutable [|dls|::SlotLayout],
+        i: u64
+    )
+        requires s.length == 12u64 && i <= 12u64
+        terminates by 12u64 - i
+    {
+        match i < 12u64 {
+            false -> {},
+            true -> {
+                s[i] = |dls|::SlotLayout { base_byte: i * 4u64, size_bytes: 4u64 };
+                init_slots(s, i + 1u64)
+            }
+        }
+    }
+
+    machine init_blocks(
+        bs: @mutable [|dls|::StoreCleanBlockCsr],
+        succs: @mutable [u64],
+        i: u64
+    )
+        requires bs.length == 24u64 && succs.length == 23u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        match i < 24u64 {
+            false -> {},
+            true -> {
+                let istart: u64 = match i == 0u64 {
+                    true -> 0u64,
+                    false ->
+                        match i == 23u64 {
+                            true -> 12u64,
+                            false -> 0u64
+                        }
+                };
+                let icount: u64 = match i == 0u64 {
+                    true -> 12u64,
+                    false ->
+                        match i == 23u64 {
+                            true -> 6u64,
+                            false -> 0u64
+                        }
+                };
+                let scount: u64 = match i < 23u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let sstart: u64 = match i < 23u64 {
+                    true -> i,
+                    false -> 0u64
+                };
+                match i < 23u64 {
+                    true -> {
+                        succs[i] = i + 1u64;
+                    },
+                    false -> {}
+                };
+                bs[i] = |dls|::StoreCleanBlockCsr {
+                    inst_start: istart,
+                    inst_count: icount,
+                    succ_start: sstart,
+                    succ_count: scount,
+                    structural_edge_read_mask: 0u64,
+                    is_edge_transfer_origin: false,
+                    terminator_kind: |dls|::TERM_NORMAL_JUMP,
+                    terminator_provenance_ops_mask: 0u64,
+                    terminator_provenance_work_units: 0u64
+                };
+                init_blocks(bs, succs, i + 1u64)
+            }
+        }
+    }
+
+    machine init_insts(
+        ins: @mutable [|dls|::StoreCleanInstruction],
+        i: u64
+    )
+        requires ins.length == 18u64 && i <= 18u64
+        terminates by 18u64 - i
+    {
+        match i < 18u64 {
+            false -> {},
+            true -> {
+                match i < 12u64 {
+                    true -> {
+                        ins[i] = |dls|::StoreCleanInstruction {
+                            instruction_id: (100u64 + i) as u32,
+                            kind_tag: |dls|::INST_STORE_RANGE,
+                            slot_index: i,
+                            byte_offset: 0u64,
+                            byte_width: 4u64,
+                            read_slot_index: 0u64,
+                            read_byte_offset: 0u64,
+                            read_byte_width: 0u64,
+                            is_protected: false,
+                            is_transfer_host: false,
+                            has_obligations: false,
+                            has_edges: false,
+                            provenance_ops_mask: 0u64,
+                            provenance_work_units: 1u64
+                        };
+                    },
+                    false -> {
+                        let sidx: u64 = i - 12u64;
+                        ins[i] = |dls|::StoreCleanInstruction {
+                            instruction_id: (200u64 + sidx) as u32,
+                            kind_tag: |dls|::INST_LOAD_RANGE,
+                            slot_index: sidx,
+                            byte_offset: 0u64,
+                            byte_width: 4u64,
+                            read_slot_index: 0u64,
+                            read_byte_offset: 0u64,
+                            read_byte_width: 0u64,
+                            is_protected: false,
+                            is_transfer_host: false,
+                            has_obligations: false,
+                            has_edges: false,
+                            provenance_ops_mask: 0u64,
+                            provenance_work_units: 0u64
+                        };
+                    }
+                };
+                init_insts(ins, i + 1u64)
+            }
+        }
+    }
+}
