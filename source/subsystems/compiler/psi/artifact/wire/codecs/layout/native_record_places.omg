@@ -976,7 +976,7 @@ machine read_cases(
                     false,
                 _ -> {
                     locals.cases[index] = CaseFields {
-                        bit: 1u64 << index,
+                        bit: 1u64 <<% index,
                         place_start: locals.total,
                         case_id: id.value,
                         count: n.value as u64
@@ -1036,7 +1036,7 @@ machine case_mask(
 ) -> u64 {
     transition {
         home.case_count == 0 || home.case_count > 64 || home.first_case > 64 - home.case_count -> 0,
-        _ -> (18446744073709551615u64 >>(64 - home.case_count)) << home.first_case
+        _ -> (18446744073709551615u64 >>% (64 -| home.case_count)) <<% home.first_case
     }
 }
 
