@@ -27,3 +27,11 @@ public machine installation_binding_plan_fault_exclusion(
 ) -> |ih|::FaultExclusionResult {
     |ih|::plan_fault_exclusion(spec, selected_machines, physical_machines, correlated_insts, scratch_selected, scratch_physical)
 }
+
+public machine installation_binding_build_retained_handler_measurements_with_scratch(
+    input_rows: @[|ib|::HandlerRow],
+    out_rows: @mutable [|ib|::HandlerRow],
+    scratch_rows: @mutable [|ib|::HandlerRow]
+) -> |ib|::BuildCatalogResult {
+    |ib|::build_retained_handler_measurements_with_scratch(input_rows, out_rows, scratch_rows)
+}

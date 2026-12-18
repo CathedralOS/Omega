@@ -390,3 +390,99 @@ public machine test_installation_binding_entrypoints_wiring()
     );
     assert_true(bad_res.status == |ih|::ERR_MISMATCH);
 }
+
+public machine test_large_retained_handler_heapsort_and_scratch_builder()
+    satisfies Stage03InstallationBindingTests::run
+    crashes? Trap
+{
+    mutable rev_rows: [|ib|::HandlerRow; 48];
+    mutable out_rows: [|ib|::HandlerRow; 48];
+    mutable scratch_rows: [|ib|::HandlerRow; 48];
+    mutable small_scratch: [|ib|::HandlerRow; 16];
+    fill_rev_rows(@mutable rev_rows[..], 0u64);
+
+    // 1. O(n log n) scratch builder sorts 48 reverse-ordered rows.
+    let res_scratch: |ib|::BuildCatalogResult = |ep|::installation_binding_build_retained_handler_measurements_with_scratch(
+        @rev_rows[..],
+        @mutable out_rows[..],
+        @mutable scratch_rows[..]
+    );
+    assert_true(res_scratch.status == |ib|::BIND_OK && res_scratch.count == 48u64);
+    verify_sorted_rows(@out_rows[..], 0u64);
+
+    // 2. Binary search lookup hits boundaries 0, 23, 47.
+    let m0: |ib|::GuardMatchResult = |ib|::measure_guard(@out_rows[..], 48u64, mk_row(1u64, 10u64, 0u64, true, 128u64, 16u64));
+    let m23: |ib|::GuardMatchResult = |ib|::measure_guard(@out_rows[..], 48u64, mk_row(24u64, 10u64, 23u64, true, 128u64, 16u64));
+    let m47: |ib|::GuardMatchResult = |ib|::measure_guard(@out_rows[..], 48u64, mk_row(48u64, 10u64, 47u64, true, 128u64, 16u64));
+    assert_true(m0.status == |ib|::BIND_OK && m0.matched_index == 0u64);
+    assert_true(m23.status == |ib|::BIND_OK && m23.matched_index == 23u64);
+    assert_true(m47.status == |ib|::BIND_OK && m47.matched_index == 47u64);
+
+    // 3. Already-sorted input hits O(n) fast-path even with undersized scratch (zero scratch needed).
+    mutable out_fast: [|ib|::HandlerRow; 48];
+    let res_fast: |ib|::BuildCatalogResult = |ep|::installation_binding_build_retained_handler_measurements_with_scratch(
+        @out_rows[..],
+        @mutable out_fast[..],
+        @mutable small_scratch[..]
+    );
+    assert_true(res_fast.status == |ib|::BIND_OK && res_fast.count == 48u64);
+    verify_sorted_rows(@out_fast[..], 0u64);
+
+    // 4. Unsorted input with undersized scratch fails closed without mutating out_fast.
+    let res_small: |ib|::BuildCatalogResult = |ep|::installation_binding_build_retained_handler_measurements_with_scratch(
+        @rev_rows[..],
+        @mutable out_fast[..],
+        @mutable small_scratch[..]
+    );
+    assert_true(res_small.status == |ib|::ERR_INVALID_MEASUREMENT && res_small.count == 0u64);
+    assert_true(out_fast[0u64].installation_machine == 1u64);
+
+    // 5. Non-scratch builder also heapsorts 48 reverse-ordered rows cleanly.
+    let res_direct: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements(@rev_rows[..], @mutable out_fast[..]);
+    assert_true(res_direct.status == |ib|::BIND_OK && res_direct.count == 48u64);
+    verify_sorted_rows(@out_fast[..], 0u64);
+
+    // 6. Duplicate key rejected by scratch builder without mutating out_fast.
+    rev_rows[12u64] = rev_rows[35u64];
+    let res_dup: |ib|::BuildCatalogResult = |ep|::installation_binding_build_retained_handler_measurements_with_scratch(
+        @rev_rows[..],
+        @mutable out_fast[..],
+        @mutable scratch_rows[..]
+    );
+    assert_true(res_dup.status == |ib|::ERR_DUPLICATE_HANDLER && res_dup.count == 0u64);
+    assert_true(out_fast[0u64].installation_machine == 1u64 && out_fast[47u64].installation_machine == 48u64);
+
+    machine fill_rev_rows(
+        dst: @mutable [|ib|::HandlerRow],
+        idx: u64
+    )
+        requires dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                let rev: u64 = 47u64 - idx;
+                dst[idx] = mk_row(rev + 1u64, 10u64, rev, false, 128u64, 16u64);
+                fill_rev_rows(dst, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine verify_sorted_rows(
+        src: @[|ib|::HandlerRow],
+        idx: u64
+    )
+        requires src.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            true -> {
+                assert_true(src[idx].installation_machine == idx + 1u64 && src[idx].placement_index == idx);
+                verify_sorted_rows(src, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
