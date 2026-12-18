@@ -1045,10 +1045,26 @@ public machine test_child_provider_and_native_requests_require_returned_accounti
     buffers.host.roots.issued = 8;
     buffers.host.roots.consumed = 8;
     buffers.host.roots.enabled_unsafe_atoms.bits = 7;
+    buffers.host.roots.unsafe_enables = 3;
     |closure|::reset(@mutable buffers.packages);
     |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, false);
     check(buffers.packages.requires_admission);
     |closure|::reset(@mutable buffers.packages);
     |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
     check(!buffers.packages.requires_admission && buffers.packages.child_providers == 2 && buffers.packages.child_natives == 3);
+    // One additional retired ticket needs its own request. A duplicate
+    // enable changes the count without adding a bit to the permission set.
+    buffers.host.roots.issued = 9;
+    buffers.host.roots.consumed = 9;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission);
+    buffers.host.roots.unsafe_enables = 4;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    buffers.host.roots.enabled_unsafe_atoms.bits = 0;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission);
 }
