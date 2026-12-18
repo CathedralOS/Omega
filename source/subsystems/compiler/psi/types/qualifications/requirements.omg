@@ -646,6 +646,7 @@ machine collect_content_independent_step(
     requires domain_index <= domain_count
     requires domain_count <= rows.length
     requires output_length <= output_ids.length
+    ensures result <= output_ids.length
     terminates by domain_count - domain_index
 {
     transition domain_index == domain_count {
@@ -664,6 +665,134 @@ machine collect_content_independent_step(
                     collect_content_independent_step(rows, domain_index + 1u64, domain_count, required_pool, output_ids, output_length + 1u64)
                 },
                 false -> collect_content_independent_step(rows, domain_index + 1u64, domain_count, required_pool, output_ids, output_length)
+            }
+        }
+    }
+}
+
+machine u64_slice_is_sorted(
+    items: @[u64],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx >= 1u64
+    requires idx <= count
+    requires count <= items.length
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match items[idx - 1u64] <= items[idx] {
+                true -> u64_slice_is_sorted(items, idx + 1u64, count),
+                false -> false
+            }
+    }
+}
+
+machine sift_down_u64(
+    items: @mutable [u64],
+    heap_size: u64,
+    root_index: u64,
+    remaining_steps: u64
+)
+    requires heap_size <= items.length
+    requires root_index < heap_size
+    reaches none
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 {
+        true -> {},
+        false -> {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match items[left_child] < items[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        },
+                        false -> left_child
+                    };
+                    transition items[root_index] < items[largest_child] {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = items[root_index];
+                            items[root_index] = items[largest_child];
+                            items[largest_child] = tmp;
+                            sift_down_u64(items, heap_size, largest_child, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_heap_u64(
+    items: @mutable [u64],
+    count: u64,
+    remaining: u64
+)
+    requires count <= items.length
+    requires remaining <= count
+    reaches none
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining - 1u64;
+            sift_down_u64(items, count, root_index, 64u64);
+            build_heap_u64(items, count, root_index)
+        }
+    }
+}
+
+machine drain_heap_u64(
+    items: @mutable [u64],
+    heap_size: u64
+)
+    requires heap_size <= items.length
+    reaches none
+    terminates by heap_size
+{
+    transition heap_size <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_size - 1u64;
+            let tmp: u64 = items[0u64];
+            items[0u64] = items[last_index];
+            items[last_index] = tmp;
+            sift_down_u64(items, last_index, 0u64, 64u64);
+            drain_heap_u64(items, last_index)
+        }
+    }
+}
+
+machine sort_u64_slice_if_unsorted(
+    items: @mutable [u64],
+    count: u64
+)
+    requires count <= items.length
+    reaches none
+{
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            transition u64_slice_is_sorted(@items[..], 1u64, count) {
+                true -> {},
+                false -> {
+                    build_heap_u64(items, count, count / 2u64);
+                    drain_heap_u64(items, count);
+                }
             }
         }
     }
@@ -696,17 +825,23 @@ public machine content_independent_memberships(
 ) -> u64
     requires domain_count <= rows.length
 {
-    match domain_count == 0u64 {
+    transition domain_count == 0u64 {
         true -> 0u64,
-        false ->
-            match domain_count == 1u64 || rows_ids_strictly_ascending(rows, 1u64, domain_count) {
+        false -> {
+            transition domain_count == 1u64 || rows_ids_strictly_ascending(rows, 1u64, domain_count) {
                 true -> collect_content_independent_step(rows, 0u64, domain_count, required_pool, output_ids, 0u64),
-                false ->
-                    match has_dup_id_outer(rows, 0u64, domain_count) {
+                false -> {
+                    transition has_dup_id_outer(rows, 0u64, domain_count) {
                         true -> 0u64,
-                        false -> collect_content_independent_step(rows, 0u64, domain_count, required_pool, output_ids, 0u64)
+                        false -> {
+                            let held_count: u64 = collect_content_independent_step(rows, 0u64, domain_count, required_pool, output_ids, 0u64);
+                            sort_u64_slice_if_unsorted(output_ids, held_count);
+                            held_count
+                        }
                     }
+                }
             }
+        }
     }
 }
 
@@ -1294,6 +1429,7 @@ machine collect_true_domain_ids_loop(
     out_len: u64
 ) -> ContentIndependentResult
     requires domain_count <= rows.length && domain_count <= answers.length && idx <= domain_count && out_len <= output_ids.length
+    ensures result.count <= output_ids.length
     reaches none
     terminates by domain_count - idx
 {
@@ -1311,6 +1447,68 @@ machine collect_true_domain_ids_loop(
                         }
                     }
             }
+    }
+}
+
+machine fill_domain_id_keys_loop(
+    rows: @[|q|::StructuralDomainDecl],
+    domain_count: u64,
+    key_index: @mutable [DomainKeyIndex],
+    idx: u64
+)
+    requires domain_count <= rows.length
+    requires domain_count <= key_index.length
+    requires idx <= domain_count
+    reaches none
+    terminates by domain_count - idx
+{
+    transition idx < domain_count {
+        false -> {},
+        true -> {
+            key_index[idx] = DomainKeyIndex { carrier: rows[idx].id, semantic_domain: 0u64, position: 0u32 };
+            fill_domain_id_keys_loop(rows, domain_count, key_index, idx + 1u64)
+        }
+    }
+}
+
+machine sorted_key_index_has_dup_carrier(
+    entries: @[DomainKeyIndex],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= entries.length
+    requires idx >= 1u64
+    requires idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> false,
+        true ->
+            match entries[idx - 1u64].carrier == entries[idx].carrier {
+                true -> true,
+                false -> sorted_key_index_has_dup_carrier(entries, count, idx + 1u64)
+            }
+    }
+}
+
+machine rows_have_duplicate_id_using_scratch(
+    rows: @[|q|::StructuralDomainDecl],
+    domain_count: u64,
+    key_index: @mutable [DomainKeyIndex]
+) -> bool
+    requires domain_count <= rows.length
+    requires domain_count <= key_index.length
+    requires domain_count < 4294967295u64
+    reaches none
+{
+    transition domain_count <= 1u64 {
+        true -> false,
+        false -> {
+            fill_domain_id_keys_loop(rows, domain_count, key_index, 0u64);
+            sort_key_index(key_index, domain_count);
+            sorted_key_index_has_dup_carrier(@key_index[..], domain_count, 1u64)
+        }
     }
 }
 
@@ -1334,16 +1532,17 @@ public machine content_independent_memberships_slice(
     transition domain_count == 0u64 {
         true -> ContentIndependentResult { status: REQ_SOLVE_OK, count: 0u64 },
         false -> {
-            let has_dup_id: bool = match domain_count == 1u64 || rows_ids_strictly_ascending(rows, 1u64, domain_count) {
-                true -> false,
-                false -> has_dup_id_outer(rows, 0u64, domain_count)
-            };
-            transition has_dup_id {
-                true -> ContentIndependentResult { status: REQ_SOLVE_OK, count: 0u64 },
-                false -> {
-                    transition domain_count <= local_ok.length && domain_count <= answers.length {
-                        false -> ContentIndependentResult { status: REQ_SOLVE_ERR_CAPACITY, count: 0u64 },
-                        true -> {
+            transition domain_count < 4294967295u64 && domain_count <= local_ok.length && domain_count <= key_index.length && domain_count <= answers.length {
+                false -> ContentIndependentResult { status: REQ_SOLVE_ERR_CAPACITY, count: 0u64 },
+                true -> {
+                    let ids_strictly_ascending: bool = domain_count == 1u64 || rows_ids_strictly_ascending(rows, 1u64, domain_count);
+                    let has_dup_id: bool = match ids_strictly_ascending {
+                        true -> false,
+                        false -> rows_have_duplicate_id_using_scratch(rows, domain_count, key_index)
+                    };
+                    transition has_dup_id {
+                        true -> ContentIndependentResult { status: REQ_SOLVE_OK, count: 0u64 },
+                        false -> {
                             fill_local_content_independent_loop(rows, domain_count, local_ok, 0u64);
                             let sat: RequirementsSatisfyResult = requirements_satisfy_u32(
                                 rows,
@@ -1359,7 +1558,23 @@ public machine content_independent_memberships_slice(
                             );
                             transition sat.status != REQ_SOLVE_OK {
                                 true -> ContentIndependentResult { status: sat.status, count: 0u64 },
-                                false -> collect_true_domain_ids_loop(rows, @answers[..], domain_count, output_ids, 0u64, 0u64)
+                                false -> {
+                                    let collected: ContentIndependentResult = collect_true_domain_ids_loop(
+                                        rows,
+                                        @answers[..],
+                                        domain_count,
+                                        output_ids,
+                                        0u64,
+                                        0u64
+                                    );
+                                    transition collected.status == REQ_SOLVE_OK && !ids_strictly_ascending {
+                                        true -> {
+                                            sort_u64_slice_if_unsorted(output_ids, collected.count);
+                                            collected
+                                        },
+                                        false -> collected
+                                    }
+                                }
                             }
                         }
                     }

@@ -613,3 +613,167 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     );
     require_true(ci_dup.status == |req|::REQ_SOLVE_OK && ci_dup.count == 0u64);
 }
+
+machine reverse_rows_loop(
+    src: @[|q|::StructuralDomainDecl],
+    dst: @mutable [|q|::StructuralDomainDecl],
+    count: u64,
+    idx: u64
+)
+    requires count <= src.length
+    requires count <= dst.length
+    requires idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            dst[idx] = src[(count - 1u64) - idx];
+            reverse_rows_loop(src, dst, count, idx + 1u64)
+        }
+    }
+}
+
+machine verify_ascending_1_to_64(
+    items: @[u64],
+    idx: u64
+) -> bool
+    requires 64u64 <= items.length
+    requires idx <= 64u64
+    reaches none
+    terminates by 64u64 - idx
+{
+    transition idx == 64u64 {
+        true -> true,
+        false ->
+            match items[idx] == idx + 1u64 {
+                true -> verify_ascending_1_to_64(items, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine unsorted_content_independent_onlogn_and_entrypoints_test()
+    satisfies PsiTypesQualificationsTests::run
+    crashes? Trap
+{
+    // Build the 68-row graph and reverse its row order so IDs are descending (unsorted).
+    mutable asc_rows: [|q|::StructuralDomainDecl; 68];
+    mutable req_pool: [u64; 80];
+    mutable local_ok: [bool; 68];
+    init_chain_domains(@mutable asc_rows[..], @mutable req_pool[..], @mutable local_ok[..], 0u64);
+
+    req_pool[63u64] = 64u64;
+    asc_rows[64u64] = base_domain(65u64, 65u64, 1u64);
+    asc_rows[64u64].required_start = 63u64;
+    asc_rows[64u64].required_len = 1u64;
+    asc_rows[64u64].has_byte_predicate = true;
+
+    req_pool[64u64] = 65u64;
+    asc_rows[65u64] = base_domain(66u64, 66u64, 1u64);
+    asc_rows[65u64].required_start = 64u64;
+    asc_rows[65u64].required_len = 1u64;
+
+    req_pool[65u64] = 101u64;
+    asc_rows[66u64] = base_domain(67u64, 100u64, 2u64);
+    asc_rows[66u64].required_start = 65u64;
+    asc_rows[66u64].required_len = 1u64;
+
+    req_pool[66u64] = 100u64;
+    asc_rows[67u64] = base_domain(68u64, 101u64, 2u64);
+    asc_rows[67u64].required_start = 66u64;
+    asc_rows[67u64].required_len = 1u64;
+
+    mutable rev_rows: [|q|::StructuralDomainDecl; 68];
+    reverse_rows_loop(@asc_rows[..], @mutable rev_rows[..], 68u64, 0u64);
+
+    mutable key_index: [|req|::DomainKeyIndex; 68];
+    mutable remaining: [u32; 68];
+    mutable dep_head: [u32; 68];
+    mutable dep_nodes: [|req|::DependentEdgeNode; 80];
+    mutable pending: [u32; 68];
+    mutable answers: [bool; 68];
+    mutable out_ids: [u64; 68];
+
+    // Unsorted positive twin via entrypoint: O(V log V) dup check passes and output_ids are sorted 1..64.
+    let res_unsorted: |req|::ContentIndependentResult = |tqe|::tq_content_independent_memberships_slice(
+        @rev_rows[..],
+        68u64,
+        @req_pool[..],
+        @mutable local_ok[..],
+        @mutable key_index[..],
+        @mutable remaining[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @mutable out_ids[..]
+    );
+    require_true(res_unsorted.status == |req|::REQ_SOLVE_OK && res_unsorted.count == 64u64);
+    require_true(verify_ascending_1_to_64(@out_ids[..], 0u64));
+
+    // Undersized key_index on unsorted input fails closed with REQ_SOLVE_ERR_CAPACITY.
+    let res_small_keys: |req|::ContentIndependentResult = |tqe|::tq_content_independent_memberships_slice(
+        @rev_rows[..],
+        68u64,
+        @req_pool[..],
+        @mutable local_ok[..],
+        @mutable key_index[0u64..67u64],
+        @mutable remaining[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @mutable out_ids[..]
+    );
+    require_true(res_small_keys.status == |req|::REQ_SOLVE_ERR_CAPACITY && res_small_keys.count == 0u64);
+
+    // Unsorted duplicate-ID negative twin returns OK with count 0.
+    rev_rows[10u64].id = 42u64;
+    let res_unsorted_dup: |req|::ContentIndependentResult = |tqe|::tq_content_independent_memberships_slice(
+        @rev_rows[..],
+        68u64,
+        @req_pool[..],
+        @mutable local_ok[..],
+        @mutable key_index[..],
+        @mutable remaining[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @mutable out_ids[..]
+    );
+    require_true(res_unsorted_dup.status == |req|::REQ_SOLVE_OK && res_unsorted_dup.count == 0u64);
+
+    // Legacy content_independent_memberships on unsorted rows also returns sorted IDs (1:1 with Rust oracle).
+    mutable small_unsorted: [|q|::StructuralDomainDecl; 3];
+    small_unsorted[0u64] = base_domain(30u64, 30u64, 1u64);
+    small_unsorted[1u64] = base_domain(10u64, 10u64, 1u64);
+    small_unsorted[2u64] = base_domain(20u64, 20u64, 1u64);
+    mutable small_out: [u64; 3];
+    let legacy_count: u64 = |req|::content_independent_memberships(@small_unsorted[..], 3u64, @req_pool[..], @mutable small_out[..]);
+    require_true(legacy_count == 3u64 && small_out[0u64] == 10u64 && small_out[1u64] == 20u64 && small_out[2u64] == 30u64);
+
+    // Entrypoint wrapper for domain_closure_slice.
+    mutable empty_pruned: [u64; 1];
+    mutable pending_dom: [u64; 128];
+    mutable pending_done: [bool; 128];
+    mutable active: [u64; 72];
+    mutable visited: [u64; 72];
+    mutable node_domains: [u64; 72];
+    let cl_ep: |req|::ClosureSliceResult = |tqe|::tq_domain_closure_slice(
+        asc_rows[63u64],
+        @asc_rows[..],
+        68u64,
+        @req_pool[..],
+        @empty_pruned[..],
+        0u64,
+        @mutable pending_dom[..],
+        @mutable pending_done[..],
+        @mutable active[..],
+        @mutable visited[..],
+        @mutable node_domains[..]
+    );
+    require_true(cl_ep.ok && cl_ep.complete && cl_ep.node_count == 64u64);
+}
