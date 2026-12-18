@@ -169,3 +169,129 @@ machine validate_elems_loop(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed structural array establishment (removes MAX_ARR_ELEMS = 8)
+// =========================================================================
+
+machine validate_elements_slice_loop(
+    shape_kind: u64,
+    dest_place: u64,
+    expected_element_type: u64,
+    required_whole_mask: u64,
+    required_proj_mask: u64,
+    elements: @[ArrayElementInput],
+    element_index: u64,
+    element_count: u64,
+    case_lookups: u64
+) -> ArrayEstablishOutcome
+    requires element_count <= elements.length
+    requires element_index <= element_count
+    requires case_lookups <= element_index
+    terminates by element_count - element_index
+{
+    transition (element_index >= element_count) {
+        true -> ArrayEstablishOutcome {
+                status: ARR_OK,
+                kind: shape_kind,
+                elements_validated: element_count,
+                lazy_case_lookups: case_lookups
+            },
+        false -> {
+            let element: ArrayElementInput = elements[element_index];
+            let whole_ok: bool = (required_whole_mask & element.whole_qual_mask) == required_whole_mask;
+            transition (!element.is_owned || element.place_id == dest_place || element.element_type != expected_element_type || !whole_ok) {
+                true -> ArrayEstablishOutcome {
+                        status: ARR_MALFORMED,
+                        kind: shape_kind,
+                        elements_validated: element_index,
+                        lazy_case_lookups: case_lookups
+                    },
+                false -> {
+                    let missing_proj: u64 = required_proj_mask & (~element.proj_qual_mask);
+                    transition (missing_proj == 0u64) {
+                        true ->
+                            validate_elements_slice_loop(
+                                shape_kind,
+                                dest_place,
+                                expected_element_type,
+                                required_whole_mask,
+                                required_proj_mask,
+                                elements,
+                                element_index + 1u64,
+                                element_count,
+                                case_lookups
+                            ),
+                        false -> {
+                            let next_lookups: u64 = case_lookups + 1u64;
+                            let excused_inactive: bool = (missing_proj & element.inactive_proj_mask) == missing_proj;
+                            transition (!excused_inactive) {
+                                true ->
+                                    ArrayEstablishOutcome {
+                                        status: ARR_MALFORMED,
+                                        kind: shape_kind,
+                                        elements_validated: element_index,
+                                        lazy_case_lookups: next_lookups
+                                    },
+                                false ->
+                                    validate_elements_slice_loop(
+                                        shape_kind,
+                                        dest_place,
+                                        expected_element_type,
+                                        required_whole_mask,
+                                        required_proj_mask,
+                                        elements,
+                                        element_index + 1u64,
+                                        element_count,
+                                        next_lookups
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_structural_array_establishment_slice(
+    shape_kind: u64,
+    declared_len: u64,
+    dest_place: u64,
+    expected_element_type: u64,
+    required_whole_mask: u64,
+    required_proj_mask: u64,
+    elements: @[ArrayElementInput],
+    element_count: u64
+) -> ArrayEstablishOutcome {
+    transition (shape_kind != SHAPE_IMMUTABLE_SEQ && shape_kind != SHAPE_FIXED_ARRAY) {
+        true -> ArrayEstablishOutcome {
+                status: ARR_MALFORMED,
+                kind: shape_kind,
+                elements_validated: 0u64,
+                lazy_case_lookups: 0u64
+            },
+        false -> {
+            transition (element_count > elements.length || (shape_kind == SHAPE_FIXED_ARRAY && element_count != declared_len)) {
+                true -> ArrayEstablishOutcome {
+                        status: ARR_MALFORMED,
+                        kind: shape_kind,
+                        elements_validated: 0u64,
+                        lazy_case_lookups: 0u64
+                    },
+                false ->
+                    validate_elements_slice_loop(
+                        shape_kind,
+                        dest_place,
+                        expected_element_type,
+                        required_whole_mask,
+                        required_proj_mask,
+                        elements,
+                        0u64,
+                        element_count,
+                        0u64
+                    )
+            }
+        }
+    }
+}
