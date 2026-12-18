@@ -469,8 +469,6 @@ machine loc_sort_key(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
-
 public machine canonicalize_locations_slice(
     locs: @mutable [|voc|::ValueLocation]
 ) {
@@ -503,32 +501,32 @@ public machine canonicalize_locations_slice(
     machine sift_down_locs(
         locs: @mutable [|voc|::ValueLocation],
         root: u64,
-        heap_len: u64,
-        fuel: u64
+        heap_len: u64
     )
         requires heap_len <= locs.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                match left < heap_len {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len && loc_sort_key(locs[right]) > loc_sort_key(locs[left]) {
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match loc_sort_key(locs[right]) > loc_sort_key(locs[left]) {
                             true -> right,
                             _ -> left
-                        };
-                        match loc_sort_key(locs[largest]) > loc_sort_key(locs[root]) {
-                            true -> {
-                                let tmp: |voc|::ValueLocation = locs[root];
-                                locs[root] = locs[largest];
-                                locs[largest] = tmp;
-                                sift_down_locs(locs, largest, heap_len, fuel - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left
+                };
+                match largest > root && heap_len - largest < heap_len - root && loc_sort_key(locs[largest]) > loc_sort_key(locs[root]) {
+                    true -> {
+                        let tmp: |voc|::ValueLocation = locs[root];
+                        locs[root] = locs[largest];
+                        locs[largest] = tmp;
+                        sift_down_locs(locs, largest, heap_len)
                     },
                     _ -> {}
                 }
@@ -549,7 +547,7 @@ public machine canonicalize_locations_slice(
             true -> {},
             _ -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_locs(locs, root, len, 64u64);
+                sift_down_locs(locs, root, len);
                 heapify_locs(locs, len, root)
             }
         }
@@ -569,7 +567,7 @@ public machine canonicalize_locations_slice(
                 let max_elem: |voc|::ValueLocation = locs[0u64];
                 locs[0u64] = locs[last];
                 locs[last] = max_elem;
-                sift_down_locs(locs, 0u64, last, 64u64);
+                sift_down_locs(locs, 0u64, last);
                 drain_heap_locs(locs, last)
             }
         }
@@ -608,32 +606,32 @@ public machine canonicalize_callback_rows(
     machine sift_down_rows(
         rows: @mutable [|pi|::CallbackMatRef],
         root: u64,
-        heap_len: u64,
-        fuel: u64
+        heap_len: u64
     )
         requires heap_len <= rows.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                match left < heap_len {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len && rows[right].binder > rows[left].binder {
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match rows[right].binder > rows[left].binder {
                             true -> right,
                             _ -> left
-                        };
-                        match rows[largest].binder > rows[root].binder {
-                            true -> {
-                                let tmp: |pi|::CallbackMatRef = rows[root];
-                                rows[root] = rows[largest];
-                                rows[largest] = tmp;
-                                sift_down_rows(rows, largest, heap_len, fuel - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left
+                };
+                match largest > root && heap_len - largest < heap_len - root && rows[largest].binder > rows[root].binder {
+                    true -> {
+                        let tmp: |pi|::CallbackMatRef = rows[root];
+                        rows[root] = rows[largest];
+                        rows[largest] = tmp;
+                        sift_down_rows(rows, largest, heap_len)
                     },
                     _ -> {}
                 }
@@ -654,7 +652,7 @@ public machine canonicalize_callback_rows(
             true -> {},
             _ -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_rows(rows, root, len, 64u64);
+                sift_down_rows(rows, root, len);
                 heapify_rows(rows, len, root)
             }
         }
@@ -674,7 +672,7 @@ public machine canonicalize_callback_rows(
                 let max_elem: |pi|::CallbackMatRef = rows[0u64];
                 rows[0u64] = rows[last];
                 rows[last] = max_elem;
-                sift_down_rows(rows, 0u64, last, 64u64);
+                sift_down_rows(rows, 0u64, last);
                 drain_heap_rows(rows, last)
             }
         }

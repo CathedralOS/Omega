@@ -254,7 +254,6 @@ public machine u16_slices_eq(
 }
 
 const U16_INSERTION_CUTOFF: u64 = 24u64;
-const U16_HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
 
 // Sort + in-place dedup of `vals[0..len]`, returning deduplicated length:
 // O(N) strictly-sorted / non-decreasing fast paths, insertion sort for small
@@ -380,36 +379,32 @@ public machine sort_dedup_u16(
     machine sift_down_u16(
         vals: @mutable [u16],
         root: u64,
-        heap_len: u64,
-        fuel: u64
+        heap_len: u64
     )
         requires heap_len <= vals.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        transition fuel > 0u64 && root <= U16_HEAPSORT_MAX_ROOT {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                transition left < heap_len {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len {
-                            true ->
-                                match vals[right] > vals[left] {
-                                    true -> right,
-                                    false -> left
-                                },
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match vals[right] > vals[left] {
+                            true -> right,
                             false -> left
-                        };
-                        transition vals[largest] > vals[root] {
-                            true -> {
-                                let saved: u16 = vals[root];
-                                vals[root] = vals[largest];
-                                vals[largest] = saved;
-                                sift_down_u16(vals, largest, heap_len, fuel - 1u64)
-                            },
-                            false -> {}
                         }
+                    },
+                    false -> left
+                };
+                match largest > root && heap_len - largest < heap_len - root && vals[largest] > vals[root] {
+                    true -> {
+                        let saved: u16 = vals[root];
+                        vals[root] = vals[largest];
+                        vals[largest] = saved;
+                        sift_down_u16(vals, largest, heap_len)
                     },
                     false -> {}
                 }
@@ -429,7 +424,7 @@ public machine sort_dedup_u16(
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
-                sift_down_u16(vals, idx, count, 64u64);
+                sift_down_u16(vals, idx, count);
                 heapify_u16(vals, count, idx)
             },
             false -> {}
@@ -449,7 +444,7 @@ public machine sort_dedup_u16(
                 let max_val: u16 = vals[0u64];
                 vals[0u64] = vals[last];
                 vals[last] = max_val;
-                sift_down_u16(vals, 0u64, last, 64u64);
+                sift_down_u16(vals, 0u64, last);
                 extract_u16(vals, last)
             },
             false -> {}

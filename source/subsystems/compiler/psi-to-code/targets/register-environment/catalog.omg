@@ -50,8 +50,6 @@ public machine conservative_baseline_overlay_active(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
-
 machine range_cmp(
     pool: @[u8],
     a: |rv|::SliceRange,
@@ -140,32 +138,32 @@ public machine build_conservative_baseline_reservation_overlays(
         out: @mutable [|rv|::SliceRange],
         pool: @[u8],
         root: u64,
-        heap_len: u64,
-        fuel: u64
+        heap_len: u64
     )
         requires heap_len <= out.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let doubled: u64 = root + root;
-                let left: u64 = doubled + 1u64;
-                match left < heap_len {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let largest: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let largest: u64 = match right < heap_len && range_cmp(pool, out[right], out[left]) > 0i8 {
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match range_cmp(pool, out[right], out[left]) > 0i8 {
                             true -> right,
                             _ -> left
-                        };
-                        match range_cmp(pool, out[largest], out[root]) > 0i8 {
-                            true -> {
-                                let tmp: |rv|::SliceRange = out[root];
-                                out[root] = out[largest];
-                                out[largest] = tmp;
-                                sift_down_overlays(out, pool, largest, heap_len, fuel - 1u64)
-                            },
-                            _ -> {}
                         }
+                    },
+                    _ -> left
+                };
+                match largest > root && heap_len - largest < heap_len - root && range_cmp(pool, out[largest], out[root]) > 0i8 {
+                    true -> {
+                        let tmp: |rv|::SliceRange = out[root];
+                        out[root] = out[largest];
+                        out[largest] = tmp;
+                        sift_down_overlays(out, pool, largest, heap_len)
                     },
                     _ -> {}
                 }
@@ -187,7 +185,7 @@ public machine build_conservative_baseline_reservation_overlays(
             true -> {},
             _ -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_overlays(out, pool, root, count, 64u64);
+                sift_down_overlays(out, pool, root, count);
                 heapify_overlays(out, pool, count, root)
             }
         }
@@ -208,7 +206,7 @@ public machine build_conservative_baseline_reservation_overlays(
                 let max_elem: |rv|::SliceRange = out[0u64];
                 out[0u64] = out[last];
                 out[last] = max_elem;
-                sift_down_overlays(out, pool, 0u64, last, 64u64);
+                sift_down_overlays(out, pool, 0u64, last);
                 drain_heap_overlays(out, pool, last)
             }
         }

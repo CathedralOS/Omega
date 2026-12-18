@@ -596,48 +596,38 @@ public machine order_wit_records_topo_csr(
     machine min_heap_sift_down(
         heap: @mutable [u64],
         heap_size: u64,
-        root_index: u64,
-        remaining_steps: u64
+        root_index: u64
     )
         requires heap_size <= heap.length
         requires root_index < heap_size
-        terminates by remaining_steps
+        terminates by heap_size - root_index
     {
-        transition remaining_steps == 0u64 {
-            true -> {},
-            false -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                transition remaining_after_root <= root_index {
-                    true -> {},
-                    false -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let best_after_left: u64 = match heap[left_child] < heap[root_index] {
-                            true -> left_child,
-                            false -> root_index
-                        };
-                        let best_index: u64 = match tail_count > 1u64 && best_after_left < heap_size {
-                            false -> best_after_left,
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match heap[right_child] < heap[best_after_left] {
-                                    true -> right_child,
-                                    false -> best_after_left
-                                }
-                            }
-                        };
-                        match best_index == root_index || best_index >= heap_size {
-                            true -> {},
-                            false -> {
-                                let saved: u64 = heap[root_index];
-                                heap[root_index] = heap[best_index];
-                                heap[best_index] = saved;
-                                min_heap_sift_down(heap, heap_size, best_index, remaining_steps - 1u64)
-                            }
+        let tail_count: u64 = heap_size - root_index;
+        transition tail_count > root_index + 1u64 {
+            true -> {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_size - rem_after_left;
+                let smallest_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (rem_after_left - 1u64);
+                        match heap[right_child] < heap[left_child] {
+                            true -> right_child,
+                            false -> left_child
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                match smallest_child > root_index && heap_size - smallest_child < heap_size - root_index && heap[smallest_child] < heap[root_index] {
+                    true -> {
+                        let saved: u64 = heap[root_index];
+                        heap[root_index] = heap[smallest_child];
+                        heap[smallest_child] = saved;
+                        min_heap_sift_down(heap, heap_size, smallest_child)
+                    },
+                    false -> {}
                 }
-            }
+            },
+            false -> {}
         }
     }
 
@@ -716,7 +706,7 @@ public machine order_wit_records_topo_csr(
                         match popped_len > 0u64 {
                             true -> {
                                 heap[0u64] = heap[popped_len];
-                                min_heap_sift_down(heap, popped_len, 0u64, 64u64);
+                                min_heap_sift_down(heap, popped_len, 0u64);
                             },
                             false -> {}
                         };
