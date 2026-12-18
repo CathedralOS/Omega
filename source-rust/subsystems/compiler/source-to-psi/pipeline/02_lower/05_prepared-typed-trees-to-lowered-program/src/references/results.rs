@@ -206,14 +206,6 @@ pub(crate) fn moved_use_behind(
     })
 }
 
-/// A generic check form's requirement has no body whose returns could
-/// supply its origins. Its declared lifetime groups stand for them, every
-/// input of a leaf's lifetime a possible source (lifetimes.md, "Returned
-/// views"), so a rigid call keeps each such input region borrowed. They go
-/// on the requirement's contract, the same account a selected call reads
-/// from its public header. Run before the bodies' own results are
-/// reconstructed, which read this header.
-
 struct UpgradedViewLoan {
     machine: MachineId,
     obligation: semantic_vocabulary::ObligationId,

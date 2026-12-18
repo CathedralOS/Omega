@@ -29,14 +29,6 @@ pub(crate) fn retain(
     });
 }
 
-pub(crate) fn boundary(expression: &mut Expression) {
-    if let Some(context) = &mut expression.call_context {
-        context.suspension_position = true;
-    }
-}
-
-/// Resolve the parsed target token while the original typed call is still available.
-
 pub(crate) fn positions(machine: MachineId, body: &Body) -> Checked<()> {
     statements(machine, &body.statements)
 }

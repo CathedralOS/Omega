@@ -1708,7 +1708,6 @@ dependencies = [
  "access-vocabulary",
  "application-identity",
  "arena",
- "artifacts",
  "bignum",
  "diagnostics",
  "language-core",

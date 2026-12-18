@@ -202,13 +202,11 @@ pub(super) fn placed(
     })?;
     let mut fields = Vec::new();
     let mut members = Vec::new();
-    let mut image_fields = Vec::new();
     for (slot, entry) in placement.access().plan().entries().iter().enumerate() {
         let field = schema_fields
             .iter()
             .find(|field| field.identity == entry.field())
             .ok_or_else(fail)?;
-        image_fields.push(field.id);
         let accessor = record(
             context,
             format!("{view_identity}::accessor::{}", field.identity),
@@ -255,7 +253,6 @@ pub(super) fn placed(
             .ok_or_else(fail)?;
         fields.push(ReadAccessViewField {
             access_slot: slot as u32,
-            schema_field_symbol: symbols::SymbolHandle::invalid(),
             schema_field_identity: field.identity.clone(),
             view_field_id: id,
             view_field_identity: field.identity.clone(),
@@ -270,14 +267,12 @@ pub(super) fn placed(
     context.views.push(ReadAccessView {
         carrier,
         schema,
-        layout_record: schema,
         domain,
         policy_identity,
         policy_plan_machine_identity: format!("{}::plan", access.as_str(syntax)),
         schema_identity,
         view_identity,
         placement,
-        image_fields,
         fields,
     });
     Ok(Some(carrier))

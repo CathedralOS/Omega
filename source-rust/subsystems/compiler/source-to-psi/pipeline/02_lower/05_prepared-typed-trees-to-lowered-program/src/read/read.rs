@@ -1315,15 +1315,11 @@ impl Program {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ConstBinding {
-    pub(crate) symbol: symbols::SymbolHandle,
-    pub(crate) owner: semantic_vocabulary::MachineId,
     pub(crate) value: semantic_vocabulary::ValueId,
-    pub(crate) scalar_type: semantic_vocabulary::ScalarType,
 }
 
 pub(crate) struct DeclarationContract {
     pub signature: crate::body::Signature,
-    pub envelope: crate::publication::reach::SourceEnvelope,
 }
 
 pub(crate) fn unavailable(

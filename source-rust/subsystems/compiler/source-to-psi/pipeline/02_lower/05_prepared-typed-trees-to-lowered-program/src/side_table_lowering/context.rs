@@ -1451,14 +1451,12 @@ impl<'a> SideTableContext<'a> {
         self.boundaries.rows.push(BoundarySource {
             source: symbols::SymbolHandle::invalid(),
             kind: BoundaryRequirementKind::Machine,
-            owner: symbols::SymbolHandle::invalid(),
             signature,
             envelope,
             completion: BoundaryCompletion::NormalReturn,
             owning_service: None,
             declaration,
             accessor: None,
-            names: crate::MachineNames::default(),
             result_lifetime_inputs: None,
         })
     }
@@ -2017,14 +2015,12 @@ impl<'a> SideTableContext<'a> {
         let boundary_id = self.boundaries.rows.push(BoundarySource {
             source: symbols::SymbolHandle::invalid(),
             kind: BoundaryRequirementKind::Machine,
-            owner: symbols::SymbolHandle::invalid(),
             signature,
             envelope,
             completion: BoundaryCompletion::NormalReturn,
             owning_service: None,
             declaration,
             accessor: None,
-            names: crate::MachineNames::default(),
             result_lifetime_inputs: None,
         });
         self.numeric_boundaries.push((boundary_id, operation));

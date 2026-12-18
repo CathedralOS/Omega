@@ -110,7 +110,6 @@ fn value(
         .and_then(|ty| context.integer_type(ty))
         .ok_or_else(|| unsupported(id, "non-integer family index or payload"))?;
     Ok(FamilyValue {
-        symbol: SymbolHandle::invalid(),
         name: name.to_owned(),
         domain: FamilyDomain::Integer(integer),
         field,
@@ -195,7 +194,6 @@ pub(super) fn declare(
         let mut children = Vec::new();
         let mut fields = Vec::new();
         let mut names = Vec::new();
-        let mut carried = Vec::new();
         for field in syntax.items.data_payload_fields(variant.payload) {
             if field.mathematical_type.is_some() {
                 return Err(invalid());
@@ -227,15 +225,12 @@ pub(super) fn declare(
                         at.push(FamilyTerm::Payload(position as u32));
                     }
                 }
-                children.push(FamilyChild {
-                    symbol: SymbolHandle::invalid(),
-                    at,
-                });
+                children.push(FamilyChild { at });
             } else if types.iter().any(|&(position, _)| {
                 argument_name(syntax, reference)
                     == Some(params[position as usize].name.as_str(syntax))
             }) {
-                carried.push(SymbolHandle::invalid());
+                // Type-parameter payload fields are omitted from the mathematical family.
             } else {
                 let field_id = StructuralFieldId::new(next_field).ok_or_else(invalid)?;
                 next_field += 1;
@@ -261,11 +256,9 @@ pub(super) fn declare(
             fields,
         });
         cases.push(FamilyCase {
-            symbol: SymbolHandle::invalid(),
             name: case_name,
             case,
             payload,
-            carried,
             children,
         });
     }

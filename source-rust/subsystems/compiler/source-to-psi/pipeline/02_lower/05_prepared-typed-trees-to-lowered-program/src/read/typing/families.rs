@@ -41,8 +41,7 @@ and that machine's body a list of calls of the theorem at a child.
 */
 
 use semantic_vocabulary::{
-    IntegerType, Proposition, ScalarTerm, ScalarType, StructuralCaseId, StructuralCaseSubject,
-    StructuralFieldId, StructuralTypeId,
+    IntegerType, Proposition, StructuralCaseId, StructuralFieldId, StructuralTypeId,
 };
 use source_text::SourceSpan;
 use symbols::SymbolHandle;
@@ -87,14 +86,13 @@ pub(crate) struct Construction {
 
 /// An index or payload value where a running machine names evidence: one
 /// of the machine's own value parameters, a number, or integer arithmetic.
+#[allow(dead_code)] // Matched by `indexed_families`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EvidenceTerm {
     Parameter(u32),
     Literal(i128),
     Binary(IndexOp, Box<EvidenceTerm>, Box<EvidenceTerm>),
 }
-
-use crate::body::ValueType;
 
 /// A data declaration indexed by values, as the signature needs it.
 #[derive(Debug, Clone)]
@@ -118,28 +116,9 @@ pub(crate) struct FamilyRecord {
     pub(crate) requires: Vec<Proposition>,
 }
 
-impl FamilyRecord {
-    /// How many parameters the declaration has, values and types.
-    pub(super) fn arity(&self) -> usize {
-        self.indices.len() + self.types.len()
-    }
-
-    /// The type parameter declared at `position`, when that parameter is a
-    /// type.
-    pub(super) fn type_at(&self, position: usize) -> Option<SymbolHandle> {
-        let position = u32::try_from(position).ok()?;
-        let index = self
-            .types
-            .binary_search_by_key(&position, |(declared, _)| *declared)
-            .ok()?;
-        Some(self.types[index].1)
-    }
-}
-
 /// An index of a family or a payload value of one of its cases.
 #[derive(Debug, Clone)]
 pub(crate) struct FamilyValue {
-    pub(crate) symbol: SymbolHandle,
     pub(crate) name: String,
     pub(crate) domain: FamilyDomain,
     /// The field of the case this value is, for a payload value.
@@ -149,6 +128,7 @@ pub(crate) struct FamilyValue {
 /// What an index or a payload value of a family ranges over: an integer,
 /// or mathematical data (`data Lookup<C: Ctx, T: Ty>`, a derivation indexed
 /// by a context and a type).
+#[allow(dead_code)] // Matched by `indexed_families`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FamilyDomain {
     Integer(IntegerType),
@@ -163,27 +143,6 @@ impl FamilyValue {
             FamilyDomain::Data(_) => None,
         }
     }
-
-    /// The value as a clause names it: an integer is the scalar `scalar`
-    /// says it is, and data is the input at `subject`.
-    pub(super) fn binding(
-        &self,
-        scalar: impl FnOnce(IntegerType) -> ScalarTerm,
-        subject: impl FnOnce() -> StructuralCaseSubject,
-    ) -> IndexBinding {
-        match self.domain {
-            FamilyDomain::Integer(integer) => IndexBinding::Scalar(self.symbol, scalar(integer)),
-            FamilyDomain::Data(record) => {
-                IndexBinding::Data(self.symbol, ValueType::record(record), subject())
-            }
-        }
-    }
-}
-
-/// How a clause over a family names one of its values.
-pub(super) enum IndexBinding {
-    Scalar(SymbolHandle, ScalarTerm),
-    Data(SymbolHandle, ValueType, StructuralCaseSubject),
 }
 
 /// The place that stands for index `position` of a family when it is
@@ -195,14 +154,10 @@ pub(crate) fn index_place(position: usize) -> Option<semantic_vocabulary::PlaceI
 
 #[derive(Debug, Clone)]
 pub(crate) struct FamilyCase {
-    pub(crate) symbol: SymbolHandle,
     pub(crate) name: String,
     pub(crate) case: StructuralCaseId,
     /// The payload fields that are values, in declared order.
     pub(crate) payload: Vec<FamilyValue>,
-    /// The payload fields whose type is one of the family's type
-    /// parameters. A literal writes them; the signature's family has none.
-    pub(crate) carried: Vec<SymbolHandle>,
     /// The payload fields that are values of the family itself, in declared
     /// order.
     pub(crate) children: Vec<FamilyChild>,
@@ -211,12 +166,12 @@ pub(crate) struct FamilyCase {
 /// A value of the family held by one of its cases.
 #[derive(Debug, Clone)]
 pub(crate) struct FamilyChild {
-    pub(crate) symbol: SymbolHandle,
     /// The index the child sits at: one term per index of the family.
     pub(crate) at: Vec<FamilyTerm>,
 }
 
 /// An integer operator in a computed index (`Length + 1`, `Length - 1`, `2 * N`).
+#[allow(dead_code)] // Matched by `indexed_families`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IndexOp {
     Add,
@@ -226,6 +181,7 @@ pub(crate) enum IndexOp {
 
 /// What a type argument of the family is, where a case or a formal names
 /// the family at arguments.
+#[allow(dead_code)] // Matched by `indexed_families`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FamilyTerm {
     /// The declaration's own parameter at this position.
@@ -237,37 +193,6 @@ pub(crate) enum FamilyTerm {
     /// type, by its symbol.
     Name(SymbolHandle),
     Binary(IndexOp, Box<FamilyTerm>, Box<FamilyTerm>),
-}
-
-impl FamilyTerm {
-    pub(super) fn map_names<E>(
-        &self,
-        f: &mut impl FnMut(SymbolHandle) -> Result<FamilyTerm, E>,
-    ) -> Result<FamilyTerm, E> {
-        Ok(match self {
-            Self::Name(symbol) => f(*symbol)?,
-            Self::Binary(op, left, right) => Self::Binary(
-                *op,
-                Box::new(left.map_names(f)?),
-                Box::new(right.map_names(f)?),
-            ),
-            other => other.clone(),
-        })
-    }
-
-    pub(super) fn try_to_evidence<E>(
-        &self,
-        f: &mut impl FnMut(&FamilyTerm) -> Result<EvidenceTerm, E>,
-    ) -> Result<EvidenceTerm, E> {
-        match self {
-            Self::Binary(op, left, right) => Ok(EvidenceTerm::Binary(
-                *op,
-                Box::new(left.try_to_evidence(f)?),
-                Box::new(right.try_to_evidence(f)?),
-            )),
-            leaf => f(leaf),
-        }
-    }
 }
 
 /// A theorem over a family, as the signature needs it.
@@ -291,6 +216,7 @@ pub(crate) struct FamilyTheorem {
 /// termination.md, "Ranking": a ranking view may be "a proper subtree",
 /// and contracts.md, "Citation and induction": "Proof/compile-time
 /// recursion may rank on mathematical structure".
+#[allow(dead_code)] // Matched by `indexed_families`; awaiting `side_table_lowering` wiring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FamilyRank {
     /// One of the family's indices, by position, of an unsigned type
@@ -312,12 +238,4 @@ pub(crate) struct FamilyTheoremCase {
     /// For each child of the case, whether the step cites the theorem at it.
     pub(crate) cited: Vec<bool>,
     pub(crate) source: Option<SourceSpan>,
-}
-
-/// What a machine that runs holds in place of an erased value of indexed
-/// data: an erased Boolean nothing reads. The value itself has no layout
-/// and exists only for the checker, and what it is evidence of is the
-/// mathematical signature's to check.
-pub(in crate::read) fn evidence_witness() -> ValueType {
-    ValueType::Scalar(ScalarType::Boolean, crate::body::Qualification::NONE)
 }

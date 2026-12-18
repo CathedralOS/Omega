@@ -22,17 +22,6 @@ impl ServiceMap {
         None
     }
 
-    pub(crate) fn service(
-        &self,
-        _context: semantic_vocabulary::MachineId,
-        _service: ServiceReachId,
-    ) -> terminal_check_tables::Checked<semantic_vocabulary::ServiceId> {
-        Err(crate::publication::identity(
-            _context,
-            "legacy service lookup removed",
-        ))
-    }
-
     pub(crate) fn envelope(
         &self,
         _context: semantic_vocabulary::MachineId,
@@ -45,13 +34,5 @@ impl ServiceMap {
             blocks: envelope.blocks,
             termination: envelope.termination.clone(),
         })
-    }
-
-    pub(crate) fn row(
-        &self,
-        _context: semantic_vocabulary::MachineId,
-        _row: &[ServiceReachId],
-    ) -> terminal_check_tables::Checked<Vec<semantic_vocabulary::ServiceId>> {
-        Ok(Vec::new())
     }
 }

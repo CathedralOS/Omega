@@ -38,7 +38,7 @@ use crate::{Unserved, refuse};
 mod constant_inputs;
 pub(crate) use constant_inputs::ForwardedConsts;
 mod frame_types;
-pub(crate) use frame_types::{FoldedFrameTypes, FrameTypeMap};
+pub(crate) use frame_types::FoldedFrameTypes;
 mod graph;
 pub(crate) use graph::Components;
 mod rankings;
@@ -117,13 +117,6 @@ fn unranked_cycle(
 
 pub(crate) fn index(machine: MachineId) -> usize {
     usize::try_from(machine.get() - 1).unwrap_or(usize::MAX)
-}
-
-/// Discovers call components before checking cycle rules, for tests that run
-/// `outcome::outcomes` on cycles lowering would refuse.
-#[cfg(test)]
-pub(crate) fn discover(bodies: &IdTable<MachineId, Body>) -> Checked<Components> {
-    Ok(call_graph(bodies)?.1)
 }
 
 fn call_graph(bodies: &IdTable<MachineId, Body>) -> Checked<(CallGraph<'_>, Components)> {

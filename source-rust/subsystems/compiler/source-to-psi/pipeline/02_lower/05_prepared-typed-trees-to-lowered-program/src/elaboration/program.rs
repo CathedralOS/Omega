@@ -27,29 +27,6 @@ fn foreign(machine: MachineId, detail: impl Into<String>) -> terminal_check_tabl
 }
 
 /// Lowers closed bodies that were already read; `entry` is machine 1.
-/// `elaborate` reads typed trees and then calls this; a checker's tests call
-/// it directly to state programs. `records` holds every record type the
-/// bodies and signatures name, a nested record before its owner; a scalar
-/// program passes an empty table. A call cycle is lowered as a loop when
-/// `components` serves it and refused by name otherwise. `machines` is left empty: these bodies have no typed-tree
-/// machine.
-
-/// `lower_bodies` for the generic check form: a generic body lowered once
-/// with each of its machine parameters left rigid. A machine listed in
-/// `requirements` is such a parameter. It has a signature, which is the
-/// requirement's contract, and no body: its row in `bodies` holds its
-/// formals as slots and no statement, and it lowers to a machine with no
-/// block. A call of it is an ordinary direct call, so the caller's
-/// obligations and knowledge are stated against the requirement's contract
-/// by the same route as any callee's.
-///
-/// A requirement that leaves `crashes` to its selected member (generics.md,
-/// "Requirements and conformance evidence": "omitted `crashes` defers to its
-/// published routes") publishes no route here, and the dependency has no
-/// row: the generic form then decides nothing about crashes through that
-/// call. Each specialization is a concrete module, where the selected
-/// member's own routes are read and a `crashes none` they break is refused.
-
 /// Lowers side-table-produced bodies, signatures, records, callable contracts/descriptors,
 /// and boundary declarations into canonical Terminal Psi (`Elaboration`).
 pub(crate) fn lower_side_table_program(
@@ -95,7 +72,7 @@ pub(crate) fn lower_side_table_program(
         &[],
         callables,
         boundaries,
-        &publication::reach::ServiceMap::default(),
+        &publication::reach::ServiceMap,
         publication,
         declarations,
         Some((field_openings, schemas)),
@@ -212,7 +189,6 @@ pub(super) fn lower_program_with_parallel(
             },
         })
     };
-    let local_outcome_bodies: Option<IdTable<MachineId, Body>> = None;
     let mut module = match entry {
         Some(entry) => TerminalModule::for_entry(entry),
         None => TerminalModule::declarations(),
@@ -470,11 +446,8 @@ pub(super) fn lower_program_with_parallel(
             .sort_unstable_by_key(|row| row.structural_type);
     }
     let mut sources = IdTable::default();
-    let mut declaration_envelopes = Vec::new();
-    {}
-
-    let mut clause_applications = Vec::new();
-    {}
+    let declaration_envelopes = Vec::new();
+    let clause_applications = Vec::new();
     let loop_rows = std::sync::Mutex::new(terminal_check_tables::LoopCheckingRows::default());
     let mut static_reach_applications = Vec::new();
     let mut installed_interrupt_sites = Vec::new();
@@ -494,7 +467,7 @@ pub(super) fn lower_program_with_parallel(
             .and_then(|count| count.checked_add(id.get()))
             .and_then(semantic_vocabulary::ContractId::new)
             .ok_or_else(|| foreign(id, "contract identity overflow"))?;
-        let mut realized_guarantees = Vec::new();
+        let realized_guarantees = Vec::new();
 
         let is_requirement = if requirements_strictly_ascending && requirements.len() > 8 {
             requirements.binary_search(&id).is_ok()
@@ -532,7 +505,6 @@ pub(super) fn lower_program_with_parallel(
             lower_members(component)?
         };
         lowered.tables.has_body_law_contract = false;
-        {}
 
         // A family member keeps its own entry, edges, roots and proof obligations.
         // Share equal machine-local rows before retaining the completed body.
@@ -555,12 +527,6 @@ pub(super) fn lower_program_with_parallel(
         (1..=bodies.len()).map(lower_one).collect()
     };
     drop(loop_rows);
-    let resolved_applied_operations: Vec<(
-        MachineId,
-        bool,
-        MachineId,
-        &semantic_vocabulary::Proposition,
-    )> = Vec::new();
     if let Some((_, schemas)) = packages {
         module.execution.packages.schemas.extend_from_slice(schemas);
         if module.execution.packages.schemas.len() > 1

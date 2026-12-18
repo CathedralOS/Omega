@@ -384,7 +384,7 @@ pub(crate) fn lower_machine_bodies(
                     let pushed_body_id = bodies.push(cloned_body);
                     debug_assert_eq!(pushed_body_id, cloned_id);
                     names.push(base_name.clone());
-                    if let Some(mut plan) = base_plan.clone() {
+                    if let Some(mut plan) = base_plan {
                         plan.machine_id = cloned_id;
                         context.machine_plans.push(plan);
                     }

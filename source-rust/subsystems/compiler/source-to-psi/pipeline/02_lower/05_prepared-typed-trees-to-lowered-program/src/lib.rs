@@ -6,7 +6,6 @@
 
 use source_declarations::declaration_selection;
 #[cfg(test)]
-use source_symbol_table::source_inputs;
 use source_symbol_table::source_symbols;
 use typed_trees::source_state;
 
@@ -49,9 +48,7 @@ pub use side_table_lowering::{
     lower_side_table_declaration_forms,
 };
 
-pub(crate) use elaboration::prepare_call_components;
 pub(crate) use publication::SourceOrigin;
-pub(crate) use terminal_check_tables::{Construct, Refusal};
 pub(crate) use unserved::{Unserved, refuse, reject};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -59,18 +56,11 @@ pub use body::outcome::Outcome;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use body::outcome::Outcome;
 
-pub(crate) use body::{
-    Borrowed, Ceiling, Expression, ExpressionKind, RecordType, Signature, StorageShape,
-    Termination, ValueType,
-};
+pub(crate) use body::{Ceiling, RecordType, Signature, StorageShape, Termination, ValueType};
 
 pub(crate) use terminal_check_tables::names::{ClauseText, MachineNames, Piece};
 pub(crate) use terminal_check_tables::program::{
-    Branch, ConformanceWitness, Elaboration, MachineSources, PredicateSource, Selected,
-    SuppliedRequirement, Unpositioned, Unreachable,
+    Branch, Elaboration, MachineSources, Selected, Unpositioned, Unreachable,
 };
 
 pub(crate) use lowered_source_publication::DesignatedOperands;
-
-#[cfg(test)]
-pub(crate) use body::{CrashCeiling, Policy};

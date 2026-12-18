@@ -23,21 +23,17 @@ mod statements;
 
 pub use content_contracts::{ContentEquation, ProjectedContent};
 pub(crate) use expressions::CompletedValueCapture;
-pub(crate) use expressions::scalar_clause_value;
 pub use expressions::{
     AppliedHead, AtomicAccess, AtomicOperation, BorrowWindow, CallTarget, CaseSelector,
     CollectionContract, DescriptorControlOperation, DesignatedOperands, Expression, ExpressionKind,
-    MatchOperand, PackedIntegerOperation, PassedMachine, ProofSupply, ReadResidentReference,
-    ResidentEstablishment, Selector, TemporaryOccurrence, ValueIndexExpectation,
+    MatchOperand, PackedIntegerOperation, ProofSupply, ResidentEstablishment, Selector,
+    ValueIndexExpectation,
 };
 pub use signatures::{
     Axis, Borrowed, BorrowedReferent, OperationalCeilings, RankRange, Ranking, RuntimeMembership,
-    RuntimeMembershipSubject, Signature, Termination, formal_values,
+    RuntimeMembershipSubject, Signature, Termination,
 };
-pub(crate) use signatures::{
-    FormalValueShape, Signatures, formal_is_place, formal_positions, formal_reference_values,
-    formal_value_ids,
-};
+pub(crate) use signatures::{Signatures, formal_positions};
 pub use statements::{ArmGuard, AssemblyGraphBlock, AssemblyGraphExit, Body, Statement, Target};
 
 use semantic_vocabulary::{
@@ -70,6 +66,7 @@ pub enum ValueType {
     /// Value of a rigid type parameter in a generic check form: neither scalar
     /// nor record, so operators, field access, and literals reject it; it can
     /// only be named, passed, and returned.
+    #[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
     Rigid(RigidType),
 }
 
@@ -266,14 +263,6 @@ impl ValueType {
         Self::Record(record, Qualification::NONE, Regions::NONE)
     }
 
-    /// Regions a record type's views are valid for, or `Regions::NONE` otherwise.
-    pub const fn regions(self) -> Regions {
-        match self {
-            Self::Record(_, _, regions) => regions,
-            Self::Scalar(..) | Self::Rigid(_) => Regions::NONE,
-        }
-    }
-
     /// Strips regions for lowering, which compares base types and domains only.
     pub const fn erased(self) -> Self {
         match self {
@@ -307,11 +296,6 @@ impl ValueType {
             Self::Record(record, _, regions) => Some(Self::Record(record, qualification, regions)),
             Self::Rigid(_) => None,
         }
-    }
-
-    /// The arithmetic policy this type carries, if it carries one.
-    pub const fn policy(self) -> Option<Policy> {
-        self.qualification().policy
     }
 
     /// How a value of this type is declared on the lowered form, when it is
@@ -424,11 +408,13 @@ pub struct RecordCleanup {
 pub enum StorageShape {
     /// Boundary-supplied contents have nominal identity but no authored fields.
     Opaque,
+    #[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
     BorrowingOpaque {
         lifetime_count: std::num::NonZeroU32,
     },
     /// Runtime storage of a rigid type parameter (not its logical type proof).
     /// Whole-value transport preserves its unknown contents without a layout.
+    #[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
     TypeParameter(terminal_check_tables::values::RigidType),
     Record(Vec<RecordField>),
     Sum(Vec<CaseType>),
@@ -468,15 +454,6 @@ pub enum StorageShape {
 }
 
 impl StorageShape {
-    /// A fixed array's length belongs to its type, not to stored contents.
-    /// Symbolic extents retain their owning invocation and exact input.
-    pub(crate) fn fixed_array_extent(&self) -> Option<terminal_psi::ArrayExtent> {
-        match self {
-            Self::FixedArray { length, .. } => Some(*length),
-            _ => None,
-        }
-    }
-
     /// Select the observation whose source is the receiver's actual storage.
     pub(crate) fn length_operation(
         &self,

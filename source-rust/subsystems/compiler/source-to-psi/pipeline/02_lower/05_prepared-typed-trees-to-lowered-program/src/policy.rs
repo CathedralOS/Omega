@@ -10,57 +10,15 @@ operation as the corresponding policy-qualified operands. domains.md,
 "Operands", applies that selection in code, requires and ensures alike.
 */
 
-use numerics::arithmetic::ArithmeticDomain;
-use semantic_vocabulary::{IntegerType, ScalarTerm, ScalarType, ValueId};
+use semantic_vocabulary::{IntegerType, ScalarTerm, ValueId};
 use terminal_psi::OperationKind;
 
-use crate::body::{Policy, Strict, ValueType};
-
-/// What the suffix written on one operator selects.
-pub(crate) enum Suffix {
-    /// No suffix: the operator means what its operands' types say.
-    Unwritten,
-    /// `%` or `|`: the operation under that policy, at this one node.
-    Total(Policy),
-    /// `!`: the operation that crashes where it would overflow. It can
-    /// transfer control, so it is never a term.
-    Trapping,
-}
-
-pub(crate) fn suffix(written: ArithmeticDomain) -> Suffix {
-    match written {
-        ArithmeticDomain::Exact => Suffix::Unwritten,
-        ArithmeticDomain::Wrapping => Suffix::Total(Policy::Wrapping),
-        ArithmeticDomain::Saturating => Suffix::Total(Policy::Saturating),
-        ArithmeticDomain::Trapping => Suffix::Trapping,
-    }
-}
-
-/// "A wholly anonymous tree rejects, because it has no carrier to wrap, clamp
-/// or trap at."
-pub(crate) const WHOLLY_ANONYMOUS: &str = "policy operator on a wholly anonymous tree";
-
-/// "Both operands are unqualified."
-pub(crate) const QUALIFIED_OPERAND: &str =
-    "policy operator on an operand that is not an unqualified integer";
+use crate::body::{Policy, Strict};
 
 /// Whether `operation` takes a count beside its value: the count "keeps its
 /// own" type and is never the operand a policy is matched against.
 pub(crate) const fn shifts(operation: Strict) -> bool {
     matches!(operation, Strict::ShiftLeft | Strict::ShiftRight)
-}
-
-/// Both the contract and executable forms of complement retain the exact
-/// operand type. Only a bare carrier or one core policy has this operation.
-pub(crate) fn bitwise_not_type(operand: ValueType) -> Option<ValueType> {
-    match operand {
-        ValueType::Scalar(ScalarType::Integer(integer), qualification)
-            if !integer.is_address() && qualification.domains.is_empty() =>
-        {
-            Some(operand)
-        }
-        _ => None,
-    }
 }
 
 /// The Terminal operation `operation` is under `policy` when that operation

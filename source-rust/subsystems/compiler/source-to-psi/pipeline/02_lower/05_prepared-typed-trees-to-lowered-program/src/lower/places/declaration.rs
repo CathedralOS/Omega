@@ -751,7 +751,7 @@ pub(crate) fn declare<'a, 'b>(
             }
         }
     }
-    let mut structural_domains = Vec::<StructuralDomainDeclaration>::new();
+    let structural_domains = Vec::<StructuralDomainDeclaration>::new();
     let mut domain_bindings = Vec::new();
     let mut semantic_domains = Vec::<(TerminalIdentityIndex, DomainSemanticId)>::new();
     let _ = &mut domain_bindings;
@@ -824,30 +824,6 @@ pub(crate) fn declare<'a, 'b>(
         },
         native_layouts,
     })
-}
-
-pub(crate) fn byte_domain_identity(
-    identities: &mut TerminalIdentityTableBuilder,
-    declaration: TerminalIdentityIndex,
-    carrier: TerminalIdentityIndex,
-) -> Result<TerminalIdentityIndex, &'static str> {
-    let family = identities
-        .text(declaration)
-        .filter(|text| !text.is_empty())
-        .ok_or("byte domain has no declaration identity")?;
-    let carrier_text = identities
-        .text(carrier)
-        .filter(|text| !text.is_empty())
-        .ok_or("byte domain has no carrier identity")?;
-    // Length prefixes keep separators in source or region names unambiguous.
-    let text = StructuralDomainDeclaration::carrier_qualified_identity(family, carrier_text);
-    if identities.as_table().is_invocation_local(declaration)
-        || identities.as_table().is_invocation_local(carrier)
-    {
-        identities.intern_invocation_local(&text)
-    } else {
-        Ok(identities.intern(&text))
-    }
 }
 
 /// Returns true for shared borrowed byte views stored inline as fields.

@@ -76,10 +76,6 @@ pub(crate) struct StructuralDomains {
     pub source_bindings: Vec<(DomainInstance, StructuralTypeId, StructuralDomainId)>,
 }
 
-/// Appends the access-plan evaluator's failure reason to `refusal`.
-
-/// Binds evaluated domain access rules once callable declarations exist.
-
 const QUALIFICATION_INLINE_THRESHOLD: usize = 16;
 const EMPTY_SLOT: u32 = u32::MAX;
 
@@ -109,210 +105,6 @@ fn insert_open_slot(slots: &mut [u32], hash: usize, entry_index: usize) {
             return;
         }
         slot_position = (slot_position + 1) & mask;
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AccessPlanDomainLookup {
-    Missing,
-    Unique(usize),
-    Duplicate,
-}
-
-struct AccessPlanDomainIndex {
-    slots: Box<[u32]>,
-}
-
-impl AccessPlanDomainIndex {
-    fn build(rows: &[StructuralDomainDeclaration]) -> Self {
-        let mut slots = vec![EMPTY_SLOT; open_slot_capacity(rows.len())].into_boxed_slice();
-        for (row_index, row) in rows.iter().enumerate() {
-            let hash = qualification_hash(&(row.identity, row.carrier));
-            insert_open_slot(&mut slots, hash, row_index);
-        }
-        Self { slots }
-    }
-
-    fn lookup(
-        &self,
-        rows: &[StructuralDomainDeclaration],
-        identity: terminal_psi::TerminalIdentityIndex,
-        carrier: StructuralTypeId,
-    ) -> AccessPlanDomainLookup {
-        let mask = self.slots.len() - 1;
-        let mut slot_position = qualification_hash(&(identity, carrier)) & mask;
-        let mut found: Option<usize> = None;
-        loop {
-            let entry_slot = self.slots[slot_position];
-            if entry_slot == EMPTY_SLOT {
-                break;
-            }
-            let row_index = entry_slot as usize;
-            let row = &rows[row_index];
-            if row.identity == identity && row.carrier == carrier {
-                if found.is_some() {
-                    return AccessPlanDomainLookup::Duplicate;
-                }
-                found = Some(row_index);
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-        match found {
-            Some(row_index) => AccessPlanDomainLookup::Unique(row_index),
-            None => AccessPlanDomainLookup::Missing,
-        }
-    }
-}
-
-/// Lazy O(1) lookup index for mirroring scalar domains onto qualified
-/// `PrimitiveScalar` storage records without rescanning `result.structural`,
-/// `result.domains`, or `result.issuers`.
-struct PrimitiveMirrorIndex {
-    carrier_semantic_pairs: Vec<(StructuralTypeId, DomainSemanticId)>,
-    pair_slots: Option<Box<[u32]>>,
-    instance_by_scalar_domain: Vec<Option<DomainInstance>>,
-    issuer_offsets: Vec<usize>,
-    issuer_rows: Vec<(MachineId, u32)>,
-}
-
-impl PrimitiveMirrorIndex {
-    fn build(
-        structural: &[StructuralDomainDeclaration],
-        domains: &[(DomainInstance, ScalarDomainId)],
-        issuers: &[(MachineId, ScalarDomainId, u32)],
-        scalar_domain_count: usize,
-    ) -> Self {
-        let mut carrier_semantic_pairs = Vec::with_capacity(structural.len());
-        for row in structural {
-            carrier_semantic_pairs.push((row.carrier, row.semantic_domain));
-        }
-        let pair_slots = if carrier_semantic_pairs.len() > QUALIFICATION_INLINE_THRESHOLD {
-            let mut slots = vec![EMPTY_SLOT; open_slot_capacity(carrier_semantic_pairs.len())]
-                .into_boxed_slice();
-            for (entry_index, pair) in carrier_semantic_pairs.iter().enumerate() {
-                insert_open_slot(&mut slots, qualification_hash(pair), entry_index);
-            }
-            Some(slots)
-        } else {
-            None
-        };
-
-        let table_len = scalar_domain_count.saturating_add(1);
-        let mut instance_by_scalar_domain = vec![None; table_len];
-        for &(instance, scalar_id) in domains {
-            let slot = scalar_id.get() as usize;
-            if slot < instance_by_scalar_domain.len() && instance_by_scalar_domain[slot].is_none() {
-                instance_by_scalar_domain[slot] = Some(instance);
-            }
-        }
-
-        let mut issuer_counts = vec![0usize; table_len];
-        for &(_, scalar_id, _) in issuers {
-            let slot = scalar_id.get() as usize;
-            if slot < issuer_counts.len() {
-                issuer_counts[slot] += 1;
-            }
-        }
-        let mut issuer_offsets = Vec::with_capacity(table_len + 1);
-        let mut running = 0usize;
-        issuer_offsets.push(0);
-        for count in issuer_counts {
-            running += count;
-            issuer_offsets.push(running);
-        }
-        let mut write_cursors = issuer_offsets[..table_len].to_vec();
-        let mut issuer_rows = vec![
-            (
-                MachineId::new(1).expect("nonzero sentinel machine id"),
-                0u32
-            );
-            running
-        ];
-        for &(body, scalar_id, ordinal) in issuers {
-            let slot = scalar_id.get() as usize;
-            if slot < write_cursors.len() {
-                let write_index = write_cursors[slot];
-                issuer_rows[write_index] = (body, ordinal);
-                write_cursors[slot] = write_index + 1;
-            }
-        }
-
-        Self {
-            carrier_semantic_pairs,
-            pair_slots,
-            instance_by_scalar_domain,
-            issuer_offsets,
-            issuer_rows,
-        }
-    }
-
-    fn contains_carrier_semantic(
-        &self,
-        carrier: StructuralTypeId,
-        semantic_domain: DomainSemanticId,
-    ) -> bool {
-        let key = (carrier, semantic_domain);
-        if let Some(slots) = &self.pair_slots {
-            let mask = slots.len() - 1;
-            let mut slot_position = qualification_hash(&key) & mask;
-            loop {
-                let entry_slot = slots[slot_position];
-                if entry_slot == EMPTY_SLOT {
-                    return false;
-                }
-                if self.carrier_semantic_pairs[entry_slot as usize] == key {
-                    return true;
-                }
-                slot_position = (slot_position + 1) & mask;
-            }
-        } else {
-            self.carrier_semantic_pairs.contains(&key)
-        }
-    }
-
-    fn insert_carrier_semantic(
-        &mut self,
-        carrier: StructuralTypeId,
-        semantic_domain: DomainSemanticId,
-    ) {
-        let key = (carrier, semantic_domain);
-        let entry_index = self.carrier_semantic_pairs.len();
-        self.carrier_semantic_pairs.push(key);
-        if let Some(slots) = &mut self.pair_slots {
-            if self.carrier_semantic_pairs.len() * 2 >= slots.len() {
-                let mut rebuilt =
-                    vec![EMPTY_SLOT; open_slot_capacity(self.carrier_semantic_pairs.len())]
-                        .into_boxed_slice();
-                for (row_index, pair) in self.carrier_semantic_pairs.iter().enumerate() {
-                    insert_open_slot(&mut rebuilt, qualification_hash(pair), row_index);
-                }
-                *slots = rebuilt;
-            } else {
-                insert_open_slot(slots, qualification_hash(&key), entry_index);
-            }
-        } else if self.carrier_semantic_pairs.len() > QUALIFICATION_INLINE_THRESHOLD {
-            let mut slots = vec![EMPTY_SLOT; open_slot_capacity(self.carrier_semantic_pairs.len())]
-                .into_boxed_slice();
-            for (row_index, pair) in self.carrier_semantic_pairs.iter().enumerate() {
-                insert_open_slot(&mut slots, qualification_hash(pair), row_index);
-            }
-            self.pair_slots = Some(slots);
-        }
-    }
-
-    fn instance_for_scalar_domain(&self, scalar_id: ScalarDomainId) -> Option<DomainInstance> {
-        self.instance_by_scalar_domain
-            .get(scalar_id.get() as usize)
-            .copied()
-            .flatten()
-    }
-
-    fn issuers_for_scalar_domain(&self, scalar_id: ScalarDomainId) -> &[(MachineId, u32)] {
-        let slot = scalar_id.get() as usize;
-        if slot + 1 >= self.issuer_offsets.len() {
-            return &[];
-        }
-        &self.issuer_rows[self.issuer_offsets[slot]..self.issuer_offsets[slot + 1]]
     }
 }
 
@@ -366,15 +158,6 @@ pub(crate) struct Qualifications {
     /// Explicit structural casts in machine and edge order.
     pub structural_changes: Vec<StructuralQualificationChange>,
 }
-
-struct EstablishmentRoutes {
-    routes: Vec<StructuralEstablishmentRoute>,
-    issuers: Vec<(MachineId, u32)>,
-}
-
-/// Builds a domain's sorted issuer routes and maps each authorized machine to
-/// its route ordinal. `None` allows anyone; `Some([])` allows nobody. Shared by
-/// scalar and record domains.
 
 /// A concrete predicate application from the additive type references.
 pub(crate) struct ScalarApplication {
@@ -670,51 +453,6 @@ impl Qualifications {
                 return Some(id);
             }
             slot_position = (slot_position + 1) & mask;
-        }
-    }
-
-    fn semantic_domain_on(
-        &self,
-        carrier: ValueType,
-        instance: DomainInstance,
-    ) -> Option<DomainSemanticId> {
-        match carrier {
-            ValueType::Scalar(carrier, _) => {
-                if self.domain_slots.is_empty() {
-                    return self
-                        .domains
-                        .iter()
-                        .filter(|(source, _)| *source == instance)
-                        .find_map(|(_, id)| {
-                            self.scalar_domain_row(*id)
-                                .filter(|row| row.carrier == carrier)
-                        })
-                        .map(|row| row.semantic_domain);
-                }
-                let mask = self.domain_slots.len() - 1;
-                let mut slot_position = qualification_hash(&instance) & mask;
-                loop {
-                    let entry_slot = self.domain_slots[slot_position];
-                    if entry_slot == EMPTY_SLOT {
-                        return None;
-                    }
-                    let (declared, id) = self.domains[entry_slot as usize];
-                    if declared == instance
-                        && let Some(row) = self
-                            .scalar_domain_row(id)
-                            .filter(|row| row.carrier == carrier)
-                    {
-                        return Some(row.semantic_domain);
-                    }
-                    slot_position = (slot_position + 1) & mask;
-                }
-            }
-            ValueType::Record(carrier, ..) => {
-                let id = self.structural_domain_id(instance, carrier)?;
-                self.structural_domain_row(id)
-                    .map(|row| row.semantic_domain)
-            }
-            ValueType::Rigid(_) => None,
         }
     }
 
@@ -1311,9 +1049,6 @@ impl Qualifications {
         self.catalog.returns.extend(returns);
         Ok(())
     }
-
-    /// Declares a structural domain with its generic predicate (`RecordType::requires`
-    /// separately checks field sites at their storage paths).
 
     /// Returns the sorted structural domain IDs for `carrier`, rejecting policies.
     pub fn structural(

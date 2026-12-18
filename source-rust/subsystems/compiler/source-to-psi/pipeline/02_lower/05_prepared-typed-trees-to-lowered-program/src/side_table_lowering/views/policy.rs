@@ -103,12 +103,10 @@ impl<'ctx> Plan<'_, 'ctx> {
                                 self.arguments(call.expression, ACCESS, "allow_writers")
                             {
                                 (true, args)
-                            } else if let Some(args) =
-                                self.arguments(call.expression, ACCESS, "allow_readers")
-                            {
-                                (false, args)
                             } else {
-                                return None;
+                                let args =
+                                    self.arguments(call.expression, ACCESS, "allow_readers")?;
+                                (false, args)
                             };
                             let [target, region_expr, callers_expr] = args else {
                                 return None;

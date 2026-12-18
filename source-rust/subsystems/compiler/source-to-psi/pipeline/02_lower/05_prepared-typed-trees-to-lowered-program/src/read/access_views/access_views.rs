@@ -3,38 +3,30 @@
 //! `Accessor` leaf types and boundary operations, and publishes `TerminalAccessViewPlan`
 //! and `TerminalAccessViewInput` onto `TerminalModule`.
 
-use access_admission::{AccessFields, ValidatedPlacement, validate_placement};
-use access_vocabulary::{
-    AccessExposure, AccessPermissions, ExternalRead, FieldAccess, ObservationDemand,
-    ObservationModel, StablePermissions,
-};
+use access_admission::ValidatedPlacement;
 use language_core::ReferenceAccess;
 use semantic_vocabulary::{
     AuthoredFieldStorage, AuthoredRecordStorage, BoundaryCompletion, BoundaryMachineId,
     BoundaryRequirementKind, MachineId, StructuralFieldId, StructuralTypeId,
 };
 use symbols::SymbolHandle;
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 use terminal_psi::{
-    ArrayExtent, StructuralAccess, StructuralMultiplicity, StructuralRecordStorage,
-    StructuralTypeShape, TerminalAccessFieldPlan, TerminalAccessViewInput, TerminalAccessViewPlan,
-    TerminalAccessor, TerminalAccessorKind, TerminalCallableTermination, TerminalModule,
+    StructuralAccess, StructuralRecordStorage, StructuralTypeShape, TerminalAccessFieldPlan,
+    TerminalAccessViewInput, TerminalAccessViewPlan, TerminalAccessor, TerminalAccessorKind,
+    TerminalCallableTermination, TerminalModule,
 };
 
-use super::Program;
 use crate::body::{
-    Borrowed, BorrowedReferent, CallTarget, Ceiling, CrashCeiling, DomainInstance, Expression,
-    ExpressionKind, OperationalCeilings, Qualification, RecordField, RecordType, Regions,
-    Signature, StorageShape, Termination, ValueType,
+    Borrowed, BorrowedReferent, Ceiling, CrashCeiling, DomainInstance, OperationalCeilings,
+    Regions, Signature, Termination, ValueType,
 };
 use crate::declare::boundaries::{BoundarySource, GeneratedAccessorBoundary};
 use crate::publication::identity as foreign;
-use crate::{SourceOrigin, Unserved, refuse};
 
 #[derive(Debug, Clone)]
 pub(crate) struct ReadAccessViewField {
     pub access_slot: u32,
-    pub schema_field_symbol: SymbolHandle,
     pub schema_field_identity: String,
     pub view_field_id: StructuralFieldId,
     pub view_field_identity: String,
@@ -49,45 +41,13 @@ pub(crate) struct ReadAccessViewField {
 pub(crate) struct ReadAccessView {
     pub carrier: StructuralTypeId,
     pub schema: StructuralTypeId,
-    pub layout_record: StructuralTypeId,
     pub domain: DomainInstance,
     pub policy_identity: String,
     pub policy_plan_machine_identity: String,
     pub schema_identity: String,
     pub view_identity: String,
     pub placement: ValidatedPlacement,
-    pub image_fields: Vec<StructuralFieldId>,
     pub fields: Vec<ReadAccessViewField>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum ReadAccessLifecycleTarget {
-    Resident {
-        view_index: usize,
-        extent_carrier: StructuralTypeId,
-    },
-    Run {
-        schema: StructuralTypeId,
-        schema_identity: String,
-        policy_identity: String,
-        policy_plan_machine_identity: String,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ReadAccessLifecycle {
-    pub boundary: BoundaryMachineId,
-    pub operation: terminal_psi::TerminalAccessLifecycleOperation,
-    pub target: ReadAccessLifecycleTarget,
-    pub profile_carrier: StructuralTypeId,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ReadAccessAccessor {
-    pub accessor_leaf: StructuralTypeId,
-    pub view_index: usize,
-    pub field_index: usize,
-    pub value: ValueType,
 }
 
 pub(crate) fn register_accessor_boundary(
@@ -156,7 +116,6 @@ pub(crate) fn register_accessor_boundary(
     boundaries.rows.push(BoundarySource {
         source: SymbolHandle::invalid(),
         kind: BoundaryRequirementKind::Machine,
-        owner: SymbolHandle::invalid(),
         signature,
         envelope: crate::publication::reach::SourceEnvelope {
             service_reach: Vec::new(),
@@ -174,10 +133,8 @@ pub(crate) fn register_accessor_boundary(
             identity,
             owner_identity,
         }),
-        names: crate::MachineNames::default(),
         result_lifetime_inputs: None,
     })
 }
 
 pub(crate) mod publication;
-use publication::{NativeRunError, build_native_run_placements};
