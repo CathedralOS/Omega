@@ -2,6 +2,7 @@ use trial.omg as tr;
 use chain.omg as ch;
 use screen.omg as sc;
 use context.omg as ctx;
+use reuse.omg as ru;
 use aegraph_trial_entrypoints.omg as entry;
 
 public trait AegraphTrialTests {
@@ -474,4 +475,69 @@ public machine test_wired_all_aegraph_trial_entrypoints()
     require_true(cand.width == 0u64);
     let coord: |tr|::SiteCoord = |entry|::aegraph_trial_empty_site_coord();
     require_true(|entry|::aegraph_trial_site_coord_eq(coord, cand.coord));
+}
+
+machine reuse_key(
+    machine_id: u64,
+    model_sig: u64,
+    has_ranges: bool,
+    input_sig: u64
+) -> |ru|::ReuseSnapshotKey {
+    |ru|::ReuseSnapshotKey {
+        machine: machine_id,
+        model_sig: model_sig,
+        keys_sig: 11u64,
+        ranges_sig: 22u64,
+        input_sig: input_sig,
+        env_sig: 33u64,
+        class_id: 1u32,
+        has_ranges: has_ranges
+    }
+}
+
+public machine test_reuse_prepare_lookup_exclusion_and_capacity()
+    satisfies AegraphTrialTests::run
+    crashes? Trap
+{
+    let empty_key: |ru|::ReuseSnapshotKey = reuse_key(0u64, 0u64, false, 0u64);
+    let empty_snap: |ru|::ReuseSnapshot = |ru|::ReuseSnapshot { key: empty_key, output_sig: 0u64, changed: false };
+    mutable rows: [|ru|::ReuseSnapshot; 4] = [empty_snap, empty_snap, empty_snap, empty_snap];
+
+    // Capture unsorted machines [9, 3, 5, 3] and verify capacity cap refuses 5th insert.
+    let k9: |ru|::ReuseSnapshotKey = reuse_key(9u64, 100u64, true, 900u64);
+    let k3a: |ru|::ReuseSnapshotKey = reuse_key(3u64, 100u64, true, 300u64);
+    let k5: |ru|::ReuseSnapshotKey = reuse_key(5u64, 100u64, true, 500u64);
+    let k3b: |ru|::ReuseSnapshotKey = reuse_key(3u64, 200u64, true, 301u64);
+    let n1: u64 = |entry|::aegraph_trial_reuse_capture_into(@mutable rows[..], 0u64, 4u64, k9, 901u64, true);
+    let n2: u64 = |entry|::aegraph_trial_reuse_capture_into(@mutable rows[..], n1, 4u64, k3a, 301u64, true);
+    let n3: u64 = |entry|::aegraph_trial_reuse_capture_into(@mutable rows[..], n2, 4u64, k5, 501u64, false);
+    let n4: u64 = |entry|::aegraph_trial_reuse_capture_into(@mutable rows[..], n3, 4u64, k3b, 302u64, true);
+    let n5: u64 = |entry|::aegraph_trial_reuse_capture_into(@mutable rows[..], n4, 4u64, k9, 999u64, true);
+    require_true(n4 == 4u64 && n5 == 4u64);
+
+    // Prepare with unsorted/duplicate excluded machines [99, 5, 5] -> retains [3, 3, 9] sorted.
+    mutable excluded: [u64; 3] = [99u64, 5u64, 5u64];
+    let kept: u64 = |entry|::aegraph_trial_reuse_prepare_into(@mutable rows[..], n4, @mutable excluded[..], 3u64);
+    require_true(kept == 3u64 && rows[0u64].key.machine == 3u64 && rows[1u64].key.machine == 3u64 && rows[2u64].key.machine == 9u64);
+
+    // Exact match hits for both machine-3 snapshots and machine-9; excluded machine-5 or mismatched model/ranges/input misses.
+    mutable counters: |ru|::ReuseCounters = |ru|::reuse_empty_counters();
+    let hit3a: |ru|::ReuseLookupResult = |entry|::aegraph_trial_reuse_lookup(@rows[..], kept, k3a, @mutable counters);
+    require_true(hit3a.hit && hit3a.output_sig == 301u64 && hit3a.changed);
+    let hit3b: |ru|::ReuseLookupResult = |entry|::aegraph_trial_reuse_lookup(@rows[..], kept, k3b, @mutable counters);
+    require_true(hit3b.hit && hit3b.output_sig == 302u64 && hit3b.changed);
+    let miss5: |ru|::ReuseLookupResult = |entry|::aegraph_trial_reuse_lookup(@rows[..], kept, k5, @mutable counters);
+    require_true(!miss5.hit);
+    let miss_model: |ru|::ReuseLookupResult = |entry|::aegraph_trial_reuse_lookup(@rows[..], kept, reuse_key(9u64, 101u64, true, 900u64), @mutable counters);
+    require_true(!miss_model.hit);
+    let miss_ranges: |ru|::ReuseLookupResult = |entry|::aegraph_trial_reuse_lookup(@rows[..], kept, reuse_key(9u64, 100u64, false, 900u64), @mutable counters);
+    require_true(!miss_ranges.hit);
+    require_true(counters.eligible == 3u64 && counters.reused == 2u64 && counters.recomputed == 3u64);
+
+    // Re-preparing with empty exclusions preserves already-sorted table without losing hits.
+    mutable no_excluded: [u64; 0] = [];
+    let kept2: u64 = |entry|::aegraph_trial_reuse_prepare_into(@mutable rows[..], kept, @mutable no_excluded[..], 0u64);
+    require_true(kept2 == 3u64);
+    let hit9: |ru|::ReuseLookupResult = |entry|::aegraph_trial_reuse_lookup(@rows[..], kept2, k9, @mutable counters);
+    require_true(hit9.hit && hit9.output_sig == 901u64 && counters.reused == 3u64);
 }
