@@ -716,3 +716,227 @@ public machine test_unbounded_chk_euler_dominators()
     require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 0u64, 71u64));
     require_true(!|sp|::dominates_euler(@tin72[..], @tout72[..], 71u64, 71u64));
 }
+
+machine fill_72_slots_and_roots(
+    slots: @mutable [|dss|::SlotLayoutInfo],
+    roots: @mutable [|sp|::RootLatticeValue],
+    i: u64
+)
+    requires slots.length == 72u64 && roots.length == 72u64 && i <= 72u64
+    terminates by 72u64 - i
+{
+    transition i < 72u64 {
+        false -> {},
+        true -> {
+            slots[i] = |dss|::SlotLayoutInfo {
+                slot_id: (1000u64 + i) as u32,
+                block_index: i as u32,
+                byte_size: 16u32,
+                alignment: 8u16,
+                structural_type_id: 7u32,
+                access_kind: |sp|::StructuralAccessKind::SharedBorrow,
+                kind_discriminant: |dss|::SLOT_KIND_WHOLE_VALUE,
+                address_promotable: false
+            };
+            roots[i] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_BOTTOM, root_id: 0u32 };
+            match i == 0u64 {
+                true -> {
+                    slots[0u64] = |dss|::SlotLayoutInfo {
+                        slot_id: 1000u32,
+                        block_index: 0u32,
+                        byte_size: 8u32,
+                        alignment: 8u16,
+                        structural_type_id: 7u32,
+                        access_kind: |sp|::StructuralAccessKind::SharedBorrow,
+                        kind_discriminant: |dss|::SLOT_KIND_ADDRESS,
+                        address_promotable: true
+                    };
+                    roots[0u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_INVARIANT, root_id: 99u32 };
+                },
+                false ->
+                    match i >= 1u64 && i <= 35u64 {
+                        true -> {
+                            roots[i] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_INVARIANT, root_id: 42u32 };
+                        },
+                        false -> {}
+                    }
+            };
+            fill_72_slots_and_roots(slots, roots, i + 1u64)
+        }
+    }
+}
+
+machine fill_80_copy_insts(
+    insts: @mutable [|dss|::CopyInstRow],
+    i: u64
+)
+    requires insts.length == 80u64 && i <= 80u64
+    terminates by 80u64 - i
+{
+    transition i < 80u64 {
+        false -> {},
+        true -> {
+            insts[i] = |dss|::CopyInstRow {
+                instruction_id: (100u64 + i) as u32,
+                opcode_class: |dss|::COPY_INST_LOAD_OR_STORE_OR_OFFSET
+            };
+            fill_80_copy_insts(insts, i + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    // 1. 72-block CFG -> compute_dominators_euler -> plan_slot_sharing_and_promotions_euler over 72 slots.
+    mutable s72_spans: [|sp|::CfgEdgeSpan; 72];
+    mutable s72_pool: [u32; 72];
+    mutable p72_spans: [|sp|::CfgEdgeSpan; 72];
+    mutable p72_pool: [u32; 72];
+    p72_spans[0u64] = |sp|::CfgEdgeSpan { start_index: 0u32, edge_count: 0u32 };
+    fill_72_block_cfg(@mutable s72_spans[..], @mutable s72_pool[..], @mutable p72_spans[..], @mutable p72_pool[..], 0u64);
+    s72_spans[65u64] = |sp|::CfgEdgeSpan { start_index: 65u32, edge_count: 2u32 };
+    s72_pool[65u64] = 66u32;
+    s72_pool[66u64] = 67u32;
+    s72_spans[66u64] = |sp|::CfgEdgeSpan { start_index: 67u32, edge_count: 1u32 };
+    s72_pool[67u64] = 68u32;
+    s72_spans[67u64] = |sp|::CfgEdgeSpan { start_index: 68u32, edge_count: 1u32 };
+    s72_pool[68u64] = 68u32;
+    s72_spans[68u64] = |sp|::CfgEdgeSpan { start_index: 69u32, edge_count: 2u32 };
+    s72_pool[69u64] = 69u32;
+    s72_pool[70u64] = 70u32;
+    s72_spans[69u64] = |sp|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
+    s72_pool[71u64] = 68u32;
+    s72_spans[70u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+    s72_spans[71u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+    p72_spans[66u64] = |sp|::CfgEdgeSpan { start_index: 65u32, edge_count: 1u32 };
+    p72_pool[65u64] = 65u32;
+    p72_spans[67u64] = |sp|::CfgEdgeSpan { start_index: 66u32, edge_count: 1u32 };
+    p72_pool[66u64] = 65u32;
+    p72_spans[68u64] = |sp|::CfgEdgeSpan { start_index: 67u32, edge_count: 3u32 };
+    p72_pool[67u64] = 66u32;
+    p72_pool[68u64] = 67u32;
+    p72_pool[69u64] = 69u32;
+    p72_spans[69u64] = |sp|::CfgEdgeSpan { start_index: 70u32, edge_count: 1u32 };
+    p72_pool[70u64] = 68u32;
+    p72_spans[70u64] = |sp|::CfgEdgeSpan { start_index: 71u32, edge_count: 1u32 };
+    p72_pool[71u64] = 68u32;
+    p72_spans[71u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
+
+    mutable v72: [bool; 72];
+    mutable dn72: [u32; 72];
+    mutable de72: [u32; 72];
+    mutable rpo72: [u32; 72];
+    mutable rpon72: [u32; 72];
+    mutable idom72: [u32; 72];
+    mutable ct72: [u32; 72];
+    mutable tin72: [u32; 72];
+    mutable tout72: [u32; 72];
+    let live72: u64 = |sp|::compute_dominators_euler(
+        @s72_spans[..],
+        @s72_pool[..],
+        @p72_spans[..],
+        @p72_pool[..],
+        0u64,
+        @mutable v72[..],
+        @mutable dn72[..],
+        @mutable de72[..],
+        @mutable rpo72[..],
+        @mutable rpon72[..],
+        @mutable idom72[..],
+        @mutable ct72[..],
+        @mutable tin72[..],
+        @mutable tout72[..]
+    );
+    require_true(live72 == 71u64);
+
+    mutable slots: [|dss|::SlotLayoutInfo; 72];
+    mutable roots: [|sp|::RootLatticeValue; 72];
+    fill_72_slots_and_roots(@mutable slots[..], @mutable roots[..], 0u64);
+    // Anchor sharing above index 64:
+    // - slot 65 (block 65) dominates slot 68 (block 68) -> renames 1068 -> 1065
+    // - slot 66 (block 66) does NOT dominate slot 69 (block 69) -> rejected
+    // - slot 65 (block 65) does NOT dominate unreachable slot 71 (block 71) -> rejected
+    roots[65u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 65u32 };
+    roots[68u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 65u32 };
+    roots[66u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 66u32 };
+    roots[69u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 66u32 };
+    roots[71u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 65u32 };
+
+    mutable canonical_table: [|dss|::CanonicalInvariantEntry; 72];
+    mutable promoted_out: [bool; 72];
+    mutable renames_out: [|dss|::SlotRenamePair; 72];
+    let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions_euler(
+        @slots[..],
+        @roots[..],
+        @tin72[..],
+        @tout72[..],
+        @mutable canonical_table[..],
+        @mutable promoted_out[..],
+        @mutable renames_out[..]
+    );
+    // 1 promoted (slot 0), 34 invariant merges (slots 2..=35 -> slot 1) + 1 dominated anchor merge (slot 68 -> slot 65) = 35 renames.
+    require_true(plan.promoted_slot_count == 1u64 && promoted_out[0u64] && !promoted_out[1u64]);
+    require_true(plan.rename_count == 35u64);
+    require_true(renames_out[0u64].from_slot_id == 1002u32 && renames_out[0u64].to_slot_id == 1001u32);
+    require_true(renames_out[33u64].from_slot_id == 1035u32 && renames_out[33u64].to_slot_id == 1001u32);
+    require_true(renames_out[34u64].from_slot_id == 1068u32 && renames_out[34u64].to_slot_id == 1065u32);
+
+    // 2. 80-instruction owned copy range (100..180, exceeding the 64-instruction bitmask limit).
+    mutable copy_insts: [|dss|::CopyInstRow; 80];
+    fill_80_copy_insts(@mutable copy_insts[..], 0u64);
+    mutable seen_buf: [bool; 80];
+    let ok_accesses: [|dss|::MemoryAccessRow; 1] = [|dss|::MemoryAccessRow { instruction_id: 179u32, origin_kind: |dss|::ACCESS_ORIGIN_OPERATION, origin_id: 80u32, role_kind: |dss|::ACCESS_ROLE_WRITE_PLACE_LIKE, slot_id: 30u32, place_id: 40u32 }];
+    require_true(|dss|::check_owned_copy_dissolvable_with_scratch(
+        true,
+        640u32,
+        640u32,
+        30u32,
+        80u32,
+        40u32,
+        100u32,
+        180u32,
+        false,
+        false,
+        true,
+        @copy_insts[..],
+        @ok_accesses[..],
+        @mutable seen_buf[..]
+    ));
+    // Negative twin 1: missing instruction (range_end=181 exceeds seen_buf length 80) fails closed.
+    require_true(!|dss|::check_owned_copy_dissolvable_with_scratch(
+        true,
+        640u32,
+        640u32,
+        30u32,
+        80u32,
+        40u32,
+        100u32,
+        181u32,
+        false,
+        false,
+        true,
+        @copy_insts[..],
+        @ok_accesses[..],
+        @mutable seen_buf[..]
+    ));
+    // Negative twin 2: non-copy opcode at instruction 179 fails closed.
+    copy_insts[79u64] = |dss|::CopyInstRow { instruction_id: 179u32, opcode_class: |dss|::COPY_INST_OTHER };
+    require_true(!|dss|::check_owned_copy_dissolvable_with_scratch(
+        true,
+        640u32,
+        640u32,
+        30u32,
+        80u32,
+        40u32,
+        100u32,
+        180u32,
+        false,
+        false,
+        true,
+        @copy_insts[..],
+        @ok_accesses[..],
+        @mutable seen_buf[..]
+    ));
+}
