@@ -864,3 +864,19 @@ machine main() crashes? Trap {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn literal_suffix_preserves_the_selected_bytes_and_requires_a_bound() {
+    let source = include_str!("../../fixtures/literal_suffix/native/checked/main.omg");
+    let program = Program::new(source, &[]);
+    program.assert_psi_returns();
+    program.assert_native_returns();
+
+    let unproved = source.replace("offset >= bytes.length", "offset >= bytes.length +| 2");
+    let refused = Program::new(&unproved, &[]).check();
+    let diagnostic = super::report(&refused);
+    assert!(
+        !refused.status.success() && diagnostic.contains("cannot prove subslice range"),
+        "{diagnostic}"
+    );
+}
