@@ -1,0 +1,1 @@
+4 tokens x 4 channels: attention, context and GELU verified
