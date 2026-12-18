@@ -336,6 +336,17 @@ pub(crate) fn lower_declarations_and_signatures(
                 machine_decl.name.source_span().source_id,
             ),
         );
+        if let Some(state) = first_state {
+            let syntax = context.syntax;
+            let lifetime_inputs = boundary_result_lifetime_inputs(
+                syntax,
+                syntax.items.state_parameters(state.parameters),
+                state.return_type,
+            );
+            if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
+                boundary.result_lifetime_inputs = lifetime_inputs;
+            }
+        }
         if context
             .resolved
             .core_float_operation_sources
@@ -3444,8 +3455,17 @@ pub(super) fn register_boundary_trait_method(
             .build_protocols
             .push((boundary_id, BuildProtocolOperation::Filesystem(operation)));
     }
+    let syntax = context.syntax;
+    let lifetime_inputs = boundary_result_lifetime_inputs(
+        syntax,
+        syntax
+            .items
+            .state_parameters(syntax.items.state_signature(sig_handle).parameters),
+        ret_ref,
+    );
     if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
         boundary.kind = semantic_vocabulary::BoundaryRequirementKind::Trait;
+        boundary.result_lifetime_inputs = lifetime_inputs;
         if type_args.is_empty() && request.is_none() && description.is_none() {
             let signature = context.syntax.items.state_signature(sig_handle);
             let parameters = context
@@ -3476,6 +3496,83 @@ pub(super) fn register_boundary_trait_method(
         }
     }
     Some(boundary_id)
+}
+
+/// Lifetime names written anywhere in a declared type: reference lifetimes and
+/// the lifetime arguments of data applications, through nested type arguments.
+fn written_lifetimes(
+    syntax: &syntax_trees::SyntaxTrees,
+    reference: syntax_trees::types::TypeReferenceHandle,
+    lifetimes: &mut Vec<String>,
+) {
+    use syntax_trees::types::TypeReferenceNode;
+    if !reference.is_valid() {
+        return;
+    }
+    match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Reference {
+            referee, lifetime, ..
+        } => {
+            if let Some(lifetime) = lifetime {
+                lifetimes.push(lifetime.as_str(syntax).to_owned());
+            }
+            written_lifetimes(syntax, *referee, lifetimes);
+        }
+        TypeReferenceNode::Generic {
+            lifetime_arguments,
+            arguments,
+            ..
+        } => {
+            lifetimes.extend(
+                lifetime_arguments
+                    .iter()
+                    .map(|name| name.as_str(syntax).to_owned()),
+            );
+            for &argument in syntax.type_references.type_reference_handles(*arguments) {
+                written_lifetimes(syntax, argument, lifetimes);
+            }
+        }
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            written_lifetimes(syntax, *base_type, lifetimes);
+        }
+        TypeReferenceNode::FixedArray { element_type, .. }
+        | TypeReferenceNode::Slice { element_type } => {
+            written_lifetimes(syntax, *element_type, lifetimes);
+        }
+        _ => {}
+    }
+}
+
+/// The source formals a boundary result borrows from: every runtime formal
+/// whose declared type carries a lifetime the result type names
+/// (lifetimes.md, "Returned views"). `register<'source>(capacity: Capacity,
+/// buffer: @'source Buffer) -> Pending<'source>` yields `[1]`, so the
+/// returned `Pending` keeps the loan of `buffer` live. A result naming no
+/// lifetime yields `None` and keeps its elided publication.
+fn boundary_result_lifetime_inputs(
+    syntax: &syntax_trees::SyntaxTrees,
+    parameters: &[syntax_trees::item::StateParameterHandle],
+    return_type: syntax_trees::types::TypeReferenceHandle,
+) -> Option<Vec<usize>> {
+    let mut result = Vec::new();
+    written_lifetimes(syntax, return_type, &mut result);
+    if result.is_empty() {
+        return None;
+    }
+    let mut inputs = Vec::new();
+    let mut carried = Vec::new();
+    for (position, &handle) in parameters.iter().enumerate() {
+        let parameter = syntax.items.state_parameter(handle);
+        if parameter.relevance == language_core::BindingRelevance::Erased {
+            continue;
+        }
+        carried.clear();
+        written_lifetimes(syntax, parameter.type_reference, &mut carried);
+        if carried.iter().any(|name| result.contains(name)) {
+            inputs.push(position);
+        }
+    }
+    Some(inputs)
 }
 
 fn find_interned_const_u64(

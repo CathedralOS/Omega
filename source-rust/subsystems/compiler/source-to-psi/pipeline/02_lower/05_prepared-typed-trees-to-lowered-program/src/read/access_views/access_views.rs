@@ -175,6 +175,7 @@ pub(crate) fn register_accessor_boundary(
             owner_identity,
         }),
         names: crate::MachineNames::default(),
+        result_lifetime_inputs: None,
     })
 }
 

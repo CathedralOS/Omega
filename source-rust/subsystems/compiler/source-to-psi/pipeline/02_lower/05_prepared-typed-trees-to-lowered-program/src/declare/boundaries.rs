@@ -34,6 +34,11 @@ pub(crate) struct BoundarySource {
     pub accessor: Option<GeneratedAccessorBoundary>,
     /// The requirement's formals and clause texts, for diagnostics only.
     pub names: crate::MachineNames,
+    /// Source formal positions whose declared types carry a lifetime the
+    /// result type names (lifetimes.md, "Returned views"). `None` when the
+    /// declaration names no result lifetime; `Some(empty)` when the result's
+    /// lifetimes are caller-chosen.
+    pub result_lifetime_inputs: Option<Vec<usize>>,
 }
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryNamespace {
@@ -269,6 +274,61 @@ impl BoundaryNamespace {
                         }],
                         results: vec![Vec::new()],
                     }])
+                } else if let Some(sources) = &source.result_lifetime_inputs
+                    && let BoundaryMachineResult::Structural(output) = &result
+                {
+                    // The written lifetime relation ties each borrowed result
+                    // leaf to the inputs carrying that lifetime, so the caller
+                    // keeps their loans live while the result is used.
+                    let leaves = |root, multiplicity| {
+                        terminal_semantics::borrowed_result_leaves(
+                            module.types.structural_types.iter(),
+                            root,
+                            multiplicity,
+                            4096,
+                        )
+                        .map_err(refusal)
+                    };
+                    let results = leaves(output.structural_type, output.multiplicity)?
+                        .into_iter()
+                        .map(|leaf| leaf.path)
+                        .collect::<Vec<_>>();
+                    let mut inputs = Vec::new();
+                    for &position in sources {
+                        if !source.signature.is_place(position) {
+                            return Err(refusal(
+                                "boundary result lifetime names a formal without storage",
+                            ));
+                        }
+                        let lane = (0..position)
+                            .filter(|&earlier| source.signature.is_place(earlier))
+                            .count();
+                        let parameter =
+                            header.structural_parameters.get(lane).ok_or_else(|| {
+                                refusal("boundary result lifetime formal has no structural lane")
+                            })?;
+                        if source.signature.borrowed(position).is_some() {
+                            inputs.push(terminal_psi::BoundaryLifetimeDependency::Referent {
+                                argument_index: parameter.position,
+                                access: parameter.access,
+                            });
+                        } else {
+                            for leaf in leaves(parameter.structural_type, parameter.multiplicity)? {
+                                inputs.push(terminal_psi::BoundaryLifetimeDependency::Stored {
+                                    argument_index: parameter.position,
+                                    path: leaf.path,
+                                    access: leaf.access,
+                                });
+                            }
+                        }
+                    }
+                    inputs.sort_unstable();
+                    inputs.dedup();
+                    Some(if results.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![terminal_psi::DeclaredResultLifetime { inputs, results }]
+                    })
                 } else if source.signature.borrowed.is_empty()
                     && header.structural_parameters.iter().all(|param| {
                         param.access == terminal_psi::StructuralAccess::Owned
