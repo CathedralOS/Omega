@@ -536,3 +536,280 @@ public machine test_dag_memoization_and_sort_payloads(
         @mutable bufs.scratch
     ));
 }
+
+data ChainResult [copy] {
+    handle: u32;
+    next_len: u32;
+}
+
+machine build_lambda_chain(
+    terms: @mutable [|tw|::TermNode],
+    len: u32,
+    dom: u32,
+    body: u32,
+    rem: u32
+) -> ChainResult
+    terminates by rem
+    crashes? Trap
+{
+    transition rem == 0u32 {
+        true -> ChainResult { handle: body, next_len: len },
+        _ -> {
+            let step: |tw|::TermOpResult = push_term(
+                terms,
+                len,
+                |tw|::TermNode {
+                    tag: |tw|::TERM_LAMBDA,
+                    payload: 0u32,
+                    c0: dom,
+                    c1: body,
+                    c2: 0u32,
+                    c3: 0u32
+                }
+            );
+            build_lambda_chain(terms, step.next_len, dom, step.handle, rem - 1u32)
+        }
+    }
+}
+
+// Positive & fail-closed negative twins for unbounded slice walkers scaling past
+// `SEQ_MAX_ACTIVE = 64` and `SEQ_MAX_COMPLETE = 128`.
+public machine test_slice_walkers_beyond_legacy_caps(
+    bufs: @mutable SeqTestBufs
+)
+    satisfies StructuralEqualityTests::run
+    crashes? Trap
+{
+    mutable terms: [|tw|::TermNode; 448];
+    mutable pending: [|seq|::PendingEntry; 320];
+    mutable active: [|seq|::PairKey; 160];
+    mutable complete: [|seq|::ShiftedKey; 320];
+
+    let r_two: |tw|::TermOpResult = push_term(
+        @mutable terms[..],
+        0u32,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_v0: |tw|::TermOpResult = push_term(
+        @mutable terms[..],
+        r_two.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_v140: |tw|::TermOpResult = push_term(
+        @mutable terms[..],
+        r_v0.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 140u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_v142: |tw|::TermOpResult = push_term(
+        @mutable terms[..],
+        r_v140.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 142u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_leaf_a: |tw|::TermOpResult = push_term(
+        @mutable terms[..],
+        r_v142.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: r_v0.handle,
+            c1: r_v140.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_leaf_b_eq: |tw|::TermOpResult = push_term(
+        @mutable terms[..],
+        r_leaf_a.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: r_v0.handle,
+            c1: r_v140.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_leaf_c_shift2: |tw|::TermOpResult = push_term(
+        @mutable terms[..],
+        r_leaf_b_eq.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: r_v0.handle,
+            c1: r_v142.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+
+    let chain_a: ChainResult = build_lambda_chain(@mutable terms[..], r_leaf_c_shift2.next_len, r_two.handle, r_leaf_a.handle, 140u32);
+    let chain_b_eq: ChainResult = build_lambda_chain(@mutable terms[..], chain_a.next_len, r_two.handle, r_leaf_b_eq.handle, 140u32);
+    let chain_c_shift2: ChainResult = build_lambda_chain(@mutable terms[..], chain_b_eq.next_len, r_two.handle, r_leaf_c_shift2.handle, 140u32);
+    let total_len: u32 = chain_c_shift2.next_len;
+
+    // Positive: > 128 distinct pairs and > 64 active binder depth succeed via slice walkers.
+    assert_check(|seq|::seq_structurally_equal_dag_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_b_eq.handle,
+        @mutable pending[..],
+        @mutable complete[..],
+        1024u64
+    ));
+    assert_check(|seq|::seq_structurally_equal_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_b_eq.handle,
+        @mutable pending[..],
+        @mutable active[..],
+        @mutable complete[..],
+        1024u64
+    ));
+    assert_check(|seq|::seq_structurally_equal_shifted_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_c_shift2.handle,
+        2u32,
+        @mutable pending[..],
+        @mutable active[..],
+        @mutable complete[..],
+        1024u64
+    ));
+
+    // Negative twins: wrong shift, unshifted mismatch, and legacy 64-entry active cap overflow.
+    assert_check(!|seq|::seq_structurally_equal_shifted_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_c_shift2.handle,
+        1u32,
+        @mutable pending[..],
+        @mutable active[..],
+        @mutable complete[..],
+        1024u64
+    ));
+    assert_check(!|seq|::seq_structurally_equal_dag_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_c_shift2.handle,
+        @mutable pending[..],
+        @mutable complete[..],
+        1024u64
+    ));
+    assert_check(!|seq|::seq_structurally_equal(@terms[..], total_len, @bufs.levels[..], 0u32, chain_a.handle, chain_b_eq.handle, @mutable bufs.scratch));
+
+    // Fail-closed negative twins: undersized complete/active/pending slices and exhausted max_steps.
+    assert_check(!|seq|::seq_structurally_equal_dag_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_b_eq.handle,
+        @mutable pending[..],
+        @mutable complete[0u64..128u64],
+        1024u64
+    ));
+    assert_check(!|seq|::seq_structurally_equal_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_b_eq.handle,
+        @mutable pending[..],
+        @mutable active[0u64..64u64],
+        @mutable complete[..],
+        1024u64
+    ));
+    assert_check(!|seq|::seq_structurally_equal_dag_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_b_eq.handle,
+        @mutable pending[0u64..0u64],
+        @mutable complete[..],
+        1024u64
+    ));
+    assert_check(!|seq|::seq_structurally_equal_shifted_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_c_shift2.handle,
+        2u32,
+        @mutable pending[0u64..0u64],
+        @mutable active[..],
+        @mutable complete[..],
+        1024u64
+    ));
+    assert_check(!|seq|::seq_structurally_equal_dag_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_b_eq.handle,
+        @mutable pending[..],
+        @mutable complete[..],
+        100u64
+    ));
+    assert_check(!|seq|::seq_structurally_equal_shifted_slice(
+        @terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        chain_a.handle,
+        chain_c_shift2.handle,
+        2u32,
+        @mutable pending[..],
+        @mutable active[..],
+        @mutable complete[..],
+        100u64
+    ));
+}
