@@ -1803,3 +1803,100 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
         }
     }
 }
+
+public machine test_seed_reconstruction_unbounded_over_64(
+    _bufs: @mutable OuTestBufs
+)
+    satisfies OptimizationUnitTests::run
+    crashes? Trap
+{
+    // 80 blocks (1 op each), 80 entry claims (reversed order), 80 operations (> legacy MAX_SEED_ENTRIES = 64).
+    mutable blocks: [|sc|::SeedBlockInput; 80];
+    mutable claims: [|sc|::SeedEntryClaim; 80];
+    mutable ops: [|sc|::SeedOperationPlace; 80];
+    init_80(@mutable blocks[..], @mutable claims[..], @mutable ops[..], 0u64);
+
+    let empty_u64: [u64; 0] = [];
+    mutable places_out: [u64; 200];
+    mutable claims_out: [u64; 80];
+    mutable links_out: [|sc|::SeedNodeEffectLink; 80];
+
+    let ok_sum: |sc|::SeedFunctionSummary = |ou_ep|::ou_reconstruct_function_seed_with_scratch(
+        777u64,
+        4u64,
+        @blocks[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        true,
+        9999u64,
+        @claims[..],
+        @ops[..],
+        @mutable places_out[..],
+        @mutable claims_out[..],
+        @mutable links_out[..]
+    );
+    require_ok(ok_sum.status == |sc|::SEED_OK && ok_sum.effect_token_end == 80u64 && ok_sum.node_count == 80u64 && ok_sum.fact_count == 80u64
+        && ok_sum.entry_claim_count == 80u64 && ok_sum.declared_place_count == 81u64 && claims_out[0u64] == 5000u64 && claims_out[79u64] == 5079u64
+        && places_out[0u64] == 1000u64 && places_out[79u64] == 1079u64 && places_out[80u64] == 9999u64 && links_out[79u64].effect_input == 79u64
+        && links_out[79u64].effect_output == 80u64);
+
+    // Negative twin 1: undersized entry_claims_out fails closed with SEED_ERR_CAPACITY_EXCEEDED.
+    let small_claims: |sc|::SeedFunctionSummary = |ou_ep|::ou_reconstruct_function_seed_with_scratch(
+        777u64,
+        4u64,
+        @blocks[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        true,
+        9999u64,
+        @claims[..],
+        @ops[..],
+        @mutable places_out[..],
+        @mutable claims_out[0u64..64u64],
+        @mutable links_out[..]
+    );
+    require_ok(small_claims.status == |sc|::SEED_ERR_CAPACITY_EXCEEDED);
+
+    // Negative twin 2: undersized effect_links_out fails closed with SEED_ERR_CAPACITY_EXCEEDED.
+    let small_links: |sc|::SeedFunctionSummary = |ou_ep|::ou_reconstruct_function_seed_with_scratch(
+        777u64,
+        4u64,
+        @blocks[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        true,
+        9999u64,
+        @claims[..],
+        @ops[..],
+        @mutable places_out[..],
+        @mutable claims_out[..],
+        @mutable links_out[0u64..64u64]
+    );
+    require_ok(small_links.status == |sc|::SEED_ERR_CAPACITY_EXCEEDED);
+
+    machine init_80(
+        blocks: @mutable [|sc|::SeedBlockInput],
+        claims: @mutable [|sc|::SeedEntryClaim],
+        ops: @mutable [|sc|::SeedOperationPlace],
+        i: u64
+    )
+        requires
+        blocks.length == 80u64 && claims.length == 80u64 && ops.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+    {
+        match i < 80u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 79u64 - i;
+                blocks[i] = |sc|::SeedBlockInput {
+                    block_id: 10u64 + i,
+                    parameter_count: 1u64,
+                    operation_count: 1u64
+                };
+                claims[i] = |sc|::SeedEntryClaim { input_place: 1000u64 + rev, claim_id: 5000u64 + rev };
+                ops[i] = |sc|::SeedOperationPlace { place_id: 1000u64 + i, has_obligation: true };
+                init_80(blocks, claims, ops, i + 1u64)
+            }
+        }
+    }
+}

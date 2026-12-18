@@ -311,7 +311,7 @@ machine append_u64_slice(
         true ->
             match written_count < target.length {
                 true -> {
-                    target[written_count] = source[source_index];
+                    target [written_count] = source[source_index];
                     append_u64_slice(target, source, source_index + 1u64, written_count + 1u64)
                 },
                 false -> AppendOutcome {
@@ -464,9 +464,11 @@ machine chain_all_blocks(
     node_count: u64,
     effect_token: u64
 ) -> EffectChainOutcome
-    requires block_index <= blocks.length && node_count <= links.length && effect_token <= links.length
+    requires block_index <=
+    blocks.length && node_count <= links.length && effect_token <= links.length
     ensures result.next_node_count <= links.length && result.next_effect_token <= links.length
-    terminates by blocks.length - block_index
+    terminates by
+    blocks.length - block_index
 {
     transition block_index < blocks.length {
         true -> {
@@ -520,7 +522,9 @@ machine chain_all_blocks(
 machine seed_error(
     status: u8,
     offending_id: u64
-) -> SeedFunctionSummary {
+) -> SeedFunctionSummary
+    ensures result.declared_place_count == 0u64 && result.entry_claim_count == 0u64 && result.node_count == 0u64
+{
     SeedFunctionSummary {
         status: status,
         offending_id: offending_id,
@@ -532,9 +536,9 @@ machine seed_error(
     }
 }
 
-// Reconstructs a function optimization seed from normalized block, parameter,
-// entry-claim, and operation summaries (`construction.rs::reconstruct_psi_optimization_function_seed`).
-public machine reconstruct_function_seed(
+// Reconstructs a function optimization seed into caller-owned slices with no
+// fixed 64-entry cap (`construction.rs::reconstruct_psi_optimization_function_seed`).
+public machine reconstruct_function_seed_with_scratch(
     machine_id: u64,
     function_parameter_count: u64,
     blocks: @[SeedBlockInput],
@@ -544,8 +548,14 @@ public machine reconstruct_function_seed(
     structural_result_place: u64,
     entry_claims: @[SeedEntryClaim],
     operations: @[SeedOperationPlace],
-    output: @mutable SeedOutputBuffers
-) -> SeedFunctionSummary {
+    declared_places_out: @mutable [u64],
+    entry_claims_out: @mutable [u64],
+    effect_links_out: @mutable [SeedNodeEffectLink]
+) -> SeedFunctionSummary
+    ensures result.declared_place_count <= declared_places_out.length
+    ensures result.entry_claim_count <= entry_claims_out.length
+    ensures result.node_count <= effect_links_out.length
+{
     match blocks.length == 0u64 {
         true -> seed_error(SEED_ERR_MISSING_BLOCKS, machine_id),
         false -> {
@@ -559,25 +569,20 @@ public machine reconstruct_function_seed(
                     match function_parameter_count > MAX_U32_INDEX {
                         true -> seed_error(SEED_ERR_PARAM_INDEX_OVERFLOW, machine_id),
                         false ->
-                            match entry_claims.length > MAX_SEED_ENTRIES {
+                            match entry_claims.length > entry_claims_out.length {
                                 true -> seed_error(SEED_ERR_CAPACITY_EXCEEDED, machine_id),
                                 false -> {
-                                    let chained: EffectChainOutcome = chain_all_blocks(@mutable output.effect_links[..], blocks, 0u64, 0u64, 0u64);
+                                    let chained: EffectChainOutcome = chain_all_blocks(effect_links_out, blocks, 0u64, 0u64, 0u64);
                                     match chained.status != SEED_OK {
                                         true -> seed_error(chained.status, machine_id),
                                         false -> {
-                                            let step_params: AppendOutcome = append_u64_slice(
-                                                @mutable output.declared_places[..],
-                                                structural_parameter_places,
-                                                0u64,
-                                                0u64
-                                            );
+                                            let step_params: AppendOutcome = append_u64_slice(declared_places_out, structural_parameter_places, 0u64, 0u64);
                                             match step_params.status != SEED_OK {
                                                 true -> seed_error(step_params.status, machine_id),
                                                 false -> {
                                                     let step_claims: AppendOutcome = append_entry_claim_inputs(
-                                                        @mutable output.declared_places[..],
-                                                        @mutable output.entry_claims[..],
+                                                        declared_places_out,
+                                                        entry_claims_out,
                                                         entry_claims,
                                                         0u64,
                                                         step_params.next_count
@@ -587,9 +592,9 @@ public machine reconstruct_function_seed(
                                                         false -> {
                                                             let step_result: AppendOutcome = match has_structural_result {
                                                                 true ->
-                                                                    match step_claims.next_count < MAX_SEED_ENTRIES {
+                                                                    match step_claims.next_count < declared_places_out.length {
                                                                         true -> {
-                                                                            output.declared_places[step_claims.next_count] = structural_result_place;
+                                                                            declared_places_out[step_claims.next_count] = structural_result_place;
                                                                             AppendOutcome { status: SEED_OK, next_count: step_claims.next_count + 1u64 }
                                                                         },
                                                                         false ->
@@ -604,7 +609,7 @@ public machine reconstruct_function_seed(
                                                                 true -> seed_error(step_result.status, machine_id),
                                                                 false -> {
                                                                     let step_block_params: AppendOutcome = append_u64_slice(
-                                                                        @mutable output.declared_places[..],
+                                                                        declared_places_out,
                                                                         block_structural_parameter_places,
                                                                         0u64,
                                                                         step_result.next_count
@@ -613,7 +618,7 @@ public machine reconstruct_function_seed(
                                                                         true -> seed_error(step_block_params.status, machine_id),
                                                                         false -> {
                                                                             let step_ops: OperationScanOutcome = append_operation_places_and_facts(
-                                                                                @mutable output.declared_places[..],
+                                                                                declared_places_out,
                                                                                 operations,
                                                                                 0u64,
                                                                                 step_block_params.next_count,
@@ -623,11 +628,11 @@ public machine reconstruct_function_seed(
                                                                                 true -> seed_error(step_ops.status, machine_id),
                                                                                 false -> {
                                                                                     let unique_places: u64 = sort_and_dedup_u64_prefix(
-                                                                                        @mutable output.declared_places[..],
+                                                                                        declared_places_out,
                                                                                         step_ops.place_count
                                                                                     );
                                                                                     let unique_claims: u64 = sort_and_dedup_u64_prefix(
-                                                                                        @mutable output.entry_claims[..],
+                                                                                        entry_claims_out,
                                                                                         entry_claims.length
                                                                                     );
                                                                                     SeedFunctionSummary {
@@ -657,4 +662,33 @@ public machine reconstruct_function_seed(
             }
         }
     }
+}
+
+// Reconstructs a function optimization seed into the fixed 64-entry output buffer.
+public machine reconstruct_function_seed(
+    machine_id: u64,
+    function_parameter_count: u64,
+    blocks: @[SeedBlockInput],
+    structural_parameter_places: @[u64],
+    block_structural_parameter_places: @[u64],
+    has_structural_result: bool,
+    structural_result_place: u64,
+    entry_claims: @[SeedEntryClaim],
+    operations: @[SeedOperationPlace],
+    output: @mutable SeedOutputBuffers
+) -> SeedFunctionSummary {
+    reconstruct_function_seed_with_scratch(
+        machine_id,
+        function_parameter_count,
+        blocks,
+        structural_parameter_places,
+        block_structural_parameter_places,
+        has_structural_result,
+        structural_result_place,
+        entry_claims,
+        operations,
+        @mutable output.declared_places[..],
+        @mutable output.entry_claims[..],
+        @mutable output.effect_links[..]
+    )
 }
