@@ -1291,8 +1291,6 @@ public machine replace_inline_refinement_slot(
 }
 
 public const NO_RPO_POSITION: u64 = 18446744073709551615u64;
-const SR_HEAP_MAX_ROOT: u64 = 4611686018427387903u64;
-
 public data RpoWorklistCounts [copy] {
     current_len: u64;
     next_len: u64;
@@ -1306,24 +1304,23 @@ public data RpoPopOutcome [copy] {
 
 machine min_heap_sift_up_u64(
     heap: @mutable [u64],
-    child: u64,
-    fuel: u64
+    child_index: u64
 )
-    requires child < heap.length
-    terminates by fuel
+    requires child_index < heap.length
+    terminates by child_index
 {
-    transition fuel == 0u64 || child == 0u64 {
+    transition child_index == 0u64 {
         true -> {},
         false -> {
-            let parent: u64 = (child - 1u64) / 2u64;
-            let child_val: u64 = heap[child];
-            let parent_val: u64 = heap[parent];
-            match child_val < parent_val {
+            let parent_index: u64 = (child_index - 1u64) / 2u64;
+            let child_val: u64 = heap[child_index];
+            let parent_val: u64 = heap[parent_index];
+            transition parent_index < child_index && child_val < parent_val {
                 false -> {},
                 true -> {
-                    heap[child] = parent_val;
-                    heap[parent] = child_val;
-                    min_heap_sift_up_u64(heap, parent, fuel - 1u64)
+                    heap[child_index] = parent_val;
+                    heap[parent_index] = child_val;
+                    min_heap_sift_up_u64(heap, parent_index)
                 }
             }
         }
@@ -1332,50 +1329,38 @@ machine min_heap_sift_up_u64(
 
 machine min_heap_sift_down_u64(
     heap: @mutable [u64],
-    heap_len: u64,
-    root: u64,
-    fuel: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= heap.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= heap.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel == 0u64 {
-        true -> {},
-        false ->
-            match root <= SR_HEAP_MAX_ROOT {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let smallest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match heap[right_child] < heap[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - smallest_child < heap_size - root_index && heap[smallest_child] < heap[root_index] {
                 false -> {},
                 true -> {
-                    let doubled: u64 = root + root;
-                    let left: u64 = doubled + 1u64;
-                    transition left < heap_len {
-                        false -> {},
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let smallest_after_left: u64 = match heap[left] < heap[root] {
-                                true -> left,
-                                false -> root
-                            };
-                            let smallest: u64 = match right < heap_len {
-                                false -> smallest_after_left,
-                                true ->
-                                    match heap[right] < heap[smallest_after_left] {
-                                        true -> right,
-                                        false -> smallest_after_left
-                                    }
-                            };
-                            match smallest == root {
-                                true -> {},
-                                false -> {
-                                    let tmp: u64 = heap[root];
-                                    heap[root] = heap[smallest];
-                                    heap[smallest] = tmp;
-                                    min_heap_sift_down_u64(heap, heap_len, smallest, fuel - 1u64)
-                                }
-                            }
-                        }
-                    }
+                    let saved_value: u64 = heap[root_index];
+                    heap[root_index] = heap[smallest_child];
+                    heap[smallest_child] = saved_value;
+                    min_heap_sift_down_u64(heap, heap_size, smallest_child)
                 }
             }
+        }
     }
 }
 
@@ -1415,7 +1400,7 @@ public machine schedule_rpo_worklist_block(
                                         false -> {
                                             in_current_pass[target_pos] = true;
                                             current_pass[counts.current_len] = target_pos;
-                                            min_heap_sift_up_u64(current_pass, counts.current_len, 64u64);
+                                            min_heap_sift_up_u64(current_pass, counts.current_len);
                                             RpoWorklistCounts {
                                                 current_len: counts.current_len + 1u64,
                                                 next_len: counts.next_len
@@ -1601,7 +1586,7 @@ public machine advance_rpo_worklist_pass(
                             false -> {
                                 in_current_pass[rpo_pos] = true;
                                 current_pass[cur_len] = rpo_pos;
-                                min_heap_sift_up_u64(current_pass, cur_len, 64u64);
+                                min_heap_sift_up_u64(current_pass, cur_len);
                                 cur_len + 1u64
                             }
                         }
@@ -1629,7 +1614,7 @@ public machine pop_min_rpo_worklist_block(
             match last_idx > 0u64 {
                 true -> {
                     current_pass[0u64] = current_pass[last_idx];
-                    min_heap_sift_down_u64(current_pass, last_idx, 0u64, 64u64);
+                    min_heap_sift_down_u64(current_pass, last_idx, 0u64);
                 },
                 false -> {}
             };

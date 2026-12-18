@@ -334,34 +334,35 @@ machine ready_heap_push(
 
 machine ready_heap_sift_down(
     ready_heap: @mutable [u64],
-    heap_count: u64,
-    node_index: u64,
-    remaining_steps: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_count <= ready_heap.length && node_index <= heap_count
-    terminates by remaining_steps
+    requires heap_size <= ready_heap.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition remaining_steps > 0u64 && node_index < heap_count && node_index <= 0xffffffffu64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
-        _ -> {
-            let left_child: u64 = 2u64 * node_index + 1u64;
-            match left_child < heap_count {
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let smallest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match ready_heap[right_child] < ready_heap[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - smallest_child < heap_size - root_index && ready_heap[smallest_child] < ready_heap[root_index] {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let smallest_child: u64 = match right_child < heap_count && ready_heap[right_child] < ready_heap[left_child] {
-                        true -> right_child,
-                        _ -> left_child
-                    };
-                    match ready_heap[smallest_child] < ready_heap[node_index] {
-                        true -> {
-                            let parent_value: u64 = ready_heap[node_index];
-                            ready_heap[node_index] = ready_heap[smallest_child];
-                            ready_heap[smallest_child] = parent_value;
-                            ready_heap_sift_down(ready_heap, heap_count, smallest_child, remaining_steps - 1u64)
-                        },
-                        _ -> {}
-                    }
+                    let parent_value: u64 = ready_heap[root_index];
+                    ready_heap[root_index] = ready_heap[smallest_child];
+                    ready_heap[smallest_child] = parent_value;
+                    ready_heap_sift_down(ready_heap, heap_size, smallest_child)
                 }
             }
         }
@@ -387,7 +388,7 @@ machine ready_heap_pop_unselected(
             match next_heap_count > 0u64 {
                 true -> {
                     ready_heap[0u64] = ready_heap[next_heap_count];
-                    ready_heap_sift_down(ready_heap, next_heap_count, 0u64, next_heap_count);
+                    ready_heap_sift_down(ready_heap, next_heap_count, 0u64);
                 },
                 _ -> {}
             };
