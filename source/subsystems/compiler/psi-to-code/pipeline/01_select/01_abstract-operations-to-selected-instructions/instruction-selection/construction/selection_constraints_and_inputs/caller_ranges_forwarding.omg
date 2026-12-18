@@ -296,7 +296,7 @@ public machine forwarding_record(
                 false -> {
                     match inputs.length > 1u64 {
                         true -> {
-                            sort_join_inputs(join_scratch, inputs.length, 1u64);
+                            sort_join_inputs(join_scratch, inputs.length);
                         },
                         false -> {}
                     };
@@ -405,47 +405,100 @@ public machine forwarding_record(
     }
 
     machine sort_join_inputs(
-        arr: @mutable [|cr|::JoinSiteInput],
-        n: u64,
-        i: u64
+        values: @mutable [|cr|::JoinSiteInput],
+        count: u64
     )
-        requires n <= arr.length && i <= n
-        terminates by n - i
+        requires count <= values.length
         reaches none
     {
-        match i >= n {
+        transition count <= 1u64 {
             true -> {},
             false -> {
-                let key: |cr|::JoinSiteInput = arr[i];
-                shift_join_input(arr, key, i);
-                sort_join_inputs(arr, n, i + 1u64)
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_max_heap(values, count, last_parent);
+                drain_max_heap(values, count);
             }
         }
-    }
 
-    machine shift_join_input(
-        arr: @mutable [|cr|::JoinSiteInput],
-        key: |cr|::JoinSiteInput,
-        pos: u64
-    )
-        requires pos < arr.length
-        terminates by pos
-        reaches none
-    {
-        match pos == 0u64 {
-            true -> {
-                arr[0u64] = key;
-            },
-            false ->
-                match site_lt(key.site, arr[pos - 1u64].site) {
-                    true -> {
-                        arr[pos] = arr[pos - 1u64];
-                        shift_join_input(arr, key, pos - 1u64)
-                    },
-                    false -> {
-                        arr[pos] = key;
+        machine sift_down(
+            heap: @mutable [|cr|::JoinSiteInput],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by remaining_depth
+            reaches none
+        {
+            transition remaining_depth > 0u64 {
+                false -> {},
+                true -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    match root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match site_lt(heap[left_child].site, heap[right_child].site) {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            match site_lt(heap[root_index].site, heap[largest_child].site) {
+                                true -> {
+                                    let saved: |cr|::JoinSiteInput = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = saved;
+                                    sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
                     }
                 }
+            }
+        }
+
+        machine build_max_heap(
+            heap: @mutable [|cr|::JoinSiteInput],
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
+            reaches none
+        {
+            sift_down(heap, heap_size, parent_index, 64u64);
+            transition parent_index > 0u64 {
+                false -> {},
+                true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_max_heap(
+            heap: @mutable [|cr|::JoinSiteInput],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length && heap_size >= 1u64
+            terminates by heap_size
+            reaches none
+        {
+            transition heap_size > 1u64 {
+                false -> {},
+                true -> {
+                    let next_size: u64 = heap_size - 1u64;
+                    let saved: |cr|::JoinSiteInput = heap[0u64];
+                    heap[0u64] = heap[next_size];
+                    heap[next_size] = saved;
+                    sift_down(heap, next_size, 0u64, 64u64);
+                    drain_max_heap(heap, next_size)
+                }
+            }
         }
     }
 }
@@ -464,7 +517,7 @@ public machine forwarding_block_callers(
     let raw_count: u64 = collect(edges, edges_len, out_machines, 0u64, 0u64);
     match raw_count > 1u64 {
         true -> {
-            sort_u64(out_machines, raw_count, 1u64);
+            sort_u64(out_machines, raw_count);
         },
         false -> {}
     };
@@ -496,47 +549,100 @@ public machine forwarding_block_callers(
     }
 
     machine sort_u64(
-        arr: @mutable [u64],
-        n: u64,
-        i: u64
+        values: @mutable [u64],
+        count: u64
     )
-        requires n <= arr.length && i <= n
-        terminates by n - i
+        requires count <= values.length
         reaches none
     {
-        match i >= n {
+        transition count <= 1u64 {
             true -> {},
             false -> {
-                let key: u64 = arr[i];
-                shift_u64(arr, key, i);
-                sort_u64(arr, n, i + 1u64)
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_max_heap(values, count, last_parent);
+                drain_max_heap(values, count);
             }
         }
-    }
 
-    machine shift_u64(
-        arr: @mutable [u64],
-        key: u64,
-        pos: u64
-    )
-        requires pos < arr.length
-        terminates by pos
-        reaches none
-    {
-        match pos == 0u64 {
-            true -> {
-                arr[0u64] = key;
-            },
-            false ->
-                match arr[pos - 1u64] > key {
-                    true -> {
-                        arr[pos] = arr[pos - 1u64];
-                        shift_u64(arr, key, pos - 1u64)
-                    },
-                    false -> {
-                        arr[pos] = key;
+        machine sift_down(
+            heap: @mutable [u64],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by remaining_depth
+            reaches none
+        {
+            transition remaining_depth > 0u64 {
+                false -> {},
+                true -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    match root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match heap[left_child] < heap[right_child] {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            match heap[root_index] < heap[largest_child] {
+                                true -> {
+                                    let saved: u64 = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = saved;
+                                    sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
                     }
                 }
+            }
+        }
+
+        machine build_max_heap(
+            heap: @mutable [u64],
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
+            reaches none
+        {
+            sift_down(heap, heap_size, parent_index, 64u64);
+            transition parent_index > 0u64 {
+                false -> {},
+                true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_max_heap(
+            heap: @mutable [u64],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length && heap_size >= 1u64
+            terminates by heap_size
+            reaches none
+        {
+            transition heap_size > 1u64 {
+                false -> {},
+                true -> {
+                    let next_size: u64 = heap_size - 1u64;
+                    let saved: u64 = heap[0u64];
+                    heap[0u64] = heap[next_size];
+                    heap[next_size] = saved;
+                    sift_down(heap, next_size, 0u64, 64u64);
+                    drain_max_heap(heap, next_size)
+                }
+            }
         }
     }
 
@@ -1412,7 +1518,7 @@ public machine forwarding_resolve(
                     let count: u64 = collect_changes(@entries[..], n_ents, out_changes, 0u64, 0u64);
                     match count > 1u64 {
                         true -> {
-                            sort_changes(out_changes, count, 1u64);
+                            sort_changes(out_changes, count);
                         },
                         false -> {}
                     };
@@ -1519,47 +1625,100 @@ public machine forwarding_resolve(
     }
 
     machine sort_changes(
-        arr: @mutable [ForwardingChange],
-        n: u64,
-        i: u64
+        values: @mutable [ForwardingChange],
+        count: u64
     )
-        requires n <= arr.length && i <= n
-        terminates by n - i
+        requires count <= values.length
         reaches none
     {
-        match i >= n {
+        transition count <= 1u64 {
             true -> {},
             false -> {
-                let key: ForwardingChange = arr[i];
-                shift_change(arr, key, i);
-                sort_changes(arr, n, i + 1u64)
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_max_heap(values, count, last_parent);
+                drain_max_heap(values, count);
             }
         }
-    }
 
-    machine shift_change(
-        arr: @mutable [ForwardingChange],
-        key: ForwardingChange,
-        pos: u64
-    )
-        requires pos < arr.length
-        terminates by pos
-        reaches none
-    {
-        match pos == 0u64 {
-            true -> {
-                arr[0u64] = key;
-            },
-            false ->
-                match param_lt(key.parameter, arr[pos - 1u64].parameter) {
-                    true -> {
-                        arr[pos] = arr[pos - 1u64];
-                        shift_change(arr, key, pos - 1u64)
-                    },
-                    false -> {
-                        arr[pos] = key;
+        machine sift_down(
+            heap: @mutable [ForwardingChange],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by remaining_depth
+            reaches none
+        {
+            transition remaining_depth > 0u64 {
+                false -> {},
+                true -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    match root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match param_lt(heap[left_child].parameter, heap[right_child].parameter) {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            match param_lt(heap[root_index].parameter, heap[largest_child].parameter) {
+                                true -> {
+                                    let saved: ForwardingChange = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = saved;
+                                    sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
                     }
                 }
+            }
+        }
+
+        machine build_max_heap(
+            heap: @mutable [ForwardingChange],
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
+            reaches none
+        {
+            sift_down(heap, heap_size, parent_index, 64u64);
+            transition parent_index > 0u64 {
+                false -> {},
+                true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_max_heap(
+            heap: @mutable [ForwardingChange],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length && heap_size >= 1u64
+            terminates by heap_size
+            reaches none
+        {
+            transition heap_size > 1u64 {
+                false -> {},
+                true -> {
+                    let next_size: u64 = heap_size - 1u64;
+                    let saved: ForwardingChange = heap[0u64];
+                    heap[0u64] = heap[next_size];
+                    heap[next_size] = saved;
+                    sift_down(heap, next_size, 0u64, 64u64);
+                    drain_max_heap(heap, next_size)
+                }
+            }
         }
     }
 }
