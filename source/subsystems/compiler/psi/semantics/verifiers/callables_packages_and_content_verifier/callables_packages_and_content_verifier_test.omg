@@ -2393,3 +2393,640 @@ public machine test_cluster1_stage6_10_caller_and_boundary_slices(
     require_true(base_ok);
     test_c1_stage6_10_caller_and_boundary_slices(@base);
 }
+
+// ---------- Cluster 2 Unbounded Slice-Stage Helpers & Tests ----------
+
+machine init_catalog_witness_pool_and_types(
+    types: @mutable [|package_catalog|::TypeMeta],
+    witness_ids: @mutable [u64],
+    opened_witnesses: @mutable [u64],
+    subst_pairs: @mutable [|package_catalog|::TypePair],
+    count: u64,
+    idx: u64
+)
+    requires count <= 32u64
+    requires count + 2u64 <= types.length
+    requires count + 1u64 <= witness_ids.length
+    requires count <= opened_witnesses.length
+    requires count <= subst_pairs.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let wid: u64 = 200u64 + idx;
+            types[2u64 + idx] = |package_catalog|::TypeMeta {
+                id: wid,
+                shape_kind: |package_catalog|::SHAPE_OPAQUE,
+                has_cleanup: false,
+                has_requires: false
+            };
+            witness_ids[1u64 + idx] = wid;
+            opened_witnesses[idx] = wid;
+            subst_pairs[idx] = |package_catalog|::TypePair { formal: wid, actual: wid };
+            init_catalog_witness_pool_and_types(types, witness_ids, opened_witnesses, subst_pairs, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_catalog_projected_sites(
+    sites: @mutable [|package_catalog|::PackageSiteRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= 64u64
+    requires count <= sites.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            sites[idx] = |package_catalog|::PackageSiteRow {
+                machine_id: 1u64,
+                operation_id: 5u64 + idx,
+                event_kind: |package_catalog|::EVENT_PROJECT,
+                opening_index: 0u64,
+                projected_kind: |package_catalog|::PROJ_OWNER,
+                projected_id: 1u64 + idx
+            };
+            init_catalog_projected_sites(sites, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_supply_service_chain(
+    services: @mutable [|supply_services|::ServiceDeclRow],
+    edges: @mutable [|supply_services|::CallEdgeRow],
+    initial_rows: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 16u64
+    requires count <= services.length
+    requires count - 1u64 <= edges.length
+    requires count <= initial_rows.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let pmask: u64 = match idx == 0u64 {
+                true -> 0u64,
+                false -> 1u64 << (idx - 1u64)
+            };
+            services[idx] = |supply_services|::ServiceDeclRow { service_id: (idx + 1u64) as u32, parents_mask: pmask };
+            initial_rows[idx] = (1u64 << (idx + 1u64)) - 1u64;
+            match idx + 1u64 < count {
+                true -> {
+                    edges[idx] = |supply_services|::CallEdgeRow { caller_idx: idx, callee_idx: idx + 1u64 };
+                },
+                false -> {}
+            };
+            init_supply_service_chain(services, edges, initial_rows, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_supply_owned_chain(
+    nodes: @mutable [|supply_owned|::OwnedOriginNode],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 32u64
+    requires count <= nodes.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> {
+                    nodes[idx] = |supply_owned|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 77u64 };
+                },
+                false -> {
+                    nodes[idx] = |supply_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: idx };
+                }
+            };
+            init_supply_owned_chain(nodes, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
+    scratch: @mutable |refusals|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap
+{
+    let base: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
+    let base_ok: bool = match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@base, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(base_ok);
+
+    // 20 distinct opened witnesses (> 16 legacy cap), 36 projected sites (> 32 legacy cap),
+    // and domain_bit 68 with 70 domains (> 64 legacy u64 bitmask cap).
+    mutable cat_types: [|package_catalog|::TypeMeta; 22];
+    cat_types[0u64] = base.catalog_types[0u64];
+    cat_types[1u64] = base.catalog_types[1u64];
+    mutable cat_witness_ids: [u64; 21];
+    cat_witness_ids[0u64] = 100u64;
+    mutable cat_opened: [u64; 20];
+    mutable cat_subst: [|package_catalog|::TypePair; 20];
+    init_catalog_witness_pool_and_types(@mutable cat_types[..], @mutable cat_witness_ids[..], @mutable cat_opened[..], @mutable cat_subst[..], 20u64, 0u64);
+
+    let cat_schemas: [|package_catalog|::PackageSchemaRow; 1] = [base.catalog_schemas[0u64]];
+    let cat_openings: [|package_catalog|::PackageOpeningRow; 1] = [base.catalog_openings[0u64]];
+    mutable cat_sites: [|package_catalog|::PackageSiteRow; 36];
+    init_catalog_projected_sites(@mutable cat_sites[..], 36u64, 0u64);
+    let cat_ops: [|package_catalog|::OperationCheckRow; 1] = [base.catalog_op_checks[0u64]];
+
+    mutable bound_pub: [u64; 20];
+    mutable bound_act: [u64; 20];
+    mutable proj_mach: [u64; 36];
+    mutable proj_kind: [u8; 36];
+    mutable proj_id: [u64; 36];
+    mutable active_pub: [bool; 4];
+    mutable fp_work: [|package_field_paths|::WorkFrame; 8];
+    mutable fp_pairs: [|package_field_paths|::PathPair; 8];
+    mutable fp_pool: [|package_field_paths|::PathSeg; 16];
+    let array_quals: [|package_field_paths|::ProjectedQual; 1] = [|package_field_paths|::ProjectedQual { starts_with_fixed_index: false, fixed_index: 0u64, domain_bit: 68u64 }];
+    mutable common_dom: [bool; 70];
+    mutable index_dom: [bool; 70];
+
+    let cfg: |packages_and_supply_verifier|::PackageCatalogConstructionPathsScalarConfig = |packages_and_supply_verifier|::PackageCatalogConstructionPathsScalarConfig {
+        construction_schema_witness_count: base.construction_schema_witness_count,
+        construction_machine_id: base.construction_machine_id,
+        construction_checked_store: base.construction_checked_store,
+        field_path_actual_id: base.field_path_actual_id,
+        field_path_public_id: base.field_path_public_id,
+        field_path_array_len: base.field_path_array_len,
+        field_path_domain_count: 70u64
+    };
+
+    let ok_res: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_catalog_construction_and_paths_slices(
+        @cfg,
+        @cat_types[..],
+        @cat_schemas[..],
+        @cat_openings[..],
+        @cat_sites[..],
+        @cat_witness_ids[..],
+        @cat_opened[..],
+        @cat_subst[..],
+        @mutable bound_pub[..],
+        @mutable bound_act[..],
+        @cat_ops[..],
+        @mutable proj_mach[..],
+        @mutable proj_kind[..],
+        @mutable proj_id[..],
+        @base.construction_witnesses[0u64..1u64],
+        @base.construction_witness_resolved[0u64..1u64],
+        @base.construction_abstract_types[0u64..1u64],
+        @base.construction_openings[0u64..1u64],
+        @base.construction_declared_fields[0u64..1u64],
+        @base.construction_supplied_inits[0u64..1u64],
+        @base.field_path_types[0u64..2u64],
+        @base.field_path_fields[0u64..1u64],
+        @mutable active_pub[..],
+        @mutable fp_work[..],
+        @mutable fp_pairs[..],
+        @mutable fp_pool[..],
+        @array_quals[..],
+        @mutable common_dom[..],
+        @mutable index_dom[..]
+    );
+    let ok_adm: bool = match ok_res {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(ok_adm);
+
+    // Negative twin: undersized witness-substitution scratch (16 < 20) fails closed.
+    let small_subst: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_catalog_construction_and_paths_slices(
+        @cfg,
+        @cat_types[..],
+        @cat_schemas[..],
+        @cat_openings[..],
+        @cat_sites[..],
+        @cat_witness_ids[..],
+        @cat_opened[..],
+        @cat_subst[..],
+        @mutable bound_pub[0u64..16u64],
+        @mutable bound_act[..],
+        @cat_ops[..],
+        @mutable proj_mach[..],
+        @mutable proj_kind[..],
+        @mutable proj_id[..],
+        @base.construction_witnesses[0u64..1u64],
+        @base.construction_witness_resolved[0u64..1u64],
+        @base.construction_abstract_types[0u64..1u64],
+        @base.construction_openings[0u64..1u64],
+        @base.construction_declared_fields[0u64..1u64],
+        @base.construction_supplied_inits[0u64..1u64],
+        @base.field_path_types[0u64..2u64],
+        @base.field_path_fields[0u64..1u64],
+        @mutable active_pub[..],
+        @mutable fp_work[..],
+        @mutable fp_pairs[..],
+        @mutable fp_pool[..],
+        @array_quals[..],
+        @mutable common_dom[..],
+        @mutable index_dom[..]
+    );
+    expect_cluster_refusal(small_subst, |refusals|::REFUSAL_PACKAGE_WITNESS_SUBSTITUTION);
+
+    // Negative twin: undersized projected-origin scratch (32 < 36) fails closed.
+    let small_proj: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_catalog_construction_and_paths_slices(
+        @cfg,
+        @cat_types[..],
+        @cat_schemas[..],
+        @cat_openings[..],
+        @cat_sites[..],
+        @cat_witness_ids[..],
+        @cat_opened[..],
+        @cat_subst[..],
+        @mutable bound_pub[..],
+        @mutable bound_act[..],
+        @cat_ops[..],
+        @mutable proj_mach[0u64..32u64],
+        @mutable proj_kind[..],
+        @mutable proj_id[..],
+        @base.construction_witnesses[0u64..1u64],
+        @base.construction_witness_resolved[0u64..1u64],
+        @base.construction_abstract_types[0u64..1u64],
+        @base.construction_openings[0u64..1u64],
+        @base.construction_declared_fields[0u64..1u64],
+        @base.construction_supplied_inits[0u64..1u64],
+        @base.field_path_types[0u64..2u64],
+        @base.field_path_fields[0u64..1u64],
+        @mutable active_pub[..],
+        @mutable fp_work[..],
+        @mutable fp_pairs[..],
+        @mutable fp_pool[..],
+        @array_quals[..],
+        @mutable common_dom[..],
+        @mutable index_dom[..]
+    );
+    expect_cluster_refusal(small_proj, |refusals|::REFUSAL_PACKAGE_SITE_INVALID);
+
+    // Negative twin: undersized domain scratch (64 < 70) fails closed.
+    let small_dom: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_catalog_construction_and_paths_slices(
+        @cfg,
+        @cat_types[..],
+        @cat_schemas[..],
+        @cat_openings[..],
+        @cat_sites[..],
+        @cat_witness_ids[..],
+        @cat_opened[..],
+        @cat_subst[..],
+        @mutable bound_pub[..],
+        @mutable bound_act[..],
+        @cat_ops[..],
+        @mutable proj_mach[..],
+        @mutable proj_kind[..],
+        @mutable proj_id[..],
+        @base.construction_witnesses[0u64..1u64],
+        @base.construction_witness_resolved[0u64..1u64],
+        @base.construction_abstract_types[0u64..1u64],
+        @base.construction_openings[0u64..1u64],
+        @base.construction_declared_fields[0u64..1u64],
+        @base.construction_supplied_inits[0u64..1u64],
+        @base.field_path_types[0u64..2u64],
+        @base.field_path_fields[0u64..1u64],
+        @mutable active_pub[..],
+        @mutable fp_work[..],
+        @mutable fp_pairs[..],
+        @mutable fp_pool[..],
+        @array_quals[..],
+        @mutable common_dom[0u64..64u64],
+        @mutable index_dom[..]
+    );
+    expect_cluster_refusal(small_dom, |refusals|::REFUSAL_PACKAGE_ARRAY_MEMBERSHIPS_INVALID);
+
+    // Negative twin: mismatched construction_witnesses / witness_resolved lengths fails closed.
+    let bad_len: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_catalog_construction_and_paths_slices(
+        @cfg,
+        @cat_types[..],
+        @cat_schemas[..],
+        @cat_openings[..],
+        @cat_sites[..],
+        @cat_witness_ids[..],
+        @cat_opened[..],
+        @cat_subst[..],
+        @mutable bound_pub[..],
+        @mutable bound_act[..],
+        @cat_ops[..],
+        @mutable proj_mach[..],
+        @mutable proj_kind[..],
+        @mutable proj_id[..],
+        @base.construction_witnesses[0u64..2u64],
+        @base.construction_witness_resolved[0u64..1u64],
+        @base.construction_abstract_types[0u64..1u64],
+        @base.construction_openings[0u64..1u64],
+        @base.construction_declared_fields[0u64..1u64],
+        @base.construction_supplied_inits[0u64..1u64],
+        @base.field_path_types[0u64..2u64],
+        @base.field_path_fields[0u64..1u64],
+        @mutable active_pub[..],
+        @mutable fp_work[..],
+        @mutable fp_pairs[..],
+        @mutable fp_pool[..],
+        @array_quals[..],
+        @mutable common_dom[..],
+        @mutable index_dom[..]
+    );
+    expect_cluster_refusal(bad_len, |refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED);
+}
+
+public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
+    scratch: @mutable |refusals|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap
+{
+    let base: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
+    let base_ok: bool = match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@base, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(base_ok);
+
+    // 6x6 = 36 reach links (> 4x4 = 16 legacy trace_owned_origin cap):
+    // (5, 5) -> (4, 4) -> (3, 3) -> (2, 2) -> (1, 1) -> (0, 0) -> opening 9.
+    mutable links: [|package_owned|::ReachLink; 36];
+    links[0u64] = |package_owned|::ReachLink {
+        source_count: 1u64,
+        src_kind: |package_owned|::WRITE_OPENING,
+        a: 9u64,
+        b: 50u64
+    };
+    links[7u64] = |package_owned|::ReachLink {
+        source_count: 1u64,
+        src_kind: |package_owned|::WRITE_MOVE,
+        a: 0u64,
+        b: 0u64
+    };
+    links[14u64] = |package_owned|::ReachLink {
+        source_count: 1u64,
+        src_kind: |package_owned|::WRITE_MOVE,
+        a: 1u64,
+        b: 1u64
+    };
+    links[21u64] = |package_owned|::ReachLink {
+        source_count: 1u64,
+        src_kind: |package_owned|::WRITE_MOVE,
+        a: 2u64,
+        b: 2u64
+    };
+    links[28u64] = |package_owned|::ReachLink {
+        source_count: 1u64,
+        src_kind: |package_owned|::WRITE_MOVE,
+        a: 3u64,
+        b: 3u64
+    };
+    links[35u64] = |package_owned|::ReachLink {
+        source_count: 1u64,
+        src_kind: |package_owned|::WRITE_MOVE,
+        a: 4u64,
+        b: 4u64
+    };
+    mutable seen: [bool; 36];
+
+    let cfg: |packages_and_supply_verifier|::PackageOpeningRestorationOwnedScalarConfig = |packages_and_supply_verifier|::PackageOpeningRestorationOwnedScalarConfig {
+        opening_projection: base.opening_projection,
+        opening_invocation_arg: base.opening_invocation_arg,
+        opening_witness_preserve_op: base.opening_witness_preserve_op,
+        opening_same_block: base.opening_same_block,
+        opening_read_ordinal: base.opening_read_ordinal,
+        opening_use_ordinal: base.opening_use_ordinal,
+        restoration_field_opening: base.restoration_field_opening,
+        restoration_schemas_empty: base.restoration_schemas_empty,
+        restoration_is_release_ref_hidden_field: base.restoration_is_release_ref_hidden_field,
+        restoration_event_kind: base.restoration_event_kind,
+        restoration_has_checked_store_type: base.restoration_has_checked_store_type,
+        restoration_path_empty: base.restoration_path_empty,
+        restoration_has_hidden_member: base.restoration_has_hidden_member,
+        restoration_member_access: base.restoration_member_access,
+        restoration_member_has_runtime_index: base.restoration_member_has_runtime_index,
+        restoration_member_record: base.restoration_member_record,
+        restoration_path_ends_with_referent: base.restoration_path_ends_with_referent,
+        restoration_carrier_has_field_tail: base.restoration_carrier_has_field_tail,
+        restoration_location_root: base.restoration_location_root,
+        restoration_homes_found: base.restoration_homes_found,
+        restoration_any_home_runtime_index: base.restoration_any_home_runtime_index,
+        owned_write_spec: base.owned_write_spec,
+        owned_place_count: 6u64,
+        owned_cut_count: 6u64,
+        owned_start_place: 5u64,
+        owned_start_cut: 5u64,
+        owned_expected_opening_index: 9u64
+    };
+
+    let ok_res: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_opening_restoration_and_owned_slices(
+        @cfg,
+        @base.opening_between_ops[0u64..1u64],
+        @base.restoration_storage_uses[0u64..1u64],
+        @base.restoration_establish_sites[0u64..1u64],
+        @base.restoration_call_write_args[0u64..1u64],
+        @links[..],
+        @mutable seen[..]
+    );
+    let ok_adm: bool = match ok_res {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(ok_adm);
+
+    // Negative twin: undersized seen scratch (16 < 36) fails closed.
+    let small_seen: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_opening_restoration_and_owned_slices(
+        @cfg,
+        @base.opening_between_ops[0u64..1u64],
+        @base.restoration_storage_uses[0u64..1u64],
+        @base.restoration_establish_sites[0u64..1u64],
+        @base.restoration_call_write_args[0u64..1u64],
+        @links[..],
+        @mutable seen[0u64..16u64]
+    );
+    expect_cluster_refusal(small_seen, |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE);
+
+    // Negative twin: cycle in the 6x6 link grid ((0, 0) -> (5, 5)) fails closed.
+    links[0u64] = |package_owned|::ReachLink {
+        source_count: 1u64,
+        src_kind: |package_owned|::WRITE_MOVE,
+        a: 5u64,
+        b: 5u64
+    };
+    let cycle_res: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_opening_restoration_and_owned_slices(
+        @cfg,
+        @base.opening_between_ops[0u64..1u64],
+        @base.restoration_storage_uses[0u64..1u64],
+        @base.restoration_establish_sites[0u64..1u64],
+        @base.restoration_call_write_args[0u64..1u64],
+        @links[..],
+        @mutable seen[..]
+    );
+    expect_cluster_refusal(cycle_res, |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE);
+}
+
+public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
+    scratch: @mutable |refusals|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap
+{
+    let base: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
+    let base_ok: bool = match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@base, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(base_ok);
+
+    // 8 services & 8 machines (> 4 legacy bundle cap) and 20 supply owned-origin nodes
+    // (> 16 legacy follow_owned_origin cap) chaining 20 -> 19 -> ... -> 1 -> opening 77.
+    mutable services: [|supply_services|::ServiceDeclRow; 8];
+    mutable call_edges: [|supply_services|::CallEdgeRow; 7];
+    mutable init_rows: [u64; 8];
+    init_supply_service_chain(@mutable services[..], @mutable call_edges[..], @mutable init_rows[..], 8u64, 0u64);
+    mutable reach_rows: [u64; 8];
+
+    mutable owned_nodes: [|supply_owned|::OwnedOriginNode; 20];
+    init_supply_owned_chain(@mutable owned_nodes[..], 20u64, 0u64);
+    mutable owned_seen: [bool; 20];
+
+    let empty_conf: [|supply_issuance|::ConformanceRow; 0] = [];
+    let empty_cand: [|supply_issuance|::ProviderCandidateRow; 0] = [];
+
+    let cfg: |packages_and_supply_verifier|::PackageWitnessesAndSupplyScalarConfig = |packages_and_supply_verifier|::PackageWitnessesAndSupplyScalarConfig {
+        witness_use_opening_index: base.witness_use_opening_index,
+        witness_use_operation_id: base.witness_use_operation_id,
+        witness_use_copy_observed: base.witness_use_copy_observed,
+        witness_store_check: base.witness_store_check,
+        supply_contract_mask: 255u64,
+        supply_declaration: base.supply_declaration,
+        supply_issuance_route: base.supply_issuance_route,
+        supply_route_check: base.supply_route_check,
+        supply_result_place: base.supply_result_place,
+        supply_boundary_result_type: base.supply_boundary_result_type,
+        supply_actual_result_type: base.supply_actual_result_type,
+        supply_owned_start_place: 20u64
+    };
+
+    let ok_res: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_witnesses_and_supply_slices(
+        @cfg,
+        @base.witness_schemas[0u64..1u64],
+        @base.witness_openings[0u64..1u64],
+        @base.witness_pool[0u64..2u64],
+        @mutable scratch.witness_occurrences[..],
+        @mutable scratch.witness_types[..],
+        @mutable scratch.witness_states[..],
+        @mutable scratch.witness_observations[..],
+        @base.witness_opened_list[0u64..1u64],
+        @base.witness_known_types[0u64..2u64],
+        @base.witness_required_params[0u64..1u64],
+        @base.witness_supplied_params[0u64..1u64],
+        @mutable scratch.witness_bindings[..],
+        @services[..],
+        @call_edges[..],
+        @init_rows[..],
+        @mutable reach_rows[..],
+        @empty_conf[..],
+        @empty_cand[..],
+        @base.supply_formal_rows[0u64..1u64],
+        @owned_nodes[..],
+        @mutable owned_seen[..]
+    );
+    let ok_adm: bool = match ok_res {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(ok_adm);
+
+    // Negative twin: undersized reach_rows scratch (4 < 8) fails closed.
+    let small_reach: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_witnesses_and_supply_slices(
+        @cfg,
+        @base.witness_schemas[0u64..1u64],
+        @base.witness_openings[0u64..1u64],
+        @base.witness_pool[0u64..2u64],
+        @mutable scratch.witness_occurrences[..],
+        @mutable scratch.witness_types[..],
+        @mutable scratch.witness_states[..],
+        @mutable scratch.witness_observations[..],
+        @base.witness_opened_list[0u64..1u64],
+        @base.witness_known_types[0u64..2u64],
+        @base.witness_required_params[0u64..1u64],
+        @base.witness_supplied_params[0u64..1u64],
+        @mutable scratch.witness_bindings[..],
+        @services[..],
+        @call_edges[..],
+        @init_rows[..],
+        @mutable reach_rows[0u64..4u64],
+        @empty_conf[..],
+        @empty_cand[..],
+        @base.supply_formal_rows[0u64..1u64],
+        @owned_nodes[..],
+        @mutable owned_seen[..]
+    );
+    expect_cluster_refusal(small_reach, |refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED);
+
+    // Negative twin: undersized supply_owned_seen scratch (16 < 20) fails closed.
+    let small_owned: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_witnesses_and_supply_slices(
+        @cfg,
+        @base.witness_schemas[0u64..1u64],
+        @base.witness_openings[0u64..1u64],
+        @base.witness_pool[0u64..2u64],
+        @mutable scratch.witness_occurrences[..],
+        @mutable scratch.witness_types[..],
+        @mutable scratch.witness_states[..],
+        @mutable scratch.witness_observations[..],
+        @base.witness_opened_list[0u64..1u64],
+        @base.witness_known_types[0u64..2u64],
+        @base.witness_required_params[0u64..1u64],
+        @base.witness_supplied_params[0u64..1u64],
+        @mutable scratch.witness_bindings[..],
+        @services[..],
+        @call_edges[..],
+        @init_rows[..],
+        @mutable reach_rows[..],
+        @empty_conf[..],
+        @empty_cand[..],
+        @base.supply_formal_rows[0u64..1u64],
+        @owned_nodes[..],
+        @mutable owned_seen[0u64..16u64]
+    );
+    expect_cluster_refusal(small_owned, |refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE);
+
+    // Negative twin: cycle in 20-node supply owned-origin chain (node 1 -> place 20) fails closed.
+    owned_nodes[0u64] = |supply_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 20u64 };
+    let cycle_owned: |refusals|::ClusterVerifyOutcome = |packages_and_supply_verifier|::verify_witnesses_and_supply_slices(
+        @cfg,
+        @base.witness_schemas[0u64..1u64],
+        @base.witness_openings[0u64..1u64],
+        @base.witness_pool[0u64..2u64],
+        @mutable scratch.witness_occurrences[..],
+        @mutable scratch.witness_types[..],
+        @mutable scratch.witness_states[..],
+        @mutable scratch.witness_observations[..],
+        @base.witness_opened_list[0u64..1u64],
+        @base.witness_known_types[0u64..2u64],
+        @base.witness_required_params[0u64..1u64],
+        @base.witness_supplied_params[0u64..1u64],
+        @mutable scratch.witness_bindings[..],
+        @services[..],
+        @call_edges[..],
+        @init_rows[..],
+        @mutable reach_rows[..],
+        @empty_conf[..],
+        @empty_cand[..],
+        @base.supply_formal_rows[0u64..1u64],
+        @owned_nodes[..],
+        @mutable owned_seen[..]
+    );
+    expect_cluster_refusal(cycle_owned, |refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE);
+}
