@@ -535,6 +535,7 @@ public machine test_returned_loan_excludes_only_a_proven_disjoint_home(
     require_ok(|returned_borrow|::invalidate_sources(@program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
     require_ok(changed[0] && !changed[1]);
     changed[0] = false;
+    bufs.workspace.value_places[1].access = |declaration|::ACCESS_WRITE_ONLY_BORROW;
     program.insts[3].imm_u64 = 0;
     require_ok(|returned_borrow|::invalidate_sources(@program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
     require_ok(!changed[0] && changed[1]);
@@ -550,12 +551,21 @@ public machine test_returned_write_destination_releases_after_store(
     satisfies PublishCanonicalPsiartTests::checked_operands
     crashes? Trap
 {
+    check_destination(bufs, |projection|::REF_ACCESS_WRITE_ONLY);
+    check_destination(bufs, |typed_table|::REF_ACCESS_MUTABLE);
+}
+
+machine check_destination(
+    bufs: @mutable CanonicalPsiartTestBufs,
+    access: u32
+)
+    crashes? Trap
+{
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
     build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
     let word: u32 = |typed_table|::TYPE_U64;
-    let access: u32 = |projection|::REF_ACCESS_WRITE_ONLY;
     let reference: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, word, access, 0);
     let local: u32 = |lowered_ir|::append_local(@mutable program, 100, word, false, true);
     let destination: u32 = |lowered_ir|::append_local(@mutable program, 101, reference, false, false);
@@ -567,6 +577,8 @@ public machine test_returned_write_destination_releases_after_store(
     require_ok(|lowered_ir|::append_arg(@mutable program, loan));
     let returned: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CALL, reference, 2, 0, 1);
     _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STORE_LOCAL, reference, destination, returned, 0);
+    // The target load precedes the replacement but has no value use.
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, reference, destination, 0, 0);
     let replacement: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_UINT, word, 0, 0, 42);
     _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STORE_LOCAL, word, destination, replacement, 0);
     let after: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, word, local, 0, 0);
@@ -605,11 +617,11 @@ public machine test_returned_write_destination_releases_after_store(
     require_ok(bufs.workspace.input.struct_ops[2].id_a == bufs.workspace.input.struct_ops[3].id_a);
     require_ok(bufs.workspace.input.struct_ops[4].op_tag == |structural|::OP_PRIMITIVE_SCALAR_READ);
     // A store to another local cannot end this loan.
-    program.insts[9].arg_a = local;
+    program.insts[10].arg_a = local;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[10].arg_a = destination;
+    program.insts[9].op = |lowered_ir|::OP_LOAD_LOCAL;
     program.insts[9].arg_a = destination;
-    program.insts[8].op = |lowered_ir|::OP_LOAD_LOCAL;
-    program.insts[8].arg_a = destination;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
@@ -7624,6 +7636,35 @@ public machine test_returned_loan_needs_an_uninterrupted_binding_chain(
     require_ok(|returned_borrow|::consumer_slot(@typed, @program, reference, 4, 5) == 0);
     program.insts[7].arg_a = alias;
     program.args[0] = producer;
+    require_ok(|returned_borrow|::consumer_slot(@typed, @program, reference, 4, 5) == 0);
+
+    // Extra scalar operands can precede or follow the one loan.
+    require_ok(|lowered_ir|::append_arg(@mutable program, argument));
+    program.insts[8].imm_u64 = 2;
+    program.args[0] = 1;
+    require_ok(|returned_borrow|::consumer_slot(@typed, @program, reference, 4, 5) == 8);
+    program.args[0] = argument;
+    require_ok(|returned_borrow|::consumer_slot(@typed, @program, reference, 4, 5) == 0);
+    program.args[1] = 1;
+    require_ok(|returned_borrow|::consumer_slot(@typed, @program, reference, 4, 5) == 8);
+
+    // A writable alias can also end in a store, but the destination
+    // must still be the alias that received the returned carrier.
+    program.insts[7] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_CONST_UINT,
+        type_id: |typed_table|::TYPE_U64,
+        imm_u64: 7,
+        ..
+    };
+    program.insts[8] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_STORE_LOCAL,
+        type_id: |typed_table|::TYPE_U64,
+        arg_a: alias,
+        arg_b: 8,
+        ..
+    };
+    require_ok(|returned_borrow|::consumer_slot(@typed, @program, reference, 4, 5) == 8);
+    program.insts[8].arg_a = binding;
     require_ok(|returned_borrow|::consumer_slot(@typed, @program, reference, 4, 5) == 0);
 }
 

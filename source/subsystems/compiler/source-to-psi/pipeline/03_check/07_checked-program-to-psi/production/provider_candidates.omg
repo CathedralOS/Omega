@@ -149,20 +149,17 @@ machine append(
                     transition {
                         service.len == 0 || requirement.len == 0 || declaration.len <= prefix.length || method.len == 0 -> false,
                         _ -> {
-                            mutable row: |candidates|::Candidate;
-                            row.boundary = boundary;
-                            row.candidate = candidate;
-                            row.application.start = service.start;
-                            row.application.len = service.len;
-                            row.source_requirement.start = service.start;
-                            row.source_requirement.len = service.len +| requirement.len;
-                            row.declaration.start = declaration.start;
-                            row.declaration.len = declaration.len;
-                            row.provider.start = declaration.start +| prefix.length;
-                            row.provider.len = declaration.len - prefix.length;
-                            row.source_candidate.start = row.provider.start;
-                            row.source_candidate.len = row.provider.len +| method.len;
-                            input.candidates[index] = row;
+                            let start: u64 = declaration.start +| prefix.length;
+                            let length: u64 = declaration.len - prefix.length;
+                            input.candidates[index] = |candidates|::Candidate {
+                                boundary: boundary,
+                                candidate: candidate,
+                                application: |candidates|::name(service.start, service.len),
+                                source_requirement: |candidates|::name(service.start, service.len +| requirement.len),
+                                declaration: |candidates|::name(declaration.start, declaration.len),
+                                provider: |candidates|::name(start, length),
+                                source_candidate: |candidates|::name(start, length +| method.len)
+                            };
                             input.candidate_count = index + 1;
                             true
                         }

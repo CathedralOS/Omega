@@ -1306,7 +1306,8 @@ machine mark_value_uses(
                                 _ -> {}
                             }
                         },
-                        instruction.op == |lowered_ir|::OP_CAST && |projection|::nominal(@typed.pool, instruction.type_id) -> mark(needed, instruction.arg_a),
+                        instruction.op == |lowered_ir|::OP_DEREF || (instruction.op == |lowered_ir|::OP_CAST && |projection|::nominal(@typed.pool, instruction.type_id)) ->
+                            mark(needed, instruction.arg_a),
                         instruction.op == |lowered_ir|::OP_STORE_LOCAL || instruction.op == |lowered_ir|::OP_FIELD_WRITE -> mark(needed, instruction.arg_b),
                         instruction.op == |lowered_ir|::OP_INDEX_WRITE && instruction.imm_u64 <= 4294967295 -> mark(needed, instruction.imm_u64 as u32),
                         _ -> {}
@@ -2707,13 +2708,20 @@ machine emit_place(
                 inst.op == |lowered_ir|::OP_PARAM && !local.is_param -> invalid,
                 workspace.local_places[a - 1].resident_source != 0 && (workspace.local_places[a - 1].resident_source as u64) <= block -> invalid,
                 local.is_param && inst.op == |lowered_ir|::OP_STORE_LOCAL -> invalid,
-                !local.is_param && |scalar_views|::readable_scalar_ref(typed, local.type_id) != 0 && ((local.is_mutable && |joins|::exclusive_integer(typed, local.type_id)) || workspace.local_places[a - 1].seg_count == 1 || (inst.op == |lowered_ir|::OP_STORE_LOCAL && b > 0 && b <= slot && workspace.value_places[b - 1].seg_count == 1)) -> {
+                !local.is_param && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE && |storage|::scalar_referent(typed, |typed_table|::type_data_a(@typed.pool, local.type_id)) && ((local.is_mutable && |joins|::exclusive_integer(typed, local.type_id)) || workspace.local_places[a - 1].seg_count == 1 || (inst.op == |lowered_ir|::OP_STORE_LOCAL && b > 0 && b <= slot && workspace.value_places[b - 1].seg_count == 1)) -> {
                     let home: |projection|::Place = workspace.local_places[a - 1];
                     transition {
                         inst.imm_u64 != 0 || inst.selection != 0 -> invalid,
                         inst.op == |lowered_ir|::OP_LOAD_LOCAL && b == 0 && home.id != 0 && home.seg_count == 1 -> {
-                            workspace.value_places[slot] = home;
-                            workspace.local_places[a - 1] = |projection|::Place { .. };
+                            // Lowering also emits a load to identify the destination
+                            // of a referent store. Only a value use moves the loan.
+                            match workspace.needs_value[slot] {
+                                true -> {
+                                    workspace.value_places[slot] = home;
+                                    workspace.local_places[a - 1] = |projection|::Place { .. };
+                                },
+                                false -> {}
+                            };
                             state
                         },
                         inst.op != |lowered_ir|::OP_STORE_LOCAL || b == 0 || b != slot || b <= block -> invalid,
@@ -2861,7 +2869,7 @@ data DeclaredCrashes [copy] {
 }
 
 // A release after the call cannot discharge a loan on a crash edge.
-machine borrows_once(
+machine has_loan_consumer(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -2872,9 +2880,9 @@ machine borrows_once(
         false -> 0
     };
     transition {
-        |returned_borrow|::write_destination(typed, program, slot, remaining) -> true,
         next == 0 || next >= program.insts.length -> false,
-        program.insts[next].op == |lowered_ir|::OP_BOUNDARY_CALL || program.insts[next].op == |lowered_ir|::OP_DEREF -> true,
+        program.insts[next].op == |lowered_ir|::OP_STORE_LOCAL || program.insts[next].op == |lowered_ir|::OP_BOUNDARY_CALL || program.insts[next].op == |lowered_ir|::OP_DEREF ->
+            true,
         _ -> {
             let callee: u32 = |lowered_ir|::find_machine_by_spec(program, program.insts[next].arg_a);
             let routes: DeclaredCrashes = declared_crashes(program, callee as u64, 0, DeclaredCrashes { .. });
@@ -4488,9 +4496,13 @@ machine translate_program(
                             @mutable workspace.storage_types,
                             @mutable workspace.input
                         );
-                        transition place.id == 0 {
-                            true -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
-                            false -> {
+                        transition {
+                            place.id == 0 -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
+                            // An exclusive join names the selected input. Its first
+                            // consumer must use that binding, never an incoming home.
+                            place.access == |declaration|::ACCESS_MUTABLE_BORROW && !has_loan_consumer(typed, program, inst_slot, inst_count - offset) ->
+                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                            _ -> {
                                 workspace.value_places[inst_slot] = place;
                                 mutable next: MachineBlockState = state;
                                 next.has_structural_join = true;
@@ -4548,7 +4560,7 @@ machine translate_program(
                                         let stored_value: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
                                         let stored_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
                                         let cell_place: |projection|::Place = workspace.local_places[local_slot];
-                                        let returned: bool = cell_place.seg_count == 1 && cell_place.access == |declaration|::ACCESS_WRITE_ONLY_BORROW;
+                                        let returned: bool = cell_place.seg_count == 1 && cell_place.resident_source == 0 && |returned_borrow|::writable(cell_place.access);
                                         let cell_place_id: u64 = match returned {
                                             true -> cell_place.id,
                                             false -> |projection|::whole(cell_place)
@@ -4562,8 +4574,7 @@ machine translate_program(
                                                     true -> ref_ty,
                                                     false -> |typed_table|::type_data_a(@typed.pool, ref_ty)
                                                 };
-                                                let writable_cell: bool = owned || (cell_place.access == |declaration|::ACCESS_MUTABLE_BORROW
-                                                    || cell_place.access == |declaration|::ACCESS_WRITE_ONLY_BORROW) && |typed_table|::type_kind(
+                                                let writable_cell: bool = owned || |returned_borrow|::writable(cell_place.access) && |typed_table|::type_kind(
                                                     @typed.pool,
                                                     ref_ty
                                                 ) == |typed_table|::TY_KIND_REFERENCE;
@@ -4746,7 +4757,7 @@ machine translate_program(
                         let forwarded: bool = opcode == |lowered_ir|::OP_CALL && offset + 1 == inst_count && state.forwarded_return as u64 == inst_slot + 1;
                         let borrowed: bool = result_shape.referent != 0 && !registration && !forwarded;
                         let unsupported: bool = (!unit && !|storage|::value_scalar(carrier)) || (borrowed && (opcode != |lowered_ir|::OP_CALL
-                            || !borrows_once(typed, program, inst_slot, inst_count - offset)));
+                            || !has_loan_consumer(typed, program, inst_slot, inst_count - offset)));
                         let call_slot: u64 = workspace.input.op_count;
                         let emitted: |call_arguments|::Emitted = match {
                             unsupported -> |call_arguments|::Emitted { .. },
@@ -4790,7 +4801,7 @@ machine translate_program(
                             unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                             !emitted.ok || call_slot >= workspace.input.ops.length || inst_slot >= program.origins.length ->
                                 block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                            borrowed && result_shape.access == |declaration|::ACCESS_MUTABLE_BORROW && !|returned_borrow|::invalidate_sources(program, instruction, @workspace.value_places[..], @mutable workspace.changed_homes[..]) ->
+                            borrowed && |returned_borrow|::writable(result_shape.access) && !|returned_borrow|::invalidate_sources(program, instruction, @workspace.value_places[..], @mutable workspace.changed_homes[..]) ->
                                 block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             opcode == |lowered_ir|::OP_CALL && !record_progress(@mutable workspace.input, program, state, verdict.progress_calls[inst_slot]) ->
                                 block_state_error(CANONICAL_PUB_INVALID_OPERAND),
