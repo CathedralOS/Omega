@@ -558,3 +558,91 @@ public machine test_unbounded_task_activations_csr()
         @mutable scratch[..]
     ) == |ta|::TA_ERR_RUNTIME_MULTIPLE_PLANS);
 }
+
+public machine test_crossings_csr_indexed_48_sorted_and_reversed()
+    satisfies TaskActivationsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable sorted_claims: [u64; 48];
+    mutable rev_claims: [u64; 48];
+    mutable sorted_carries: [|ta|::FlatLiveCarryRow; 48];
+    mutable rev_carries: [|ta|::FlatLiveCarryRow; 48];
+    mutable u64_scratch: [u64; 48];
+    fill_48_carries_and_claims(@mutable sorted_claims[..], @mutable rev_claims[..], @mutable sorted_carries[..], @mutable rev_carries[..], 0u64);
+
+    let crossing: [|ta|::FlatSuspensionCrossingRow; 1] = [|ta|::FlatSuspensionCrossingRow { identity: 1u64, carry_start: 0u64, carry_count: 48u64 }];
+
+    // 1. Strictly sorted 48 carries + 48 claims pass in O(N) even with zero scratch!
+    require_true(|ta|::validate_crossings_csr(true, @crossing[..], 0u64, 1u64, @sorted_carries[..], @sorted_claims[..]) == |ta|::TA_OK);
+    require_true(|ta|::validate_crossings_csr_indexed_into(
+        true,
+        @crossing[..],
+        0u64,
+        1u64,
+        @sorted_carries[..],
+        @sorted_claims[..],
+        @mutable u64_scratch[0u64..0u64]
+    ) == |ta|::TA_OK);
+
+    // 2. Reversed 48 carries + 48 claims pass via O(N log N) heapsort with 48-slot scratch, and fail closed with 47-slot scratch.
+    require_true(|ta|::validate_crossings_csr_indexed_into(true, @crossing[..], 0u64, 1u64, @rev_carries[..], @rev_claims[..], @mutable u64_scratch[..]) == |ta|::TA_OK);
+    require_true(|ta|::validate_crossings_csr_indexed_into(
+        true,
+        @crossing[..],
+        0u64,
+        1u64,
+        @rev_carries[..],
+        @rev_claims[..],
+        @mutable u64_scratch[0u64..47u64]
+    ) == |ta|::TA_ERR_CAPACITY_EXCEEDED);
+
+    // 3. Duplicate place in reversed 48 carries detected via O(N log N) heapsort.
+    mutable dup_carries: [|ta|::FlatLiveCarryRow; 48] = rev_carries;
+    dup_carries[35u64].place = rev_carries[7u64].place;
+    require_true(|ta|::validate_crossings_csr_indexed_into(true, @crossing[..], 0u64, 1u64, @dup_carries[..], @rev_claims[..], @mutable u64_scratch[..]) == |ta|::TA_ERR_DUPLICATE_LIVE_PLACE);
+
+    // 4. Duplicate claim in reversed 48 claims detected via O(N log N) heapsort.
+    mutable dup_claims: [u64; 48] = rev_claims;
+    dup_claims[40u64] = rev_claims[4u64];
+    require_true(|ta|::validate_crossings_csr_indexed_into(true, @crossing[..], 0u64, 1u64, @rev_carries[..], @dup_claims[..], @mutable u64_scratch[..]) == |ta|::TA_ERR_DUPLICATE_LIVE_CLAIM);
+
+    machine fill_48_carries_and_claims(
+        sc: @mutable [u64],
+        rc: @mutable [u64],
+        scar: @mutable [|ta|::FlatLiveCarryRow],
+        rcar: @mutable [|ta|::FlatLiveCarryRow],
+        i: u64
+    )
+        requires sc.length == 48u64 && rc.length == 48u64 && scar.length == 48u64 && rcar.length == 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            false -> done(),
+            true -> {
+                sc[i] = 100u64 + i;
+                rc[47u64 - i] = 100u64 + i;
+                let claim_count: u64 = match i == 0u64 {
+                    true -> 48u64,
+                    false -> 1u64
+                };
+                scar[i] = |ta|::FlatLiveCarryRow {
+                    place: i + 1u64,
+                    value_type: 1u64,
+                    claim_start: 0u64,
+                    claim_count: claim_count
+                };
+                rcar[47u64 - i] = |ta|::FlatLiveCarryRow {
+                    place: i + 1u64,
+                    value_type: 1u64,
+                    claim_start: 0u64,
+                    claim_count: claim_count
+                };
+                fill_48_carries_and_claims(sc, rc, scar, rcar, i + 1u64)
+            }
+        }
+
+        machine done() {
+        }
+    }
+}

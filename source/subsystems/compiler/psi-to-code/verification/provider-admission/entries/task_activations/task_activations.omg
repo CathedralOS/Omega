@@ -1060,6 +1060,219 @@ public machine validate_crossing_identities_csr(
     }
 }
 
+machine claims_span_strictly_sorted(
+    claims: @[u64],
+    claim_start: u64,
+    offset: u64,
+    claim_count: u64
+) -> bool
+    requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count
+    terminates by claim_count - offset
+{
+    transition offset < claim_count {
+        true ->
+            match offset > 0u64 && claims[claim_start + offset] <= claims[claim_start + offset - 1u64] {
+                true -> false,
+                _ -> claims_span_strictly_sorted(claims, claim_start, offset + 1u64, claim_count)
+            },
+        _ -> true
+    }
+}
+
+machine flat_carries_places_strictly_sorted(
+    carries: @[FlatLiveCarryRow],
+    carry_start: u64,
+    offset: u64,
+    carry_count: u64
+) -> bool
+    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
+    terminates by carry_count - offset
+{
+    transition offset < carry_count {
+        true ->
+            match offset > 0u64 && carries[carry_start + offset].place <= carries[carry_start + offset - 1u64].place {
+                true -> false,
+                _ -> flat_carries_places_strictly_sorted(carries, carry_start, offset + 1u64, carry_count)
+            },
+        _ -> true
+    }
+}
+
+machine copy_u64_span(
+    src: @[u64],
+    start: u64,
+    offset: u64,
+    count: u64,
+    dst: @mutable [u64]
+)
+    requires start <= src.length && count <= src.length - start && count <= dst.length && offset <= count
+    terminates by count - offset
+{
+    transition offset < count {
+        false -> done(),
+        true -> {
+            dst[offset] = src[start + offset];
+            copy_u64_span(src, start, offset + 1u64, count, dst)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine copy_flat_carry_places(
+    carries: @[FlatLiveCarryRow],
+    carry_start: u64,
+    offset: u64,
+    carry_count: u64,
+    dst: @mutable [u64]
+)
+    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && carry_count <= dst.length && offset <= carry_count
+    terminates by carry_count - offset
+{
+    transition offset < carry_count {
+        false -> done(),
+        true -> {
+            dst[offset] = carries[carry_start + offset].place;
+            copy_flat_carry_places(carries, carry_start, offset + 1u64, carry_count, dst)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine sift_down_u64(
+    arr: @mutable [u64],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= arr.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> done(),
+        true ->
+            match start <= 4611686018427387903u64 {
+                false -> done(),
+                true -> {
+                    let rem: u64 = end - 1u64;
+                    let dbl: u64 = start + start;
+                    let left: u64 = dbl + 1u64;
+                    match left < end {
+                        false -> done(),
+                        true -> {
+                            let best_left: u64 = match arr[left] > arr[start] {
+                                true -> left,
+                                false -> start
+                            };
+                            let largest: u64 = match left < rem && best_left < end {
+                                false -> best_left,
+                                true -> {
+                                    let right: u64 = left + 1u64;
+                                    match right < end && arr[right] > arr[best_left] {
+                                        true -> right,
+                                        false -> best_left
+                                    }
+                                }
+                            };
+                            match largest > start && largest < end && end - largest < end - start {
+                                false -> done(),
+                                true -> {
+                                    let tmp: u64 = arr[start];
+                                    arr[start] = arr[largest];
+                                    arr[largest] = tmp;
+                                    sift_down_u64(arr, largest, end)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine done() {
+    }
+}
+
+machine build_heap_u64(
+    arr: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= arr.length && idx <= count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        false -> done(),
+        true -> {
+            let next: u64 = idx - 1u64;
+            sift_down_u64(arr, next, count);
+            build_heap_u64(arr, count, next)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine drain_heap_u64(
+    arr: @mutable [u64],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> done(),
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            sift_down_u64(arr, 0u64, last);
+            drain_heap_u64(arr, last)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine has_adjacent_dup_u64(
+    arr: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= arr.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> false,
+        true ->
+            match idx > 0u64 && arr[idx - 1u64] == arr[idx] {
+                true -> true,
+                false -> has_adjacent_dup_u64(arr, count, idx + 1u64)
+            }
+    }
+}
+
+machine sort_u64_has_dup(
+    scratch: @mutable [u64],
+    count: u64
+) -> bool
+    requires count <= scratch.length
+{
+    match count <= 1u64 {
+        true -> false,
+        false -> {
+            build_heap_u64(scratch, count, count / 2u64);
+            drain_heap_u64(scratch, count);
+            has_adjacent_dup_u64(@scratch[..], count, 0u64)
+        }
+    }
+}
+
 machine prefix_has_flat_place(
     carries: @[FlatLiveCarryRow],
     carry_start: u64,
@@ -1102,7 +1315,7 @@ machine prefix_has_claim_span(
     }
 }
 
-machine check_claims_span_unique_loop(
+machine check_claims_span_unique_linear(
     claims: @[u64],
     claim_start: u64,
     offset: u64,
@@ -1115,13 +1328,106 @@ machine check_claims_span_unique_loop(
         true ->
             match prefix_has_claim_span(claims, claim_start, claim_count, 0, offset, claims[claim_start + offset]) {
                 true -> false,
-                _ -> check_claims_span_unique_loop(claims, claim_start, offset + 1, claim_count)
+                _ -> check_claims_span_unique_linear(claims, claim_start, offset + 1, claim_count)
             },
         _ -> true
     }
 }
 
-machine check_flat_carries_unique_loop(
+machine check_claims_span_unique_loop(
+    claims: @[u64],
+    claim_start: u64,
+    offset: u64,
+    claim_count: u64
+) -> bool
+    requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count
+{
+    match claims_span_strictly_sorted(claims, claim_start, offset, claim_count) {
+        true -> true,
+        false -> check_claims_span_unique_linear(claims, claim_start, offset, claim_count)
+    }
+}
+
+machine check_claims_span_unique_indexed(
+    claims: @[u64],
+    claim_start: u64,
+    claim_count: u64,
+    scratch: @mutable [u64]
+) -> u64
+    requires claim_start <= claims.length && claim_count <= claims.length - claim_start
+{
+    match claims_span_strictly_sorted(claims, claim_start, 0u64, claim_count) {
+        true -> TA_OK,
+        false ->
+            match claim_count > scratch.length {
+                true -> TA_ERR_CAPACITY_EXCEEDED,
+                false -> {
+                    copy_u64_span(claims, claim_start, 0u64, claim_count, scratch);
+                    match sort_u64_has_dup(scratch, claim_count) {
+                        true -> TA_ERR_DUPLICATE_LIVE_CLAIM,
+                        false -> TA_OK
+                    }
+                }
+            }
+    }
+}
+
+machine check_flat_carries_claims_only_loop(
+    carries: @[FlatLiveCarryRow],
+    carry_start: u64,
+    offset: u64,
+    carry_count: u64,
+    claims: @[u64]
+) -> u64
+    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
+    terminates by carry_count - offset
+{
+    transition offset < carry_count {
+        true -> {
+            let c: FlatLiveCarryRow = carries[carry_start + offset];
+            match c.claim_start > claims.length || c.claim_count > claims.length - c.claim_start {
+                true -> TA_ERR_CAPACITY_EXCEEDED,
+                _ ->
+                    match !check_claims_span_unique_loop(claims, c.claim_start, 0, c.claim_count) {
+                        true -> TA_ERR_DUPLICATE_LIVE_CLAIM,
+                        _ -> check_flat_carries_claims_only_loop(carries, carry_start, offset + 1, carry_count, claims)
+                    }
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
+machine check_flat_carries_claims_indexed_loop(
+    carries: @[FlatLiveCarryRow],
+    carry_start: u64,
+    offset: u64,
+    carry_count: u64,
+    claims: @[u64],
+    scratch: @mutable [u64]
+) -> u64
+    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
+    terminates by carry_count - offset
+{
+    transition offset < carry_count {
+        true -> {
+            let c: FlatLiveCarryRow = carries[carry_start + offset];
+            match c.claim_start > claims.length || c.claim_count > claims.length - c.claim_start {
+                true -> TA_ERR_CAPACITY_EXCEEDED,
+                _ -> {
+                    let st: u64 = check_claims_span_unique_indexed(claims, c.claim_start, c.claim_count, scratch);
+                    match st != TA_OK {
+                        true -> st,
+                        _ -> check_flat_carries_claims_indexed_loop(carries, carry_start, offset + 1, carry_count, claims, scratch)
+                    }
+                }
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
+machine check_flat_carries_unique_linear(
     carries: @[FlatLiveCarryRow],
     carry_start: u64,
     offset: u64,
@@ -1142,12 +1448,56 @@ machine check_flat_carries_unique_loop(
                         _ ->
                             match !check_claims_span_unique_loop(claims, c.claim_start, 0, c.claim_count) {
                                 true -> TA_ERR_DUPLICATE_LIVE_CLAIM,
-                                _ -> check_flat_carries_unique_loop(carries, carry_start, offset + 1, carry_count, claims)
+                                _ -> check_flat_carries_unique_linear(carries, carry_start, offset + 1, carry_count, claims)
                             }
                     }
             }
         },
         _ -> TA_OK
+    }
+}
+
+machine check_flat_carries_unique_loop(
+    carries: @[FlatLiveCarryRow],
+    carry_start: u64,
+    offset: u64,
+    carry_count: u64,
+    claims: @[u64]
+) -> u64
+    requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
+{
+    match flat_carries_places_strictly_sorted(carries, carry_start, offset, carry_count) {
+        true -> check_flat_carries_claims_only_loop(carries, carry_start, offset, carry_count, claims),
+        false -> check_flat_carries_unique_linear(carries, carry_start, offset, carry_count, claims)
+    }
+}
+
+machine check_flat_carries_unique_indexed(
+    carries: @[FlatLiveCarryRow],
+    carry_start: u64,
+    carry_count: u64,
+    claims: @[u64],
+    scratch: @mutable [u64]
+) -> u64
+    requires carry_start <= carries.length && carry_count <= carries.length - carry_start
+{
+    let places_st: u64 = match flat_carries_places_strictly_sorted(carries, carry_start, 0u64, carry_count) {
+        true -> TA_OK,
+        false ->
+            match carry_count > scratch.length {
+                true -> TA_ERR_CAPACITY_EXCEEDED,
+                false -> {
+                    copy_flat_carry_places(carries, carry_start, 0u64, carry_count, scratch);
+                    match sort_u64_has_dup(scratch, carry_count) {
+                        true -> TA_ERR_DUPLICATE_LIVE_PLACE,
+                        false -> TA_OK
+                    }
+                }
+            }
+    };
+    match places_st != TA_OK {
+        true -> places_st,
+        false -> check_flat_carries_claims_indexed_loop(carries, carry_start, 0u64, carry_count, claims, scratch)
     }
 }
 
@@ -1191,6 +1541,58 @@ machine check_flat_crossings_order_loop(
     }
 }
 
+machine check_flat_crossings_order_indexed_loop(
+    crossings: @[FlatSuspensionCrossingRow],
+    crossing_start: u64,
+    offset: u64,
+    crossing_count: u64,
+    carries: @[FlatLiveCarryRow],
+    claims: @[u64],
+    u64_scratch: @mutable [u64],
+    has_prev: bool,
+    prev_id: u64
+) -> u64
+    requires crossing_start <= crossings.length && crossing_count <= crossings.length - crossing_start && offset <= crossing_count
+    terminates by crossing_count - offset
+{
+    transition offset < crossing_count {
+        true -> {
+            let cr: FlatSuspensionCrossingRow = crossings[crossing_start + offset];
+            let id: u64 = cr.identity;
+            match has_prev && id == prev_id {
+                true -> TA_ERR_DUPLICATE_CROSSING,
+                _ ->
+                    match has_prev && id < prev_id {
+                        true -> TA_ERR_CROSSING_ORDER,
+                        _ ->
+                            match cr.carry_start > carries.length || cr.carry_count > carries.length - cr.carry_start {
+                                true -> TA_ERR_CAPACITY_EXCEEDED,
+                                _ -> {
+                                    let st: u64 = check_flat_carries_unique_indexed(carries, cr.carry_start, cr.carry_count, claims, u64_scratch);
+                                    match st != TA_OK {
+                                        true -> st,
+                                        _ ->
+                                            check_flat_crossings_order_indexed_loop(
+                                                crossings,
+                                                crossing_start,
+                                                offset + 1,
+                                                crossing_count,
+                                                carries,
+                                                claims,
+                                                u64_scratch,
+                                                true,
+                                                id
+                                            )
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        _ -> TA_OK
+    }
+}
+
 public machine validate_crossings_csr(
     may_suspend: bool,
     crossings: @[FlatSuspensionCrossingRow],
@@ -1213,6 +1615,38 @@ public machine validate_crossings_csr(
     }
 }
 
+// Unbounded O(N log N) crossing validator using caller-supplied u64 scratch for unsorted place/claim spans
+// (O(N) zero-scratch fast path whenever live places and claims are strictly ascending).
+public machine validate_crossings_csr_indexed_into(
+    may_suspend: bool,
+    crossings: @[FlatSuspensionCrossingRow],
+    crossing_start: u64,
+    crossing_count: u64,
+    carries: @[FlatLiveCarryRow],
+    claims: @[u64],
+    u64_scratch: @mutable [u64]
+) -> u64 {
+    transition crossing_start > crossings.length || crossing_count > crossings.length - crossing_start {
+        true -> TA_ERR_CAPACITY_EXCEEDED,
+        _ ->
+            match may_suspend && crossing_count == 0 {
+                true -> TA_ERR_SUSPEND_NO_CROSSINGS,
+                _ ->
+                    match !may_suspend && crossing_count > 0 {
+                        true -> TA_ERR_NONSUSPEND_HAS_CROSSINGS,
+                        _ -> check_flat_crossings_order_indexed_loop(crossings, crossing_start, 0, crossing_count, carries, claims, u64_scratch, false, 0)
+                    }
+            }
+    }
+}
+
+data PlanMethodMatchAcc [copy] {
+    plan_count: u64;
+    first_plan_idx: u64;
+    first_method_count: u64;
+    first_method_idx: u64;
+}
+
 machine flat_plans_spans_valid(
     plans: @[FlatRuntimePlanRow],
     plan_index: u64,
@@ -1231,74 +1665,6 @@ machine flat_plans_spans_valid(
             }
         },
         _ -> true
-    }
-}
-
-machine plan_span_has_method(
-    methods: @[ProviderMethodRow],
-    method_start: u64,
-    offset: u64,
-    method_count: u64,
-    owner: u64,
-    pkg: u64,
-    req_id: u64
-) -> bool
-    requires method_start <= methods.length && method_count <= methods.length - method_start && offset <= method_count
-    terminates by method_count - offset
-{
-    transition offset < method_count {
-        true -> {
-            let m: ProviderMethodRow = methods[method_start + offset];
-            match m.requirement_owner == owner && m.requirement_owner_pkg == pkg && m.requirement_identity == req_id {
-                true -> true,
-                _ -> plan_span_has_method(methods, method_start, offset + 1, method_count, owner, pkg, req_id)
-            }
-        },
-        _ -> false
-    }
-}
-
-machine scan_matching_flat_plans(
-    plans: @[FlatRuntimePlanRow],
-    plan_index: u64,
-    plan_count: u64,
-    methods: @[ProviderMethodRow],
-    owner: u64,
-    pkg: u64,
-    req_id: u64,
-    acc: MatchAcc
-) -> MatchAcc
-    requires plan_index <= plan_count && plan_count <= plans.length && acc.count <= plan_index
-    terminates by plan_count - plan_index
-{
-    transition plan_index < plan_count {
-        true -> {
-            let p: FlatRuntimePlanRow = plans[plan_index];
-            let has_match: bool = match p.trait_name == owner && p.trait_pkg == pkg && p.method_start <= methods.length && p.method_count <= methods.length - p.method_start {
-                true -> plan_span_has_method(methods, p.method_start, 0, p.method_count, owner, pkg, req_id),
-                _ -> false
-            };
-            match has_match {
-                true -> {
-                    let first: u64 = match acc.count == 0 {
-                        true -> plan_index,
-                        _ -> acc.first_idx
-                    };
-                    scan_matching_flat_plans(
-                        plans,
-                        plan_index + 1,
-                        plan_count,
-                        methods,
-                        owner,
-                        pkg,
-                        req_id,
-                        MatchAcc { count: acc.count + 1, first_idx: first }
-                    )
-                },
-                _ -> scan_matching_flat_plans(plans, plan_index + 1, plan_count, methods, owner, pkg, req_id, acc)
-            }
-        },
-        _ -> acc
     }
 }
 
@@ -1342,6 +1708,54 @@ machine scan_matching_methods_span(
     }
 }
 
+machine scan_matching_flat_plans(
+    plans: @[FlatRuntimePlanRow],
+    plan_index: u64,
+    plan_count: u64,
+    methods: @[ProviderMethodRow],
+    owner: u64,
+    pkg: u64,
+    req_id: u64,
+    acc: PlanMethodMatchAcc
+) -> PlanMethodMatchAcc
+    requires plan_index <= plan_count && plan_count <= plans.length && acc.plan_count <= plan_index
+    terminates by plan_count - plan_index
+{
+    transition plan_index < plan_count {
+        true -> {
+            let p: FlatRuntimePlanRow = plans[plan_index];
+            let found_m: MatchAcc = match p.trait_name == owner && p.trait_pkg == pkg && p.method_start <= methods.length && p.method_count <= methods.length - p.method_start {
+                true ->
+                    scan_matching_methods_span(methods, p.method_start, 0, p.method_count, owner, pkg, req_id, MatchAcc { count: 0, first_idx: methods.length }),
+                _ -> MatchAcc { count: 0, first_idx: methods.length }
+            };
+            match found_m.count > 0 {
+                true -> {
+                    let next_acc: PlanMethodMatchAcc = match acc.plan_count == 0 {
+                        true ->
+                            PlanMethodMatchAcc {
+                                plan_count: 1,
+                                first_plan_idx: plan_index,
+                                first_method_count: found_m.count,
+                                first_method_idx: found_m.first_idx
+                            },
+                        _ ->
+                            PlanMethodMatchAcc {
+                                plan_count: acc.plan_count + 1,
+                                first_plan_idx: acc.first_plan_idx,
+                                first_method_count: acc.first_method_count,
+                                first_method_idx: acc.first_method_idx
+                            }
+                    };
+                    scan_matching_flat_plans(plans, plan_index + 1, plan_count, methods, owner, pkg, req_id, next_acc)
+                },
+                _ -> scan_matching_flat_plans(plans, plan_index + 1, plan_count, methods, owner, pkg, req_id, acc)
+            }
+        },
+        _ -> acc
+    }
+}
+
 public machine validate_selected_runtime_csr(
     plans: @[FlatRuntimePlanRow],
     plan_count: u64,
@@ -1357,7 +1771,7 @@ public machine validate_selected_runtime_csr(
                     match !sel.requirement_in_scope {
                         true -> TA_ERR_RUNTIME_NO_PLAN,
                         _ -> {
-                            let found_p: MatchAcc = scan_matching_flat_plans(
+                            let found_p: PlanMethodMatchAcc = scan_matching_flat_plans(
                                 plans,
                                 0,
                                 plan_count,
@@ -1365,45 +1779,35 @@ public machine validate_selected_runtime_csr(
                                 sel.requirement_owner_path,
                                 sel.requirement_owner_pkg,
                                 sel.authored_requirement_identity,
-                                MatchAcc { count: 0, first_idx: plans.length }
+                                PlanMethodMatchAcc {
+                                    plan_count: 0,
+                                    first_plan_idx: plans.length,
+                                    first_method_count: 0,
+                                    first_method_idx: methods.length
+                                }
                             );
-                            match found_p.count == 0 {
+                            match found_p.plan_count == 0 {
                                 true -> TA_ERR_RUNTIME_NO_PLAN,
                                 _ ->
-                                    match found_p.count > 1 || found_p.first_idx >= plan_count {
+                                    match found_p.plan_count > 1 || found_p.first_plan_idx >= plan_count {
                                         true -> TA_ERR_RUNTIME_MULTIPLE_PLANS,
                                         _ -> {
-                                            let p: FlatRuntimePlanRow = plans[found_p.first_idx];
-                                            match p.method_start > methods.length || p.method_count > methods.length - p.method_start {
-                                                true -> TA_ERR_CAPACITY_EXCEEDED,
-                                                _ -> {
-                                                    let found_m: MatchAcc = scan_matching_methods_span(
-                                                        methods,
-                                                        p.method_start,
-                                                        0,
-                                                        p.method_count,
-                                                        sel.requirement_owner_path,
-                                                        sel.requirement_owner_pkg,
-                                                        sel.authored_requirement_identity,
-                                                        MatchAcc { count: 0, first_idx: methods.length }
-                                                    );
-                                                    match found_m.count == 0 {
-                                                        true -> TA_ERR_RUNTIME_NO_METHOD,
+                                            let p: FlatRuntimePlanRow = plans[found_p.first_plan_idx];
+                                            match found_p.first_method_count == 0 {
+                                                true -> TA_ERR_RUNTIME_NO_METHOD,
+                                                _ ->
+                                                    match found_p.first_method_count > 1 || found_p.first_method_idx >= methods.length {
+                                                        true -> TA_ERR_RUNTIME_MULTIPLE_METHODS,
                                                         _ ->
-                                                            match found_m.count > 1 || found_m.first_idx >= methods.length {
-                                                                true -> TA_ERR_RUNTIME_MULTIPLE_METHODS,
+                                                            match methods[found_p.first_method_idx].covering_row_count != 1 {
+                                                                true -> TA_ERR_RUNTIME_COVERING_ROWS,
                                                                 _ ->
-                                                                    match methods[found_m.first_idx].covering_row_count != 1 {
-                                                                        true -> TA_ERR_RUNTIME_COVERING_ROWS,
-                                                                        _ ->
-                                                                            match p.report_fingerprint == 0 {
-                                                                                true -> TA_ERR_RUNTIME_ZERO_FINGERPRINT,
-                                                                                _ -> TA_OK
-                                                                            }
+                                                                    match p.report_fingerprint == 0 {
+                                                                        true -> TA_ERR_RUNTIME_ZERO_FINGERPRINT,
+                                                                        _ -> TA_OK
                                                                     }
                                                             }
                                                     }
-                                                }
                                             }
                                         }
                                     }
