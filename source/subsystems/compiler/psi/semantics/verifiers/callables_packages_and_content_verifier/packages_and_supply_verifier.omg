@@ -19,6 +19,63 @@ use {psi_semantics_supply_packages_and_issuance}/domain_issuance_and_conservatio
 use {psi_semantics_supply_packages_and_issuance}/package_requirements_and_owned.omg as supply_owned;
 use refusals.omg;
 
+// Scalar configuration structs for the unbounded slice-based Cluster 2 stages.
+
+public data PackageCatalogConstructionPathsScalarConfig [copy] {
+    construction_schema_witness_count: u64;
+    construction_machine_id: u64;
+    construction_checked_store: |package_checked_store|::CheckedStoreInput;
+    field_path_actual_id: u64;
+    field_path_public_id: u64;
+    field_path_array_len: u64;
+    field_path_domain_count: u64;
+}
+
+public data PackageOpeningRestorationOwnedScalarConfig [copy] {
+    opening_projection: |package_opening|::ProjectionCheckInput;
+    opening_invocation_arg: |package_opening|::OpenedInvocationArg;
+    opening_witness_preserve_op: |package_versions|::WitnessPreserveOp;
+    opening_same_block: bool;
+    opening_read_ordinal: u32;
+    opening_use_ordinal: u32;
+    restoration_field_opening: |restoration_fields|::FieldOpeningInput;
+    restoration_schemas_empty: bool;
+    restoration_is_release_ref_hidden_field: bool;
+    restoration_event_kind: u8;
+    restoration_has_checked_store_type: bool;
+    restoration_path_empty: bool;
+    restoration_has_hidden_member: bool;
+    restoration_member_access: u8;
+    restoration_member_has_runtime_index: bool;
+    restoration_member_record: u64;
+    restoration_path_ends_with_referent: bool;
+    restoration_carrier_has_field_tail: bool;
+    restoration_location_root: u64;
+    restoration_homes_found: bool;
+    restoration_any_home_runtime_index: bool;
+    owned_write_spec: |package_owned|::OwnedWriteSpec;
+    owned_place_count: u64;
+    owned_cut_count: u64;
+    owned_start_place: u64;
+    owned_start_cut: u64;
+    owned_expected_opening_index: u64;
+}
+
+public data PackageWitnessesAndSupplyScalarConfig [copy] {
+    witness_use_opening_index: u64;
+    witness_use_operation_id: u64;
+    witness_use_copy_observed: bool;
+    witness_store_check: |package_witnesses|::StoreCheckInput;
+    supply_contract_mask: u64;
+    supply_declaration: |supply_issuance|::CheckedMachineDeclRow;
+    supply_issuance_route: |supply_issuance|::IssuanceRouteRow;
+    supply_route_check: |supply_package_issuance|::IssuerRouteCheck;
+    supply_result_place: u64;
+    supply_boundary_result_type: u64;
+    supply_actual_result_type: u64;
+    supply_owned_start_place: u64;
+}
+
 public data PackageAndSupplyVerificationBundle [copy] {
     // 1. packages inputs.
     catalog_types: [|package_catalog|::TypeMeta; 4];
@@ -151,78 +208,131 @@ public data PackageAndSupplyVerificationBundle [copy] {
     supply_owned_start_place: u64;
 }
 
-machine verify_catalog_construction_and_paths(
-    bundle: @PackageAndSupplyVerificationBundle,
-    scratch: @mutable |refusals|::VerifierScratch
-) -> |refusals|::ClusterVerifyOutcome {
-    let bounds_ok: bool = bundle.catalog_type_count <= 4u64 && bundle.catalog_schema_count <= 2u64 && bundle.catalog_opening_count <= 2u64 && bundle.catalog_site_count <= 2u64
-        && bundle.catalog_witness_id_count <= 4u64 && bundle.catalog_opened_witness_count <= 2u64 && bundle.catalog_subst_pair_count <= 2u64 && bundle.catalog_op_check_count <= 2u64
-        && bundle.construction_witness_count <= 2u64 && bundle.construction_abstract_type_count <= 2u64 && bundle.construction_opening_count <= 2u64
-        && bundle.construction_declared_field_count <= 2u64 && bundle.construction_supplied_init_count <= 2u64 && bundle.field_path_type_count <= 4u64
-        && bundle.field_path_field_count <= 4u64 && bundle.field_path_array_qual_count <= 2u64;
-    transition bounds_ok {
-        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 1u64),
+machine copy_service_rows(
+    source_rows: @[u64],
+    count: u64,
+    destination_rows: @mutable [u64],
+    row_index: u64
+)
+    requires count <= source_rows.length
+    requires count <= destination_rows.length
+    requires row_index <= count
+    terminates by count - row_index
+{
+    transition row_index < count {
+        false -> {},
         true -> {
+            destination_rows[row_index] = source_rows[row_index];
+            copy_service_rows(source_rows, count, destination_rows, row_index + 1u64)
+        }
+    }
+}
+
+// ---------- Unbounded Slice-Based Cluster 2 Verification Stages ----------
+
+// Stages 1–3: Package catalog, witness substitution (`_with_scratch`), package
+// site claims (`_with_scratch`), package construction, and field paths / fixed-
+// array memberships (`_with_scratch`) over caller-owned slices.
+public machine verify_catalog_construction_and_paths_slices(
+    config: @PackageCatalogConstructionPathsScalarConfig,
+    catalog_types: @[|package_catalog|::TypeMeta],
+    catalog_schemas: @[|package_catalog|::PackageSchemaRow],
+    catalog_openings: @[|package_catalog|::PackageOpeningRow],
+    catalog_sites: @[|package_catalog|::PackageSiteRow],
+    catalog_witness_ids: @[u64],
+    catalog_opened_witnesses: @[u64],
+    catalog_subst_pairs: @[|package_catalog|::TypePair],
+    catalog_bound_public_scratch: @mutable [u64],
+    catalog_bound_actual_scratch: @mutable [u64],
+    catalog_op_checks: @[|package_catalog|::OperationCheckRow],
+    catalog_proj_machine_scratch: @mutable [u64],
+    catalog_proj_kind_scratch: @mutable [u8],
+    catalog_proj_id_scratch: @mutable [u64],
+    construction_witnesses: @[u64],
+    construction_witness_resolved: @[bool],
+    construction_abstract_types: @[u64],
+    construction_openings: @[|package_construction|::OpeningWitnessRow],
+    construction_declared_fields: @[|package_construction|::DeclaredFieldRow],
+    construction_supplied_inits: @[|package_construction|::SuppliedInitRow],
+    field_path_types: @[|package_field_paths|::TypeDecl],
+    field_path_fields: @[|package_field_paths|::FieldDecl],
+    field_path_active_public_scratch: @mutable [bool],
+    field_path_work_scratch: @mutable [|package_field_paths|::WorkFrame],
+    field_path_pairs_scratch: @mutable [|package_field_paths|::PathPair],
+    field_path_pool_scratch: @mutable [|package_field_paths|::PathSeg],
+    field_path_array_quals: @[|package_field_paths|::ProjectedQual],
+    field_path_common_domains_scratch: @mutable [bool],
+    field_path_index_domains_scratch: @mutable [bool]
+) -> |refusals|::ClusterVerifyOutcome {
+    transition construction_witnesses.length != construction_witness_resolved.length {
+        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 1u64),
+        false -> {
             let catalog_status: u8 = |package_catalog|::validate_package_catalog(
-                @bundle.catalog_types[..bundle.catalog_type_count],
-                @bundle.catalog_schemas[..bundle.catalog_schema_count],
-                @bundle.catalog_openings[..bundle.catalog_opening_count],
-                @bundle.catalog_sites[..bundle.catalog_site_count],
-                @bundle.catalog_witness_ids[..bundle.catalog_witness_id_count]
+                catalog_types,
+                catalog_schemas,
+                catalog_openings,
+                catalog_sites,
+                catalog_witness_ids
             );
             transition catalog_status != |package_catalog|::CAT_OK {
                 true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_CATALOG_INVALID, catalog_status as u64),
                 false -> {
-                    let subst_ok: bool = |package_catalog|::bind_witness_substitution(
-                        @bundle.catalog_types[..bundle.catalog_type_count],
-                        @bundle.catalog_opened_witnesses[..bundle.catalog_opened_witness_count],
-                        @bundle.catalog_subst_pairs[..bundle.catalog_subst_pair_count]
+                    let subst_ok: bool = |package_catalog|::bind_witness_substitution_with_scratch(
+                        catalog_types,
+                        catalog_opened_witnesses,
+                        catalog_subst_pairs,
+                        catalog_bound_public_scratch,
+                        catalog_bound_actual_scratch
                     );
                     transition !subst_ok {
                         true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_WITNESS_SUBSTITUTION, 1u64),
                         false -> {
-                            let site_status: u8 = |package_catalog|::validate_package_sites(
-                                @bundle.catalog_schemas[..bundle.catalog_schema_count],
-                                @bundle.catalog_openings[..bundle.catalog_opening_count],
-                                @bundle.catalog_sites[..bundle.catalog_site_count],
-                                @bundle.catalog_op_checks[..bundle.catalog_op_check_count]
+                            let site_status: u8 = |package_catalog|::validate_package_sites_with_scratch(
+                                catalog_schemas,
+                                catalog_openings,
+                                catalog_sites,
+                                catalog_op_checks,
+                                catalog_proj_machine_scratch,
+                                catalog_proj_kind_scratch,
+                                catalog_proj_id_scratch
                             );
                             transition site_status != |package_catalog|::SITE_OK {
                                 true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_SITE_INVALID, site_status as u64),
                                 false -> {
                                     let tuple_result: |package_construction|::WitnessCheckResult = |package_construction|::validate_witness_tuple(
-                                        bundle.construction_schema_witness_count,
-                                        @bundle.construction_witnesses[..bundle.construction_witness_count],
-                                        @bundle.construction_witness_resolved[..bundle.construction_witness_count],
-                                        @bundle.construction_abstract_types[..bundle.construction_abstract_type_count],
-                                        @bundle.construction_openings[..bundle.construction_opening_count],
-                                        bundle.construction_machine_id
+                                        config.construction_schema_witness_count,
+                                        construction_witnesses,
+                                        construction_witness_resolved,
+                                        construction_abstract_types,
+                                        construction_openings,
+                                        config.construction_machine_id
                                     );
                                     transition tuple_result.status != |package_construction|::CONS_OK {
                                         true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_WITNESS_TUPLE_INVALID, tuple_result.status as u64),
                                         false -> {
                                             let fields_status: u8 = |package_construction|::validate_construction_fields(
-                                                @bundle.construction_declared_fields[..bundle.construction_declared_field_count],
-                                                @bundle.construction_supplied_inits[..bundle.construction_supplied_init_count],
+                                                construction_declared_fields,
+                                                construction_supplied_inits,
                                                 tuple_result.repacked_count > 0u64
                                             );
                                             transition fields_status != |package_construction|::CONS_OK {
                                                 true ->
                                                     |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_CONSTRUCTION_FIELDS_INVALID, fields_status as u64),
                                                 false -> {
-                                                    let store_status: u8 = |package_checked_store|::validate_checked_store(bundle.construction_checked_store);
+                                                    let store_status: u8 = |package_checked_store|::validate_checked_store(config.construction_checked_store);
                                                     transition store_status != |package_checked_store|::STORE_OK {
                                                         true ->
                                                             |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_CHECKED_STORE_INVALID, store_status as u64),
                                                         false -> {
-                                                            let walk_result: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths(
-                                                                @bundle.field_path_types[..bundle.field_path_type_count],
-                                                                @bundle.field_path_fields[..bundle.field_path_field_count],
-                                                                bundle.field_path_actual_id,
-                                                                bundle.field_path_public_id,
-                                                                @mutable scratch.field_path_work[..],
-                                                                @mutable scratch.field_path_pairs[..],
-                                                                @mutable scratch.field_path_pool[..]
+                                                            let walk_result: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
+                                                                field_path_types,
+                                                                field_path_fields,
+                                                                config.field_path_actual_id,
+                                                                config.field_path_public_id,
+                                                                field_path_active_public_scratch,
+                                                                field_path_work_scratch,
+                                                                field_path_pairs_scratch,
+                                                                field_path_pool_scratch
                                                             );
                                                             transition !walk_result.ok || walk_result.pair_count == 0u64 {
                                                                 true ->
@@ -231,15 +341,18 @@ machine verify_catalog_construction_and_paths(
                                                                         walk_result.pair_count
                                                                     ),
                                                                 false -> {
-                                                                    let array_result: |package_field_paths|::ArraySelectResult = |package_field_paths|::select_fixed_array_memberships(
-                                                                        bundle.field_path_array_len,
-                                                                        @bundle.field_path_array_quals[..bundle.field_path_array_qual_count]
+                                                                    let array_result: |package_field_paths|::ArraySelectSliceResult = |package_field_paths|::select_fixed_array_memberships_with_scratch(
+                                                                        config.field_path_array_len,
+                                                                        field_path_array_quals,
+                                                                        config.field_path_domain_count,
+                                                                        field_path_common_domains_scratch,
+                                                                        field_path_index_domains_scratch
                                                                     );
                                                                     transition !array_result.ok || !array_result.uniform {
                                                                         true ->
                                                                             |refusals|::cluster_refused(
                                                                                 |refusals|::REFUSAL_PACKAGE_ARRAY_MEMBERSHIPS_INVALID,
-                                                                                array_result.common_mask
+                                                                                array_result.common_count
                                                                             ),
                                                                         false -> |refusals|::cluster_admitted(3u64, 8u64)
                                                                     }
@@ -261,100 +374,276 @@ machine verify_catalog_construction_and_paths(
     }
 }
 
-machine verify_opening_restoration_and_owned(
-    bundle: @PackageAndSupplyVerificationBundle
+// Stages 4–6: Package opening, restoration field/home/write checks, and
+// unbounded owned-subject origin tracing (`trace_owned_origin_with_scratch`)
+// over caller-owned slices.
+public machine verify_opening_restoration_and_owned_slices(
+    config: @PackageOpeningRestorationOwnedScalarConfig,
+    opening_between_ops: @[|package_versions|::BetweenOpRow],
+    restoration_storage_uses: @[|restoration_fields|::StorageUseRow],
+    restoration_establish_sites: @[|restoration_homes|::EstablishSiteRow],
+    restoration_call_write_args: @[|restoration_homes|::CallWriteArgRow],
+    owned_reach_links: @[|package_owned|::ReachLink],
+    owned_seen_scratch: @mutable [bool]
 ) -> |refusals|::ClusterVerifyOutcome {
-    let bounds_ok: bool = bundle.opening_between_op_count <= 2u64 && bundle.restoration_storage_use_count <= 2u64 && bundle.restoration_establish_site_count <= 2u64
-        && bundle.restoration_call_write_arg_count <= 2u64;
-    transition bounds_ok {
-        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 2u64),
-        true -> {
-            let proj_result: |package_opening|::ProjectionCheckResult = |package_opening|::validate_package_projection(bundle.opening_projection);
-            transition !proj_result.ok {
-                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_OPENING_PROJECTION_DENIED, proj_result.projected_kind as u64),
+    let proj_result: |package_opening|::ProjectionCheckResult = |package_opening|::validate_package_projection(config.opening_projection);
+    transition !proj_result.ok {
+        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_OPENING_PROJECTION_DENIED, proj_result.projected_kind as u64),
+        false -> {
+            let arg_result: |package_opening|::InvocationArgResult = |package_opening|::validate_opened_invocation_arg(config.opening_invocation_arg);
+            transition !arg_result.ok {
+                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_OPENING_INVOCATION_ARG_DENIED, arg_result.role as u64),
                 false -> {
-                    let arg_result: |package_opening|::InvocationArgResult = |package_opening|::validate_opened_invocation_arg(bundle.opening_invocation_arg);
-                    transition !arg_result.ok {
-                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_OPENING_INVOCATION_ARG_DENIED, arg_result.role as u64),
+                    let witness_preserved: bool = |package_versions|::preserves_package_witness_op(config.opening_witness_preserve_op);
+                    transition !witness_preserved {
+                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_WITNESS_NOT_PRESERVED, 1u64),
                         false -> {
-                            let witness_preserved: bool = |package_versions|::preserves_package_witness_op(bundle.opening_witness_preserve_op);
-                            transition !witness_preserved {
-                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_WITNESS_NOT_PRESERVED, 1u64),
+                            let version_preserved: bool = |package_versions|::same_block_between_preserves_version(
+                                config.opening_same_block,
+                                config.opening_read_ordinal,
+                                config.opening_use_ordinal,
+                                opening_between_ops
+                            );
+                            transition !version_preserved {
+                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_VERSION_NOT_PRESERVED, config.opening_use_ordinal as u64),
                                 false -> {
-                                    let version_preserved: bool = |package_versions|::same_block_between_preserves_version(
-                                        bundle.opening_same_block,
-                                        bundle.opening_read_ordinal,
-                                        bundle.opening_use_ordinal,
-                                        @bundle.opening_between_ops[..bundle.opening_between_op_count]
+                                    let _needs_opening: bool = |restoration_fields|::field_needs_opening(config.restoration_field_opening);
+                                    let access_status: u8 = |restoration_fields|::check_field_accesses(
+                                        config.restoration_schemas_empty,
+                                        config.restoration_is_release_ref_hidden_field,
+                                        config.restoration_event_kind,
+                                        config.restoration_has_checked_store_type,
+                                        restoration_storage_uses
                                     );
-                                    transition !version_preserved {
-                                        true ->
-                                            |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_VERSION_NOT_PRESERVED, bundle.opening_use_ordinal as u64),
+                                    transition access_status != |restoration_fields|::ACCESS_CHECK_OK {
+                                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_FIELD_ACCESS_UNOPENED, access_status as u64),
                                         false -> {
-                                            let _needs_opening: bool = |restoration_fields|::field_needs_opening(bundle.restoration_field_opening);
-                                            let access_status: u8 = |restoration_fields|::check_field_accesses(
-                                                bundle.restoration_schemas_empty,
-                                                bundle.restoration_is_release_ref_hidden_field,
-                                                bundle.restoration_event_kind,
-                                                bundle.restoration_has_checked_store_type,
-                                                @bundle.restoration_storage_uses[..bundle.restoration_storage_use_count]
+                                            let homes_resolved: bool = |restoration_homes|::resolve_local_mutable_field_homes(
+                                                config.restoration_schemas_empty,
+                                                config.restoration_path_empty,
+                                                config.restoration_has_hidden_member,
+                                                config.restoration_member_access,
+                                                config.restoration_member_has_runtime_index,
+                                                config.restoration_member_record,
+                                                restoration_establish_sites
                                             );
-                                            transition access_status != |restoration_fields|::ACCESS_CHECK_OK {
-                                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_FIELD_ACCESS_UNOPENED, access_status as u64),
+                                            transition !homes_resolved {
+                                                true ->
+                                                    |refusals|::cluster_refused(
+                                                        |refusals|::REFUSAL_PACKAGE_RESTORATION_HOMES_UNRESOLVED,
+                                                        config.restoration_member_record
+                                                    ),
                                                 false -> {
-                                                    let homes_resolved: bool = |restoration_homes|::resolve_local_mutable_field_homes(
-                                                        bundle.restoration_schemas_empty,
-                                                        bundle.restoration_path_empty,
-                                                        bundle.restoration_has_hidden_member,
-                                                        bundle.restoration_member_access,
-                                                        bundle.restoration_member_has_runtime_index,
-                                                        bundle.restoration_member_record,
-                                                        @bundle.restoration_establish_sites[..bundle.restoration_establish_site_count]
+                                                    let writes_resolved: bool = |restoration_homes|::local_call_write_origins_resolved(
+                                                        config.restoration_schemas_empty,
+                                                        config.restoration_path_ends_with_referent,
+                                                        config.restoration_carrier_has_field_tail,
+                                                        config.restoration_location_root,
+                                                        restoration_call_write_args,
+                                                        config.restoration_homes_found,
+                                                        config.restoration_any_home_runtime_index
                                                     );
-                                                    transition !homes_resolved {
+                                                    transition !writes_resolved {
                                                         true ->
                                                             |refusals|::cluster_refused(
-                                                                |refusals|::REFUSAL_PACKAGE_RESTORATION_HOMES_UNRESOLVED,
-                                                                bundle.restoration_member_record
+                                                                |refusals|::REFUSAL_PACKAGE_RESTORATION_WRITE_ORIGINS_UNRESOLVED,
+                                                                config.restoration_location_root
                                                             ),
                                                         false -> {
-                                                            let writes_resolved: bool = |restoration_homes|::local_call_write_origins_resolved(
-                                                                bundle.restoration_schemas_empty,
-                                                                bundle.restoration_path_ends_with_referent,
-                                                                bundle.restoration_carrier_has_field_tail,
-                                                                bundle.restoration_location_root,
-                                                                @bundle.restoration_call_write_args[..bundle.restoration_call_write_arg_count],
-                                                                bundle.restoration_homes_found,
-                                                                bundle.restoration_any_home_runtime_index
-                                                            );
-                                                            transition !writes_resolved {
-                                                                true ->
-                                                                    |refusals|::cluster_refused(
-                                                                        |refusals|::REFUSAL_PACKAGE_RESTORATION_WRITE_ORIGINS_UNRESOLVED,
-                                                                        bundle.restoration_location_root
-                                                                    ),
+                                                            let write_source: |package_owned|::WriteSource = |package_owned|::classify_owned_write(config.owned_write_spec);
+                                                            transition write_source.kind == |package_owned|::WRITE_NONE {
+                                                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_OWNED_WRITE_UNCLASSIFIED, 1u64),
                                                                 false -> {
-                                                                    let write_source: |package_owned|::WriteSource = |package_owned|::classify_owned_write(bundle.owned_write_spec);
-                                                                    transition write_source.kind == |package_owned|::WRITE_NONE {
+                                                                    let origin: |package_owned|::OwnedOriginResult = |package_owned|::trace_owned_origin_with_scratch(
+                                                                        true,
+                                                                        owned_reach_links,
+                                                                        config.owned_place_count,
+                                                                        config.owned_cut_count,
+                                                                        config.owned_start_place,
+                                                                        config.owned_start_cut,
+                                                                        owned_seen_scratch
+                                                                    );
+                                                                    transition !origin.found || origin.opening_index != config.owned_expected_opening_index {
                                                                         true ->
                                                                             |refusals|::cluster_refused(
-                                                                                |refusals|::REFUSAL_PACKAGE_OWNED_WRITE_UNCLASSIFIED,
-                                                                                1u64
+                                                                                |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE,
+                                                                                origin.opening_index
+                                                                            ),
+                                                                        false -> |refusals|::cluster_admitted(3u64, 9u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Stages 7–9: Package witness binders/uses/bindings/store, supply contract
+// service hierarchy/propagation/issuance, and supply package formal places &
+// unbounded owned-origin following (`follow_owned_origin_with_scratch`) over
+// caller-owned slices.
+public machine verify_witnesses_and_supply_slices(
+    config: @PackageWitnessesAndSupplyScalarConfig,
+    witness_schemas: @[|package_witnesses|::SchemaRow],
+    witness_openings: @[|package_witnesses|::OpeningRow],
+    witness_pool: @[u64],
+    witness_occurrences_scratch: @mutable [|package_witnesses|::WitnessOccurrence],
+    witness_types_scratch: @mutable [u64],
+    witness_states_scratch: @mutable [|package_witnesses|::OpeningWitnessState],
+    witness_observations_scratch: @mutable [|package_witnesses|::AnchorObservation],
+    witness_opened_list: @[u64],
+    witness_known_types: @[u64],
+    witness_required_params: @[u64],
+    witness_supplied_params: @[u64],
+    witness_bindings_scratch: @mutable [|package_witnesses|::WitnessBinding],
+    supply_services: @[|supply_services|::ServiceDeclRow],
+    supply_call_edges: @[|supply_services|::CallEdgeRow],
+    supply_machine_initial_rows: @[u64],
+    supply_service_reach_rows_scratch: @mutable [u64],
+    supply_conformances: @[|supply_issuance|::ConformanceRow],
+    supply_candidates: @[|supply_issuance|::ProviderCandidateRow],
+    supply_formal_rows: @[|supply_package_issuance|::FormalParamRow],
+    supply_owned_nodes: @[|supply_owned|::OwnedOriginNode],
+    supply_owned_seen_scratch: @mutable [bool]
+) -> |refusals|::ClusterVerifyOutcome {
+    transition supply_machine_initial_rows.length > supply_service_reach_rows_scratch.length {
+        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 3u64),
+        false -> {
+            let build_result: |package_witnesses|::WitnessBuildResult = |package_witnesses|::build_witness_binders(
+                witness_schemas,
+                witness_openings,
+                witness_pool,
+                witness_occurrences_scratch,
+                witness_types_scratch,
+                witness_states_scratch,
+                witness_observations_scratch
+            );
+            transition build_result.error_code != |package_witnesses|::ERR_OK {
+                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_WITNESS_BINDERS_INVALID, build_result.error_code),
+                false -> {
+                    let use_status: u64 = |package_witnesses|::check_witness_use(
+                        witness_states_scratch,
+                        witness_observations_scratch,
+                        witness_openings.length,
+                        config.witness_use_opening_index,
+                        config.witness_use_operation_id,
+                        config.witness_use_copy_observed
+                    );
+                    transition use_status != |package_witnesses|::ERR_OK {
+                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_WITNESS_USE_INVALID, use_status),
+                        false -> {
+                            let bind_result: |package_witnesses|::CallableBindResult = |package_witnesses|::bind_opened_witnesses(
+                                witness_opened_list,
+                                witness_known_types,
+                                witness_required_params,
+                                witness_supplied_params,
+                                witness_bindings_scratch
+                            );
+                            transition !bind_result.admitted {
+                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_OPENED_WITNESS_BINDING_DENIED, bind_result.binding_count),
+                                false -> {
+                                    let witness_store_status: u64 = |package_witnesses|::validate_package_store(config.witness_store_check);
+                                    transition witness_store_status != |package_witnesses|::ERR_OK {
+                                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_WITNESS_STORE_INVALID, witness_store_status),
+                                        false -> {
+                                            let hierarchy_status: u8 = |supply_services|::validate_service_hierarchy(supply_services, supply_services.length);
+                                            transition hierarchy_status != |supply_services|::BS_OK {
+                                                true ->
+                                                    |refusals|::cluster_refused(|refusals|::REFUSAL_SUPPLY_SERVICE_HIERARCHY_INVALID, hierarchy_status as u64),
+                                                false -> {
+                                                    let mask_status: u8 = |supply_services|::validate_service_contract_mask(
+                                                        supply_services,
+                                                        supply_services.length,
+                                                        config.supply_contract_mask
+                                                    );
+                                                    transition mask_status != |supply_services|::BS_OK {
+                                                        true ->
+                                                            |refusals|::cluster_refused(|refusals|::REFUSAL_SUPPLY_CONTRACT_MASK_INVALID, mask_status as u64),
+                                                        false -> {
+                                                            copy_service_rows(
+                                                                supply_machine_initial_rows,
+                                                                supply_machine_initial_rows.length,
+                                                                supply_service_reach_rows_scratch,
+                                                                0u64
+                                                            );
+                                                            let propagate_status: u8 = |supply_services|::propagate_body_service_reaches(
+                                                                supply_call_edges,
+                                                                supply_call_edges.length,
+                                                                supply_service_reach_rows_scratch,
+                                                                supply_machine_initial_rows.length
+                                                            );
+                                                            transition propagate_status != |supply_services|::BS_OK {
+                                                                true ->
+                                                                    |refusals|::cluster_refused(
+                                                                        |refusals|::REFUSAL_SUPPLY_CONTRACT_MASK_INVALID,
+                                                                        propagate_status as u64
+                                                                    ),
+                                                                false -> {
+                                                                    let issuance_authorized: bool = |supply_issuance|::issuer_route_authorizes(
+                                                                        config.supply_declaration,
+                                                                        config.supply_issuance_route,
+                                                                        supply_conformances,
+                                                                        supply_conformances.length,
+                                                                        supply_candidates,
+                                                                        supply_candidates.length
+                                                                    );
+                                                                    transition !issuance_authorized {
+                                                                        true ->
+                                                                            |refusals|::cluster_refused(
+                                                                                |refusals|::REFUSAL_SUPPLY_ISSUANCE_UNAUTHORIZED,
+                                                                                config.supply_issuance_route.issuer_declaration_id as u64
                                                                             ),
                                                                         false -> {
-                                                                            let origin: |package_owned|::OwnedOriginResult = |package_owned|::trace_owned_origin(
-                                                                                true,
-                                                                                @bundle.owned_reach_links[..],
-                                                                                bundle.owned_start_place,
-                                                                                bundle.owned_start_cut
-                                                                            );
-                                                                            transition !origin.found || origin.opening_index != bundle.owned_expected_opening_index {
+                                                                            let route_authorized: bool = |supply_package_issuance|::issuer_route_authorizes(config.supply_route_check);
+                                                                            transition !route_authorized {
                                                                                 true ->
                                                                                     |refusals|::cluster_refused(
-                                                                                        |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE,
-                                                                                        origin.opening_index
+                                                                                        |refusals|::REFUSAL_SUPPLY_ISSUER_ROUTE_UNAUTHORIZED,
+                                                                                        config.supply_route_check.route_kind
                                                                                     ),
-                                                                                false -> |refusals|::cluster_admitted(3u64, 9u64)
+                                                                                false -> {
+                                                                                    let formal_status: u64 = |supply_package_issuance|::validate_formal_places_mapping(
+                                                                                        supply_formal_rows,
+                                                                                        supply_formal_rows.length,
+                                                                                        config.supply_result_place,
+                                                                                        config.supply_boundary_result_type,
+                                                                                        config.supply_actual_result_type
+                                                                                    );
+                                                                                    transition formal_status != 0u64 {
+                                                                                        true ->
+                                                                                            |refusals|::cluster_refused(
+                                                                                                |refusals|::REFUSAL_SUPPLY_FORMAL_PLACES_INVALID,
+                                                                                                formal_status
+                                                                                            ),
+                                                                                        false -> {
+                                                                                            let owned_origin: |supply_owned|::OwnedOriginResult = |supply_owned|::follow_owned_origin_with_scratch(
+                                                                                                supply_owned_nodes,
+                                                                                                supply_owned_nodes.length,
+                                                                                                config.supply_owned_start_place,
+                                                                                                supply_owned_seen_scratch
+                                                                                            );
+                                                                                            transition !owned_origin.found {
+                                                                                                true ->
+                                                                                                    |refusals|::cluster_refused(
+                                                                                                        |refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE,
+                                                                                                        config.supply_owned_start_place
+                                                                                                    ),
+                                                                                                false -> |refusals|::cluster_admitted(3u64, 11u64)
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
@@ -376,22 +665,120 @@ machine verify_opening_restoration_and_owned(
     }
 }
 
-machine copy_service_rows(
-    source_rows: @[u64],
-    count: u64,
-    destination_rows: @mutable [u64],
-    row_index: u64
-)
-    requires count <= source_rows.length
-    requires count <= destination_rows.length
-    requires row_index <= count
-    terminates by count - row_index
-{
-    transition row_index < count {
-        false -> {},
+// ---------- Legacy Fixed-Capacity Delegation Helpers ----------
+
+machine verify_catalog_construction_and_paths(
+    bundle: @PackageAndSupplyVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::ClusterVerifyOutcome {
+    let bounds_ok: bool = bundle.catalog_type_count <= 4u64 && bundle.catalog_schema_count <= 2u64 && bundle.catalog_opening_count <= 2u64 && bundle.catalog_site_count <= 2u64
+        && bundle.catalog_witness_id_count <= 4u64 && bundle.catalog_opened_witness_count <= 2u64 && bundle.catalog_subst_pair_count <= 2u64 && bundle.catalog_op_check_count <= 2u64
+        && bundle.construction_witness_count <= 2u64 && bundle.construction_abstract_type_count <= 2u64 && bundle.construction_opening_count <= 2u64
+        && bundle.construction_declared_field_count <= 2u64 && bundle.construction_supplied_init_count <= 2u64 && bundle.field_path_type_count <= 4u64
+        && bundle.field_path_field_count <= 4u64 && bundle.field_path_array_qual_count <= 2u64;
+    transition bounds_ok {
+        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 1u64),
         true -> {
-            destination_rows[row_index] = source_rows[row_index];
-            copy_service_rows(source_rows, count, destination_rows, row_index + 1u64)
+            mutable bound_public: [u64; 16];
+            mutable bound_actual: [u64; 16];
+            mutable proj_machine: [u64; 32];
+            mutable proj_kind: [u8; 32];
+            mutable proj_id: [u64; 32];
+            mutable active_public: [bool; 4];
+            mutable field_path_work: [|package_field_paths|::WorkFrame; 16];
+            mutable common_domains: [bool; 64];
+            mutable index_domains: [bool; 64];
+            let cfg: PackageCatalogConstructionPathsScalarConfig = PackageCatalogConstructionPathsScalarConfig {
+                construction_schema_witness_count: bundle.construction_schema_witness_count,
+                construction_machine_id: bundle.construction_machine_id,
+                construction_checked_store: bundle.construction_checked_store,
+                field_path_actual_id: bundle.field_path_actual_id,
+                field_path_public_id: bundle.field_path_public_id,
+                field_path_array_len: bundle.field_path_array_len,
+                field_path_domain_count: 64u64
+            };
+            verify_catalog_construction_and_paths_slices(
+                @cfg,
+                @bundle.catalog_types[..bundle.catalog_type_count],
+                @bundle.catalog_schemas[..bundle.catalog_schema_count],
+                @bundle.catalog_openings[..bundle.catalog_opening_count],
+                @bundle.catalog_sites[..bundle.catalog_site_count],
+                @bundle.catalog_witness_ids[..bundle.catalog_witness_id_count],
+                @bundle.catalog_opened_witnesses[..bundle.catalog_opened_witness_count],
+                @bundle.catalog_subst_pairs[..bundle.catalog_subst_pair_count],
+                @mutable bound_public[..],
+                @mutable bound_actual[..],
+                @bundle.catalog_op_checks[..bundle.catalog_op_check_count],
+                @mutable proj_machine[..],
+                @mutable proj_kind[..],
+                @mutable proj_id[..],
+                @bundle.construction_witnesses[..bundle.construction_witness_count],
+                @bundle.construction_witness_resolved[..bundle.construction_witness_count],
+                @bundle.construction_abstract_types[..bundle.construction_abstract_type_count],
+                @bundle.construction_openings[..bundle.construction_opening_count],
+                @bundle.construction_declared_fields[..bundle.construction_declared_field_count],
+                @bundle.construction_supplied_inits[..bundle.construction_supplied_init_count],
+                @bundle.field_path_types[..bundle.field_path_type_count],
+                @bundle.field_path_fields[..bundle.field_path_field_count],
+                @mutable active_public[..],
+                @mutable field_path_work[..],
+                @mutable scratch.field_path_pairs[..],
+                @mutable scratch.field_path_pool[..],
+                @bundle.field_path_array_quals[..bundle.field_path_array_qual_count],
+                @mutable common_domains[..],
+                @mutable index_domains[..]
+            )
+        }
+    }
+}
+
+machine verify_opening_restoration_and_owned(
+    bundle: @PackageAndSupplyVerificationBundle
+) -> |refusals|::ClusterVerifyOutcome {
+    let bounds_ok: bool = bundle.opening_between_op_count <= 2u64 && bundle.restoration_storage_use_count <= 2u64 && bundle.restoration_establish_site_count <= 2u64
+        && bundle.restoration_call_write_arg_count <= 2u64;
+    transition bounds_ok {
+        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 2u64),
+        true -> {
+            mutable owned_seen: [bool; 16];
+            let cfg: PackageOpeningRestorationOwnedScalarConfig = PackageOpeningRestorationOwnedScalarConfig {
+                opening_projection: bundle.opening_projection,
+                opening_invocation_arg: bundle.opening_invocation_arg,
+                opening_witness_preserve_op: bundle.opening_witness_preserve_op,
+                opening_same_block: bundle.opening_same_block,
+                opening_read_ordinal: bundle.opening_read_ordinal,
+                opening_use_ordinal: bundle.opening_use_ordinal,
+                restoration_field_opening: bundle.restoration_field_opening,
+                restoration_schemas_empty: bundle.restoration_schemas_empty,
+                restoration_is_release_ref_hidden_field: bundle.restoration_is_release_ref_hidden_field,
+                restoration_event_kind: bundle.restoration_event_kind,
+                restoration_has_checked_store_type: bundle.restoration_has_checked_store_type,
+                restoration_path_empty: bundle.restoration_path_empty,
+                restoration_has_hidden_member: bundle.restoration_has_hidden_member,
+                restoration_member_access: bundle.restoration_member_access,
+                restoration_member_has_runtime_index: bundle.restoration_member_has_runtime_index,
+                restoration_member_record: bundle.restoration_member_record,
+                restoration_path_ends_with_referent: bundle.restoration_path_ends_with_referent,
+                restoration_carrier_has_field_tail: bundle.restoration_carrier_has_field_tail,
+                restoration_location_root: bundle.restoration_location_root,
+                restoration_homes_found: bundle.restoration_homes_found,
+                restoration_any_home_runtime_index: bundle.restoration_any_home_runtime_index,
+                owned_write_spec: bundle.owned_write_spec,
+                owned_place_count: 4u64,
+                owned_cut_count: 4u64,
+                owned_start_place: bundle.owned_start_place,
+                owned_start_cut: bundle.owned_start_cut,
+                owned_expected_opening_index: bundle.owned_expected_opening_index
+            };
+            verify_opening_restoration_and_owned_slices(
+                @cfg,
+                @bundle.opening_between_ops[..bundle.opening_between_op_count],
+                @bundle.restoration_storage_uses[..bundle.restoration_storage_use_count],
+                @bundle.restoration_establish_sites[..bundle.restoration_establish_site_count],
+                @bundle.restoration_call_write_args[..bundle.restoration_call_write_arg_count],
+                @bundle.owned_reach_links[..],
+                @mutable owned_seen[..]
+            )
         }
     }
 }
@@ -407,144 +794,45 @@ machine verify_witnesses_and_supply(
     transition bounds_ok {
         false -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 3u64),
         true -> {
-            let build_result: |package_witnesses|::WitnessBuildResult = |package_witnesses|::build_witness_binders(
+            mutable supply_owned_seen: [bool; 4];
+            let cfg: PackageWitnessesAndSupplyScalarConfig = PackageWitnessesAndSupplyScalarConfig {
+                witness_use_opening_index: bundle.witness_use_opening_index,
+                witness_use_operation_id: bundle.witness_use_operation_id,
+                witness_use_copy_observed: bundle.witness_use_copy_observed,
+                witness_store_check: bundle.witness_store_check,
+                supply_contract_mask: bundle.supply_contract_mask,
+                supply_declaration: bundle.supply_declaration,
+                supply_issuance_route: bundle.supply_issuance_route,
+                supply_route_check: bundle.supply_route_check,
+                supply_result_place: bundle.supply_result_place,
+                supply_boundary_result_type: bundle.supply_boundary_result_type,
+                supply_actual_result_type: bundle.supply_actual_result_type,
+                supply_owned_start_place: bundle.supply_owned_start_place
+            };
+            verify_witnesses_and_supply_slices(
+                @cfg,
                 @bundle.witness_schemas[..bundle.witness_schema_count],
                 @bundle.witness_openings[..bundle.witness_opening_count],
                 @bundle.witness_pool[..bundle.witness_pool_count],
                 @mutable scratch.witness_occurrences[..],
                 @mutable scratch.witness_types[..],
                 @mutable scratch.witness_states[..],
-                @mutable scratch.witness_observations[..]
-            );
-            transition build_result.error_code != |package_witnesses|::ERR_OK {
-                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_WITNESS_BINDERS_INVALID, build_result.error_code),
-                false -> {
-                    let use_status: u64 = |package_witnesses|::check_witness_use(
-                        @mutable scratch.witness_states[..],
-                        @mutable scratch.witness_observations[..],
-                        bundle.witness_opening_count,
-                        bundle.witness_use_opening_index,
-                        bundle.witness_use_operation_id,
-                        bundle.witness_use_copy_observed
-                    );
-                    transition use_status != |package_witnesses|::ERR_OK {
-                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_WITNESS_USE_INVALID, use_status),
-                        false -> {
-                            let bind_result: |package_witnesses|::CallableBindResult = |package_witnesses|::bind_opened_witnesses(
-                                @bundle.witness_opened_list[..bundle.witness_opened_list_count],
-                                @bundle.witness_known_types[..bundle.witness_known_type_count],
-                                @bundle.witness_required_params[..bundle.witness_param_count],
-                                @bundle.witness_supplied_params[..bundle.witness_param_count],
-                                @mutable scratch.witness_bindings[..]
-                            );
-                            transition !bind_result.admitted {
-                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_OPENED_WITNESS_BINDING_DENIED, bind_result.binding_count),
-                                false -> {
-                                    let witness_store_status: u64 = |package_witnesses|::validate_package_store(bundle.witness_store_check);
-                                    transition witness_store_status != |package_witnesses|::ERR_OK {
-                                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_PACKAGE_WITNESS_STORE_INVALID, witness_store_status),
-                                        false -> verify_supply_contracts_and_issuance(bundle, scratch)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine verify_supply_contracts_and_issuance(
-    bundle: @PackageAndSupplyVerificationBundle,
-    scratch: @mutable |refusals|::VerifierScratch
-) -> |refusals|::ClusterVerifyOutcome
-    requires bundle.supply_service_count <= 4u64
-    requires bundle.supply_call_edge_count <= 2u64
-    requires bundle.supply_machine_count <= 4u64
-    requires bundle.supply_conformance_count <= 2u64
-    requires bundle.supply_candidate_count <= 2u64
-    requires bundle.supply_formal_row_count <= 2u64
-    requires bundle.supply_owned_node_count <= 4u64
-{
-    let hierarchy_status: u8 = |supply_services|::validate_service_hierarchy(@bundle.supply_services[..], bundle.supply_service_count);
-    transition hierarchy_status != |supply_services|::BS_OK {
-        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_SUPPLY_SERVICE_HIERARCHY_INVALID, hierarchy_status as u64),
-        false -> {
-            let mask_status: u8 = |supply_services|::validate_service_contract_mask(
-                @bundle.supply_services[..],
-                bundle.supply_service_count,
-                bundle.supply_contract_mask
-            );
-            transition mask_status != |supply_services|::BS_OK {
-                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_SUPPLY_CONTRACT_MASK_INVALID, mask_status as u64),
-                false -> {
-                    copy_service_rows(@bundle.supply_machine_initial_rows[..], bundle.supply_machine_count, @mutable scratch.service_reach_rows[..], 0u64);
-                    let propagate_status: u8 = |supply_services|::propagate_body_service_reaches(
-                        @bundle.supply_call_edges[..],
-                        bundle.supply_call_edge_count,
-                        @mutable scratch.service_reach_rows[..],
-                        bundle.supply_machine_count
-                    );
-                    transition propagate_status != |supply_services|::BS_OK {
-                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_SUPPLY_CONTRACT_MASK_INVALID, propagate_status as u64),
-                        false -> {
-                            let issuance_authorized: bool = |supply_issuance|::issuer_route_authorizes(
-                                bundle.supply_declaration,
-                                bundle.supply_issuance_route,
-                                @bundle.supply_conformances[..],
-                                bundle.supply_conformance_count,
-                                @bundle.supply_candidates[..],
-                                bundle.supply_candidate_count
-                            );
-                            transition !issuance_authorized {
-                                true ->
-                                    |refusals|::cluster_refused(
-                                        |refusals|::REFUSAL_SUPPLY_ISSUANCE_UNAUTHORIZED,
-                                        bundle.supply_issuance_route.issuer_declaration_id as u64
-                                    ),
-                                false -> {
-                                    let route_authorized: bool = |supply_package_issuance|::issuer_route_authorizes(bundle.supply_route_check);
-                                    transition !route_authorized {
-                                        true ->
-                                            |refusals|::cluster_refused(
-                                                |refusals|::REFUSAL_SUPPLY_ISSUER_ROUTE_UNAUTHORIZED,
-                                                bundle.supply_route_check.route_kind
-                                            ),
-                                        false -> {
-                                            let formal_status: u64 = |supply_package_issuance|::validate_formal_places_mapping(
-                                                @bundle.supply_formal_rows[..],
-                                                bundle.supply_formal_row_count,
-                                                bundle.supply_result_place,
-                                                bundle.supply_boundary_result_type,
-                                                bundle.supply_actual_result_type
-                                            );
-                                            transition formal_status != 0u64 {
-                                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_SUPPLY_FORMAL_PLACES_INVALID, formal_status),
-                                                false -> {
-                                                    let owned_origin: |supply_owned|::OwnedOriginResult = |supply_owned|::follow_owned_origin(
-                                                        @bundle.supply_owned_nodes[..],
-                                                        bundle.supply_owned_node_count,
-                                                        bundle.supply_owned_start_place
-                                                    );
-                                                    transition !owned_origin.found {
-                                                        true ->
-                                                            |refusals|::cluster_refused(
-                                                                |refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE,
-                                                                bundle.supply_owned_start_place
-                                                            ),
-                                                        false -> |refusals|::cluster_admitted(3u64, 11u64)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                @mutable scratch.witness_observations[..],
+                @bundle.witness_opened_list[..bundle.witness_opened_list_count],
+                @bundle.witness_known_types[..bundle.witness_known_type_count],
+                @bundle.witness_required_params[..bundle.witness_param_count],
+                @bundle.witness_supplied_params[..bundle.witness_param_count],
+                @mutable scratch.witness_bindings[..],
+                @bundle.supply_services[..bundle.supply_service_count],
+                @bundle.supply_call_edges[..bundle.supply_call_edge_count],
+                @bundle.supply_machine_initial_rows[..bundle.supply_machine_count],
+                @mutable scratch.service_reach_rows[..],
+                @bundle.supply_conformances[..bundle.supply_conformance_count],
+                @bundle.supply_candidates[..bundle.supply_candidate_count],
+                @bundle.supply_formal_rows[..bundle.supply_formal_row_count],
+                @bundle.supply_owned_nodes[..bundle.supply_owned_node_count],
+                @mutable supply_owned_seen[..]
+            )
         }
     }
 }
