@@ -45,7 +45,8 @@ public machine select_local(
                     transition {
                         begin >= end || end > source.length -> Selection::Refused,
                         !all_local(roots, source_id, source.length, @source[begin..end], 0) -> Selection::Refused,
-                        _ -> request(source, source_id, generation, item, members, i, output)
+                        !request(source, source_id, generation, item, members, i, false, output) -> Selection::Refused,
+                        _ -> Selection::Local { ordinal: i }
                     }
                 }
             }
@@ -189,16 +190,61 @@ public machine select_operand(
     path: @[u8],
     output: @mutable |authored|::EntryImports
 ) -> Selection {
+    transition request_operand(source, source_id, generation, items, members, path, false, output) {
+        true -> Selection::Local { ordinal: output.edges[0].ordinal },
+        false -> Selection::Refused
+    }
+}
+
+// Keep the import occurrence as the source of both the qualifier and the
+// resolved file. A child Build can also address an installed toolchain
+// declaration. A pending package request supplies neither kind of file.
+public machine request_operand(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier],
+    path: @[u8],
+    allow_installed: bool,
+    output: @mutable |authored|::EntryImports
+) -> bool {
+    |authored|::reset(output);
     transition {
-        path.length == 0 -> Selection::Refused,
-        !valid_imports(source, source_id, generation, items, members) -> Selection::Refused,
+        path.length == 0 || !valid_imports(source, source_id, generation, items, members) -> false,
         _ -> {
             let ordinal: u64 = find(source, items, path, 0);
-            transition ordinal < items.length {
-                false -> Selection::Refused,
-                true -> request(source, source_id, generation, items[ordinal], members, ordinal, output)
+            transition {
+                ordinal >= items.length -> false,
+                !request(source, source_id, generation, items[ordinal], members, ordinal, allow_installed, output) -> false,
+                _ -> output.count == 1 && output.package_count == 0
             }
         }
+    }
+}
+
+public machine selected_path<'request>(
+    selected: @'request |authored|::EntryImports
+) -> @'request[u8] {
+    transition {
+        selected.count != 1 || selected.package_count != 0 -> "",
+        _ ->
+            match selected.edges[0].target {
+                |authored|::Target::Installed { slot } ->
+                    match slot < |authored|::FILE_COUNT {
+                        true -> |authored|::unit_path(slot),
+                        false -> ""
+                    },
+                |authored|::Target::Local { slot } -> {
+                    let path: |custody|::TextSpan = selected.local_paths[0];
+                    transition {
+                        slot != 0 || selected.local_count != 1 || selected.used > selected.paths.length -> "",
+                        path.start > selected.used || path.len > selected.used - path.start -> "",
+                        _ -> @selected.paths[path.start..path.start + path.len]
+                    }
+                },
+                _ -> ""
+            }
     }
 }
 
@@ -305,14 +351,15 @@ machine request(
     item: |imports|::UseItem,
     members: @[|ids|::Identifier],
     ordinal: u64,
+    allow_installed: bool,
     output: @mutable |authored|::EntryImports
-) -> Selection {
+) -> bool {
     let at: u64 = (item.components.start.arena_index as u64) -| 1;
     let limit: u64 = at + (item.components.count as u64);
     transition {
-        item.root.kind != |ids|::IDENT_KIND_MISSING || at >= limit || limit > members.length -> Selection::Refused,
-        !|authored|::request(source, source_id, generation, item.root, @members[at..limit], ordinal, output) -> Selection::Refused,
-        _ -> Selection::Local { ordinal: ordinal }
+        !allow_installed && item.root.kind != |ids|::IDENT_KIND_MISSING -> false,
+        at >= limit || limit > members.length -> false,
+        _ -> |authored|::request(source, source_id, generation, item.root, @members[at..limit], ordinal, output)
     }
 }
 
