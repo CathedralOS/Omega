@@ -1,6 +1,8 @@
-// Package facade wiring all sibling Stage 01 `expressions` modules (`context.omg`, `parse.omg`).
+// Package facade wiring all Stage 01 `expressions` modules.
 use context.omg as ctx;
+use operators/field_conditions.omg as fc;
 use parse.omg as prs;
+use patterns/row_publication.omg as rp;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {syntax_trees_text}/expressions/values.omg;
@@ -90,4 +92,27 @@ public machine starts_positional_arm(
     cursor: |input|::ParserCursor
 ) -> bool {
     |prs|::starts_positional_arm(stream, cursor)
+}
+
+// operators/field_conditions.omg
+
+public machine build_field_conditions(
+    table: @mutable |values|::ExpressionTable,
+    saved: |rel|::PageHandle,
+    fields: |rel|::PageHandleSpan,
+    result: @mutable |rel|::PageHandle
+) -> bool {
+    |fc|::build(table, saved, fields, result)
+}
+
+// patterns/row_publication.omg
+
+public machine row_publication_placement(
+    capacity: u64,
+    published: u64,
+    pending: u64,
+    base: u64,
+    offset: u64
+) -> |rp|::Placement {
+    |rp|::placement(capacity, published, pending, base, offset)
 }

@@ -47,6 +47,12 @@ use semantic-records/scalars/byte_predicates.omg as bpred;
 use semantic-records/source/authority.omg as sauth;
 use semantic-records/source/source_selections.omg as ssel;
 use test-selection/selection.omg as tsel;
+use declaration-identity/builtin.omg as dbi;
+use language-core/intrinsics/byte_predicates.omg as lcbp;
+use language-core/machine/cpu_features.omg as lccf;
+use numerics/arithmetic.omg as narith;
+use numerics/integer_carrier.omg as nicar;
+use semantic-records/scalars/integer_types.omg as sity;
 
 public trait FoundationWiringTests {
     machine run()
@@ -500,4 +506,47 @@ public machine test_wired_final_foundation_entrypoints()
         _ -> false
     };
     require_true(sel_skipped);
+
+    // 61. declaration-identity/builtin.omg
+    let b_u8: |dbi|::FixedInteger = |fe|::fe_builtin_fixed_int_u8();
+    let b_i32: |dbi|::FixedInteger = |fe|::fe_builtin_fixed_int_signed(32u16);
+    require_true(!b_u8.signed && b_u8.width == 8u16);
+    require_true(b_i32.signed && b_i32.width == 32u16);
+
+    // 62. language-core/intrinsics/byte_predicates.omg
+    require_true(|fe|::fe_pred_is_valid_utf8("omega"));
+    let bad_utf8: [u8; 1] = [255u8];
+    require_true(!|fe|::fe_pred_is_valid_utf8(@bad_utf8[..]));
+    require_true(|fe|::fe_pred_is_concat_preserving(|lcbp|::PRED_VALID_UTF8));
+
+    // 63. language-core/intrinsics/sealed_intrinsics.omg
+    require_true(!|fe|::fe_native_borrow_is_slice(255u8));
+    require_true(!|fe|::fe_native_borrow_is_shared(255u8));
+
+    // 64. language-core/machine/cpu_features.omg
+    require_true(|fe|::fe_x86_feature_tag(|lccf|::X86_FEATURE_SSE2) == 3u8);
+    require_true(|fe|::fe_x86_feature_tag(255u8) == 0u8);
+    require_true(|fe|::fe_x86_feature_name(|lccf|::X86_FEATURE_SSE2).length > 0u64);
+
+    // 65. numerics/arithmetic.omg
+    require_true(|fe|::fe_arith_is_valid(|narith|::ARITH_EXACT));
+    require_true(!|fe|::fe_arith_is_valid(255u8));
+    require_true(|fe|::fe_arith_from_name("Wrapping") == |narith|::ARITH_WRAPPING);
+    require_true(|fe|::fe_arith_from_name("unknown") == |narith|::ARITH_NONE);
+
+    // 66. numerics/integer_carrier.omg
+    let ok_fi: |nicar|::OptFixedInteger = |fe|::fe_carrier_fixed_int_new(|nicar|::SIGN_SIGNED, 32u64);
+    require_true(ok_fi.some && |fe|::fe_carrier_fixed_int_is_signed(ok_fi.carrier));
+    let bad_fi: |nicar|::OptFixedInteger = |fe|::fe_carrier_fixed_int_new(|nicar|::SIGN_SIGNED, 0u64);
+    require_true(!bad_fi.some);
+
+    // 67. semantic-records/scalars/bit_ranges.omg
+    require_true(|fe|::fe_bit_width_mask_u64(8u64) == 255u64);
+    require_true(|fe|::fe_i64_to_raw_u64(42i64) == 42u64);
+
+    // 68. semantic-records/scalars/integer_types.omg
+    let iv: |sity|::IntegerVal = |fe|::fe_int_val_u(7u64);
+    require_true(!iv.is_signed && iv.unsigned_val == 7u64);
+    let addr_ty: |sity|::IntegerType = |fe|::fe_int_type_supported_address();
+    require_true(addr_ty.carrier == |sc|::INT_CARRIER_ADDRESS);
 }

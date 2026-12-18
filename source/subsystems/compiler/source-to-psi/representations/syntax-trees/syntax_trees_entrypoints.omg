@@ -6,6 +6,7 @@ use expressions/values.omg;
 use expressions/values/display.omg;
 use mathematics.omg as math;
 use names/identifiers.omg as ids;
+use names/import_qualifiers.omg as iq;
 use storage/cold_spans.omg as cold;
 use storage/relocation.omg as rel;
 use storage/side_table.omg as side;
@@ -120,4 +121,13 @@ public machine flat_set_contains(
     requires entry_count <= entries.length
 {
     |prep_idx|::flat_set_contains(entries, buckets, entry_count, target_handle)
+}
+
+public machine used_in_build(
+    has_target_root: bool,
+    qualifiers: @[|iq|::FileQualifier]
+) -> bool
+    reaches none
+{
+    |iq|::used_in_build(has_target_root, qualifiers)
 }
