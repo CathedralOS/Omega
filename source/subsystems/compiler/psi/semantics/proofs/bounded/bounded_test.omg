@@ -2193,3 +2193,431 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         }
     }
 }
+
+public machine test_unbounded_propositional_and_traversal_slices()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    // 1. Deep 72-level right-nested implication chain (> legacy 64-entry pair stack):
+    //    prop_eq_slice with 96-entry stacks accepts distinct-ID structurally equal
+    //    chains, while legacy 64-entry prop_eq and undersized/empty stacks fail closed.
+    mutable eq_props: [|pt|::PropRecord; 150];
+    let eq_children: [u32; 1] = [0u32];
+    eq_props[0u64] = |pt|::PropRecord {
+        kind: |pt|::PROP_KIND_ATOM,
+        atom_id: 1u32,
+        left_or_start: 0u32,
+        right_or_len: 0u32
+    };
+    eq_props[1u64] = |pt|::PropRecord {
+        kind: |pt|::PROP_KIND_ATOM,
+        atom_id: 2u32,
+        left_or_start: 0u32,
+        right_or_len: 0u32
+    };
+    eq_props[75u64] = |pt|::PropRecord {
+        kind: |pt|::PROP_KIND_ATOM,
+        atom_id: 1u32,
+        left_or_start: 0u32,
+        right_or_len: 0u32
+    };
+    eq_props[76u64] = |pt|::PropRecord {
+        kind: |pt|::PROP_KIND_ATOM,
+        atom_id: 2u32,
+        left_or_start: 0u32,
+        right_or_len: 0u32
+    };
+    build_imp_chain(@mutable eq_props[..], 2u64, 0u32, 1u32, 72u64, 0u64);
+    build_imp_chain(@mutable eq_props[..], 77u64, 75u32, 76u32, 72u64, 0u64);
+
+    mutable prop_lhs: [u32; 96];
+    mutable prop_rhs: [u32; 96];
+    require_true(|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
+    // Legacy fixed 64-entry stack fails closed on 72-deep chain.
+    require_true(!|pt|::prop_eq(@eq_props[..], @eq_children[..], 73u32, 148u32));
+    // Undersized and empty caller stacks fail closed.
+    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[0u64..16u64], @mutable prop_rhs[0u64..16u64], 1024u64));
+    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[0u64..0u64], @mutable prop_rhs[0u64..0u64], 1024u64));
+    // Leaf mismatch at depth 72 fails closed.
+    eq_props[76u64].atom_id = 999u32;
+    require_true(!|pt|::prop_eq_slice(@eq_props[..], @eq_children[..], 73u32, 148u32, @mutable prop_lhs[..], @mutable prop_rhs[..], 1024u64));
+
+    // 2. Unbounded proof DAG: 80 steps (> MAX_PROOF_NODES=64), 40 distinct ambient
+    //    assumptions (> MAX_ROSTER=32), 37 nested IMPLICATION_INTRO scopes
+    //    (> MAX_LOCAL=32 and > 33 scope slots), exercising local hypothesis #36
+    //    with pre-dirtied caller-owned scratch slices.
+    mutable props: [|pt|::PropRecord; 79];
+    mutable prop_children: [u32; 42];
+    mutable ambient: [u32; 40];
+    mutable steps: [|pt|::ProofStep; 80];
+    mutable proof_children: [u32; 42];
+    let no_axioms: [u32; 1] = [0u32];
+
+    fill_40_ambient(@mutable props[..], @mutable prop_children[..], @mutable ambient[..], @mutable steps[..], @mutable proof_children[..], 0u64);
+    // props[40] = Conj(Atom(0)..Atom(39)), steps[40] = ConjunctionIntro(steps[0..40]).
+    props[40u64] = |pt|::PropRecord {
+        kind: |pt|::PROP_KIND_CONJUNCTION,
+        atom_id: 0u32,
+        left_or_start: 0u32,
+        right_or_len: 40u32
+    };
+    steps[40u64] = |pt|::ProofStep {
+        conclusion: 40u32,
+        rule_kind: |pt|::PROOF_RULE_CONJUNCTION_INTRO,
+        primary: 0u32,
+        secondary: 0u32,
+        children_start: 0u32,
+        children_len: 40u32
+    };
+    // steps[41] cites innermost local hypothesis (index 40 + 36 = 76) proving Atom(0).
+    steps[41u64] = |pt|::ProofStep {
+        conclusion: 0u32,
+        rule_kind: |pt|::PROOF_RULE_ASSUMPTION,
+        primary: 76u32,
+        secondary: 0u32,
+        children_start: 0u32,
+        children_len: 0u32
+    };
+    // props[78] = Conj(props[40], props[0]), steps[42] = ConjunctionIntro(steps[40], steps[41]).
+    prop_children[40u64] = 40u32;
+    prop_children[41u64] = 0u32;
+    proof_children[40u64] = 40u32;
+    proof_children[41u64] = 41u32;
+    props[78u64] = |pt|::PropRecord {
+        kind: |pt|::PROP_KIND_CONJUNCTION,
+        atom_id: 0u32,
+        left_or_start: 40u32,
+        right_or_len: 2u32
+    };
+    steps[42u64] = |pt|::ProofStep {
+        conclusion: 78u32,
+        rule_kind: |pt|::PROOF_RULE_CONJUNCTION_INTRO,
+        primary: 0u32,
+        secondary: 0u32,
+        children_start: 40u32,
+        children_len: 2u32
+    };
+    // 37 nested IMPLICATION_INTRO steps: steps[43..80] concluding props[41..78].
+    // Outermost step 79 pushes Atom(36), ..., innermost step 43 pushes Atom(0) as local[36].
+    fill_37_imps(@mutable props[..], @mutable steps[..], 0u64);
+
+    mutable amb_idx: [u32; 48];
+    mutable amb_prop: [u32; 48];
+    mutable ax_idx: [u32; 48];
+    mutable ax_prop: [u32; 48];
+    mutable local_assumptions: [u32; 48];
+    mutable scope_stack: [u32; 48];
+    mutable verified_global: [bool; 96];
+    mutable verified_scope: [u32; 96];
+    mutable uses_local_stack: [bool; 192];
+    mutable pending: [|pt|::PendingAction; 256];
+    dirty_bools(@mutable verified_global[..], 0u64);
+    dirty_u32s(@mutable verified_scope[..], 999u32, 0u64);
+    dirty_u32s(@mutable scope_stack[..], 777u32, 0u64);
+    dirty_bools(@mutable uses_local_stack[..], 0u64);
+
+    let ok_res: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        77u32,
+        @ambient[..],
+        @no_axioms[0u64..0u64],
+        79u32,
+        @mutable amb_idx[..],
+        @mutable amb_prop[..],
+        @mutable ax_idx[..],
+        @mutable ax_prop[..],
+        @mutable local_assumptions[..],
+        @mutable scope_stack[..],
+        @mutable verified_global[..],
+        @mutable verified_scope[..],
+        @mutable uses_local_stack[..],
+        @mutable pending[..],
+        @mutable prop_lhs[..],
+        @mutable prop_rhs[..],
+        8192u64,
+        1024u64
+    );
+    require_true(ok_res.status == |pt|::TRAV_OK);
+    require_true(ok_res.ambient_count == 40u64 && ok_res.axiom_count == 0u64);
+    require_true(ok_res.visited_nodes == 80u64);
+    require_true(ok_res.rules_mask == (|pt|::RULE_BIT_ASSUMPTION | |pt|::RULE_BIT_CONJUNCTION_INTRO | |pt|::RULE_BIT_IMPLICATION_INTRO));
+
+    // Negative twin 1: verified_global shorter than steps.length -> TRAV_ERR_STACK_OVERFLOW.
+    let short_memo: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        77u32,
+        @ambient[..],
+        @no_axioms[0u64..0u64],
+        79u32,
+        @mutable amb_idx[..],
+        @mutable amb_prop[..],
+        @mutable ax_idx[..],
+        @mutable ax_prop[..],
+        @mutable local_assumptions[..],
+        @mutable scope_stack[..],
+        @mutable verified_global[0u64..79u64],
+        @mutable verified_scope[..],
+        @mutable uses_local_stack[..],
+        @mutable pending[..],
+        @mutable prop_lhs[..],
+        @mutable prop_rhs[..],
+        8192u64,
+        1024u64
+    );
+    require_true(short_memo.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
+
+    // Negative twin 2: ambient roster capacity 39 (< 40 distinct ambient assumptions) -> TRAV_ERR_STACK_OVERFLOW.
+    let short_amb: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        77u32,
+        @ambient[..],
+        @no_axioms[0u64..0u64],
+        79u32,
+        @mutable amb_idx[0u64..39u64],
+        @mutable amb_prop[0u64..39u64],
+        @mutable ax_idx[..],
+        @mutable ax_prop[..],
+        @mutable local_assumptions[..],
+        @mutable scope_stack[..],
+        @mutable verified_global[..],
+        @mutable verified_scope[..],
+        @mutable uses_local_stack[..],
+        @mutable pending[..],
+        @mutable prop_lhs[..],
+        @mutable prop_rhs[..],
+        8192u64,
+        1024u64
+    );
+    require_true(short_amb.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
+
+    // Negative twin 3: local assumptions capacity 36 (< 37 nested scopes) -> TRAV_ERR_STACK_OVERFLOW.
+    let short_local: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        77u32,
+        @ambient[..],
+        @no_axioms[0u64..0u64],
+        79u32,
+        @mutable amb_idx[..],
+        @mutable amb_prop[..],
+        @mutable ax_idx[..],
+        @mutable ax_prop[..],
+        @mutable local_assumptions[0u64..36u64],
+        @mutable scope_stack[..],
+        @mutable verified_global[..],
+        @mutable verified_scope[..],
+        @mutable uses_local_stack[..],
+        @mutable pending[..],
+        @mutable prop_lhs[..],
+        @mutable prop_rhs[..],
+        8192u64,
+        1024u64
+    );
+    require_true(short_local.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
+
+    // Negative twin 4: undersized pending stack -> TRAV_ERR_STACK_OVERFLOW.
+    let short_pending: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        77u32,
+        @ambient[..],
+        @no_axioms[0u64..0u64],
+        79u32,
+        @mutable amb_idx[..],
+        @mutable amb_prop[..],
+        @mutable ax_idx[..],
+        @mutable ax_prop[..],
+        @mutable local_assumptions[..],
+        @mutable scope_stack[..],
+        @mutable verified_global[..],
+        @mutable verified_scope[..],
+        @mutable uses_local_stack[..],
+        @mutable pending[0u64..8u64],
+        @mutable prop_lhs[..],
+        @mutable prop_rhs[..],
+        8192u64,
+        1024u64
+    );
+    require_true(short_pending.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
+
+    // Negative twin 5: mismatched goal -> TRAV_ERR_GOAL_MISMATCH.
+    let bad_goal: |pt|::TraversalAcceptance = |pt|::verify_proof_dag_slice(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        40u32,
+        @ambient[..],
+        @no_axioms[0u64..0u64],
+        79u32,
+        @mutable amb_idx[..],
+        @mutable amb_prop[..],
+        @mutable ax_idx[..],
+        @mutable ax_prop[..],
+        @mutable local_assumptions[..],
+        @mutable scope_stack[..],
+        @mutable verified_global[..],
+        @mutable verified_scope[..],
+        @mutable uses_local_stack[..],
+        @mutable pending[..],
+        @mutable prop_lhs[..],
+        @mutable prop_rhs[..],
+        8192u64,
+        1024u64
+    );
+    require_true(bad_goal.status == |pt|::TRAV_ERR_GOAL_MISMATCH);
+
+    machine build_imp_chain(
+        props: @mutable [|pt|::PropRecord],
+        base: u64,
+        lhs_atom: u32,
+        leaf_rhs: u32,
+        count: u64,
+        i: u64
+    )
+        requires base <= props.length && count <= props.length - base && i <= count
+        requires base + count <= 150u64
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let rhs: u32 = match i == 0u64 {
+                    true -> leaf_rhs,
+                    _ -> (base + i - 1u64) as u32
+                };
+                props[base + i] = |pt|::PropRecord {
+                    kind: |pt|::PROP_KIND_IMPLICATION,
+                    atom_id: 0u32,
+                    left_or_start: lhs_atom,
+                    right_or_len: rhs
+                };
+                build_imp_chain(props, base, lhs_atom, leaf_rhs, count, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_40_ambient(
+        props: @mutable [|pt|::PropRecord],
+        prop_children: @mutable [u32],
+        ambient: @mutable [u32],
+        steps: @mutable [|pt|::ProofStep],
+        proof_children: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= 40u64
+            && props.length >= 40u64
+            && prop_children.length >= 40u64
+            && ambient.length >= 40u64
+            && steps.length >= 40u64
+            && proof_children.length >= 40u64
+        terminates by 40u64 - idx
+    {
+        transition idx < 40u64 {
+            true -> {
+                props[idx] = |pt|::PropRecord {
+                    kind: |pt|::PROP_KIND_ATOM,
+                    atom_id: (idx + 100u64) as u32,
+                    left_or_start: 0u32,
+                    right_or_len: 0u32
+                };
+                prop_children[idx] = idx as u32;
+                ambient[idx] = idx as u32;
+                steps[idx] = |pt|::ProofStep {
+                    conclusion: idx as u32,
+                    rule_kind: |pt|::PROOF_RULE_ASSUMPTION,
+                    primary: idx as u32,
+                    secondary: 0u32,
+                    children_start: 0u32,
+                    children_len: 0u32
+                };
+                proof_children[idx] = idx as u32;
+                fill_40_ambient(props, prop_children, ambient, steps, proof_children, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_37_imps(
+        props: @mutable [|pt|::PropRecord],
+        steps: @mutable [|pt|::ProofStep],
+        k: u64
+    )
+        requires k <= 37u64 && props.length >= 79u64 && steps.length >= 80u64
+        terminates by 37u64 - k
+    {
+        transition k < 37u64 {
+            true -> {
+                let prop_idx: u64 = 41u64 + k;
+                let rhs_prop: u32 = match k == 0u64 {
+                    true -> 78u32,
+                    _ -> (40u64 + k) as u32
+                };
+                props[prop_idx] = |pt|::PropRecord {
+                    kind: |pt|::PROP_KIND_IMPLICATION,
+                    atom_id: 0u32,
+                    left_or_start: k as u32,
+                    right_or_len: rhs_prop
+                };
+                let step_idx: u64 = 43u64 + k;
+                let body_step: u32 = (42u64 + k) as u32;
+                steps[step_idx] = |pt|::ProofStep {
+                    conclusion: prop_idx as u32,
+                    rule_kind: |pt|::PROOF_RULE_IMPLICATION_INTRO,
+                    primary: body_step,
+                    secondary: 0u32,
+                    children_start: 0u32,
+                    children_len: 0u32
+                };
+                fill_37_imps(props, steps, k + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine dirty_bools(
+        buf: @mutable [bool],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = true;
+                dirty_bools(buf, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine dirty_u32s(
+        buf: @mutable [u32],
+        val: u32,
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = val;
+                dirty_u32s(buf, val, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
