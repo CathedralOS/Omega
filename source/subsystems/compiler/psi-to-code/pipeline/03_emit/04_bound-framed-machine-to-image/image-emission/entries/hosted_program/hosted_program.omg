@@ -224,11 +224,11 @@ public machine matches_hosted_loader_entry(
     entry: u64,
     bytes: @[u8]
 ) -> bool {
-    match target == TARGET_MACOS_ARM64 || target == TARGET_WINDOWS_ARM64 {
+    match target == TARGET_WINDOWS_ARM64 {
         true -> {
             let prefix: [u32; 2] = [0xa9bf7bfdu32, 0x910003fdu32];
-            let suffix: [u32; 3] = [0xa8c17bfdu32, 0x52800000u32, 0xd65f03c0u32];
-            match (start & 3u64) == 0u64 && bytes.length == 24u64 {
+            let suffix: [u32; 2] = [0x52800000u32, 0x94000000u32];
+            match (start & 3u64) == 0u64 && bytes.length == 20u64 {
                 false -> false,
                 true -> {
                     let branch: U32Result = u32_at(bytes, 8u64);
@@ -242,55 +242,75 @@ public machine matches_hosted_loader_entry(
             }
         },
         false ->
-            match target == TARGET_LINUX_ARM64 {
+            match target == TARGET_MACOS_ARM64 {
                 true -> {
-                    let suffix: [u32; 4] = [0xd2800000u32, 0xd2800bc8u32, 0xd4000001u32, 0xd4200000u32];
-                    match (start & 3u64) == 0u64 && bytes.length == 20u64 {
+                    let prefix: [u32; 2] = [0xa9bf7bfdu32, 0x910003fdu32];
+                    let suffix: [u32; 3] = [0xa8c17bfdu32, 0x52800000u32, 0xd65f03c0u32];
+                    match (start & 3u64) == 0u64 && bytes.length == 24u64 {
                         false -> false,
                         true -> {
-                            let branch: U32Result = u32_at(bytes, 0u64);
-                            branch.ok && words_equal_at_loop(bytes, 4u64, @suffix[..], 0u64) && check_aarch64_bl_target(start, 0u64, branch.value, entry)
+                            let branch: U32Result = u32_at(bytes, 8u64);
+                            branch.ok && words_equal_at_loop(bytes, 0u64, @prefix[..], 0u64) && words_equal_at_loop(bytes, 12u64, @suffix[..], 0u64)
+                                && check_aarch64_bl_target(start, 8u64, branch.value, entry)
                         }
                     }
                 },
                 false ->
-                    match target == TARGET_LINUX_X64 {
+                    match target == TARGET_LINUX_ARM64 {
                         true -> {
-                            let suffix: [u8; 14] = [
-                                0xbfu8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0xb8u8,
-                                231u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0x0fu8,
-                                5u8,
-                                0x0fu8,
-                                0x0bu8
-                            ];
-                            bytes.length == 19u64 && bytes_equal_at(bytes, 5u64, @suffix[..]) && check_x86_call_target(start, 0u64, bytes, entry)
+                            let suffix: [u32; 4] = [0xd2800000u32, 0xd2800bc8u32, 0xd4000001u32, 0xd4200000u32];
+                            match (start & 3u64) == 0u64 && bytes.length == 20u64 {
+                                false -> false,
+                                true -> {
+                                    let branch: U32Result = u32_at(bytes, 0u64);
+                                    branch.ok && words_equal_at_loop(bytes, 4u64, @suffix[..], 0u64) && check_aarch64_bl_target(
+                                        start,
+                                        0u64,
+                                        branch.value,
+                                        entry
+                                    )
+                                }
+                            }
                         },
                         false ->
-                            match target == TARGET_WINDOWS_X64 {
+                            match target == TARGET_LINUX_X64 {
                                 true -> {
-                                    let prefix: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 40u8];
-                                    let suffix: [u8; 7] = [0x48u8, 0x83u8, 0xc4u8, 40u8, 0x31u8, 0xc0u8, 0xc3u8];
-                                    bytes.length == 16u64 && bytes_equal_at(bytes, 0u64, @prefix[..]) && bytes_equal_at(bytes, 9u64, @suffix[..])
-                                        && check_x86_call_target(start, 4u64, bytes, entry)
+                                    let suffix: [u8; 11] = [
+                                        0x31u8,
+                                        0xffu8,
+                                        0xb8u8,
+                                        231u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        0x0fu8,
+                                        5u8,
+                                        0x0fu8,
+                                        0x0bu8
+                                    ];
+                                    bytes.length == 16u64 && bytes_equal_at(bytes, 5u64, @suffix[..]) && check_x86_call_target(start, 0u64, bytes, entry)
                                 },
                                 false ->
-                                    match target == TARGET_MACOS_X64 {
+                                    match target == TARGET_WINDOWS_X64 {
                                         true -> {
-                                            let prefix: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 8u8];
-                                            let suffix: [u8; 7] = [0x48u8, 0x83u8, 0xc4u8, 8u8, 0x31u8, 0xc0u8, 0xc3u8];
+                                            let prefix: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 40u8];
+                                            let suffix: [u8; 7] = [0x31u8, 0xc9u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8];
                                             bytes.length == 16u64 && bytes_equal_at(bytes, 0u64, @prefix[..]) && bytes_equal_at(bytes, 9u64, @suffix[..])
                                                 && check_x86_call_target(start, 4u64, bytes, entry)
                                         },
-                                        false -> false
+                                        false ->
+                                            match target == TARGET_MACOS_X64 {
+                                                true -> {
+                                                    let prefix: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 8u8];
+                                                    let suffix: [u8; 7] = [0x48u8, 0x83u8, 0xc4u8, 8u8, 0x31u8, 0xc0u8, 0xc3u8];
+                                                    bytes.length == 16u64 && bytes_equal_at(bytes, 0u64, @prefix[..]) && bytes_equal_at(
+                                                        bytes,
+                                                        9u64,
+                                                        @suffix[..]
+                                                    ) && check_x86_call_target(start, 4u64, bytes, entry)
+                                                },
+                                                false -> false
+                                            }
                                     }
                             }
                     }

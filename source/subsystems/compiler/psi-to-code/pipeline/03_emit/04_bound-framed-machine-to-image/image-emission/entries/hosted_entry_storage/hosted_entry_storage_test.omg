@@ -1,8 +1,16 @@
 use hosted_entry_storage.omg as hes;
 
+public data HostedEntryStorageTestFn = machine() crashes? Trap;
+
 public trait HostedEntryStorageTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_hosted_entry_storage_test<const Test: HostedEntryStorageTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(
@@ -99,4 +107,48 @@ public machine test_hosted_entry_rejects_bad_alignment_demand_and_bss_mismatch()
     // Non-power-of-two recipe or previous alignment returns 0 from compute_bss_alignment.
     assert_true(|hes|::compute_bss_alignment(@mixed_recipes[..], 16u64) == 0u64);
     assert_true(|hes|::compute_bss_alignment(@ok_recipes[..], 24u64) == 0u64);
+}
+
+public machine test_hosted_entry_placement_and_alignment_soa()
+    satisfies HostedEntryStorageTests::run
+    crashes? Trap
+{
+    let aligns: [u64; 2] = [64u64, 32u64];
+    let contents: [u64; 2] = [128u64, 40u64];
+    let headers: [u64; 2] = [24u64, 16u64];
+    mutable out_offsets: [u64; 2] = [0u64, 0u64];
+    mutable out_headers: [u64; 2] = [0u64, 0u64];
+    mutable out_ends: [u64; 2] = [0u64, 0u64];
+
+    let res: |hes|::PlaceResult = |hes|::place_hosted_entry_partitions_soa(
+        256u64,
+        5u64,
+        @aligns[..],
+        @contents[..],
+        @headers[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_headers[..],
+        @mutable out_ends[..]
+    );
+    assert_true(res.status == |hes|::STATUS_OK && res.placement_count == 2u64);
+    assert_true(res.partitions.end_offset == 536u64);
+    assert_true(out_offsets[0u64] == 320u64 && out_headers[0u64] == 448u64 && out_ends[0u64] == 472u64);
+    assert_true(out_offsets[1u64] == 480u64 && out_headers[1u64] == 520u64 && out_ends[1u64] == 536u64);
+    assert_true(|hes|::compute_bss_alignment_soa(@aligns[..], 8u64) == 64u64);
+
+    let bad_aligns: [u64; 2] = [16u64, 24u64];
+    assert_true(|hes|::compute_bss_alignment_soa(@bad_aligns[..], 16u64) == 0u64);
+    let bad_res: |hes|::PlaceResult = |hes|::place_hosted_entry_partitions_soa(
+        128u64,
+        0u64,
+        @bad_aligns[..],
+        @contents[..],
+        @headers[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_headers[..],
+        @mutable out_ends[..]
+    );
+    assert_true(bad_res.status == |hes|::ERR_INVALID_BACKING && out_offsets[0u64] == 320u64);
 }
