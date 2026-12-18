@@ -859,41 +859,34 @@ machine u64_is_non_decreasing_loop(
 machine u64_sift_down(
     arr: @mutable [u64],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < arr.length {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match arr[left] < arr[right] {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            transition best > root && heap_len - best < heap_len - root && arr[root] < arr[best] {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match arr[root] < arr[left] {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < arr.length {
-                        true ->
-                            match arr[best_left] < arr[right] {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u64 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = saved;
-                            u64_sift_down(arr, heap_len, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved: u64 = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = saved;
+                    u64_sift_down(arr, heap_len, best)
                 }
             }
         }
@@ -912,7 +905,7 @@ machine u64_heapify_loop(
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            u64_sift_down(arr, heap_len, root, 64u64);
+            u64_sift_down(arr, heap_len, root);
             u64_heapify_loop(arr, heap_len, root)
         }
     }
@@ -932,7 +925,7 @@ machine u64_extract_loop(
             let top: u64 = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = top;
-            u64_sift_down(arr, last, 0u64, 64u64);
+            u64_sift_down(arr, last, 0u64);
             u64_extract_loop(arr, last)
         }
     }

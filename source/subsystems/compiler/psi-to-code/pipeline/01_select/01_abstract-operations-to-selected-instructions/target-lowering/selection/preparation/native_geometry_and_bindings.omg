@@ -483,20 +483,27 @@ machine shift_checked_bodies_right(
 machine lower_bound_checked_body(
     output: @[CheckedBoundaryBodyRow],
     candidate: CheckedBoundaryBodyRow,
+    limit: u64,
     low_index: u64,
-    high_index: u64,
-    steps_remaining: u64
+    span: u64
 ) -> u64
-    requires low_index <= high_index && high_index <= output.length
-    ensures result <= high_index
-    terminates by steps_remaining
+    requires limit <= output.length && low_index <= limit && span <= limit - low_index
+    ensures result <= limit
+    terminates by span
 {
-    transition low_index < high_index && steps_remaining > 0u64 {
+    transition span > 0u64 {
         true -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            match checked_body_less_than(output[mid_index], candidate) {
-                true -> lower_bound_checked_body(output, candidate, mid_index + 1u64, high_index, steps_remaining - 1u64),
-                _ -> lower_bound_checked_body(output, candidate, low_index, mid_index, steps_remaining - 1u64)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < limit - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half;
+                    match checked_body_less_than(output[mid_index], candidate) {
+                        true -> lower_bound_checked_body(output, candidate, limit, mid_index + 1u64, span_m1 - half),
+                        _ -> lower_bound_checked_body(output, candidate, limit, low_index, half)
+                    }
+                },
+                _ -> low_index
             }
         },
         _ -> low_index
@@ -537,7 +544,7 @@ machine insert_sorted_unique_checked_body(
                                 _ -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 }
                             },
                         _ -> {
-                            let insert_at: u64 = lower_bound_checked_body(@output[..], candidate, 0u64, written_count, 64u64);
+                            let insert_at: u64 = lower_bound_checked_body(@output[..], candidate, written_count, 0u64, written_count);
                             match insert_at < written_count && checked_body_equal(output[insert_at], candidate) {
                                 true -> CheckedBoundaryBodiesResult { status: AUDIT_OK, body_count: written_count },
                                 _ ->

@@ -532,37 +532,37 @@ machine sift_down_active_by_depth(
     active: @mutable [u32],
     depth: u64,
     root: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_count: u64
 )
     requires heap_count <= active.length && root < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root
 {
-    match steps_remaining > 0u64 && root < 1073741824u64 {
+    let tail_count: u64 = heap_count - root;
+    transition tail_count > root + 1u64 {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_count && left < active.length {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_count - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = heap_count - (rem_after_left - 1u64);
+                    match dim_key_lt(dim_at_depth(fields, rep_dims, active[left], depth), dim_at_depth(fields, rep_dims, active[right], depth)) {
+                        true -> right,
+                        false -> left
+                    }
+                },
+                false -> left
+            };
+            transition best > root && heap_count - best < heap_count - root && dim_key_lt(
+                    dim_at_depth(fields, rep_dims, active[root], depth),
+                    dim_at_depth(fields, rep_dims, active[best], depth)
+                ) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < active.length {
-                        true ->
-                            match dim_key_lt(dim_at_depth(fields, rep_dims, active[left], depth), dim_at_depth(fields, rep_dims, active[right], depth)) {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match dim_key_lt(dim_at_depth(fields, rep_dims, active[root], depth), dim_at_depth(fields, rep_dims, active[best], depth)) {
-                        false -> {},
-                        true -> {
-                            let saved: u32 = active[root];
-                            active[root] = active[best];
-                            active[best] = saved;
-                            sift_down_active_by_depth(fields, rep_dims, active, depth, best, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved: u32 = active[root];
+                    active[root] = active[best];
+                    active[best] = saved;
+                    sift_down_active_by_depth(fields, rep_dims, active, depth, best, heap_count)
                 }
             }
         }
@@ -584,7 +584,7 @@ machine build_active_heap(
         true -> {},
         false -> {
             let root: u64 = remaining_roots - 1u64;
-            sift_down_active_by_depth(fields, rep_dims, active, depth, root, count, 64u64);
+            sift_down_active_by_depth(fields, rep_dims, active, depth, root, count);
             build_active_heap(fields, rep_dims, active, depth, root, count)
         }
     }
@@ -607,7 +607,7 @@ machine drain_active_heap(
             let top: u32 = active[0u64];
             active[0u64] = active[last];
             active[last] = top;
-            sift_down_active_by_depth(fields, rep_dims, active, depth, 0u64, last, 64u64);
+            sift_down_active_by_depth(fields, rep_dims, active, depth, 0u64, last);
             drain_active_heap(fields, rep_dims, active, depth, last)
         }
     }

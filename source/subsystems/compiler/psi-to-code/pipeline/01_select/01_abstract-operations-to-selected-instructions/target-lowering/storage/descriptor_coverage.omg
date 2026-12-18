@@ -43,37 +43,34 @@ machine max_u32(
 machine sift_down_intervals(
     intervals: @mutable [ByteInterval],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_count: u64
 )
     requires heap_count <= intervals.length && root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < intervals.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match interval_lt(intervals[left_child], intervals[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition best_child > root_index && heap_count - best_child < heap_count - root_index && interval_lt(intervals[root_index], intervals[best_child]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < intervals.length {
-                        true ->
-                            match interval_lt(intervals[left_child], intervals[right_child]) {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match interval_lt(intervals[root_index], intervals[best_child]) {
-                        false -> {},
-                        true -> {
-                            let saved_root: ByteInterval = intervals[root_index];
-                            intervals[root_index] = intervals[best_child];
-                            intervals[best_child] = saved_root;
-                            sift_down_intervals(intervals, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: ByteInterval = intervals[root_index];
+                    intervals[root_index] = intervals[best_child];
+                    intervals[best_child] = saved_root;
+                    sift_down_intervals(intervals, best_child, heap_count)
                 }
             }
         }
@@ -92,7 +89,7 @@ machine build_intervals_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_intervals(intervals, root_index, interval_count, 64u64);
+            sift_down_intervals(intervals, root_index, interval_count);
             build_intervals_heap(intervals, root_index, interval_count)
         }
     }
@@ -112,7 +109,7 @@ machine drain_intervals_heap(
             let top_interval: ByteInterval = intervals[0u64];
             intervals[0u64] = intervals[last_index];
             intervals[last_index] = top_interval;
-            sift_down_intervals(intervals, 0u64, last_index, 64u64);
+            sift_down_intervals(intervals, 0u64, last_index);
             drain_intervals_heap(intervals, last_index)
         }
     }
@@ -256,37 +253,34 @@ machine same_rep_group(
 machine sift_down_rows(
     rows: @mutable [PrefixRepetitionRow],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < rows.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match row_key_lt(rows[left_child], rows[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition best_child > root_index && heap_count - best_child < heap_count - root_index && row_key_lt(rows[root_index], rows[best_child]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                        true ->
-                            match row_key_lt(rows[left_child], rows[right_child]) {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match row_key_lt(rows[root_index], rows[best_child]) {
-                        false -> {},
-                        true -> {
-                            let saved_root: PrefixRepetitionRow = rows[root_index];
-                            rows[root_index] = rows[best_child];
-                            rows[best_child] = saved_root;
-                            sift_down_rows(rows, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: PrefixRepetitionRow = rows[root_index];
+                    rows[root_index] = rows[best_child];
+                    rows[best_child] = saved_root;
+                    sift_down_rows(rows, best_child, heap_count)
                 }
             }
         }
@@ -305,7 +299,7 @@ machine build_rows_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_rows(rows, root_index, row_count, 64u64);
+            sift_down_rows(rows, root_index, row_count);
             build_rows_heap(rows, root_index, row_count)
         }
     }
@@ -325,7 +319,7 @@ machine drain_rows_heap(
             let top_row: PrefixRepetitionRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_rows(rows, 0u64, last_index, 64u64);
+            sift_down_rows(rows, 0u64, last_index);
             drain_rows_heap(rows, last_index)
         }
     }
@@ -352,8 +346,8 @@ machine find_group_end(
     start: u64,
     idx: u64
 ) -> u64
-    requires len <= rows.length && start < len && start <= idx && idx <= len
-    ensures result >= idx && result <= len
+    requires len <= rows.length && start < len && start < idx && idx <= len
+    ensures result > start && result <= len
     terminates by len - idx
 {
     transition idx < len {
@@ -425,35 +419,46 @@ machine process_groups_loop(
     rows: @[PrefixRepetitionRow],
     len: u64,
     idx: u64,
-    remaining: u64,
     scratch: @mutable [ByteInterval],
     out: @mutable [ByteInterval],
     out_written: u64
 ) -> CoverageResult
     requires len <= rows.length && idx <= len && out_written <= out.length
     ensures result.count <= out.length
-    terminates by remaining
+    terminates by len - idx
 {
-    transition remaining > 0u64 && idx < len {
+    transition idx < len {
         true -> {
             let head: PrefixRepetitionRow = rows[idx];
             let next_idx: u64 = find_group_end(rows, len, idx, idx + 1u64);
-            match head.rep_length == 0u64 {
-                true -> process_groups_loop(rows, len, next_idx, remaining - 1u64, scratch, out, out_written),
-                _ -> {
-                    let collected: CoverageResult = collect_group_intervals(rows, next_idx, idx, scratch, 0u64);
-                    match collected.ok {
-                        true -> {
-                            let merged_group: u64 = merge_byte_intervals(scratch, collected.count);
-                            let emitted: CoverageResult = emit_expanded_group(scratch, merged_group, head.byte_stride, head.rep_length, 0u64, out, out_written);
-                            match emitted.ok {
-                                true -> process_groups_loop(rows, len, next_idx, remaining - 1u64, scratch, out, emitted.count),
-                                _ -> emitted
+            transition len - next_idx < len - idx {
+                false -> CoverageResult { ok: false, count: out_written },
+                true ->
+                    match head.rep_length == 0u64 {
+                        true -> process_groups_loop(rows, len, next_idx, scratch, out, out_written),
+                        _ -> {
+                            let collected: CoverageResult = collect_group_intervals(rows, next_idx, idx, scratch, 0u64);
+                            match collected.ok {
+                                true -> {
+                                    let merged_group: u64 = merge_byte_intervals(scratch, collected.count);
+                                    let emitted: CoverageResult = emit_expanded_group(
+                                        scratch,
+                                        merged_group,
+                                        head.byte_stride,
+                                        head.rep_length,
+                                        0u64,
+                                        out,
+                                        out_written
+                                    );
+                                    match emitted.ok {
+                                        true -> process_groups_loop(rows, len, next_idx, scratch, out, emitted.count),
+                                        _ -> emitted
+                                    }
+                                },
+                                _ -> CoverageResult { ok: false, count: out_written }
                             }
-                        },
-                        _ -> CoverageResult { ok: false, count: out_written }
+                        }
                     }
-                }
             }
         },
         _ -> CoverageResult { ok: true, count: out_written }
@@ -477,7 +482,7 @@ public machine compute_repetition_coverage(
         },
         _ -> {}
     };
-    let grouped: CoverageResult = process_groups_loop(rows, len, 0u64, len, scratch, out, 0u64);
+    let grouped: CoverageResult = process_groups_loop(rows, len, 0u64, scratch, out, 0u64);
     match grouped.ok {
         true -> CoverageResult { ok: true, count: merge_byte_intervals(out, grouped.count) },
         _ -> grouped
