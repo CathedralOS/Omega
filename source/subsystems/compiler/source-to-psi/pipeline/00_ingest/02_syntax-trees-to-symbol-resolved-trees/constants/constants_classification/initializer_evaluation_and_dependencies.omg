@@ -126,8 +126,9 @@ data StackPushResult [copy] {
     overflow: bool;
 }
 
-// Decide whether a constant initializer requires build-time evaluation using an
-// explicit work stack over composite array/struct literal children.
+// Decide whether a constant initializer requires build-time evaluation using a
+// 16-word (1024-node) stack bitmap wrapper over
+// `requires_const_initializer_evaluation_with_visited`.
 public machine requires_const_initializer_evaluation(
     pending_target_observation: bool,
     root_expression: u32,
@@ -135,22 +136,46 @@ public machine requires_const_initializer_evaluation(
     child_indices: @[u32],
     work_stack: @mutable [u32]
 ) -> bool {
+    mutable visited: [u64; 16];
+    requires_const_initializer_evaluation_with_visited(
+        pending_target_observation,
+        root_expression,
+        expressions,
+        child_indices,
+        work_stack,
+        @mutable visited[..]
+    )
+}
+
+// Decide whether a constant initializer requires build-time evaluation using an
+// explicit work stack over composite array/struct literal children and
+// caller-supplied `visited` bitmap words (`visited.length <= 16384`, covering
+// up to `1048576` expression nodes).
+public machine requires_const_initializer_evaluation_with_visited(
+    pending_target_observation: bool,
+    root_expression: u32,
+    expressions: @[InitializerExpressionRow],
+    child_indices: @[u32],
+    work_stack: @mutable [u32],
+    visited: @mutable [u64]
+) -> bool {
     match pending_target_observation {
         true -> false,
         false -> {
-            transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 {
+            transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 || visited.length == 0u64
+                    || visited.length > 16384u64 {
                 true -> true,
                 false -> {
-                    mutable visited: [u64; 16];
-                    zero_bitmap_16(@mutable visited[..], 0u64);
+                    let visited_cap: u64 = visited.length * 64u64;
+                    zero_bitmap(visited, 0u64);
                     work_stack[0u64] = root_expression;
-                    drain_initializer_stack(expressions, child_indices, work_stack, 1u64, @mutable visited[..], 1024u64)
+                    drain_initializer_stack(expressions, child_indices, work_stack, 1u64, visited, visited_cap, visited_cap)
                 }
             }
         }
     }
 
-    machine zero_bitmap_16(
+    machine zero_bitmap(
         bm: @mutable [u64],
         idx: u64
     )
@@ -161,7 +186,7 @@ public machine requires_const_initializer_evaluation(
             true -> {},
             false -> {
                 bm[idx] = 0u64;
-                zero_bitmap_16(bm, idx + 1u64)
+                zero_bitmap(bm, idx + 1u64)
             }
         }
     }
@@ -195,12 +220,14 @@ public machine requires_const_initializer_evaluation(
         work_stack: @mutable [u32],
         stack_depth: u64,
         visited: @mutable [u64],
+        visited_cap: u64,
         rem_unvisited: u64
     ) -> bool
         requires work_stack.length <= 1048576u64
         requires stack_depth <= work_stack.length
-        requires 16u64 <= visited.length
-        requires rem_unvisited <= 1024u64
+        requires visited.length <= 16384u64
+        requires visited_cap <= 1048576u64
+        requires rem_unvisited <= visited_cap
         terminates by 1048577u64 * rem_unvisited + stack_depth
     {
         transition stack_depth == 0u64 {
@@ -209,25 +236,21 @@ public machine requires_const_initializer_evaluation(
                 let popped_depth: u64 = stack_depth - 1u64;
                 let expression_index: u32 = work_stack[popped_depth];
                 let expression_slot: u64 = expression_index as u64;
-                transition expression_slot >= expressions.length || expression_slot >= 1024u64 {
+                let word_idx: u64 = expression_slot >> 6u64;
+                transition expression_slot >= expressions.length || expression_slot >= visited_cap || word_idx >= visited.length {
                     true -> true,
                     false -> {
-                        let raw_word_idx: u64 = expression_slot >> 6u64;
-                        let word_idx: u64 = match raw_word_idx < 16u64 {
-                            true -> raw_word_idx,
-                            false -> 0u64
-                        };
                         let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
                         let already_seen: bool = (visited[word_idx] & bit_mask) != 0u64;
                         transition already_seen {
-                            true -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, rem_unvisited),
+                            true -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                             false -> {
                                 visited[word_idx] = visited[word_idx] | bit_mask;
                                 let node: InitializerExpressionRow = expressions[expression_slot];
                                 match node.expression_kind {
-                                    0u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, rem_unvisited),
-                                    1u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, rem_unvisited),
-                                    2u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, rem_unvisited),
+                                    0u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
+                                    1u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
+                                    2u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                                     3u32 -> {
                                         let push_res: StackPushResult = push_child_nodes(
                                             child_indices,
@@ -238,7 +261,15 @@ public machine requires_const_initializer_evaluation(
                                         );
                                         transition !push_res.overflow && rem_unvisited > 0u64 && push_res.depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + push_res.depth < 1048577u64 * rem_unvisited + stack_depth {
                                             true ->
-                                                drain_initializer_stack(expressions, child_indices, work_stack, push_res.depth, visited, rem_unvisited - 1u64),
+                                                drain_initializer_stack(
+                                                    expressions,
+                                                    child_indices,
+                                                    work_stack,
+                                                    push_res.depth,
+                                                    visited,
+                                                    visited_cap,
+                                                    rem_unvisited - 1u64
+                                                ),
                                             false -> true
                                         }
                                     },
