@@ -216,6 +216,16 @@ public machine fe_validate_authored_bit_fragments(
     |astor|::validate_authored_bit_fragments(fragments, source_width, record_size)
 }
 
+public machine fe_validate_authored_bit_fragments_with_scratch(
+    fragments: @[|astor|::AuthoredBitFragment],
+    source_width: u64,
+    record_size: u64,
+    starts: @mutable [u64],
+    ends: @mutable [u64]
+) -> bool {
+    |astor|::validate_authored_bit_fragments_with_scratch(fragments, source_width, record_size, starts, ends)
+}
+
 // 16. semantic-records/storage/storage_records.omg
 public machine fe_atomic_cell_boolean(
 ) -> |srec|::AtomicCellType {

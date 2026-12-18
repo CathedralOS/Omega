@@ -37,6 +37,7 @@ public data AuthoredRecordStorage [copy] {
 }
 
 public const MAX_VALIDATED_FRAGMENTS: u64 = 64u64;
+public const MAX_SCRATCH_VALIDATED_FRAGMENTS: u64 = 1073741824u64;
 
 machine empty_interval(
 ) -> BitInterval {
@@ -359,30 +360,53 @@ public machine fragments_byte_envelope(
 }
 
 // Validates that every fragment fits in `record_size` and its container, and that all
-// fragment source ranges tile `[0, source_width)` without gaps or overlaps.
+// fragment source ranges tile `[0, source_width)` without gaps or overlaps, using a
+// 64-fragment stack buffer wrapper over `validate_authored_bit_fragments_with_scratch`.
 public machine validate_authored_bit_fragments(
     fragments: @[AuthoredBitFragment],
     source_width: u64,
     record_size: u64
 ) -> bool {
-    match fragments.length == 0u64 || fragments.length > MAX_VALIDATED_FRAGMENTS {
+    match fragments.length > MAX_VALIDATED_FRAGMENTS {
         true -> false,
-        _ -> check_and_tile(fragments, source_width, record_size)
+        _ -> {
+            mutable starts: [u64; 64];
+            mutable ends: [u64; 64];
+            validate_authored_bit_fragments_with_scratch(fragments, source_width, record_size, @mutable starts[..], @mutable ends[..])
+        }
+    }
+}
+
+// Validates that every fragment fits in `record_size` and its container, and that all
+// fragment source ranges tile `[0, source_width)` without gaps or overlaps, using
+// caller-supplied `starts` and `ends` scratch slices of length at least `fragments.length`.
+// Fails closed when `fragments` is empty, exceeds `MAX_SCRATCH_VALIDATED_FRAGMENTS`,
+// or when either scratch slice is shorter than `fragments.length`.
+public machine validate_authored_bit_fragments_with_scratch(
+    fragments: @[AuthoredBitFragment],
+    source_width: u64,
+    record_size: u64,
+    starts: @mutable [u64],
+    ends: @mutable [u64]
+) -> bool {
+    match fragments.length == 0u64 || fragments.length > MAX_SCRATCH_VALIDATED_FRAGMENTS || fragments.length > starts.length || fragments.length > ends.length {
+        true -> false,
+        _ -> check_and_tile(fragments, source_width, record_size, starts, ends)
     }
 
     machine check_and_tile(
         fragments: @[AuthoredBitFragment],
         source_width: u64,
-        record_size: u64
+        record_size: u64,
+        starts: @mutable [u64],
+        ends: @mutable [u64]
     ) -> bool
-        requires fragments.length > 0u64 && fragments.length <= MAX_VALIDATED_FRAGMENTS
+        requires fragments.length > 0u64 && fragments.length <= starts.length && fragments.length <= ends.length
     {
-        mutable starts: [u64; 64];
-        mutable ends: [u64; 64];
         let count: u64 = fragments.length;
-        match collect(fragments, 0u64, source_width, record_size, @mutable starts[..], @mutable ends[..]) {
+        match collect(fragments, 0u64, source_width, record_size, starts, ends) {
             false -> false,
-            true -> check_sorted_tiling(@mutable starts[..], @mutable ends[..], count, source_width)
+            true -> check_sorted_tiling(starts, ends, count, source_width)
         }
     }
 
