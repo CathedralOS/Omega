@@ -1214,6 +1214,54 @@ public machine test_empty_array_has_no_readable_index(
     require_ok(!admit(bufs));
 }
 
+public machine test_sum_membership_compares_the_incoming_discriminant(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    locals.layout.fields[0] = |scalar_body|::unsigned_type(64);
+    locals.layout.fields[1] = |scalar_body|::unsigned_type(32);
+    locals.next_register = 4;
+    let row: |inputs|::Input = |inputs|::Input {
+        place: 1,
+        storage: 2,
+        count: 2,
+        access: |selectors|::ACCESS_OWNED,
+        ..
+    };
+    bufs.publish_input.blocks.records.count = 0;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable locals.layout.parameters.span, row));
+    mutable blocks: [|inputs|::BlockInputs; 1];
+    require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @blocks[..0]));
+    mutable values: [u64; 1];
+    let membership: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 6,
+        left: 1,
+        right: 19,
+        kind: |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
+        result: |scalar_body|::ScalarValue { id: 3, scalar_type: |scalar_body|::boolean_type() },
+        ..
+    };
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @values[..0],
+        @mutable locals,
+        membership,
+        |abstract_ir|::SCALAR_TYPE_BOOL,
+        false,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step.ok && step.next_dest == 2);
+    let expected: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[0];
+    let observed: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[1];
+    require_ok(expected.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && expected.immediate_magnitude == 19 && expected.result_value_id == 4);
+    require_ok(observed.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && observed.comparison.predicate == |abstract_ir|::COMPARE_EQUAL);
+    require_ok(observed.left_value_id == 1 && observed.right_value_id == 4 && observed.result_value_id == 3 && observed.psi_operation == 6);
+}
+
 public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
     bufs: @mutable RecordFieldTestBufs
 )

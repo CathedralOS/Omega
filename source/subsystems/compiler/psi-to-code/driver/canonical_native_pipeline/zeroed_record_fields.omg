@@ -486,25 +486,26 @@ machine initialize_record(
 ) -> bool
     terminates by remaining
 {
+    let width: u64 = values.length +| (op.record_arguments.fields as u64);
     let count: u64 = op.record_arguments.count as u64;
     let slot: u64 = (op.record_arguments.first as u64) +| nested;
     transition {
-        remaining == 0 -> field == op.constant && scalar == values.length && nested == count,
-        field >= op.constant || (nested < count && (slot >= records.count || slot >= records.rows.length)) -> false,
+        remaining == 0 -> field == width && scalar == values.length && nested == count,
+        field >= width || (nested < count && (slot >= records.count || slot >= records.rows.length)) -> false,
         nested < count && slot < records.rows.length && records.rows[slot].destination_field <= field -> {
             let source: |inputs|::Input = records.rows[slot];
             transition {
-                source.destination_field != field || source.count == 0 || source.count > op.constant - field || source.place == op.left -> false,
-                !copy_record(locals, op.left, source.place, field, 0, source.count, 0) -> false,
+                source.destination_field != field || source.count == 0 || source.count > width - field || source.place == op.left -> false,
+                !copy_record(locals, op.left, source.place, op.constant_high +| field, 0, source.count, 0) -> false,
                 _ -> initialize_record(locals, op, values, records, field +| source.count, scalar, nested + 1, remaining - 1)
             }
         },
         scalar >= values.length -> false,
         _ -> {
-            let target: LocalField = field_at(locals, op.left, field);
+            let target: LocalField = field_at(locals, op.left, op.constant_high +| field);
             transition store_field(locals, target, values[scalar]) {
                 false -> false,
-                true -> initialize_record(locals, op, values, records, field + 1, scalar + 1, nested, remaining - 1)
+                true -> initialize_record(locals, op, values, records, field +| 1, scalar + 1, nested, remaining - 1)
             }
         }
     }
@@ -1329,6 +1330,56 @@ machine constant(
     }
 }
 
+// Constructors bind the discriminant to the first leaf of an owned sum.
+// A parameter observes the same leaf through its incoming register.
+// Inactive payload slots keep the record's ordinary implicit zero.
+machine discriminant(
+    locals: @mutable LocalFields,
+    op: @|body|::ScalarOperation,
+    dest: u64,
+    operations: @mutable [|ir|::AdmittedOpInput]
+) -> FieldStep {
+    let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
+    let field: LocalField = field_at(locals, op.left, 0);
+    let id: u64 = locals.next_register;
+    transition {
+        field.place == 0 || op.right == 0 || id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS || dest >= operations.length -> rejected,
+        _ -> {
+            operations[dest] = constant(id, op.right);
+            locals.next_register = id + 1;
+            let next: u64 = dest + 1;
+            transition {
+                |body|::case_constructor(op.kind) -> FieldStep { ok: store_field(locals, field, id), next_dest: next },
+                next >= operations.length || op.result.id == 0 -> rejected,
+                _ -> {
+                    let subject: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
+                    transition !subject.found || subject.value_register == 0 {
+                        true -> rejected,
+                        false -> {
+                            operations[next] = |ir|::AdmittedOpInput {
+                                operation_kind: |ir|::ADMIT_OP_COMPARE,
+                                psi_operation: op.id,
+                                result_value_id: op.result.id,
+                                result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
+                                comparison: |ir|::ScalarComparison {
+                                    predicate: |ir|::COMPARE_EQUAL,
+                                    left_type: |ir|::SCALAR_TYPE_U64,
+                                    right_type: |ir|::SCALAR_TYPE_U64
+                                },
+                                left_value_id: subject.value_register as u64,
+                                right_value_id: id,
+                                register_class: |ir|::REG_CLASS_GPR64,
+                                ..
+                            };
+                            FieldStep { ok: true, next_dest: next + 1 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine address_math(
     operation: u64,
     kind: u8,
@@ -1498,6 +1549,8 @@ public machine lower(
                 next_dest: dest
             }
         },
+        op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |ir|::SCALAR_TYPE_BOOL ->
+            discriminant(locals, @op, dest, @mutable out_input.operations[..]),
         !in_entry_chain && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
@@ -1546,13 +1599,6 @@ public machine lower(
                 }
             }
         },
-        // These sum homes have no observable reads, claims, cleanup machine
-        // or escaping path. Keep every payload producer and its effects.
-        |body|::case_constructor(op.kind) ->
-            FieldStep {
-                ok: unit && op.right != 0 && op.argument_start <= arguments.length && op.argument_count <= arguments.length - op.argument_start,
-                next_dest: dest
-            },
         op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
             FieldStep {
                 ok: unit && establish(locals, op.left, op.constant *| op.right) && initialize_elements(locals, op.left, op.right, op.constant, 0),
@@ -1571,18 +1617,20 @@ public machine lower(
                 ),
                 next_dest: dest
             },
-        op.kind == |structural|::OP_ESTABLISH_RECORD -> {
+        op.kind == |structural|::OP_ESTABLISH_RECORD || |body|::case_constructor(op.kind) -> {
             let base: u64 = op.argument_start;
             let count: u64 = op.argument_count;
+            let width: u64 = count +| (op.record_arguments.fields as u64);
+            let tagged: bool = |body|::case_constructor(op.kind);
             transition {
-                !unit || op.right == 0 || (count +| (op.record_arguments.fields as u64)) != op.constant || base > arguments.length || count > arguments.length - base ->
-                    rejected,
+                !unit || op.right == 0 || base > arguments.length || count > arguments.length - base -> rejected,
+                op.constant_high > op.constant || width > op.constant - op.constant_high -> rejected,
+                tagged && op.constant_high == 0 -> rejected,
+                !tagged && (width != op.constant || op.constant_high != 0) -> rejected,
                 !establish(locals, op.left, op.constant) -> rejected,
-                _ ->
-                    FieldStep {
-                        ok: initialize_record(locals, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)),
-                        next_dest: dest
-                    }
+                !initialize_record(locals, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)) -> rejected,
+                !tagged -> FieldStep { ok: true, next_dest: dest },
+                _ -> discriminant(locals, @op, dest, @mutable out_input.operations[..])
             }
         },
         op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
