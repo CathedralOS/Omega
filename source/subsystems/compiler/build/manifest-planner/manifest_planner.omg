@@ -31,6 +31,7 @@ use {compiler_build_model}/contracts.omg as model_contracts;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/optimization_requests.omg as settings_opt;
 use {compiler_foundation}/semantic-records/source/dependency_reach.omg as reach;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
 use {product_publication}/output.omg as pub_output;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
@@ -107,7 +108,15 @@ public data TextAppendResult [copy] {
     span: ManifestTextSpan;
 }
 
+// An unexecuted declaration has only a locator. Acquisition supplies the
+// PackageKey of the returned package independently of its local alias.
+public data DependencyIdentity [copy] {
+    case Provisional;
+    case Acquired(digest: [u8; 32]);
+}
+
 public data ManifestDependencyRow [copy] {
+    identity: DependencyIdentity;
     source_kind: u8;
     purpose: u8;
     locator: ManifestTextSpan;
@@ -428,6 +437,7 @@ public machine manifest_add_dependency(
                         false -> false,
                         true -> {
                             manifest.dependencies[slot_index] = ManifestDependencyRow {
+                                identity: DependencyIdentity::Provisional,
                                 source_kind: source_kind,
                                 purpose: purpose,
                                 locator: locator_res.span,
@@ -1049,7 +1059,7 @@ machine resolve_manifest_dependencies(
     transition {
         first_service > manifest.service_count || manifest.service_count > manifest.services.length -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
         dependency_index == manifest.dependency_count && first_service != manifest.service_count -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
-        dependency_index == manifest.dependency_count -> derive_dependency_identities(plan, 0, dependency_index),
+        dependency_index == manifest.dependency_count -> derive_dependency_identities(manifest, plan, 0, dependency_index),
         _ -> {
             let row: ManifestDependencyRow = manifest.dependencies[dependency_index];
             let end: u64 = row.service_end;
@@ -1088,6 +1098,7 @@ machine resolve_manifest_dependencies(
 // Only hash a complete, validated set of locators. An invalid registration
 // invalidates the entire plan, including every preceding dependency.
 machine derive_dependency_identities(
+    manifest: @ParsedBuildManifest,
     plan: @mutable ValidatedBuildPlan,
     index: u64,
     count: u64
@@ -1100,16 +1111,27 @@ machine derive_dependency_identities(
         true -> {
             let row: ResolvedDependencyPlan = plan.resolved_dependencies[index];
             let span: ManifestTextSpan = row.normalized_locator;
-            transition span_is_valid(plan.normalized_pool.length, span) {
-                false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
-                true -> {
-                    let locator: @[u8] = @plan.normalized_pool[span.offset..span.offset + span.length];
-                    let digest: |dep_graph|::PackageKeyDigest = match row.source_kind == DEP_SOURCE_PATH {
-                        true -> derive_package_identity("OMEGA-PATH-PACKAGE-V1\0", locator),
-                        false -> derive_package_identity("OMEGA-BUNDLED-PACKAGE-V1\0", locator)
+            transition !span_is_valid(plan.normalized_pool.length, span) {
+                true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                false -> {
+                    let selected: DependencyIdentity = manifest.dependencies[index].identity;
+                    let digest: |dep_graph|::PackageKeyDigest = match selected {
+                        DependencyIdentity::Acquired { digest as key } -> |dep_graph|::PackageKeyDigest { bytes: key },
+                        DependencyIdentity::Provisional -> {
+                            let locator: @[u8] = @plan.normalized_pool[span.offset..span.offset + span.length];
+                            match row.source_kind == DEP_SOURCE_PATH {
+                                true -> derive_package_identity("OMEGA-PATH-PACKAGE-V1\0", locator),
+                                false -> derive_package_identity("OMEGA-BUNDLED-PACKAGE-V1\0", locator)
+                            }
+                        }
                     };
-                    plan.resolved_dependencies[index].package_digest = digest;
-                    derive_dependency_identities(plan, index + 1, count)
+                    transition |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: digest.bytes }) {
+                        false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                        true -> {
+                            plan.resolved_dependencies[index].package_digest = digest;
+                            derive_dependency_identities(manifest, plan, index + 1, count)
+                        }
+                    }
                 }
             }
         }

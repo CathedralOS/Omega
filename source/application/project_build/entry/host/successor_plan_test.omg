@@ -1,3 +1,5 @@
+use host/planned_children.omg as planned;
+use {pm_dependency_declarations_edit}/identity.omg;
 use host/successor_return.omg as predecessor;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
@@ -116,6 +118,54 @@ machine plan_member(
         @mutable manifest,
         plan
     )
+}
+
+public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "clockslib"));
+    buffers.host.used = 9;
+    buffers.host.dependencies[0] = |requests|::Dependency {
+        source: |requests|::Source::Path,
+        alias: |views|::FieldSpan { offset: 0, length: 6 },
+        locator: |views|::FieldSpan { offset: 6, length: 3 },
+        ..
+    };
+    let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 2,
+        receiver_type: 9,
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+    };
+    check(|children|::retain_external(
+        @buffers.host,
+        0,
+        buffers.host.issued[0].marker,
+        buffers.host.dependencies[0].alias,
+        "/project",
+        "/project/lib",
+        child,
+        0,
+        "timing",
+        @mutable buffers.work
+    ) in |children|::Result::Retained);
+    mutable manifest: |planner|::ParsedBuildManifest;
+    |planner|::manifest_init(@mutable manifest);
+    check(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Checked);
+    let expected: [u8; 32] = |identity|::package_key_identity_local_project("timing", "/project/lib");
+    let selected: |planner|::DependencyIdentity = manifest.dependencies[0].identity;
+    match selected {
+        |planner|::DependencyIdentity::Acquired { digest } ->
+            check(|views|::view_bytes_equal(@digest[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected[..])),
+        _ -> {
+            crash Trap;
+        }
+    };
 }
 
 public machine test_successor_uses_the_normalized_dependency_alias_for_each_import(
@@ -361,6 +411,14 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
             };
             check(plan_member(buffers, 3, "linux_x86_64", retained, @mutable plan) in |successor|::Result::Ready);
             check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            check(|views|::view_bytes_equal(
+                @plan.resolved_dependencies[0].package_digest.bytes[..],
+                |views|::FieldSpan { offset: 0, length: 32 },
+                @package_key[..]
+            ));
+            plan.resolved_dependencies[0].package_digest.bytes[0] = package_key[0] ^ 1u8;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            plan.resolved_dependencies[0].package_digest.bytes = package_key;
             check(!|supply|::requires_providers(@buffers.host));
             buffers.host.roots.provider_count = 1;
             check(|supply|::requires_providers(@buffers.host));

@@ -723,6 +723,37 @@ public machine test_parallel_aliases_share_a_package_and_keep_their_service_rang
     require_true(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
 }
 
+public machine test_acquired_keys_survive_aliases_and_cannot_outlive_their_registration()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
+    let path: u8 = |planner|::DEP_SOURCE_PATH;
+    let product: u8 = |build_decls|::PURPOSE_PRODUCT;
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    require_true(|planner|::manifest_add_dependency(@mutable manifest, path, product, "lib", true, "first"));
+    require_true(|planner|::manifest_add_dependency(@mutable manifest, path, product, "lib", true, "second"));
+    mutable key: |dep_graph|::PackageKeyDigest;
+    key.bytes[0] = 17;
+    manifest.dependencies[0].identity = |planner|::DependencyIdentity::Acquired { digest: key.bytes };
+    manifest.dependencies[1].identity = manifest.dependencies[0].identity;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 2);
+    require_true(|dep_graph|::digest_eq(@plan.resolved_dependencies[0].package_digest, @key));
+    require_true(|dep_graph|::digest_eq(@plan.resolved_dependencies[1].package_digest, @key));
+
+    // A missing acquired key cannot fall back to a locator hash.
+    key.bytes[0] = 0;
+    manifest.dependencies[1].identity = |planner|::DependencyIdentity::Acquired { digest: key.bytes };
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
+    require_true(|planner|::manifest_add_dependency(@mutable manifest, path, product, "lib", true, "first"));
+    require_true(manifest.dependencies[0].identity in |planner|::DependencyIdentity::Provisional);
+}
+
 // The compiler's own Build exceeds 32 requests. Exercise the whole
 // closure and normalized text, including the last row and its alias.
 public machine test_compiler_sized_direct_dependency_set()
