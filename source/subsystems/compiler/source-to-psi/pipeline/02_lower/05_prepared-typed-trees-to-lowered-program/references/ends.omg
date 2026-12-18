@@ -826,37 +826,33 @@ machine is_relocated_sorted_step(
 
 machine relocated_sift_down(
     relocated: @mutable [RelocationPair],
-    root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    root_index: u64,
+    heap_len: u64
 )
-    requires heap_len <= relocated.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_len <= relocated.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match point_lt(relocated[root].before, relocated[left].before) {
-                    true -> left,
-                    false -> root
-                },
-                false -> root
-            };
-            let best: u64 = match right < heap_len {
-                true -> match point_lt(relocated[best_left].before, relocated[right].before) {
-                    true -> right,
-                    false -> best_left
-                },
-                false -> best_left
-            };
-            match best != root {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let tmp: RelocationPair = relocated[root];
-                    relocated[root] = relocated[best];
-                    relocated[best] = tmp;
-                    relocated_sift_down(relocated, best, heap_len, steps_remaining - 1u64)
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match point_lt(relocated[left_child].before, relocated[right_child].before) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && point_lt(relocated[root_index].before, relocated[largest_child].before) {
+                true -> {
+                    let saved_root: RelocationPair = relocated[root_index];
+                    relocated[root_index] = relocated[largest_child];
+                    relocated[largest_child] = saved_root;
+                    relocated_sift_down(relocated, largest_child, heap_len)
                 },
                 false -> {}
             }
@@ -876,7 +872,7 @@ machine relocated_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            relocated_sift_down(relocated, parent, len, 64u64);
+            relocated_sift_down(relocated, parent, len);
             relocated_heapify_loop(relocated, parent, len)
         },
         false -> {}
@@ -896,7 +892,7 @@ machine relocated_extract_loop(
             let tmp: RelocationPair = relocated[0u64];
             relocated[0u64] = relocated[last];
             relocated[last] = tmp;
-            relocated_sift_down(relocated, 0u64, last, 64u64);
+            relocated_sift_down(relocated, 0u64, last);
             relocated_extract_loop(relocated, last)
         },
         false -> {}
@@ -1351,37 +1347,33 @@ public machine record_operation_position(
 
 machine sparse_positions_sift_down(
     sparse_positions: @mutable [SparseOperationPosition],
-    root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    root_index: u64,
+    heap_len: u64
 )
-    requires heap_len <= sparse_positions.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_len <= sparse_positions.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true -> match sparse_positions[root].operation_id < sparse_positions[left].operation_id {
-                    true -> left,
-                    false -> root
-                },
-                false -> root
-            };
-            let best: u64 = match right < heap_len {
-                true -> match sparse_positions[best_left].operation_id < sparse_positions[right].operation_id {
-                    true -> right,
-                    false -> best_left
-                },
-                false -> best_left
-            };
-            match best != root {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let tmp: SparseOperationPosition = sparse_positions[root];
-                    sparse_positions[root] = sparse_positions[best];
-                    sparse_positions[best] = tmp;
-                    sparse_positions_sift_down(sparse_positions, best, heap_len, steps_remaining - 1u64)
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match sparse_positions[left_child].operation_id < sparse_positions[right_child].operation_id {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && sparse_positions[root_index].operation_id < sparse_positions[largest_child].operation_id {
+                true -> {
+                    let saved_root: SparseOperationPosition = sparse_positions[root_index];
+                    sparse_positions[root_index] = sparse_positions[largest_child];
+                    sparse_positions[largest_child] = saved_root;
+                    sparse_positions_sift_down(sparse_positions, largest_child, heap_len)
                 },
                 false -> {}
             }
@@ -1401,7 +1393,7 @@ machine sparse_positions_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            sparse_positions_sift_down(sparse_positions, parent, sparse_count, 64u64);
+            sparse_positions_sift_down(sparse_positions, parent, sparse_count);
             sparse_positions_heapify_loop(sparse_positions, parent, sparse_count)
         },
         false -> {}
@@ -1421,7 +1413,7 @@ machine sparse_positions_extract_loop(
             let tmp: SparseOperationPosition = sparse_positions[0u64];
             sparse_positions[0u64] = sparse_positions[last];
             sparse_positions[last] = tmp;
-            sparse_positions_sift_down(sparse_positions, 0u64, last, 64u64);
+            sparse_positions_sift_down(sparse_positions, 0u64, last);
             sparse_positions_extract_loop(sparse_positions, last)
         },
         false -> {}
@@ -1487,20 +1479,20 @@ machine bsearch_sparse_position_step(
     sparse_positions: @[SparseOperationPosition],
     target_operation_id: u64,
     low_index: u64,
-    high_index: u64,
-    steps_remaining: u64
+    remaining_span: u64
 ) -> DescriptorPosition
-    requires low_index <= high_index
-    requires high_index <= sparse_positions.length
-    terminates by steps_remaining
+    requires low_index <= sparse_positions.length
+    requires remaining_span <= sparse_positions.length - low_index
+    terminates by remaining_span
 {
-    transition low_index == high_index || steps_remaining == 0u64 {
+    transition remaining_span == 0u64 {
         true -> DescriptorPosition { present: false, block_id: 0u64, position: 0u64 },
         false -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            match low_index <= mid_index && mid_index < high_index {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= sparse_positions.length - low_index {
                 false -> DescriptorPosition { present: false, block_id: 0u64, position: 0u64 },
                 true -> {
+                    let mid_index: u64 = low_index + half_span;
                     let row: SparseOperationPosition = sparse_positions[mid_index];
                     match row.operation_id == target_operation_id {
                         true -> DescriptorPosition {
@@ -1511,8 +1503,8 @@ machine bsearch_sparse_position_step(
                         false ->
                             match row.operation_id < target_operation_id {
                                 true ->
-                                    bsearch_sparse_position_step(sparse_positions, target_operation_id, mid_index + 1u64, high_index, steps_remaining - 1u64),
-                                false -> bsearch_sparse_position_step(sparse_positions, target_operation_id, low_index, mid_index, steps_remaining - 1u64)
+                                    bsearch_sparse_position_step(sparse_positions, target_operation_id, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_sparse_position_step(sparse_positions, target_operation_id, low_index, half_span)
                             }
                     }
                 }
@@ -1544,7 +1536,7 @@ public machine lookup_formation_position(
                                         true -> table_state.sparse_count,
                                         false -> sparse_positions.length
                                     };
-                                    bsearch_sparse_position_step(sparse_positions, operation_id, 0u64, sparse_limit, sparse_limit)
+                                    bsearch_sparse_position_step(sparse_positions, operation_id, 0u64, sparse_limit)
                                 }
                             }
                         },
@@ -1553,7 +1545,7 @@ public machine lookup_formation_position(
                                 true -> table_state.sparse_count,
                                 false -> sparse_positions.length
                             };
-                            bsearch_sparse_position_step(sparse_positions, operation_id, 0u64, sparse_limit, sparse_limit)
+                            bsearch_sparse_position_step(sparse_positions, operation_id, 0u64, sparse_limit)
                         }
                     }
                 }

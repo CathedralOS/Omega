@@ -787,42 +787,35 @@ machine memberships_sorted_loop(
 machine sift_down_memberships(
     items: @mutable [u64],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= items.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < items.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match items[left_child] < items[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_length - largest_child < heap_length - root_index && items[root_index] < items[largest_child] {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match items[root_index] < items[left_child] {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < items.length {
-                        true ->
-                            match items[largest_with_left] < items[right_child] {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: u64 = items[root_index];
-                            items[root_index] = items[largest_index];
-                            items[largest_index] = saved_root;
-                            sift_down_memberships(items, heap_length, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = items[root_index];
+                    items[root_index] = items[largest_child];
+                    items[largest_child] = saved_root;
+                    sift_down_memberships(items, heap_length, largest_child)
                 }
             }
         }
@@ -842,7 +835,7 @@ machine build_memberships_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_memberships(items, heap_length, root_index, 64u64);
+            sift_down_memberships(items, heap_length, root_index);
             build_memberships_heap(items, heap_length, root_index)
         }
     }
@@ -862,7 +855,7 @@ machine extract_memberships_heap(
             let top_item: u64 = items[0u64];
             items[0u64] = items[last_index];
             items[last_index] = top_item;
-            sift_down_memberships(items, last_index, 0u64, 64u64);
+            sift_down_memberships(items, last_index, 0u64);
             extract_memberships_heap(items, last_index)
         }
     }
@@ -1165,28 +1158,35 @@ machine carrier_slice_target_slots(
 ) -> u64
     ensures result <= max_slots
 {
-    match max_slots < 32u64 || needed_entries > 4611686018427387903u64 {
+    match max_slots < 32u64 || needed_entries > max_slots / 2u64 {
         true -> 0u64,
-        false -> grow(32u64, needed_entries * 2u64, max_slots, 64u64)
+        false -> grow(32u64, needed_entries, max_slots)
     }
 
     machine grow(
         cap: u64,
-        min_slots: u64,
-        limit: u64,
-        steps: u64
+        needed: u64,
+        limit: u64
     ) -> u64
-        requires cap <= limit
+        requires cap > 0u64 && cap <= limit
         ensures result <= limit
-        terminates by steps
+        terminates by limit - cap
     {
-        transition cap >= min_slots {
+        transition cap / 2u64 >= needed {
             true -> cap,
-            false ->
-                match steps == 0u64 || cap > limit - cap {
+            false -> {
+                let remaining_cap: u64 = limit - cap;
+                transition cap > remaining_cap {
                     true -> 0u64,
-                    false -> grow(cap + cap, min_slots, limit, steps - 1u64)
+                    false -> {
+                        let next_cap: u64 = limit - (remaining_cap - cap);
+                        transition next_cap > 0u64 && next_cap <= limit && limit - next_cap < limit - cap {
+                            true -> grow(next_cap, needed, limit),
+                            false -> 0u64
+                        }
+                    }
                 }
+            }
         }
     }
 }

@@ -89,28 +89,28 @@ machine has_adjacent_dup_8(
 machine bsearch_u64_pos(
     arr: @[u64],
     target: u64,
-    lo: u64,
-    hi: u64,
-    remaining_steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    terminates by remaining_steps
+    requires low_index <= arr.length && remaining_span <= arr.length - low_index
+    terminates by remaining_span
 {
     // Returns 1-indexed position if found, 0 if absent.
-    match (lo < hi) && (hi <= arr.length) && (remaining_steps > 0u64) {
-        false -> 0u64,
-        true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            match mid < arr.length {
+    transition remaining_span == 0u64 {
+        true -> 0u64,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= arr.length - low_index {
                 false -> 0u64,
                 true -> {
-                    let cur: u64 = arr[mid];
+                    let mid_index: u64 = low_index + half_span;
+                    let cur: u64 = arr[mid_index];
                     match cur == target {
-                        true -> mid + 1u64,
+                        true -> mid_index + 1u64,
                         false ->
                             match cur < target {
-                                true -> bsearch_u64_pos(arr, target, mid + 1u64, hi, remaining_steps - 1u64),
-                                false -> bsearch_u64_pos(arr, target, lo, mid, remaining_steps - 1u64)
+                                true -> bsearch_u64_pos(arr, target, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_u64_pos(arr, target, low_index, half_span)
                             }
                     }
                 }
@@ -134,9 +134,9 @@ machine mark_roster_loop(
         false -> 0u64,
         true -> {
             let field_sym: u64 = roster[idx];
-            let pos1: u64 = match field_sym == 0u64 {
+            let pos1: u64 = match field_sym == 0u64 || decl_len > declared.length {
                 true -> 0u64,
-                false -> bsearch_u64_pos(declared, field_sym, 0u64, decl_len, declared.length)
+                false -> bsearch_u64_pos(declared, field_sym, 0u64, decl_len)
             };
             match (pos1 == 0u64) || (pos1 > used.length) {
                 true -> 2u64,

@@ -304,42 +304,35 @@ machine fields_sorted_loop(
 
 machine field_sift_down(
     rows: @mutable [PackageFieldEntry],
-    root: u64,
-    end: u64,
-    steps_remaining: u64
+    root_index: u64,
+    end: u64
 )
-    requires end <= rows.length && root < end
-    terminates by steps_remaining
+    requires end <= rows.length && root_index < end
+    terminates by end - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (end - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = end - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = end - (tail_count - 1u64);
+                    match sym_key_lt(rows[left_child].symbol, rows[right_child].symbol) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition end - largest_child < end - root_index && sym_key_lt(rows[root_index].symbol, rows[largest_child].symbol) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match sym_key_lt(rows[root].symbol, rows[left].symbol) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match sym_key_lt(rows[best_left].symbol, rows[right].symbol) {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best != root {
-                        false -> {},
-                        true -> {
-                            let tmp: PackageFieldEntry = rows[root];
-                            rows[root] = rows[best];
-                            rows[best] = tmp;
-                            field_sift_down(rows, best, end, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: PackageFieldEntry = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_root;
+                    field_sift_down(rows, largest_child, end)
                 }
             }
         }
@@ -348,17 +341,17 @@ machine field_sift_down(
 
 machine field_heapify_loop(
     rows: @mutable [PackageFieldEntry],
-    rem: u64,
+    remaining: u64,
     count: u64
 )
-    requires count <= rows.length && rem <= count
-    terminates by rem
+    requires count <= rows.length && remaining <= count
+    terminates by remaining
 {
-    transition rem > 0u64 {
+    transition remaining > 0u64 {
         false -> {},
         true -> {
-            let idx: u64 = rem - 1u64;
-            field_sift_down(rows, idx, count, 64u64);
+            let idx: u64 = remaining - 1u64;
+            field_sift_down(rows, idx, count);
             field_heapify_loop(rows, idx, count)
         }
     }
@@ -378,7 +371,7 @@ machine field_extract_loop(
             let tmp: PackageFieldEntry = rows[0u64];
             rows[0u64] = rows[last];
             rows[last] = tmp;
-            field_sift_down(rows, 0u64, last, 64u64);
+            field_sift_down(rows, 0u64, last);
             field_extract_loop(rows, last)
         }
     }
@@ -435,24 +428,30 @@ public machine package_fields_get(
     count: u64,
     symbol: SymbolKey
 ) -> u64 {
-    package_fields_bsearch(rows, 0u64, count, symbol, rows.length)
+    let limit: u64 = match count <= rows.length {
+        true -> count,
+        false -> rows.length
+    };
+    package_fields_bsearch(rows, 0u64, limit, symbol)
 }
 
 machine package_fields_bsearch(
     rows: @[PackageFieldEntry],
-    lo: u64,
-    hi: u64,
-    symbol: SymbolKey,
-    remaining_steps: u64
+    low_index: u64,
+    remaining_span: u64,
+    symbol: SymbolKey
 ) -> u64
-    terminates by remaining_steps
+    requires low_index <= rows.length && remaining_span <= rows.length - low_index
+    terminates by remaining_span
 {
-    match lo < hi && remaining_steps > 0u64 {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < rows.length {
+    transition remaining_span == 0u64 {
+        true -> 0u64,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= rows.length - low_index {
                 true -> {
-                    let entry: PackageFieldEntry = rows[mid];
+                    let mid_index: u64 = low_index + half_span;
+                    let entry: PackageFieldEntry = rows[mid_index];
                     match sym_key_eq(entry.symbol, symbol) {
                         true ->
                             match entry.type_ref < 1000000u64 {
@@ -461,15 +460,14 @@ machine package_fields_bsearch(
                             },
                         false ->
                             match sym_key_lt(entry.symbol, symbol) {
-                                true -> package_fields_bsearch(rows, mid + 1u64, hi, symbol, remaining_steps - 1u64),
-                                false -> package_fields_bsearch(rows, lo, mid, symbol, remaining_steps - 1u64)
+                                true -> package_fields_bsearch(rows, mid_index + 1u64, (remaining_span - half_span) - 1u64, symbol),
+                                false -> package_fields_bsearch(rows, low_index, half_span, symbol)
                             }
                     }
                 },
                 false -> 0u64
             }
-        },
-        false -> 0u64
+        }
     }
 }
 
@@ -706,62 +704,69 @@ public machine witness_index(
     count: u64,
     symbol: SymbolKey
 ) -> u64 {
-    witness_bsearch(rows, 0u64, count, symbol, rows.length)
+    let limit: u64 = match count <= rows.length {
+        true -> count,
+        false -> rows.length
+    };
+    witness_bsearch(rows, 0u64, limit, symbol)
 }
 
 machine witness_bsearch(
     rows: @[WitnessRow],
-    lo: u64,
-    hi: u64,
-    symbol: SymbolKey,
-    remaining_steps: u64
+    low_index: u64,
+    remaining_span: u64,
+    symbol: SymbolKey
 ) -> u64
-    terminates by remaining_steps
+    requires low_index <= rows.length && remaining_span <= rows.length - low_index
+    terminates by remaining_span
 {
-    match lo < hi && remaining_steps > 0u64 {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < rows.length {
+    transition remaining_span == 0u64 {
+        true -> 0u64,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= rows.length - low_index {
                 true -> {
-                    let entry: WitnessRow = rows[mid];
+                    let mid_index: u64 = low_index + half_span;
+                    let entry: WitnessRow = rows[mid_index];
                     match sym_key_eq(entry.binder, symbol) {
-                        true -> mid + 1u64,
+                        true -> mid_index + 1u64,
                         false ->
                             match sym_key_lt(entry.binder, symbol) {
-                                true -> witness_bsearch(rows, mid + 1u64, hi, symbol, remaining_steps - 1u64),
-                                false -> witness_bsearch(rows, lo, mid, symbol, remaining_steps - 1u64)
+                                true -> witness_bsearch(rows, mid_index + 1u64, (remaining_span - half_span) - 1u64, symbol),
+                                false -> witness_bsearch(rows, low_index, half_span, symbol)
                             }
                     }
                 },
                 false -> 0u64
             }
-        },
-        false -> 0u64
+        }
     }
 }
 
 machine witness_insert_slot(
     rows: @[WitnessRow],
-    lo: u64,
-    hi: u64,
-    symbol: SymbolKey,
-    remaining_steps: u64
+    low_index: u64,
+    remaining_span: u64,
+    symbol: SymbolKey
 ) -> u64
-    terminates by remaining_steps
+    requires low_index <= rows.length && remaining_span <= rows.length - low_index
+    terminates by remaining_span
 {
-    match lo < hi && remaining_steps > 0u64 {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid < rows.length {
-                true ->
-                    match sym_key_lt(rows[mid].binder, symbol) {
-                        true -> witness_insert_slot(rows, mid + 1u64, hi, symbol, remaining_steps - 1u64),
-                        false -> witness_insert_slot(rows, lo, mid, symbol, remaining_steps - 1u64)
-                    },
-                false -> lo
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= rows.length - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match sym_key_lt(rows[mid_index].binder, symbol) {
+                        true -> witness_insert_slot(rows, mid_index + 1u64, (remaining_span - half_span) - 1u64, symbol),
+                        false -> witness_insert_slot(rows, low_index, half_span, symbol)
+                    }
+                },
+                false -> low_index
             }
-        },
-        false -> lo
+        }
     }
 }
 
@@ -1013,7 +1018,7 @@ public machine intern_package_witness(
                                         },
                                         false -> {}
                                     };
-                                    let slot: u64 = witness_insert_slot(@interned[..], 0u64, cur_count, info.symbol, interned.length);
+                                    let slot: u64 = witness_insert_slot(@interned[..], 0u64, cur_count, info.symbol);
                                     _ = shift_witness_right_loop(interned, cur_count, slot);
                                     match slot < interned.length {
                                         true -> {
@@ -1562,28 +1567,35 @@ machine sym_slice_target_slots(
 ) -> u64
     ensures result <= max_slots
 {
-    match max_slots < 32u64 || needed_entries > 4611686018427387903u64 {
+    match max_slots < 32u64 || needed_entries > max_slots / 2u64 {
         true -> 0u64,
-        false -> grow(32u64, needed_entries * 2u64, max_slots, 64u64)
+        false -> grow(32u64, needed_entries, max_slots)
     }
 
     machine grow(
         cap: u64,
-        min_slots: u64,
-        limit: u64,
-        steps: u64
+        needed: u64,
+        limit: u64
     ) -> u64
-        requires cap <= limit
+        requires cap > 0u64 && cap <= limit
         ensures result <= limit
-        terminates by steps
+        terminates by limit - cap
     {
-        transition cap >= min_slots {
+        transition cap / 2u64 >= needed {
             true -> cap,
-            false ->
-                match steps == 0u64 || cap > limit - cap {
+            false -> {
+                let remaining_cap: u64 = limit - cap;
+                transition cap > remaining_cap {
                     true -> 0u64,
-                    false -> grow(cap + cap, min_slots, limit, steps - 1u64)
+                    false -> {
+                        let next_cap: u64 = limit - (remaining_cap - cap);
+                        transition next_cap > 0u64 && next_cap <= limit && limit - next_cap < limit - cap {
+                            true -> grow(next_cap, needed, limit),
+                            false -> 0u64
+                        }
+                    }
                 }
+            }
         }
     }
 }

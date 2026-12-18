@@ -250,42 +250,38 @@ machine is_sorted_headers(
 machine sift_down_pairs(
     headers: @mutable [|pkg|::SymbolKey],
     bodies: @mutable [|pkg|::SymbolKey],
-    root: u64,
-    end: u64,
-    steps_remaining: u64
+    root_index: u64,
+    end: u64
 )
-    requires root < end && end <= headers.length && end <= bodies.length
-    terminates by steps_remaining
+    requires root_index < end && end <= headers.length && end <= bodies.length
+    terminates by end - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (end - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = end - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = end - (tail_count - 1u64);
+                    match |pkg|::sym_key_lt(headers[left_child], headers[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition end - largest_child < end - root_index && |pkg|::sym_key_lt(headers[root_index], headers[largest_child]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let child: u64 =
-                        match right < end {
-                            true ->
-                                match |pkg|::sym_key_lt(headers[left], headers[right]) {
-                                    true -> right,
-                                    false -> left
-                                },
-                            false -> left
-                        };
-                    match child < end && |pkg|::sym_key_lt(headers[root], headers[child]) {
-                        false -> {},
-                        true -> {
-                            let tmp_h: |pkg|::SymbolKey = headers[root];
-                            headers[root] = headers[child];
-                            headers[child] = tmp_h;
-                            let tmp_b: |pkg|::SymbolKey = bodies[root];
-                            bodies[root] = bodies[child];
-                            bodies[child] = tmp_b;
-                            sift_down_pairs(headers, bodies, child, end, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_header: |pkg|::SymbolKey = headers[root_index];
+                    headers[root_index] = headers[largest_child];
+                    headers[largest_child] = saved_header;
+                    let saved_body: |pkg|::SymbolKey = bodies[root_index];
+                    bodies[root_index] = bodies[largest_child];
+                    bodies[largest_child] = saved_body;
+                    sift_down_pairs(headers, bodies, largest_child, end)
                 }
             }
         }
@@ -305,7 +301,7 @@ machine heapify_pairs(
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_pairs(headers, bodies, root, len, 64u64);
+            sift_down_pairs(headers, bodies, root, len);
             heapify_pairs(headers, bodies, len, root)
         }
     }
@@ -329,7 +325,7 @@ machine drain_heap_pairs(
             let tmp_b: |pkg|::SymbolKey = bodies[0u64];
             bodies[0u64] = bodies[last];
             bodies[last] = tmp_b;
-            sift_down_pairs(headers, bodies, 0u64, last, 64u64);
+            sift_down_pairs(headers, bodies, 0u64, last);
             drain_heap_pairs(headers, bodies, last)
         }
     }
@@ -408,13 +404,27 @@ machine collect_method_bodies_loop(
                                     ),
                                 false ->
                                     match !r.matches_contract_scope {
-                                        true -> MethodBodiesSliceResult { status: err_wrong_trait_application(), count: 0u64, recorded_generic_template: true },
+                                        true -> MethodBodiesSliceResult {
+                                                status: err_wrong_trait_application(),
+                                                count: 0u64,
+                                                recorded_generic_template: true
+                                            },
                                         false ->
                                             match !r.instance_machine_exists {
-                                                true -> MethodBodiesSliceResult { status: err_lost_instance_machine(), count: 0u64, recorded_generic_template: true },
+                                                true ->
+                                                    MethodBodiesSliceResult {
+                                                        status: err_lost_instance_machine(),
+                                                        count: 0u64,
+                                                        recorded_generic_template: true
+                                                    },
                                                 false ->
                                                     match out_count < headers.length && out_count < bodies.length {
-                                                        false -> MethodBodiesSliceResult { status: err_method_bodies_capacity(), count: 0u64, recorded_generic_template: true },
+                                                        false ->
+                                                            MethodBodiesSliceResult {
+                                                                status: err_method_bodies_capacity(),
+                                                                count: 0u64,
+                                                                recorded_generic_template: true
+                                                            },
                                                         true -> {
                                                             headers[out_count] = r.closed_req_symbol;
                                                             bodies[out_count] = r.instance;
@@ -437,7 +447,11 @@ machine collect_method_bodies_loop(
                 }
             }
         },
-        false -> MethodBodiesSliceResult { status: pm_ok(), count: out_count, recorded_generic_template: true }
+        false -> MethodBodiesSliceResult {
+                status: pm_ok(),
+                count: out_count,
+                recorded_generic_template: true
+            }
     }
 }
 
@@ -464,25 +478,45 @@ public machine conformance_method_bodies_into(
             match has_prepared_header {
                 true ->
                     match out_headers.length >= 1u64 && out_bodies.length >= 1u64 {
-                        false -> MethodBodiesSliceResult { status: err_method_bodies_capacity(), count: 0u64, recorded_generic_template: false },
+                        false -> MethodBodiesSliceResult {
+                                status: err_method_bodies_capacity(),
+                                count: 0u64,
+                                recorded_generic_template: false
+                            },
                         true -> {
                             out_headers[0u64] = prepared_header;
                             out_bodies[0u64] = supplied_symbol;
-                            MethodBodiesSliceResult { status: pm_ok(), count: 1u64, recorded_generic_template: false }
+                            MethodBodiesSliceResult {
+                                status: pm_ok(),
+                                count: 1u64,
+                                recorded_generic_template: false
+                            }
                         }
                     },
                 false ->
                     match keeps_declared_signatures {
                         true ->
                             match out_headers.length >= 1u64 && out_bodies.length >= 1u64 {
-                                false -> MethodBodiesSliceResult { status: err_method_bodies_capacity(), count: 0u64, recorded_generic_template: false },
+                                false -> MethodBodiesSliceResult {
+                                        status: err_method_bodies_capacity(),
+                                        count: 0u64,
+                                        recorded_generic_template: false
+                                    },
                                 true -> {
                                     out_headers[0u64] = required_symbol;
                                     out_bodies[0u64] = supplied_symbol;
-                                    MethodBodiesSliceResult { status: pm_ok(), count: 1u64, recorded_generic_template: false }
+                                    MethodBodiesSliceResult {
+                                        status: pm_ok(),
+                                        count: 1u64,
+                                        recorded_generic_template: false
+                                    }
                                 }
                             },
-                        false -> MethodBodiesSliceResult { status: err_lost_prepared_header(), count: 0u64, recorded_generic_template: false }
+                        false -> MethodBodiesSliceResult {
+                                status: err_lost_prepared_header(),
+                                count: 0u64,
+                                recorded_generic_template: false
+                            }
                     }
             },
         false -> {
@@ -501,7 +535,11 @@ public machine conformance_method_bodies_into(
                 false -> {
                     sort_header_body_pairs(out_headers, out_bodies, collected.count);
                     match collected.count > 1u64 && has_dup_headers_loop(@out_headers[..], 0u64, collected.count) {
-                        true -> MethodBodiesSliceResult { status: err_duplicate_method_body(), count: 0u64, recorded_generic_template: true },
+                        true -> MethodBodiesSliceResult {
+                                status: err_duplicate_method_body(),
+                                count: 0u64,
+                                recorded_generic_template: true
+                            },
                         false -> collected
                     }
                 }
