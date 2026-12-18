@@ -377,6 +377,80 @@ public machine artifact_manifest_with_publication(
     }
 }
 
+public const MANIFEST_OK: u8 = 0u8;
+public const MANIFEST_ERR_OPTIMIZATION_OUTPUT: u8 = 1u8;
+public const MANIFEST_ERR_MISMATCH: u8 = 2u8;
+
+public data ArtifactManifestResult [copy] {
+    status: u8;
+    manifest: TerminalArtifactManifest;
+}
+
+public machine artifact_manifest_empty(
+) -> TerminalArtifactManifest {
+    TerminalArtifactManifest {
+        semantic: TerminalPsiIdentity { vocabulary_marker: 0u16, program_fingerprint: bytes32_zero() },
+        optimization: bytes32_zero(),
+        has_installation: false,
+        installation: bytes32_zero(),
+        has_debug: false,
+        debug: bytes32_zero(),
+        has_publication: false,
+        publication: bytes32_zero(),
+        identity: bytes32_zero()
+    }
+}
+
+public machine artifact_manifest_for_semantic(
+    enc: @mutable |de|::DomainDigestEncoder,
+    semantic: TerminalPsiIdentity,
+    optimization: PsiOptimizationExecutionRecord,
+    has_installation: bool,
+    installation_bytes: @[u8],
+    has_debug: bool,
+    debug_bytes: @[u8]
+) -> ArtifactManifestResult {
+    match opt_exec_record_validate_output(optimization, semantic) != OPT_EXEC_OK {
+        true -> ArtifactManifestResult {
+                status: MANIFEST_ERR_OPTIMIZATION_OUTPUT,
+                manifest: artifact_manifest_empty()
+            },
+        _ ->
+            ArtifactManifestResult {
+                status: MANIFEST_OK,
+                manifest: artifact_manifest_build(enc, semantic, optimization.identity, has_installation, installation_bytes, has_debug, debug_bytes)
+            }
+    }
+}
+
+public machine artifact_manifest_validate_with_publication(
+    enc: @mutable |de|::DomainDigestEncoder,
+    semantic: TerminalPsiIdentity,
+    optimization: PsiOptimizationExecutionRecord,
+    has_installation: bool,
+    installation_bytes: @[u8],
+    has_debug: bool,
+    debug_bytes: @[u8],
+    has_publication: bool,
+    publication_bytes: @[u8],
+    manifest: @TerminalArtifactManifest
+) -> u8 {
+    let base: ArtifactManifestResult = artifact_manifest_for_semantic(enc, semantic, optimization, has_installation, installation_bytes, has_debug, debug_bytes);
+    match base.status != MANIFEST_OK {
+        true -> base.status,
+        _ -> {
+            let expected: TerminalArtifactManifest = match has_publication {
+                true -> artifact_manifest_with_publication(enc, base.manifest, publication_bytes),
+                _ -> base.manifest
+            };
+            match artifact_manifest_eq(@expected, manifest) {
+                true -> MANIFEST_OK,
+                _ -> MANIFEST_ERR_MISMATCH
+            }
+        }
+    }
+}
+
 public machine artifact_manifest_eq(
     a: @TerminalArtifactManifest,
     b: @TerminalArtifactManifest

@@ -207,6 +207,60 @@ public machine test_artifact_manifest_and_publication_sensitivity()
     require_true(|wire|::bytes32_eq(m_base.identity, raw));
     require_true(|wire|::bytes32_eq(m_with_inst.identity, installed));
     require_true(|wire|::bytes32_eq(m_pub_b_direct.identity, published));
+
+    // Validate `artifact_manifest_for_semantic` and `artifact_manifest_validate_with_publication`.
+    let opt_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable enc, |optsel|::psi_opt_sel_empty(), sem, sem);
+    require_true(opt_res.status == |wire|::OPT_EXEC_OK);
+    let other_sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
+        vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
+        program_fingerprint: make_fp(31u8)
+    };
+    let bad_opt: |wire|::ArtifactManifestResult = |wire|::artifact_manifest_for_semantic(
+        @mutable enc,
+        other_sem,
+        opt_res.record,
+        false,
+        @empty_slice[..],
+        false,
+        @empty_slice[..]
+    );
+    require_true(bad_opt.status == |wire|::MANIFEST_ERR_OPTIMIZATION_OUTPUT);
+
+    let good_manifest: |wire|::ArtifactManifestResult = |wire|::artifact_manifest_for_semantic(
+        @mutable enc,
+        sem,
+        opt_res.record,
+        false,
+        @empty_slice[..],
+        false,
+        @empty_slice[..]
+    );
+    require_true(good_manifest.status == |wire|::MANIFEST_OK);
+    let published_manifest: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable enc, good_manifest.manifest, @pub_a[..]);
+    require_true(|wire|::artifact_manifest_validate_with_publication(
+        @mutable enc,
+        sem,
+        opt_res.record,
+        false,
+        @empty_slice[..],
+        false,
+        @empty_slice[..],
+        true,
+        @pub_a[..],
+        @published_manifest
+    ) == |wire|::MANIFEST_OK);
+    require_true(|wire|::artifact_manifest_validate_with_publication(
+        @mutable enc,
+        sem,
+        opt_res.record,
+        false,
+        @empty_slice[..],
+        false,
+        @empty_slice[..],
+        true,
+        @pub_b[..],
+        @published_manifest
+    ) == |wire|::MANIFEST_ERR_MISMATCH);
 }
 
 public machine test_debug_map_validation_and_package_event_tags()

@@ -3,7 +3,7 @@
 //   2. `PullLexerCursor` (8-slot lookahead ring) + `ColdSpanTable` (`stage00_pull_stream`, `syntax_trees_text`)
 //   3. `stream_source_batch` per-machine body streaming with scratch reuse (`Stages 01-05`)
 //   4. Stage 06 `check_lowered_program` verdict (`InlineBitmaskSet`, `DeadlockGraph`, `tarjan_scc_csr`)
-//   5. `.psi` Section 6 `PSISUMM\0` / `PSIMOD\0\0` emission (checked publication)
+//   5. `.psi` Section 6 `PSISUM\0\0` / `PSIMOD\0\0` emission (checked publication)
 
 use {source_files}/file_set.omg as fset;
 use {source_files}/project_pool.omg as pool;
@@ -103,7 +103,7 @@ machine pull_lex_into_cold_spans(
 }
 
 // Runs the complete Omega Mark 3 pipeline end-to-end on one source file and emits a
-// modular `PSIMOD\0\0` container carrying Section 6 `PSISUMM\0` interface summaries.
+// modular `PSIMOD\0\0` container carrying Section 6 `PSISUM\0\0` interface summaries.
 public machine compile_file_mark3_end_to_end(
     scratch: @mutable Mark3EndToEndScratch,
     file_id: u64,
