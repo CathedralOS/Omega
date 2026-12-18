@@ -166,6 +166,226 @@ public machine build_instruction_roster(
     }
 }
 
+public data RosterBuildResult [copy] {
+    ok: bool;
+    meta: RosterMeta;
+}
+
+machine roster_order_lt(
+    copy_scratch: @[RosterRow],
+    left_orig: u64,
+    right_orig: u64
+) -> bool {
+    match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+        false -> false,
+        true -> {
+            let left_id: u32 = copy_scratch[left_orig].instruction_id;
+            let right_id: u32 = copy_scratch[right_orig].instruction_id;
+            match left_id < right_id {
+                true -> true,
+                false ->
+                    match left_id > right_id {
+                        true -> false,
+                        false -> left_orig < right_orig
+                    }
+            }
+        }
+    }
+}
+
+machine init_roster_scratch_loop(
+    rows: @[RosterRow],
+    len: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [RosterRow],
+    idx: u64
+)
+    requires len <= rows.length && len <= order_scratch.length && len <= copy_scratch.length && idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {},
+        true -> {
+            order_scratch[idx] = idx;
+            copy_scratch[idx] = rows[idx];
+            init_roster_scratch_loop(rows, len, order_scratch, copy_scratch, idx + 1u64)
+        }
+    }
+}
+
+machine sift_down_roster_order(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[RosterRow],
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= order_scratch.length && root < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < order_scratch.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match roster_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < order_scratch.length {
+                        true ->
+                            match roster_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: u64 = order_scratch[root];
+                            order_scratch[root] = order_scratch[best];
+                            order_scratch[best] = saved;
+                            sift_down_roster_order(order_scratch, copy_scratch, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_roster_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[RosterRow],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= order_scratch.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            sift_down_roster_order(order_scratch, copy_scratch, heap_len, root, 64u64);
+            build_roster_order_heap(order_scratch, copy_scratch, heap_len, root)
+        }
+    }
+}
+
+machine extract_roster_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[RosterRow],
+    heap_len: u64
+)
+    requires heap_len <= order_scratch.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: u64 = order_scratch[0u64];
+            order_scratch[0u64] = order_scratch[last];
+            order_scratch[last] = top;
+            sift_down_roster_order(order_scratch, copy_scratch, last, 0u64, 64u64);
+            extract_roster_order_heap(order_scratch, copy_scratch, last)
+        }
+    }
+}
+
+machine scatter_roster_rows_loop(
+    rows: @mutable [RosterRow],
+    len: u64,
+    order_scratch: @[u64],
+    copy_scratch: @[RosterRow],
+    idx: u64
+) -> bool
+    requires len <= rows.length && len <= order_scratch.length && len <= copy_scratch.length && idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true -> {
+            let src: u64 = order_scratch[idx];
+            match src < len {
+                false -> false,
+                true -> {
+                    rows[idx] = copy_scratch[src];
+                    scatter_roster_rows_loop(rows, len, order_scratch, copy_scratch, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// O(N) sorted fast-path + O(N log N) stable index-heapsort preserving block order across duplicate ids.
+// Fails closed when caller scratch slices are smaller than `len`.
+public machine build_instruction_roster_with_scratch(
+    rows: @mutable [RosterRow],
+    len: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [RosterRow]
+) -> RosterBuildResult
+    requires len <= rows.length
+{
+    let empty_meta: RosterMeta = RosterMeta {
+        len: 0u64,
+        has_dense_base: false,
+        dense_base: 0u32,
+        unique_ids: true
+    };
+    match order_scratch.length < len || copy_scratch.length < len {
+        true -> RosterBuildResult { ok: false, meta: empty_meta },
+        false ->
+            match len == 0u64 {
+                true -> RosterBuildResult { ok: true, meta: empty_meta },
+                _ -> {
+                    let first_id: u32 = rows[0u64].instruction_id;
+                    let flags: u8 = scan_sorted_and_unique(@rows[..], len, 1u64, first_id, true, true);
+                    let was_sorted: bool = (flags & 1u8) != 0u8;
+                    let sort_ok: bool = match was_sorted {
+                        true -> true,
+                        false -> {
+                            init_roster_scratch_loop(@rows[..], len, order_scratch, copy_scratch, 0u64);
+                            build_roster_order_heap(order_scratch, @copy_scratch[..], len, len / 2u64);
+                            extract_roster_order_heap(order_scratch, @copy_scratch[..], len);
+                            scatter_roster_rows_loop(rows, len, @order_scratch[..], @copy_scratch[..], 0u64)
+                        }
+                    };
+                    match sort_ok {
+                        false -> RosterBuildResult { ok: false, meta: empty_meta },
+                        true -> {
+                            let unique_ids: bool = match was_sorted {
+                                true -> (flags & 2u8) != 0u8,
+                                false -> check_unique_sorted(@rows[..], len, 1u64)
+                            };
+                            let sorted_first: u32 = rows[0u64].instruction_id;
+                            let sorted_last: u32 = rows[len - 1u64].instruction_id;
+                            let is_dense: bool = unique_ids && sorted_last >= sorted_first && ((sorted_last - sorted_first) as u64) + 1u64 == len;
+                            RosterBuildResult {
+                                ok: true,
+                                meta: RosterMeta {
+                                    len: len,
+                                    has_dense_base: is_dense,
+                                    dense_base: match is_dense {
+                                        true -> sorted_first,
+                                        _ -> 0u32
+                                    },
+                                    unique_ids: unique_ids
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
 machine partition_point_rows(
     rows: @[RosterRow],
     len: u64,
