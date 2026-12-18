@@ -10,9 +10,8 @@ use crate::pgo_layout::ResolvedControls;
 use machine_code::{
     FunctionFragment, FunctionFragmentBlockSpan as Block, FunctionFragmentBranchEvidence as Branch,
     FunctionFragmentConditionalBranchPredicate as Predicate,
-    FunctionFragmentControlProvenance as Control, ResolvedJumpEvidence,
+    FunctionFragmentControlProvenance as Control,
 };
-use selected_instructions::MachineAlternativeFamily;
 
 pub(super) fn prune_redundant_bounds(
     fragment: &mut FunctionFragment,
@@ -76,37 +75,24 @@ pub(super) fn prune_redundant_bounds(
         if index < definition || !flags_unused(blocks, successors, index + 1) {
             continue;
         }
-        // Reuse an admitted branch form. The empty span retains the original
-        // fallthrough edge and placement supplies its final target offset.
-        let Some(forms) = blocks.iter().find_map(|block| {
-            let row = block.instructions.last()?;
-            let Branch::Jump(jump) = row.branch.as_deref()? else {
-                return None;
-            };
-            let forms = controls.get(row.instruction)?;
-            (forms.baseline.alternative.family == MachineAlternativeFamily::Jump
-                && forms.baseline.footprint.encoded == jump.decoded_effects)
-                .then(|| forms.clone())
-        }) else {
-            return false;
+        // Keep both successor records for semantic attribution. Only the
+        // encoded words disappear. Replaying the bound proof must select
+        // the same guard before placement can accept its empty span.
+        let Some(branch) = blocks[index].instructions.last() else {
+            continue;
         };
-        let jump = ResolvedJumpEvidence {
-            source_block: blocks[index].block,
-            target_edge: condition.when_fallthrough_edge,
-            target_block: condition.when_fallthrough_block,
-            target_offset: condition.when_fallthrough_offset,
-            byte_displacement: 0,
-            decoded_effects: forms.baseline.footprint.encoded.clone(),
-        };
+        if controls.get(branch.instruction).is_none_or(|forms| {
+            forms.baseline.alternative != branch.alternative || forms.baseline.bytes.len() != 4
+        }) {
+            continue;
+        }
         blocks[definition].instructions[position].bytes.clear();
         let [.., compare, branch] = blocks[index].instructions.as_mut_slice() else {
             unreachable!()
         };
         compare.bytes.clear();
         branch.bytes.clear();
-        branch.alternative = forms.baseline.alternative;
-        branch.branch = Some(Box::new(Branch::Jump(jump)));
-        controls.replace_form(branch.instruction, forms);
+        controls.record_fallthrough_guard(branch.instruction);
         return true;
     }
     false

@@ -179,6 +179,7 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
     let mut controls = ResolvedControls::unchanged(EncodedControlIndex::new(&controls).unwrap());
     let architecture = Architecture::Aarch64;
     patch_branches(&mut fragment, &mut [], architecture, &controls).unwrap();
+    let original_controls = controls.clone();
     if scratch != 0 {
         let successors = super::super::spill_reload::build_successors(&fragment).unwrap();
         if super::super::aarch64_bounds::prune_redundant_bounds(
@@ -218,6 +219,28 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
     assert_eq!(controls, replay_controls);
     assert_eq!(fragment, replay);
     patch_branches(&mut fragment, &mut [], architecture, &controls).unwrap();
+    for row in fragment
+        .instructions()
+        .filter(|row| controls.is_fallthrough_guard(row.instruction))
+    {
+        let validate = |candidate: &machine_code::FunctionFragmentInstructionSpan,
+                        plan: &ResolvedControls| {
+            crate::relative_branches::validate_branch_row(
+                row.branch.as_deref().unwrap(),
+                true,
+                candidate,
+                &candidate.bytes,
+                architecture,
+                plan,
+                |block| Some(fragment.blocks[block.0 as usize].offset),
+            )
+        };
+        validate(row, &controls).unwrap();
+        assert!(validate(row, &original_controls).is_err());
+        let mut moved = row.clone();
+        moved.offset += 4;
+        assert!(validate(&moved, &controls).is_err());
+    }
     fragment
 }
 
@@ -230,7 +253,10 @@ fn conditional(fragment: &FunctionFragment, index: usize) -> &Conditional {
         condition.when_taken_offset,
         fragment.blocks[condition.when_taken_block.0 as usize].offset
     );
-    assert_eq!(condition.when_fallthrough_offset, row.offset + 4);
+    assert_eq!(
+        condition.when_fallthrough_offset,
+        row.offset + row.bytes.len() as u64
+    );
     assert_eq!(condition.when_taken_edge, EdgeId::new(index as u64 * 2 + 1));
     condition
 }
@@ -515,7 +541,7 @@ fn entry_check_discharges_only_a_dominated_bound_with_dead_scratch_and_flags() {
         (
             limit,
             add_imm(4, 4, 1),
-            csel_eq(4, 5, 6),
+            csel_eq(4, 5, 7),
             1 << 6,
             Return,
             false,
@@ -569,13 +595,10 @@ fn entry_check_discharges_only_a_dominated_bound_with_dead_scratch_and_flags() {
         );
         assert_eq!(fragment.blocks[3].byte_count == 0, eliminated);
         if eliminated {
-            let Some(Branch::Jump(jump)) = fragment.blocks[3].instructions[1].branch.as_deref()
-            else {
-                panic!("missing fallthrough evidence")
-            };
-            assert_eq!(jump.target_block, SelectedBlockId(4));
-            assert_eq!(jump.target_offset, fragment.blocks[4].offset);
-            assert_eq!(jump.target_edge, EdgeId::new(8));
+            let guard = conditional(&fragment, 3);
+            assert_eq!(guard.when_fallthrough_block, SelectedBlockId(4));
+            assert_eq!(guard.when_fallthrough_offset, fragment.blocks[4].offset);
+            assert_eq!(guard.when_fallthrough_edge, EdgeId::new(8));
         }
     }
 }

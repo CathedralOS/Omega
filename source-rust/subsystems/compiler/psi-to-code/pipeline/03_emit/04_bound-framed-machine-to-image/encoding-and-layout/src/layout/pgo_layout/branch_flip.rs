@@ -19,6 +19,7 @@ use target::Architecture;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedControls {
     base: EncodedControlIndex,
+    fallthrough_guards: Vec<SelectedInstructionId>,
     overrides: Vec<(SelectedInstructionId, EncodedControlAlternatives)>,
 }
 
@@ -27,6 +28,7 @@ impl ResolvedControls {
         Self {
             base,
             overrides: Vec::new(),
+            fallthrough_guards: Vec::new(),
         }
     }
 
@@ -35,7 +37,11 @@ impl ResolvedControls {
         mut overrides: Vec<(SelectedInstructionId, EncodedControlAlternatives)>,
     ) -> Self {
         overrides.sort_unstable_by_key(|(id, _)| *id);
-        Self { base, overrides }
+        Self {
+            base,
+            overrides,
+            fallthrough_guards: Vec::new(),
+        }
     }
 
     /// Layout only flips conditionals. A rotated backedge replaces a distinct
@@ -52,19 +58,14 @@ impl ResolvedControls {
         }
     }
 
-    /// A proved fallthrough can replace a guard already inverted by layout.
-    pub(crate) fn replace_form(
-        &mut self,
-        instruction: SelectedInstructionId,
-        forms: EncodedControlAlternatives,
-    ) {
-        match self
-            .overrides
-            .binary_search_by_key(&instruction, |(id, _)| *id)
-        {
-            Ok(index) => self.overrides[index].1 = forms,
-            Err(index) => self.overrides.insert(index, (instruction, forms)),
-        }
+    /// A zero-width conditional needs the proof produced by the bounds
+    /// pass, independently re-established during frame validation.
+    pub(crate) fn record_fallthrough_guard(&mut self, instruction: SelectedInstructionId) {
+        self.fallthrough_guards.push(instruction);
+    }
+
+    pub(crate) fn is_fallthrough_guard(&self, instruction: SelectedInstructionId) -> bool {
+        self.fallthrough_guards.contains(&instruction)
     }
 
     pub(crate) fn get(

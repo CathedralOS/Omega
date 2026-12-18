@@ -212,6 +212,20 @@ pub(crate) fn patch_branches(
                 continue;
             };
             if row.bytes.is_empty() {
+                if architecture == Architecture::Aarch64
+                    && controls.is_fallthrough_guard(row.instruction)
+                    && let FunctionFragmentBranchEvidence::Conditional(condition) = branch.as_mut()
+                {
+                    rewrite_branch_coordinates(
+                        row.instruction,
+                        row.offset,
+                        0,
+                        condition,
+                        architecture,
+                        &block_offsets,
+                    )?;
+                    continue;
+                }
                 let FunctionFragmentBranchEvidence::Jump(jump) = branch.as_mut() else {
                     return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
                 };
@@ -570,6 +584,12 @@ pub(super) fn required_widening(
     let forms = controls
         .get(instruction)
         .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+    if width == 0
+        && controls.is_fallthrough_guard(instruction)
+        && forms.baseline.alternative == alternative
+    {
+        return Ok(None);
+    }
     let current = forms
         .matching(alternative, width)
         .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
