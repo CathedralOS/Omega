@@ -99,3 +99,73 @@ public machine prepared_source_decode_conformance_method_symbol(
 ) -> |pst|::DecodedConformanceMethodSymbol {
     |pst|::decode_conformance_method_symbol(symbol_id)
 }
+
+public machine prepared_source_is_pure_literal_initializer_with_scratch(
+    exprs: @[|cr|::ExprNodeDesc],
+    children: @[u64],
+    root: u64,
+    stack_scratch: @mutable [u64],
+    visited_scratch: @mutable [u8]
+) -> bool {
+    |cr|::is_pure_literal_initializer_with_scratch(exprs, children, root, stack_scratch, visited_scratch)
+}
+
+public machine prepared_source_should_omit_constant_read_with_scratch(
+    desc: @|cr|::ConstReadDesc,
+    exprs: @[|cr|::ExprNodeDesc],
+    children: @[u64],
+    stack_scratch: @mutable [u64],
+    visited_scratch: @mutable [u8]
+) -> bool {
+    |cr|::should_omit_constant_read_with_scratch(desc, exprs, children, stack_scratch, visited_scratch)
+}
+
+public machine prepared_source_prepared_new_into(
+    issuer: |ps|::PreparationIssuer,
+    view: @|val|::ProgramValidationView,
+    values: @[|val|::ValueInputs],
+    const_decls: @[|val|::ConstDeclEntry],
+    entries: @[|ps|::EntryBinding],
+    domain_schemas: @[|ps|::DomainSchema],
+    wanted_scratch: @mutable [|val|::SymbolKey],
+    found_scratch: @mutable [bool],
+    out_constants: @mutable [u32],
+    out_entries: @mutable [|ps|::EntryBinding],
+    out_domain_schemas: @mutable [|ps|::DomainSchema],
+    out_summary: @mutable |ps|::PreparedTypedTreesSummary
+) -> u8 {
+    |ps|::prepared_new_into(
+        issuer,
+        view,
+        values,
+        const_decls,
+        entries,
+        domain_schemas,
+        wanted_scratch,
+        found_scratch,
+        out_constants,
+        out_entries,
+        out_domain_schemas,
+        out_summary
+    )
+}
+
+public machine prepared_source_prepared_entry_for_application_slice(
+    entries: @[|ps|::EntryBinding],
+    entry_count: u64,
+    application: |ps|::EntryApplication
+) -> |ps|::OptSymbolKey {
+    |ps|::prepared_entry_for_application_slice(entries, entry_count, application)
+}
+
+public machine prepared_source_resolve_constant_inputs_into(
+    view: @|val|::ProgramValidationView,
+    values: @[|val|::ValueInputs],
+    const_decls: @[|val|::ConstDeclEntry],
+    wanted_scratch: @mutable [|val|::SymbolKey],
+    found_scratch: @mutable [bool],
+    out_handles: @mutable [u32],
+    out_summary: @mutable |val|::ResolvedConstantsSummary
+) -> u8 {
+    |val|::resolve_constant_inputs_into(view, values, const_decls, wanted_scratch, found_scratch, out_handles, out_summary)
+}
