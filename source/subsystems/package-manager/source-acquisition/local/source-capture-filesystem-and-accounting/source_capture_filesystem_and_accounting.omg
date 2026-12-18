@@ -77,17 +77,18 @@ public machine validate_capture_root(
     }
 }
 
-machine check_mount_exact_loop(
-    mounts: @[MountedCapture; 8],
-    count: u64,
+const MAX_JOIN_SLICE_LEN: u64 = 4611686018427387903u64;
+
+machine check_mount_exact_slice_loop(
+    mounts: @[MountedCapture],
     idx: u64,
     candidate_root_id: u64,
     candidate_tree_hash: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx
+    requires idx <= mounts.length
+    terminates by mounts.length - idx
 {
-    transition (idx >= count || idx >= 8u64) {
+    transition (idx >= mounts.length) {
         true -> STATUS_OK,
         false -> {
             let m: MountedCapture = mounts[idx];
@@ -96,7 +97,7 @@ machine check_mount_exact_loop(
                 false -> {
                     transition (m.root_id == candidate_root_id && m.tree_hash != candidate_tree_hash) {
                         true -> ERR_CAPTURE_DISAGREES,
-                        false -> check_mount_exact_loop(mounts, count, idx + 1u64, candidate_root_id, candidate_tree_hash)
+                        false -> check_mount_exact_slice_loop(mounts, idx + 1u64, candidate_root_id, candidate_tree_hash)
                     }
                 }
             }
@@ -104,27 +105,49 @@ machine check_mount_exact_loop(
     }
 }
 
-machine all_mounts_nonzero_root(
-    mounts: @[MountedCapture; 8],
-    count: u64,
+machine all_mounts_nonzero_root_slice(
+    mounts: @[MountedCapture],
     idx: u64
 ) -> bool
-    requires count <= 8u64
-    requires idx <= count
-    terminates by 8u64 - idx
+    requires idx <= mounts.length
+    terminates by mounts.length - idx
 {
-    transition (idx >= count || idx >= 8u64) {
+    transition (idx >= mounts.length) {
         true -> true,
         false -> {
             transition (mounts[idx].root_id == 0u64) {
                 true -> false,
-                false -> all_mounts_nonzero_root(mounts, count, idx + 1u64)
+                false -> all_mounts_nonzero_root_slice(mounts, idx + 1u64)
             }
         }
     }
 }
 
-// Mirrors `filesystem.rs::SourceFileSystem::mount_exact_capture`.
+// Mirrors `filesystem.rs::SourceFileSystem::mount_exact_capture` over arbitrary slices.
+public machine check_mount_exact_capture_slice(
+    mounts: @[MountedCapture],
+    candidate_desc: CaptureRootDescriptor,
+    candidate_root_id: u64,
+    candidate_tree_hash: u64
+) -> u64 {
+    let root_status: u64 = validate_capture_root(candidate_desc);
+    transition (root_status != STATUS_OK) {
+        true -> root_status,
+        false -> {
+            transition (candidate_root_id == 0u64) {
+                true -> ERR_INVALID_ROOT,
+                false -> {
+                    transition (!all_mounts_nonzero_root_slice(mounts, 0u64)) {
+                        true -> ERR_INVALID_ROOT,
+                        false -> check_mount_exact_slice_loop(mounts, 0u64, candidate_root_id, candidate_tree_hash)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `filesystem.rs::SourceFileSystem::mount_exact_capture` (legacy fixed-8 wrapper).
 public machine check_mount_exact_capture(
     mounts: @[MountedCapture; 8],
     count: u64,
@@ -138,56 +161,45 @@ public machine check_mount_exact_capture(
         false -> {
             transition (candidate_root_id == 0u64 || count > 8u64) {
                 true -> ERR_INVALID_ROOT,
-                false -> {
-                    transition (!all_mounts_nonzero_root(mounts, count, 0u64)) {
-                        true -> ERR_INVALID_ROOT,
-                        false -> check_mount_exact_loop(mounts, count, 0u64, candidate_root_id, candidate_tree_hash)
-                    }
-                }
+                false -> check_mount_exact_capture_slice(@mounts[0u64..count], candidate_desc, candidate_root_id, candidate_tree_hash)
             }
         }
     }
 }
 
-machine find_mount_at_node_loop(
-    mounts: @[MountedCapture; 8],
-    count: u64,
+machine find_mount_at_node_slice_loop(
+    mounts: @[MountedCapture],
     idx: u64,
     node_id: u64
 ) -> u64
-    requires count <= 8u64
-    requires idx <= count
-    terminates by count - idx
+    requires idx <= mounts.length
+    terminates by mounts.length - idx
 {
-    transition (node_id == 0u64 || idx >= count || idx >= 8u64) {
+    transition (node_id == 0u64 || idx >= mounts.length) {
         true -> 0u64,
         false -> {
             let m: MountedCapture = mounts[idx];
             transition (m.root_id != 0u64 && m.root_id == node_id) {
                 true -> m.root_id,
-                false -> find_mount_at_node_loop(mounts, count, idx + 1u64, node_id)
+                false -> find_mount_at_node_slice_loop(mounts, idx + 1u64, node_id)
             }
         }
     }
 }
 
-machine route_steps_loop(
-    mounts: @[MountedCapture; 8],
-    mount_count: u64,
-    steps: @[PathStep; 8],
-    step_count: u64,
+machine route_steps_slice_loop(
+    mounts: @[MountedCapture],
+    steps: @[PathStep],
     idx: u64,
     depth: u64,
     matched_root_id: u64,
     matched_root_depth: u64
 ) -> RouteOutcome
-    requires mount_count <= 8u64
-    requires step_count <= 8u64
-    requires idx <= step_count
+    requires idx <= steps.length
     requires depth <= idx
-    terminates by step_count - idx
+    terminates by steps.length - idx
 {
-    transition (idx >= step_count || idx >= 8u64) {
+    transition (idx >= steps.length) {
         true -> {
             transition (matched_root_id == 0u64) {
                 true -> RouteOutcome {
@@ -207,7 +219,7 @@ machine route_steps_loop(
         false -> {
             let step: PathStep = steps[idx];
             transition (step.kind == COMP_CUR_DIR) {
-                true -> route_steps_loop(mounts, mount_count, steps, step_count, idx + 1u64, depth, matched_root_id, matched_root_depth),
+                true -> route_steps_slice_loop(mounts, steps, idx + 1u64, depth, matched_root_id, matched_root_depth),
                 false -> {
                     transition (step.kind == COMP_PARENT_DIR) {
                         true -> {
@@ -221,7 +233,7 @@ machine route_steps_loop(
                                     },
                                 false -> {
                                     let next_depth: u64 = dec_u64(depth);
-                                    route_steps_loop(mounts, mount_count, steps, step_count, idx + 1u64, next_depth, matched_root_id, matched_root_depth)
+                                    route_steps_slice_loop(mounts, steps, idx + 1u64, next_depth, matched_root_id, matched_root_depth)
                                 }
                             }
                         },
@@ -235,20 +247,10 @@ machine route_steps_loop(
                                     },
                                 true -> {
                                     let next_depth: u64 = depth + 1u64;
-                                    let found: u64 = find_mount_at_node_loop(mounts, mount_count, 0u64, step.node_id);
+                                    let found: u64 = find_mount_at_node_slice_loop(mounts, 0u64, step.node_id);
                                     transition (found != 0u64) {
-                                        true -> route_steps_loop(mounts, mount_count, steps, step_count, idx + 1u64, next_depth, found, next_depth),
-                                        false ->
-                                            route_steps_loop(
-                                                mounts,
-                                                mount_count,
-                                                steps,
-                                                step_count,
-                                                idx + 1u64,
-                                                next_depth,
-                                                matched_root_id,
-                                                matched_root_depth
-                                            )
+                                        true -> route_steps_slice_loop(mounts, steps, idx + 1u64, next_depth, found, next_depth),
+                                        false -> route_steps_slice_loop(mounts, steps, idx + 1u64, next_depth, matched_root_id, matched_root_depth)
                                     }
                                 }
                             }
@@ -261,7 +263,34 @@ machine route_steps_loop(
 }
 
 // Mirrors `filesystem.rs::SourceFileSystem::route_capture_spelling` and
-// `route` 64-redirect symlink loop cap.
+// `route` 64-redirect symlink loop cap over arbitrary mount and path-step slices.
+public machine route_capture_path_slice(
+    mounts: @[MountedCapture],
+    steps: @[PathStep],
+    redirect_hops: u64
+) -> RouteOutcome {
+    transition (redirect_hops >= MAX_SYMLINK_REDIRECTS) {
+        true -> RouteOutcome {
+                status: ERR_ALIAS_CYCLE,
+                route_kind: ROUTE_PHYSICAL,
+                matched_root_id: 0u64,
+                final_depth: 0u64
+            },
+        false -> {
+            transition (!all_mounts_nonzero_root_slice(mounts, 0u64)) {
+                true -> RouteOutcome {
+                        status: ERR_INVALID_ROOT,
+                        route_kind: ROUTE_PHYSICAL,
+                        matched_root_id: 0u64,
+                        final_depth: 0u64
+                    },
+                false -> route_steps_slice_loop(mounts, steps, 0u64, 0u64, 0u64, 0u64)
+            }
+        }
+    }
+}
+
+// Mirrors `filesystem.rs::SourceFileSystem::route_capture_spelling` (legacy fixed-8 wrapper).
 public machine route_capture_path(
     mounts: @[MountedCapture; 8],
     mount_count: u64,
@@ -284,17 +313,7 @@ public machine route_capture_path(
                         matched_root_id: 0u64,
                         final_depth: 0u64
                     },
-                false -> {
-                    transition (!all_mounts_nonzero_root(mounts, mount_count, 0u64)) {
-                        true -> RouteOutcome {
-                                status: ERR_INVALID_ROOT,
-                                route_kind: ROUTE_PHYSICAL,
-                                matched_root_id: 0u64,
-                                final_depth: 0u64
-                            },
-                        false -> route_steps_loop(mounts, mount_count, steps, step_count, 0u64, 0u64, 0u64, 0u64)
-                    }
-                }
+                false -> route_capture_path_slice(@mounts[0u64..mount_count], @steps[0u64..step_count], redirect_hops)
             }
         }
     }
@@ -332,41 +351,68 @@ public data JoinCapturesOutcome [copy] {
     merged_count: u64;
 }
 
-machine check_sorted_capture_conflicts_loop(
-    existing: @[SortedCaptureEntry; 8],
-    existing_count: u64,
+data ConflictCountOutcome [copy] {
+    status: u64;
+    union_count: u64;
+}
+
+machine check_sorted_capture_conflicts_and_count_slice_loop(
+    existing: @[SortedCaptureEntry],
     existing_index: u64,
-    supplied: @[SortedCaptureEntry; 8],
-    supplied_count: u64,
-    supplied_index: u64
-) -> u64
-    requires existing_count <= 8u64 && supplied_count <= 8u64 && existing_index <= existing_count && supplied_index <= supplied_count
-    terminates by existing_count - existing_index + supplied_count - supplied_index
+    supplied: @[SortedCaptureEntry],
+    supplied_index: u64,
+    union_count: u64
+) -> ConflictCountOutcome
+    requires existing.length <= MAX_JOIN_SLICE_LEN && supplied.length <= MAX_JOIN_SLICE_LEN
+    requires existing_index <= existing.length && supplied_index <= supplied.length
+    requires union_count <= existing_index + supplied_index
+    terminates by existing.length - existing_index + (supplied.length - supplied_index)
 {
-    transition (existing_index >= existing_count || existing_index >= 8u64 || supplied_index >= supplied_count || supplied_index >= 8u64) {
-        true -> STATUS_OK,
+    let has_left: bool = existing_index < existing.length;
+    let has_right: bool = supplied_index < supplied.length;
+    transition (!has_left && !has_right) {
+        true -> ConflictCountOutcome { status: STATUS_OK, union_count: union_count },
         false -> {
-            let left: SortedCaptureEntry = existing[existing_index];
-            let right: SortedCaptureEntry = supplied[supplied_index];
-            transition (left.root_id < right.root_id) {
-                true -> check_sorted_capture_conflicts_loop(existing, existing_count, existing_index + 1u64, supplied, supplied_count, supplied_index),
-                false -> {
-                    transition (left.root_id > right.root_id) {
-                        true -> check_sorted_capture_conflicts_loop(existing, existing_count, existing_index, supplied, supplied_count, supplied_index + 1u64),
+            transition (has_left && has_right) {
+                true -> {
+                    let left: SortedCaptureEntry = existing[existing_index];
+                    let right: SortedCaptureEntry = supplied[supplied_index];
+                    transition (left.root_id < right.root_id) {
+                        true ->
+                            check_sorted_capture_conflicts_and_count_slice_loop(existing, existing_index + 1u64, supplied, supplied_index, union_count + 1u64),
                         false -> {
-                            transition (left.tree_hash != right.tree_hash) {
-                                true -> ERR_CAPTURE_DISAGREES,
-                                false ->
-                                    check_sorted_capture_conflicts_loop(
+                            transition (left.root_id > right.root_id) {
+                                true ->
+                                    check_sorted_capture_conflicts_and_count_slice_loop(
                                         existing,
-                                        existing_count,
-                                        existing_index + 1u64,
+                                        existing_index,
                                         supplied,
-                                        supplied_count,
-                                        supplied_index + 1u64
-                                    )
+                                        supplied_index + 1u64,
+                                        union_count + 1u64
+                                    ),
+                                false -> {
+                                    transition (left.tree_hash != right.tree_hash) {
+                                        true -> ConflictCountOutcome { status: ERR_CAPTURE_DISAGREES, union_count: 0u64 },
+                                        false ->
+                                            check_sorted_capture_conflicts_and_count_slice_loop(
+                                                existing,
+                                                existing_index + 1u64,
+                                                supplied,
+                                                supplied_index + 1u64,
+                                                union_count + 1u64
+                                            )
+                                    }
+                                }
                             }
                         }
+                    }
+                },
+                false -> {
+                    transition (has_left) {
+                        true ->
+                            check_sorted_capture_conflicts_and_count_slice_loop(existing, existing_index + 1u64, supplied, supplied_index, union_count + 1u64),
+                        false ->
+                            check_sorted_capture_conflicts_and_count_slice_loop(existing, existing_index, supplied, supplied_index + 1u64, union_count + 1u64)
                     }
                 }
             }
@@ -374,24 +420,24 @@ machine check_sorted_capture_conflicts_loop(
     }
 }
 
-machine merge_sorted_captures_loop(
-    existing: @[SortedCaptureEntry; 8],
-    existing_count: u64,
+machine merge_sorted_captures_slice_loop(
+    existing: @[SortedCaptureEntry],
     existing_index: u64,
-    supplied: @[SortedCaptureEntry; 8],
-    supplied_count: u64,
+    supplied: @[SortedCaptureEntry],
     supplied_index: u64,
-    merged: @mutable [SortedCaptureEntry; 16],
+    merged: @mutable [SortedCaptureEntry],
     write_index: u64
 ) -> u64
-    requires existing_count <= 8u64 && supplied_count <= 8u64 && existing_index <= existing_count && supplied_index <= supplied_count
-    terminates by existing_count - existing_index + supplied_count - supplied_index
+    requires existing.length <= MAX_JOIN_SLICE_LEN && supplied.length <= MAX_JOIN_SLICE_LEN
+    requires existing_index <= existing.length && supplied_index <= supplied.length
+    requires write_index <= merged.length
+    terminates by existing.length - existing_index + (supplied.length - supplied_index)
 {
-    transition (write_index >= 16u64) {
+    transition (write_index >= merged.length) {
         true -> write_index,
         false -> {
-            let has_left: bool = existing_index < existing_count && existing_index < 8u64;
-            let has_right: bool = supplied_index < supplied_count && supplied_index < 8u64;
+            let has_left: bool = existing_index < existing.length;
+            let has_right: bool = supplied_index < supplied.length;
             transition (has_left && has_right) {
                 true -> {
                     let left: SortedCaptureEntry = existing[existing_index];
@@ -399,40 +445,20 @@ machine merge_sorted_captures_loop(
                     transition (left.root_id < right.root_id) {
                         true -> {
                             merged[write_index] = left;
-                            merge_sorted_captures_loop(
-                                existing,
-                                existing_count,
-                                existing_index + 1u64,
-                                supplied,
-                                supplied_count,
-                                supplied_index,
-                                merged,
-                                write_index + 1u64
-                            )
+                            merge_sorted_captures_slice_loop(existing, existing_index + 1u64, supplied, supplied_index, merged, write_index + 1u64)
                         },
                         false -> {
                             transition (left.root_id > right.root_id) {
                                 true -> {
                                     merged[write_index] = right;
-                                    merge_sorted_captures_loop(
-                                        existing,
-                                        existing_count,
-                                        existing_index,
-                                        supplied,
-                                        supplied_count,
-                                        supplied_index + 1u64,
-                                        merged,
-                                        write_index + 1u64
-                                    )
+                                    merge_sorted_captures_slice_loop(existing, existing_index, supplied, supplied_index + 1u64, merged, write_index + 1u64)
                                 },
                                 false -> {
                                     merged[write_index] = left;
-                                    merge_sorted_captures_loop(
+                                    merge_sorted_captures_slice_loop(
                                         existing,
-                                        existing_count,
                                         existing_index + 1u64,
                                         supplied,
-                                        supplied_count,
                                         supplied_index + 1u64,
                                         merged,
                                         write_index + 1u64
@@ -446,31 +472,13 @@ machine merge_sorted_captures_loop(
                     transition (has_left) {
                         true -> {
                             merged[write_index] = existing[existing_index];
-                            merge_sorted_captures_loop(
-                                existing,
-                                existing_count,
-                                existing_index + 1u64,
-                                supplied,
-                                supplied_count,
-                                supplied_index,
-                                merged,
-                                write_index + 1u64
-                            )
+                            merge_sorted_captures_slice_loop(existing, existing_index + 1u64, supplied, supplied_index, merged, write_index + 1u64)
                         },
                         false -> {
                             transition (has_right) {
                                 true -> {
                                     merged[write_index] = supplied[supplied_index];
-                                    merge_sorted_captures_loop(
-                                        existing,
-                                        existing_count,
-                                        existing_index,
-                                        supplied,
-                                        supplied_count,
-                                        supplied_index + 1u64,
-                                        merged,
-                                        write_index + 1u64
-                                    )
+                                    merge_sorted_captures_slice_loop(existing, existing_index, supplied, supplied_index + 1u64, merged, write_index + 1u64)
                                 },
                                 false -> write_index
                             }
@@ -482,16 +490,14 @@ machine merge_sorted_captures_loop(
     }
 }
 
-machine captures_strictly_sorted_nonzero(
-    entries: @[SortedCaptureEntry; 8],
-    count: u64,
+machine captures_strictly_sorted_nonzero_slice(
+    entries: @[SortedCaptureEntry],
     idx: u64
 ) -> bool
-    requires count <= 8u64
-    requires idx <= count
-    terminates by 8u64 - idx
+    requires idx <= entries.length
+    terminates by entries.length - idx
 {
-    transition (idx >= count || idx >= 8u64) {
+    transition (idx >= entries.length) {
         true -> true,
         false -> {
             let cur: u64 = entries[idx].root_id;
@@ -500,7 +506,7 @@ machine captures_strictly_sorted_nonzero(
                 false -> {
                     transition (idx > 0u64 && entries[idx - 1u64].root_id >= cur) {
                         true -> false,
-                        false -> captures_strictly_sorted_nonzero(entries, count, idx + 1u64)
+                        false -> captures_strictly_sorted_nonzero_slice(entries, idx + 1u64)
                     }
                 }
             }
@@ -509,7 +515,39 @@ machine captures_strictly_sorted_nonzero(
 }
 
 // Mirrors `filesystem.rs::SourceFileSystem::join_captures`: O(N + M) sorted two-pointer
-// conflict check followed by an atomic sorted merge that leaves `merged` untouched on conflict.
+// conflict + union-size check followed by an atomic sorted merge over arbitrary slices
+// that leaves `merged` untouched on conflict or insufficient output capacity.
+public machine join_sorted_captures_slice(
+    existing: @[SortedCaptureEntry],
+    supplied: @[SortedCaptureEntry],
+    merged: @mutable [SortedCaptureEntry]
+) -> JoinCapturesOutcome {
+    transition (existing.length > MAX_JOIN_SLICE_LEN || supplied.length > MAX_JOIN_SLICE_LEN) {
+        true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
+        false -> {
+            transition (!captures_strictly_sorted_nonzero_slice(existing, 0u64) || !captures_strictly_sorted_nonzero_slice(supplied, 0u64)) {
+                true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
+                false -> {
+                    let check: ConflictCountOutcome = check_sorted_capture_conflicts_and_count_slice_loop(existing, 0u64, supplied, 0u64, 0u64);
+                    transition (check.status != STATUS_OK) {
+                        true -> JoinCapturesOutcome { status: check.status, merged_count: 0u64 },
+                        false -> {
+                            transition (check.union_count > merged.length) {
+                                true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
+                                false -> {
+                                    let count: u64 = merge_sorted_captures_slice_loop(existing, 0u64, supplied, 0u64, merged, 0u64);
+                                    JoinCapturesOutcome { status: STATUS_OK, merged_count: count }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `filesystem.rs::SourceFileSystem::join_captures` (legacy fixed-8/16 wrapper).
 public machine join_sorted_captures(
     existing: @[SortedCaptureEntry; 8],
     existing_count: u64,
@@ -519,21 +557,7 @@ public machine join_sorted_captures(
 ) -> JoinCapturesOutcome {
     transition (existing_count > 8u64 || supplied_count > 8u64) {
         true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
-        false -> {
-            transition (!captures_strictly_sorted_nonzero(existing, existing_count, 0u64) || !captures_strictly_sorted_nonzero(supplied, supplied_count, 0u64)) {
-                true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
-                false -> {
-                    let conflict_status: u64 = check_sorted_capture_conflicts_loop(existing, existing_count, 0u64, supplied, supplied_count, 0u64);
-                    transition (conflict_status != STATUS_OK) {
-                        true -> JoinCapturesOutcome { status: conflict_status, merged_count: 0u64 },
-                        false -> {
-                            let count: u64 = merge_sorted_captures_loop(existing, existing_count, 0u64, supplied, supplied_count, 0u64, merged, 0u64);
-                            JoinCapturesOutcome { status: STATUS_OK, merged_count: count }
-                        }
-                    }
-                }
-            }
-        }
+        false -> join_sorted_captures_slice(@existing[0u64..existing_count], @supplied[0u64..supplied_count], @mutable merged[..])
     }
 }
 

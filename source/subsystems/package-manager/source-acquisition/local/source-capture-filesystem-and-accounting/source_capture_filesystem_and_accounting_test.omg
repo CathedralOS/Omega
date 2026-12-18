@@ -384,3 +384,137 @@ public machine test_canonical_unix_absolute_capture_root_scan()
     assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/a/../b"), false);
     assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/a/.."), false);
 }
+
+machine fill_mounts_32_loop(
+    mounts: @mutable [|scfa|::MountedCapture],
+    idx: u64
+)
+    requires mounts.length == 32u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition (idx >= 32u64) {
+        true -> {},
+        false -> {
+            mounts[idx] = |scfa|::MountedCapture {
+                root_id: (idx + 1u64) * 100u64,
+                root_depth: 10u64,
+                tree_hash: (idx + 1u64) * 1000u64,
+                is_prefix_of_target: false,
+                target_is_prefix_of_mount: false
+            };
+            fill_mounts_32_loop(mounts, idx + 1u64)
+        }
+    }
+}
+
+machine fill_path_steps_48_loop(
+    steps: @mutable [|scfa|::PathStep],
+    idx: u64
+)
+    requires steps.length == 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition (idx >= 48u64) {
+        true -> {},
+        false -> {
+            // Step 9 hits mount root 3200 (index 31 in 32-mount table) at depth 10;
+            // steps 10..47 descend 38 deeper levels -> final depth 48.
+            steps[idx] = match idx == 9u64 {
+                true -> |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 3200u64 },
+                false -> |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 9999u64 }
+            };
+            fill_path_steps_48_loop(steps, idx + 1u64)
+        }
+    }
+}
+
+machine fill_existing_32_loop(
+    existing: @mutable [|scfa|::SortedCaptureEntry],
+    idx: u64
+)
+    requires existing.length == 32u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition (idx >= 32u64) {
+        true -> {},
+        false -> {
+            let rid: u64 = (idx + 1u64) * 2u64; // 2, 4, ..., 64
+            existing[idx] = |scfa|::SortedCaptureEntry { root_id: rid, tree_hash: rid * 10u64 };
+            fill_existing_32_loop(existing, idx + 1u64)
+        }
+    }
+}
+
+machine fill_supplied_32_loop(
+    supplied: @mutable [|scfa|::SortedCaptureEntry],
+    idx: u64
+)
+    requires supplied.length == 32u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition (idx >= 32u64) {
+        true -> {},
+        false -> {
+            let rid: u64 = (idx + 1u64) * 3u64; // 3, 6, ..., 96 (overlaps existing at multiples of 6 <= 64 -> 10 overlaps)
+            supplied[idx] = |scfa|::SortedCaptureEntry { root_id: rid, tree_hash: rid * 10u64 };
+            fill_supplied_32_loop(supplied, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_mounts_routing_and_sorted_join_48()
+    satisfies SourceCaptureFilesystemAndAccountingTests::run
+    crashes? Trap
+{
+    let good_desc: |scfa|::CaptureRootDescriptor = |scfa|::CaptureRootDescriptor {
+        is_absolute: true,
+        has_cur_or_parent: false,
+        is_canonical_spelling: true,
+        has_nul: false
+    };
+    mutable mounts: [|scfa|::MountedCapture; 32];
+    fill_mounts_32_loop(@mutable mounts[..], 0u64);
+    // Exact matching hash at mount 31 (root_id 3200) passes; disagreeing hash fails; overlap fails.
+    assert_eq_u64(|scfa|::check_mount_exact_capture_slice(@mounts[..], good_desc, 3200u64, 32000u64), |scfa|::STATUS_OK);
+    assert_eq_u64(|scfa|::check_mount_exact_capture_slice(@mounts[..], good_desc, 3200u64, 99999u64), |scfa|::ERR_CAPTURE_DISAGREES);
+    mounts[31u64].is_prefix_of_target = true;
+    assert_eq_u64(|scfa|::check_mount_exact_capture_slice(@mounts[..], good_desc, 9900u64, 1u64), |scfa|::ERR_OVERLAPPING_MOUNT);
+    mounts[31u64].is_prefix_of_target = false;
+
+    // 48-step route hits mount 3200 at step 9 (depth 10), ends at depth 48.
+    mutable steps: [|scfa|::PathStep; 48];
+    fill_path_steps_48_loop(@mutable steps[..], 0u64);
+    let routed: |scfa|::RouteOutcome = |scfa|::route_capture_path_slice(@mounts[..], @steps[..], 0u64);
+    assert_eq_u64(routed.status, |scfa|::STATUS_OK);
+    assert_eq_u64(routed.route_kind, |scfa|::ROUTE_CAPTURED);
+    assert_eq_u64(routed.matched_root_id, 3200u64);
+    assert_eq_u64(routed.final_depth, 48u64);
+
+    // Immediate ".." at step 10 escapes matched root 3200 (depth 10 == matched_root_depth).
+    steps[10u64] = |scfa|::PathStep { kind: |scfa|::COMP_PARENT_DIR, node_id: 0u64 };
+    assert_eq_u64(|scfa|::route_capture_path_slice(@mounts[..], @steps[..], 0u64).status, |scfa|::ERR_ESCAPE_CAPTURED_ROOT);
+
+    // 32-existing U 32-supplied sorted join -> 54 unique entries (>16 legacy cap).
+    mutable existing: [|scfa|::SortedCaptureEntry; 32];
+    mutable supplied: [|scfa|::SortedCaptureEntry; 32];
+    fill_existing_32_loop(@mutable existing[..], 0u64);
+    fill_supplied_32_loop(@mutable supplied[..], 0u64);
+    mutable merged: [|scfa|::SortedCaptureEntry; 64];
+    let ok_join: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures_slice(@existing[..], @supplied[..], @mutable merged[..]);
+    assert_eq_u64(ok_join.status, |scfa|::STATUS_OK);
+    assert_eq_u64(ok_join.merged_count, 54u64);
+    assert_eq_u64(merged[0u64].root_id, 2u64);
+    assert_eq_u64(merged[1u64].root_id, 3u64);
+    assert_eq_u64(merged[53u64].root_id, 96u64);
+
+    // Undersized output slice (53 < 54) fails atomically without mutating merged[0].
+    let small_out: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures_slice(@existing[..], @supplied[..], @mutable merged[0u64..53u64]);
+    assert_eq_u64(small_out.status, |scfa|::ERR_INVALID_ROOT);
+    assert_eq_u64(merged[0u64].root_id, 2u64);
+
+    // Hash conflict at overlapping root_id 60 (index 19 in supplied) fails atomically.
+    supplied[19u64].tree_hash = 12345u64;
+    let conflict: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures_slice(@existing[..], @supplied[..], @mutable merged[..]);
+    assert_eq_u64(conflict.status, |scfa|::ERR_CAPTURE_DISAGREES);
+    assert_eq_u64(merged[0u64].root_id, 2u64);
+}
