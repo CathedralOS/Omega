@@ -689,8 +689,8 @@ public machine compute_cfg_rpo_and_loop_headers(
     reachable_out: @mutable [bool],
     is_loop_header_out: @mutable [bool]
 ) -> u64
-    requires succ_spans.length <= 256u64
-    requires succ_pool.length <= 1024u64
+    requires succ_spans.length <= 1073741823u64
+    requires succ_pool.length <= 1073741823u64
     requires visit_state.length == succ_spans.length
     requires stack_nodes.length == succ_spans.length
     requires stack_cursors.length == succ_spans.length
@@ -759,7 +759,7 @@ public machine compute_cfg_rpo_and_loop_headers(
         left_index: u64,
         right_end: u64
     )
-        requires order.length <= 256u64
+        requires order.length <= 1073741823u64
         requires left_index <= right_end && right_end <= order.length
         terminates by right_end - left_index
     {
@@ -787,8 +787,8 @@ public machine compute_cfg_rpo_and_loop_headers(
         post_len: u64,
         remaining_steps: u64
     ) -> u64
-        requires succ_spans.length <= 256u64
-        requires succ_pool.length <= 1024u64
+        requires succ_spans.length <= 1073741823u64
+        requires succ_pool.length <= 1073741823u64
         requires visit_state.length == succ_spans.length
         requires stack_nodes.length == succ_spans.length
         requires stack_cursors.length == succ_spans.length
