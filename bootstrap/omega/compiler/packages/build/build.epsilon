@@ -57,6 +57,7 @@ data ConstructionBuildResult {
     terminal_failure_code: i32;
     registrations: [GroundSource; 256];
     ceilings: [GroundServiceRange; 256];
+    replayed: [i32; 256];
     services: [GroundServiceReference; 16384];
     // Only registrations of the preceding preparing Build supply Build-purpose files.
     has_preparing_scope: i32;
