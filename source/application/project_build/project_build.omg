@@ -2618,7 +2618,8 @@ machine accept_child(
                                             result,
                                             @child.execution.product_text[..],
                                             @mutable child.candidates,
-                                            @mutable child.scopes
+                                            @mutable child.scopes,
+                                            @mutable child.query.inputs.packages
                                         ) {
                                         |scope|::Step::Cycle -> fail_child(command, name, "cyclic package dependency"),
                                         |scope|::Step::Capacity -> fail_child(command, name, "nested dependencies exceed hosted storage"),

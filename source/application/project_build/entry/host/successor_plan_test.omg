@@ -1,3 +1,4 @@
+use host/dependency_ceilings.omg as ceilings;
 use host/package_closure.omg as closure;
 use host/dependency_scope.omg as descent;
 use {build_inputs}/dependency_graph.omg as graph;
@@ -145,10 +146,27 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
     };
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    buffers.host.roots.descriptions = 1;
+    buffers.host.roots.service_count = 1;
+    buffers.host.roots.catalog.count = 1;
+    buffers.host.roots.catalog.services[0] = |options|::ServiceNode { identity_index: 3, .. };
+    buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 4 };
+    buffers.host.roots.service_bytes = 4;
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Read"));
+    buffers.host.dependencies[0].service_count = 1;
+    buffers.host.service_ids[0] = 3;
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
     // The nested issuer is timing. Its own registration binds clocks
     // to a different package. Restore the parent's workspace before the
     // parent supplies its identically spelled alias.
-    check(|descent|::enter(@buffers.host, "/project/lib", child, "timing", @mutable buffers.work, @mutable buffers.stack) in |descent|::Step::Entered);
+    check(|descent|::enter(@buffers.host, "/project/lib", child, "timing", @mutable buffers.work, @mutable buffers.stack, @mutable buffers.packages) in |descent|::Step::Entered);
+    // Reuse both the catalog and identity index before the child returns.
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Time"));
     check(|children|::retain_external(
         @buffers.host,
         0,
@@ -202,6 +220,11 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     |children|::reset(@mutable buffers.work);
     check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "broken"));
     check(buffers.packages.count == 3 && buffers.packages.length == 2);
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "xxxx"));
+    check(buffers.packages.ceilings.count == 2 && buffers.packages.ceilings.bound == 2);
+    check(buffers.packages.ceilings.services[0].alias_offset == 0 && buffers.packages.ceilings.services[1].alias_offset == 6);
+    check(|views|::view_bytes_equal(@buffers.packages.ceilings.names[..], buffers.packages.ceilings.services[0].name, "Read"));
+    check(|views|::view_bytes_equal(@buffers.packages.ceilings.names[..], buffers.packages.ceilings.services[1].name, "Time"));
     check(|codec|::patch_bytes(@mutable buffers.work.names[..], 0, "overwritten child workspace"));
     let timing: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: expected };
     let source: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest {
@@ -217,6 +240,7 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     check(|views|::view_bytes_equal(@buffers.packages.aliases[..], |views|::FieldSpan { offset: 0, length: 12 }, "clocksclocks"));
     |descent|::reset(@mutable buffers.stack, @mutable buffers.packages);
     check(buffers.packages.length == 0 && buffers.packages.count == 0 && buffers.packages.used == 0);
+    check(buffers.packages.ceilings.count == 0 && buffers.packages.ceilings.used == 0 && buffers.packages.ceilings.bound == 0);
     check(buffers.packages.extent == 0 && |closure|::location(@buffers.packages, parent).text.length == 0);
     check(|closure|::validate(@mutable buffers.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Invalid);
 }
@@ -582,7 +606,7 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
             // Product imports use the same checked directory after workspace reuse.
             |closure|::reset(@mutable buffers.packages);
             |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
-            |closure|::retain(@mutable buffers.packages, "app", "/project", @buffers.host, @buffers.work);
+            |closure|::retain(@mutable buffers.packages, "app", "/project", @buffers.host, @buffers.work, |ceilings|::Batch { .. });
             check(|closure|::validate(@mutable buffers.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Closed);
             let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: package_key };
             let package_slot: u64 = 1 +| |graph|::binary_search_package(@buffers.packages.packages[..2], @key);

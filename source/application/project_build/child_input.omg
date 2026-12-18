@@ -11,6 +11,7 @@ use {build_entry}/host/path_requests.omg as paths;
 use {build_entry}/host/staged_children.omg as children;
 use {build_entry}/host/checked_paths.omg as checked;
 use {build_entry}/host/dependency_scope.omg as scope;
+use {build_entry}/host/package_closure.omg as closure;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
@@ -353,7 +354,8 @@ public machine descend(
     result: |receiver|::Invocation,
     product: @[u8],
     siblings: @mutable |children|::Workspace,
-    scopes: @mutable |scope|::Stack
+    scopes: @mutable |scope|::Stack,
+    packages: @mutable |closure|::Closure
 ) -> |scope|::Step {
     let start: u64 = match cursor.requester in Requester::ExternalLocal {
         true -> 0,
@@ -362,7 +364,7 @@ public machine descend(
     let end: u64 = cursor.member_end;
     transition {
         !(cursor.selected in |requests|::Source::Path) || start >= end || end > cursor.path.length -> |scope|::Step::Invalid,
-        _ -> |scope|::enter(issuer, @cursor.path[start..end], result, product, siblings, scopes)
+        _ -> |scope|::enter(issuer, @cursor.path[start..end], result, product, siblings, scopes, packages)
     }
 }
 

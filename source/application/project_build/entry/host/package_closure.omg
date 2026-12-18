@@ -2,6 +2,7 @@
 // The alias belongs to the issuer's registration, the package key to the
 // selected child. A closed graph alone cannot grant access to any source.
 use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
+use host/dependency_ceilings.omg as ceilings;
 use host/staged_children.omg as children;
 use host/path_requests.omg as paths;
 use host/dependency_requests.omg as requests;
@@ -47,6 +48,7 @@ public data Closure {
     requires_empty_reach: bool;
     // Accounted root selections may enter declaration checking only.
     pending_providers: u64;
+    ceilings: |ceilings|::Table;
     root: |graph|::PackageKeyDigest;
     count: u64;
     packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
@@ -68,6 +70,9 @@ public machine reset(
     result.requires_admission = false;
     result.requires_empty_reach = false;
     result.pending_providers = 0;
+    result.ceilings.count = 0;
+    result.ceilings.used = 0;
+    result.ceilings.bound = 0;
     result.count = 0;
     result.extent = 0;
     result.length = 0;
@@ -338,14 +343,16 @@ public machine retain(
     name: @[u8],
     directory: @[u8],
     host: @|requests|::Host,
-    work: @|children|::Workspace
+    work: @|children|::Workspace,
+    batch: |ceilings|::Batch
 ) {
     let count: u64 = work.pending;
     let prior: Status = result.status;
     let state: Status = match {
         prior in Status::Closed -> Status::Invalid,
         !(prior in Status::Pending) -> prior,
-        !work.checked || count == 0 || count != host.registrations.count || count > work.keys.length || count > work.bindings.length -> Status::Invalid,
+        !work.checked || count == 0 || count != host.registrations.count || count > host.dependencies.length || count > work.keys.length || count > work.bindings.length ->
+            Status::Invalid,
         name.length == 0 || host.used > host.text.length || work.used > work.names.length -> Status::Invalid,
         directory.length == 0 || |paths|::root_prefix_length(directory) == 0 -> Status::Unavailable,
         _ -> {
@@ -358,7 +365,7 @@ public machine retain(
                     // Children return before the requester. The final
                     // checked batch supplies the root of the closure.
                     result.root = owner;
-                    edges(result, owner, @host.text[..host.used], @work.names[..work.used], work, count, 0)
+                    edges(result, owner, @host.text[..host.used], @work.names[..work.used], work, @host.dependencies[..count], batch, 0)
                 }
             }
         }
@@ -371,24 +378,27 @@ public machine retain(
         issued: @[u8],
         names: @[u8],
         work: @|children|::Workspace,
-        count: u64,
+        rows: @[|requests|::Dependency],
+        batch: |ceilings|::Batch,
         index: u64
     ) -> Status
-        requires index <= count
-        terminates by count - index
+        requires index <= rows.length
+        terminates by rows.length - index
     {
         transition {
-            index == count -> Status::Pending,
+            index == rows.length -> Status::Pending,
             index >= work.keys.length || index >= work.sources.length || index >= work.prepared.length || index >= work.bindings.length -> Status::Invalid,
             _ -> {
+                let offset: u64 = result.used;
                 let binding: |staged|::SuccessorBinding = work.bindings[index];
                 let written: Status = match binding.explicit {
                     true -> bind(result, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, issued, binding.name),
                     false -> bind(result, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, names, binding.name)
                 };
-                transition written in Status::Pending {
-                    false -> written,
-                    true -> edges(result, owner, issued, names, work, count, index + 1)
+                transition {
+                    !(written in Status::Pending) -> written,
+                    !|ceilings|::bind(@mutable result.ceilings, batch, rows[index], offset) -> Status::Invalid,
+                    _ -> edges(result, owner, issued, names, work, rows, batch, index + 1)
                 }
             }
         }
@@ -402,6 +412,7 @@ public machine validate(
     let prior: Status = result.status;
     let state: Status = match {
         !(prior in Status::Pending) -> prior,
+        result.ceilings.bound != result.ceilings.count -> Status::Invalid,
         result.count == 0 || result.count > result.packages.length || result.length > result.edges.length || result.used > result.aliases.length ->
             Status::Invalid,
         _ -> {
@@ -451,7 +462,15 @@ public machine finish_application(
         used > plan.normalized_pool.length || start > used || size > used - start -> Status::Invalid,
         _ -> {
             retain_requests(result, host, true);
-            retain(result, @plan.normalized_pool[start..start + size], directory, host, work);
+            match |ceilings|::capture(@mutable result.ceilings, host) {
+                |ceilings|::Capture::Saved { batch } -> retain(result, @plan.normalized_pool[start..start + size], directory, host, work, batch),
+                |ceilings|::Capture::Invalid -> {
+                    result.status = Status::Invalid;
+                },
+                |ceilings|::Capture::Capacity -> {
+                    result.status = Status::Capacity;
+                }
+            };
             let status: Status = validate(result, |graph|::DECL_APPLICATION);
             match status {
                 Status::Closed -> {

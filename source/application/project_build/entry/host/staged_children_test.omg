@@ -592,9 +592,9 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
     let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
     require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
-    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Entered);
+    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack, @mutable buffers.packages) in |scope|::Step::Entered);
     require_ok(buffers.work.pending == 0 && buffers.stack.depth == 1);
-    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Cycle);
+    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack, @mutable buffers.packages) in |scope|::Step::Cycle);
     buffers.host.text[0] = 0;
     buffers.host.registrations.count = 0;
     require_ok(|scope|::project(@buffers.stack, @mutable buffers.host));
@@ -604,9 +604,9 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
     require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
     buffers.host.registrations = |registrations|::Registrations { .. };
     issue_for(@mutable buffers.host, 8);
-    require_ok(|scope|::enter(@buffers.host, "/app/core", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Entered);
+    require_ok(|scope|::enter(@buffers.host, "/app/core", second, "system", @mutable buffers.work, @mutable buffers.stack, @mutable buffers.packages) in |scope|::Step::Entered);
     require_ok(buffers.stack.depth == 2 && buffers.work.pending == 0);
-    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Cycle);
+    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack, @mutable buffers.packages) in |scope|::Step::Cycle);
     collect(buffers, "system");
     mutable product: [u8; 16];
     require_ok(|scope|::leave(@mutable buffers.stack, @mutable buffers.packages, @mutable buffers.host, @mutable buffers.work, @mutable product[..]) in |scope|::Return::Joined);
@@ -642,7 +642,7 @@ public machine test_nested_return_refuses_an_unmatched_child_without_resuming_th
 {
     issue(@mutable buffers.host);
     let second: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 6);
-    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Entered);
+    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack, @mutable buffers.packages) in |scope|::Step::Entered);
     collect(buffers, "server");
     mutable product: [u8; 16];
     let returned: |scope|::Return = |scope|::leave(
