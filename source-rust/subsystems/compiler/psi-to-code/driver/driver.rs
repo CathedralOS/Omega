@@ -409,6 +409,7 @@ fn produce_inner(
         products: Vec::new(),
         exclusion_receipts: Vec::new(),
         originals: Vec::new(),
+        slot_index: Vec::new(),
     };
     let calls = image::components::emit(&mut components, proposal, &exports)?;
     let mut observation =

@@ -5,6 +5,14 @@ public trait NativeDriverImageAndCallablesTests {
         crashes? Trap;
 }
 
+public data NativeDriverImageAndCallablesTestFn = machine() crashes? Trap;
+
+public machine run_image_and_callables_test<const Test: NativeDriverImageAndCallablesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

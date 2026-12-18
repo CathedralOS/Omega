@@ -5,6 +5,14 @@ public trait ComponentSettlementTests {
         crashes? Trap;
 }
 
+public data ComponentSettlementTestFn = machine() crashes? Trap;
+
+public machine run_component_settlement_test<const Test: ComponentSettlementTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

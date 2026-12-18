@@ -204,8 +204,16 @@ pub(super) fn retained_handler_measurements(
         .flat_map(|body| body.stage.installations().installed_stack_requirements())
         .map(|row| (row.installation_machine, row.operation, row.placement_index))
         .collect();
-    demanded.sort_unstable();
-    demanded.dedup();
+    if demanded.is_empty() {
+        return entry_planning::RetainedHandlerMeasurements::new(Vec::new())
+            .map_err(|reason| realization_error("installed handler stack", reason));
+    }
+    if demanded.len() > 1 {
+        if !demanded.is_sorted() {
+            demanded.sort_unstable();
+        }
+        demanded.dedup();
+    }
     let mut positions: Vec<_> = private
         .iter()
         .filter_map(|body| {
@@ -215,7 +223,9 @@ pub(super) fn retained_handler_measurements(
         })
         .collect();
     // Preserve last-entry-wins semantics if a placement index ever repeats.
-    positions.sort_by_key(|(placement, _)| *placement);
+    if !positions.is_sorted_by_key(|(placement, _)| *placement) {
+        positions.sort_by_key(|(placement, _)| *placement);
+    }
     let mut measured = Vec::with_capacity(demanded.len());
     for (machine, operation, placement) in demanded {
         let end = positions.partition_point(|(entry, _)| *entry <= placement);
@@ -246,13 +256,25 @@ fn retained_installations(
     let cohort = target.semantic_facts().admission.installed_interrupts();
     // The plan lists the installations that survived lowering, sorted and unique.
     let operations = &target.execution_plan().plan().installation_operations;
+    if cohort.entries().is_empty() && operations.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut entries: Vec<_> = cohort.entries().iter().collect();
-    entries.sort_unstable_by_key(|entry| {
-        (
-            (entry.machine, entry.operation),
-            entry.placement.application_index,
-        )
-    });
+    if entries.len() > 1
+        && !entries.is_sorted_by_key(|entry| {
+            (
+                (entry.machine, entry.operation),
+                entry.placement.application_index,
+            )
+        })
+    {
+        entries.sort_unstable_by_key(|entry| {
+            (
+                (entry.machine, entry.operation),
+                entry.placement.application_index,
+            )
+        });
+    }
     if entries.windows(2).any(|pair| {
         (
             (pair[0].machine, pair[0].operation),
@@ -273,12 +295,10 @@ fn retained_installations(
             .binary_search(&(scope.machine(), scope.operation()))
             .is_ok()
     }) {
-        let first = entries.partition_point(|entry| {
-            (entry.machine, entry.operation) < (scope.machine(), scope.operation())
-        });
-        let last = entries.partition_point(|entry| {
-            (entry.machine, entry.operation) <= (scope.machine(), scope.operation())
-        });
+        let key = (scope.machine(), scope.operation());
+        let first = entries.partition_point(|entry| (entry.machine, entry.operation) < key);
+        let last = first
+            + entries[first..].partition_point(|entry| (entry.machine, entry.operation) == key);
         scopes.push(RetainedInstallation {
             scope,
             entries: entries[first..last].to_vec(),
@@ -487,12 +507,10 @@ impl PreparedEntryPlans {
         let anchor = scope
             .context_anchor()
             .ok_or_else(|| fail("executing installation has no retained timer anchor"))?;
-        let mut matching = entries
-            .iter()
-            .filter(|entry| entry.placement.application_index == anchor.application());
-        let (Some(timer), None) = (matching.next(), matching.next()) else {
-            return Err(fail("timer anchor has no unique admitted callback"));
-        };
+        let timer = find_unique_by_key(entries, anchor.application(), |entry| {
+            entry.placement.application_index
+        })
+        .ok_or_else(|| fail("timer anchor has no unique admitted callback"))?;
         if timer.callback_function != anchor.function()
             || timer.machine != scope.machine()
             || timer.operation != scope.operation()
@@ -502,6 +520,13 @@ impl PreparedEntryPlans {
                 "timer anchor differs from its admitted installation entry",
             ));
         }
+        let ack_index =
+            IndexedKeySlice::new(scope.acknowledgement_entries(), entries.len(), |ack| {
+                (ack.application(), ack.machine())
+            });
+        let fatal_index = IndexedKeySlice::new(scope.fatal_entries(), entries.len(), |fatal| {
+            (fatal.application(), fatal.machine())
+        });
         let scope = Arc::new(scope.clone());
         for entry in entries {
             if entry.machine != scope.machine()
@@ -513,21 +538,19 @@ impl PreparedEntryPlans {
                     "installed entry changed its parent program, target or operation",
                 ));
             }
-            let plan = if let Some(ack) = scope.acknowledgement_entries().iter().find(|ack| {
-                ack.application() == entry.placement.application_index
-                    && ack.machine() == entry.entry().machine()
-            }) {
+            let entry_key = (entry.placement.application_index, entry.entry().machine());
+            let plan = if let Some(ack) =
+                ack_index.find_first(entry_key, |ack| (ack.application(), ack.machine()))
+            {
                 InstalledInterruptEntryPlan::new(if ack.has_error_code() {
                     InstalledInterruptFrame::ErrorCode
                 } else {
                     InstalledInterruptFrame::NoErrorCode
                 })
             } else {
-                let mut matching = scope.fatal_entries().iter().filter(|fatal| {
-                    fatal.application() == entry.placement.application_index
-                        && fatal.machine() == entry.entry().machine()
-                });
-                let (Some(fatal), None) = (matching.next(), matching.next()) else {
+                let Some(fatal) = fatal_index
+                    .find_unique(entry_key, |fatal| (fatal.application(), fatal.machine()))
+                else {
                     return Err(fail("private entry has no exact admitted fatal handler"));
                 };
                 InstalledInterruptEntryPlan::fatal_context(
@@ -604,6 +627,146 @@ impl PreparedEntryPlans {
             _ => Err(fail(
                 "private entry changed its original installation, artifact or callback association",
             )),
+        }
+    }
+}
+
+fn find_unique_by_key<T, K: Copy + Ord>(
+    slice: &[T],
+    target: K,
+    key_of: impl Fn(&T) -> K,
+) -> Option<&T> {
+    if slice.len() > 4 && slice.is_sorted_by_key(&key_of) {
+        let start = slice.partition_point(|item| key_of(item) < target);
+        let item = slice.get(start).filter(|item| key_of(item) == target)?;
+        if slice
+            .get(start + 1)
+            .is_some_and(|next| key_of(next) == target)
+        {
+            return None;
+        }
+        return Some(item);
+    }
+    let mut matching = slice.iter().filter(|item| key_of(item) == target);
+    match (matching.next(), matching.next()) {
+        (Some(item), None) => Some(item),
+        _ => None,
+    }
+}
+
+enum IndexedKeySlice<'a, K, T> {
+    Linear(&'a [T]),
+    DirectSorted(&'a [T]),
+    Sorted {
+        slice: &'a [T],
+        order: Vec<(K, usize)>,
+    },
+}
+
+impl<'a, K: Copy + Ord, T> IndexedKeySlice<'a, K, T> {
+    fn new(slice: &'a [T], query_count: usize, key_of: impl Fn(&T) -> K) -> Self {
+        if query_count <= 1 || slice.len() <= 4 {
+            return Self::Linear(slice);
+        }
+        if slice.is_sorted_by_key(&key_of) {
+            return Self::DirectSorted(slice);
+        }
+        let mut order: Vec<(K, usize)> = slice
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| (key_of(item), idx))
+            .collect();
+        // Stable sort preserves first-match order on ties.
+        order.sort_by_key(|(key, _)| *key);
+        Self::Sorted { slice, order }
+    }
+
+    fn find_first(&self, target: K, key_of: impl Fn(&T) -> K) -> Option<&'a T> {
+        match self {
+            Self::Linear(slice) => slice.iter().find(|item| key_of(item) == target),
+            Self::DirectSorted(slice) => {
+                let pos = slice.partition_point(|item| key_of(item) < target);
+                slice.get(pos).filter(|item| key_of(item) == target)
+            }
+            Self::Sorted { slice, order } => {
+                let pos = order.partition_point(|(key, _)| *key < target);
+                order
+                    .get(pos)
+                    .filter(|(key, _)| *key == target)
+                    .map(|&(_, idx)| &slice[idx])
+            }
+        }
+    }
+
+    fn find_unique(&self, target: K, key_of: impl Fn(&T) -> K) -> Option<&'a T> {
+        match self {
+            Self::Linear(slice) => {
+                let mut matching = slice.iter().filter(|item| key_of(item) == target);
+                match (matching.next(), matching.next()) {
+                    (Some(item), None) => Some(item),
+                    _ => None,
+                }
+            }
+            Self::DirectSorted(slice) => {
+                let start = slice.partition_point(|item| key_of(item) < target);
+                let item = slice.get(start).filter(|item| key_of(item) == target)?;
+                if slice
+                    .get(start + 1)
+                    .is_some_and(|next| key_of(next) == target)
+                {
+                    return None;
+                }
+                Some(item)
+            }
+            Self::Sorted { slice, order } => {
+                let start = order.partition_point(|(key, _)| *key < target);
+                let &(_, idx) = order.get(start).filter(|(key, _)| *key == target)?;
+                if order.get(start + 1).is_some_and(|(key, _)| *key == target) {
+                    return None;
+                }
+                Some(&slice[idx])
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IndexedKeySlice, find_unique_by_key};
+
+    #[test]
+    fn indexed_key_slice_matches_linear_across_all_modes() {
+        let sorted = [(1u32, 10u32), (2, 20), (2, 21), (4, 40), (5, 50)];
+        let unsorted = [(5u32, 50u32), (2, 20), (1, 10), (4, 40), (2, 21)];
+
+        let linear = IndexedKeySlice::new(&unsorted, 1, |&(k, _)| k);
+        assert!(matches!(linear, IndexedKeySlice::Linear(_)));
+
+        let direct = IndexedKeySlice::new(&sorted, 5, |&(k, _)| k);
+        assert!(matches!(direct, IndexedKeySlice::DirectSorted(_)));
+
+        let indexed = IndexedKeySlice::new(&unsorted, 5, |&(k, _)| k);
+        assert!(matches!(indexed, IndexedKeySlice::Sorted { .. }));
+
+        for key in 0u32..=6 {
+            let expected_first = unsorted.iter().find(|&&(k, _)| k == key);
+            assert_eq!(linear.find_first(key, |&(k, _)| k), expected_first);
+            assert_eq!(direct.find_first(key, |&(k, _)| k), expected_first);
+            assert_eq!(indexed.find_first(key, |&(k, _)| k), expected_first);
+
+            let expected_unique = if key == 2 { None } else { expected_first };
+            assert_eq!(linear.find_unique(key, |&(k, _)| k), expected_unique);
+            assert_eq!(direct.find_unique(key, |&(k, _)| k), expected_unique);
+            assert_eq!(indexed.find_unique(key, |&(k, _)| k), expected_unique);
+
+            assert_eq!(
+                find_unique_by_key(&sorted, key, |&(k, _)| k),
+                expected_unique
+            );
+            assert_eq!(
+                find_unique_by_key(&unsorted, key, |&(k, _)| k),
+                expected_unique
+            );
         }
     }
 }

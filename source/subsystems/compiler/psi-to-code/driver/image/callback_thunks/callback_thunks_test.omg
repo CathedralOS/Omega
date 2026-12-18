@@ -5,6 +5,14 @@ public trait CallbackThunksTests {
         crashes? Trap;
 }
 
+public data CallbackThunksTestFn = machine() crashes? Trap;
+
+public machine run_callback_thunks_test<const Test: CallbackThunksTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
