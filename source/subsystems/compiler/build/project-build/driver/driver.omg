@@ -49,7 +49,7 @@ use {build_time_evaluation}/demand.omg as build_demand;
 use {build_time_evaluation}/scalars.omg as build_scalars;
 use {build_time_evaluation}/scopes.omg as build_scopes;
 use {compiler_build_model}/contracts.omg as model_contracts;
-use {compiler_build_model}/accounting.omg as model_accounting;
+use {compiler_build_model}/accounting/accounting.omg as model_accounting;
 use {build_evaluation_activation}/lifecycle_and_coordinator.omg as activation_lifecycle;
 use {build_evaluation_activation}/project_and_providers.omg as activation_project;
 use {build_evaluation_activation}/source_join.omg as activation_source_join;

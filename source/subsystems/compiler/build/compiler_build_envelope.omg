@@ -79,7 +79,7 @@ use {build_program_launch}/host_binding_and_case_index.omg as cb_w_24;
 use {build_time_evaluation}/invocations.omg as cb_w_25;
 use {build_time_evaluation}/projection.omg as cb_w_26;
 use {compiler_build_inputs_build_observations}/completed_outputs.omg as cb_w_27;
-use {compiler_build_model}/build_model_entrypoints.omg as cb_w_28;
+use {compiler_build_model}/model.omg as cb_w_28;
 use {compiler_build_providers}/providers_entrypoints.omg as cb_w_29;
 use {product_publication}/alpha.omg as cb_w_30;
 
