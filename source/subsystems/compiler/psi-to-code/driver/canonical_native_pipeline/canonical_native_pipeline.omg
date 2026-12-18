@@ -1,4 +1,5 @@
-// Complete canonical 5-stage Omega-written `psi-to-code` driver orchestrating:
+// Package entry point for `canonical_native_pipeline`: complete canonical
+// 5-stage Omega-written `psi-to-code` driver orchestrating:
 //   Stage 00 (`00_admit`: `admit_native_pipeline`)
 //   Stage 01 (`01_select/01`: `select_native_pipeline`)
 //   Stage 02 (`01_select/02`: `rewrite_selected_pipeline`)
@@ -6,7 +7,25 @@
 //   Stage 04 (`03_emit/04`: `emit_native_pipeline`)
 // end-to-end with zero heap allocations and fail-closed refusal at every stage.
 // Stack targets consume Stage 00 directly and do not allocate registers.
-use stack.omg;
+//
+// Directory map:
+// - `canonical_native_pipeline.omg`: package entry point and 5-stage native driver.
+// - `psiart_to_canonical_native.omg`: saved PSIART v4 -> canonical native bridge.
+// - `lowering/`: internal lowering helpers (`dense_values`, `stack`, `value_types`,
+//   `zeroed_record_fields`).
+// - `tests/`: end-to-end native, Wasm, trapping-integer, and bridge test suites.
+
+use lowering/dense_values.omg as dv;
+use lowering/stack.omg;
+use lowering/value_types.omg as vt;
+use lowering/zeroed_record_fields.omg as zrf;
+use psiart_to_canonical_native.omg as psiart_bridge;
+use {backend_wasm}/emit.omg as wasm;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {target_vocabulary}/publication.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
@@ -313,4 +332,53 @@ machine compile_batches(
             }
         }
     }
+}
+
+public machine dense_value_by_address(
+    row: |inputs|::Input
+) -> bool {
+    |dv|::by_address(row)
+}
+
+public machine dense_value_width(
+    row: |inputs|::Input
+) -> u64 {
+    |dv|::width(row)
+}
+
+public machine compile_psiart_v4(
+    artifact_bytes: @[u8],
+    selected_profile: u8,
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> CanonicalNativeResult {
+    |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(artifact_bytes, selected_profile, workspace, image_output)
+}
+
+public machine compile_wasm_module(
+    artifact: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    mode: |wasm|::CoreEntry,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
+    workspace: @mutable |stack|::ModuleWorkspace,
+    output: @mutable [u8]
+) -> |wasm|::CompiledWasmModule {
+    |stack|::compile_module(artifact, limits, mode, ids, inspection, workspace, output)
+}
+
+public machine value_type_get(
+    types: @|vt|::ValueTypeTable,
+    id: u64
+) -> |scalar_body|::ScalarType {
+    |vt|::get(types, id)
+}
+
+public machine bind_zeroed_record(
+    locals: @mutable |zrf|::LocalFields,
+    place: u64,
+    reg: u64,
+    count: u64
+) -> bool {
+    |zrf|::bind_record(locals, place, reg, count)
 }

@@ -18,8 +18,8 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
-use canonical_native_pipeline_test.omg as fixtures;
-use dense_values.omg as dense;
+use tests/canonical_native_pipeline_test.omg as fixtures;
+use lowering/dense_values.omg as dense;
 use psiart_to_canonical_native.omg as psiart_bridge;
 
 public data PsiartMultifuncTestBufs {

@@ -1,5 +1,5 @@
 use {operation_operands}/integer_arithmetic.omg as integer;
-use dense_values.omg as dense;
+use lowering/dense_values.omg as dense;
 use {backend_calling_conventions}/vocabulary.omg as abi;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;

@@ -13,7 +13,7 @@ use {backend_wasm}/binary/leb128.omg as leb;
 use {backend_wasm}/binary/module_codec.omg;
 use {backend_wasm}/lowering/atomics_and_memory64.omg as atomics;
 use {backend_wasm}/binary/validator_binary.omg as validator;
-use stack.omg;
+use lowering/stack.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {backend_wasm}/emit.omg as wasm_compiler;
 

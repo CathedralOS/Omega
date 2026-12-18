@@ -1,10 +1,10 @@
-use saved_psi_to_wasm_test.omg as saved_psi_wasm_tests;
+use tests/saved_psi_to_wasm_test.omg as saved_psi_wasm_tests;
 use {omega}/build/dependency.omg;
-use canonical_native_pipeline_test.omg as test;
-use saved_psi_pipeline_test.omg as saved_test;
-use zeroed_record_fields_test.omg as record_test;
-use trapping_integer_test.omg as integer_test;
-use psiart_multifunc_bridge_test.omg as multifunc_test;
+use tests/canonical_native_pipeline_test.omg as test;
+use tests/saved_psi_pipeline_test.omg as saved_test;
+use tests/zeroed_record_fields_test.omg as record_test;
+use tests/trapping_integer_test.omg as integer_test;
+use tests/psiart_multifunc_bridge_test.omg as multifunc_test;
 
 machine build(
     builder: @mutable BuildPlan
