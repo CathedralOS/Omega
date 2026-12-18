@@ -7,7 +7,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "native_selected_instructions" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-operations/target-vocabulary" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "analyses" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "analysis" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compaction-analysis" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "effects" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foreign-calls" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "operations" }));

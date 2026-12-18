@@ -1,8 +1,12 @@
-// Parent facade wiring all 3 root modules (`compaction_and_catalog`,
-// `selected_instruction_program`, `shifted_alu`) and all 8 `selected-instructions`
-// crate submodules (`analyses`, `analysis`, `effects`, `foreign-calls`,
-// `operations`, `physical-recipes`, `program`, `published`) into
-// `native_selected_instructions`.
+// Canonical entry point and facade for `native_selected_instructions`.
+//
+// Directory map:
+// - Root modules: `compaction_and_catalog`, `selected_instruction_program`,
+//   `shifted_alu`
+// - Sub-packages: `analyses/` (dataflow, auto-vectorize, liveness, loops,
+//   dominance, SIMD cost), `compaction-analysis/` (compaction, interference,
+//   invariants, plans, scratch), `effects/`, `foreign-calls/`, `operations/`,
+//   `physical-recipes/`, `program/`, `published/`, `selection/`
 
 use compaction_and_catalog.omg as si_cat;
 use selected_instruction_program.omg as si_sip;

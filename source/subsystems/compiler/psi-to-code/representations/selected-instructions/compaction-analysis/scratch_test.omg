@@ -1,6 +1,6 @@
 // Unit & parity tests for `scratch.omg`.
 
-use analysis_entrypoints.omg as ae;
+use compaction_analysis.omg as ae;
 use scratch.omg as sc;
 
 public data ScratchTestBufs {

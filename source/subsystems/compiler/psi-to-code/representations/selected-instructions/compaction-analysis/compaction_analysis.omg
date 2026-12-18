@@ -1,4 +1,5 @@
-// Unified entrypoints for all 5 `selected_instruction_compaction` modules:
+// Canonical entry point and facade for `selected_instruction_compaction`
+// (`selected-instructions/compaction-analysis/`):
 // `compaction`, `interference`, `invariants`, `plans`, and `scratch`.
 
 use compaction.omg as cmp;

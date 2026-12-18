@@ -749,7 +749,7 @@ CLI_PACKAGES = (
     ('selected_analyses_recovery', 'source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/recovery', 0),
     ('selected_analyses_dataflow', 'source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses', 0),
     ('normalized_foreign_call_plan', 'source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls', 0),
-    ('selected_instruction_compaction', 'source/subsystems/compiler/psi-to-code/representations/selected-instructions/analysis', 0),
+    ('selected_instruction_compaction', 'source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis', 0),
     ('selected_instruction_effects', 'source/subsystems/compiler/psi-to-code/representations/selected-instructions/effects', 0),
     ('backend_selected_analysis_facts', 'source/subsystems/compiler/psi-to-code/representations/selected-instructions/published/facts', 0),
     ('backend_selected_body', 'source/subsystems/compiler/psi-to-code/representations/selected-instructions/published', 0),
