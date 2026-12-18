@@ -557,6 +557,59 @@ data PushMembersOutcome [copy] {
     pending_len: u64;
 }
 
+data RecastStepBudget [copy] {
+    ok: bool;
+    max_pops: u64;
+}
+
+const MAX_RECAST_STEP_BUDGET: u64 = 16777216u64;
+
+machine compute_recast_step_budget(
+    nodes: @[TypeRefNode],
+    idx: u64,
+    acc: u64
+) -> RecastStepBudget
+    requires idx <= nodes.length && acc <= MAX_RECAST_STEP_BUDGET
+    ensures !result.ok || result.max_pops <= MAX_RECAST_STEP_BUDGET
+    terminates by nodes.length - idx
+{
+    transition idx < nodes.length {
+        false -> RecastStepBudget { ok: true, max_pops: acc },
+        true -> {
+            let node: TypeRefNode = nodes[idx];
+            let add: u64 = match node.kind == TYPE_REF_NAMED_OR_GENERIC && node.has_closed_data {
+                true -> node.members_len,
+                false ->
+                    match node.kind == TYPE_REF_FIXED_ARRAY || (node.kind == TYPE_REF_LAYOUT_STORAGE && node.can_plan_storage) {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            };
+            match add <= MAX_RECAST_STEP_BUDGET - acc {
+                false -> RecastStepBudget { ok: false, max_pops: 0u64 },
+                true -> compute_recast_step_budget(nodes, idx + 1u64, acc + add)
+            }
+        }
+    }
+}
+
+machine clear_visited_flags_loop(
+    flags: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires count <= flags.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            flags[idx] = false;
+            clear_visited_flags_loop(flags, idx + 1u64, count)
+        }
+    }
+}
+
 machine push_non_erased_members_loop(
     members: @[DataMemberRef],
     start: u64,
@@ -568,10 +621,11 @@ machine push_non_erased_members_loop(
     requires start <= members.length
     requires len <= members.length - start
     requires rel <= len
-    requires pending_len <= MAX_RECAST_STACK
+    requires pending_len <= pending.length
+    ensures result.pending_len <= pending.length
     terminates by len - rel
 {
-    match rel < len {
+    transition rel < len {
         false -> PushMembersOutcome { ok: true, pending_len: pending_len },
         true -> {
             let abs_idx: u64 = start + rel;
@@ -579,7 +633,7 @@ machine push_non_erased_members_loop(
             match m.is_erased {
                 true -> push_non_erased_members_loop(members, start, len, rel + 1u64, pending, pending_len),
                 false ->
-                    match pending_len < MAX_RECAST_STACK && pending_len < pending.length {
+                    match pending_len < pending.length {
                         false -> PushMembersOutcome { ok: false, pending_len: pending_len },
                         true -> {
                             pending[pending_len] = m.type_ref;
@@ -599,20 +653,21 @@ machine recast_storage_dfs_loop(
     visited: @mutable [VisitedTypeKey],
     visited_len: u64,
     out_storage_ids: @mutable [u64],
-    out_len: u64
+    out_len: u64,
+    remaining_steps: u64
 ) -> RecastStorageOutcome
-    requires pending_len <= MAX_RECAST_STACK
-    requires visited.length <= 4096u64
+    requires pending_len <= pending.length
     requires visited_len <= visited.length
-    terminates by 129u64 * (visited.length - visited_len) + pending_len
+    terminates by remaining_steps
 {
-    match pending_len == 0u64 {
-        true -> RecastStorageOutcome { ok: true, count: out_len },
-        false -> {
-            let next_pending: u64 = pending_len - 1u64;
-            match next_pending < pending.length {
-                false -> RecastStorageOutcome { ok: false, count: out_len },
-                true -> {
+    transition pending_len > 0u64 {
+        false -> RecastStorageOutcome { ok: true, count: out_len },
+        true ->
+            match remaining_steps == 0u64 {
+                true -> RecastStorageOutcome { ok: false, count: out_len },
+                false -> {
+                    let next_steps: u64 = remaining_steps - 1u64;
+                    let next_pending: u64 = pending_len - 1u64;
                     let raw_ref: u64 = pending[next_pending];
                     match raw_ref < nodes.length {
                         false -> RecastStorageOutcome { ok: false, count: out_len },
@@ -622,9 +677,9 @@ machine recast_storage_dfs_loop(
                                 false -> RecastStorageOutcome { ok: false, count: out_len },
                                 true -> {
                                     let node: TypeRefNode = nodes[canonical];
-                                    let seen: bool = visited_contains_loop(visited, visited_len, node.arena_index, node.generation, 0u64);
+                                    let seen: bool = visited_contains_loop(@visited[..], visited_len, node.arena_index, node.generation, 0u64);
                                     match seen {
-                                        true -> recast_storage_dfs_loop(nodes, members, pending, next_pending, visited, visited_len, out_storage_ids, out_len),
+                                        true -> recast_storage_dfs_loop(nodes, members, pending, next_pending, visited, visited_len, out_storage_ids, out_len, next_steps),
                                         false ->
                                             match visited_len < visited.length {
                                                 false -> RecastStorageOutcome { ok: false, count: out_len },
@@ -633,7 +688,6 @@ machine recast_storage_dfs_loop(
                                                     let next_visited: u64 = visited_len + 1u64;
                                                     match node.kind {
                                                         3u8 ->
-                                                            // LayoutStorageArguments
                                                             match node.can_plan_storage {
                                                                 false ->
                                                                     recast_storage_dfs_loop(
@@ -644,7 +698,8 @@ machine recast_storage_dfs_loop(
                                                                         visited,
                                                                         next_visited,
                                                                         out_storage_ids,
-                                                                        out_len
+                                                                        out_len,
+                                                                        next_steps
                                                                     ),
                                                                 true ->
                                                                     match out_len < out_storage_ids.length {
@@ -660,13 +715,13 @@ machine recast_storage_dfs_loop(
                                                                                 visited,
                                                                                 next_visited,
                                                                                 out_storage_ids,
-                                                                                out_len + 1u64
+                                                                                out_len + 1u64,
+                                                                                next_steps
                                                                             )
                                                                         }
                                                                     }
                                                             },
                                                         1u8 -> {
-                                                            // FixedArray
                                                             pending[next_pending] = node.semantic_or_elem_ref;
                                                             recast_storage_dfs_loop(
                                                                 nodes,
@@ -676,11 +731,11 @@ machine recast_storage_dfs_loop(
                                                                 visited,
                                                                 next_visited,
                                                                 out_storage_ids,
-                                                                out_len
+                                                                out_len,
+                                                                next_steps
                                                             )
                                                         },
                                                         2u8 ->
-                                                            // Named / Generic with optional closed data definition
                                                             match node.has_closed_data {
                                                                 false ->
                                                                     recast_storage_dfs_loop(
@@ -691,7 +746,8 @@ machine recast_storage_dfs_loop(
                                                                         visited,
                                                                         next_visited,
                                                                         out_storage_ids,
-                                                                        out_len
+                                                                        out_len,
+                                                                        next_steps
                                                                     ),
                                                                 true ->
                                                                     match node.members_start <= members.length && node.members_len <= members.length - node.members_start {
@@ -705,7 +761,7 @@ machine recast_storage_dfs_loop(
                                                                                 pending,
                                                                                 next_pending
                                                                             );
-                                                                            match pushed.ok && pushed.pending_len <= MAX_RECAST_STACK && 129u64 * (visited.length - next_visited) + pushed.pending_len < 129u64 * (visited.length - visited_len) + pending_len {
+                                                                            match pushed.ok {
                                                                                 false -> RecastStorageOutcome { ok: false, count: out_len },
                                                                                 true ->
                                                                                     recast_storage_dfs_loop(
@@ -716,7 +772,8 @@ machine recast_storage_dfs_loop(
                                                                                         visited,
                                                                                         next_visited,
                                                                                         out_storage_ids,
-                                                                                        out_len
+                                                                                        out_len,
+                                                                                        next_steps
                                                                                     )
                                                                             }
                                                                         }
@@ -731,7 +788,8 @@ machine recast_storage_dfs_loop(
                                                                 visited,
                                                                 next_visited,
                                                                 out_storage_ids,
-                                                                out_len
+                                                                out_len,
+                                                                next_steps
                                                             ),
                                                         _ -> RecastStorageOutcome { ok: false, count: out_len }
                                                     }
@@ -744,11 +802,166 @@ machine recast_storage_dfs_loop(
                     }
                 }
             }
-        }
     }
 }
 
-// Mirrors `fixed_layouts/recasts.rs::storage`.
+machine recast_storage_dfs_indexed_loop(
+    nodes: @[TypeRefNode],
+    members: @[DataMemberRef],
+    pending: @mutable [u64],
+    pending_len: u64,
+    visited_flags: @mutable [bool],
+    out_storage_ids: @mutable [u64],
+    out_len: u64,
+    remaining_steps: u64
+) -> RecastStorageOutcome
+    requires pending_len <= pending.length
+    requires nodes.length <= visited_flags.length
+    terminates by remaining_steps
+{
+    transition pending_len > 0u64 {
+        false -> RecastStorageOutcome { ok: true, count: out_len },
+        true ->
+            match remaining_steps == 0u64 {
+                true -> RecastStorageOutcome { ok: false, count: out_len },
+                false -> {
+                    let next_steps: u64 = remaining_steps - 1u64;
+                    let next_pending: u64 = pending_len - 1u64;
+                    let raw_ref: u64 = pending[next_pending];
+                    match raw_ref < nodes.length {
+                        false -> RecastStorageOutcome { ok: false, count: out_len },
+                        true -> {
+                            let canonical: u64 = nodes[raw_ref].canonical_id;
+                            match canonical < nodes.length {
+                                false -> RecastStorageOutcome { ok: false, count: out_len },
+                                true ->
+                                    match visited_flags[canonical] {
+                                        true -> recast_storage_dfs_indexed_loop(
+                                            nodes,
+                                            members,
+                                            pending,
+                                            next_pending,
+                                            visited_flags,
+                                            out_storage_ids,
+                                            out_len,
+                                            next_steps
+                                        ),
+                                        false -> {
+                                            visited_flags[canonical] = true;
+                                            let node: TypeRefNode = nodes[canonical];
+                                            match node.kind {
+                                                3u8 ->
+                                                    match node.can_plan_storage {
+                                                        false ->
+                                                            recast_storage_dfs_indexed_loop(
+                                                                nodes,
+                                                                members,
+                                                                pending,
+                                                                next_pending,
+                                                                visited_flags,
+                                                                out_storage_ids,
+                                                                out_len,
+                                                                next_steps
+                                                            ),
+                                                        true ->
+                                                            match out_len < out_storage_ids.length {
+                                                                false -> RecastStorageOutcome { ok: false, count: out_len },
+                                                                true -> {
+                                                                    out_storage_ids[out_len] = node.storage_id;
+                                                                    pending[next_pending] = node.semantic_or_elem_ref;
+                                                                    recast_storage_dfs_indexed_loop(
+                                                                        nodes,
+                                                                        members,
+                                                                        pending,
+                                                                        next_pending + 1u64,
+                                                                        visited_flags,
+                                                                        out_storage_ids,
+                                                                        out_len + 1u64,
+                                                                        next_steps
+                                                                    )
+                                                                }
+                                                            }
+                                                    },
+                                                1u8 -> {
+                                                    pending[next_pending] = node.semantic_or_elem_ref;
+                                                    recast_storage_dfs_indexed_loop(
+                                                        nodes,
+                                                        members,
+                                                        pending,
+                                                        next_pending + 1u64,
+                                                        visited_flags,
+                                                        out_storage_ids,
+                                                        out_len,
+                                                        next_steps
+                                                    )
+                                                },
+                                                2u8 ->
+                                                    match node.has_closed_data {
+                                                        false ->
+                                                            recast_storage_dfs_indexed_loop(
+                                                                nodes,
+                                                                members,
+                                                                pending,
+                                                                next_pending,
+                                                                visited_flags,
+                                                                out_storage_ids,
+                                                                out_len,
+                                                                next_steps
+                                                            ),
+                                                        true ->
+                                                            match node.members_start <= members.length && node.members_len <= members.length - node.members_start {
+                                                                false -> RecastStorageOutcome { ok: false, count: out_len },
+                                                                true -> {
+                                                                    let pushed: PushMembersOutcome = push_non_erased_members_loop(
+                                                                        members,
+                                                                        node.members_start,
+                                                                        node.members_len,
+                                                                        0u64,
+                                                                        pending,
+                                                                        next_pending
+                                                                    );
+                                                                    match pushed.ok {
+                                                                        false -> RecastStorageOutcome { ok: false, count: out_len },
+                                                                        true ->
+                                                                            recast_storage_dfs_indexed_loop(
+                                                                                nodes,
+                                                                                members,
+                                                                                pending,
+                                                                                pushed.pending_len,
+                                                                                visited_flags,
+                                                                                out_storage_ids,
+                                                                                out_len,
+                                                                                next_steps
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                    },
+                                                0u8 ->
+                                                    recast_storage_dfs_indexed_loop(
+                                                        nodes,
+                                                        members,
+                                                        pending,
+                                                        next_pending,
+                                                        visited_flags,
+                                                        out_storage_ids,
+                                                        out_len,
+                                                        next_steps
+                                                    ),
+                                                _ -> RecastStorageOutcome { ok: false, count: out_len }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `fixed_layouts/recasts.rs::storage` using caller-owned `pending_buf`
+// and `visited_buf` slices without the legacy 128-entry stack or 4096-node caps.
 public machine collect_recast_storage(
     nodes: @[TypeRefNode],
     members: @[DataMemberRef],
@@ -757,11 +970,44 @@ public machine collect_recast_storage(
     visited_buf: @mutable [VisitedTypeKey],
     out_storage_ids: @mutable [u64]
 ) -> RecastStorageOutcome {
-    match pending_buf.length >= 1u64 && visited_buf.length <= 4096u64 {
+    match pending_buf.length >= 1u64 {
         false -> RecastStorageOutcome { ok: false, count: 0u64 },
         true -> {
-            pending_buf[0u64] = root_ref;
-            recast_storage_dfs_loop(nodes, members, pending_buf, 1u64, visited_buf, 0u64, out_storage_ids, 0u64)
+            let budget: RecastStepBudget = compute_recast_step_budget(nodes, 0u64, 1u64);
+            match budget.ok {
+                false -> RecastStorageOutcome { ok: false, count: 0u64 },
+                true -> {
+                    pending_buf[0u64] = root_ref;
+                    recast_storage_dfs_loop(nodes, members, pending_buf, 1u64, visited_buf, 0u64, out_storage_ids, 0u64, budget.max_pops)
+                }
+            }
+        }
+    }
+}
+
+// O(V + E) variant of `collect_recast_storage` keyed directly by `canonical_id`
+// in caller-provided `visited_flags` (cleared on entry for hot scratch reuse),
+// eliminating both the 128-entry stack cap and the O(V^2) visited key scan.
+public machine collect_recast_storage_indexed(
+    nodes: @[TypeRefNode],
+    members: @[DataMemberRef],
+    root_ref: u64,
+    pending_buf: @mutable [u64],
+    visited_flags: @mutable [bool],
+    out_storage_ids: @mutable [u64]
+) -> RecastStorageOutcome {
+    match pending_buf.length >= 1u64 && nodes.length <= visited_flags.length {
+        false -> RecastStorageOutcome { ok: false, count: 0u64 },
+        true -> {
+            let budget: RecastStepBudget = compute_recast_step_budget(nodes, 0u64, 1u64);
+            match budget.ok {
+                false -> RecastStorageOutcome { ok: false, count: 0u64 },
+                true -> {
+                    clear_visited_flags_loop(visited_flags, 0u64, nodes.length);
+                    pending_buf[0u64] = root_ref;
+                    recast_storage_dfs_indexed_loop(nodes, members, pending_buf, 1u64, visited_flags, out_storage_ids, 0u64, budget.max_pops)
+                }
+            }
         }
     }
 }
