@@ -2991,9 +2991,15 @@ fn nominal_carrier_and_guarded_call_twins() {
     let errors =
         publish("applied_requirement_indices/invalid_local").expect_err("wrong type index");
     assert!(
+        errors.iter().any(|error| error.message.contains(
+            "this value's type carries `Payload::Tagged` at (Word) and the local it initializes declares `Payload::Tagged` at (Other)"
+        )),
+        "{errors:?}"
+    );
+    assert!(
         errors.iter().any(|error| error
             .message
-            .contains("domain indices must match the local declaration")),
+            .contains("while reading the body of `forward`")),
         "{errors:?}"
     );
     for (case, refusal) in [
