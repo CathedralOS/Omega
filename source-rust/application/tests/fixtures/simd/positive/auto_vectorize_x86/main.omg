@@ -1,0 +1,405 @@
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+
+// A nonzero start misaligns every vector access. Each of the three widths
+// processes complete groups, individual vectors and a scalar remainder.
+machine words(
+    source: @[i32; 173],
+    destination: @mutable [i32; 173],
+    factor: i32
+) {
+    transition {
+        _ -> visit(source, destination, factor, 1u64)
+    }
+    machine visit(
+        source: @[i32; 173],
+        destination: @mutable [i32; 173],
+        factor: i32,
+        lane: u64
+    )
+        requires lane <= 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        transition lane < 172u64 {
+            true -> write(source, destination, factor, lane),
+            false -> done()
+        }
+    }
+    machine write(
+        source: @[i32; 173],
+        destination: @mutable [i32; 173],
+        factor: i32,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        destination[lane] = (source[lane] *% factor) +% 9i32;
+        transition {
+            _ -> visit(source, destination, factor, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine halves(
+    source: @[i16; 173],
+    destination: @mutable [i16; 173],
+    factor: i16
+) {
+    transition {
+        _ -> visit(source, destination, factor, 1u64)
+    }
+    machine visit(
+        source: @[i16; 173],
+        destination: @mutable [i16; 173],
+        factor: i16,
+        lane: u64
+    )
+        requires lane <= 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        transition lane < 172u64 {
+            true -> write(source, destination, factor, lane),
+            false -> done()
+        }
+    }
+    machine write(
+        source: @[i16; 173],
+        destination: @mutable [i16; 173],
+        factor: i16,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        destination[lane] = source[lane] *% factor;
+        transition {
+            _ -> visit(source, destination, factor, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine bytes(
+    source: @[u8; 173],
+    destination: @mutable [u8; 173],
+    bias: u8
+) {
+    transition {
+        _ -> visit(source, destination, bias, 1u64)
+    }
+    machine visit(
+        source: @[u8; 173],
+        destination: @mutable [u8; 173],
+        bias: u8,
+        lane: u64
+    )
+        requires lane <= 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        transition lane < 172u64 {
+            true -> write(source, destination, bias, lane),
+            false -> done()
+        }
+    }
+    machine write(
+        source: @[u8; 173],
+        destination: @mutable [u8; 173],
+        bias: u8,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        destination[lane] = source[lane] +% bias;
+        transition {
+            _ -> visit(source, destination, bias, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+data Fields {
+    source: [i32; 173];
+    extended: [i32; 173];
+}
+
+// Exercise the conversions through callable values so their selected bodies
+// retain the same disjoint parameter and field evidence as exported kernels.
+data Extend = machine(fields: @mutable Fields) reaches none;
+data Narrow = machine(source: @[i32; 173], destination: @mutable [i16; 173], amount: u64) reaches none;
+machine sign_extend(
+    fields: @mutable Fields
+) {
+    transition {
+        _ -> visit(fields, 1u64)
+    }
+    machine visit(
+        fields: @mutable Fields,
+        lane: u64
+    )
+        requires lane <= 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        transition lane < 172u64 {
+            true -> write(fields, lane),
+            false -> done()
+        }
+    }
+    machine write(
+        fields: @mutable Fields,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        fields.extended[lane] = |numeric|::narrow_i32_to_i16_wrapping(fields.source[lane]) as i32;
+        transition {
+            _ -> visit(fields, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine narrow(
+    source: @[i32; 173],
+    destination: @mutable [i16; 173],
+    amount: u64
+) {
+    transition {
+        _ -> visit(source, destination, amount, 1u64)
+    }
+    machine visit(
+        source: @[i32; 173],
+        destination: @mutable [i16; 173],
+        amount: u64,
+        lane: u64
+    )
+        requires lane <= 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        transition lane < 172u64 {
+            true -> write(source, destination, amount, lane),
+            false -> done()
+        }
+    }
+    machine write(
+        source: @[i32; 173],
+        destination: @mutable [i16; 173],
+        amount: u64,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        destination[lane] = |numeric|::narrow_i32_to_i16_wrapping(source[lane] <<% amount);
+        transition {
+            _ -> visit(source, destination, amount, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+data Buffers {
+    fields: Fields;
+    input_halves: [i16; 173];
+    input_bytes: [u8; 173];
+    output_words: [i32; 173];
+    output_halves: [i16; 173];
+    output_bytes: [u8; 173];
+}
+
+machine seed(
+    buffers: @mutable Buffers,
+    lane: u64
+)
+    terminates?
+{
+    transition lane < 173u64 {
+        true -> write(buffers, lane),
+        false -> done()
+    }
+    machine write(
+        buffers: @mutable Buffers,
+        lane: u64
+    )
+        requires lane < 173u64
+        terminates?
+    {
+        // Subtract 80 full halfword ranges so the input crosses zero
+        // independently of the retained 16-bit sign.
+        buffers.fields.source[lane] = (lane as i32) *% 65537i32 -% 32837i32 -% 5242880i32;
+        buffers.input_halves[lane] = lane as i16;
+        buffers.input_bytes[lane] = lane as u8;
+        transition {
+            _ -> seed(buffers, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+// The low half of the source crosses the signed boundary between lanes 68
+// and 69. Compute its signed value with a branch independent of the cast.
+machine expected_half(
+    lane: u64
+) -> i32
+    requires lane < 173u64
+{
+    match lane < 69u64 {
+        true -> (lane as i32) +% 32699i32,
+        false -> (lane as i32) -% 32837i32
+    }
+}
+
+machine verify_maps(
+    buffers: @Buffers,
+    lane: u64
+)
+    terminates?
+    crashes? Trap
+{
+    transition lane < 172u64 {
+        true -> inspect(buffers, lane),
+        false -> done()
+    }
+    machine inspect(
+        buffers: @Buffers,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates?
+        crashes? Trap
+    {
+        check(buffers.fields.extended[lane] == expected_half(lane));
+        check(buffers.output_words[lane] == 9i32 -% (buffers.fields.source[lane] *% 100003i32));
+        check(buffers.output_halves[lane] == (lane as i16) *% -23459i16);
+        check(buffers.output_bytes[lane] == (lane as u8) -% 7u8);
+        transition {
+            _ -> verify_maps(buffers, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine verify_shift(
+    output: @[i16; 173],
+    multiplier: i32,
+    lane: u64
+)
+    terminates?
+    crashes? Trap
+{
+    transition lane < 172u64 {
+        true -> inspect(output, multiplier, lane),
+        false -> done()
+    }
+    machine inspect(
+        output: @[i16; 173],
+        multiplier: i32,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates?
+        crashes? Trap
+    {
+        let expected: i32 = (expected_half(lane) *% multiplier) & 65535i32;
+        check(((output[lane] as i32) & 65535i32) == expected);
+        transition {
+            _ -> verify_shift(output, multiplier, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine check_shift(
+    source: @[i32; 173],
+    output: @mutable [i16; 173],
+    amount: u64,
+    multiplier: i32
+)
+    terminates?
+    crashes? Trap
+{
+    output[0] = -7i16;
+    output[172] = 321i16;
+    let convert: Narrow = narrow;
+    convert(source, output, amount);
+    check(output[0] == -7i16 && output[172] == 321i16);
+    verify_shift(output, multiplier, 1u64);
+}
+
+trait IntegerMaps {
+    machine check()
+        terminates?
+        crashes? Trap;
+}
+
+machine maps_and_tails()
+    satisfies IntegerMaps::check
+    terminates?
+    crashes? Trap
+{
+    mutable buffers: Buffers;
+    seed(@mutable buffers, 0u64);
+    words(@buffers.fields.source, @mutable buffers.output_words, -100003i32);
+    halves(@buffers.input_halves, @mutable buffers.output_halves, -23459i16);
+    bytes(@buffers.input_bytes, @mutable buffers.output_bytes, 249u8);
+    let extend: Extend = sign_extend;
+    extend(@mutable buffers.fields);
+    check(buffers.output_words[0] == 0i32 && buffers.output_words[172] == 0i32);
+    check(buffers.output_halves[0] == 0i16 && buffers.output_halves[172] == 0i16);
+    check(buffers.output_bytes[0] == 0u8 && buffers.output_bytes[172] == 0u8);
+    check(buffers.fields.extended[0] == 0i32 && buffers.fields.extended[172] == 0i32);
+    verify_maps(@buffers, 1u64);
+}
+
+machine shifted_stores()
+    satisfies IntegerMaps::check
+    terminates?
+    crashes? Trap
+{
+    mutable buffers: Buffers;
+    seed(@mutable buffers, 0u64);
+    // Each zero-result shift must overwrite nonzero lanes.
+    check_shift(@buffers.fields.source, @mutable buffers.input_halves, 16u64, 0i32);
+    check_shift(@buffers.fields.source, @mutable buffers.input_halves, 0u64, 1i32);
+    check_shift(@buffers.fields.source, @mutable buffers.input_halves, 31u64, 0i32);
+    check_shift(@buffers.fields.source, @mutable buffers.input_halves, 32u64, 1i32);
+    check_shift(@buffers.fields.source, @mutable buffers.input_halves, 15u64, 32768i32);
+    check_shift(@buffers.fields.source, @mutable buffers.input_halves, 33u64, 2i32);
+}
+
+public machine main()
+    terminates?
+    crashes? Trap
+{
+    maps_and_tails();
+    shifted_stores();
+}

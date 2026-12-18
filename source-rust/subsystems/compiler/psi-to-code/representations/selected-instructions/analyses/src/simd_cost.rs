@@ -19,6 +19,8 @@ impl OpCost {
     pub const M4_VECTOR_ALU: Self = Self::new(2, 1);
     pub const M4_VECTOR_MUL: Self = Self::new(3, 1);
     pub const M4_VECTOR_MLA: Self = Self::new(3, 1);
+    pub const X86_VECTOR_ALU: Self = Self::new(2, 2);
+    pub const X86_VECTOR_MUL: Self = Self::new(3, 4);
 
     pub const fn new(latency: u32, recip_throughput_q4: u16) -> Self {
         Self {
@@ -39,6 +41,13 @@ pub struct RegisterBudget {
 }
 
 impl RegisterBudget {
+    pub const ZEN4_SKYLAKE: Self = Self {
+        gpr: 12,
+        vector: 14,
+        gpr_spill_cycles: 6,
+        vector_spill_cycles: 7,
+    };
+
     pub const M4: Self = Self {
         gpr: 24,
         vector: 24,

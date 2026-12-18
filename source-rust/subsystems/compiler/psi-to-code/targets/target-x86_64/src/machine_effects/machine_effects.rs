@@ -293,7 +293,7 @@ fn declaration(
         | Semantic::ExactShiftLeftI64
         | Semantic::ExactShiftRightI64
         | Semantic::ExactShiftRightU64 => {
-            vec![always(Size::ExactBytes(5))?]
+            vec![always(Size::ExactBytes(6))?]
         }
         Semantic::MaterializeI64 => vec![
             always(size(semantic))?,
@@ -596,6 +596,7 @@ fn encoded_effects(
         | Semantic::PackedSplatF32x8Reg
         | Semantic::PackedSraI16x16Reg
         | Semantic::PackedSraI32x8Reg
+        | Semantic::PackedSllI32x8Reg
         | Semantic::PackedSrlI32x8Reg
         | Semantic::PackedSllI16x16Reg
         | Semantic::PackedWidenU8x16ToI16x16Reg
@@ -606,6 +607,7 @@ fn encoded_effects(
         | Semantic::PackedExtractHigh128Of256Reg
         | Semantic::PackedWidenHighInLanesU8x32Reg
         | Semantic::PackedFromGpr64ZeroExtend
+        | Semantic::PackedNarrowI32x4ToI16x4WrappingReg
         | Semantic::PackedBroadcastGpr
         | Semantic::PackedBroadcastGpr256
         | Semantic::PackedToGpr64
@@ -874,6 +876,9 @@ fn encoded_effects(
             e.implicit_unit_clobbers = cached.xmm0_3.clone();
             e
         }
+        Semantic::PackedShiftLeftUniformI16x8Reg | Semantic::PackedSseBinary128Reg => {
+            plain(vec![0, 1], vec![2])
+        }
         Semantic::PackedShiftLanesI16x8Reg | Semantic::PackedShiftLanesU16x8Reg => {
             let mut e = plain(vec![0, 1], vec![2]);
             e.implicit_unit_clobbers = cached.xmm0_5.clone();
@@ -923,8 +928,8 @@ fn encoded_effects(
         | Semantic::WrappingShiftRightU64
         | Semantic::ExactShiftLeftI64
         | Semantic::ExactShiftRightI64
-        | Semantic::ExactShiftRightU64 => plain(vec![0, 1], vec![2]),
-        Semantic::BitwiseAndI64
+        | Semantic::ExactShiftRightU64
+        | Semantic::BitwiseAndI64
         | Semantic::BitwiseOrI64
         | Semantic::BitwiseXorI64
         | Semantic::ExactSubtractI64
@@ -1005,8 +1010,6 @@ fn encoded_effects(
         | Semantic::Store64Pair
         | Semantic::PackedLoad128Pair
         | Semantic::PackedStore128Pair
-        | Semantic::PackedStore64Indexed
-        | Semantic::PackedNarrowI32x4ToI16x4WrappingReg
         | Semantic::PackedDifferenceReg
         | Semantic::PackedLoad128FramePair
         | Semantic::PackedStore128FramePair
@@ -1215,6 +1218,9 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedCmpGeU16x8Reg
         | Semantic::PackedCmpGtU16x8Reg
         | Semantic::PackedSubHalvingU16x8Reg => crate::encoder_resolved(12, Some(64)),
+        Semantic::PackedShiftLeftUniformI16x8Reg => crate::encoder_resolved(4, Some(5)),
+        Semantic::PackedSseBinary128Reg => crate::encoder_resolved(4, Some(6)),
+        Semantic::PackedNarrowI32x4ToI16x4WrappingReg => crate::encoder_resolved(19, Some(23)),
         Semantic::PackedShiftLanesI16x8Reg | Semantic::PackedShiftLanesU16x8Reg => {
             crate::encoder_resolved(64, Some(320))
         }
@@ -1257,9 +1263,10 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedFromGpr64Pair => Size::ExactBytes(11),
         Semantic::PackedBroadcastGpr => crate::encoder_resolved(9, Some(21)),
         Semantic::PackedBroadcastGpr256 => Size::ExactBytes(10),
+        Semantic::PackedShiftRightArithmeticI32x4Reg | Semantic::PackedShiftLeftU32x4Reg => {
+            crate::encoder_resolved(5, Some(11))
+        }
         Semantic::PackedShiftRightArithmeticI16x8Reg
-        | Semantic::PackedShiftRightArithmeticI32x4Reg
-        | Semantic::PackedShiftLeftU32x4Reg
         | Semantic::PackedShiftRightLogicalU32x4Reg
         | Semantic::PackedShiftLeftI16x8Reg
         | Semantic::PackedShiftRightLogicalI16x8Reg
@@ -1315,6 +1322,7 @@ fn size(semantic: Semantic) -> Size {
         }
         Semantic::PackedSraI16x16Reg
         | Semantic::PackedSraI32x8Reg
+        | Semantic::PackedSllI32x8Reg
         | Semantic::PackedSrlI32x8Reg
         | Semantic::PackedSllI16x16Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedBlendHalvesI256Reg
@@ -1449,8 +1457,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::Store64Pair
         | Semantic::PackedLoad128Pair
         | Semantic::PackedStore128Pair
-        | Semantic::PackedStore64Indexed
-        | Semantic::PackedNarrowI32x4ToI16x4WrappingReg
         | Semantic::PackedDifferenceReg
         | Semantic::PackedLoad128FramePair
         | Semantic::PackedStore128FramePair

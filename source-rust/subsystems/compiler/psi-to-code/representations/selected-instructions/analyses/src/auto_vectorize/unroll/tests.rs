@@ -8,6 +8,7 @@ use target::NativeTarget;
 #[test]
 fn compare_equal_work_before_charging_spills_and_breaking_ties() {
     let demand = Demand {
+        x86: false,
         reduction: None,
         loads: 2,
         arithmetic: 2,
@@ -69,6 +70,7 @@ fn reductions_price_independent_chains_at_equal_work() {
         ("scaled", 1, 1, OpCost::M4_VECTOR_MLA, [48, 24, 12]),
     ] {
         let demand = Demand {
+            x86: false,
             loads,
             arithmetic: 1,
             arithmetic_q4: u32::from(operation.recip_throughput_q4),

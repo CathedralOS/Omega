@@ -95,6 +95,14 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    SubDoublewords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MulLowDoublewords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     AddQuadwords {
         destination_xmm: u8,
         source_xmm: u8,
@@ -299,6 +307,37 @@ pub enum Instruction {
         xmm: u8,
         count: u8,
     },
+    ShiftLeftWordsUniform {
+        destination_xmm: u8,
+        count_xmm: u8,
+    },
+    MoveQuadFromGpr {
+        destination_xmm: u8,
+        source_gpr: u8,
+    },
+    CopyPacked {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    CopyLowQuadZeroExtend {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    ShuffleLowWords {
+        destination_xmm: u8,
+        source_xmm: u8,
+        control: u8,
+    },
+    ShuffleHighWords {
+        destination_xmm: u8,
+        source_xmm: u8,
+        control: u8,
+    },
+    ShuffleDoublewords {
+        destination_xmm: u8,
+        source_xmm: u8,
+        control: u8,
+    },
     ShiftRightLogicalWords {
         xmm: u8,
         count: u8,
@@ -312,6 +351,10 @@ pub enum Instruction {
         count: u8,
     },
     ShiftLeftDoublewords {
+        xmm: u8,
+        count: u8,
+    },
+    ShiftRightArithmeticDoublewords {
         xmm: u8,
         count: u8,
     },

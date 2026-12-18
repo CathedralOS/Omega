@@ -15,7 +15,7 @@ fn resolve_zmm(
         .ok_or(Error::EncodedFormMismatch)
 }
 
-fn resolve_ymm(
+pub(super) fn resolve_ymm(
     physical: &ValidatedPhysicalRegisterModel,
     view_id: RegisterViewId,
 ) -> Result<u8, Error> {
@@ -152,6 +152,7 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedNarrowI16x16ToU8x32Reg
             | Kind::PackedSraI16x16Reg { .. }
             | Kind::PackedSraI32x8Reg { .. }
+            | Kind::PackedSllI32x8Reg { .. }
             | Kind::PackedMinI32x8Reg
             | Kind::PackedMaxI32x8Reg
             | Kind::PackedSrlI32x8Reg { .. }
@@ -1154,11 +1155,13 @@ fn spec(
         Kind::PackedSraI16x16Reg { count }
         | Kind::PackedSllI16x16Reg { count }
         | Kind::PackedSraI32x8Reg { count }
+        | Kind::PackedSllI32x8Reg { count }
         | Kind::PackedSrlI32x8Reg { count } => {
             let family = match kind {
                 Kind::PackedSraI16x16Reg { .. } => Family::PackedSraI16x16Reg,
                 Kind::PackedSllI16x16Reg { .. } => Family::PackedSllI16x16Reg,
                 Kind::PackedSraI32x8Reg { .. } => Family::PackedSraI32x8Reg,
+                Kind::PackedSllI32x8Reg { .. } => Family::PackedSllI32x8Reg,
                 Kind::PackedSrlI32x8Reg { .. } => Family::PackedSrlI32x8Reg,
                 _ => unreachable!(),
             };
@@ -1180,6 +1183,11 @@ fn spec(
                     count,
                 },
                 Kind::PackedSraI32x8Reg { .. } => Insn::VpsradImmYmm {
+                    destination_ymm,
+                    source_ymm,
+                    count,
+                },
+                Kind::PackedSllI32x8Reg { .. } => Insn::VpslldImmYmm {
                     destination_ymm,
                     source_ymm,
                     count,

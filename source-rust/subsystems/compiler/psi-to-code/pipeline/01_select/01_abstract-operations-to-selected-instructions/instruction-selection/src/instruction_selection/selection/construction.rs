@@ -40,6 +40,7 @@ pub(crate) fn build_plan(
     )
     .map_err(SelectedInstructionError::custody_because)?
     .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
+    .with_x86_deployment_features(legalized.x86_deployment_features)
     .with_auto_vectorization(legalized.allow_auto_vectorize)
     .with_proved_value_ranges(target.proved_value_ranges.clone())
     .with_entry_exclusions(external_entries, legalized.callable_invocations());

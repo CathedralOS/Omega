@@ -557,21 +557,51 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::WrappingShiftLeftI64,
             0,
             &["rax", "rcx", "r9"],
-            &[0xc4, 0x62, 0xf1, 0xf7, 0xc8],
+            &[0x49, 0x89, 0xc1, 0x49, 0xd3, 0xe1],
         ),
         (
             Kind::WrappingShiftRightU64,
             Family::WrappingShiftRightU64,
             0,
-            &["r10", "r11", "r12"],
-            &[0xc4, 0x42, 0xa3, 0xf7, 0xe2],
+            &["r10", "rcx", "r12"],
+            &[0x4d, 0x89, 0xd4, 0x49, 0xd3, 0xec],
         ),
         (
             Kind::WrappingShiftRightI64,
             Family::WrappingShiftRightI64,
             0,
-            &["rdx", "rsi", "rdi"],
-            &[0xc4, 0xe2, 0xca, 0xf7, 0xfa],
+            &["rdx", "rcx", "rdi"],
+            &[0x48, 0x89, 0xd7, 0x48, 0xd3, 0xff],
+        ),
+        (
+            Kind::ExactShiftLeftI64 {
+                obligation: ob,
+                accepted_fact: fact,
+            },
+            Family::ExactShiftLeftI64,
+            0,
+            &["rcx", "rcx", "r14"],
+            &[0x49, 0x89, 0xce, 0x49, 0xd3, 0xe6],
+        ),
+        (
+            Kind::ExactShiftRightU64 {
+                obligation: ob,
+                accepted_fact: fact,
+            },
+            Family::ExactShiftRightU64,
+            0,
+            &["r8", "rcx", "rax"],
+            &[0x4c, 0x89, 0xc0, 0x48, 0xd3, 0xe8],
+        ),
+        (
+            Kind::ExactShiftRightI64 {
+                obligation: ob,
+                accepted_fact: fact,
+            },
+            Family::ExactShiftRightI64,
+            0,
+            &["r15", "rcx", "r11"],
+            &[0x4d, 0x89, 0xfb, 0x49, 0xd3, 0xfb],
         ),
         (
             Kind::BitwiseAndI64,
@@ -786,6 +816,26 @@ fn a_same_register_copy_encodes_to_nothing_and_admits_no_bytes() {
         validate_x86_64_selected_form_encoding(p, Kind::CopyI64, key, &different, &[]),
         Err(X86_64SelectedFormEncodingError::MalformedEncoding)
     );
+}
+
+#[test]
+fn variable_shift_rejects_wrong_count_or_an_early_destination_alias() {
+    let physical = phys();
+    let key = Key {
+        family: Family::WrappingShiftLeftI64,
+        variant: 0,
+    };
+    for names in [
+        ["rax", "rdi", "r9"],
+        ["rax", "rcx", "rcx"],
+        ["rax", "rcx", "rax"],
+    ] {
+        let operands = views(physical, &names);
+        assert_eq!(
+            encode_x86_64_selected_form(physical, Kind::WrappingShiftLeftI64, key, &operands),
+            Err(X86_64SelectedFormEncodingError::EncodedFormMismatch)
+        );
+    }
 }
 
 #[test]
@@ -2345,7 +2395,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             -16,
             &[0x4c, 0x89, 0x4c, 0x24, 0xf0],
         ),
-        // Scalar 64-bit float frame loads and stores: VEX AVX vmovsd.
+        // Scalar XMM spills use baseline MOVSD.
         (
             Kind::LoadFloat64Frame {
                 slot: local,
@@ -2354,7 +2404,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             Family::LoadFloat64Frame,
             &["xmm0", "rax"],
             0,
-            &[0xc5, 0xfb, 0x10, 0x04, 0x24],
+            &[0xf2, 0x0f, 0x10, 0x04, 0x24],
         ),
         (
             Kind::StoreFloat64Frame {
@@ -2364,9 +2414,9 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             Family::StoreFloat64Frame,
             &["xmm8", "rax"],
             32,
-            &[0xc5, 0x7b, 0x11, 0x44, 0x24, 0x20],
+            &[0xf2, 0x44, 0x0f, 0x11, 0x44, 0x24, 0x20],
         ),
-        // Packed 128-bit frame loads and stores: VEX AVX vmovups.
+        // Packed XMM spills use unaligned MOVUPS even on an SSE-only host.
         (
             Kind::PackedLoad128Frame {
                 slot: local,
@@ -2375,7 +2425,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             Family::PackedLoad128Frame,
             &["xmm0", "rax"],
             0,
-            &[0xc5, 0xf8, 0x10, 0x04, 0x24],
+            &[0x0f, 0x10, 0x04, 0x24],
         ),
         (
             Kind::PackedStore128Frame {
@@ -2385,7 +2435,17 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             Family::PackedStore128Frame,
             &["xmm8", "rax"],
             32,
-            &[0xc5, 0x78, 0x11, 0x44, 0x24, 0x20],
+            &[0x44, 0x0f, 0x11, 0x44, 0x24, 0x20],
+        ),
+        (
+            Kind::PackedLoad128Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::PackedLoad128Frame,
+            &["xmm15", "rax"],
+            -256,
+            &[0x44, 0x0f, 0x10, 0xbc, 0x24, 0x00, 0xff, 0xff, 0xff],
         ),
     ];
 
@@ -2405,8 +2465,9 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
         );
     }
 
-    // Over-aligned (> 16 B) frame loads/stores round-trip cleanly using the aligned address step.
-    for (kind, family, ops_names) in [
+    // Over-aligned slots first form the aligned address. XMM transfers use
+    // r13 as scratch, which requires a disp8 byte even at offset zero.
+    for (kind, family, ops_names, suffix) in [
         (
             Kind::Load64Frame {
                 slot: local,
@@ -2414,6 +2475,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             },
             Family::Load64Frame,
             &["r12"][..],
+            &[0x4d, 0x8b, 0x24, 0x24][..],
         ),
         (
             Kind::Store64 {
@@ -2422,6 +2484,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             },
             Family::Store64,
             &["rax", "r12"],
+            &[0x49, 0x89, 0x04, 0x24],
         ),
         (
             Kind::LoadFloat64Frame {
@@ -2430,6 +2493,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             },
             Family::LoadFloat64Frame,
             &["xmm8", "r13"],
+            &[0xf2, 0x45, 0x0f, 0x10, 0x45, 0],
         ),
         (
             Kind::StoreFloat64Frame {
@@ -2438,6 +2502,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             },
             Family::StoreFloat64Frame,
             &["xmm8", "r13"],
+            &[0xf2, 0x45, 0x0f, 0x11, 0x45, 0],
         ),
         (
             Kind::PackedLoad128Frame {
@@ -2446,6 +2511,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             },
             Family::PackedLoad128Frame,
             &["xmm8", "r13"],
+            &[0x45, 0x0f, 0x10, 0x45, 0],
         ),
         (
             Kind::PackedStore128Frame {
@@ -2454,6 +2520,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             },
             Family::PackedStore128Frame,
             &["xmm8", "r13"],
+            &[0x45, 0x0f, 0x11, 0x45, 0],
         ),
     ] {
         let key = Key { family, variant: 0 };
@@ -2461,6 +2528,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
         let enc = encode_x86_64_selected_frame_form(p, kind, key, &ops, 48, 64).unwrap();
         assert!(enc.footprint().writes_rflags);
         assert!(enc.bytes().len() <= 28);
+        assert!(enc.bytes().ends_with(suffix), "{kind:?}");
         assert_eq!(
             validate_x86_64_selected_frame_form(p, kind, key, &ops, 48, 64, enc.bytes()).unwrap(),
             enc
@@ -3199,6 +3267,148 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
 }
 
 #[test]
+fn sse_integer_binary_forms_overwrite_only_the_left_xmm() {
+    use selected_instructions::instructions::SseIntegerOp;
+    let physical = phys();
+    let key = Key {
+        family: Family::PackedSseBinary128Reg,
+        variant: 0,
+    };
+    let operands = views(physical, &["xmm9", "xmm15", "xmm9"]);
+    let untied = views(physical, &["xmm9", "xmm15", "xmm15"]);
+    for (operation, opcode) in [
+        (SseIntegerOp::AddBytes, &[0xfc][..]),
+        (SseIntegerOp::SubBytes, &[0xf8]),
+        (SseIntegerOp::AddWords, &[0xfd]),
+        (SseIntegerOp::SubWords, &[0xf9]),
+        (SseIntegerOp::MulLowWords, &[0xd5]),
+        (SseIntegerOp::AddDoublewords, &[0xfe]),
+        (SseIntegerOp::SubDoublewords, &[0xfa]),
+        (SseIntegerOp::MulLowDoublewords, &[0x38, 0x40]),
+        (SseIntegerOp::And, &[0xdb]),
+        (SseIntegerOp::Or, &[0xeb]),
+        (SseIntegerOp::Xor, &[0xef]),
+    ] {
+        let kind = Kind::PackedSseBinary128Reg { operation };
+        let expected = [&[0x66, 0x45, 0x0f][..], opcode, &[0xcf]].concat();
+        let encoding = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
+        assert_eq!(encoding.bytes(), expected, "{operation:?}");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, &expected)
+                .unwrap(),
+            encoding
+        );
+        assert_eq!(encoding.footprint().encoded.external_operand_reads, [0, 1]);
+        assert_eq!(encoding.footprint().encoded.external_operand_writes, [2]);
+        assert!(encode_x86_64_selected_form(physical, kind, key, &untied).is_err());
+        assert_every_bit_flip_rejected(&expected, |mutated| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, mutated).is_err()
+        });
+    }
+    let copy = Key {
+        family: Family::PackedCopy128Reg,
+        variant: 0,
+    };
+    for (names, expected) in [
+        (["xmm11", "xmm1"], &[0x66, 0x41, 0x0f, 0x6f, 0xcb][..]),
+        (["xmm5", "xmm5"], &[]),
+    ] {
+        let operands = views(physical, &names);
+        let encoding =
+            encode_x86_64_selected_form(physical, Kind::PackedCopy128Reg, copy, &operands).unwrap();
+        assert_eq!(encoding.bytes(), expected);
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(
+                physical,
+                Kind::PackedCopy128Reg,
+                copy,
+                &operands,
+                expected
+            )
+            .unwrap(),
+            encoding
+        );
+    }
+}
+
+#[test]
+fn wrapping_halfwords_use_sse2_and_store_exactly_eight_bytes() {
+    let physical = phys();
+    // Independently assembled with clang -cc1as -triple x86_64-apple-darwin
+    // -show-encoding. All register banks and the SIB index need extension bits.
+    for (kind, family, names, expected) in [
+        (
+            Kind::PackedFromGpr64ZeroExtend,
+            Family::PackedFromGpr64ZeroExtend,
+            &["r12", "xmm15"][..],
+            &[0x66, 0x4d, 0x0f, 0x6e, 0xfc][..],
+        ),
+        (
+            Kind::PackedNarrowI32x4ToI16x4WrappingReg,
+            Family::PackedNarrowI32x4ToI16x4WrappingReg,
+            &["xmm2", "xmm9"],
+            &[
+                0xf2, 0x44, 0x0f, 0x70, 0xca, 0x88, 0xf3, 0x45, 0x0f, 0x70, 0xc9, 0x88, 0x66, 0x45,
+                0x0f, 0x70, 0xc9, 0x88, 0xf3, 0x45, 0x0f, 0x7e, 0xc9,
+            ],
+        ),
+        (
+            Kind::PackedShiftLeftUniformI16x8Reg,
+            Family::PackedShiftLeftUniformI16x8Reg,
+            &["xmm9", "xmm15", "xmm9"],
+            &[0x66, 0x45, 0x0f, 0xf1, 0xcf],
+        ),
+        (
+            Kind::PackedStore64Indexed {
+                byte_offset: 16,
+                scale: 2,
+            },
+            Family::PackedStore64Indexed,
+            &["r13", "r12", "xmm9"],
+            &[0x66, 0x47, 0x0f, 0xd6, 0x4c, 0x65, 0x10],
+        ),
+    ] {
+        let key = Key { family, variant: 0 };
+        let operands = views(physical, names);
+        let encoding = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
+        assert_eq!(encoding.bytes(), expected, "{kind:?}");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, expected)
+                .unwrap(),
+            encoding
+        );
+        let effects = &encoding.footprint().encoded;
+        assert!(effects.implicit_unit_clobbers.is_empty());
+        if family == Family::PackedStore64Indexed {
+            assert_eq!(
+                effects.memory,
+                MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 8,
+                }
+            );
+            assert_eq!(effects.external_operand_reads, [0, 1, 2]);
+            assert!(effects.external_operand_writes.is_empty());
+        }
+        assert_every_bit_flip_rejected(expected, |mutated| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, mutated).is_err()
+        });
+    }
+    assert!(
+        encode_x86_64_selected_form(
+            physical,
+            Kind::PackedShiftLeftUniformI16x8Reg,
+            Key {
+                family: Family::PackedShiftLeftUniformI16x8Reg,
+                variant: 0
+            },
+            &views(physical, &["xmm1", "xmm2", "xmm2"]),
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn packed_broadcast_gpr_encodes_and_validates_all_lane_widths() {
     let p = phys();
     let key = Key {
@@ -3386,7 +3596,7 @@ fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
             "{kind:?}"
         );
     }
-    // Verify exact VEX bytes for vmovdqu xmm3, [rdi + rax*1] and vmovdqu [rdi + rsi*2 + 512], xmm2.
+    // MOVDQU xmm3, [rdi + rax] and MOVDQU [rdi + rsi*2 + 512], xmm2.
     let load_enc = encode_x86_64_selected_form(
         p,
         Kind::PackedLoad128Indexed {
@@ -3400,7 +3610,7 @@ fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
         &views(p, &["rdi", "rax", "xmm3"]),
     )
     .unwrap();
-    assert_eq!(load_enc.bytes(), &[0xc5, 0xfa, 0x6f, 0x1c, 0x07]);
+    assert_eq!(load_enc.bytes(), &[0xf3, 0x0f, 0x6f, 0x1c, 0x07]);
     let store_enc = encode_x86_64_selected_form(
         p,
         Kind::PackedStore128Indexed {
@@ -3416,7 +3626,7 @@ fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
     .unwrap();
     assert_eq!(
         store_enc.bytes(),
-        &[0xc5, 0xfa, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00]
+        &[0xf3, 0x0f, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00]
     );
     // Reject unsupported SIB scale 16 on x86-64.
     assert!(
@@ -3434,6 +3644,178 @@ fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn ordinary_xmm_transfers_use_movdqu_without_avx() {
+    let physical = phys();
+    for (kind, family, names, expected) in [
+        (
+            Kind::PackedLoad128 { byte_offset: 0 },
+            Family::PackedLoad128,
+            ["rdi", "xmm3"],
+            &[0xf3, 0x0f, 0x6f, 0x1f][..],
+        ),
+        (
+            Kind::PackedLoad128 { byte_offset: 0 },
+            Family::PackedLoad128,
+            ["r13", "xmm8"],
+            &[0xf3, 0x45, 0x0f, 0x6f, 0x45, 0][..],
+        ),
+        (
+            Kind::PackedStore128 { byte_offset: 127 },
+            Family::PackedStore128,
+            ["rsi", "xmm2"],
+            &[0xf3, 0x0f, 0x7f, 0x56, 0x7f][..],
+        ),
+        (
+            Kind::PackedStore128 { byte_offset: 512 },
+            Family::PackedStore128,
+            ["r12", "xmm15"],
+            &[0xf3, 0x45, 0x0f, 0x7f, 0xbc, 0x24, 0, 2, 0, 0][..],
+        ),
+    ] {
+        let key = Key { family, variant: 0 };
+        let operands = views(physical, &names);
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
+        assert_eq!(encoded.bytes(), expected);
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, expected)
+                .unwrap(),
+            encoded,
+        );
+        let inputs = if family == Family::PackedLoad128 {
+            1
+        } else {
+            2
+        };
+        assert_eq!(encoded.footprint().register_reads, operands[..inputs]);
+        assert_eq!(encoded.footprint().register_writes, operands[inputs..]);
+    }
+    let key = Key {
+        family: Family::PackedLoad128,
+        variant: 0,
+    };
+    let operands = views(physical, &["rdi", "xmm3"]);
+    assert!(
+        validate_x86_64_selected_form_encoding(
+            physical,
+            Kind::PackedLoad128 { byte_offset: 0 },
+            key,
+            &operands,
+            &[0xc5, 0xfa, 0x6f, 0x1f],
+        )
+        .is_err()
+    );
+    assert!(
+        encode_x86_64_selected_form(
+            physical,
+            Kind::PackedLoad128 {
+                byte_offset: u32::MAX
+            },
+            key,
+            &operands,
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn indexed_vectors_use_sse_or_avx2_with_exact_sib_displacements() {
+    let physical = phys();
+    // Clang's x86_64 integrated assembler, covering both VEX prefix lengths,
+    // REX.R/X/B, forced disp8 zero, signed disp8 and disp32.
+    for (kind, family, names, expected) in [
+        (
+            Kind::PackedLoad128Indexed {
+                byte_offset: 16,
+                scale: 4,
+            },
+            Family::PackedLoad128Indexed,
+            ["rbp", "r9", "xmm11"],
+            &[0xf3, 0x46, 0x0f, 0x6f, 0x5c, 0x8d, 0x10][..],
+        ),
+        (
+            Kind::PackedStore128Indexed {
+                byte_offset: 0,
+                scale: 8,
+            },
+            Family::PackedStore128Indexed,
+            ["r13", "r12", "xmm9"],
+            &[0xf3, 0x47, 0x0f, 0x7f, 0x4c, 0xe5, 0x00][..],
+        ),
+        (
+            Kind::PackedLoad256Indexed {
+                byte_offset: 0,
+                scale: 1,
+            },
+            Family::PackedLoad256Indexed,
+            ["rdi", "rax", "ymm3"],
+            &[0xc5, 0xfe, 0x6f, 0x1c, 0x07][..],
+        ),
+        (
+            Kind::PackedStore256Indexed {
+                byte_offset: 512,
+                scale: 2,
+            },
+            Family::PackedStore256Indexed,
+            ["rdi", "rsi", "ymm2"],
+            &[0xc5, 0xfe, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00][..],
+        ),
+        (
+            Kind::PackedLoad256Indexed {
+                byte_offset: -128,
+                scale: 4,
+            },
+            Family::PackedLoad256Indexed,
+            ["rbp", "r9", "ymm11"],
+            &[0xc4, 0x21, 0x7e, 0x6f, 0x5c, 0x8d, 0x80][..],
+        ),
+        (
+            Kind::PackedStore256Indexed {
+                byte_offset: 0,
+                scale: 8,
+            },
+            Family::PackedStore256Indexed,
+            ["r13", "r12", "ymm9"],
+            &[0xc4, 0x01, 0x7e, 0x7f, 0x4c, 0xe5, 0x00][..],
+        ),
+    ] {
+        let key = Key { family, variant: 0 };
+        let operands = views(physical, &names);
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
+        assert_eq!(encoded.bytes(), expected, "{kind:?}");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, expected)
+                .unwrap(),
+            encoded,
+        );
+        let mut corrupted = expected.to_vec();
+        *corrupted.last_mut().unwrap() ^= 1;
+        assert!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &operands, &corrupted)
+                .is_err()
+        );
+    }
+
+    let key = Key {
+        family: Family::PackedLoad256Indexed,
+        variant: 0,
+    };
+    for (scale, index, destination) in [
+        (0, "rcx", "ymm1"),
+        (3, "rcx", "ymm1"),
+        (16, "rcx", "ymm1"),
+        (4, "rsp", "ymm1"),
+        (4, "rcx", "xmm1"),
+    ] {
+        let kind = Kind::PackedLoad256Indexed {
+            byte_offset: 0,
+            scale,
+        };
+        let operands = views(physical, &["rdi", index, destination]);
+        assert!(encode_x86_64_selected_form(physical, kind, key, &operands).is_err());
+    }
 }
 
 #[test]

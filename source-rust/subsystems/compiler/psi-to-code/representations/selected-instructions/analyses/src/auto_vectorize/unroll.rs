@@ -1,13 +1,13 @@
 //! Select a steady-state cover of unit-stride vector iterations. A map
-//! carries only the byte counter. A sum also carries one independent vector
+//! carries only the induction variable. A NEON sum also carries one vector
 //! accumulator per copy. The original one-vector body handles cleanup,
 //! including for nonzero starts.
 //!
 //! One state covers one vector. At each doubling, compare two repeats of
-//! the best smaller body with a single wider body, using either individual
-//! Q transfers or pairs. A pair saves a decode slot but still transfers two
-//! Q registers. The same register budget and spill prices govern SIMD DAG
-//! extraction in the selected rewrite stage.
+//! the best smaller body with a single wider body. NEON can pair Q transfers
+//! to save a decode slot. x86 uses one scaled address per XMM or YMM transfer.
+//! The same register budget and spill prices govern SIMD DAG extraction in
+//! the selected rewrite stage.
 
 use super::*;
 use crate::simd_cost::{OpCost, RegisterBudget};
@@ -21,6 +21,7 @@ struct Layout {
 
 #[derive(Debug, Clone, Copy)]
 struct Demand {
+    x86: bool,
     loads: u32,
     arithmetic: u32,
     arithmetic_q4: u32,
@@ -34,6 +35,7 @@ struct Demand {
 impl Demand {
     fn for_loop(group: &GroupLoop<'_>) -> Option<Self> {
         let candidate = group.candidate;
+        let x86 = group.memory.x86;
         if !matches!(
             candidate.domain,
             ElementDomain::Int {
@@ -44,15 +46,16 @@ impl Demand {
         }
         // Last uses, not total DAG size, determine simultaneous results.
         // The emitter visits every copy of a node before its consumers.
-        let mut last_use = vec![0; candidate.dag.len()];
+        let last_use = group.last_use;
         let mut demand = Self {
+            x86,
             loads: 0,
             arithmetic: 0,
             arithmetic_q4: 0,
             reduction: None,
             broadcasts: 0,
             peak_vectors: 0,
-            // Count distinct bases, the byte counter, single-vector step,
+            // Count distinct bases, the induction variable, single-vector step,
             // and any original bound or materialized single-vector cutoff.
             live_gprs: u16::try_from(group.bases.entries.len()).ok()?.checked_add(
                 2 + u16::from(matches!(candidate.limit, LoopLimit::Register(_)))
@@ -60,7 +63,7 @@ impl Demand {
             )?,
             register_cutoff: matches!(group.cutoff, LoopLimit::Register(_)),
         };
-        for (position, node) in candidate.dag.iter().enumerate() {
+        for node in &candidate.dag {
             match *node {
                 VecDagNode::Load { .. } => {
                     demand.loads += 1;
@@ -71,12 +74,19 @@ impl Demand {
                         demand.live_gprs = demand.live_gprs.saturating_add(1);
                     }
                 }
-                VecDagNode::Binary { op, lhs, rhs } => {
-                    last_use[lhs] = position;
-                    last_use[rhs] = position;
+                VecDagNode::SignExtend { .. } if x86 => {
+                    demand.arithmetic += 2;
+                    demand.arithmetic_q4 +=
+                        2 * u32::from(OpCost::X86_VECTOR_ALU.recip_throughput_q4);
+                }
+                VecDagNode::Binary { op, .. } => {
                     let cost = match op {
                         VectorBinaryOp::MulI16x8 | VectorBinaryOp::MulI32x4 => {
-                            OpCost::M4_VECTOR_MUL
+                            if x86 {
+                                OpCost::X86_VECTOR_MUL
+                            } else {
+                                OpCost::M4_VECTOR_MUL
+                            }
                         }
                         VectorBinaryOp::Difference { operation, .. } => {
                             if matches!(
@@ -101,7 +111,13 @@ impl Demand {
                         | VectorBinaryOp::BitXorU8x16
                         | VectorBinaryOp::BitAndU32x4
                         | VectorBinaryOp::BitOrU32x4
-                        | VectorBinaryOp::BitXorU32x4 => OpCost::M4_VECTOR_ALU,
+                        | VectorBinaryOp::BitXorU32x4 => {
+                            if x86 {
+                                OpCost::X86_VECTOR_ALU
+                            } else {
+                                OpCost::M4_VECTOR_ALU
+                            }
+                        }
                         _ => return None,
                     };
                     demand.arithmetic += 1;
@@ -111,8 +127,7 @@ impl Demand {
             }
         }
         if let LoopOutput::Reduce(sum) = candidate.output {
-            let operation = if let Some(multiplier) = sum.multiplier {
-                last_use[multiplier] = candidate.dag.len();
+            let operation = if sum.multiplier.is_some() {
                 OpCost::M4_VECTOR_MLA
             } else {
                 OpCost::M4_VECTOR_ALU
@@ -126,7 +141,6 @@ impl Demand {
         if demand.arithmetic == 0 || demand.loads == 0 {
             return None;
         }
-        last_use[candidate.root] = candidate.dag.len();
         let mut live = 0u16;
         for (position, node) in candidate.dag.iter().enumerate() {
             if matches!(node, VecDagNode::Broadcast(_)) {
@@ -144,6 +158,12 @@ impl Demand {
                     }
                 }
             }
+            if let VecDagNode::SignExtend { input, .. } = *node
+                && last_use[input] == position
+                && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
+            {
+                live -= 1;
+            }
             if last_use[position] > position {
                 live = live.checked_add(1)?;
             }
@@ -157,9 +177,33 @@ impl Demand {
         let loads = self.loads * width;
         let stores = u32::from(self.reduction.is_none());
         let transfers = loads + stores * width;
-        let addresses = if width == 1 { 0 } else { self.loads + stores };
+        let addresses = if self.x86 || width == 1 {
+            0
+        } else {
+            self.loads + stores
+        };
         let memory_instructions = transfers / if layout.paired { 2 } else { 1 };
         let instructions = memory_instructions + self.arithmetic * width + addresses + 3;
+        if self.x86 {
+            // Each scaled transfer is one instruction. Price two loads and one
+            // store per cycle, up to four decoded instructions, and no address
+            // scratch. Count the same XMM/YMM bank for both vector widths.
+            let pressure = (loads * 2)
+                .max(width * 4)
+                .max(self.arithmetic_q4 * width)
+                .max(instructions);
+            let gprs = self
+                .live_gprs
+                .saturating_add(u16::from(width > 1 && self.register_cutoff));
+            let vectors = self
+                .peak_vectors
+                .saturating_mul(width as u16)
+                .saturating_add(self.broadcasts);
+            return Score {
+                cycles_q4: RegisterBudget::ZEN4_SKYLAKE.bottleneck_q4(4, pressure, gprs, vectors),
+                instructions,
+            };
+        }
         // M4 P-core, quarter cycles. Up to three loads, two stores,
         // four combined 16-byte transfers, ten decoded operations per cycle.
         // Each accumulator recurs once per group. Doubling the width
@@ -232,9 +276,11 @@ fn select(demand: Demand, max_vectors: u64, pairs: bool) -> Layout {
 }
 
 pub(super) struct GroupLoop<'a> {
+    pub(super) memory: VectorMemory,
     pub(super) candidate: &'a VectorizableLoop,
     pub(super) bases: &'a SmallMap<BasePointerSource, VirtualRegisterId>,
     pub(super) dag_vregs: &'a [VirtualRegisterId],
+    pub(super) last_use: &'a [usize],
     pub(super) place_index: &'a MemoryPlaceIndex,
     pub(super) counter: VirtualRegisterId,
     pub(super) cutoff: LoopLimit,
@@ -376,20 +422,17 @@ impl GroupLoop<'_> {
             key.and_then(|key| catalog.constraint(key))
                 .is_some_and(|row| row.operands.len() == 3)
         };
-        let pairs = available(keys.packed_load128_pair)
+        let pairs = !self.memory.x86
+            && available(keys.packed_load128_pair)
             && (demand.reduction.is_some() || available(keys.packed_store128_pair));
+        // NEON indexes bytes. SIB indexes elements and scales each transfer.
+        let lanes = self.candidate.domain.vector_lanes() * if self.memory.wide { 2 } else { 1 };
+        let step = if self.memory.x86 { lanes } else { 16 };
         let max_vectors = match self.candidate.limit {
-            LoopLimit::Constant(end) => end / self.candidate.domain.vector_lanes(),
+            LoopLimit::Constant(end) => end / lanes,
             LoopLimit::Register(_) => u64::MAX,
         };
         let layout = select(demand, max_vectors, pairs);
-        #[cfg(test)]
-        eprintln!(
-            "NEON {:?} {:?} {demand:?} => {layout:?} {:?}",
-            self.candidate.domain,
-            self.candidate.limit,
-            demand.cost(layout)
-        );
         let mut emit = Emitter {
             function,
             constraints,
@@ -429,8 +472,8 @@ impl GroupLoop<'_> {
             ..continuation.clone()
         };
         let mut instructions = Vec::new();
-        let extra = u64::from(layout.vectors - 1) * 16;
-        // cutoff = (end - lanes + 1) * element_bytes. Entry already
+        let extra = u64::from(layout.vectors - 1) * step;
+        // Cutoff is the first invalid start in the chosen induction units. Entry already
         // proved counter < cutoff. For short runtime ranges the wider
         // cutoff may wrap, so test the *remaining distance* first. Only
         // the passing edge can ever use the subtracted cutoff.
@@ -495,7 +538,7 @@ impl GroupLoop<'_> {
         let next = emit.scratch(self.counter, 1)?;
         body.push(emit.instruction(
             SelectedInstructionKind::WrappingAddI64Immediate {
-                offset: layout.vectors as i32 * 16,
+                offset: layout.vectors as i32 * step as i32,
             },
             keys.add_i64_immediate,
             &[self.counter, next],
@@ -679,21 +722,63 @@ impl GroupLoop<'_> {
                         false,
                     )?;
                 }
-                VecDagNode::Binary { op, lhs, rhs } => {
-                    let (kind, key) = op
-                        .kind_and_key(emit.constraints)
-                        .ok_or(VectorizationError::MalformedLoop)?;
+                VecDagNode::SignExtend { input, shift } => {
                     for (copy, value) in values[..width].iter_mut().enumerate() {
+                        let mut source = results[input][copy];
+                        for (kind, key) in self.memory.sign_extension(shift, emit.constraints) {
+                            *value = emit.scratch(*value, 1)?;
+                            body.push(emit.instruction(
+                                kind,
+                                key.ok_or(VectorizationError::MalformedLoop)?,
+                                &[source, *value],
+                            )?);
+                            source = *value;
+                        }
+                    }
+                }
+                VecDagNode::Binary { op, lhs, rhs } => {
+                    let (kind, key) = self
+                        .memory
+                        .binary(op, emit.constraints)
+                        .ok_or(VectorizationError::MalformedLoop)?;
+                    let (left, right, preserve) =
+                        if matches!(kind, SelectedInstructionKind::PackedSseBinary128Reg { .. }) {
+                            x86::destructive_inputs(
+                                self.candidate,
+                                self.last_use,
+                                position,
+                                op,
+                                lhs,
+                                rhs,
+                            )
+                        } else {
+                            (lhs, rhs, false)
+                        };
+                    for (copy, value) in values[..width].iter_mut().enumerate() {
+                        let mut source = results[left][copy];
+                        if preserve {
+                            let scratch = emit.scratch(source, 1)?;
+                            body.push(
+                                emit.instruction(
+                                    SelectedInstructionKind::PackedCopy128Reg,
+                                    emit.constraints
+                                        .keys
+                                        .packed_copy_128_reg
+                                        .ok_or(VectorizationError::MalformedLoop)?,
+                                    &[source, scratch],
+                                )?,
+                            );
+                            source = scratch;
+                        }
                         *value = emit.scratch(*value, 2)?;
                         body.push(emit.instruction(
                             kind,
                             key,
-                            &[results[lhs][copy], results[rhs][copy], *value],
+                            &[source, results[right][copy], *value],
                         )?);
                         *value = emit.finish_binary(op, *value, &mut body)?;
                     }
                 }
-                _ => return Err(VectorizationError::MalformedLoop),
             }
             results.push(values);
         }
@@ -739,6 +824,53 @@ impl GroupLoop<'_> {
             .bases
             .get(&base)
             .ok_or(VectorizationError::MalformedLoop)?;
+        if self.memory.x86 {
+            let scale = self.candidate.domain.elem_size();
+            let byte_count = if self.memory.wide { 32 } else { 16 };
+            let displacement = self
+                .place_index
+                .access(emit.function, original)
+                .map_or(0, |access| access.byte_offset);
+            for (position, value) in values.iter_mut().enumerate() {
+                let delta = position as u32 * byte_count;
+                let byte_offset = base.sib_displacement() + delta as i32;
+                use SelectedInstructionKind as Kind;
+                let kind = match (self.memory.wide, store) {
+                    (false, false) => Kind::PackedLoad128Indexed { byte_offset, scale },
+                    (false, true) => Kind::PackedStore128Indexed { byte_offset, scale },
+                    (true, false) => Kind::PackedLoad256Indexed { byte_offset, scale },
+                    (true, true) => Kind::PackedStore256Indexed { byte_offset, scale },
+                };
+                if !store {
+                    *value = emit.scratch(*value, 2)?;
+                }
+                let instruction = emit.instruction(
+                    kind,
+                    if store {
+                        self.memory.store
+                    } else {
+                        self.memory.load
+                    },
+                    &[base_register, self.counter, *value],
+                )?;
+                emit.function.memory_accesses.push(SelectedMemoryAccess {
+                    instruction: instruction.id,
+                    origin: SelectedMemoryAccessOrigin::Operation(self.candidate.owner_op),
+                    place,
+                    byte_offset: displacement
+                        .checked_add(delta)
+                        .ok_or(VectorizationError::MalformedLoop)?,
+                    byte_count,
+                    role: if store {
+                        SelectedMemoryAccessRole::WritePlace
+                    } else {
+                        SelectedMemoryAccessRole::ReadPlace
+                    },
+                });
+                body.push(instruction);
+            }
+            return Ok(());
+        }
         let address = emit.scratch(self.counter, 2)?;
         body.push(emit.instruction(
             SelectedInstructionKind::WrappingAddI64,

@@ -398,6 +398,29 @@ fn register_constraint_catalog_closes_the_required_x86_64_inventory() {
 }
 
 #[test]
+fn variable_shift_reads_cl_after_the_destination_copy_and_clobbers_flags() {
+    let model = crate::validated_x86_64_physical_register_model();
+    let catalog = x86_64_register_constraint_catalog(model);
+    let key = super::X86_64_SHIFT_I64;
+    let shift = row(&catalog, key);
+    let rcx = model.model().view_named("rcx").unwrap().id;
+    assert_eq!(shift.operands[1].fixed_view, Some(rcx));
+    assert_eq!(shift.operands[1].access, RegisterOperandAccess::Use);
+    assert!(shift.operands[2].early_clobber);
+    assert_eq!(shift.operands[2].access, RegisterOperandAccess::Def);
+    assert_eq!(
+        shift.clobbers,
+        model.model().view_named("condition_flags").unwrap().units
+    );
+    let mut changed = catalog.clone();
+    row_mut(&mut changed, key).operands[1].fixed_view = None;
+    mismatch!(changed, model, key);
+    let mut changed = catalog;
+    row_mut(&mut changed, key).operands[2].early_clobber = false;
+    mismatch!(changed, model, key);
+}
+
+#[test]
 fn signed_remainder_row_keeps_the_divisor_out_of_rdx() {
     let model = crate::validated_x86_64_physical_register_model();
     let catalog = x86_64_register_constraint_catalog(model);

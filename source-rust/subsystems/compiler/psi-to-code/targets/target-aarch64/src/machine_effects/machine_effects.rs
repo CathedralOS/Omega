@@ -2058,10 +2058,14 @@ fn encoded_effects(
         | S::SegmentSelectorRead
         | S::PortWrite
         | S::VZeroUpper
+        | S::PackedShiftLeftUniformI16x8Reg
+        | S::PackedSseBinary128Reg
         | S::PackedLoad512
         | S::PackedLoad256
         | S::PackedStore512
         | S::PackedStore256
+        | S::PackedLoad256Indexed
+        | S::PackedStore256Indexed
         | S::PackedBroadcastLoad64To256
         | S::PackedBroadcastLoad128To256
         | S::PackedExtractLow128Of256Reg
@@ -2105,6 +2109,7 @@ fn encoded_effects(
         | S::PackedNarrowI16x16ToU8x32Reg
         | S::PackedSraI16x16Reg
         | S::PackedSraI32x8Reg
+        | S::PackedSllI32x8Reg
         | S::PackedMinI32x8Reg
         | S::PackedMaxI32x8Reg
         | S::PackedSrlI32x8Reg

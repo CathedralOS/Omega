@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Some x86 byte copies still select AVX without a deployment guarantee
+- Category: One idea, several implementations.
+- Where: [Inline copies](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/structural/views_and_bytes/byte_copy.rs#L36) and [streaming fallback](source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/byte_loops/copy_bytes.rs#L214)
+- Saw: Inline copies select YMM registers based on the architecture and copy policy. The streaming fallback calls the AVX copy encoder for unaligned inputs. Both decisions bypass the feature check in bulk byte promotion.
+- Cost: A deployment that guarantees only SSE can receive instructions it cannot execute.
+- Reported: 2026-12-17, Codex, while checking SSE4.1 counted loops
+
 ### Build receiver calls lose the requested optimizations
 - Category: A verdict with nothing behind it.
 - Where: [Build facet lowering](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/build_ops.rs#L87), [exact selection](wiki/spec/build/optimizations.md#exact-selection)

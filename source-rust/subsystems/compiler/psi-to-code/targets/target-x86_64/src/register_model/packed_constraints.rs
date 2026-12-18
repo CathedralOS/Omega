@@ -1,5 +1,6 @@
 use super::operation_keys::{
-    X86_64_PACKED_COPY_512_REG, X86_64_PACKED_LOAD_512, X86_64_PACKED_STORE_512,
+    X86_64_PACKED_COPY_512_REG, X86_64_PACKED_LOAD_256_INDEXED, X86_64_PACKED_LOAD_512,
+    X86_64_PACKED_STORE_256_INDEXED, X86_64_PACKED_STORE_512,
 };
 use crate::register_model::physical_model::{GPR64, VECTOR128, VECTOR256, VECTOR512};
 use crate::register_model::{
@@ -410,13 +411,14 @@ enum PackedRegShape {
     Vec128Unary,
     Vec128UnaryEarlyDef,
     Vec128Binary,
+    Vec128BinaryTiedLeft,
     Vec128BinaryEarlyDef,
     Vec128Ternary,
     GprToVec128,
     GprVec128Store,
     Vec128ToGpr,
-    GprPairToVec128,
-    GprPairVec128Store,
+    GprPairToVec(RegisterClassId),
+    GprPairVecStore(RegisterClassId),
     LoadVector512,
     StoreVector512,
     CopyVector512,
@@ -514,7 +516,7 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = &[
     ),
     reg(
         X86_64_PACKED_FROM_GPR64_PAIR,
-        PackedRegShape::GprPairToVec128,
+        PackedRegShape::GprPairToVec(VECTOR128),
         NONE,
     ),
     reg(
@@ -674,12 +676,12 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = &[
     ),
     reg(
         X86_64_PACKED_LOAD32_INDEXED,
-        PackedRegShape::GprPairToVec128,
+        PackedRegShape::GprPairToVec(VECTOR128),
         NONE,
     ),
     reg(
         X86_64_PACKED_STORE32_INDEXED,
-        PackedRegShape::GprPairVec128Store,
+        PackedRegShape::GprPairVecStore(VECTOR128),
         NONE,
     ),
     reg(
@@ -1108,6 +1110,16 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = &[
         PackedRegShape::AccumulateVector512,
         NONE,
     ),
+    reg(
+        X86_64_PACKED_LOAD_256_INDEXED,
+        PackedRegShape::GprPairToVec(VECTOR256),
+        NONE,
+    ),
+    reg(
+        X86_64_PACKED_STORE_256_INDEXED,
+        PackedRegShape::GprPairVecStore(VECTOR256),
+        NONE,
+    ),
     reg(X86_64_PACKED_LOAD_256, PackedRegShape::GprToVec256, NONE),
     reg(
         X86_64_PACKED_STORE_256,
@@ -1262,6 +1274,16 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = &[
         XMM012345,
     ),
     reg(
+        super::X86_64_PACKED_BINARY_128_TIED_LEFT_REG,
+        PackedRegShape::Vec128BinaryTiedLeft,
+        NONE,
+    ),
+    reg(
+        super::X86_64_PACKED_NARROW_I32X4_TO_I16X4_WRAPPING_REG,
+        PackedRegShape::Vec128Unary,
+        NONE,
+    ),
+    reg(
         X86_64_PACKED_SHUFFLE_GENERAL_I16X8_REG,
         PackedRegShape::Vec128BinaryEarlyDef,
         RAX,
@@ -1314,6 +1336,14 @@ fn shape_operands(shape: PackedRegShape) -> Vec<RegisterOperandConstraint> {
             allocatable(1, Access::Use, VECTOR128),
             allocatable(2, Access::Def, VECTOR128),
         ],
+        PackedRegShape::Vec128BinaryTiedLeft => vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Use, VECTOR128),
+            RegisterOperandConstraint {
+                tied_to: Some(0),
+                ..allocatable(2, Access::Def, VECTOR128)
+            },
+        ],
         PackedRegShape::Vec128BinaryEarlyDef => vec![
             allocatable(0, Access::Use, VECTOR128),
             allocatable(1, Access::Use, VECTOR128),
@@ -1337,15 +1367,15 @@ fn shape_operands(shape: PackedRegShape) -> Vec<RegisterOperandConstraint> {
             allocatable(0, Access::Use, VECTOR128),
             allocatable(1, Access::Def, GPR64),
         ],
-        PackedRegShape::GprPairToVec128 => vec![
+        PackedRegShape::GprPairToVec(class) => vec![
             allocatable(0, Access::Use, GPR64),
             allocatable(1, Access::Use, GPR64),
-            allocatable(2, Access::Def, VECTOR128),
+            allocatable(2, Access::Def, class),
         ],
-        PackedRegShape::GprPairVec128Store => vec![
+        PackedRegShape::GprPairVecStore(class) => vec![
             allocatable(0, Access::Use, GPR64),
             allocatable(1, Access::Use, GPR64),
-            allocatable(2, Access::Use, VECTOR128),
+            allocatable(2, Access::Use, class),
         ],
         PackedRegShape::LoadVector512 => vec![
             allocatable(0, Access::Use, GPR64),

@@ -272,6 +272,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_copy_128_reg: Some(instruction(1031)),
             packed_reduce_int_reg: Some(instruction(1901)),
             packed_shift_lanes_i16x8_reg: Some(instruction(1902)),
+            packed_binary_128_tied_left_reg: Some(instruction(2609)),
             packed_extract_128_of_256_reg: Some(instruction(1903)),
             packed_concat_u8x8_reg: Some(instruction(1032)),
             packed_shuffle_general_i16x8_reg: Some(instruction(1033)),
@@ -288,6 +289,8 @@ fn keys() -> SelectedConstraintKeys {
             packed_load_256: Some(instruction(1046)),
             packed_store_512: Some(instruction(2605)),
             packed_store_256: Some(instruction(1047)),
+            packed_load_256_indexed: Some(instruction(2607)),
+            packed_store_256_indexed: Some(instruction(2608)),
             packed_materialize_zero_256: Some(instruction(1916)),
             packed_copy_512_reg: Some(instruction(2606)),
             packed_copy_256_reg: Some(instruction(1048)),
@@ -1141,7 +1144,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 637] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 642] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1397,6 +1400,11 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 637] = [
     (MachineAlternativeFamily::PackedCmpGtU16x8Reg, 674),
     (MachineAlternativeFamily::PackedSubHalvingU16x8Reg, 675),
     (MachineAlternativeFamily::PackedShiftLanesI16x8Reg, 676),
+    (
+        MachineAlternativeFamily::PackedShiftLeftUniformI16x8Reg,
+        1962,
+    ),
+    (MachineAlternativeFamily::PackedSseBinary128Reg, 1964),
     (MachineAlternativeFamily::PackedShiftLanesU16x8Reg, 677),
     (
         MachineAlternativeFamily::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
@@ -1505,6 +1513,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 637] = [
     (MachineAlternativeFamily::PackedNarrowI16x16ToU8x32Reg, 642),
     (MachineAlternativeFamily::PackedSraI16x16Reg, 643),
     (MachineAlternativeFamily::PackedSraI32x8Reg, 644),
+    (MachineAlternativeFamily::PackedSllI32x8Reg, 1963),
     (MachineAlternativeFamily::PackedWidenU8x16ToI16x16Reg, 645),
     (MachineAlternativeFamily::PackedWidenI16x8ToI32x8Reg, 646),
     (MachineAlternativeFamily::PackedAddU8x32Reg, 651),
@@ -1730,6 +1739,8 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 637] = [
     (MachineAlternativeFamily::PackedStore32Indexed, 603),
     (MachineAlternativeFamily::PackedLoad128Indexed, 633),
     (MachineAlternativeFamily::PackedStore128Indexed, 634),
+    (MachineAlternativeFamily::PackedLoad256Indexed, 1960),
+    (MachineAlternativeFamily::PackedStore256Indexed, 1961),
     (MachineAlternativeFamily::PackedStore64Indexed, 1953),
     (MachineAlternativeFamily::Load64Pair, 647),
     (MachineAlternativeFamily::Store64Pair, 648),

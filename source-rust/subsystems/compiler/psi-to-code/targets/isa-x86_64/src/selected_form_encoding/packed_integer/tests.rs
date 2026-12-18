@@ -338,6 +338,85 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc4, 0x41, 0x3d, 0xef, 0xc0],
         ),
         (
+            Kind::PackedBroadcastGpr {
+                lane_bytes: 1,
+                half_width: false,
+            },
+            Family::PackedBroadcastGpr,
+            &["r12", "xmm15"],
+            &[
+                0x66, 0x4d, 0x0f, 0x6e, 0xfc, 0x66, 0x45, 0x0f, 0x60, 0xff, 0x66, 0x45, 0x0f, 0x61,
+                0xff, 0x66, 0x45, 0x0f, 0x70, 0xff, 0x00,
+            ],
+        ),
+        (
+            Kind::PackedBroadcastGpr {
+                lane_bytes: 2,
+                half_width: false,
+            },
+            Family::PackedBroadcastGpr,
+            &["rax", "xmm0"],
+            &[
+                0x66, 0x48, 0x0f, 0x6e, 0xc0, 0x66, 0x0f, 0x61, 0xc0, 0x66, 0x0f, 0x70, 0xc0, 0x00,
+            ],
+        ),
+        (
+            Kind::PackedBroadcastGpr {
+                lane_bytes: 4,
+                half_width: false,
+            },
+            Family::PackedBroadcastGpr,
+            &["rax", "xmm0"],
+            &[0x66, 0x48, 0x0f, 0x6e, 0xc0, 0x66, 0x0f, 0x70, 0xc0, 0x00],
+        ),
+        (
+            Kind::PackedBroadcastGpr {
+                lane_bytes: 8,
+                half_width: false,
+            },
+            Family::PackedBroadcastGpr,
+            &["rax", "xmm0"],
+            &[0x66, 0x48, 0x0f, 0x6e, 0xc0, 0x66, 0x0f, 0x6c, 0xc0],
+        ),
+        (
+            Kind::PackedShiftLeftU32x4Reg { count: 16 },
+            Family::PackedShiftLeftU32x4Reg,
+            &["xmm9", "xmm9"],
+            &[0x66, 0x41, 0x0f, 0x72, 0xf1, 0x10],
+        ),
+        (
+            Kind::PackedShiftRightArithmeticI32x4Reg { count: 16 },
+            Family::PackedShiftRightArithmeticI32x4Reg,
+            &["xmm9", "xmm9"],
+            &[0x66, 0x41, 0x0f, 0x72, 0xe1, 0x10],
+        ),
+        (
+            Kind::PackedShiftRightArithmeticI32x4Reg { count: 24 },
+            Family::PackedShiftRightArithmeticI32x4Reg,
+            &["xmm9", "xmm13"],
+            &[
+                0x66, 0x45, 0x0f, 0x6f, 0xe9, 0x66, 0x41, 0x0f, 0x72, 0xe5, 0x18,
+            ],
+        ),
+        (
+            Kind::PackedSllI32x8Reg { count: 16 },
+            Family::PackedSllI32x8Reg,
+            &["ymm1", "ymm2"],
+            &[0xc5, 0xed, 0x72, 0xf1, 0x10],
+        ),
+        (
+            Kind::PackedSllI32x8Reg { count: 24 },
+            Family::PackedSllI32x8Reg,
+            &["ymm9", "ymm13"],
+            &[0xc4, 0xc1, 0x15, 0x72, 0xf1, 0x18],
+        ),
+        (
+            Kind::PackedSraI32x8Reg { count: 24 },
+            Family::PackedSraI32x8Reg,
+            &["ymm13", "ymm9"],
+            &[0xc4, 0xc1, 0x35, 0x72, 0xe5, 0x18],
+        ),
+        (
             Kind::PackedBroadcastGpr256 { lane_bytes: 1 },
             Family::PackedBroadcastGpr256,
             &["rdi", "ymm0"],
@@ -1403,19 +1482,19 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             Kind::PackedShiftLeftU32x4Reg { count: 0 },
             Family::PackedShiftLeftU32x4Reg,
             &["xmm1", "xmm0"],
-            &[0xc5, 0xf9, 0x72, 0xf1, 0x00],
+            &[0x66, 0x0f, 0x6f, 0xc1, 0x66, 0x0f, 0x72, 0xf0, 0x00],
         ),
         (
             Kind::PackedShiftLeftU32x4Reg { count: 31 },
             Family::PackedShiftLeftU32x4Reg,
             &["xmm1", "xmm0"],
-            &[0xc5, 0xf9, 0x72, 0xf1, 0x1f],
+            &[0x66, 0x0f, 0x6f, 0xc1, 0x66, 0x0f, 0x72, 0xf0, 0x1f],
         ),
         (
             Kind::PackedShiftRightArithmeticI32x4Reg { count: 0 },
             Family::PackedShiftRightArithmeticI32x4Reg,
             &["xmm1", "xmm0"],
-            &[0xc5, 0xf9, 0x72, 0xe1, 0x00],
+            &[0x66, 0x0f, 0x6f, 0xc1, 0x66, 0x0f, 0x72, 0xe0, 0x00],
         ),
         (
             Kind::PackedShiftRightLogicalU32x4Reg { count: 0 },
@@ -1427,7 +1506,7 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             Kind::PackedShiftRightArithmeticI32x4Reg { count: 31 },
             Family::PackedShiftRightArithmeticI32x4Reg,
             &["xmm1", "xmm0"],
-            &[0xc5, 0xf9, 0x72, 0xe1, 0x1f],
+            &[0x66, 0x0f, 0x6f, 0xc1, 0x66, 0x0f, 0x72, 0xe0, 0x1f],
         ),
         (
             Kind::PackedShiftRightLogicalU32x4Reg { count: 31 },

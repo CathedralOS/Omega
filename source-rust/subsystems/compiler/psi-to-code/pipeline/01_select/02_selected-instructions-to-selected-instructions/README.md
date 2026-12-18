@@ -16,8 +16,12 @@ A signed conversion helper can become a sign extension after inlining
 and packed promotion. When selection allowed automatic vectorization,
 promotion checks those newly exposed maps with the same
 [counted-loop analysis](../../../representations/selected-instructions/analyses/src/auto_vectorize.rs)
-used in instruction selection. AArch64 can process four words at a time
-after proving the two indexed fields disjoint across the full loop.
+used in instruction selection. Once it proves the two indexed fields
+disjoint across the full loop, it can process four words on AArch64
+and x86-64, or eight words when the deployment guarantees AVX2.
+The [x86 width decision](../../../representations/selected-instructions/analyses/src/auto_vectorize/x86.rs)
+uses the selected program's deployment features. SSE2 covers the basic
+integer operations. A doubleword multiply also requires SSE4.1.
 The scalar loop handles the tail and any case without that proof.
 
 After if-conversion, the
@@ -33,13 +37,19 @@ before starting the next batch. The running total receives each batch sum once.
 The same pass recognizes a wrapping 32-bit to 16-bit store with an
 optional invariant left shift. It traces each inlined pointer back to a
 distinct caller parameter and checks that the destination is exclusive.
-The vector loop indexes groups of four from the initial element, scaling
-one counter by 16 for the load and 8 for the store. Narrowing before the
+AArch64 indexes groups of four from the initial element, scaling one
+counter by 16 for the load and 8 for the store. On x86-64 the counter
+stays in elements. Each address uses a scale of four for the load or
+two for the store. The AVX2 path sign-extends the retained 16 bits
+before packing and restores the original lane order. Narrowing before the
 shift is exact because a left shift cannot move discarded high bits
 into the low halfword. The original five-bit count is preserved, so
-counts from 16 through 31 leave a zero halfword.
+counts from 16 through 31 leave a zero halfword. The x86 scalar tail
+uses CL for variable shifts. The matcher follows copies of the masked
+count into that fixed register, and PSLLW reads the unsigned count
+from the low quadword of one XMM register.
 
-For signed word loads, the [saturation matcher](../../../representations/selected-instructions/analyses/src/auto_vectorize/saturating.rs)
+On AArch64, for signed word loads, the [saturation matcher](../../../representations/selected-instructions/analyses/src/auto_vectorize/saturating.rs)
 checks both signed comparisons and both selected endpoints. A clamp to
 [-32768, 32767] narrows four words to four signed halfwords. A clamp to
 [0, 255] can use the same first step because every byte value survives
@@ -242,13 +252,13 @@ saving in a graph trace may leave the emitted code unchanged.
 
 ## How the selector compares encoded sizes
 
-The extractor ranks [AArch64 vector arithmetic](src/aegraph/README.md#encoded-size-and-latency) by estimated critical path or issue demand, whichever is larger, plus spill cost. Encoded size breaks ties. Scalar and x86-64 covers compare bytes before their latency and register-pressure scores. The target encoders use the [same assumed registers as the measurements](src/aegraph/measurements/byte_measurements.md). If an alternative has no price, the entire comparison omits byte costs. No alternative is discarded for lack of a price. The offline solver still chooses its own cover independently.
+The extractor ranks [AArch64 and x86-64 vector arithmetic](src/aegraph/README.md#encoded-size-and-latency) by estimated critical path or issue demand, whichever is larger, plus spill cost. Encoded size breaks ties. Scalar covers compare bytes before their latency and register-pressure scores. The target encoders use the [same assumed registers as the measurements](src/aegraph/measurements/byte_measurements.md). If an alternative has no price, the entire comparison omits byte costs. No alternative is discarded for lack of a price. The offline solver still chooses its own cover independently.
 
 A sign-extended x86-64 factor can occupy the immediate field of a multiply. For example, multiplying by 48 costs four bytes in this form. A register multiply costs seven bytes with the assumed distinct low registers, plus five bytes if it alone needs the constant. A shifted add followed by a shift costs eleven bytes. When another output needs 48, the immediate product still costs four bytes, but its plan must also pay for that output. The graph keeps all legal alternatives. It preserves a checked product's obligation and accepted fact only when the result and both original operands match.
 
 The tree estimate can charge a shared expression twice. A second estimate assumes all potentially shared expressions are available. The selector scores both complete schedules and then tries reuse of only the values in the better schedule. For example, reading two multiply inputs again in an Arm64 multiply-add can require saving them across an earlier output. An add using their existing product can avoid those saves. These estimates propose plans and do not guarantee a minimum.
 
-The last comparison prices the original and proposed sequences after placement, with copies and preserved inputs included. AArch64 regions made entirely of vector instructions compare their estimated bottlenecks first. Only the winning sequence publishes new registers and instruction IDs. The model estimates register pressure before final register assignment, coalescing and spill insertion.
+The last comparison prices the original and proposed sequences after placement, with copies and preserved inputs included. AArch64 and x86-64 regions made entirely of eligible vector instructions compare their estimated bottlenecks first. Only the winning sequence publishes new registers and instruction IDs. The model estimates register pressure before final register assignment, coalescing and spill insertion.
 
 ## Checking which instructions reached the graph
 

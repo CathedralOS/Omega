@@ -100,6 +100,101 @@ fn project(short_input: bool) -> TemporaryDirectory {
     project_source(&fixture_source(short_input))
 }
 
+#[test]
+fn counted_integer_maps_follow_x86_deployment() {
+    const BUILD: &str = include_str!("../../fixtures/simd/positive/auto_vectorize_x86/build.omg");
+    const SOURCE: &str = include_str!("../../fixtures/simd/positive/auto_vectorize_x86/main.omg");
+    for wide in [false, true] {
+        let scratch = observations::project::stage(
+            "counted-integer-maps",
+            &[("build.omg", BUILD), ("main.omg", SOURCE)],
+        );
+        let profile: &[&str] = if wide { &["--profile", "avx2"] } else { &[] };
+        let mut build = vec![
+            "build",
+            "--offline",
+            "--every-validator",
+            "--build-dir",
+            "images",
+        ];
+        build.extend_from_slice(profile);
+        for target in ["linux_x86_64", "macos_x86_64", "windows_x86_64"] {
+            build.extend(["--target", target]);
+        }
+        let (output, report) = observations::run(&scratch, &build, &["build.omg"]);
+        assert!(output.status.success(), "{report}");
+
+        #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+        {
+            let assembly =
+                disassemble_linux_x86_64(&scratch.path().join("images/linux_x86_64/omega-program"));
+            let expected: &[&str] = if wide {
+                &[
+                    "vpbroadcastd",
+                    "vpbroadcastw",
+                    "vpbroadcastb",
+                    "vpmulld",
+                    "vpmullw",
+                    "vpaddb",
+                    "vpslld",
+                    "vpsrad",
+                    "vpackssdw",
+                    "vpermq",
+                    "psllw",
+                ]
+            } else {
+                &[
+                    "pshufd", "pmulld", "pmullw", "paddb", "pslld", "psrad", "psllw",
+                ]
+            };
+            for &mnemonic in expected {
+                let register = if wide && mnemonic.starts_with('v') {
+                    "ymm"
+                } else {
+                    "xmm"
+                };
+                assert!(
+                    assembly.lines().any(|line| {
+                        line.contains(register)
+                            && line.split_ascii_whitespace().any(|token| token == mnemonic)
+                    }),
+                    "missing {mnemonic} with {register} operands in {assembly}"
+                );
+            }
+        }
+        #[cfg(target_arch = "x86_64")]
+        let native = if wide {
+            std::is_x86_feature_detected!("avx2")
+        } else {
+            std::is_x86_feature_detected!("sse4.1")
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let native = false;
+        let host = format!("{}_x86_64", std::env::consts::OS);
+        let mut tests = if native {
+            vec!["build", "--compare-tests", "--target", host.as_str()]
+        } else {
+            vec!["run", "--tests", "--target", "linux_x86_64"]
+        };
+        tests.extend_from_slice(profile);
+        let (output, report) = observations::run(&scratch, &tests, &["build.omg"]);
+        assert!(output.status.success(), "{report}");
+        let expected = if native {
+            "native/Psi comparison agrees"
+        } else {
+            "passed on Psi interpreter"
+        };
+        for name in ["maps_and_tails", "shifted_stores"] {
+            assert!(
+                report
+                    .lines()
+                    .any(|line| line.contains(name) && line.contains(expected)),
+                "{report}"
+            );
+        }
+    }
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn packed_rows_keep_resident_and_copied_slice_descriptors() {

@@ -1355,8 +1355,8 @@ pub(crate) fn select_function(
             &mut fact_tracking.canonical_registers,
         )?;
     }
-    // Selection's x86 packed memory forms emit VEX, which the hosted
-    // x86 baseline does not promise. Hosted AArch64 profiles guarantee NEON.
+    // Straight-line packing still assumes NEON. Counted loops below choose
+    // a legal integer form from the deployment's instruction set.
     let has_neon = matches!(
         input.plan().profile.and_then(target::target_profile_baseline_features),
         Some(target::TargetBaselineFeatures::Aarch64(features)) if features.contains(target::Aarch64TargetFeature::Neon)
@@ -1377,7 +1377,10 @@ pub(crate) fn select_function(
             source.structural.as_ref(),
             LoopPass::Selection {
                 allow_vector128_copy: input.allow_vector128_copy,
-                has_neon,
+                isa: selected_instruction_analyses::auto_vectorize::LoopIsa::for_target(
+                    input.plan().profile,
+                    input.x86_deployment_features,
+                ),
             },
             constraints,
             catalog,

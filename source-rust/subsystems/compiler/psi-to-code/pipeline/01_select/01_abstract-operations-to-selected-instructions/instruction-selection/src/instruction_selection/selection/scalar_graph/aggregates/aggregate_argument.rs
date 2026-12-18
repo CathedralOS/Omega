@@ -771,7 +771,7 @@ pub(crate) fn transport(
                 )?;
                 let shifted =
                     super::super::structural_case::register(builder, place, offset, 64, false)?;
-                builder.emit(
+                builder.emit_integer(
                     selected_instructions::SelectedInstructionKind::WrappingShiftRightU64,
                     builder.constraints.keys.shift_i64,
                     &[input, count, shifted],

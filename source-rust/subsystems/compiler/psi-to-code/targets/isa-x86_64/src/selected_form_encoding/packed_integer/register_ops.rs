@@ -6,6 +6,56 @@ use super::{
     signed_word_distance, table_lookup_2_u8x16_seq, table_selectors, width_changes,
 };
 use calling_conventions::MachineRegister;
+use selected_instructions::instructions::SseIntegerOp;
+
+fn sse_binary(operation: SseIntegerOp, destination_xmm: u8, source_xmm: u8) -> Insn {
+    match operation {
+        SseIntegerOp::AddBytes => Insn::AddBytes {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::SubBytes => Insn::SubBytes {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::AddWords => Insn::AddWords {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::SubWords => Insn::SubWords {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MulLowWords => Insn::MulLowWords {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::AddDoublewords => Insn::AddDoublewords {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::SubDoublewords => Insn::SubDoublewords {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::MulLowDoublewords => Insn::MulLowDoublewords {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::And => Insn::BitwiseAndPacked {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::Or => Insn::BitwiseOrPacked {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::Xor => Insn::XorPacked {
+            destination_xmm,
+            source_xmm,
+        },
+    }
+}
 
 pub(super) fn spec(
     physical: &ValidatedPhysicalRegisterModel,
@@ -743,21 +793,17 @@ pub(super) fn spec(
             spec.clobbers = CLOBBERS;
             Ok(spec)
         }
-        Kind::PackedLoad128 { byte_offset }
-        | Kind::PackedLoad64ZeroExtend { byte_offset }
+        Kind::PackedLoad64ZeroExtend { byte_offset }
         | Kind::PackedLoad32ZeroExtend { byte_offset }
-        | Kind::PackedStore128 { byte_offset }
         | Kind::PackedStore64 { byte_offset }
         | Kind::PackedStore32 { byte_offset } => {
             let (family, byte_count, is_load) = match kind {
-                Kind::PackedLoad128 { .. } => (Family::PackedLoad128, 16_u16, true),
                 Kind::PackedLoad64ZeroExtend { .. } => {
                     (Family::PackedLoad64ZeroExtend, 8_u16, true)
                 }
                 Kind::PackedLoad32ZeroExtend { .. } => {
                     (Family::PackedLoad32ZeroExtend, 4_u16, true)
                 }
-                Kind::PackedStore128 { .. } => (Family::PackedStore128, 16_u16, false),
                 Kind::PackedStore64 { .. } => (Family::PackedStore64, 8_u16, false),
                 _ => (Family::PackedStore32, 4_u16, false),
             };
@@ -769,11 +815,6 @@ pub(super) fn spec(
             let xmm = resolve_xmm(physical, vec_id)?;
             let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
             let insn = match (is_load, byte_count) {
-                (true, 16) => Insn::VmovdquLoad {
-                    destination_xmm: xmm,
-                    base,
-                    disp,
-                },
                 (true, 8) => Insn::VmovqLoad {
                     destination_xmm: xmm,
                     base,
@@ -783,11 +824,6 @@ pub(super) fn spec(
                     destination_xmm: xmm,
                     base,
                     disp,
-                },
-                (false, 16) => Insn::VmovdquStore {
-                    base,
-                    disp,
-                    source_xmm: xmm,
                 },
                 (false, 8) => Insn::VmovqStore {
                     base,
@@ -847,7 +883,7 @@ pub(super) fn spec(
                 return Err(Error::OperandCountMismatch);
             };
             Ok(pure_spec(
-                vec![Insn::VmovqFromGpr {
+                vec![Insn::MoveQuadFromGpr {
                     destination_xmm: resolve_xmm(physical, dst_id)?,
                     source_gpr: resolve_gpr(physical, src_id)?,
                 }],
@@ -860,74 +896,46 @@ pub(super) fn spec(
             half_width,
         } => {
             check_alt(physical, alternative, Family::PackedBroadcastGpr)?;
-            let &[src_id, dst_id] = operands else {
+            let &[source, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let src = resolve_gpr(physical, src_id)?;
-            let dst = resolve_xmm(physical, dst_id)?;
-            let insns = match (lane_bytes, half_width) {
-                (1, _) => vec![
-                    Insn::VmovqFromGpr {
-                        destination_xmm: dst,
-                        source_gpr: src,
-                    },
-                    Insn::Vpunpcklbw {
-                        destination_xmm: dst,
-                        left_xmm: dst,
-                        right_xmm: dst,
-                    },
-                    Insn::Vpunpcklwd {
-                        destination_xmm: dst,
-                        left_xmm: dst,
-                        right_xmm: dst,
-                    },
-                    Insn::Vpshufd {
-                        destination_xmm: dst,
-                        source_xmm: dst,
-                        control: 0x00,
-                    },
-                ],
-                (2, _) => vec![
-                    Insn::VmovqFromGpr {
-                        destination_xmm: dst,
-                        source_gpr: src,
-                    },
-                    Insn::Vpunpcklwd {
-                        destination_xmm: dst,
-                        left_xmm: dst,
-                        right_xmm: dst,
-                    },
-                    Insn::Vpshufd {
-                        destination_xmm: dst,
-                        source_xmm: dst,
-                        control: 0x00,
-                    },
-                ],
-                (4, _) => vec![
-                    Insn::VmovqFromGpr {
-                        destination_xmm: dst,
-                        source_gpr: src,
-                    },
-                    Insn::Vpshufd {
-                        destination_xmm: dst,
-                        source_xmm: dst,
-                        control: 0x00,
-                    },
-                ],
-                (8, false) => vec![
-                    Insn::VmovqFromGpr {
-                        destination_xmm: dst,
-                        source_gpr: src,
-                    },
-                    Insn::Vpunpcklqdq {
-                        destination_xmm: dst,
-                        left_xmm: dst,
-                        right_xmm: dst,
-                    },
-                ],
-                _ => return Err(Error::MalformedEncoding),
-            };
-            Ok(pure_spec(insns, operands, 1))
+            let source_gpr = resolve_gpr(physical, source)?;
+            let destination_xmm = resolve_xmm(physical, destination)?;
+            if !matches!((lane_bytes, half_width), (1 | 2 | 4, _) | (8, false)) {
+                return Err(Error::MalformedEncoding);
+            }
+            let mut instructions = Vec::with_capacity(4);
+            instructions.push(Insn::MoveQuadFromGpr {
+                destination_xmm,
+                source_gpr,
+            });
+            // Duplicate a byte or word until the low dword is a complete tile.
+            // Shuffling that dword ignores all higher bits of the source GPR.
+            if lane_bytes == 1 {
+                instructions.push(Insn::UnpackLowBytes {
+                    destination_xmm,
+                    source_xmm: destination_xmm,
+                });
+            }
+            if lane_bytes <= 2 {
+                instructions.push(Insn::UnpackLowWords {
+                    destination_xmm,
+                    source_xmm: destination_xmm,
+                });
+            }
+            instructions.push(if lane_bytes == 8 {
+                Insn::UnpackLowQuadwords {
+                    destination_xmm,
+                    source_xmm: destination_xmm,
+                }
+            } else {
+                Insn::ShuffleDoublewords {
+                    destination_xmm,
+                    source_xmm: destination_xmm,
+                    control: 0,
+                }
+            });
+            Ok(pure_spec(instructions, operands, 1))
         }
         Kind::PackedToGpr64 => {
             check_alt(physical, alternative, Family::PackedToGpr64)?;
@@ -2053,6 +2061,71 @@ pub(super) fn spec(
             ];
             Ok(spec)
         }
+        Kind::PackedSseBinary128Reg { .. } | Kind::PackedShiftLeftUniformI16x8Reg => {
+            let family = if matches!(kind, Kind::PackedSseBinary128Reg { .. }) {
+                Family::PackedSseBinary128Reg
+            } else {
+                Family::PackedShiftLeftUniformI16x8Reg
+            };
+            check_alt(physical, alternative, family)?;
+            let &[left, right, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if destination != left {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let destination_xmm = resolve_xmm(physical, destination)?;
+            let source_xmm = resolve_xmm(physical, right)?;
+            let instruction = if let Kind::PackedSseBinary128Reg { operation } = kind {
+                sse_binary(operation, destination_xmm, source_xmm)
+            } else {
+                Insn::ShiftLeftWordsUniform {
+                    destination_xmm,
+                    count_xmm: source_xmm,
+                }
+            };
+            Ok(pure_spec(vec![instruction], operands, 2))
+        }
+        Kind::PackedNarrowI32x4ToI16x4WrappingReg => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedNarrowI32x4ToI16x4WrappingReg,
+            )?;
+            let &[source, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_xmm = resolve_xmm(physical, source)?;
+            let destination_xmm = resolve_xmm(physical, destination)?;
+            // Keep the even words in each half, then the even doublewords.
+            // MOVQ clears the upper half as required by the narrow result.
+            // No arithmetic conversion can saturate an out-of-range input.
+            Ok(pure_spec(
+                vec![
+                    Insn::ShuffleLowWords {
+                        destination_xmm,
+                        source_xmm,
+                        control: 0x88,
+                    },
+                    Insn::ShuffleHighWords {
+                        destination_xmm,
+                        source_xmm: destination_xmm,
+                        control: 0x88,
+                    },
+                    Insn::ShuffleDoublewords {
+                        destination_xmm,
+                        source_xmm: destination_xmm,
+                        control: 0x88,
+                    },
+                    Insn::CopyLowQuadZeroExtend {
+                        destination_xmm,
+                        source_xmm: destination_xmm,
+                    },
+                ],
+                operands,
+                1,
+            ))
+        }
         Kind::PackedShiftLanesI16x8Reg | Kind::PackedShiftLanesU16x8Reg => {
             let signed = matches!(kind, Kind::PackedShiftLanesI16x8Reg);
             let fam = if signed {
@@ -2669,22 +2742,20 @@ pub(super) fn spec(
         }
         Kind::PackedCopy128Reg => {
             check_alt(physical, alternative, Family::PackedCopy128Reg)?;
-            let &[src_id, dst_id] = operands else {
+            let &[source, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (s, d) = (
-                resolve_xmm(physical, src_id)?,
-                resolve_xmm(physical, dst_id)?,
-            );
-            let insns = if d == s {
+            let source_xmm = resolve_xmm(physical, source)?;
+            let destination_xmm = resolve_xmm(physical, destination)?;
+            let instructions = if destination_xmm == source_xmm {
                 Vec::new()
             } else {
-                vec![Insn::VmovapsReg {
-                    destination_xmm: d,
-                    source_xmm: s,
+                vec![Insn::CopyPacked {
+                    destination_xmm,
+                    source_xmm,
                 }]
             };
-            Ok(pure_spec(insns, operands, 1))
+            Ok(pure_spec(instructions, operands, 1))
         }
         _ => Err(Error::EncodedFormMismatch),
     }

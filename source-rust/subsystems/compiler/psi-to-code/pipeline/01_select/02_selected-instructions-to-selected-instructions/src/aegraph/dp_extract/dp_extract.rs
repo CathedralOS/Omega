@@ -1,7 +1,7 @@
 /*
   Bottom-up Sethi-Ullman register-pressure-aware DP extractor over `AeGraph`.
 
-  AArch64 vector alternatives compete on the greater of critical path and
+  AArch64 and x86-64 vector alternatives compete on the greater of critical path and
   issue demand, plus a spill estimate. Other alternatives keep size first.
   Shared subgraphs can change the result, so compare complete schedules too.
 
@@ -138,10 +138,10 @@ impl IsaCostTable {
     /// - 3-cycle `imul`; 2-cycle `cmovcc`; no scalar `madd`/`msub`.
     /// - 2-cycle int SIMD ALU, 3-cycle FP SIMD add/sub, 4-cycle FP SIMD mul/FMA.
     pub(crate) const X86_64_ZEN4_SKYLAKE: Self = Self {
-        gpr_reg_budget: 12,
-        vec_reg_budget: 14,
-        gpr_spill_penalty_per_reg: 6,
-        vec_spill_penalty_per_reg: 7,
+        gpr_reg_budget: RegisterBudget::ZEN4_SKYLAKE.gpr,
+        vec_reg_budget: RegisterBudget::ZEN4_SKYLAKE.vector,
+        gpr_spill_penalty_per_reg: RegisterBudget::ZEN4_SKYLAKE.gpr_spill_cycles,
+        vec_spill_penalty_per_reg: RegisterBudget::ZEN4_SKYLAKE.vector_spill_cycles,
         alu: OpCost::new(1, 1),
         shift_bitwise: OpCost::new(1, 2),
         shifted_alu: OpCost::new(2, 4),
@@ -151,9 +151,14 @@ impl IsaCostTable {
         msub: OpCost::new(4, 4),
         select: OpCost::new(2, 2),
         vec_zero: OpCost::new(1, 1),
-        vec_int_alu: OpCost::new(2, 2),
-        vec_int_mul: OpCost::new(3, 4),
-        vec_int_fma: OpCost::new(4, 4),
+        vec_int_alu: OpCost::X86_VECTOR_ALU,
+        vec_int_mul: OpCost::X86_VECTOR_MUL,
+        // Existing i16x8 multiply-accumulate rows expand to VPMULLW
+        // followed by VPADDW or VPSUBW. Charge both instructions.
+        vec_int_fma: OpCost::new(
+            OpCost::X86_VECTOR_MUL.latency + OpCost::X86_VECTOR_ALU.latency,
+            OpCost::X86_VECTOR_MUL.recip_throughput_q4 + OpCost::X86_VECTOR_ALU.recip_throughput_q4,
+        ),
         vec_fp_alu: OpCost::new(3, 2),
         vec_fp_mul: OpCost::new(4, 2),
         vec_fp_fma: OpCost::new(4, 2),
@@ -229,6 +234,10 @@ pub(crate) struct TargetCostModel {
 }
 
 impl TargetCostModel {
+    pub(super) const fn prices_simd(&self) -> bool {
+        matches!(self.arch, Architecture::Aarch64 | Architecture::X86_64)
+    }
+
     fn register_budget(&self) -> RegisterBudget {
         RegisterBudget {
             gpr: self.target_reg_budget,
@@ -352,7 +361,7 @@ impl TargetCostModel {
 }
 
 /// Lexicographic schedule order. A zero first component preserves the
-/// existing encoded-size objective outside AArch64 SIMD.
+/// existing encoded-size objective outside SIMD regions.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct ForestScore {
     bottleneck_q4: u32,
@@ -858,8 +867,7 @@ impl DpExtraction {
                     u64::from(prices[nid.0 as usize])
                 };
                 let op_cost = model.node_cost(node);
-                let vector =
-                    model.arch == Architecture::Aarch64 && node.reg_class() == RegFileClass::Vec128;
+                let vector = model.prices_simd() && node.reg_class() == RegFileClass::Vec128;
                 let mut cycle_cost = op_cost.latency;
                 let mut literal_reads = 0u8;
                 let mut throughput_q4 = u32::from(op_cost.recip_throughput_q4);

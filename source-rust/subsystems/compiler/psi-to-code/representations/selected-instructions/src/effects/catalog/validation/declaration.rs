@@ -320,6 +320,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
         | MachineSemanticKind::PackedLoad128Indexed
+        | MachineSemanticKind::PackedLoad256Indexed
         | MachineSemanticKind::PackedLoad128Pair
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
         | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs => {
@@ -332,6 +333,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore32
         | MachineSemanticKind::PackedStore32Indexed
         | MachineSemanticKind::PackedStore128Indexed
+        | MachineSemanticKind::PackedStore256Indexed
         | MachineSemanticKind::PackedStore64Indexed
         | MachineSemanticKind::PackedStore128Pair
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
@@ -593,9 +595,11 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore32
         | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
         | MachineSemanticKind::PackedLoad128Indexed
+        | MachineSemanticKind::PackedLoad256Indexed
         | MachineSemanticKind::PackedLoad128Pair
         | MachineSemanticKind::PackedStore32Indexed
         | MachineSemanticKind::PackedStore128Indexed
+        | MachineSemanticKind::PackedStore256Indexed
         | MachineSemanticKind::PackedStore64Indexed
         | MachineSemanticKind::PackedStore128Pair
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs

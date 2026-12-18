@@ -89,6 +89,45 @@ fn each_register_and_base_round_trips_without_aliasing() {
     for first in 0..16 {
         for second in 0..16 {
             for instruction in [
+                MoveQuadFromGpr {
+                    destination_xmm: first,
+                    source_gpr: second,
+                },
+                CopyPacked {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                CopyLowQuadZeroExtend {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                ShuffleLowWords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                    control: 0x88,
+                },
+                ShuffleHighWords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                    control: 0x88,
+                },
+                ShuffleDoublewords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                    control: 0,
+                },
+                ShiftLeftWordsUniform {
+                    destination_xmm: first,
+                    count_xmm: second,
+                },
+                SubDoublewords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                MulLowDoublewords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
                 LoadUnaligned {
                     destination_xmm: first,
                     base: second,
@@ -987,6 +1026,15 @@ fn u32x4_shift_and_or_instructions_round_trip() {
     );
     for invalid in [
         ShiftLeftDoublewords { xmm: 0, count: 32 },
+        ShiftRightArithmeticDoublewords { xmm: 0, count: 32 },
+        MoveQuadFromGpr {
+            destination_xmm: 16,
+            source_gpr: 0,
+        },
+        ShiftLeftWordsUniform {
+            destination_xmm: 1,
+            count_xmm: 16,
+        },
         ShiftRightLogicalDoublewords { xmm: 0, count: 32 },
         ShiftRightLogicalWords { xmm: 0, count: 16 },
         ShiftLeftQuadwords { xmm: 0, count: 64 },
@@ -1049,6 +1097,7 @@ fn u32x4_shift_and_or_instructions_round_trip() {
                         source_xmm: r1,
                     },
                     ShiftLeftDoublewords { xmm: r0, count },
+                    ShiftRightArithmeticDoublewords { xmm: r0, count },
                     ShiftRightLogicalDoublewords { xmm: r0, count },
                     Vpaddd {
                         destination_xmm: r0,

@@ -2573,59 +2573,179 @@ fn build_validated(
     })
 }
 
-fn encode_indexed_vector(
-    physical: &ValidatedPhysicalRegisterModel,
-    operands: &[RegisterViewId],
+struct VectorTransfer {
+    family: Family,
     is_load: bool,
     byte_count: u16,
-    vex_pp: u8,
-    opcode: u8,
-    scale_shift: u8,
+    index_scale: Option<u8>,
     byte_offset: i32,
+}
+
+impl VectorTransfer {
+    fn for_kind(kind: Kind) -> Result<Option<Self>, Error> {
+        let (family, is_load, byte_count, index_scale, byte_offset) = match kind {
+            Kind::PackedLoad128 { byte_offset } | Kind::PackedStore128 { byte_offset } => {
+                let is_load = matches!(kind, Kind::PackedLoad128 { .. });
+                let family = if is_load {
+                    Family::PackedLoad128
+                } else {
+                    Family::PackedStore128
+                };
+                let offset = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+                (family, is_load, 16, None, offset)
+            }
+            Kind::PackedLoad32ZeroExtendIndexed => {
+                (Family::PackedLoad32ZeroExtendIndexed, true, 4, Some(4), 0)
+            }
+            Kind::PackedStore32Indexed => (Family::PackedStore32Indexed, false, 4, Some(4), 0),
+            Kind::PackedStore64Indexed { byte_offset, scale } => (
+                Family::PackedStore64Indexed,
+                false,
+                8,
+                Some(scale),
+                byte_offset,
+            ),
+            Kind::PackedLoad128Indexed { byte_offset, scale } => (
+                Family::PackedLoad128Indexed,
+                true,
+                16,
+                Some(scale),
+                byte_offset,
+            ),
+            Kind::PackedStore128Indexed { byte_offset, scale } => (
+                Family::PackedStore128Indexed,
+                false,
+                16,
+                Some(scale),
+                byte_offset,
+            ),
+            Kind::PackedLoad256Indexed { byte_offset, scale } => (
+                Family::PackedLoad256Indexed,
+                true,
+                32,
+                Some(scale),
+                byte_offset,
+            ),
+            Kind::PackedStore256Indexed { byte_offset, scale } => (
+                Family::PackedStore256Indexed,
+                false,
+                32,
+                Some(scale),
+                byte_offset,
+            ),
+            _ => return Ok(None),
+        };
+        Ok(Some(Self {
+            family,
+            is_load,
+            byte_count,
+            index_scale,
+            byte_offset,
+        }))
+    }
+}
+
+fn encode_vector_transfer(
+    physical: &ValidatedPhysicalRegisterModel,
+    transfer: VectorTransfer,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let &[base_id, index_id, vec_id] = operands else {
-        return Err(Error::OperandCountMismatch);
+    use super::emit::{append_base_displacement, modrm, rex};
+    let VectorTransfer {
+        family,
+        is_load,
+        byte_count,
+        index_scale,
+        byte_offset,
+    } = transfer;
+    check_alt(physical, alternative, family)?;
+    let (base_id, index, vec_id) = match (index_scale, operands) {
+        (None, &[base, vector]) => (base, 0, vector),
+        (Some(scale), &[base, index, vector]) => {
+            let index = resolve_gpr(physical, index)?;
+            // The SIB no-index sentinel is RSP. R12 remains legal with REX.X or VEX.X.
+            if index == 4 || !matches!(scale, 1 | 2 | 4 | 8) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            (base, index, vector)
+        }
+        _ => return Err(Error::OperandCountMismatch),
     };
     let base = resolve_gpr(physical, base_id)?;
-    let index = resolve_gpr(physical, index_id)?;
-    let xmm = resolve_xmm(physical, vec_id)?;
-    if index == 4 {
-        return Err(Error::EncodedFormMismatch);
-    }
-    let mut bytes = Vec::with_capacity(10);
-    let r_inv = (!(xmm >> 3) & 1) << 7;
-    if index < 8 && base < 8 {
-        bytes.extend_from_slice(&[0xc5, r_inv | vex_pp]);
+    let vector = if byte_count == 32 {
+        avx2_vector256::resolve_ymm(physical, vec_id)?
     } else {
-        let x_inv = (!(index >> 3) & 1) << 6;
-        let b_inv = (!(base >> 3) & 1) << 5;
-        bytes.extend_from_slice(&[0xc4, r_inv | x_inv | b_inv | 0x01, vex_pp]);
+        resolve_xmm(physical, vec_id)?
+    };
+    let mut bytes = Vec::with_capacity(10);
+    let opcode = match byte_count {
+        4 => {
+            if is_load {
+                0x6e
+            } else {
+                0x7e
+            }
+        }
+        8 => 0xd6,
+        _ => {
+            if is_load {
+                0x6f
+            } else {
+                0x7f
+            }
+        }
+    };
+    if matches!(byte_count, 8 | 16) {
+        // MOVQ and MOVDQU must also run without AVX.
+        bytes.push(if byte_count == 8 { 0x66 } else { 0xf3 });
+        let prefix = rex(false, vector, index, base);
+        if prefix != 0x40 {
+            bytes.push(prefix);
+        }
+        bytes.push(0x0f);
+    } else {
+        // VMOVD uses VEX.128.66 and VMOVDQU uses VEX.256.F3.
+        let vex_flags = if byte_count == 4 { 0x79 } else { 0x7e };
+        let inverted_register = (!(vector >> 3) & 1) << 7;
+        if index < 8 && base < 8 {
+            bytes.extend_from_slice(&[0xc5, inverted_register | vex_flags]);
+        } else {
+            let inverted_index = (!(index >> 3) & 1) << 6;
+            let inverted_base = (!(base >> 3) & 1) << 5;
+            bytes.extend_from_slice(&[
+                0xc4,
+                inverted_register | inverted_index | inverted_base | 0x01,
+                vex_flags,
+            ]);
+        }
     }
     bytes.push(opcode);
-    let (mod_bits, disp_kind) = if byte_offset == 0 && (base & 7) != 5 {
-        (0x00_u8, 0_u8)
-    } else if i8::try_from(byte_offset).is_ok() {
-        (0x40_u8, 1_u8)
+    if let Some(scale) = index_scale {
+        let mode = if byte_offset == 0 && (base & 7) != 5 {
+            0
+        } else if i8::try_from(byte_offset).is_ok() {
+            1
+        } else {
+            2
+        };
+        bytes.push(modrm(mode, vector, 4));
+        bytes.push(((scale.trailing_zeros() as u8) << 6) | ((index & 7) << 3) | (base & 7));
+        match mode {
+            1 => bytes.push(byte_offset as i8 as u8),
+            2 => bytes.extend_from_slice(&byte_offset.to_le_bytes()),
+            _ => {}
+        }
     } else {
-        (0x80_u8, 4_u8)
-    };
-    bytes.push(mod_bits | ((xmm & 7) << 3) | 4);
-    bytes.push((scale_shift << 6) | ((index & 7) << 3) | (base & 7));
-    match disp_kind {
-        1 => bytes.push(byte_offset as i8 as u8),
-        4 => bytes.extend_from_slice(&byte_offset.to_le_bytes()),
-        _ => {}
+        append_base_displacement(&mut bytes, vector, base, byte_offset);
     }
+    let inputs = operands.len() - usize::from(is_load);
     let spec = PackedSpec {
         instructions: Vec::new(),
-        reads: if is_load {
-            vec![base_id, index_id]
-        } else {
-            vec![base_id, index_id, vec_id]
-        },
-        writes: if is_load { vec![vec_id] } else { Vec::new() },
-        ext_reads: if is_load { vec![0, 1] } else { vec![0, 1, 2] },
-        ext_writes: if is_load { vec![2] } else { Vec::new() },
+        reads: operands[..inputs].to_vec(),
+        writes: operands[inputs..].to_vec(),
+        ext_reads: (0..inputs as u16).collect(),
+        ext_writes: (inputs as u16..operands.len() as u16).collect(),
         clobbers: &[],
         memory: if is_load {
             MemEff::PackedVectorLoadBytesV1 {
@@ -2643,71 +2763,6 @@ fn encode_indexed_vector(
     build_validated(physical, spec, bytes)
 }
 
-fn encode_indexed32(
-    physical: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    alternative: MachineAlternativeKey,
-    operands: &[RegisterViewId],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let is_load = match kind {
-        Kind::PackedLoad32ZeroExtendIndexed => {
-            check_alt(physical, alternative, Family::PackedLoad32ZeroExtendIndexed)?;
-            true
-        }
-        Kind::PackedStore32Indexed => {
-            check_alt(physical, alternative, Family::PackedStore32Indexed)?;
-            false
-        }
-        _ => return Err(Error::EncodedFormMismatch),
-    };
-    encode_indexed_vector(
-        physical,
-        operands,
-        is_load,
-        4,
-        0x79,
-        if is_load { 0x6e } else { 0x7e },
-        2,
-        0,
-    )
-}
-
-fn encode_indexed128(
-    physical: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    alternative: MachineAlternativeKey,
-    operands: &[RegisterViewId],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (is_load, byte_offset, scale) = match kind {
-        Kind::PackedLoad128Indexed { byte_offset, scale } => {
-            check_alt(physical, alternative, Family::PackedLoad128Indexed)?;
-            (true, byte_offset, scale)
-        }
-        Kind::PackedStore128Indexed { byte_offset, scale } => {
-            check_alt(physical, alternative, Family::PackedStore128Indexed)?;
-            (false, byte_offset, scale)
-        }
-        _ => return Err(Error::EncodedFormMismatch),
-    };
-    let scale_shift: u8 = match scale {
-        1 => 0,
-        2 => 1,
-        4 => 2,
-        8 => 3,
-        _ => return Err(Error::EncodedFormMismatch),
-    };
-    encode_indexed_vector(
-        physical,
-        operands,
-        is_load,
-        16,
-        0x7a,
-        if is_load { 0x6f } else { 0x7f },
-        scale_shift,
-        byte_offset,
-    )
-}
-
 pub(super) fn encode(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
@@ -2717,17 +2772,8 @@ pub(super) fn encode(
     if avx2_vector256::handles(kind) {
         return avx2_vector256::encode(physical, kind, alternative, operands);
     }
-    if matches!(
-        kind,
-        Kind::PackedLoad32ZeroExtendIndexed | Kind::PackedStore32Indexed
-    ) {
-        return encode_indexed32(physical, kind, alternative, operands);
-    }
-    if matches!(
-        kind,
-        Kind::PackedLoad128Indexed { .. } | Kind::PackedStore128Indexed { .. }
-    ) {
-        return encode_indexed128(physical, kind, alternative, operands);
+    if let Some(transfer) = VectorTransfer::for_kind(kind)? {
+        return encode_vector_transfer(physical, transfer, alternative, operands);
     }
     let spec = spec(physical, kind, alternative, operands)?;
     let bytes = encode_spec(&spec)?;
@@ -2744,21 +2790,8 @@ pub(super) fn validate(
     if avx2_vector256::handles(kind) {
         return avx2_vector256::validate(physical, kind, alternative, operands, bytes);
     }
-    if matches!(
-        kind,
-        Kind::PackedLoad32ZeroExtendIndexed | Kind::PackedStore32Indexed
-    ) {
-        let expected = encode_indexed32(physical, kind, alternative, operands)?;
-        if bytes != expected.bytes() {
-            return Err(Error::EncodedFormMismatch);
-        }
-        return Ok(expected);
-    }
-    if matches!(
-        kind,
-        Kind::PackedLoad128Indexed { .. } | Kind::PackedStore128Indexed { .. }
-    ) {
-        let expected = encode_indexed128(physical, kind, alternative, operands)?;
+    if let Some(transfer) = VectorTransfer::for_kind(kind)? {
+        let expected = encode_vector_transfer(physical, transfer, alternative, operands)?;
         if bytes != expected.bytes() {
             return Err(Error::EncodedFormMismatch);
         }
