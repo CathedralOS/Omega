@@ -742,6 +742,14 @@ machine copy_spans(
     }
 }
 
+machine span_less_than(
+    pool: @[u8],
+    left: TextSpan,
+    right: TextSpan
+) -> bool {
+    compare_spans(pool, left, right) == 1u8
+}
+
 machine sort_spans_if_needed(
     pool: @[u8],
     items: @mutable [TextSpan],
@@ -750,54 +758,124 @@ machine sort_spans_if_needed(
     requires len <= items.length
 {
     transition len > 1u64 {
-        true -> sort_spans_insertion(pool, items, len, 1u64),
+        true -> {
+            let last_parent: u64 = (len - 2u64) / 2u64;
+            build_spans_max_heap(pool, items, len, last_parent);
+            drain_spans_max_heap(pool, items, len);
+        },
         false -> {}
     }
 }
 
-machine sort_spans_insertion(
+machine build_spans_max_heap(
     pool: @[u8],
     items: @mutable [TextSpan],
-    len: u64,
-    idx: u64
+    heap_size: u64,
+    parent_index: u64
 )
-    requires len <= items.length
-    requires idx <= len
-    terminates by len - idx
+    requires heap_size <= items.length
+    requires parent_index < heap_size
+    terminates by parent_index
 {
-    transition idx == len {
+    sift_spans_heap_down(pool, items, heap_size, parent_index, 64u64);
+    transition parent_index == 0u64 {
+        true -> {},
+        false -> build_spans_max_heap(pool, items, heap_size, parent_index - 1u64)
+    }
+}
+
+machine drain_spans_max_heap(
+    pool: @[u8],
+    items: @mutable [TextSpan],
+    remaining_size: u64
+)
+    requires remaining_size <= items.length
+    terminates by remaining_size
+{
+    transition remaining_size <= 1u64 {
         true -> {},
         false -> {
-            let key: TextSpan = items[idx];
-            sift_span_left(pool, items, idx, key);
-            sort_spans_insertion(pool, items, len, idx + 1u64)
+            let swap_index: u64 = remaining_size - 1u64;
+            let largest_span: TextSpan = items[0u64];
+            items[0u64] = items[swap_index];
+            items[swap_index] = largest_span;
+            sift_spans_heap_down(pool, items, swap_index, 0u64, 64u64);
+            drain_spans_max_heap(pool, items, swap_index)
         }
     }
 }
 
-machine sift_span_left(
+machine sift_spans_heap_down(
     pool: @[u8],
     items: @mutable [TextSpan],
-    pos: u64,
-    key: TextSpan
+    heap_size: u64,
+    root_index: u64,
+    remaining_depth: u64
 )
-    requires pos < items.length
-    terminates by pos
+    requires heap_size <= items.length
+    requires root_index < heap_size
+    terminates by remaining_depth
 {
-    transition pos == 0u64 {
-        true -> {
-            items[0u64] = key;
-        },
+    transition remaining_depth == 0u64 {
+        true -> {},
         false -> {
-            let prev: TextSpan = items[pos - 1u64];
-            transition compare_spans(pool, prev, key) == 2u8 {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
+                false -> {},
                 true -> {
-                    items[pos] = prev;
-                    sift_span_left(pool, items, pos - 1u64, key)
-                },
-                false -> {
-                    items[pos] = key;
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match span_less_than(pool, items[left_child], items[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        },
+                        false -> left_child
+                    };
+                    transition span_less_than(pool, items[root_index], items[largest_child]) {
+                        false -> {},
+                        true -> {
+                            let root_span: TextSpan = items[root_index];
+                            items[root_index] = items[largest_child];
+                            items[largest_child] = root_span;
+                            sift_spans_heap_down(pool, items, heap_size, largest_child, remaining_depth - 1u64)
+                        }
+                    }
                 }
+            }
+        }
+    }
+}
+
+machine has_covering_prefix_in_sorted_roster(
+    pool: @[u8],
+    roster: @[TextSpan],
+    prefix_limit: u64,
+    current: TextSpan,
+    scan_index: u64
+) -> bool
+    requires prefix_limit <= roster.length
+    requires current.offset <= pool.length
+    requires current.len <= pool.length - current.offset
+    requires scan_index <= current.len
+    terminates by current.len - scan_index
+{
+    transition scan_index == current.len {
+        true -> false,
+        false -> {
+            transition pool[current.offset + scan_index] == 47u8 && scan_index > 0u64 {
+                true -> {
+                    let ancestor_span: TextSpan = TextSpan { offset: current.offset, len: scan_index };
+                    let found_index: u64 = binary_search_span(pool, roster, 0u64, prefix_limit, ancestor_span);
+                    transition found_index < prefix_limit {
+                        true -> true,
+                        false -> has_covering_prefix_in_sorted_roster(pool, roster, prefix_limit, current, scan_index + 1u64)
+                    }
+                },
+                false -> has_covering_prefix_in_sorted_roster(pool, roster, prefix_limit, current, scan_index + 1u64)
             }
         }
     }
@@ -810,15 +888,23 @@ machine has_covering_earlier_span(
     prev_idx: u64
 ) -> bool
     requires prev_idx <= roster.length
-    terminates by prev_idx
 {
     transition prev_idx == 0u64 {
         true -> false,
         false -> {
-            let candidate: TextSpan = roster[prev_idx - 1u64];
-            transition span_covers_or_equals_dir(pool, current, candidate) {
+            transition spans_equal(pool, roster[prev_idx - 1u64], current) {
                 true -> true,
-                false -> has_covering_earlier_span(pool, roster, current, prev_idx - 1u64)
+                false -> {
+                    transition current.offset <= pool.length {
+                        false -> false,
+                        true -> {
+                            transition current.len <= pool.length - current.offset {
+                                false -> false,
+                                true -> has_covering_prefix_in_sorted_roster(pool, roster, prev_idx, current, 0u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
