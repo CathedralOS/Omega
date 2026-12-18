@@ -3000,7 +3000,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
             let Some(trait_def) = context.trait_definition(trait_symbol) else {
                 continue;
             };
-            if context.conformance_owner(implementation) != Some(trait_symbol) {
+            if !context.conformance_satisfies_trait(implementation, trait_symbol) {
                 return Err(crate::refuse(
                     caller_plan.machine_id,
                     Construct::Machine,
@@ -6227,7 +6227,7 @@ fn static_conformance_method<'syntax>(
     signature: syntax_trees::item::StateSignatureHandle,
 ) -> Option<&'syntax Machine> {
     let item = context.static_conformance(argument)?;
-    if context.conformance_owner(item) != Some(owner) {
+    if !context.conformance_satisfies_trait(item, owner) {
         return None;
     }
     let definition = context.trait_definition(owner)?;
@@ -7062,7 +7062,7 @@ pub(super) fn resolved_inline_machine<'a>(
     let symbol = context.effective_expression_symbol(None, call_expr)?;
     if let Some((owner, signature_index)) = context.resolved.trait_method(symbol) {
         let item = conformance
-            .filter(|&item| context.conformance_owner(item) == Some(owner))
+            .filter(|&item| context.conformance_satisfies_trait(item, owner))
             .or_else(|| {
                 // Only the target-consistent Build binding can supply an external body.
                 let binding = context.prepared.provider_binding(owner.raw(), None)?;
@@ -7073,7 +7073,7 @@ pub(super) fn resolved_inline_machine<'a>(
                 }
                 context.item_for_symbol(binding.provider_symbol_id)
             })?;
-        if context.conformance_owner(item) != Some(owner) {
+        if !context.conformance_satisfies_trait(item, owner) {
             return None;
         }
         return conformance_method(

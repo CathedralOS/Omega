@@ -2702,7 +2702,7 @@ fn lower_from_side_tables_internal(
                         };
                         !record.type_parameters.is_empty()
                             || !record.trait_arguments.is_empty()
-                            || context.conformance_owner(item) != Some(owner)
+                            || !context.conformance_satisfies_trait(item, owner)
                             || !context
                                 .machine_plans
                                 .iter()

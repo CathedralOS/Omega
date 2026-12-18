@@ -257,17 +257,24 @@ impl CallableNamespace {
                         .map(|leaf| leaf.path)
                         .collect();
                     let mut inputs = Vec::new();
-                    for &argument_index in lanes {
+                    for &lane in lanes {
                         let input = header
                             .structural_parameters
-                            .get(argument_index as usize)
+                            .get(lane as usize)
                             .ok_or_else(|| refuse("callable lifetime argument out of range"))?;
-                        for leaf in leaves(input.structural_type, input.multiplicity)? {
-                            inputs.push(terminal_psi::BoundaryLifetimeDependency::Stored {
-                                argument_index,
-                                path: leaf.path,
-                                access: leaf.access,
+                        if input.access != terminal_psi::StructuralAccess::Owned {
+                            inputs.push(terminal_psi::BoundaryLifetimeDependency::Referent {
+                                argument_index: input.position,
+                                access: input.access,
                             });
+                        } else {
+                            for leaf in leaves(input.structural_type, input.multiplicity)? {
+                                inputs.push(terminal_psi::BoundaryLifetimeDependency::Stored {
+                                    argument_index: input.position,
+                                    path: leaf.path,
+                                    access: leaf.access,
+                                });
+                            }
                         }
                     }
                     inputs.sort_unstable();
