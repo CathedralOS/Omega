@@ -9820,6 +9820,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     fn reflection_info_type(
         &mut self,
         intrinsic: symbol_resolved_trees::side_table::IntrinsicDeclaration,
+        call_expression: ExpressionHandle,
     ) -> Checked<ValueType> {
         let missing = || {
             refuse(
@@ -9828,25 +9829,65 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Unserved::Call("reflection description definition not found"),
             )
         };
-        let mut declarations = self
+        let caller_is_build = call_expression.is_valid()
+            && self.context.resolved.build_sources.contains(
+                &self
+                    .context
+                    .syntax
+                    .expressions
+                    .source_span(call_expression)
+                    .source_id,
+            );
+        let primitive_source = self
+            .context
+            .effective_expression_symbol(self.active_spec, call_expression)
+            .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+            .and_then(|item| match self.context.syntax.items.item(item) {
+                syntax_trees::item::Item::Machine(machine) => {
+                    Some(machine.name.source_span().source_id)
+                }
+                _ => None,
+            });
+        let mut candidates: Vec<(
+            u32,
+            syntax_trees::declarations::ItemHandle,
+            source_text::SourceId,
+        )> = self
             .context
             .resolved
             .intrinsics
             .iter()
-            .filter(|(_, kind)| *kind == intrinsic);
-        let field_info_symbol = declarations.next().ok_or_else(missing)?.0.raw();
-        let field_info_item = self
-            .context
-            .item_for_symbol(field_info_symbol)
-            .ok_or_else(missing)?;
+            .filter_map(|&(symbol, kind)| {
+                if kind != intrinsic {
+                    return None;
+                }
+                let item = self.context.item_for_symbol(symbol.raw())?;
+                let syntax_trees::item::Item::Data(definition) =
+                    self.context.syntax.items.item(item)
+                else {
+                    return None;
+                };
+                let def_source = definition.name.source_span().source_id;
+                if self.context.resolved.build_sources.contains(&def_source) != caller_is_build {
+                    return None;
+                }
+                Some((symbol.raw(), item, def_source))
+            })
+            .collect();
+        if candidates.len() > 1
+            && let Some(target_source) = primitive_source
+        {
+            candidates.retain(|&(_, _, def_source)| def_source == target_source);
+        }
+        if candidates.len() != 1 {
+            return Err(missing());
+        }
+        let (field_info_symbol, field_info_item, _) = candidates[0];
         let syntax_trees::item::Item::Data(field_info_def) =
             self.context.syntax.items.item(field_info_item)
         else {
             return Err(missing());
         };
-        if declarations.next().is_some() {
-            return Err(missing());
-        }
         let field_info_record_id = match self.context.record_for_symbol(field_info_symbol) {
             Some(existing) => existing,
             None => self.context.materialize_data_record(
@@ -9946,7 +9987,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ));
         }
 
-        let field_info_ty = self.reflection_info_type(Intrinsic::FieldInfo)?;
+        let field_info_ty = self.reflection_info_type(Intrinsic::FieldInfo, expr_handle)?;
         let str_ty = self
             .context
             .lower_type(self.machine_id, TypeId::STR, &[])?

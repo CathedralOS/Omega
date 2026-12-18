@@ -3343,9 +3343,12 @@ fn resolve_call_expression(
         } else if call.target_is_static
             && let Some(owner) =
                 receiver_symbol.map(|receiver| symbols.follow_alias_target(receiver))
-            && symbols
-                .record(owner)
-                .is_some_and(|record| record.kind == SideTableSymbolKind::Trait)
+            && symbols.record(owner).is_some_and(|record| {
+                matches!(
+                    record.kind,
+                    SideTableSymbolKind::Trait | SideTableSymbolKind::Conformance
+                )
+            })
         {
             symbols
                 .names

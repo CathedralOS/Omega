@@ -1402,4 +1402,80 @@ mod policy_settlement_tests {
             "missing domain declaration must fail closed"
         );
     }
+
+    #[test]
+    fn record_identity_and_supertrait_conformance_twins() {
+        let make_source = |last_expr: &str| {
+            format!(
+                r#"
+use {{omega}}/language/core/proof/foundation.omg as proof;
+data Pair [copy] {{ first: u8; last: u8; }}
+trait Base {{
+    machine decode(bytes: @[u8]) -> Pair
+    requires bytes.length >= 2u64
+    ensures result.first == bytes[0u64] && result.last == bytes[1u64];
+}}
+trait Extended : Base {{
+    machine round_trip(bytes: @[u8], expected: Pair) -> Pair
+    requires bytes.length >= 2u64 && bytes[0u64] == expected.first && bytes[1u64] == expected.last
+    ensures |proof|::Identity::<Pair>(result, expected);
+}}
+Reader satisfies Extended {{
+    machine decode(bytes: @[u8]) -> Pair
+    requires bytes.length >= 2u64
+    ensures result.first == bytes[0u64] && result.last == bytes[1u64]
+    {{
+        Pair {{ first: bytes[0u64], last: {last_expr} }}
+    }}
+    machine round_trip(bytes: @[u8], expected: Pair) -> Pair
+    requires bytes.length >= 2u64 && bytes[0u64] == expected.first && bytes[1u64] == expected.last
+    ensures |proof|::Identity::<Pair>(result, expected)
+    {{
+        Reader::decode(bytes)
+    }}
+}}
+machine run<const Selected: Base>(bytes: @[u8]) -> Pair
+requires bytes.length >= 2u64
+ensures result.first == bytes[0u64] && result.last == bytes[1u64]
+{{
+    Selected::decode(bytes)
+}}
+machine main() -> u8 {{
+    let storage: [u8; 2] = [17u8, 42u8];
+    let first_pair: Pair = run::<Reader>(@storage[..]);
+    let second_pair: Pair = Reader::round_trip(@storage[..], first_pair);
+    second_pair.last
+}}
+"#
+            )
+        };
+
+        let positive_source = make_source("bytes[1u64]");
+        let positive_request = SideTablePipelineRequest::from_cached_bundled_core_files(
+            &[language_core::bundled_files::BundledFile::CoreFoundation],
+            &[("main.omg", &positive_source)],
+        )
+        .expect("positive source parses");
+        check_syntax_via_side_tables(positive_request)
+            .expect("record Identity, supertrait conformance, and ViewExtent should pass Stage 06");
+
+        let negative_source = make_source("bytes[0u64]");
+        let negative_request = SideTablePipelineRequest::from_cached_bundled_core_files(
+            &[language_core::bundled_files::BundledFile::CoreFoundation],
+            &[("main.omg", &negative_source)],
+        )
+        .expect("negative source parses");
+        let diagnostics = match check_syntax_via_side_tables(negative_request) {
+            Ok(_) => panic!("broken Reader::decode ensures must fail Stage 06"),
+            Err(diagnostics) => diagnostics,
+        };
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.message.contains("Reader")
+                    && diagnostic.message.contains("ensures")
+                    && diagnostic.message.contains("last")
+            }),
+            "expected Reader ensures diagnostic mentioning `last`, got: {diagnostics:?}"
+        );
+    }
 }

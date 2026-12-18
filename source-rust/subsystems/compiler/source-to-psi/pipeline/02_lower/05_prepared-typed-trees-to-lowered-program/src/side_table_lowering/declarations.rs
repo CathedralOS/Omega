@@ -2868,6 +2868,7 @@ fn collect_reachable_machine_sources(
                 // the reachable source contributes its closed calls.
                 if (default_methods.is_empty()
                     || spec.type_args.is_empty()
+                    || !inactive_specs[slot]
                     || Some(SpecId::from_zero_based(slot)) == entry_spec)
                     && context.machine_source_for_symbol(spec.declaration_symbol_id) == Some(source)
                 {
