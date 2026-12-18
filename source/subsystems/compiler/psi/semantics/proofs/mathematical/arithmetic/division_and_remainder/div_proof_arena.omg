@@ -709,7 +709,7 @@ public machine peel_pi_binders(
     arena: @DivProofArena,
     root_term: u32
 ) -> PiStripResult {
-    peel_pi_binders_step(arena, root_term, 0u8, 64u64)
+    peel_pi_binders_step(arena, root_term, 0u8, 256u64)
 }
 
 public machine classify_div_conclusion(
@@ -775,7 +775,7 @@ machine verify_term_closed_loop(
     stack_length: u64,
     remaining_steps: u64
 ) -> u8
-    requires work_handles.length >= 4u64 && work_depths.length == work_handles.length
+    requires work_handles.length >= 4u64 && work_depths.length >= work_handles.length
     terminates by remaining_steps
 {
     transition stack_length == 0u64 {
@@ -1059,6 +1059,24 @@ machine verify_term_closed_loop(
     }
 }
 
+public machine verify_term_closed_before_into(
+    arena: @DivProofArena,
+    root_term: u32,
+    declaration_limit: u32,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    step_budget: u64
+) -> u8 {
+    match work_handles.length < 4u64 || work_depths.length < work_handles.length {
+        true -> DIV_STATUS_STACK_OVERFLOW,
+        false -> {
+            work_handles[0u64] = root_term;
+            work_depths[0u64] = 0u32;
+            verify_term_closed_loop(arena, declaration_limit, work_handles, work_depths, 1u64, step_budget)
+        }
+    }
+}
+
 public machine verify_term_closed_before(
     arena: @DivProofArena,
     root_term: u32,
@@ -1066,9 +1084,7 @@ public machine verify_term_closed_before(
 ) -> u8 {
     mutable work_handles: [u32; 128];
     mutable work_depths: [u32; 128];
-    work_handles[0u64] = root_term;
-    work_depths[0u64] = 0u32;
-    verify_term_closed_loop(arena, declaration_limit, @mutable work_handles[..], @mutable work_depths[..], 1u64, 4096u64)
+    verify_term_closed_before_into(arena, root_term, declaration_limit, @mutable work_handles[..], @mutable work_depths[..], 4096u64)
 }
 
 machine mark_reachable_from_term_loop(
@@ -1467,6 +1483,23 @@ machine mark_reachable_from_term_loop(
     }
 }
 
+machine zero_bool_prefix(
+    buf: @mutable [bool],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        true -> {
+            buf[idx] = false;
+            zero_bool_prefix(buf, limit, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
 machine walk_assumption_queue_step(
     arena: @DivProofArena,
     prefix_term_cutoff: u64,
@@ -1474,11 +1507,13 @@ machine walk_assumption_queue_step(
     visited_decls: @mutable [bool],
     decl_queue: @mutable [u32],
     decl_queue_len: @mutable u64,
+    term_stack: @mutable [u32],
+    term_step_budget: u64,
     read_cursor: u64,
     assumption_total: u64,
     remaining_steps: u64
 ) -> u64
-    requires assumption_total <= 1000000u64
+    requires assumption_total <= 1000000u64 && term_stack.length >= 4u64
     terminates by remaining_steps
 {
     transition read_cursor >= $decl_queue_len {
@@ -1493,7 +1528,6 @@ machine walk_assumption_queue_step(
                         true -> assumption_total + 1u64,
                         false -> assumption_total
                     };
-                    mutable term_stack: [u32; 128];
                     term_stack[0u64] = decl_entry.type_term;
                     let initial_len: u64 = match decl_entry.has_body {
                         true -> {
@@ -1509,9 +1543,9 @@ machine walk_assumption_queue_step(
                         visited_decls,
                         decl_queue,
                         decl_queue_len,
-                        @mutable term_stack[..],
+                        term_stack,
                         initial_len,
-                        2048u64
+                        term_step_budget
                     );
                     match !ok {
                         true -> DIV_ASSUMPTION_ERR,
@@ -1523,6 +1557,8 @@ machine walk_assumption_queue_step(
                                 visited_decls,
                                 decl_queue,
                                 decl_queue_len,
+                                term_stack,
+                                term_step_budget,
                                 read_cursor + 1u64,
                                 next_assumptions,
                                 remaining_steps - 1u64
@@ -1533,38 +1569,74 @@ machine walk_assumption_queue_step(
     }
 }
 
+public machine count_reachable_assumptions_from_decl_into(
+    arena: @DivProofArena,
+    root_declaration: u32,
+    prefix_term_cutoff: u64,
+    prefix_decl_cutoff: u64,
+    visited_decls: @mutable [bool],
+    decl_queue: @mutable [u32],
+    term_stack: @mutable [u32],
+    term_step_budget: u64,
+    queue_step_budget: u64
+) -> u64 {
+    let decl_limit: u64 = match arena.declaration_count <= DIV_DECL_CAPACITY {
+        true -> arena.declaration_count,
+        false -> DIV_DECL_CAPACITY
+    };
+    let root_u64: u64 = root_declaration as u64;
+    match root_u64 >= decl_limit {
+        true -> DIV_ASSUMPTION_ERR,
+        false ->
+            match root_u64 < prefix_decl_cutoff {
+                true -> 0u64,
+                false ->
+                    match visited_decls.length < decl_limit || decl_queue.length == 0u64 || term_stack.length < 4u64 {
+                        true -> DIV_ASSUMPTION_ERR,
+                        false -> {
+                            zero_bool_prefix(visited_decls, decl_limit, 0u64);
+                            mutable decl_queue_len: u64 = 1u64;
+                            visited_decls[root_u64] = true;
+                            decl_queue[0u64] = root_declaration;
+                            walk_assumption_queue_step(
+                                arena,
+                                prefix_term_cutoff,
+                                prefix_decl_cutoff,
+                                visited_decls,
+                                decl_queue,
+                                @mutable decl_queue_len,
+                                term_stack,
+                                term_step_budget,
+                                0u64,
+                                0u64,
+                                queue_step_budget
+                            )
+                        }
+                    }
+            }
+    }
+}
+
 public machine count_reachable_assumptions_from_decl(
     arena: @DivProofArena,
     root_declaration: u32,
     prefix_term_cutoff: u64,
     prefix_decl_cutoff: u64
 ) -> u64 {
-    let root_u64: u64 = root_declaration as u64;
-    match root_u64 >= arena.declaration_count || root_u64 >= DIV_DECL_CAPACITY {
-        true -> DIV_ASSUMPTION_ERR,
-        false ->
-            match root_u64 < prefix_decl_cutoff {
-                true -> 0u64,
-                false -> {
-                    mutable visited_decls: [bool; 256];
-                    mutable decl_queue: [u32; 256];
-                    mutable decl_queue_len: u64 = 1u64;
-                    visited_decls[root_u64] = true;
-                    decl_queue[0u64] = root_declaration;
-                    walk_assumption_queue_step(
-                        arena,
-                        prefix_term_cutoff,
-                        prefix_decl_cutoff,
-                        @mutable visited_decls[..],
-                        @mutable decl_queue[..],
-                        @mutable decl_queue_len,
-                        0u64,
-                        0u64,
-                        DIV_DECL_CAPACITY
-                    )
-                }
-            }
-    }
+    mutable visited_decls: [bool; 256];
+    mutable decl_queue: [u32; 256];
+    mutable term_stack: [u32; 128];
+    count_reachable_assumptions_from_decl_into(
+        arena,
+        root_declaration,
+        prefix_term_cutoff,
+        prefix_decl_cutoff,
+        @mutable visited_decls[..],
+        @mutable decl_queue[..],
+        @mutable term_stack[..],
+        2048u64,
+        DIV_DECL_CAPACITY
+    )
 }
 
 // Mirrors `arithmetic.rs::IntegerTheoryTier` feature matrix 1:1.
