@@ -2,11 +2,10 @@ use {structural_storage_and_activation}/activation_and_local_storage_lowering.om
 use {structural_storage_and_activation}/entry_block_views_and_dispatch.omg as ssa_ebv;
 use {structural_storage_and_activation}/primitive_locals_lowering.omg as ssa_pl;
 use {structural_storage_and_activation}/run_partition_lowering.omg as ssa_rp;
-use block_order_and_shared_params.omg as bosp;
-use call_abi_and_storage_origin.omg as cas;
-use float_hoist_and_tail_call.omg as fht;
+use passes/block_order_and_shared_params.omg as bosp;
+use passes/call_abi_and_storage_origin.omg as cas;
+use passes/float_hoist_and_tail_call.omg as fht;
 use instruction_selection.omg as insel;
-use instruction_selection_entrypoints.omg as isep;
 
 public data IsTestBufs {
     reg_order: [u64; 8];
@@ -154,8 +153,8 @@ public machine test_storage_origin_inventory_validation_and_collection(
     wide_widths[68u64] = 16u32;
     wide_is_src[69u64] = true;
     let wide_origin: [u64; 1] = [69u64];
-    require_ok(|isep|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable wide_reached[..]));
-    let wide_res: |cas|::ScalarOriginsResult = |isep|::collect_scalar_storage_origins_with_scratch(
+    require_ok(|insel|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable wide_reached[..]));
+    let wide_res: |cas|::ScalarOriginsResult = |insel|::collect_scalar_storage_origins_with_scratch(
         70u64,
         @wide_edges[..],
         @wide_has_w[..],
@@ -171,8 +170,8 @@ public machine test_storage_origin_inventory_validation_and_collection(
 
     // Undersized scratch slices fail closed.
     mutable short_bool: [bool; 69];
-    require_ok(!|isep|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable short_bool[..]));
-    let short_res: |cas|::ScalarOriginsResult = |isep|::collect_scalar_storage_origins_with_scratch(
+    require_ok(!|insel|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable short_bool[..]));
+    let short_res: |cas|::ScalarOriginsResult = |insel|::collect_scalar_storage_origins_with_scratch(
         70u64,
         @wide_edges[..],
         @wide_has_w[..],
@@ -657,7 +656,7 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
         result_byte_size: 16u32,
         result_alignment: 8u32
     };
-    let est_err: u8 = |isep|::stage01_isel_emit_establish_run_slice(
+    let est_err: u8 = |insel|::stage01_isel_emit_establish_run_slice(
         @mutable rp_st,
         @mutable rp_slots[..],
         @mutable rp_insts[..],
@@ -669,7 +668,7 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
     // Positive twin: register source place pointer, then establish_run_slice succeeds
     rp_ptrs[0u64] = |ssa_als|::StoragePointerEntry { place: 1u64, vreg: 10u32 };
     rp_st.ptr_len = 1u64;
-    let est_ok: u8 = |isep|::stage01_isel_emit_establish_run_slice(
+    let est_ok: u8 = |insel|::stage01_isel_emit_establish_run_slice(
         @mutable rp_st,
         @mutable rp_slots[..],
         @mutable rp_insts[..],
@@ -687,12 +686,12 @@ public machine test_instruction_selection_entrypoints(
     crashes? Trap
 {
     // block_order_and_shared_params
-    let top: |bosp|::RootLattice = |isep|::lattice_top();
-    let anc: |bosp|::RootLattice = |isep|::lattice_anchor(3u64);
+    let top: |bosp|::RootLattice = |insel|::lattice_top();
+    let anc: |bosp|::RootLattice = |insel|::lattice_anchor(3u64);
     require_ok(top.tag == |bosp|::LATTICE_TOP && anc.tag == |bosp|::LATTICE_ANCHOR && anc.id == 3u64);
 
     // call_abi_and_storage_origin
-    let good_place: |cas|::ScalarStackPlacement = |isep|::validate_scalar_stack_placement(
+    let good_place: |cas|::ScalarStackPlacement = |insel|::validate_scalar_stack_placement(
         |cas|::VALUE_CLASS_INT,
         1u64,
         true,
@@ -704,7 +703,7 @@ public machine test_instruction_selection_entrypoints(
         8u16
     );
     require_ok(good_place.valid && good_place.stack_byte_offset == 16u32);
-    let bad_place: |cas|::ScalarStackPlacement = |isep|::validate_scalar_stack_placement(
+    let bad_place: |cas|::ScalarStackPlacement = |insel|::validate_scalar_stack_placement(
         |cas|::VALUE_CLASS_INT,
         2u64,
         true,
@@ -718,11 +717,11 @@ public machine test_instruction_selection_entrypoints(
     require_ok(!bad_place.valid);
 
     // float_hoist_and_tail_call
-    require_ok(|isep|::can_promote_function_tail_calls(false, 0u64, false, 1u64, true, true));
-    require_ok(!|isep|::can_promote_function_tail_calls(true, 0u64, false, 1u64, true, true));
+    require_ok(|insel|::can_promote_function_tail_calls(false, 0u64, false, 1u64, true, true));
+    require_ok(!|insel|::can_promote_function_tail_calls(true, 0u64, false, 1u64, true, true));
 
     // instruction_selection
-    require_ok(|isep|::stage01_instruction_selection_ready());
+    require_ok(|insel|::stage01_instruction_selection_ready());
 }
 
 machine fill_reverse_chain_graph(
@@ -808,7 +807,7 @@ public machine test_unbounded_block_order_and_slot_roots_beyond_64(
     mutable selected: [u8; 72];
     mutable ready_heap: [u64; 72];
     mutable out_order: [u64; 72];
-    let ok_res: |bosp|::BlockOrderResult = |isep|::derive_block_order_with_scratch(
+    let ok_res: |bosp|::BlockOrderResult = |insel|::derive_block_order_with_scratch(
         72u64,
         71u64,
         @edge_start[..],
@@ -824,7 +823,7 @@ public machine test_unbounded_block_order_and_slot_roots_beyond_64(
     require_ok(out_order[0u64] == 71u64 && out_order[35u64] == 36u64 && out_order[71u64] == 0u64);
 
     // Negative twin: out-of-bounds entry block fails closed.
-    let bad_entry: |bosp|::BlockOrderResult = |isep|::derive_block_order_with_scratch(
+    let bad_entry: |bosp|::BlockOrderResult = |insel|::derive_block_order_with_scratch(
         72u64,
         72u64,
         @edge_start[..],
