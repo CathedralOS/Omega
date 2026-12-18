@@ -538,3 +538,90 @@ public machine test_wired_components_sibling_modules()
     require_true(|comp_ep|::components_same_shape(|rk|::VAL_SCALAR, 1u32, 0u32, |rk|::VAL_SCALAR, 1u32, 0u32));
     require_true(!|comp_ep|::components_same_shape(|rk|::VAL_SCALAR, 1u32, 0u32, |rk|::VAL_SCALAR, 2u32, 0u32));
 }
+
+machine init_empty_args_loop(
+    args: @mutable [|ci|::CallSiteArg],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= args.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            args[idx] = |ci|::empty_call_site_arg();
+            init_empty_args_loop(args, limit, idx + 1u64)
+        }
+    }
+}
+
+public machine test_cycle_invariant_const_inputs_csr_past_64_slots()
+    satisfies Stage05LoweringComponentsTests::run
+    crashes? Trap
+{
+    // 2-machine cycle (0 <-> 1) preserving formal slot 70 of machine 0 <-> formal slot 80 of machine 1 (>64-slot cap!).
+    let members: [u32; 2] = [0u32, 1u32];
+    let machine_components: [u32; 2] = [0u32, 0u32];
+    let caller_offsets: [u32; 3] = [0u32, 1u32, 2u32];
+    // Site 0: 0 -> 1 (callee 1 has 81 args, arg 80 passes caller 0's slot 70).
+    // Site 1: 1 -> 0 (callee 0 has 71 args, arg 70 passes caller 1's slot 80).
+    let callers: [|gr|::ReverseCallSite; 2] = [
+        |gr|::ReverseCallSite { caller: 1u32, site_index: 1u32 },
+        |gr|::ReverseCallSite { caller: 0u32, site_index: 0u32 }
+    ];
+    let site_arg_offsets: [u32; 3] = [0u32, 81u32, 152u32];
+    mutable site_args: [|ci|::CallSiteArg; 152];
+    init_empty_args_loop(@mutable site_args[..], 152u64, 0u64);
+    site_args[80u64] = |ci|::CallSiteArg { is_slot: true, source_slot: 70u32, type_matches: true };
+    site_args[151u64] = |ci|::CallSiteArg { is_slot: true, source_slot: 80u32, type_matches: true };
+
+    // Sorted CSR static slot pools: machine 0 -> [2, 70], machine 1 -> [5, 80, 95].
+    let static_slot_offsets: [u32; 3] = [0u32, 2u32, 5u32];
+    let static_slot_pool: [u32; 5] = [2u32, 70u32, 5u32, 80u32, 95u32];
+    mutable selected: [u32; 2] = [0u32, 0u32];
+    let p0: |ci|::PendingSlot = |ci|::empty_pending_slot();
+    mutable worklist: [|ci|::PendingSlot; 2] = [p0, p0];
+
+    let ok: bool = |comp_ep|::components_verify_cycle_invariant_const_csr(
+        2u64,
+        2u64,
+        0u64,
+        70u32,
+        0u64,
+        2u64,
+        @members[..],
+        @machine_components[..],
+        @caller_offsets[..],
+        @callers[..],
+        @site_arg_offsets[..],
+        @site_args[..],
+        @static_slot_offsets[..],
+        @static_slot_pool[..],
+        @mutable selected[..],
+        @mutable worklist[..]
+    );
+    require_true(ok && selected[0u64] == 70u32 && selected[1u64] == 80u32);
+
+    // Passing a non-static slot (slot 79, absent from machine 1's CSR pool) must fail closed.
+    site_args[151u64] = |ci|::CallSiteArg { is_slot: true, source_slot: 79u32, type_matches: true };
+    let missing_static: bool = |comp_ep|::components_verify_cycle_invariant_const_csr(
+        2u64,
+        2u64,
+        0u64,
+        70u32,
+        0u64,
+        2u64,
+        @members[..],
+        @machine_components[..],
+        @caller_offsets[..],
+        @callers[..],
+        @site_arg_offsets[..],
+        @site_args[..],
+        @static_slot_offsets[..],
+        @static_slot_pool[..],
+        @mutable selected[..],
+        @mutable worklist[..]
+    );
+    require_true(!missing_static);
+}

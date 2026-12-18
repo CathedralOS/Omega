@@ -71,6 +71,54 @@ public machine components_should_run_cycle_const_discovery(
     |ci|::should_run_cycle_const_discovery(has_cyclic_component, has_cyclic_static_slots)
 }
 
+public machine components_verify_cycle_invariant_const_csr(
+    count: u64,
+    edge_count: u64,
+    first_member: u64,
+    candidate_slot: u32,
+    member_start: u64,
+    member_len: u64,
+    members: @[u32],
+    machine_components: @[u32],
+    caller_offsets: @[u32],
+    callers: @[|gr|::ReverseCallSite],
+    site_arg_offsets: @[u32],
+    site_args: @[|ci|::CallSiteArg],
+    static_slot_offsets: @[u32],
+    static_slot_pool: @[u32],
+    selected: @mutable [u32],
+    worklist: @mutable [|ci|::PendingSlot]
+) -> bool
+    requires count <= 1024u64 && edge_count <= 4096u64
+    requires first_member < count && candidate_slot != |ci|::UNSELECTED_SLOT
+    requires member_start <= 1024u64 && member_len <= 1024u64 && member_start + member_len <= members.length
+    requires machine_components.length >= count
+    requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
+    requires site_arg_offsets.length >= edge_count + 1u64
+    requires static_slot_offsets.length >= count + 1u64
+    requires static_slot_pool.length <= 1000000u64
+    requires selected.length >= count && worklist.length >= count
+{
+    |ci|::verify_cycle_invariant_const_csr(
+        count,
+        edge_count,
+        first_member,
+        candidate_slot,
+        member_start,
+        member_len,
+        members,
+        machine_components,
+        caller_offsets,
+        callers,
+        site_arg_offsets,
+        site_args,
+        static_slot_offsets,
+        static_slot_pool,
+        selected,
+        worklist
+    )
+}
+
 public machine components_can_forward_entry(
     entry: u8
 ) -> bool {
