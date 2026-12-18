@@ -16,7 +16,6 @@ use crate::refusal;
 
 /// Prepares declared and inferred block-entry predicates for both normal checking
 /// and private-input inference; `check` verifies every arrival before downstream use.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare<'a, 'proof>(
     plan: &JoinPlan,
     lowered: &TerminalMachine,
@@ -82,7 +81,6 @@ pub(super) fn prepare<'a, 'proof>(
 
 /// Records inferred scalar join predicates as `BlockInvariant` knowledge at block
 /// entries. `check` verifies arrivals first; declared predicates keep their scope.
-#[allow(clippy::too_many_arguments)]
 fn infer<'a>(
     plan: &JoinPlan,
     lowered: &TerminalMachine,
@@ -1714,7 +1712,6 @@ impl ArgumentBoundsLookup {
 /// join parameter. Unfolding expressions like `(x & 32) as u8 as u64` into block
 /// assumptions loses their operation axioms, so we derive inclusive bounds at the edge
 /// with the same prover (`control_flow.md`) and re-verify them on every arrival.
-#[allow(clippy::too_many_arguments)]
 fn argument_bounds(
     id: MachineId,
     tables: &MachineTables,
@@ -1780,7 +1777,6 @@ fn argument_bounds(
 
 /// Builds the `ArrivalInvariant { edge }` goal by substituting edge arguments into the
 /// destination predicate (or `Truth` if none).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn arrival_goal<'a>(
     lowered: &TerminalMachine,
     id: MachineId,

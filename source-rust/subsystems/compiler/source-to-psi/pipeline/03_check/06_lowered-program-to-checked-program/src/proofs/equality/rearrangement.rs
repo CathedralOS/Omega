@@ -782,7 +782,6 @@ impl Rewriting {
 ///
 /// Canonicalizes `current`, regroups matching chains via [`arrangements`], applies the
 /// rule, normalizes, and re-canonicalizes, recording every step in the proof.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn exchange(
     arena: &mut TermArena,
     context: &Context,

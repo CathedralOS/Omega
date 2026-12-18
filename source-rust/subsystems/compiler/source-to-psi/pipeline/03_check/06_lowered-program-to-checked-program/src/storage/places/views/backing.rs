@@ -124,7 +124,6 @@ impl Backing {
     /// Two captured windows from the same base storage whose half-open ranges
     /// can be proved disjoint (`left.end <= right.start || right.end <= left.start`),
     /// along with the captured positions of the two windows.
-    #[allow(clippy::type_complexity)]
     pub(in crate::storage::places) fn competing_windows(
         &self,
         other: &Self,

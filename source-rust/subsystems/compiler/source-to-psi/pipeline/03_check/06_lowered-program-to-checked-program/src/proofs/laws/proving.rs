@@ -538,7 +538,6 @@ impl Proving<'_> {
     /// the computed value. The whole is applied to the computed value and
     /// the proof that it equals itself. `value` is stated under the
     /// frame's telescope, and `how` is `Split::Cases` or `Split::Guard`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn split_value(
         &mut self,
         frame: Frame,
@@ -609,7 +608,6 @@ impl Proving<'_> {
     /// spent doing nothing, so the law at the rest of the fuel and the same
     /// arguments is the goal; otherwise the definition runs its body, which
     /// `script` argues.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn guard(
         &mut self,
         frame: Frame,

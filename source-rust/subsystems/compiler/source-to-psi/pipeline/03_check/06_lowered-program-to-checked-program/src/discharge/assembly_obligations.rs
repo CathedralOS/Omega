@@ -353,7 +353,6 @@ fn sysret_msr_goal(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn goal<'a>(
     lowered: &TerminalMachine,
     (storage, references): (

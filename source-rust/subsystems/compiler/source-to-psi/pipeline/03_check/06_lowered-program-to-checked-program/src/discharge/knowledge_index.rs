@@ -1063,7 +1063,6 @@ impl KnowledgeIndex {
         self.narrowed_with_adjacency(graph, tables, id, concerns, point, goal, true)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn narrowed_with_adjacency(
         &mut self,
         graph: &Graph,
@@ -1474,7 +1473,6 @@ fn format_raw_counterexample(counterexample: &prove::OrderCounterexample) -> Str
 /// Declaration formation and executable obligations search the same proof
 /// rules. Their callers provide the exact typed inputs and independent facts;
 /// the resulting proof evidence still needs the kernel's acceptance.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn search_proof_evidence(
     context: &PropositionContext,
     values: &dyn known::ProofValues,
@@ -1504,7 +1502,6 @@ pub(crate) fn search_proof_evidence(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn search_proof_evidence_with_witnesses(
     context: &PropositionContext,
     values: &dyn known::ProofValues,

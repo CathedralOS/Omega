@@ -307,7 +307,6 @@ impl Instantiation {
     /// `ensures` clause matches in order and `requires` clauses match in some
     /// permutation (literals can change canonical order). Refuses if no single
     /// instantiation makes the contracts agree.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn of(
         generic: &TerminalMachine,
         generic_tables: &MachineTables,
@@ -521,7 +520,6 @@ impl Instantiation {
 
     /// Matches structural types under the same substitution as scalar clauses,
     /// inferring extents from concrete shapes rather than size or spelling.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn structural_type(
         &mut self,
         generic_source: &Elaboration,

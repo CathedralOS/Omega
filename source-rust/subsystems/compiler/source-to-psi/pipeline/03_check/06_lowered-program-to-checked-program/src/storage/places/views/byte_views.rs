@@ -1122,7 +1122,6 @@ impl<'a> Storage<'a> {
     /// Verifies every arrival of `source` comes from backing usable with `access`:
     /// a view parameter, a measured fixed array or bounded view, a checked
     /// provider/access view, or (for shared bytes) a literal.
-    #[allow(clippy::too_many_arguments)]
     fn authenticated_view_backing(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,

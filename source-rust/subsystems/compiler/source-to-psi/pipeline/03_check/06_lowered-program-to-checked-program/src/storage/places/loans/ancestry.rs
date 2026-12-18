@@ -436,7 +436,6 @@ impl<'a> super::super::Storage<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn ancestry<'loans>(
         &self,
         mut child: &'loans Formed,
@@ -1445,7 +1444,6 @@ impl<'a> super::super::Storage<'a> {
     /// no local stack backing or `Owner` lender may escape, the machine must
     /// publish a complete `stored_effects` summary, and every caller-backed
     /// destination alternative must match a non-empty published stored effect.
-    #[allow(clippy::too_many_arguments)]
     fn verify_caller_storage_retention(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,

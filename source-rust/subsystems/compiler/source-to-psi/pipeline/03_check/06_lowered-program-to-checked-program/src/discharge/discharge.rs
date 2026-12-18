@@ -1191,7 +1191,6 @@ pub(crate) fn prepare_discharge_collecting<'l>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn finish_discharge<'m>(
     view: ElaborationView<'m>,
     checking: &mut terminal_check_tables::CheckTables,

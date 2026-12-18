@@ -322,7 +322,6 @@ fn declaration_refusal(
     crate::refusal(reason, machine, Construct::Obligation(obligation), why)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn discharge(
     module: &TerminalModule,
     machine: &TerminalMachine,

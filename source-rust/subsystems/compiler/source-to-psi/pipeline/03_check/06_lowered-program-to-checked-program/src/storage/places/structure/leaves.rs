@@ -80,7 +80,6 @@ impl Storage<'_> {
         found
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn field_leaves<S>(
         &self,
         fields: &[StructuralFieldDeclaration],
@@ -201,7 +200,6 @@ impl Storage<'_> {
         Ok(inline)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn array_leaves<S>(
         &self,
         element: StructuralTypeId,
@@ -236,7 +234,6 @@ impl Storage<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn leaves_of<S>(
         &self,
         structural_type: StructuralTypeId,

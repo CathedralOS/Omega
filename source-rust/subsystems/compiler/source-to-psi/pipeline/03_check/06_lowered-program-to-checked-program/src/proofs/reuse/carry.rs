@@ -31,7 +31,6 @@ impl<'a> Carry<'a> {
     /// as `ForeignIdentity` if `specialization` has a different body (`corresponds`)
     /// or mismatched contract instantiation (`Instantiation::of`), or `Unsupported`
     /// when proof reuse hits an explicit correspondence or pairing boundary.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         generic: &'a Elaboration,
         found: &'a Discharge,

@@ -554,7 +554,6 @@ impl PreparedSiteEffects {
             .expect("just initialized"))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn cleanup_effects<'a>(
         &mut self,
         storage: &super::super::Storage<'a>,

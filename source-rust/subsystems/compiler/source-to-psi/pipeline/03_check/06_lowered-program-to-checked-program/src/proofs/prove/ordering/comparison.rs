@@ -514,7 +514,7 @@ impl<'a> Prover<'a> {
     }
 
     /// The order steps leaving `at`: `(next, proof of at R next, strict)`.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(in crate::proofs::prove) fn steps(
         &mut self,
         at: &ScalarTerm,

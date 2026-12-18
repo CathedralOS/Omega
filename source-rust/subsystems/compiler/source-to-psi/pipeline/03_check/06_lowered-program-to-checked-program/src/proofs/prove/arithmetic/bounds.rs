@@ -832,7 +832,6 @@ impl<'a> Prover<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn build_direct_order_bound(
         &self,
         mut proof: ProofNode,

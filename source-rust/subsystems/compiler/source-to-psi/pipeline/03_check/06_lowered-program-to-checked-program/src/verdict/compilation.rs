@@ -626,7 +626,6 @@ fn check_compilation_arrivals(
 /// inside provider witnesses can carry already-checked generic proofs (such as
 /// `RecordIndexCompatibility`) instead of re-searching without the generic
 /// check form's Identity table.
-#[allow(clippy::too_many_arguments)]
 fn examine_forms_and_witnesses(
     forms: Vec<terminal_check_tables::compilation::GenericForms>,
     witnesses: Vec<Checked<Elaboration>>,

@@ -361,7 +361,6 @@ impl<'a> Storage<'a> {
     /// the read's own bounds and readable-access obligations, and yields
     /// `None` once any write can reach a `@mutable` input or behind a
     /// provider referent.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::storage::places) fn entry_input_read_equation(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -617,7 +616,6 @@ impl<'a> Storage<'a> {
     /// or unchanged entry observation lets per-element contracts (such as
     /// fixed-index `requires` clauses on a data declaration) discharge goals
     /// on the runtime-indexed result.
-    #[allow(clippy::too_many_arguments)]
     fn fixed_array_runtime_index_cases(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -1426,7 +1424,6 @@ impl<'a> Storage<'a> {
         Ok(unique)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn scalar_representation_view_read_equation(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -1702,7 +1699,6 @@ impl<'a> Storage<'a> {
     /// stored `u32` gives `bits(read) == stored`. A signed integer view
     /// reads the same bits as a two's complement value, which this
     /// equation does not state, so it gets none.
-    #[allow(clippy::too_many_arguments)]
     fn float_bits_view_read_equation(
         &self,
         references: &mut DescriptorAnalysis<'a>,

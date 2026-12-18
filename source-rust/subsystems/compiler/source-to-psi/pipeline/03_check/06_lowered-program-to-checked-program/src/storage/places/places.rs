@@ -592,7 +592,6 @@ impl<'a> Storage<'a> {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         machine: MachineId,
         lowered: &'a TerminalMachine,
@@ -619,7 +618,6 @@ impl<'a> Storage<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_boundaries(
         machine: MachineId,
         lowered: &'a TerminalMachine,
