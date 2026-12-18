@@ -1468,7 +1468,7 @@ impl ExpressionEntryIndex {
         match self {
             Self::Dense { slots, indexed_len } if *indexed_len == entries.len() => {
                 let one_based = *slots.get(expression_slot as usize)?;
-                (one_based != 0).then_some((one_based - 1) as usize)
+                one_based.checked_sub(1).map(|index| index as usize)
             }
             Self::Sparse(sparse) => sparse.find(entries, expression_slot, slot_of, hash_u32_key),
             _ => SparseEntryIndex::find_linear(entries, expression_slot, slot_of),
