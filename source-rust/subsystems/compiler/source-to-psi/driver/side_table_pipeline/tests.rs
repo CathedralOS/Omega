@@ -991,6 +991,28 @@ fn fixed_layout_recasts_require_writable_backing_and_exact_size() {
 }
 
 #[test]
+fn fixed_layout_same_element_window_checks_the_measured_extent() {
+    let source = r#"
+        machine read_window(bytes: @[u8; 512], offset: u64) -> u8
+        requires offset <= 480u64 {
+            let window: @[u8; 32] = @bytes[offset..(offset + 32u64)] as @[u8; 32];
+            window[31u64]
+        }
+    "#;
+    check_additive_pipeline(source).expect("the final complete window may end at the array bound");
+    for (from, to) in [
+        ("+ 32u64", "+ 31u64"),
+        ("480u64", "481u64"),
+        ("as @[u8; 32]", "as @mutable [u8; 32]"),
+    ] {
+        assert!(
+            check_additive_pipeline(&source.replace(from, to)).is_err(),
+            "a window with {to} must be refused"
+        );
+    }
+}
+
+#[test]
 fn fixed_layout_window_requires_the_payload_guard_before_lending() {
     let source = r#"
         data Packet [copy] requires self.count >= 42u32 { count: u32; }
