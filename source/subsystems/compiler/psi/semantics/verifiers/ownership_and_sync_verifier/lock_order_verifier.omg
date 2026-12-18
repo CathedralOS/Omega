@@ -19,6 +19,67 @@ use refusals.omg;
 
 public const LOCK_ORDER_SUBPACKAGE_COUNT: u64 = 8u64;
 
+// Scalar configuration structs for the unbounded slice-based Pillar 2 stages.
+
+public data LockResourceScalarConfig [copy] {
+    first_resource: |lock_order_types|::LockResourceSpec;
+    second_resource: |lock_order_types|::LockResourceSpec;
+    require_resources_disjoint: bool;
+}
+
+public data LockAcquisitionAndTransferScalarConfig [copy] {
+    acquisition_update_kind: u8;
+    acquisition_expected: u64;
+    acquisition_replacement: u64;
+    acquisition_while_cond: |lock_order_checks|::SpinCond;
+    protocol_worker_count: u64;
+    owned_root_type: u64;
+}
+
+public data LockAnalyzerAndPreemptionScalarConfig [copy] {
+    contract_terminates: bool;
+    has_control_cycle: bool;
+    callee_may_diverge: bool;
+    has_unknown_call: bool;
+    has_nonformal_wait: bool;
+    write_initial_guaranteed: bool;
+    write_block_must_execute: bool;
+    write_preceded_by_later_rpo_wait: bool;
+    require_guaranteed_signal_write: bool;
+    cleanup_prior_any_may_fail: bool;
+    cleanup_declared_may_crash: bool;
+    cleanup_has_binding: bool;
+    cleanup_matches_guard: bool;
+    cleanup_has_destructor_summary: bool;
+    cleanup_destructor_may_fail: bool;
+    cleanup_destructor_enables_interrupts: bool;
+    cleanup_destructor_has_lock_or_worker: bool;
+    cleanup_destructor_prepares_workers: bool;
+    cleanup_has_held_locks: bool;
+    cycle_wait_arg_present: bool;
+    cycle_wait_targets_resolved: bool;
+    cycle_wait_resource_kind: u64;
+    cycle_wait_all_observed_backed: bool;
+    worker_serial: bool;
+    worker_summarized: bool;
+    worker_has_unresolved_binding: bool;
+    worker_has_cycle_wait_formals: bool;
+    worker_has_self_loop: bool;
+    worker_holds_on_return: bool;
+    worker_has_nonformal_or_unknown: bool;
+    worker_nested_count_after_push: u64;
+    worker_nested_has_local_arg: bool;
+    preemption_has_unresolved_binding: bool;
+    preemption_work_held_conflicts_handler_acquire: bool;
+    preemption_cross_context_blocking_write: bool;
+    preemption_has_handlers: bool;
+    preemption_work_unknown_while_holding: bool;
+}
+
+public data LockOrchestrationScalarConfig [copy] {
+    worker_gate_state: |lock_orchestration|::WorkerCheckState;
+}
+
 public data LockOrderVerificationInput [copy] {
     // 1. Lock path extension & resource disjointness (`lock_order_types`).
     base_path_count: u64;
@@ -110,124 +171,128 @@ public data LockOrderVerificationInput [copy] {
     writer_events: [|lock_orchestration|::ProtoEvent; 4];
 }
 
-public machine verify_lock_order_deadlock_freedom(
-    input: @LockOrderVerificationInput
+// ---------- Unbounded Slice-Based Pillar 2 Verification Stages ----------
+
+// Stage 1: Lock path extension and resource disjointness over caller-owned slices.
+public machine verify_lock_resources_slices(
+    config: @LockResourceScalarConfig,
+    base_path: @[|lock_order_types|::PathSeg],
+    suffix_path: @[|lock_order_types|::PathSeg],
+    extended_buffer: @mutable [|lock_order_types|::PathSeg],
+    resource_regions: @[|lock_order_types|::LockResourceSpec],
+    resource_segs: @[|lock_order_types|::PathSeg]
 ) -> |refusals|::PillarVerifyOutcome {
-    // Stage 1: Lock path extension and resource disjointness (`lock_order_types`).
-    transition input.base_path_count > 4u64 || input.suffix_path_count > 4u64 || input.resource_region_count > 4u64 || input.resource_seg_count > 8u64 {
+    let extended: |lock_order_types|::ExtendOut = |lock_order_types|::extend_lock_path(base_path, suffix_path, extended_buffer);
+    let conflicts: bool = |lock_order_types|::resources_conflict(config.first_resource, config.second_resource, resource_regions, resource_segs);
+    transition !extended.ok || (config.require_resources_disjoint && conflicts) {
         true -> |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::LockResourceConflict
             },
-        false -> {
-            mutable extended_buffer: [|lock_order_types|::PathSeg; 8];
-            let extended: |lock_order_types|::ExtendOut = |lock_order_types|::extend_lock_path(
-                @input.base_path[0u64..input.base_path_count],
-                @input.suffix_path[0u64..input.suffix_path_count],
-                @mutable extended_buffer[..]
-            );
-            let conflicts: bool = |lock_order_types|::resources_conflict(
-                input.first_resource,
-                input.second_resource,
-                @input.resource_regions[0u64..input.resource_region_count],
-                @input.resource_segs[0u64..input.resource_seg_count]
-            );
-            transition !extended.ok || (input.require_resources_disjoint && conflicts) {
-                true -> |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::LockResourceConflict
-                    },
-                false -> verify_acquisition_and_transfer(input)
-            }
-        }
+        false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 1u64 }
     }
 }
 
-machine verify_acquisition_and_transfer(
-    input: @LockOrderVerificationInput
+// Stages 2–3: Exclusive acquisition, unbounded worker protocol progress
+// (`check_worker_protocols_slice`), unbounded purely-owned structural transfer
+// (`structural_type_is_purely_owned_into`), and linear held-lock merge.
+public machine verify_lock_acquisition_and_transfer_slices(
+    config: @LockAcquisitionAndTransferScalarConfig,
+    protocol_events: @[|lock_order_checks|::ProtocolEventRow],
+    initial_stores: @[|lock_order_checks|::InitialStoreRow],
+    signals_scratch: @mutable [|lock_order_checks|::ResourceEntry],
+    locks_scratch: @mutable [|lock_order_checks|::ResourceEntry],
+    signal_flags_scratch: @mutable [u8],
+    lock_owner_scratch: @mutable [u64],
+    held_locks_scratch: @mutable [bool],
+    cursors_scratch: @mutable [u64],
+    owned_types: @[|lock_order_transfer|::OwnedType],
+    owned_fields: @[|lock_order_transfer|::OwnedField],
+    owned_seen_scratch: @mutable [bool],
+    owned_work_stack_scratch: @mutable [u64],
+    existing_held_locks: @[|lock_order_transfer|::HeldLock],
+    incoming_held_locks: @[|lock_order_transfer|::HeldLock],
+    merged_held_locks_out: @mutable [|lock_order_transfer|::HeldLock]
 ) -> |refusals|::PillarVerifyOutcome {
-    transition input.protocol_event_count > 8u64 || input.initial_store_count > 4u64 || input.owned_type_count > 4u64 || input.owned_field_count > 8u64
-            || input.existing_held_count > 4u64 || input.incoming_held_count > 4u64 {
+    let exclusive_ok: bool = |lock_order_checks|::check_exclusive_acquisition(
+        config.acquisition_update_kind,
+        config.acquisition_expected,
+        config.acquisition_replacement,
+        config.acquisition_while_cond
+    );
+    let protocol_status: u8 = |lock_order_checks|::check_worker_protocols_slice(
+        config.protocol_worker_count,
+        protocol_events,
+        initial_stores,
+        signals_scratch,
+        locks_scratch,
+        signal_flags_scratch,
+        lock_owner_scratch,
+        held_locks_scratch,
+        cursors_scratch
+    );
+    transition !exclusive_ok || protocol_status != |lock_order_checks|::PROTO_OK {
         true ->
             |refusals|::PillarVerifyOutcome::Refused {
-                reason: |refusals|::SemanticVerifyRefusal::LockAcquisitionProtocolFailed { status: |lock_order_checks|::FAIL_UNPROVED }
+                reason: |refusals|::SemanticVerifyRefusal::LockAcquisitionProtocolFailed { status: protocol_status }
             },
         false -> {
-            // Stage 2: Exclusive acquisition & worker protocol progress (`lock_order_checks`).
-            let exclusive_ok: bool = |lock_order_checks|::check_exclusive_acquisition(
-                input.acquisition_update_kind,
-                input.acquisition_expected,
-                input.acquisition_replacement,
-                input.acquisition_while_cond
+            let owned_res: |lock_order_transfer|::PurelyOwnedResult = |lock_order_transfer|::structural_type_is_purely_owned_into(
+                owned_types,
+                owned_fields,
+                config.owned_root_type,
+                owned_seen_scratch,
+                owned_work_stack_scratch
             );
-            let protocol_status: u8 = |lock_order_checks|::check_worker_protocols(
-                input.protocol_worker_count,
-                @input.protocol_events[0u64..input.protocol_event_count],
-                @input.initial_stores[0u64..input.initial_store_count]
+            let merge_outcome: |lock_order_transfer|::SetOpOut = |lock_order_transfer|::merge_held_locks_linear(
+                existing_held_locks,
+                existing_held_locks.length,
+                incoming_held_locks,
+                incoming_held_locks.length,
+                merged_held_locks_out
             );
-            transition !exclusive_ok || protocol_status != |lock_order_checks|::PROTO_OK {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::LockAcquisitionProtocolFailed { status: protocol_status }
+            transition !owned_res.ok || !owned_res.purely_owned || merge_outcome.overflow {
+                true -> |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::LockTransferOwnershipFailed
                     },
-                false -> {
-                    // Stage 3: Purely-owned structural transfer & held-lock merge (`lock_order_transfer`).
-                    let purely_owned: bool = |lock_order_transfer|::structural_type_is_purely_owned(
-                        @input.owned_types[0u64..input.owned_type_count],
-                        @input.owned_fields[0u64..input.owned_field_count],
-                        input.owned_root_type
-                    );
-                    mutable merged_held_locks: [|lock_order_transfer|::HeldLock; 8];
-                    let merge_outcome: |lock_order_transfer|::SetOpOut = |lock_order_transfer|::merge_held_locks_linear(
-                        @input.existing_held_locks[..],
-                        input.existing_held_count,
-                        @input.incoming_held_locks[..],
-                        input.incoming_held_count,
-                        @mutable merged_held_locks[..]
-                    );
-                    transition !purely_owned || merge_outcome.overflow {
-                        true -> |refusals|::PillarVerifyOutcome::Refused {
-                                reason: |refusals|::SemanticVerifyRefusal::LockTransferOwnershipFailed
-                            },
-                        false -> verify_analyzer_and_cleanup(input)
-                    }
-                }
+                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 2u64 }
             }
         }
     }
 }
 
-machine verify_analyzer_and_cleanup(
-    input: @LockOrderVerificationInput
+// Stages 4–7: Analyzer divergence, balanced call cleanup, cycle-wait resource
+// classification, concurrent worker summary, and interrupt preemption safety.
+public machine verify_lock_analyzer_and_preemption(
+    config: @LockAnalyzerAndPreemptionScalarConfig
 ) -> |refusals|::PillarVerifyOutcome {
-    // Stage 4: Analyzer divergence & guaranteed write signal (`lock_order_analyzer_engine`).
     let may_diverge: bool = |lock_engine|::summary_may_diverge(
-        input.contract_terminates,
-        input.has_control_cycle,
-        input.callee_may_diverge,
-        input.has_unknown_call,
-        input.has_nonformal_wait
+        config.contract_terminates,
+        config.has_control_cycle,
+        config.callee_may_diverge,
+        config.has_unknown_call,
+        config.has_nonformal_wait
     );
     let signal_guaranteed: bool = |lock_engine|::write_signal_stays_guaranteed(
-        input.write_initial_guaranteed,
-        input.write_block_must_execute,
-        input.write_preceded_by_later_rpo_wait
+        config.write_initial_guaranteed,
+        config.write_block_must_execute,
+        config.write_preceded_by_later_rpo_wait
     );
-    transition may_diverge || (input.require_guaranteed_signal_write && !signal_guaranteed) {
+    transition may_diverge || (config.require_guaranteed_signal_write && !signal_guaranteed) {
         true -> |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::LockAnalyzerDivergenceDetected
             },
         false -> {
-            // Stage 5: Balanced call cleanup (`lock_order_analyzer_calls_cleanup`).
             let cleanup_plan: |lock_cleanup|::CleanupStepOutcome = |lock_cleanup|::plan_cleanup_action(
-                input.cleanup_prior_any_may_fail,
-                input.cleanup_declared_may_crash,
-                input.cleanup_has_binding,
-                input.cleanup_matches_guard,
-                input.cleanup_has_destructor_summary,
-                input.cleanup_destructor_may_fail,
-                input.cleanup_destructor_enables_interrupts,
-                input.cleanup_destructor_has_lock_or_worker,
-                input.cleanup_destructor_prepares_workers,
-                input.cleanup_has_held_locks
+                config.cleanup_prior_any_may_fail,
+                config.cleanup_declared_may_crash,
+                config.cleanup_has_binding,
+                config.cleanup_matches_guard,
+                config.cleanup_has_destructor_summary,
+                config.cleanup_destructor_may_fail,
+                config.cleanup_destructor_enables_interrupts,
+                config.cleanup_destructor_has_lock_or_worker,
+                config.cleanup_destructor_prepares_workers,
+                config.cleanup_has_held_locks
             );
             let cleanup_unsafe: bool = cleanup_plan.mode == |lock_cleanup|::CLEANUP_MODE_UNKNOWN_DESTRUCTOR || cleanup_plan.marks_unresolved || cleanup_plan.unmasks_held;
             transition cleanup_unsafe {
@@ -236,18 +301,51 @@ machine verify_analyzer_and_cleanup(
                         reason: |refusals|::SemanticVerifyRefusal::LockCleanupUnbalanced { mode: cleanup_plan.mode }
                     },
                 false -> {
-                    // Stage 6: Cycle wait resource classification (`lock_order_analyzer_helpers`).
                     let wait_outcome: |lock_helpers|::CycleWaitOutcome = |lock_helpers|::classify_cycle_wait_resource(
-                        input.cycle_wait_arg_present,
-                        input.cycle_wait_targets_resolved,
-                        input.cycle_wait_resource_kind,
-                        input.cycle_wait_all_observed_backed
+                        config.cycle_wait_arg_present,
+                        config.cycle_wait_targets_resolved,
+                        config.cycle_wait_resource_kind,
+                        config.cycle_wait_all_observed_backed
                     );
                     transition wait_outcome.unresolved {
                         true -> |refusals|::PillarVerifyOutcome::Refused {
                                 reason: |refusals|::SemanticVerifyRefusal::LockWaitResourceUnresolved
                             },
-                        false -> verify_preemption_and_orchestration(input)
+                        false -> {
+                            let worker_status: u64 = |lock_preemption|::check_concurrent_worker_summary(
+                                config.worker_serial,
+                                config.worker_summarized,
+                                config.worker_has_unresolved_binding,
+                                config.worker_has_cycle_wait_formals,
+                                config.worker_has_self_loop,
+                                config.worker_holds_on_return,
+                                config.worker_has_nonformal_or_unknown,
+                                config.worker_nested_count_after_push,
+                                config.worker_nested_has_local_arg
+                            );
+                            transition worker_status != |lock_preemption|::CHECK_OK {
+                                true ->
+                                    |refusals|::PillarVerifyOutcome::Refused {
+                                        reason: |refusals|::SemanticVerifyRefusal::LockPreemptionOrWorkerDeadlock { status: worker_status }
+                                    },
+                                false -> {
+                                    let preemption_status: u64 = |lock_preemption|::check_preemption_pair(
+                                        config.preemption_has_unresolved_binding,
+                                        config.preemption_work_held_conflicts_handler_acquire,
+                                        config.preemption_cross_context_blocking_write,
+                                        config.preemption_has_handlers,
+                                        config.preemption_work_unknown_while_holding
+                                    );
+                                    transition preemption_status != |lock_preemption|::CHECK_OK {
+                                        true ->
+                                            |refusals|::PillarVerifyOutcome::Refused {
+                                                reason: |refusals|::SemanticVerifyRefusal::LockPreemptionOrWorkerDeadlock { status: preemption_status }
+                                            },
+                                        false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 4u64 }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -255,48 +353,16 @@ machine verify_analyzer_and_cleanup(
     }
 }
 
-machine verify_preemption_and_orchestration(
-    input: @LockOrderVerificationInput
+// Stage 8: Worker gates, global lock-order cycle detection, and cross-context
+// blocking-write checks over caller-owned slices.
+public machine verify_global_lock_order_slices(
+    config: @LockOrchestrationScalarConfig,
+    order_edges: @[|lock_orchestration|::OrderEdge],
+    reached_edges_scratch: @mutable [bool],
+    waiter_events: @[|lock_orchestration|::ProtoEvent],
+    writer_events: @[|lock_orchestration|::ProtoEvent]
 ) -> |refusals|::PillarVerifyOutcome {
-    // Stage 7: Concurrent worker & interrupt preemption pair (`lock_order_execution_and_preemption`).
-    let worker_status: u64 = |lock_preemption|::check_concurrent_worker_summary(
-        input.worker_serial,
-        input.worker_summarized,
-        input.worker_has_unresolved_binding,
-        input.worker_has_cycle_wait_formals,
-        input.worker_has_self_loop,
-        input.worker_holds_on_return,
-        input.worker_has_nonformal_or_unknown,
-        input.worker_nested_count_after_push,
-        input.worker_nested_has_local_arg
-    );
-    transition worker_status != |lock_preemption|::CHECK_OK {
-        true -> |refusals|::PillarVerifyOutcome::Refused {
-                reason: |refusals|::SemanticVerifyRefusal::LockPreemptionOrWorkerDeadlock { status: worker_status }
-            },
-        false -> {
-            let preemption_status: u64 = |lock_preemption|::check_preemption_pair(
-                input.preemption_has_unresolved_binding,
-                input.preemption_work_held_conflicts_handler_acquire,
-                input.preemption_cross_context_blocking_write,
-                input.preemption_has_handlers,
-                input.preemption_work_unknown_while_holding
-            );
-            transition preemption_status != |lock_preemption|::CHECK_OK {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::LockPreemptionOrWorkerDeadlock { status: preemption_status }
-                    },
-                false -> verify_global_lock_order_graph(input)
-            }
-        }
-    }
-}
-
-machine verify_global_lock_order_graph(
-    input: @LockOrderVerificationInput
-) -> |refusals|::PillarVerifyOutcome {
-    transition input.order_edge_count > 8u64 || input.waiter_event_count > 4u64 || input.writer_event_count > 4u64 {
+    transition reached_edges_scratch.length < order_edges.length {
         true ->
             |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::LockOrderCycleDetected {
@@ -306,8 +372,7 @@ machine verify_global_lock_order_graph(
                 }
             },
         false -> {
-            // Stage 8: Worker gates, lock-order acyclicity & cross-context writes (`lock_order_orchestration`).
-            let gate_failure: |lock_orchestration|::Failure = |lock_orchestration|::check_worker_gates(input.worker_gate_state);
+            let gate_failure: |lock_orchestration|::Failure = |lock_orchestration|::check_worker_gates(config.worker_gate_state);
             transition gate_failure.kind != |lock_orchestration|::FAILURE_NONE {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
@@ -318,11 +383,10 @@ machine verify_global_lock_order_graph(
                         }
                     },
                 false -> {
-                    mutable reached_edges: [bool; 8];
                     let cycle_failure: |lock_orchestration|::Failure = |lock_orchestration|::find_order_cycle(
-                        @input.order_edges[..],
-                        input.order_edge_count,
-                        @mutable reached_edges[..]
+                        order_edges,
+                        order_edges.length,
+                        reached_edges_scratch
                     );
                     transition cycle_failure.kind != |lock_orchestration|::FAILURE_NONE {
                         true ->
@@ -335,8 +399,8 @@ machine verify_global_lock_order_graph(
                             },
                         false -> {
                             let cross_context_failure: |lock_orchestration|::Failure = |lock_orchestration|::check_cross_context_blocking_writes(
-                                @input.waiter_events[0u64..input.waiter_event_count],
-                                @input.writer_events[0u64..input.writer_event_count]
+                                waiter_events,
+                                writer_events
                             );
                             transition cross_context_failure.kind != |lock_orchestration|::FAILURE_NONE {
                                 true ->
@@ -347,12 +411,221 @@ machine verify_global_lock_order_graph(
                                             operation_id: cross_context_failure.operation_id
                                         }
                                     },
-                                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: LOCK_ORDER_SUBPACKAGE_COUNT }
+                                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: 1u64 }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+// ---------- Legacy Fixed-Capacity Delegation Helpers ----------
+
+machine legacy_lock_stage1(
+    input: @LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    transition input.base_path_count > 4u64 || input.suffix_path_count > 4u64 || input.resource_region_count > 4u64 || input.resource_seg_count > 8u64 {
+        true -> |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::LockResourceConflict
+            },
+        false -> {
+            mutable extended_buffer: [|lock_order_types|::PathSeg; 8];
+            let cfg: LockResourceScalarConfig = LockResourceScalarConfig {
+                first_resource: input.first_resource,
+                second_resource: input.second_resource,
+                require_resources_disjoint: input.require_resources_disjoint
+            };
+            verify_lock_resources_slices(
+                @cfg,
+                @input.base_path[0u64..input.base_path_count],
+                @input.suffix_path[0u64..input.suffix_path_count],
+                @mutable extended_buffer[..],
+                @input.resource_regions[0u64..input.resource_region_count],
+                @input.resource_segs[0u64..input.resource_seg_count]
+            )
+        }
+    }
+}
+
+machine legacy_lock_stage2_3(
+    input: @LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    transition input.protocol_event_count > 8u64 || input.initial_store_count > 4u64 || input.owned_type_count > 4u64 || input.owned_field_count > 8u64
+            || input.existing_held_count > 4u64 || input.incoming_held_count > 4u64 {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::LockAcquisitionProtocolFailed { status: |lock_order_checks|::FAIL_UNPROVED }
+            },
+        false -> {
+            mutable signals: [|lock_order_checks|::ResourceEntry; 16];
+            mutable locks: [|lock_order_checks|::ResourceEntry; 16];
+            mutable signal_flags: [u8; 16];
+            mutable lock_owner: [u64; 16];
+            mutable held_locks: [bool; 16];
+            mutable cursors: [u64; 8];
+            mutable owned_seen: [bool; 4];
+            mutable owned_stack: [u64; 4];
+            mutable merged_held_locks: [|lock_order_transfer|::HeldLock; 8];
+            let cfg: LockAcquisitionAndTransferScalarConfig = LockAcquisitionAndTransferScalarConfig {
+                acquisition_update_kind: input.acquisition_update_kind,
+                acquisition_expected: input.acquisition_expected,
+                acquisition_replacement: input.acquisition_replacement,
+                acquisition_while_cond: input.acquisition_while_cond,
+                protocol_worker_count: input.protocol_worker_count,
+                owned_root_type: input.owned_root_type
+            };
+            verify_lock_acquisition_and_transfer_slices(
+                @cfg,
+                @input.protocol_events[0u64..input.protocol_event_count],
+                @input.initial_stores[0u64..input.initial_store_count],
+                @mutable signals[..],
+                @mutable locks[..],
+                @mutable signal_flags[..],
+                @mutable lock_owner[..],
+                @mutable held_locks[..],
+                @mutable cursors[..],
+                @input.owned_types[0u64..input.owned_type_count],
+                @input.owned_fields[0u64..input.owned_field_count],
+                @mutable owned_seen[..],
+                @mutable owned_stack[..],
+                @input.existing_held_locks[0u64..input.existing_held_count],
+                @input.incoming_held_locks[0u64..input.incoming_held_count],
+                @mutable merged_held_locks[..]
+            )
+        }
+    }
+}
+
+machine legacy_lock_stage4_7(
+    input: @LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    let cfg: LockAnalyzerAndPreemptionScalarConfig = LockAnalyzerAndPreemptionScalarConfig {
+        contract_terminates: input.contract_terminates,
+        has_control_cycle: input.has_control_cycle,
+        callee_may_diverge: input.callee_may_diverge,
+        has_unknown_call: input.has_unknown_call,
+        has_nonformal_wait: input.has_nonformal_wait,
+        write_initial_guaranteed: input.write_initial_guaranteed,
+        write_block_must_execute: input.write_block_must_execute,
+        write_preceded_by_later_rpo_wait: input.write_preceded_by_later_rpo_wait,
+        require_guaranteed_signal_write: input.require_guaranteed_signal_write,
+        cleanup_prior_any_may_fail: input.cleanup_prior_any_may_fail,
+        cleanup_declared_may_crash: input.cleanup_declared_may_crash,
+        cleanup_has_binding: input.cleanup_has_binding,
+        cleanup_matches_guard: input.cleanup_matches_guard,
+        cleanup_has_destructor_summary: input.cleanup_has_destructor_summary,
+        cleanup_destructor_may_fail: input.cleanup_destructor_may_fail,
+        cleanup_destructor_enables_interrupts: input.cleanup_destructor_enables_interrupts,
+        cleanup_destructor_has_lock_or_worker: input.cleanup_destructor_has_lock_or_worker,
+        cleanup_destructor_prepares_workers: input.cleanup_destructor_prepares_workers,
+        cleanup_has_held_locks: input.cleanup_has_held_locks,
+        cycle_wait_arg_present: input.cycle_wait_arg_present,
+        cycle_wait_targets_resolved: input.cycle_wait_targets_resolved,
+        cycle_wait_resource_kind: input.cycle_wait_resource_kind,
+        cycle_wait_all_observed_backed: input.cycle_wait_all_observed_backed,
+        worker_serial: input.worker_serial,
+        worker_summarized: input.worker_summarized,
+        worker_has_unresolved_binding: input.worker_has_unresolved_binding,
+        worker_has_cycle_wait_formals: input.worker_has_cycle_wait_formals,
+        worker_has_self_loop: input.worker_has_self_loop,
+        worker_holds_on_return: input.worker_holds_on_return,
+        worker_has_nonformal_or_unknown: input.worker_has_nonformal_or_unknown,
+        worker_nested_count_after_push: input.worker_nested_count_after_push,
+        worker_nested_has_local_arg: input.worker_nested_has_local_arg,
+        preemption_has_unresolved_binding: input.preemption_has_unresolved_binding,
+        preemption_work_held_conflicts_handler_acquire: input.preemption_work_held_conflicts_handler_acquire,
+        preemption_cross_context_blocking_write: input.preemption_cross_context_blocking_write,
+        preemption_has_handlers: input.preemption_has_handlers,
+        preemption_work_unknown_while_holding: input.preemption_work_unknown_while_holding
+    };
+    verify_lock_analyzer_and_preemption(@cfg)
+}
+
+machine legacy_lock_stage8(
+    input: @LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    transition input.order_edge_count > 8u64 || input.waiter_event_count > 4u64 || input.writer_event_count > 4u64 {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::LockOrderCycleDetected {
+                    kind: |lock_orchestration|::FAILURE_UNPROVED,
+                    machine_id: 0u64,
+                    operation_id: 0u64
+                }
+            },
+        false -> {
+            mutable reached_edges: [bool; 8];
+            let cfg: LockOrchestrationScalarConfig = LockOrchestrationScalarConfig { worker_gate_state: input.worker_gate_state };
+            verify_global_lock_order_slices(
+                @cfg,
+                @input.order_edges[0u64..input.order_edge_count],
+                @mutable reached_edges[..],
+                @input.waiter_events[0u64..input.waiter_event_count],
+                @input.writer_events[0u64..input.writer_event_count]
+            )
+        }
+    }
+}
+
+machine continue_lock_stage8(
+    input: @LockOrderVerificationInput,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 48u64
+{
+    match legacy_lock_stage8(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: prior_verified + verified_subpackages },
+                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: LOCK_ORDER_SUBPACKAGE_COUNT }
+            }
+    }
+}
+
+machine continue_lock_stage4_7(
+    input: @LockOrderVerificationInput,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 32u64
+{
+    match legacy_lock_stage4_7(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_lock_stage8(input, prior_verified + verified_subpackages),
+                false -> continue_lock_stage8(input, prior_verified)
+            }
+    }
+}
+
+machine continue_lock_stage2_3(
+    input: @LockOrderVerificationInput,
+    prior_verified: u64
+) -> |refusals|::PillarVerifyOutcome
+    requires prior_verified <= 16u64
+{
+    match legacy_lock_stage2_3(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_lock_stage4_7(input, prior_verified + verified_subpackages),
+                false -> continue_lock_stage4_7(input, prior_verified)
+            }
+    }
+}
+
+public machine verify_lock_order_deadlock_freedom(
+    input: @LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    match legacy_lock_stage1(input) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 16u64 {
+                true -> continue_lock_stage2_3(input, verified_subpackages),
+                false -> continue_lock_stage2_3(input, 0u64)
+            }
     }
 }
