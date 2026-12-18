@@ -996,7 +996,7 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
     inst_removed[64u64] = true;
     inst_touched[64u64] = true;
 
-    let res: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into(
+    let res: |co|::CopyBlockSliceRewriteResult = |ep|::external_coalescing_plan_and_rewrite_copy_block_into(
         @insts[..],
         @quads[..],
         false,
@@ -1019,7 +1019,7 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
 
     // Undersized output buffer fails closed with overflow = true.
     mutable small_out: [|co|::CopyBlockInst; 4];
-    let ov: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into(
+    let ov: |co|::CopyBlockSliceRewriteResult = |ep|::external_coalescing_plan_and_rewrite_copy_block_into(
         @insts[..],
         @quads[..],
         false,
@@ -1042,7 +1042,7 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
     mutable dirty_wl: [u64; 64];
     dirty_adj[1u64] = |ec|::bit_u64(9u64);
     dirty_wl[0u64] = 9u64;
-    let mask: u64 = |ec|::propagate_vector_slot_mask_with_scratch(
+    let mask: u64 = |ep|::external_coalescing_propagate_vector_slot_mask_with_scratch(
         @src_slots[..],
         @dst_slots[..],
         2u64,
@@ -1119,7 +1119,7 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     mutable inst_touched: [bool; 4];
     mutable out_insts: [|co|::CopyBlockInst; 4];
 
-    let neg: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into_guarded(
+    let neg: |co|::CopyBlockSliceRewriteResult = |ep|::external_coalescing_plan_and_rewrite_copy_block_into_guarded(
         @insts[..],
         @quads[..],
         false,
@@ -1138,7 +1138,7 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     assert_eq_u64(neg.instruction_count, 4u64);
     require_true(out_insts[0u64].kind_tag == |co|::INST_LOAD64 && out_insts[3u64].kind_tag == |co|::INST_STORE64);
 
-    let pos: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into_guarded(
+    let pos: |co|::CopyBlockSliceRewriteResult = |ep|::external_coalescing_plan_and_rewrite_copy_block_into_guarded(
         @insts[..],
         @quads[..],
         false,
@@ -1259,7 +1259,7 @@ public machine test_packed_dest_copy_alias_escape_and_cross_block_guards()
     };
 
     mutable ptrs: [u32; 8];
-    let col: |ec|::CollectSlotPtrsResult = |ec|::collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
+    let col: |ec|::CollectSlotPtrsResult = |ep|::external_coalescing_collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
     assert_eq_bool(col.ok, true);
     assert_eq_u64(col.count, 2u64);
     require_true(ptrs[0u64] == 1u32 && ptrs[1u64] == 2u32);
@@ -1409,7 +1409,7 @@ public machine test_packed_dest_copy_alias_escape_and_cross_block_guards()
 
     // Negative 6: multi-def alias fails closed in collect_slot_ptrs_in_block_into.
     is_multi[2u64] = true;
-    let bad_col: |ec|::CollectSlotPtrsResult = |ec|::collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
+    let bad_col: |ec|::CollectSlotPtrsResult = |ep|::external_coalescing_collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
     assert_eq_bool(bad_col.ok, false);
 }
 

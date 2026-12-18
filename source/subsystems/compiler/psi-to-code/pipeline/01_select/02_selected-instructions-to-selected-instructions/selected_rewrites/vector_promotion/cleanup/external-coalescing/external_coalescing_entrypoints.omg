@@ -61,3 +61,85 @@ public machine external_coalescing_propagate_vector_ranges_csr_worklist(
         pop_counts
     )
 }
+
+public machine external_coalescing_plan_and_rewrite_copy_block_into_guarded(
+    input_insts: @[|co|::CopyBlockInst],
+    quads: @[|co|::CopyQuad],
+    is_arm64: bool,
+    block_has_settlement: bool,
+    next_instruction_id: u32,
+    next_vreg_id: u32,
+    working_insts: @mutable [|co|::CopyBlockInst],
+    octs_scratch: @mutable [|co|::CopyOct],
+    quad_used: @mutable [bool],
+    inst_removed: @mutable [bool],
+    inst_touched: @mutable [bool],
+    out_insts: @mutable [|co|::CopyBlockInst]
+) -> |co|::CopyBlockSliceRewriteResult {
+    |co|::plan_and_rewrite_copy_block_into_guarded(
+        input_insts,
+        quads,
+        is_arm64,
+        block_has_settlement,
+        next_instruction_id,
+        next_vreg_id,
+        working_insts,
+        octs_scratch,
+        quad_used,
+        inst_removed,
+        inst_touched,
+        out_insts
+    )
+}
+
+public machine external_coalescing_plan_and_rewrite_copy_block_into(
+    input_insts: @[|co|::CopyBlockInst],
+    quads: @[|co|::CopyQuad],
+    is_arm64: bool,
+    next_instruction_id: u32,
+    next_vreg_id: u32,
+    working_insts: @mutable [|co|::CopyBlockInst],
+    octs_scratch: @mutable [|co|::CopyOct],
+    quad_used: @mutable [bool],
+    inst_removed: @mutable [bool],
+    inst_touched: @mutable [bool],
+    out_insts: @mutable [|co|::CopyBlockInst]
+) -> |co|::CopyBlockSliceRewriteResult {
+    |co|::plan_and_rewrite_copy_block_into(
+        input_insts,
+        quads,
+        is_arm64,
+        next_instruction_id,
+        next_vreg_id,
+        working_insts,
+        octs_scratch,
+        quad_used,
+        inst_removed,
+        inst_touched,
+        out_insts
+    )
+}
+
+public machine external_coalescing_propagate_vector_slot_mask_with_scratch(
+    src_slots: @[u64],
+    dst_slots: @[u64],
+    quad_count: u64,
+    initial_mask: u64,
+    adj_masks: @mutable [u64],
+    worklist: @mutable [u64]
+) -> u64
+    requires quad_count <= src_slots.length && quad_count <= dst_slots.length && adj_masks.length >= 64u64 && worklist.length >= 64u64
+{
+    |ec|::propagate_vector_slot_mask_with_scratch(src_slots, dst_slots, quad_count, initial_mask, adj_masks, worklist)
+}
+
+public machine external_coalescing_collect_slot_ptrs_in_block_into(
+    insts: @[|ec|::PackedSlotInst],
+    slot: u32,
+    is_multi_def: @[bool],
+    out_ptrs: @mutable [u32]
+) -> |ec|::CollectSlotPtrsResult
+    ensures result.count <= out_ptrs.length
+{
+    |ec|::collect_slot_ptrs_in_block_into(insts, slot, is_multi_def, out_ptrs)
+}
