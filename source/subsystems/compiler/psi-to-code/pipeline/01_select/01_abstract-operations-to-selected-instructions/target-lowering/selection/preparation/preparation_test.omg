@@ -3426,7 +3426,7 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
         0u64,
         @mutable test_buffers.alias_places[..]
     );
-    let ok_csr: bool = |source_publication|::place_is_read_only_for_pool_csr_bfs(
+    let ok_csr: bool = |pep|::prep_place_is_read_only_for_pool_csr_bfs(
         8u64,
         0u32,
         false,
@@ -3483,7 +3483,7 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
         0u64,
         @mutable test_buffers.alias_places[..]
     );
-    let esc_csr: bool = |source_publication|::place_is_read_only_for_pool_csr_bfs(
+    let esc_csr: bool = |pep|::prep_place_is_read_only_for_pool_csr_bfs(
         8u64,
         0u32,
         false,
@@ -3536,7 +3536,7 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
         0u64,
         @mutable test_buffers.alias_places[..]
     );
-    let ov_csr: bool = |source_publication|::place_is_read_only_for_pool_csr_bfs(
+    let ov_csr: bool = |pep|::prep_place_is_read_only_for_pool_csr_bfs(
         8u64,
         0u32,
         false,
@@ -3592,7 +3592,7 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
     // 5. Negative twin: alias transfer from root 0 into out-of-range target_place (>= place_count)
     //    MUST fail closed instead of skipping tracking and accepting as read-only.
     let oob_target_events: [|source_publication|::PlaceUseEvent; 1] = [|source_publication|::PlaceUseEvent { operation_index: 20u64, event_kind: |source_publication|::PLACE_EVENT_DERIVE_VIEW_OR_REFERENCE, place_identifier: 0u32, target_place: 9u32, has_target_place: true, access_is_shared: true, access_is_mutable_borrow: false, store_is_vacant_whole_owned_transfer: false, target_is_shared_borrow: true, target_is_arrival_parameter: false, callee_is_known_machine: false, callee_index: 0u64 }];
-    require_true(!|source_publication|::place_is_read_only_for_pool_csr_bfs(
+    require_true(!|pep|::prep_place_is_read_only_for_pool_csr_bfs(
         8u64,
         0u32,
         false,
@@ -3662,7 +3662,7 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
     mutable stack_nodes: [u64; 24];
     mutable stack_cursors: [u64; 24];
 
-    require_true(|invariant_parameters|::build_dominator_euler_from_idom_into(
+    require_true(|pep|::prep_build_dominator_euler_from_idom_into(
         24u64,
         0u64,
         @idoms[..],
@@ -3675,16 +3675,16 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
         @mutable stack_nodes[..],
         @mutable stack_cursors[..]
     ));
-    require_true(|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 19u64));
-    require_true(|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 5u64, 19u64));
-    require_true(|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 20u64, 21u64));
-    require_true(!|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 1u64, 21u64));
-    require_true(!|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 22u64));
-    require_true(!|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 23u64, 23u64));
+    require_true(|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 19u64));
+    require_true(|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 5u64, 19u64));
+    require_true(|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 20u64, 21u64));
+    require_true(!|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 1u64, 21u64));
+    require_true(!|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 22u64));
+    require_true(!|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 23u64, 23u64));
 
     // Undersized scratch fails closed (returns false and zeroes reachable/tin/tout).
     mutable tiny_stack: [u64; 4];
-    require_true(!|invariant_parameters|::build_dominator_euler_from_idom_into(
+    require_true(!|pep|::prep_build_dominator_euler_from_idom_into(
         24u64,
         0u64,
         @idoms[..],
@@ -3698,7 +3698,7 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
         @mutable stack_cursors[..]
     ));
     require_true(!reachable[0u64] && tin[0u64] == 0u64 && tout[0u64] == 0u64);
-    require_true(!|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 0u64));
+    require_true(!|pep|::prep_euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 0u64));
 
     test_buffers.dominator_masks[0u64] = 0u64;
 
@@ -3761,7 +3761,7 @@ public machine test_unbounded_csr_shared_borrow_escape_analysis(
     mutable offsets: [u32; 81];
     mutable targets: [u32; 73];
     mutable worklist: [u32; 80];
-    require_true(|source_publication|::analyze_shared_borrow_escapes_csr(
+    require_true(|pep|::prep_analyze_shared_borrow_escapes_csr(
         80u64,
         @direct_esc[..],
         @edges[..],
@@ -3784,7 +3784,7 @@ public machine test_unbounded_csr_shared_borrow_escape_analysis(
     // 2. Fast-exit path: zero directly-escaping machines returns true with all false even with tiny targets scratch.
     mutable no_esc: [bool; 80];
     mutable tiny_targets: [u32; 1];
-    require_true(|source_publication|::analyze_shared_borrow_escapes_csr(
+    require_true(|pep|::prep_analyze_shared_borrow_escapes_csr(
         80u64,
         @no_esc[..],
         @edges[..],
@@ -3800,7 +3800,7 @@ public machine test_unbounded_csr_shared_borrow_escape_analysis(
     require_true(check_bool_range(@returned_out[..], 0u64, 80u64, false));
 
     // 3. Fail-closed negative twin: undersized targets scratch sets both outputs all true and returns false.
-    require_true(!|source_publication|::analyze_shared_borrow_escapes_csr(
+    require_true(!|pep|::prep_analyze_shared_borrow_escapes_csr(
         80u64,
         @direct_esc[..],
         @edges[..],
@@ -3822,7 +3822,7 @@ public machine test_unbounded_csr_shared_borrow_escape_analysis(
         callee_index: 99u64,
         is_invoke_no_normal: false
     };
-    require_true(!|source_publication|::analyze_shared_borrow_escapes_csr(
+    require_true(!|pep|::prep_analyze_shared_borrow_escapes_csr(
         80u64,
         @direct_esc[..],
         @bad_edges[..],
@@ -3899,7 +3899,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
     mutable r_queue: [u32; 300];
     mutable resolved: [bool; 300];
 
-    let partial_count: u64 = |source_publication|::resolve_constant_aggregate_kahn_worklist_csr(
+    let partial_count: u64 = |pep|::prep_resolve_constant_aggregate_kahn_worklist_csr(
         300u64,
         @dep_edges[..],
         299u64,
@@ -3913,7 +3913,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
     require_true(partial_count == 150u64 && resolved[0u64] && resolved[149u64] && !resolved[150u64] && !resolved[299u64]);
 
     eligible[150u64] = true;
-    let full_count: u64 = |source_publication|::resolve_constant_aggregate_kahn_worklist_csr(
+    let full_count: u64 = |pep|::prep_resolve_constant_aggregate_kahn_worklist_csr(
         300u64,
         @dep_edges[..],
         299u64,
@@ -3928,7 +3928,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
 
     // Fail-closed negative twin: OOB edge endpoint returns 0.
     dep_edges[10u64].waiter_candidate = 300u64;
-    require_true(|source_publication|::resolve_constant_aggregate_kahn_worklist_csr(
+    require_true(|pep|::prep_resolve_constant_aggregate_kahn_worklist_csr(
         300u64,
         @dep_edges[..],
         299u64,
@@ -3972,7 +3972,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
     mutable bfs_q: [u32; 280];
 
     // Positive: callee machine 75 does not escape -> entire 280-place alias closure is read-only.
-    require_true(|source_publication|::verify_read_only_alias_closure_csr(
+    require_true(|pep|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -3997,7 +3997,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
 
     // Negative twin 1: marking machine 75 escaping rejects read-only pooling via 280-hop alias chain.
     esc_machines[75u64] = true;
-    require_true(!|source_publication|::verify_read_only_alias_closure_csr(
+    require_true(!|pep|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -4022,7 +4022,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
 
     // Negative twin 2: callee_index >= machine_count (80) fails closed.
     events[279u64].callee_index = 80u64;
-    require_true(!|source_publication|::verify_read_only_alias_closure_csr(
+    require_true(!|pep|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
@@ -4047,7 +4047,7 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
     // Negative twin 3: returning a shared borrow from machine 70 when ret_machines[70] is true fails closed.
     events[279u64].event_kind = 9u8;
     ret_machines[70u64] = true;
-    require_true(!|source_publication|::verify_read_only_alias_closure_csr(
+    require_true(!|pep|::prep_verify_read_only_alias_closure_csr(
         0u32,
         false,
         1u64,
