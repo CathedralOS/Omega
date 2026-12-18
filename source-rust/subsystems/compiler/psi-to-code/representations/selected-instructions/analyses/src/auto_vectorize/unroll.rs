@@ -300,7 +300,8 @@ impl GroupLoop<'_> {
         let layout = select(demand, max_vectors, pairs);
         #[cfg(test)]
         eprintln!(
-            "NEON {:?} {demand:?} => {layout:?} {:?}",
+            "NEON {:?} {:?} {demand:?} => {layout:?} {:?}",
+            self.candidate.domain,
             self.candidate.limit,
             demand.cost(layout)
         );

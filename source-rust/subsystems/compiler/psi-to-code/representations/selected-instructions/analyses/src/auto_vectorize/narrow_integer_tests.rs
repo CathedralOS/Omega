@@ -1,4 +1,6 @@
-use super::tests::{TestLoopKind, build_loop_fixture, set_uniform_operand, stored_operation};
+use super::tests::{
+    TestLoopKind, build_loop_fixture, packed_body, set_uniform_operand, stored_operation,
+};
 use super::*;
 use selected_instructions::{
     SelectedInstructionKind as Kind, SelectedInvariantScratch,
@@ -43,20 +45,23 @@ fn narrow_maps_share_one_broadcast_across_paired_and_indexed_iterations() {
                     Kind::WrappingMultiplyI64 => constraints.keys.multiply_i64,
                     _ => constraints.keys.subtract_i64,
                 };
+                let [left, right, result] = operation.operands.as_slice() else {
+                    panic!("expected a scalar binary operation");
+                };
                 *operation = build_inst(
                     operation.id,
                     scalar,
                     key,
-                    &operation
-                        .operands
-                        .iter()
-                        .map(|operand| operand.virtual_register)
-                        .collect::<Vec<_>>(),
+                    &[
+                        left.virtual_register,
+                        right.virtual_register,
+                        result.virtual_register,
+                    ],
                     &catalog,
                     operation.provenance.clone(),
                 )
                 .unwrap();
-                let scalar_body = function.blocks[1].clone();
+                let original = function.clone();
                 vectorize_scalar_loops_with_policy(
                     &mut function,
                     Some(&structural),
@@ -67,7 +72,7 @@ fn narrow_maps_share_one_broadcast_across_paired_and_indexed_iterations() {
                     &catalog,
                 )
                 .unwrap();
-                assert_eq!(function.blocks[1], scalar_body);
+                assert_eq!(function.blocks[1], original.blocks[1]);
                 verify_selected_function_invariants_with_scratch(
                     &function,
                     &mut SelectedInvariantScratch::new(),
@@ -75,7 +80,7 @@ fn narrow_maps_share_one_broadcast_across_paired_and_indexed_iterations() {
                 .unwrap();
                 if lane_bytes == 1 && scalar == Kind::WrappingMultiplyI64 {
                     // A halfword multiply would let one byte affect its neighbor.
-                    assert_eq!(function.blocks.len(), 3);
+                    assert_eq!(function, original);
                     continue;
                 }
                 let count = |kind| {
@@ -163,16 +168,7 @@ fn runtime_byte_loop_reuses_the_element_index_and_stops_at_the_first_incomplete_
         .vreg_defs()
         .next()
         .unwrap();
-    let cleanup = function
-        .blocks
-        .iter()
-        .find(|block| {
-            block
-                .instructions
-                .iter()
-                .any(|instruction| matches!(instruction.kind, Kind::PackedStore128Indexed { .. }))
-        })
-        .unwrap();
+    let cleanup = packed_body(&function);
     let backedge = cleanup.instructions.last().unwrap();
     assert_eq!(backedge.kind, Kind::CompareI64);
     assert!(backedge.vreg_uses().eq([index, cutoff]));

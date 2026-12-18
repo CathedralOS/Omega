@@ -4894,7 +4894,7 @@ mod tests {
         }
     }
 
-    fn packed_body(function: &SelectedFunction) -> &SelectedBlock {
+    pub(super) fn packed_body(function: &SelectedFunction) -> &SelectedBlock {
         function
             .blocks
             .iter()
@@ -5101,6 +5101,13 @@ mod tests {
                 _ => 2,
             };
             let lanes = 16 >> shift;
+            if limit < 2 * lanes {
+                assert!(!has_instruction(&function, |kind| matches!(
+                    kind,
+                    SelectedInstructionKind::PackedLoad128Pair { .. }
+                        | SelectedInstructionKind::PackedStore128Pair { .. }
+                )));
+            }
             if shift != 0 && limit >= 2 * lanes && limit <= u64::MAX >> shift {
                 let cutoff = (limit - lanes + 1) << shift;
                 let compare = body.instructions.last().unwrap();
@@ -5171,6 +5178,7 @@ mod tests {
             for limit in [
                 lanes,
                 lanes + 1,
+                2 * lanes - 1,
                 2 * lanes,
                 256,
                 4095,
