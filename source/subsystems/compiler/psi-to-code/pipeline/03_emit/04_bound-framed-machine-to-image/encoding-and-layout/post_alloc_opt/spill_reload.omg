@@ -594,6 +594,94 @@ machine compact_dominated_escape_ranges_loop(
     }
 }
 
+// Mirrors `spill_reload.rs::is_rewritable_row` (#23059).
+public machine is_rewritable_spill_row(
+    has_label: bool,
+    has_relocation: bool,
+    has_foreign_call_fixup: bool,
+    has_image_address_fixup: bool,
+    has_control_provenance: bool,
+    is_external_effect_barrier: bool,
+    matches_foreign_site: bool
+) -> bool {
+    !has_label && !has_relocation && !has_foreign_call_fixup && !has_image_address_fixup && !has_control_provenance && !is_external_effect_barrier
+        && !matches_foreign_site
+}
+
+// Mirrors `spill_reload.rs::{step_row_analyze, step_row_rewrite}` external-effect barrier guard (#23059).
+public machine classify_spill_row_with_barrier(
+    decoded_kind: u8,
+    is_external_effect_barrier: bool
+) -> u8 {
+    match is_external_effect_barrier {
+        true -> SR_ROW_BARRIER_OR_SP_WRITE,
+        false -> decoded_kind
+    }
+}
+
+machine escape_range_overlaps_any_loan(
+    candidate: EscapeRange,
+    escaping_loans: @[EscapeRange],
+    loan_count: u64,
+    loan_index: u64
+) -> bool
+    requires loan_count <= escaping_loans.length && loan_index <= loan_count
+    terminates by loan_count - loan_index
+{
+    match loan_index >= loan_count {
+        true -> false,
+        false -> {
+            let loan_range: EscapeRange = escaping_loans[loan_index];
+            match candidate.lo < loan_range.hi && loan_range.lo < candidate.hi {
+                true -> true,
+                false -> escape_range_overlaps_any_loan(candidate, escaping_loans, loan_count, loan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine filter_non_escaping_against_loans_loop(
+    ranges: @mutable [EscapeRange],
+    range_count: u64,
+    escaping_loans: @[EscapeRange],
+    loan_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires range_count <= ranges.length && loan_count <= escaping_loans.length
+    requires read_index <= range_count && write_index <= read_index
+    ensures result <= range_count
+    terminates by range_count - read_index
+{
+    match read_index >= range_count {
+        true -> write_index,
+        false -> {
+            let candidate: EscapeRange = ranges[read_index];
+            match escape_range_overlaps_any_loan(candidate, escaping_loans, loan_count, 0u64) {
+                true -> filter_non_escaping_against_loans_loop(ranges, range_count, escaping_loans, loan_count, read_index + 1u64, write_index),
+                false -> {
+                    ranges[write_index] = candidate;
+                    filter_non_escaping_against_loans_loop(ranges, range_count, escaping_loans, loan_count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `spill_reload.rs::StackEscapeInfo::build` stable_address_loans physical overlap guard (#22963).
+public machine filter_non_escaping_ranges_against_loans(
+    ranges: @mutable [EscapeRange],
+    range_count: u64,
+    escaping_loans: @[EscapeRange],
+    loan_count: u64
+) -> u64
+    requires range_count <= ranges.length && loan_count <= escaping_loans.length
+    ensures result <= range_count
+{
+    let kept_count: u64 = filter_non_escaping_against_loans_loop(ranges, range_count, escaping_loans, loan_count, 0u64, 0u64);
+    canonicalize_escape_ranges(ranges, kept_count)
+}
+
 // Mirrors `spill_reload.rs::canonicalize_non_escaping_ranges`.
 public machine canonicalize_escape_ranges(
     ranges: @mutable [EscapeRange],

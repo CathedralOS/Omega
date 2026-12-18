@@ -207,7 +207,7 @@ machine lower_atomic_access(
             transition bytes > 0u32 {
                 false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
                 _ -> {
-                    let geom_ok: bool = spec.regions_readable && !spec.has_pointer_slot_indices && spec.geometry_bytes == bytes && (spec.field_byte_offset % bytes) == 0u32;
+                    let geom_ok: bool = spec.regions_readable && spec.geometry_bytes == bytes && (spec.field_byte_offset % bytes) == 0u32;
                     match geom_ok {
                         false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
                         _ -> lower_atomic_operands_and_outcome(spec, bytes)
@@ -244,6 +244,52 @@ machine lower_atomic_operands_and_outcome(
                         has_result_home: has_res,
                         has_outcome_home: is_once
                     }
+            }
+        }
+    }
+}
+
+// Mirrors `atomic_access.rs` stride alignment check (#22958):
+// every runtime index element stride must be a multiple of the atomic storage width.
+machine runtime_index_strides_aligned_loop(
+    strides: @[u32],
+    stride_index: u64,
+    storage_bytes: u32
+) -> bool
+    requires stride_index <= strides.length && storage_bytes > 0u32
+    terminates by strides.length - stride_index
+{
+    match stride_index >= strides.length {
+        true -> true,
+        false ->
+            match (strides[stride_index] % storage_bytes) == 0u32 {
+                true -> runtime_index_strides_aligned_loop(strides, stride_index + 1u64, storage_bytes),
+                false -> false
+            }
+    }
+}
+
+public machine runtime_index_strides_aligned(
+    strides: @[u32],
+    storage_bytes: u32
+) -> bool {
+    match storage_bytes == 0u32 {
+        true -> false,
+        false -> runtime_index_strides_aligned_loop(strides, 0u64, storage_bytes)
+    }
+}
+
+public machine lower_atomic_event_with_strides(
+    spec: AtomicEventSpec,
+    index_strides: @[u32]
+) -> AtomicLoweringResult {
+    match spec.kind == EVT_FENCE {
+        true -> lower_atomic_event(spec),
+        false -> {
+            let bytes: u32 = atomic_storage_bytes(spec.cell_is_integer, spec.cell_bit_width);
+            match bytes > 0u32 && runtime_index_strides_aligned(index_strides, bytes) {
+                true -> lower_atomic_access(spec),
+                false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW)
             }
         }
     }

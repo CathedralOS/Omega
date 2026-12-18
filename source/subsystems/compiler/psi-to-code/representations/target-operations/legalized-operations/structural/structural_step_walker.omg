@@ -39,6 +39,7 @@ public const FVAL_ERASED: u8 = 5u8;
 public const INST_CT_OTHER: u8 = 0u8;
 public const INST_CT_ONE_TYPE: u8 = 1u8;
 public const INST_CT_COMPARE_TWO: u8 = 2u8;
+public const INST_CT_ATOMIC_ACCESS: u8 = 3u8;
 
 const SSW_U32_MAX: u64 = 4294967295u64;
 
@@ -1274,15 +1275,30 @@ machine all_inst_types_accepted(
     }
 }
 
+// Mirrors `scalar_graph.rs::visit_closed_types` AtomicBool synthetic u8 carrier rule (#22958).
+public machine atomic_access_visited_closed_type(
+    is_boolean_cell: bool,
+    carrier_is_u8: bool,
+    carrier_type_tag: u32,
+    boolean_type_tag: u32
+) -> u32 {
+    match is_boolean_cell && carrier_is_u8 {
+        true -> boolean_type_tag,
+        false -> carrier_type_tag
+    }
+}
+
 machine check_inst_extra_types(
     row: ClosedTypeInstRow,
     accepted: @[u32]
 ) -> bool {
     transition {
+        row.kind == INST_CT_OTHER -> true,
         row.kind == INST_CT_ONE_TYPE -> accepted_types_contains(accepted, 0u64, row.extra_type_a),
         row.kind == INST_CT_COMPARE_TWO ->
             accepted_types_contains(accepted, 0u64, row.extra_type_a) && accepted_types_contains(accepted, 0u64, row.extra_type_b),
-        _ -> true
+        row.kind == INST_CT_ATOMIC_ACCESS -> accepted_types_contains(accepted, 0u64, row.extra_type_a),
+        _ -> false
     }
 }
 

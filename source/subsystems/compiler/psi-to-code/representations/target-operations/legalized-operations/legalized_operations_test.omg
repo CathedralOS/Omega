@@ -1458,6 +1458,14 @@ public machine test_scalar_field_geometry_byte_desc_and_closed_types()
     let bad_insts: [|ssw|::ClosedTypeInstRow; 1] = [|ssw|::ClosedTypeInstRow { kind: |ssw|::INST_CT_COMPARE_TWO, has_result: false, result_type_tag: 0u32, extra_type_a: 2u32, extra_type_b: 99u32 }];
     require_true(|ssw|::validate_function_closed_types(@fn_params[..], @blk_params[..], @ok_insts[..], @ret_types[..], @accepted[..]));
     require_true(!|ssw|::validate_function_closed_types(@fn_params[..], @blk_params[..], @bad_insts[..], @ret_types[..], @accepted[..]));
+    // #22958 parity: AtomicBool synthetic u8 carrier visits Boolean tag (not u8), and unknown INST_CT kind fails closed.
+    let bool_visited: u32 = |ssw|::atomic_access_visited_closed_type(true, true, 10u32, 1u32);
+    let u8_visited: u32 = |ssw|::atomic_access_visited_closed_type(false, true, 10u32, 1u32);
+    require_true(bool_visited == 1u32 && u8_visited == 10u32);
+    let atomic_bool_insts: [|ssw|::ClosedTypeInstRow; 1] = [|ssw|::ClosedTypeInstRow { kind: |ssw|::INST_CT_ATOMIC_ACCESS, has_result: false, result_type_tag: 0u32, extra_type_a: bool_visited, extra_type_b: 0u32 }];
+    let unknown_kind_insts: [|ssw|::ClosedTypeInstRow; 1] = [|ssw|::ClosedTypeInstRow { kind: 99u8, has_result: false, result_type_tag: 0u32, extra_type_a: 1u32, extra_type_b: 0u32 }];
+    require_true(|ssw|::validate_function_closed_types(@fn_params[..], @blk_params[..], @atomic_bool_insts[..], @ret_types[..], @accepted[..]));
+    require_true(!|ssw|::validate_function_closed_types(@fn_params[..], @blk_params[..], @unknown_kind_insts[..], @ret_types[..], @accepted[..]));
 }
 
 public machine test_wired_all_legalized_operations_entrypoints()

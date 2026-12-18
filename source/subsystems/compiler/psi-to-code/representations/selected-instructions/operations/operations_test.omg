@@ -300,4 +300,27 @@ public machine test_wired_all_selected_operations_entrypoints(
     };
     require_true(|ops_ep|::ops_is_control_flow_terminator(jmp));
     require_true(!|ops_ep|::ops_is_control_flow_terminator(cpy));
+
+    // #23059 parity: AccessorScalarAccess (MMIO) is a full hardware barrier, not an ordinary write.
+    let mmio_desc: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_ACCESSOR_SCALAR_ACCESS,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_NONE,
+            local_kind: 0u8,
+            slot_index: 0u32
+        },
+        byte_offset: 0u32,
+        byte_size: 4u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    };
+    let mmio_eff: |ii|::InstructionEffect = |ii|::instruction_effect(mmio_desc);
+    require_true(mmio_eff.memory == |ii|::MEM_EFFECT_CALL_OR_BARRIER && mmio_eff.may_trap && mmio_eff.call_or_barrier && !mmio_eff.licm_hoistable
+        && !mmio_eff.if_convert_pure && !mmio_eff.pure_scalar_dce);
+    require_true(|ii|::is_external_effect_barrier_tag(|ii|::SIK_ACCESSOR_SCALAR_ACCESS));
+    require_true(|ii|::is_external_effect_barrier_tag(|ii|::SIK_PORT_WRITE));
+    require_true(|ii|::is_external_effect_barrier_tag(|ii|::SIK_REGISTER_ACCESS));
+    require_true(|ii|::is_external_effect_barrier_tag(|ii|::SIK_ATOMIC_FENCE));
+    require_true(|ii|::is_external_effect_barrier_tag(|ii|::SIK_ATOMIC_ACCESS));
+    require_true(|ii|::is_external_effect_barrier_tag(0u16) && |ii|::is_external_effect_barrier_tag(999u16));
+    require_true(!|ii|::is_external_effect_barrier_tag(|ii|::SIK_LOAD64) && !|ii|::is_external_effect_barrier_tag(|ii|::SIK_STORE) && !|ii|::is_external_effect_barrier_tag(|ii|::SIK_COPY_I64));
 }

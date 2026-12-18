@@ -332,11 +332,11 @@ public machine instruction_effect(
                     match t == SIK_CRASH || t == SIK_PRIVILEGED_CRASH || t == SIK_HOSTED_EXIT_PROCESS_I32 {
                         true -> mk_effect(MEM_EFFECT_CALL_OR_BARRIER, true, true, false, false, false, false, false, true, true, REMAT_NONE),
                         false ->
-                            match t >= SIK_REGISTER_ACCESS && t <= SIK_PORT_WRITE {
+                            match (t >= SIK_REGISTER_ACCESS && t <= SIK_PORT_WRITE) || t == SIK_ACCESSOR_SCALAR_ACCESS {
                                 true -> mk_effect(MEM_EFFECT_CALL_OR_BARRIER, true, true, false, false, false, false, false, true, false, REMAT_NONE),
                                 false ->
                                     match (t >= SIK_STORE && t <= SIK_PACKED_STORE_32) || (t >= SIK_STORE8_FRAME && t <= SIK_STORE_FLOAT64_FRAME)
-                                            || (t >= SIK_ACCESSOR_SCALAR_ACCESS && t <= SIK_STORE_INDEXED) {
+                                            || (t >= SIK_PACKED_MEM_WRITE_OP && t <= SIK_STORE_INDEXED) {
                                         true -> mk_effect(MEM_EFFECT_WRITE, false, false, false, false, false, false, false, false, false, REMAT_NONE),
                                         false ->
                                             match t >= SIK_RETURN_SCALAR && t <= SIK_RETURN_UNIT {
@@ -1118,5 +1118,16 @@ public machine remap_local_slot_mut(
                 },
                 false -> false
             }
+    }
+}
+
+// Mirrors `MachineAlternativeFamily::is_external_effect_barrier` (#23059).
+// Fail-closed: unknown/out-of-range tags are treated as external-effect barriers.
+public machine is_external_effect_barrier_tag(
+    tag: u16
+) -> bool {
+    match tag == 0u16 || tag > SIK_EXTEND_SWAP_OR_BITWISE_NOT {
+        true -> true,
+        false -> (tag >= SIK_INVOKE_NO_NORMAL && tag <= SIK_PORT_WRITE) || tag == SIK_ACCESSOR_SCALAR_ACCESS
     }
 }

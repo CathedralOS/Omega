@@ -1585,6 +1585,36 @@ public machine test_scalar_and_atomic_field_geometry_and_fragmented_envelopes(
         @mutable test_buffers.scratch_indices[..]
     );
     require_true(atomic_under_aligned.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
+    // #22958 parity: runtime_atomic_geometry preserves index count without rejecting runtime index runs.
+    let rt_atomic_ok: |scalar_fields|::RuntimeAtomicGeometryResult = |scalar_fields|::runtime_atomic_geometry(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        @fragments[..],
+        3u64,
+        @empty_path[..],
+        0u64,
+        atomic_compare_exchange_scalar,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(rt_atomic_ok.status == |layout_base|::LOWERING_STATUS_SUCCESS && rt_atomic_ok.byte_offset == 0u32 && rt_atomic_ok.byte_size == 16u32
+        && rt_atomic_ok.index_count == 0u64);
+    let rt_atomic_bad: |scalar_fields|::RuntimeAtomicGeometryResult = |scalar_fields|::runtime_atomic_geometry(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        @fragments[..],
+        4u64,
+        @empty_path[..],
+        0u64,
+        atomic_compare_exchange_scalar,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(rt_atomic_bad.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
 
     // Positive & Negative twins: checked_align_up_u32 & geometry_error_from_layout_error.
     let aligned_five: |layout_base|::CheckedU32Result = |layout_base|::checked_align_up_u32(5u32, 4u32);
