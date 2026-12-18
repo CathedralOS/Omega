@@ -271,10 +271,14 @@ machine checked_selection(
     tables.machines[0].contract.has_declaration = true;
     tables.machines[0].contract.declaration_callable = 7;
     tables.machines[1].body.machine_id = 2;
+    // Both synthetic signatures use the published unit machine's
+    // empty interleave, including its offset in the semantic bytes.
+    tables.machines[1].contract = tables.machines[0].contract;
     tables.machines[1].contract.has_declaration = true;
     tables.machines[1].contract.declaration_callable = 8;
     tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
         boundary_id: 17,
+        parameter_order_start: tables.machines[0].contract.parameter_order_start,
         has_declaration: true,
         identity: 2,
         has_owning_service: true,
