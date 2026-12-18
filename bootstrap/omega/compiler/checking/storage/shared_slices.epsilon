@@ -698,7 +698,7 @@ machine OmegaScalarCompiler::parameter_order(
             true -> local_call_param_cell(lslot, callee, crow,
                 self.ordered_scalar_cell(source, state_index, self.local_befores[lslot],
                     self.parser.call_arguments[crow.first_argument + param_off], 1, 0))
-            _ -> local_call_slice_start(callee, crow)
+            _ -> local_call_bound_scan(lslot, callee, crow, 0)
         }
     }
     machine local_call_param_cell(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, arg_cell: i32) {
@@ -716,31 +716,71 @@ machine OmegaScalarCompiler::parameter_order(
               (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, arg_cell, 0), guard, truth) == 1)) ||
                (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, arg_cell, 0)) == 1)))) {
             true -> return 1
-            _ -> local_call_slice_start(callee, crow)
+            _ -> local_call_bound_scan(lslot, callee, crow, 0)
         }
     }
-    machine local_call_slice_start(callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition offset == 8 {
-            true -> local_call_slice_scan(callee, crow, 0)
-            _ -> return 0
-        }
-    }
-    machine local_call_slice_scan(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32) {
+    machine local_call_bound_scan(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32) {
         transition idx < self.result_field_bound_count[callee] {
-            true -> local_call_slice_check(callee, crow, idx,
+            true -> local_call_bound_check(lslot, callee, crow, idx,
                 self.result_field_bounds[self.result_field_bound_first[callee] + idx])
             _ -> return 0
         }
     }
-    machine local_call_slice_check(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
-        transition (b.outer_field < 0) && (b.field == -1) && (b.is_slice_len == 1) &&
-            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) &&
+    machine local_call_bound_check(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.field == -1) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> local_call_bound_kind(lslot, callee, crow, idx, b)
+            _ -> local_call_bound_scan(lslot, callee, crow, idx + 1)
+        }
+    }
+    machine local_call_bound_kind(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
+        transition b.is_slice_len {
+            1 -> local_call_slice_check(lslot, callee, crow, idx, b)
+            0 -> local_call_extra_param(lslot, callee, crow, idx, b,
+                self.ordered_scalar_cell(source, state_index, self.local_befores[lslot],
+                    self.parser.call_arguments[crow.first_argument + b.param_offset], 1, 0))
+            _ -> local_call_bound_scan(lslot, callee, crow, idx + 1)
+        }
+    }
+    machine local_call_extra_param(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32,
+        b: OmegaResultFieldBound, arg_cell: i32) {
+        let direct: i32 = (arg_cell == right) && (offset == 0);
+        let ordered: i32 = direct ||
+            ((arg_cell >= 0) && (self.preserve_entry_place(state_index, before, arg_cell, 0) == 1) &&
+             (self.entry_order_path(state_index, arg_cell, 0, right, offset, -1, 0) == 1));
+        transition ordered &&
+            ((strict == 0) || (b.strict == 1) ||
+             ((direct == 0) && (self.entry_order_path(state_index, arg_cell, 0, right, offset, -1, 1) == 1)) ||
+             ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, right, offset), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, right, offset)) == 1) ||
+             ((direct == 0) &&
+              (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, arg_cell, 0), guard, truth) == 1)) ||
+               (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, arg_cell, 0)) == 1)))) {
+            true -> return 1
+            _ -> local_call_bound_scan(lslot, callee, crow, idx + 1)
+        }
+    }
+    machine local_call_slice_check(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
+        transition (offset == 8) &&
             (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], right) == 1) &&
             ((strict == 0) || (b.strict == 1) ||
              ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, right, 8), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, right, 8)) == 1)) {
             true -> return 1
-            _ -> local_call_slice_scan(callee, crow, idx + 1)
+            _ -> local_call_slice_transitive(lslot, callee, crow, idx, b,
+                self.arg_slice_param_slot(self.parser.call_arguments[crow.first_argument + b.param_offset]))
+        }
+    }
+    machine local_call_slice_transitive(lslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32,
+        b: OmegaResultFieldBound, arg_slot: i32) {
+        transition (offset == 8) && (arg_slot >= 0) && (arg_slot < 65536) &&
+            (self.parameter_order(source, state_index, before, arg_slot, 8, right, 8, guard, truth, 0) == 1) &&
+            ((strict == 0) || (b.strict == 1) ||
+             (self.parameter_order(source, state_index, before, arg_slot, 8, right, 8, guard, truth, 1) == 1) ||
+             ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, right, 8), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, right, 8)) == 1)) {
+            true -> return 1
+            _ -> local_call_bound_scan(lslot, callee, crow, idx + 1)
         }
     }
     machine local_succ_word(lslot: i32, row: OmegaBinaryExpressionSyntax) {
@@ -3931,9 +3971,17 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine rf_len_bound(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 1) && (b.strict >= strict) &&
-            (b.param_offset < crow.argument_count) &&
-            (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], slot) == 1) {
+        transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 1) && (b.param_offset < crow.argument_count) {
+            true -> rf_len_bound_slice(lroot, origin, fld, callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> rf_len_param_bound(lroot, origin, fld, callee, crow, offset, b)
+        }
+    }
+    machine rf_len_bound_slice(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+        offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition ((b.strict >= strict) && (self.arg_forwards_slice(arg, slot) == 1)) ||
+            (self.rf_len_slice_transitive(source, state_index, before, arg, slot, guard, truth,
+                (strict == 1) && (b.strict == 0)) == 1) {
             true -> return 1
             _ -> rf_len_param_bound(lroot, origin, fld, callee, crow, offset, b)
         }
@@ -3956,14 +4004,17 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine rf_len_cond_dispatch(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition b.is_slice_len {
-            6 -> rf_len_cond_slice(lroot, origin, fld, callee, crow, offset, b)
+            6 -> rf_len_cond_slice(lroot, origin, fld, callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
             _ -> rf_len_param_bound_arg(lroot, origin, fld, callee, crow, offset, b,
                 self.parser.call_arguments[crow.first_argument + b.param_offset])
         }
     }
-    machine rf_len_cond_slice(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.strict >= strict) &&
-            (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], slot) == 1) {
+    machine rf_len_cond_slice(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+        offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition ((b.strict >= strict) && (self.arg_forwards_slice(arg, slot) == 1)) ||
+            (self.rf_len_slice_transitive(source, state_index, before, arg, slot, guard, truth,
+                (strict == 1) && (b.strict == 0)) == 1) {
             true -> return 1
             _ -> rf_len_scan(lroot, origin, fld, callee, crow, offset + 1)
         }
@@ -4211,6 +4262,17 @@ machine OmegaScalarCompiler::equal_peer_in_pred(
             1 -> try_right(peer, matched)
             _ -> return 0
         }
+    }
+}
+
+machine OmegaScalarCompiler::rf_len_slice_transitive(
+    @mutable self, source: @[u8], state_index: i32, before: i32, arg: i32,
+    slot: i32, guard: i32, truth: i32, need_strict: i32
+) -> i32 {
+    let arg_slot: i32 = self.arg_slice_param_slot(arg);
+    transition (arg_slot >= 0) && (arg_slot < 65536) {
+        true -> return self.parameter_order(source, state_index, before, arg_slot, 8, slot, 8, guard, truth, need_strict)
+        _ -> return 0
     }
 }
 
