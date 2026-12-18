@@ -17,3 +17,9 @@ unranked-tail-pair	refuse	2
 marked-tail-pair	exit	42
 inherited-rank	exit	42
 unrelated-rank	refuse	2
+incoming-field	exit	42
+local-field	refuse	2
+incoming-slice	exit	42
+local-slice	refuse	2
+incoming-exclusive	exit	42
+local-exclusive	refuse	2

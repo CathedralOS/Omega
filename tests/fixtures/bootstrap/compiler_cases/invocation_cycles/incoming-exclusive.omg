@@ -1,0 +1,13 @@
+machine visit(value: @mutable u8, done: bool) -> u8 terminates? {
+    mutable local: u8 = 7;
+    $value = 42;
+    transition done {
+        true -> $value,
+        _ -> visit(@mutable $value, true)
+    }
+}
+
+machine main() -> u8 {
+    mutable value: u8 = 7;
+    visit(@mutable value, false)
+}

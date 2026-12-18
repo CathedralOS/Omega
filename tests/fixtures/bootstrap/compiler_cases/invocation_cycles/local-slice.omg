@@ -1,0 +1,16 @@
+machine visit(words: @[u8; 2], view: @[u8], done: bool) -> u8 terminates? {
+    let local: [u8; 2] = [42, 9];
+    transition done {
+        true -> first(view),
+        _ -> visit(words, @local[..], true)
+    }
+}
+
+machine first(view: @[u8]) -> u8 {
+    transition view.length > 0 { true -> view[0], _ -> 0 }
+}
+
+machine main() -> u8 {
+    let words: [u8; 2] = [42, 9];
+    visit(@words, "x", false)
+}
