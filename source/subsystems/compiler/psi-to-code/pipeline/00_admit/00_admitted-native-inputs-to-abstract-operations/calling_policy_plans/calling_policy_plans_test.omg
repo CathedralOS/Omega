@@ -1343,3 +1343,187 @@ public machine test_default_plan_computation_and_entrypoints()
     );
     require_ok(hdr_zero.status == |btd|::DECODE_ERR_ZERO_IDENTITY);
 }
+
+machine fill_unbounded_shapes_chain(
+    shapes: @mutable [|bs|::BoundaryShapeNode],
+    index: u64
+)
+    requires shapes.length == 270u64 && index <= 270u64
+    terminates by 270u64 - index
+{
+    transition index < 270u64 {
+        false -> {},
+        true -> {
+            // Nodes 0..249 are scalar integers; nodes 250..269 form a 20-deep fixed-array chain pointing down to 249.
+            shapes[index] = match index < 250u64 {
+                true ->
+                    |bs|::BoundaryShapeNode {
+                        class_tag: |bs|::SHAPE_CLASS_INTEGER,
+                        element_shape: 0u16,
+                        first_field: 0u16,
+                        field_count: 0u16,
+                        byte_size: 8u32,
+                        alignment: 8u16
+                    },
+                false ->
+                    |bs|::BoundaryShapeNode {
+                        class_tag: |bs|::SHAPE_CLASS_FIXED_ARRAY,
+                        element_shape: (index - 1u64) as u16,
+                        first_field: 0u16,
+                        field_count: 0u16,
+                        byte_size: 8u32,
+                        alignment: 8u16
+                    }
+            };
+            fill_unbounded_shapes_chain(shapes, index + 1u64)
+        }
+    }
+}
+
+machine fill_unbounded_params_70(
+    params: @mutable [u16],
+    native_params: @mutable [|bs|::NativeParamGeometryRow],
+    index: u64
+)
+    requires params.length == 70u64 && native_params.length == 70u64 && index <= 70u64
+    terminates by 70u64 - index
+{
+    transition index < 70u64 {
+        false -> {},
+        true -> {
+            let root: u16 = match index == 69u64 {
+                true -> 269u16,
+                false -> index as u16
+            };
+            params[index] = root;
+            native_params[index] = |bs|::NativeParamGeometryRow {
+                identity: 1000u64 + index,
+                native_ordinal: index as u32,
+                origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+                formal_ordinal: index as u32,
+                shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+                semantic_root: root
+            };
+            fill_unbounded_params_70(params, native_params, index + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_boundary_shape_path_projection_and_opaque_movements()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    // 270 shapes (> MAX_BOUNDARY_SHAPES=256), depth 20 (> MAX_OPAQUE_PATH_DEPTH=16), 70 formals (> MAX_PROJECTION_SEMANTIC_FORMALS=64).
+    mutable shapes: [|bs|::BoundaryShapeNode; 270];
+    fill_unbounded_shapes_chain(@mutable shapes[..], 0u64);
+    let no_fields: [|bs|::BoundaryFieldEdge; 0] = [];
+    mutable params: [u16; 70];
+    mutable native_params: [|bs|::NativeParamGeometryRow; 70];
+    fill_unbounded_params_70(@mutable params[..], @mutable native_params[..], 0u64);
+
+    mutable stack: [|bs|::ShapeDfsFrame; 24];
+    mutable cur_path: [|bs|::OpaquePathElement; 24];
+    mutable scratch_path: [|bs|::OpaquePathElement; 24];
+    mutable out_path: [|bs|::OpaquePathElement; 24];
+    mutable node_state: [u8; 270];
+    mutable seen_formals: [bool; 70];
+
+    // 1. Positive twin: 20-deep path in 270-node graph succeeds via boundary_shape_path_into.
+    let path_ok: |bs|::BoundaryShapePathSummary = |bs|::boundary_shape_path_into(
+        @shapes[..],
+        @no_fields[..],
+        269u16,
+        249u16,
+        @mutable stack[..],
+        @mutable cur_path[..],
+        @mutable out_path[..],
+        @mutable node_state[..]
+    );
+    require_ok(path_ok.status == |bs|::OPAQUE_MOVE_OK && path_ok.found && path_ok.path_len == 20u64);
+    require_ok(out_path[19u64].kind == |bs|::PATH_ELEM_FIXED_ARRAY_ELEMENT);
+
+    // 2. Negative twins: undersized stack (19 < 20) and undersized node_state (269 < 270) fail closed.
+    let short_stack: |bs|::BoundaryShapePathSummary = |bs|::boundary_shape_path_into(
+        @shapes[..],
+        @no_fields[..],
+        269u16,
+        249u16,
+        @mutable stack[0u64..19u64],
+        @mutable cur_path[..],
+        @mutable out_path[..],
+        @mutable node_state[..]
+    );
+    require_ok(short_stack.status == |bs|::OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED);
+    let short_nodes: |bs|::BoundaryShapePathSummary = |bs|::boundary_shape_path_into(
+        @shapes[..],
+        @no_fields[..],
+        269u16,
+        249u16,
+        @mutable stack[..],
+        @mutable cur_path[..],
+        @mutable out_path[..],
+        @mutable node_state[0u64..269u64]
+    );
+    require_ok(short_nodes.status == |bs|::OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED);
+
+    // 3. Positive + negative twins for 70-formal native call projection (> 64-bit bitmask).
+    let proj_ok: |bs|::NativeCallProjectionOutcome = |cpe|::cpp_build_native_call_projection_into(
+        @native_params[..],
+        70u64,
+        true,
+        68u32,
+        @mutable seen_formals[..]
+    );
+    require_ok(proj_ok.status == |bs|::OPAQUE_MOVE_OK && proj_ok.has_dispatch_only_native && proj_ok.dispatch_only_native_ordinal == 68u64);
+    let proj_short: |bs|::NativeCallProjectionOutcome = |cpe|::cpp_build_native_call_projection_into(
+        @native_params[..],
+        70u64,
+        true,
+        68u32,
+        @mutable seen_formals[0u64..69u64]
+    );
+    require_ok(proj_short.status == |bs|::OPAQUE_MOVE_ERR_TOO_MANY_SEMANTIC_FORMALS);
+
+    // 4. Positive + negative twins for end-to-end opaque movement validation across 270 shapes, depth 20, 70 formals.
+    let opaque_roots: [u16; 1] = [249u16];
+    let ok_moves: u32 = |cpe|::cpp_validate_opaque_movements_into(
+        @shapes[..],
+        @no_fields[..],
+        @params[..],
+        false,
+        0u16,
+        @native_params[..],
+        |bs|::ValidatedCallPlacements { parameter_count: 69u64, has_result: false },
+        true,
+        68u32,
+        @opaque_roots[..],
+        @mutable stack[..],
+        @mutable cur_path[..],
+        @mutable scratch_path[..],
+        @mutable out_path[..],
+        @mutable node_state[..],
+        @mutable seen_formals[..]
+    );
+    require_ok(ok_moves == |bs|::OPAQUE_MOVE_OK);
+
+    // With dispatch-only formal 68 omitted, formal 69 maps to wire ordinal 68; 68 placements is too short.
+    let bad_moves: u32 = |cpe|::cpp_validate_opaque_movements_into(
+        @shapes[..],
+        @no_fields[..],
+        @params[..],
+        false,
+        0u16,
+        @native_params[..],
+        |bs|::ValidatedCallPlacements { parameter_count: 68u64, has_result: false },
+        true,
+        68u32,
+        @opaque_roots[..],
+        @mutable stack[..],
+        @mutable cur_path[..],
+        @mutable scratch_path[..],
+        @mutable out_path[..],
+        @mutable node_state[..],
+        @mutable seen_formals[..]
+    );
+    require_ok(bad_moves == |bs|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
+}
