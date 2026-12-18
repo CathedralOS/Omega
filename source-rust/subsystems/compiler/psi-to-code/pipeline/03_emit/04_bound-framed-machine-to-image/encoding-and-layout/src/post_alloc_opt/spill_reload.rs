@@ -528,6 +528,16 @@ impl StackEscapeInfo {
             if let Some(layout) = frame_layout
                 && let Ok(red_zone) = i64::try_from(layout.red_zone_resident_bytes)
             {
+                let mut escaping_ranges = Vec::new();
+                for slot in &layout.local_storage_slots {
+                    if layout.stable_address_loans.binary_search(&slot.id).is_ok()
+                        && let Ok(off) = i64::try_from(slot.frame_offset_bytes)
+                        && let Some(start) = off.checked_sub(red_zone)
+                        && let Some(end) = start.checked_add(i64::from(slot.size_bytes))
+                    {
+                        escaping_ranges.push((start, end));
+                    }
+                }
                 for slot in &layout.local_storage_slots {
                     if layout.stable_address_loans.binary_search(&slot.id).is_ok()
                         || slot.alignment_bytes > layout.abi_stack_alignment_bytes
@@ -537,6 +547,9 @@ impl StackEscapeInfo {
                     if let Ok(off) = i64::try_from(slot.frame_offset_bytes)
                         && let Some(start) = off.checked_sub(red_zone)
                         && let Some(end) = start.checked_add(i64::from(slot.size_bytes))
+                        && !escaping_ranges
+                            .iter()
+                            .any(|&(esc_start, esc_end)| start < esc_end && esc_start < end)
                     {
                         non_escaping_ranges.push((start, end));
                     }

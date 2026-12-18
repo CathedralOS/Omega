@@ -1,16 +1,42 @@
-//! Compile and execute AArch64 stack-slot coloring fixtures under `qemu-aarch64`
-//! and verify the emitted AArch64 ELF reserves at most 384 bytes for disjoint arrays.
-#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+//! Verify stack-slot coloring across AArch64 and host x86-64 builds, including
+//! 4 KiB+ aggregate temporaries across sequential scopes, disjoint arms, and calls.
+#![cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "x86_64")
+))]
 
-use platform_custody::temporary_directory::TemporaryDirectory;
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn create(prefix: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "omega-{prefix}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 fn checked(command: &mut Command) -> Output {
-    let result = command
-        .stdin(Stdio::null())
-        .output()
-        .unwrap_or_else(|error| panic!("failed to launch {command:?}: {error}"));
+    let result = command.stdin(Stdio::null()).output().unwrap();
     assert!(result.status.success(), "{command:?}: {result:?}");
     result
 }
@@ -40,6 +66,7 @@ fn resolve_omega_binary(workspace_root: &Path) -> PathBuf {
 
 /// Decode the largest immediate `sub sp, sp, #imm` stack reservation across all
 /// executable `PT_LOAD` segments of an AArch64 ELF64 image.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn max_aarch64_stack_reservation(image_bytes: &[u8]) -> Option<u32> {
     if image_bytes.len() < 64
         || &image_bytes[0..4] != b"\x7fELF"
@@ -87,9 +114,10 @@ fn max_aarch64_stack_reservation(image_bytes: &[u8]) -> Option<u32> {
     max_frame
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn arm64_colors_disjoint_arrays_and_preserves_simultaneous_borrows() {
-    let scratch = TemporaryDirectory::create("stack-slot-coloring", false).unwrap();
+    let scratch = ScratchDir::create("stack-slot-coloring");
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = manifest_dir
         .join("../../../../")
@@ -131,4 +159,139 @@ fn arm64_colors_disjoint_arrays_and_preserves_simultaneous_borrows() {
             );
         }
     }
+}
+
+/// Sum immediate `sub $imm, %rsp` stack reservations per function from host
+/// x86-64 disassembly (`otool -tV` on macOS, `objdump -d` on Linux).
+fn x86_64_function_stack_reservations(image_path: &Path) -> Vec<(String, u64)> {
+    let output = if cfg!(target_os = "macos") {
+        checked(Command::new("otool").arg("-tV").arg(image_path))
+    } else {
+        checked(Command::new("objdump").arg("-d").arg(image_path))
+    };
+    let text = String::from_utf8(output.stdout).expect("utf-8 disassembly");
+    let mut frames: Vec<(String, u64)> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.ends_with(':')
+            && !trimmed.starts_with('/')
+            && !trimmed.starts_with('(')
+            && !trimmed.contains("file format")
+            && !trimmed.starts_with("Disassembly")
+        {
+            let symbol = trimmed
+                .trim_end_matches(':')
+                .split_whitespace()
+                .last()
+                .unwrap_or(trimmed)
+                .trim_matches(|character| character == '<' || character == '>')
+                .to_string();
+            frames.push((symbol, 0));
+            continue;
+        }
+        if let Some((_, total_bytes)) = frames.last_mut()
+            && (trimmed.contains("subq") || trimmed.contains("sub "))
+            && trimmed.contains("%rsp")
+            && let Some(hex_start) = trimmed.find("$0x")
+        {
+            let rest = &trimmed[hex_start + 3..];
+            let hex_len = rest
+                .bytes()
+                .take_while(|byte| byte.is_ascii_hexdigit())
+                .count();
+            if hex_len > 0
+                && let Ok(bytes) = u64::from_str_radix(&rest[..hex_len], 16)
+            {
+                *total_bytes += bytes;
+            }
+        }
+    }
+    frames
+}
+
+#[test]
+fn host_x86_64_colors_large_aggregates_across_calls_and_disjoint_arms() {
+    let scratch = ScratchDir::create("stack-slot-coloring-large");
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = manifest_dir
+        .join("../../../../")
+        .canonicalize()
+        .expect("workspace root");
+    let omega_binary = resolve_omega_binary(&workspace_root);
+    let library_root = workspace_root.join("source/library");
+    let fixture = manifest_dir.join("tests/fixtures/stack_slot_coloring/run/large_aggregates");
+    let host_target = if cfg!(target_os = "macos") {
+        "macos_x86_64"
+    } else {
+        "linux_x86_64"
+    };
+
+    // 1. Verify Psi interpretation succeeds with clean output.
+    let psi_run = checked(
+        Command::new(&omega_binary)
+            .env("OMEGA_LIBRARY_ROOT", &library_root)
+            .arg("run")
+            .arg(fixture.join("main.omg")),
+    );
+    assert!(
+        psi_run.stdout.is_empty() && psi_run.stderr.is_empty(),
+        "unexpected Psi output: {psi_run:?}"
+    );
+
+    // 2. Build native executable with --every-validator and verify exact agreement.
+    let build_dir = scratch.path().join("build");
+    checked(
+        Command::new(&omega_binary)
+            .env("OMEGA_LIBRARY_ROOT", &library_root)
+            .args([
+                "build",
+                "--target",
+                host_target,
+                "--every-validator",
+                "--build-dir",
+            ])
+            .arg(&build_dir)
+            .arg(fixture.join("build.omg")),
+    );
+    let image = build_dir.join("omega-program");
+    let native_run = checked(&mut Command::new(&image));
+    assert_eq!(native_run.stdout, psi_run.stdout);
+    assert_eq!(native_run.stderr, psi_run.stderr);
+
+    // 3. Verify stack frame sizes:
+    //    Without structural stack-slot reuse, sequential_big and disjoint_arms_big
+    //    each reserve ~32,800 bytes (8 x 4 KiB). With reuse, every function in the
+    //    binary stays <= 12,352 bytes (sequential_big / disjoint_arms_big <= 8,256 B;
+    //    simultaneous_big >= 8,192 B because its two live 4 KiB locals stay disjoint).
+    let frames = x86_64_function_stack_reservations(&image);
+    let non_zero_frames: Vec<(String, u64)> =
+        frames.into_iter().filter(|(_, bytes)| *bytes > 0).collect();
+    assert!(
+        non_zero_frames.len() >= 4,
+        "expected fill_buf, sequential_big, disjoint_arms_big, and simultaneous_big frames; got {non_zero_frames:?}"
+    );
+    let max_frame = non_zero_frames
+        .iter()
+        .map(|(_, bytes)| *bytes)
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_frame <= 12_352,
+        "large aggregate frames exceeded O(max live) bound: max={max_frame} bytes, frames={non_zero_frames:?}"
+    );
+    let reused_4k_frames = non_zero_frames
+        .iter()
+        .filter(|(_, bytes)| *bytes >= 8_192 && *bytes <= 8_256)
+        .count();
+    assert!(
+        reused_4k_frames >= 3,
+        "expected fill_buf, sequential_big, and disjoint_arms_big to each stay within 2x4KiB (<= 8,256 B); frames={non_zero_frames:?}"
+    );
+    let simultaneous_frame = non_zero_frames
+        .iter()
+        .any(|(_, bytes)| *bytes >= 12_288 && *bytes <= 12_352);
+    assert!(
+        simultaneous_frame,
+        "expected simultaneous_big to keep both simultaneously live 4 KiB aggregates disjoint (>= 12,288 B); frames={non_zero_frames:?}"
+    );
 }
