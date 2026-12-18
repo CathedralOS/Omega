@@ -326,3 +326,341 @@ public machine test_circles_and_self_wait_flags()
         @mutable order
     ));
 }
+
+machine init_chain_48_loop(
+    holder_syms: @mutable [|dord|::SymbolKey],
+    holder_spans: @mutable [|dord|::SliceSpan],
+    read_syms: @mutable [|dord|::SymbolKey],
+    read_spans: @mutable [|dord|::SliceSpan],
+    waits: @mutable [bool],
+    idx: u64
+)
+    requires idx <= 48u64
+        && holder_syms.length == 48u64
+        && holder_spans.length == 48u64
+        && read_syms.length == 47u64
+        && read_spans.length == 48u64
+        && waits.length == 48u64
+    terminates by 48u64 - idx
+{
+    transition (idx >= 48u64) {
+        true -> {},
+        false -> {
+            holder_syms[idx] = sym((idx as u32) + 1u32, 1u32);
+            holder_spans[idx] = |dord|::SliceSpan { start: idx, len: 1u64 };
+            waits[idx] = true;
+            match idx < 47u64 {
+                true -> {
+                    read_syms[idx] = sym((idx as u32) + 2u32, 1u32);
+                    read_spans[idx] = |dord|::SliceSpan { start: idx, len: 1u64 };
+                },
+                false -> {
+                    read_spans[idx] = |dord|::SliceSpan { start: 0u64, len: 0u64 };
+                }
+            };
+            init_chain_48_loop(holder_syms, holder_spans, read_syms, read_spans, waits, idx + 1u64)
+        }
+    }
+}
+
+machine drain_chain_48_loop(
+    header: @mutable |dord|::DemandOrderHeader,
+    need_starts: @[u32],
+    needs: @[u32],
+    reader_starts: @[u32],
+    readers: @[u32],
+    waiting_for: @mutable [u32],
+    settled: @mutable [bool],
+    ready: @mutable [u32],
+    step_scratch: @mutable [u64],
+    walk_scratch: @mutable [u32],
+    out_items: @mutable [u32],
+    round_idx: u64
+) -> bool
+    requires round_idx <= 48u64 && out_items.length >= 48u64
+    terminates by 48u64 - round_idx
+{
+    transition (round_idx >= 48u64) {
+        true -> {
+            let done: |dord|::RoundSummary = |dord|::demand_order_next_round_with_scratch(
+                header,
+                need_starts,
+                needs,
+                @settled[..],
+                ready,
+                step_scratch,
+                walk_scratch,
+                out_items
+            );
+            done.kind == |dord|::ROUND_FINISHED && done.len == 0u64
+        },
+        false -> {
+            let expected: u32 = (47u64 - round_idx) as u32;
+            let r: |dord|::RoundSummary = |dord|::demand_order_next_round_with_scratch(
+                header,
+                need_starts,
+                needs,
+                @settled[..],
+                ready,
+                step_scratch,
+                walk_scratch,
+                out_items
+            );
+            match r.kind == |dord|::ROUND_EVALUATE && r.len == 1u64 && out_items[0u64] == expected {
+                false -> false,
+                true ->
+                    match |dord|::demand_order_settle_with_scratch(header, reader_starts, readers, waiting_for, settled, ready, expected as u64) {
+                        false -> false,
+                        true ->
+                            drain_chain_48_loop(
+                                header,
+                                need_starts,
+                                needs,
+                                reader_starts,
+                                readers,
+                                waiting_for,
+                                settled,
+                                ready,
+                                step_scratch,
+                                walk_scratch,
+                                out_items,
+                                round_idx + 1u64
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine init_cycle_40_loop(
+    holder_syms: @mutable [|dord|::SymbolKey],
+    holder_spans: @mutable [|dord|::SliceSpan],
+    read_syms: @mutable [|dord|::SymbolKey],
+    read_spans: @mutable [|dord|::SliceSpan],
+    waits: @mutable [bool],
+    idx: u64
+)
+    requires idx <= 40u64
+        && holder_syms.length == 40u64
+        && holder_spans.length == 40u64
+        && read_syms.length == 40u64
+        && read_spans.length == 40u64
+        && waits.length == 40u64
+    terminates by 40u64 - idx
+{
+    transition (idx >= 40u64) {
+        true -> {},
+        false -> {
+            holder_syms[idx] = sym((idx as u32) + 100u32, 1u32);
+            holder_spans[idx] = |dord|::SliceSpan { start: idx, len: 1u64 };
+            // Value 0..38 reads (idx+1), value 39 reads 0 -> 40-node cycle.
+            let next_id: u32 = match idx + 1u64 == 40u64 {
+                true -> 100u32,
+                false -> ((idx + 1u64) as u32) + 100u32
+            };
+            read_syms[idx] = sym(next_id, 1u32);
+            read_spans[idx] = |dord|::SliceSpan { start: idx, len: 1u64 };
+            waits[idx] = true;
+            init_cycle_40_loop(holder_syms, holder_spans, read_syms, read_spans, waits, idx + 1u64)
+        }
+    }
+}
+
+public machine test_demand_order_with_scratch_exceeds_32_values_and_128_edges()
+    satisfies CompileTimeDemandOrderTests::run
+    crashes? Trap
+{
+    // 1. 48-value dependency chain (> MAX_VALUES = 32): 0 -> 1 -> ... -> 47.
+    mutable h48_syms: [|dord|::SymbolKey; 48];
+    mutable h48_spans: [|dord|::SliceSpan; 48];
+    mutable r48_syms: [|dord|::SymbolKey; 47];
+    mutable r48_spans: [|dord|::SliceSpan; 48];
+    mutable w48: [bool; 48];
+    init_chain_48_loop(@mutable h48_syms[..], @mutable h48_spans[..], @mutable r48_syms[..], @mutable r48_spans[..], @mutable w48[..], 0u64);
+
+    // Legacy 32-value wrapper fails closed.
+    mutable legacy_order: |dord|::DemandOrder;
+    require_true(!|dord|::demand_order_build(@h48_spans[..], @h48_syms[..], @r48_spans[..], @r48_syms[..], @w48[..], @mutable legacy_order));
+
+    mutable hdr48: |dord|::DemandOrderHeader;
+    mutable wf48: [u32; 48];
+    mutable ns48: [u32; 49];
+    mutable needs48: [u32; 64];
+    mutable rs48: [u32; 49];
+    mutable readers48: [u32; 64];
+    mutable settled48: [bool; 48];
+    mutable ready48: [u32; 48];
+    mutable held48: [|dord|::HolderEntry; 64];
+    mutable rcounts48: [u32; 48];
+    mutable ncur48: [u32; 48];
+    // Dirty scratch entries must be cleared by build.
+    rcounts48[0u64] = 999u32;
+    settled48[47u64] = true;
+    require_true(|dord|::demand_order_build_with_scratch(
+        @h48_spans[..],
+        @h48_syms[..],
+        @r48_spans[..],
+        @r48_syms[..],
+        @w48[..],
+        @mutable hdr48,
+        @mutable wf48[..],
+        @mutable ns48[..],
+        @mutable needs48[..],
+        @mutable rs48[..],
+        @mutable readers48[..],
+        @mutable settled48[..],
+        @mutable ready48[..],
+        @mutable held48[..],
+        @mutable rcounts48[..],
+        @mutable ncur48[..]
+    ));
+    require_true(hdr48.count == 48u64 && hdr48.needs_len == 47u64 && hdr48.readers_len == 47u64 && hdr48.ready_len == 1u64);
+
+    mutable step48: [u64; 48];
+    mutable walk48: [u32; 48];
+    mutable out48: [u32; 48];
+    require_true(drain_chain_48_loop(
+        @mutable hdr48,
+        @ns48[..],
+        @needs48[..],
+        @rs48[..],
+        @readers48[..],
+        @mutable wf48[..],
+        @mutable settled48[..],
+        @mutable ready48[..],
+        @mutable step48[..],
+        @mutable walk48[..],
+        @mutable out48[..],
+        0u64
+    ));
+
+    // 2. 40-value dependency cycle (> MAX_VALUES = 32): canonical circle starts at 0 and has length 40.
+    mutable h40_syms: [|dord|::SymbolKey; 40];
+    mutable h40_spans: [|dord|::SliceSpan; 40];
+    mutable r40_syms: [|dord|::SymbolKey; 40];
+    mutable r40_spans: [|dord|::SliceSpan; 40];
+    mutable w40: [bool; 40];
+    init_cycle_40_loop(@mutable h40_syms[..], @mutable h40_spans[..], @mutable r40_syms[..], @mutable r40_spans[..], @mutable w40[..], 0u64);
+    require_true(|dord|::demand_order_build_with_scratch(
+        @h40_spans[..],
+        @h40_syms[..],
+        @r40_spans[..],
+        @r40_syms[..],
+        @w40[..],
+        @mutable hdr48,
+        @mutable wf48[..],
+        @mutable ns48[..],
+        @mutable needs48[..],
+        @mutable rs48[..],
+        @mutable readers48[..],
+        @mutable settled48[..],
+        @mutable ready48[..],
+        @mutable held48[..],
+        @mutable rcounts48[..],
+        @mutable ncur48[..]
+    ));
+    let cyc: |dord|::RoundSummary = |dord|::demand_order_next_round_with_scratch(
+        @mutable hdr48,
+        @ns48[..],
+        @needs48[..],
+        @settled48[..],
+        @mutable ready48[..],
+        @mutable step48[..],
+        @mutable walk48[..],
+        @mutable out48[..]
+    );
+    require_true(cyc.kind == |dord|::ROUND_NO_FIRST_STEP && cyc.len == 40u64 && out48[0u64] == 0u32 && out48[1u64] == 1u32 && out48[39u64] == 39u32);
+
+    // 3. 144 dependency edges (> MAX_EDGES = 128): 12 values all holding and reading symbol 9.
+    let shared_h_syms: [|dord|::SymbolKey; 1] = [sym(9u32, 1u32)];
+    let one_span: |dord|::SliceSpan = |dord|::SliceSpan { start: 0u64, len: 1u64 };
+    let twelve_spans: [|dord|::SliceSpan; 12] = [
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span
+    ];
+    let twelve_waits: [bool; 12] = [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+    ];
+    mutable needs160: [u32; 160];
+    mutable readers160: [u32; 160];
+    require_true(|dord|::demand_order_build_with_scratch(
+        @twelve_spans[..],
+        @shared_h_syms[..],
+        @twelve_spans[..],
+        @shared_h_syms[..],
+        @twelve_waits[..],
+        @mutable hdr48,
+        @mutable wf48[..],
+        @mutable ns48[..],
+        @mutable needs160[..],
+        @mutable rs48[..],
+        @mutable readers160[..],
+        @mutable settled48[..],
+        @mutable ready48[..],
+        @mutable held48[..],
+        @mutable rcounts48[..],
+        @mutable ncur48[..]
+    ));
+    require_true(hdr48.count == 12u64 && hdr48.needs_len == 144u64 && hdr48.readers_len == 144u64);
+
+    // Undersized edge buffer (143 < 144) and undersized start slice fail closed.
+    mutable short_needs: [u32; 143];
+    require_true(!|dord|::demand_order_build_with_scratch(
+        @twelve_spans[..],
+        @shared_h_syms[..],
+        @twelve_spans[..],
+        @shared_h_syms[..],
+        @twelve_waits[..],
+        @mutable hdr48,
+        @mutable wf48[..],
+        @mutable ns48[..],
+        @mutable short_needs[..],
+        @mutable rs48[..],
+        @mutable readers160[..],
+        @mutable settled48[..],
+        @mutable ready48[..],
+        @mutable held48[..],
+        @mutable rcounts48[..],
+        @mutable ncur48[..]
+    ));
+    mutable short_ns: [u32; 12];
+    require_true(!|dord|::demand_order_build_with_scratch(
+        @twelve_spans[..],
+        @shared_h_syms[..],
+        @twelve_spans[..],
+        @shared_h_syms[..],
+        @twelve_waits[..],
+        @mutable hdr48,
+        @mutable wf48[..],
+        @mutable short_ns[..],
+        @mutable needs160[..],
+        @mutable rs48[..],
+        @mutable readers160[..],
+        @mutable settled48[..],
+        @mutable ready48[..],
+        @mutable held48[..],
+        @mutable rcounts48[..],
+        @mutable ncur48[..]
+    ));
+}
