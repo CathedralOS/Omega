@@ -162,3 +162,15 @@ them on different inputs, and tests malformed inputs. Run
 `python3 tests/bootstrap/linux-seed-construction.py --alpha` for Alpha tapes.
 Add `--delta` to also test the Delta source tree, malformed manifests, and
 compiling and running a Delta program.
+
+Every profile checks the admitted and rebuilt Beta tapes and the Gamma
+evaluator tape against the repository copies. It checks their stamped
+executables against the Linux Alpha seed, reconstructs the exact compiler
+request, and compares all three Gamma images. Python runs these checks
+outside the construction and must have assertions enabled. The launcher
+and its children receive an empty search path or environment.
+
+A passing `--delta` test reaches a compiled Delta customer. It does not
+establish an offline Omega self-rebuild. The interpreted
+[Omega executable gate](../interpreted/omega-executable/run.sh) checks a
+separate route, and its `--identity` mode checks inputs without executing them.

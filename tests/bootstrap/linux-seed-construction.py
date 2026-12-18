@@ -136,7 +136,7 @@ def check_pair_capacity(work, compiler, compiler_source, live_pairs):
     assert (result.returncode, result.stdout, result.stderr) == expected, result
 
 
-def check_source_producer(work, source, compiler=None, *, alpha=False):
+def check_source_producer(work, source, compiler_source, compiler=None, *, alpha=False):
     command = [BOOTSTRAP, "--alpha"] if alpha else [BOOTSTRAP]
     producer = work / "producer.gamma"
     producer.write_bytes(b"""(def $application () Int 1)
@@ -153,8 +153,8 @@ def check_source_producer(work, source, compiler=None, *, alpha=False):
     assert (result.returncode, result.stdout, result.stderr) == (0, b"", b""), result
     assert (out / "program.input").read_bytes() == request.read_bytes()
     assert (out / "producer.output").read_bytes() == program
+    check_construction(out, compiler_source, alpha)
     if alpha:
-        check_alpha_stages(out)
         compiler = out / "gamma-compiler"
     direct_artifact = out / ("successor.tape" if alpha else "successor")
     direct = invoke([compiler], program)
@@ -184,10 +184,29 @@ def check_stamped(seed, executable, tape):
     assert executable.read_bytes() == expected, executable
 
 
-def check_alpha_stages(out):
+def check_construction(out, compiler_source, alpha):
+    beta = (ROOT / BETA.with_name("beta_compiler_bytecode.tape")).read_bytes()
+    gamma = (ROOT / GAMMA.with_name("gamma_evaluator_bytecode.tape")).read_bytes()
+    assert (out / "admitted-beta.tape").read_bytes() == beta
+    assert (out / "beta.tape").read_bytes() == beta
+    assert (out / "gamma.tape").read_bytes() == gamma
     seed = (ROOT / "bootstrap/alpha/alpha_x64_linux").read_bytes()
-    for executable, tape in (("beta-seed", "admitted-beta.tape"), ("beta", "beta.tape"),
-                             ("gamma-evaluator", "gamma.tape"), ("gamma0", "gamma0.tape"),
+    for name, tape in [("beta-seed", beta), ("beta", beta), ("gamma-evaluator", gamma)]:
+        check_stamped(seed, out / name, tape)
+
+    assert (out / "compiler.gamma").read_bytes() == compiler_source
+    assert (out / "compiler.request").read_bytes() == (
+        struct.pack("<I", len(compiler_source)) + compiler_source + compiler_source)
+    compiler = out / "gamma-compiler"
+    image = compiler.read_bytes()
+    assert (out / "gamma0").read_bytes() == (out / "gamma1").read_bytes() == image
+    assert not (out / "stage.partial").exists()
+    check_native(BOOTSTRAP)
+    check_native(compiler)
+    check_native(out / "program")
+    if not alpha:
+        return
+    for executable, tape in (("gamma0", "gamma0.tape"),
                              ("gamma1", "gamma1.tape"), ("gamma-compiler", "gamma2.tape"),
                              ("program", "program.tape"), ("successor", "successor.tape")):
         check_stamped(seed, out / executable, (out / tape).read_bytes())
@@ -272,7 +291,7 @@ def check_manifest_edits(work):
         assert b"Delta compiler source" in error and not (out / "program.gamma").exists(), (text, error)
 
 
-def check_delta(work, source, alpha, live_pairs):
+def check_delta(work, source, compiler_source, alpha, live_pairs):
     check_manifest_edits(work)
     expected = bytearray((ROOT / ENTRY).read_bytes())
     for path, data in checked_members(MANIFEST):
@@ -295,8 +314,9 @@ def check_delta(work, source, alpha, live_pairs):
     direct = invoke([out / "gamma-compiler"], expected)
     artifact = out / ("program.tape" if alpha else "program")
     assert (direct.returncode, direct.stdout, direct.stderr) == (0, artifact.read_bytes(), b""), direct
-    if alpha:
-        check_alpha_stages(out)
+    check_construction(out, compiler_source, alpha)
+    check_native(out / "successor")
+    assert (out / "program.input").read_bytes() == request.read_bytes()
     for payload in (b"", b"A\x00B", bytes(range(256))):
         observed = invoke([out / "successor"], payload)
         assert (observed.returncode, observed.stdout, observed.stderr) == (0, payload * 2, b"")
@@ -311,11 +331,12 @@ def check(work, alpha, delta, live_pairs):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, dest)
 
+    compiler_source = b"\n".join((source / name).read_bytes() for name in compiler_files)
     if delta:
-        check_delta(work, source, alpha, live_pairs)
+        check_delta(work, source, compiler_source, alpha, live_pairs)
         return
     if alpha:
-        check_source_producer(work, source, alpha=True)
+        check_source_producer(work, source, compiler_source, alpha=True)
         return
     out = work / "built"
     caller_source = work / "customer input.gamma"
@@ -323,25 +344,9 @@ def check(work, alpha, delta, live_pairs):
     options = ["--live-pairs"] if live_pairs else []
     run = invoke([BOOTSTRAP, *options, source, out, caller_source])
     assert (run.returncode, run.stdout, run.stderr) == (0, b"", b""), run
-    beta = (ROOT / BETA.with_name("beta_compiler_bytecode.tape")).read_bytes()
-    gamma = (ROOT / GAMMA.with_name("gamma_evaluator_bytecode.tape")).read_bytes()
-    assert (out / "beta.tape").read_bytes() == beta
-    assert (out / "gamma.tape").read_bytes() == gamma
-    seed = (ROOT / "bootstrap/alpha/alpha_x64_linux").read_bytes()
-    for name, tape in [("beta-seed", beta), ("beta", beta), ("gamma-evaluator", gamma)]:
-        check_stamped(seed, out / name, tape)
-
-    compiler_source = b"\n".join((source / name).read_bytes() for name in compiler_files)
-    assert (out / "compiler.gamma").read_bytes() == compiler_source
-    assert (out / "compiler.request").read_bytes() == (
-        struct.pack("<I", len(compiler_source)) + compiler_source + compiler_source)
+    check_construction(out, compiler_source, alpha)
     compiler = out / "gamma-compiler"
     image = compiler.read_bytes()
-    assert (out / "gamma0").read_bytes() == (out / "gamma1").read_bytes() == image
-    assert not (out / "stage.partial").exists()
-    check_native(BOOTSTRAP)
-    check_native(compiler)
-    check_native(out / "program")
     assert (out / "program.gamma").read_bytes() == caller_source.read_bytes()
     direct = invoke([compiler], caller_source.read_bytes())
     assert (direct.returncode, direct.stdout, direct.stderr) == (
@@ -367,7 +372,7 @@ def check(work, alpha, delta, live_pairs):
     check_pair_capacity(work, compiler, (out / "compiler.gamma").read_bytes(), live_pairs)
     if live_pairs:
         return
-    check_source_producer(work, source, compiler)
+    check_source_producer(work, source, compiler_source, compiler)
 
     bad_customer = work / "invalid-customer"
     caller_source.write_bytes(b"(def main () Int undefined)")
@@ -393,6 +398,8 @@ def check(work, alpha, delta, live_pairs):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Cold construction requires Python assertions enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--live-pairs", action="store_true", help="exercise the native live-storage target")
