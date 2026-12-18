@@ -410,42 +410,62 @@ public machine lookup_sorted_initial_file(
         true -> InitialFileLookupResult { found: false, index: 0u64 },
         false -> {
             let first: PrivateFileSlice = files[0u64];
-            match first.start > pool.length || first.len > pool.length - first.start {
-                true -> InitialFileLookupResult { found: false, index: 0u64 },
-                false -> {
-                    let first_cmp: u8 = compare_pool_spans(pool, first.start, first.len, target_start, target_len);
-                    match first_cmp == 1u8 {
-                        true -> InitialFileLookupResult { found: true, index: 0u64 },
-                        false ->
-                            match first_cmp == 2u8 {
-                                true -> InitialFileLookupResult { found: false, index: 0u64 },
-                                false -> {
-                                    let last_index: u64 = count - 1u64;
-                                    match last_index == 0u64 {
+            let first_start: u64 = first.start;
+            let first_len: u64 = first.len;
+            match first_start <= pool.length {
+                false -> InitialFileLookupResult { found: false, index: 0u64 },
+                true ->
+                    match first_len <= pool.length - first_start {
+                        false -> InitialFileLookupResult { found: false, index: 0u64 },
+                        true -> {
+                            let first_cmp: u8 = compare_pool_spans(pool, first_start, first_len, target_start, target_len);
+                            match first_cmp == 1u8 {
+                                true -> InitialFileLookupResult { found: true, index: 0u64 },
+                                false ->
+                                    match first_cmp == 2u8 {
                                         true -> InitialFileLookupResult { found: false, index: 0u64 },
                                         false -> {
-                                            let last: PrivateFileSlice = files[last_index];
-                                            match last.start > pool.length || last.len > pool.length - last.start {
+                                            let last_index: u64 = count - 1u64;
+                                            match last_index == 0u64 {
                                                 true -> InitialFileLookupResult { found: false, index: 0u64 },
                                                 false -> {
-                                                    let last_cmp: u8 = compare_pool_spans(pool, last.start, last.len, target_start, target_len);
-                                                    match last_cmp == 1u8 {
-                                                        true -> InitialFileLookupResult { found: true, index: last_index },
-                                                        false ->
-                                                            match last_cmp == 0u8 {
-                                                                true -> InitialFileLookupResult { found: false, index: 0u64 },
-                                                                false ->
-                                                                    bsearch_loop(pool, files, last_index, 1u64, last_index - 1u64, target_start, target_len)
+                                                    let last: PrivateFileSlice = files[last_index];
+                                                    let last_start: u64 = last.start;
+                                                    let last_len: u64 = last.len;
+                                                    match last_start <= pool.length {
+                                                        false -> InitialFileLookupResult { found: false, index: 0u64 },
+                                                        true ->
+                                                            match last_len <= pool.length - last_start {
+                                                                false -> InitialFileLookupResult { found: false, index: 0u64 },
+                                                                true -> {
+                                                                    let last_cmp: u8 = compare_pool_spans(pool, last_start, last_len, target_start, target_len);
+                                                                    match last_cmp == 1u8 {
+                                                                        true -> InitialFileLookupResult { found: true, index: last_index },
+                                                                        false ->
+                                                                            match last_cmp == 0u8 {
+                                                                                true -> InitialFileLookupResult { found: false, index: 0u64 },
+                                                                                false ->
+                                                                                    bsearch_loop(
+                                                                                        pool,
+                                                                                        files,
+                                                                                        last_index,
+                                                                                        1u64,
+                                                                                        last_index - 1u64,
+                                                                                        target_start,
+                                                                                        target_len
+                                                                                    )
+                                                                            }
+                                                                    }
+                                                                }
                                                             }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
                             }
+                        }
                     }
-                }
             }
         }
     }
@@ -475,19 +495,25 @@ public machine lookup_sorted_initial_file(
                     true -> {
                         let mid: u64 = low_idx + half;
                         let entry: PrivateFileSlice = f[mid];
-                        match entry.start > p.length || entry.len > p.length - entry.start {
-                            true -> InitialFileLookupResult { found: false, index: 0u64 },
-                            false -> {
-                                let cmp: u8 = compare_pool_spans(p, entry.start, entry.len, t_start, t_len);
-                                match cmp == 1u8 {
-                                    true -> InitialFileLookupResult { found: true, index: mid },
-                                    false ->
-                                        match cmp == 0u8 {
-                                            true -> bsearch_loop(p, f, limit_idx, mid + 1u64, span_m1 - half, t_start, t_len),
-                                            false -> bsearch_loop(p, f, limit_idx, low_idx, half, t_start, t_len)
+                        let entry_start: u64 = entry.start;
+                        let entry_len: u64 = entry.len;
+                        match entry_start <= p.length {
+                            false -> InitialFileLookupResult { found: false, index: 0u64 },
+                            true ->
+                                match entry_len <= p.length - entry_start {
+                                    false -> InitialFileLookupResult { found: false, index: 0u64 },
+                                    true -> {
+                                        let cmp: u8 = compare_pool_spans(p, entry_start, entry_len, t_start, t_len);
+                                        match cmp == 1u8 {
+                                            true -> InitialFileLookupResult { found: true, index: mid },
+                                            false ->
+                                                match cmp == 0u8 {
+                                                    true -> bsearch_loop(p, f, limit_idx, mid + 1u64, span_m1 - half, t_start, t_len),
+                                                    false -> bsearch_loop(p, f, limit_idx, low_idx, half, t_start, t_len)
+                                                }
                                         }
+                                    }
                                 }
-                            }
                         }
                     }
                 }
@@ -636,23 +662,35 @@ machine mark_read_only_merge_loop(
                 },
                 false -> {
                     let f: PrivateFileSlice = sorted_files[file_idx];
-                    match f.start > pool.length || f.len > pool.length - f.start {
-                        true -> false,
-                        false -> {
-                            let next_cursor: u64 = advance_output_cursor_loop(pool, sorted_outputs, out_cursor, f.start, f.len);
-                            let is_output: bool = match next_cursor < sorted_outputs.length {
+                    let f_start: u64 = f.start;
+                    let f_len: u64 = f.len;
+                    match f_start <= pool.length {
+                        false -> false,
+                        true ->
+                            match f_len <= pool.length - f_start {
                                 false -> false,
                                 true -> {
-                                    let o: PrivateFileSlice = sorted_outputs[next_cursor];
-                                    match o.start > pool.length || o.len > pool.length - o.start {
-                                        true -> false,
-                                        false -> compare_pool_spans(pool, o.start, o.len, f.start, f.len) == 1u8
-                                    }
+                                    let next_cursor: u64 = advance_output_cursor_loop(pool, sorted_outputs, out_cursor, f_start, f_len);
+                                    let is_output: bool = match next_cursor < sorted_outputs.length {
+                                        false -> false,
+                                        true -> {
+                                            let o: PrivateFileSlice = sorted_outputs[next_cursor];
+                                            let o_start: u64 = o.start;
+                                            let o_len: u64 = o.len;
+                                            match o_start <= pool.length {
+                                                false -> false,
+                                                true ->
+                                                    match o_len <= pool.length - o_start {
+                                                        false -> false,
+                                                        true -> compare_pool_spans(pool, o_start, o_len, f_start, f_len) == 1u8
+                                                    }
+                                            }
+                                        }
+                                    };
+                                    out_read_only[file_idx] = !is_output;
+                                    mark_read_only_merge_loop(pool, sorted_files, sorted_outputs, true, file_idx + 1u64, next_cursor, out_read_only)
                                 }
-                            };
-                            out_read_only[file_idx] = !is_output;
-                            mark_read_only_merge_loop(pool, sorted_files, sorted_outputs, true, file_idx + 1u64, next_cursor, out_read_only)
-                        }
+                            }
                     }
                 }
             }

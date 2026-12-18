@@ -19,8 +19,28 @@ machine build(
     _ = |dependency|::add(builder, system, @system_reach[..]);
     _ = builder.tests.group::<|whtest|::WorkerHostPureTests::run>();
     let host_tests: TestGroup = builder.tests.group::<|whtest|::WorkerHostSystemTests::run>();
+    Build::select_provider::<|sys_thread|::ThreadHost, |whtest|::DeterministicTestThreadHost>(builder, windows_x86_64, host_tests);
+    Build::select_provider::<|sys_topo|::CpuTopologyHost, |whtest|::DeterministicTestCpuTopologyHost>(builder, windows_x86_64, host_tests);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |whtest|::DeterministicTestAtomicWaitWake>(builder, windows_x86_64, host_tests);
+    Build::select_provider::<|sys_pool_state|::WorkerTask, |whtest|::TestRangeAccumulateTask>(builder, windows_x86_64, host_tests);
+    Build::select_provider::<|sys_thread|::ThreadHost, |whtest|::DeterministicTestThreadHost>(builder, windows_arm64, host_tests);
+    Build::select_provider::<|sys_topo|::CpuTopologyHost, |whtest|::DeterministicTestCpuTopologyHost>(builder, windows_arm64, host_tests);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |whtest|::DeterministicTestAtomicWaitWake>(builder, windows_arm64, host_tests);
+    Build::select_provider::<|sys_pool_state|::WorkerTask, |whtest|::TestRangeAccumulateTask>(builder, windows_arm64, host_tests);
     Build::select_provider::<|sys_thread|::ThreadHost, |whtest|::DeterministicTestThreadHost>(builder, linux_x86_64, host_tests);
     Build::select_provider::<|sys_topo|::CpuTopologyHost, |whtest|::DeterministicTestCpuTopologyHost>(builder, linux_x86_64, host_tests);
     Build::select_provider::<|sys_wait|::AtomicWaitWake, |whtest|::DeterministicTestAtomicWaitWake>(builder, linux_x86_64, host_tests);
     Build::select_provider::<|sys_pool_state|::WorkerTask, |whtest|::TestRangeAccumulateTask>(builder, linux_x86_64, host_tests);
+    Build::select_provider::<|sys_thread|::ThreadHost, |whtest|::DeterministicTestThreadHost>(builder, linux_arm64, host_tests);
+    Build::select_provider::<|sys_topo|::CpuTopologyHost, |whtest|::DeterministicTestCpuTopologyHost>(builder, linux_arm64, host_tests);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |whtest|::DeterministicTestAtomicWaitWake>(builder, linux_arm64, host_tests);
+    Build::select_provider::<|sys_pool_state|::WorkerTask, |whtest|::TestRangeAccumulateTask>(builder, linux_arm64, host_tests);
+    Build::select_provider::<|sys_thread|::ThreadHost, |whtest|::DeterministicTestThreadHost>(builder, macos_arm64, host_tests);
+    Build::select_provider::<|sys_topo|::CpuTopologyHost, |whtest|::DeterministicTestCpuTopologyHost>(builder, macos_arm64, host_tests);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |whtest|::DeterministicTestAtomicWaitWake>(builder, macos_arm64, host_tests);
+    Build::select_provider::<|sys_pool_state|::WorkerTask, |whtest|::TestRangeAccumulateTask>(builder, macos_arm64, host_tests);
+    Build::select_provider::<|sys_thread|::ThreadHost, |whtest|::DeterministicTestThreadHost>(builder, macos_x86_64, host_tests);
+    Build::select_provider::<|sys_topo|::CpuTopologyHost, |whtest|::DeterministicTestCpuTopologyHost>(builder, macos_x86_64, host_tests);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |whtest|::DeterministicTestAtomicWaitWake>(builder, macos_x86_64, host_tests);
+    Build::select_provider::<|sys_pool_state|::WorkerTask, |whtest|::TestRangeAccumulateTask>(builder, macos_x86_64, host_tests);
 }

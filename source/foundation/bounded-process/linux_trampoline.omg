@@ -255,25 +255,27 @@ public machine parse_scm_rights_cmsg_buffer(
                 descriptors_parsed: 0u64,
                 overflowed_output: false
             },
-        false -> walk_cmsgs(control_bytes, output_descriptors, 0u64, false)
+        false -> walk_cmsgs(control_bytes, 0u64, output_descriptors, 0u64, false)
     }
 
     machine walk_cmsgs(
-        remaining: @[u8],
+        control_bytes: @[u8],
+        byte_offset: u64,
         output_descriptors: @mutable [i32],
         written_count: u64,
         overflowed_output: bool
     ) -> ScmRightsParseResult
+        requires byte_offset <= control_bytes.length
         requires written_count <= output_descriptors.length
-        terminates by remaining.length
+        terminates by control_bytes.length - byte_offset
     {
-        transition remaining.length >= CMSG_HEADER_BYTES_64 {
+        transition control_bytes.length - byte_offset >= CMSG_HEADER_BYTES_64 {
             true -> {
-                let header_slice: @[u8] = @remaining[0u64..CMSG_HEADER_BYTES_64];
+                let header_slice: @[u8] = @control_bytes[byte_offset..byte_offset + CMSG_HEADER_BYTES_64];
                 let cmsg_length: u64 = read_u64_le(header_slice, 0u64);
                 let cmsg_level: i32 = u32_bits_to_i32(read_u32_le(header_slice, 8u64));
                 let cmsg_type: i32 = u32_bits_to_i32(read_u32_le(header_slice, 12u64));
-                match cmsg_length < CMSG_HEADER_BYTES_64 || cmsg_length > remaining.length {
+                match cmsg_length < CMSG_HEADER_BYTES_64 || cmsg_length > control_bytes.length - byte_offset {
                     true -> ScmRightsParseResult {
                             valid_marker: true,
                             descriptors_parsed: written_count,
@@ -282,7 +284,13 @@ public machine parse_scm_rights_cmsg_buffer(
                     false -> {
                         let extraction: ScmRightsParseResult = match cmsg_level == SOL_SOCKET && cmsg_type == SCM_RIGHTS {
                             true ->
-                                extract_descriptors(@remaining[CMSG_HEADER_BYTES_64..cmsg_length], 0u64, output_descriptors, written_count, overflowed_output),
+                                extract_descriptors(
+                                    @control_bytes[byte_offset + CMSG_HEADER_BYTES_64..byte_offset + cmsg_length],
+                                    0u64,
+                                    output_descriptors,
+                                    written_count,
+                                    overflowed_output
+                                ),
                             false -> ScmRightsParseResult {
                                     valid_marker: true,
                                     descriptors_parsed: written_count,
@@ -294,10 +302,18 @@ public machine parse_scm_rights_cmsg_buffer(
                             true -> 0u64,
                             false -> CMSG_ALIGN_BYTES_64 - remainder
                         };
-                        let tail: @[u8] = @remaining[cmsg_length..remaining.length];
-                        match padding > tail.length {
-                            true -> extraction,
-                            false -> walk_cmsgs(@tail[padding..tail.length], output_descriptors, extraction.descriptors_parsed, extraction.overflowed_output)
+                        let after_cmsg: u64 = byte_offset + cmsg_length;
+                        let tail_space: u64 = control_bytes.length - after_cmsg;
+                        match padding <= tail_space {
+                            true -> {
+                                let next_offset: u64 = add_bounded(after_cmsg, padding, control_bytes.length);
+                                match control_bytes.length - next_offset < control_bytes.length - byte_offset {
+                                    true ->
+                                        walk_cmsgs(control_bytes, next_offset, output_descriptors, extraction.descriptors_parsed, extraction.overflowed_output),
+                                    false -> extraction
+                                }
+                            },
+                            false -> extraction
                         }
                     }
                 }
@@ -308,6 +324,18 @@ public machine parse_scm_rights_cmsg_buffer(
                     overflowed_output: overflowed_output
                 }
         }
+    }
+
+    machine add_bounded(
+        base: u64,
+        delta: u64,
+        limit: u64
+    ) -> u64
+        requires base <= limit
+        requires delta <= limit - base
+        ensures result >= base && result <= limit
+    {
+        base + delta
     }
 
     machine extract_descriptors(
@@ -470,8 +498,7 @@ public machine encode_completion_frame(
                 destination[byte_index] = source[byte_index];
                 copy_rusage_bytes(destination, source, byte_index + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }
