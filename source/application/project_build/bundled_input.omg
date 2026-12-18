@@ -3,6 +3,7 @@
 // repeated requests with different aliases. Each row still needs its own
 // package evaluation before it can supply an import or a provider.
 use commands/packages/packages.omg;
+use {build_entry}/host/successor_libraries.omg as libraries;
 use commands/packages/toolchain.omg;
 use {build_entry}/host/dependency_requests.omg as requests;
 use {build_entry}/host/bundled_requests.omg as bundled;
@@ -36,6 +37,25 @@ public data Workspace {
     bytes: [u8; 8388608];
     catalog: [|catalog|::Entry; 4096];
     batch: Batch;
+}
+
+// The per-issuer batch can have been reused. Only the verified snapshot
+// and its original inventory live for the whole command.
+public machine lookup(
+    workspace: @Workspace,
+    key: @[u8; 32],
+    directory: u64,
+    name: @[u8],
+    path: @[u8]
+) -> |member|::FileLookup {
+    transition workspace.library {
+        |toolchain|::Snapshot::Verified { count, used, identity } ->
+            match workspace.opened && count <= workspace.audit.records.length && used <= workspace.bytes.length {
+                true -> |libraries|::lookup(key, identity, directory, name, @workspace.bytes[..used], @workspace.audit.records[..count], path),
+                false -> |member|::FileLookup::Invalid
+            },
+        _ -> |member|::FileLookup::Invalid
+    }
 }
 
 public data Batch {

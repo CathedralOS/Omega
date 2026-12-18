@@ -1,5 +1,7 @@
 // Capture newly discovered files relative to their selected Build roots.
 use {build_entry}/host/package_closure.omg as packages;
+use project_build/bundled_input.omg as bundled;
+use {pm_bundled_build_store}/member.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as host_paths;
@@ -65,6 +67,7 @@ machine checked_canonical(
 
 public machine read_member(
     graph: @|packages|::Closure,
+    library: @|bundled|::Workspace,
     owner: u64,
     name: @[u8],
     pool: @mutable [u8],
@@ -78,36 +81,66 @@ public machine read_member(
     crashes? Trap
     crashes? Abort
 {
-    let span: |views|::FieldSpan = |packages|::directory(graph, owner);
-    let start: u64 = span.offset;
-    let length: u64 = span.length;
-    mutable prefix: [u8; 12288];
+    let location: |packages|::Location = |packages|::location(graph, owner);
+    let start: u64 = location.text.offset;
+    let length: u64 = location.text.length;
     transition {
-        owner == 0 || owner > graph.packages.length -> false,
-        length == 0 || length >= 4096 || length >= prefix.length || start > graph.paths.length || length > graph.paths.length - start -> false,
+        owner == 0 || owner > graph.packages.length || length == 0 || start > graph.paths.length || length > graph.paths.length - start -> false,
         _ -> {
             let root: @[u8] = @graph.paths[start..start + length];
-            transition {
-                !blocks? canonical(root) -> false,
-                |src|::append_bytes(@mutable prefix[..], 0, root) != length -> false,
-                _ -> {
-                    prefix[length] = 47;
-                    let base: u64 = length + 1;
-                    let end: u64 = |src|::append_bytes(@mutable prefix[..], base, name);
-                    transition {
-                        end <= base || end > prefix.length || end - base != name.length -> false,
-                        !(blocks? |inventory|::implicit_member(@prefix[..end], base) in |inventory|::Member::File) -> false,
-                        _ ->
-                            match blocks? load(@prefix[..end], name, pool, captured, slot) {
-                                Stored::Present -> {
-                                    captured.files[slot].has_package_identity = true;
-                                    captured.files[slot].package_identity = |packages|::identity(graph, owner);
-                                    true
-                                },
-                                _ -> false
-                            }
+            let key: |provenance|::PackageKeyIdentity = |packages|::identity(graph, owner);
+            let stored: bool = match location.root {
+                |packages|::Root::Path -> blocks? read_local(root, name, pool, captured, slot),
+                |packages|::Root::Bundled { directory } ->
+                    match |bundled|::lookup(library, @key.digest, directory, root, name) {
+                        |member|::FileLookup::Found { file } -> {
+                            let first: u64 = file.body;
+                            let last: u64 = file.limit;
+                            !file.directory && first <= last && last <= library.bytes.length && store(name, @library.bytes[first..last], pool, captured, slot) in Stored::Present
+                        },
+                        _ -> false
                     }
-                }
+            };
+            match stored {
+                true -> {
+                    captured.files[slot].has_package_identity = true;
+                    captured.files[slot].package_identity = key;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine read_local(
+    root: @[u8],
+    name: @[u8],
+    pool: @mutable [u8],
+    captured: @mutable Captured,
+    slot: u64
+) -> bool
+    requires slot < captured.files.length && captured.used <= pool.length
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let length: u64 = root.length;
+    mutable prefix: [u8; 12288];
+    transition {
+        length == 0 || length >= 4096 || length >= prefix.length -> false,
+        !blocks? canonical(root) -> false,
+        |src|::append_bytes(@mutable prefix[..], 0, root) != length -> false,
+        _ -> {
+            prefix[length] = 47;
+            let base: u64 = length + 1;
+            let end: u64 = |src|::append_bytes(@mutable prefix[..], base, name);
+            transition {
+                end <= base || end > prefix.length || end - base != name.length -> false,
+                !(blocks? |inventory|::implicit_member(@prefix[..end], base) in |inventory|::Member::File) -> false,
+                _ -> blocks? load(@prefix[..end], name, pool, captured, slot) in Stored::Present
             }
         }
     }

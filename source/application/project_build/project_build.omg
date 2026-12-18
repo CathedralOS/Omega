@@ -465,8 +465,8 @@ machine finished(
 
 // Even an entry with no imports needs its logical filename in Stage 02.
 // A one-page Product has an empty suffix of additional pages.
-public machine check_product<'stage>(
-    origin: |build_sources|::Origin<'stage>,
+public machine check_product<'stage, 'library>(
+    origin: |build_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
@@ -487,8 +487,8 @@ public machine check_product<'stage>(
 // Pending means the entry and its pages have been lowered. A bound
 // Product resolves its Build selections here, before Stage 06 checks
 // calls through those members.
-machine lower_product<'stage>(
-    origin: |build_sources|::Origin<'stage>,
+machine lower_product<'stage, 'library>(
+    origin: |build_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
@@ -3244,20 +3244,19 @@ public machine prepare_application(
                 child.library_count != 0 && planned in |local|::PlanResult::Planned && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, outcome, execution, inputs, children, child, @product.planning.validated)) ->
                     fail_child(command, root_display, "successor Build library does not match checked Application inputs"),
                 _ -> {
-                    let origin: |build_sources|::Origin = match registered {
+                    let access: |build_sources|::Access = match registered {
                         true ->
-                            |build_sources|::Origin::Bound {
-                                frozen: false,
-                                registered: true,
-                                inputs: inputs,
+                            |build_sources|::Access::Registered {
+                                library: children,
                                 author: |custody|::SourceFile {
                                     has_package_identity: true,
                                     package_identity: |packages|::identity(@child.query.inputs.packages, 0),
                                     ..
                                 }
                             },
-                        false -> |build_sources|::bound(inputs, child.library_count != 0)
+                        false -> |build_sources|::Access::Local { frozen: child.library_count != 0 }
                     };
+                    let origin: |build_sources|::Origin = |build_sources|::Origin::Bound { inputs: inputs, access: access };
                     let ready: bool = match stage.is_successor {
                         true ->
                             blocks? finish_application(
@@ -3317,7 +3316,7 @@ public machine prepare_application(
 // One Product capture is shared by the targets of this command. The
 // completed child query has released its page storage. Keep the Build
 // inputs live for the binding and for the successor capture checks.
-machine prepare_bound_member<'stage>(
+machine prepare_bound_member<'stage, 'library>(
     inputs: @|build_sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
     inventory: @|capture|::Inventory,
@@ -3325,7 +3324,7 @@ machine prepare_bound_member<'stage>(
     target: u8,
     pages: @mutable |build_sources|::Workspace,
     frozen: bool,
-    origin: |build_sources|::Origin<'stage>,
+    origin: |build_sources|::Origin<'stage, 'library>,
     product: @mutable |bound|::Workspace
 ) -> |bound|::Preparation
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -3388,7 +3387,7 @@ machine prepare_bound_member<'stage>(
     }
 }
 
-machine finish_application<'stage>(
+machine finish_application<'stage, 'library>(
     command: SourceCommand,
     display_path: @[u8],
     planned: |local|::PlanResult,
@@ -3400,7 +3399,7 @@ machine finish_application<'stage>(
     target: u8,
     pages: @mutable |build_sources|::Workspace,
     frozen: bool,
-    origin: |build_sources|::Origin<'stage>,
+    origin: |build_sources|::Origin<'stage, 'library>,
     product: @mutable |bound|::Workspace
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -3579,10 +3578,14 @@ machine prepare_registered_test_product(
                     false
                 },
                 _ -> {
+                    let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
+                        inputs: inputs,
+                        access: |build_sources|::Access::Local { frozen: frozen }
+                    };
                     product.files.used = 0;
                     product.files.product = true;
                     transition blocks? |build_sources|::read(
-                            |build_sources|::bound(inputs, frozen),
+                            origin,
                             @inputs.packages,
                             @product.imports,
                             inventory,
@@ -3615,7 +3618,7 @@ machine prepare_registered_test_product(
                                             source_error(command, "", display_path, "", ": ", "could not parse registered test Product source");
                                             false
                                         },
-                                        !accepted(blocks? check_product(|build_sources|::bound(inputs, frozen), source, @product.pool[..path.len], prefix, inventory, pages, @mutable product.checked)) -> {
+                                        !accepted(blocks? check_product(origin, source, @product.pool[..path.len], prefix, inventory, pages, @mutable product.checked)) -> {
                                             source_error(command, "", display_path, "", ": ", "could not check registered test Product source");
                                             false
                                         },
