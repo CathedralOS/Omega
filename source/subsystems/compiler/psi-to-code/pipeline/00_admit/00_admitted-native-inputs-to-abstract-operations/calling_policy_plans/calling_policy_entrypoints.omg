@@ -243,3 +243,97 @@ public machine cpp_evaluate_default_calling_application_with_owner(
         owner_len
     )
 }
+
+public machine cpp_validate_calling_policy_result_into(
+    plan_result_tag: u8,
+    rejection_reason_nonempty: bool,
+    storage_valid: bool,
+    semantic_parameter_count: u64,
+    sig_has_result: bool,
+    sig_result_root: u16,
+    shapes: @[|bs|::BoundaryShapeNode],
+    native_params: @[|ps|::NativeParamSpecRow],
+    has_dispatch_id: bool,
+    dispatch_id: u64,
+    plan_params: @[|ps|::PlanAbiShapeRow],
+    plan_has_result: bool,
+    plan_result_abi: |ps|::PlanAbiShapeRow,
+    callback_binders: @[|ps|::CallbackBinderRow],
+    callback_demands: @[|ps|::CallbackDemandRow],
+    plan_callback_mats: @[|ps|::CallbackMatRow],
+    geom_scratch: @mutable [|bs|::NativeParamGeometryRow],
+    seen_formals_scratch: @mutable [bool]
+) -> |ps|::PolicyValidationOutcome {
+    |ps|::validate_calling_policy_result_into(
+        plan_result_tag,
+        rejection_reason_nonempty,
+        storage_valid,
+        semantic_parameter_count,
+        sig_has_result,
+        sig_result_root,
+        shapes,
+        native_params,
+        has_dispatch_id,
+        dispatch_id,
+        plan_params,
+        plan_has_result,
+        plan_result_abi,
+        callback_binders,
+        callback_demands,
+        plan_callback_mats,
+        geom_scratch,
+        seen_formals_scratch
+    )
+}
+
+public machine cpp_evaluate_default_calling_application_with_owner_into(
+    shapes: @[|bs|::BoundaryShapeNode],
+    fields: @[|bs|::BoundaryFieldEdge],
+    semantic_parameters: @[u16],
+    has_result: bool,
+    result_root: u16,
+    native_params: @[|pc|::DefaultNativeParamSpec],
+    callback_binders: @[|ps|::CallbackBinderRow],
+    callback_demands: @[|ps|::CallbackDemandRow],
+    opaque_shape_roots: @[u16],
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32,
+    has_owner: bool,
+    owner_len: u64,
+    spec_scratch: @mutable [|ps|::NativeParamSpecRow],
+    geom_scratch: @mutable [|bs|::NativeParamGeometryRow],
+    abi_scratch: @mutable [|ps|::PlanAbiShapeRow],
+    mat_scratch: @mutable [|ps|::CallbackMatRow],
+    dfs_stack: @mutable [|bs|::ShapeDfsFrame],
+    current_path: @mutable [|bs|::OpaquePathElement],
+    scratch_path: @mutable [|bs|::OpaquePathElement],
+    out_path: @mutable [|bs|::OpaquePathElement],
+    node_state: @mutable [u8],
+    seen_formals_scratch: @mutable [bool]
+) -> |pc|::DefaultCallingApplicationOutcome {
+    |pc|::evaluate_default_calling_application_with_owner_into(
+        shapes,
+        fields,
+        semantic_parameters,
+        has_result,
+        result_root,
+        native_params,
+        callback_binders,
+        callback_demands,
+        opaque_shape_roots,
+        has_dispatch_only,
+        dispatch_only_formal,
+        has_owner,
+        owner_len,
+        spec_scratch,
+        geom_scratch,
+        abi_scratch,
+        mat_scratch,
+        dfs_stack,
+        current_path,
+        scratch_path,
+        out_path,
+        node_state,
+        seen_formals_scratch
+    )
+}

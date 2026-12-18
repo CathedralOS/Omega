@@ -434,7 +434,10 @@ machine ps_err(
     }
 }
 
-public machine validate_calling_policy_result(
+// Validates a calling policy result over caller-owned `geom_scratch` and
+// `seen_formals_scratch` slices (lifting the legacy 32-parameter and 64-formal
+// stack-array limits).
+public machine validate_calling_policy_result_into(
     plan_result_tag: u8,
     rejection_reason_nonempty: bool,
     storage_valid: bool,
@@ -450,7 +453,9 @@ public machine validate_calling_policy_result(
     plan_result_abi: PlanAbiShapeRow,
     callback_binders: @[CallbackBinderRow],
     callback_demands: @[CallbackDemandRow],
-    plan_callback_mats: @[CallbackMatRow]
+    plan_callback_mats: @[CallbackMatRow],
+    geom_scratch: @mutable [|bs|::NativeParamGeometryRow],
+    seen_formals_scratch: @mutable [bool]
 ) -> PolicyValidationOutcome {
     match !storage_valid {
         true -> ps_err(PS_ERR_STALE_STORAGE),
@@ -469,16 +474,16 @@ public machine validate_calling_policy_result(
                     match has_dispatch_id && !disp.found_semantic {
                         true -> ps_err(PS_ERR_INVALID_DISPATCH),
                         false ->
-                            match native_params.length > |btd|::PARAMETER_CAPACITY {
+                            match native_params.length > geom_scratch.length {
                                 true -> ps_err(PS_ERR_CAP_NATIVE_PARAMS),
                                 false -> {
-                                    mutable geom_buf: [|bs|::NativeParamGeometryRow; 32];
-                                    copy_geom_rows(native_params, 0u64, @mutable geom_buf[..]);
-                                    let proj: |bs|::NativeCallProjectionOutcome = |bs|::build_native_call_projection(
-                                        @geom_buf[..native_params.length],
+                                    copy_geom_rows(native_params, 0u64, geom_scratch);
+                                    let proj: |bs|::NativeCallProjectionOutcome = |bs|::build_native_call_projection_into(
+                                        @geom_scratch[..native_params.length],
                                         semantic_parameter_count,
                                         has_dispatch_id,
-                                        disp.formal_ordinal
+                                        disp.formal_ordinal,
+                                        seen_formals_scratch
                                     );
                                     match proj.status != |bs|::OPAQUE_MOVE_OK {
                                         true -> ps_err(PS_ERR_INVALID_PROJECTION),
@@ -549,4 +554,47 @@ public machine validate_calling_policy_result(
                 }
             }
     }
+}
+
+// Legacy fixed-capacity facade delegating to `validate_calling_policy_result_into`.
+public machine validate_calling_policy_result(
+    plan_result_tag: u8,
+    rejection_reason_nonempty: bool,
+    storage_valid: bool,
+    semantic_parameter_count: u64,
+    sig_has_result: bool,
+    sig_result_root: u16,
+    shapes: @[|bs|::BoundaryShapeNode],
+    native_params: @[NativeParamSpecRow],
+    has_dispatch_id: bool,
+    dispatch_id: u64,
+    plan_params: @[PlanAbiShapeRow],
+    plan_has_result: bool,
+    plan_result_abi: PlanAbiShapeRow,
+    callback_binders: @[CallbackBinderRow],
+    callback_demands: @[CallbackDemandRow],
+    plan_callback_mats: @[CallbackMatRow]
+) -> PolicyValidationOutcome {
+    mutable geom_buf: [|bs|::NativeParamGeometryRow; 32];
+    mutable seen_formals: [bool; 64];
+    validate_calling_policy_result_into(
+        plan_result_tag,
+        rejection_reason_nonempty,
+        storage_valid,
+        semantic_parameter_count,
+        sig_has_result,
+        sig_result_root,
+        shapes,
+        native_params,
+        has_dispatch_id,
+        dispatch_id,
+        plan_params,
+        plan_has_result,
+        plan_result_abi,
+        callback_binders,
+        callback_demands,
+        plan_callback_mats,
+        @mutable geom_buf[..],
+        @mutable seen_formals[..]
+    )
 }

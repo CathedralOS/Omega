@@ -349,7 +349,10 @@ public machine synthesize_direct_callback_materializations(
     synthesize_callback_mats_loop(params, 0u64, has_dispatch_only, dispatch_only_formal, out_mats, 0u64)
 }
 
-public machine evaluate_default_calling_application_with_owner(
+// Evaluates a default calling application over caller-owned scratch slices
+// (lifting fixed 32-parameter, 64-callback-materialization, 64-formal,
+// 16-depth, and 256-shape stack-array limits).
+public machine evaluate_default_calling_application_with_owner_into(
     shapes: @[|bs|::BoundaryShapeNode],
     fields: @[|bs|::BoundaryFieldEdge],
     semantic_parameters: @[u16],
@@ -362,19 +365,28 @@ public machine evaluate_default_calling_application_with_owner(
     has_dispatch_only: bool,
     dispatch_only_formal: u32,
     has_owner: bool,
-    owner_len: u64
+    owner_len: u64,
+    spec_scratch: @mutable [|ps|::NativeParamSpecRow],
+    geom_scratch: @mutable [|bs|::NativeParamGeometryRow],
+    abi_scratch: @mutable [|ps|::PlanAbiShapeRow],
+    mat_scratch: @mutable [|ps|::CallbackMatRow],
+    dfs_stack: @mutable [|bs|::ShapeDfsFrame],
+    current_path: @mutable [|bs|::OpaquePathElement],
+    scratch_path: @mutable [|bs|::OpaquePathElement],
+    out_path: @mutable [|bs|::OpaquePathElement],
+    node_state: @mutable [u8],
+    seen_formals_scratch: @mutable [bool]
 ) -> DefaultCallingApplicationOutcome {
-    match native_params.length > |btd|::PARAMETER_CAPACITY {
+    match native_params.length > spec_scratch.length || native_params.length > geom_scratch.length || native_params.length > abi_scratch.length {
         true -> pc_error_outcome(PC_ERR_CAP_NATIVE_PARAMS, 0u32),
         false -> {
-            mutable spec_buf: [|ps|::NativeParamSpecRow; 32];
-            mutable geom_buf: [|bs|::NativeParamGeometryRow; 32];
-            copy_default_param_rows(native_params, 0u64, @mutable spec_buf[..], @mutable geom_buf[..]);
-            let proj: |bs|::NativeCallProjectionOutcome = |bs|::build_native_call_projection(
-                @geom_buf[..native_params.length],
+            copy_default_param_rows(native_params, 0u64, spec_scratch, geom_scratch);
+            let proj: |bs|::NativeCallProjectionOutcome = |bs|::build_native_call_projection_into(
+                @geom_scratch[..native_params.length],
                 semantic_parameters.length,
                 has_dispatch_only,
-                dispatch_only_formal
+                dispatch_only_formal,
+                seen_formals_scratch
             );
             match proj.status != |bs|::OPAQUE_MOVE_OK {
                 true -> pc_error_outcome(PC_ERR_INVALID_PROJECTION, proj.status),
@@ -386,14 +398,13 @@ public machine evaluate_default_calling_application_with_owner(
                     match has_dispatch_only && !disp_lookup.found {
                         true -> pc_error_outcome(PC_ERR_MISSING_DISPATCH_FORMAL, 0u32),
                         false -> {
-                            mutable abi_buf: [|ps|::PlanAbiShapeRow; 32];
                             let param_cls: ClassifiedParamCount = classify_projected_params_loop(
                                 native_params,
                                 0u64,
                                 shapes,
                                 has_dispatch_only,
                                 dispatch_only_formal,
-                                @mutable abi_buf[..],
+                                abi_scratch,
                                 0u64
                             );
                             match param_cls.status != PC_OK {
@@ -406,20 +417,19 @@ public machine evaluate_default_calling_application_with_owner(
                                     match res_cls.status != PC_OK {
                                         true -> pc_error_outcome(PC_ERR_INVALID_RESULT_SHAPE, 0u32),
                                         false -> {
-                                            mutable mat_buf: [|ps|::CallbackMatRow; 64];
                                             let mats_out: SynthesizedCallbackMatsOutcome = synthesize_direct_callback_materializations(
                                                 native_params,
                                                 has_dispatch_only,
                                                 dispatch_only_formal,
-                                                @mutable mat_buf[..]
+                                                mat_scratch
                                             );
                                             match mats_out.status != PC_OK {
                                                 true -> pc_error_outcome(mats_out.status, 0u32),
                                                 false ->
-                                                    match param_cls.count > 32u64 || mats_out.count > 64u64 {
+                                                    match param_cls.count > abi_scratch.length || mats_out.count > mat_scratch.length {
                                                         true -> pc_error_outcome(PC_ERR_CAP_NATIVE_PARAMS, 0u32),
                                                         false -> {
-                                                            let policy_out: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result(
+                                                            let policy_out: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result_into(
                                                                 |btd|::PLAN_RESULT_ACCEPTED,
                                                                 false,
                                                                 true,
@@ -427,33 +437,41 @@ public machine evaluate_default_calling_application_with_owner(
                                                                 has_result,
                                                                 result_root,
                                                                 shapes,
-                                                                @spec_buf[..native_params.length],
+                                                                @spec_scratch[..native_params.length],
                                                                 has_dispatch_only,
                                                                 disp_lookup.identity,
-                                                                @abi_buf[..param_cls.count],
+                                                                @abi_scratch[..param_cls.count],
                                                                 has_result,
                                                                 res_cls.abi,
                                                                 callback_binders,
                                                                 callback_demands,
-                                                                @mat_buf[..mats_out.count]
+                                                                @mat_scratch[..mats_out.count],
+                                                                geom_scratch,
+                                                                seen_formals_scratch
                                                             );
                                                             match policy_out.status != |ps|::PS_OK {
                                                                 true -> pc_error_outcome(PC_ERR_POLICY_VALIDATION, policy_out.status as u32),
                                                                 false -> {
-                                                                    let opaque_status: u32 = |bs|::validate_opaque_movements(
+                                                                    let opaque_status: u32 = |bs|::validate_opaque_movements_into(
                                                                         shapes,
                                                                         fields,
                                                                         semantic_parameters,
                                                                         has_result,
                                                                         result_root,
-                                                                        @geom_buf[..native_params.length],
+                                                                        @geom_scratch[..native_params.length],
                                                                         opaque_shape_roots,
                                                                         |bs|::ValidatedCallPlacements {
                                                                             parameter_count: param_cls.count,
                                                                             has_result: has_result
                                                                         },
                                                                         has_dispatch_only,
-                                                                        dispatch_only_formal
+                                                                        dispatch_only_formal,
+                                                                        dfs_stack,
+                                                                        current_path,
+                                                                        scratch_path,
+                                                                        out_path,
+                                                                        node_state,
+                                                                        seen_formals_scratch
                                                                     );
                                                                     match opaque_status != |bs|::OPAQUE_MOVE_OK {
                                                                         true -> pc_error_outcome(PC_ERR_OPAQUE_MOVEMENT, opaque_status),
@@ -492,6 +510,59 @@ public machine evaluate_default_calling_application_with_owner(
             }
         }
     }
+}
+
+// Legacy fixed-capacity facade delegating to `evaluate_default_calling_application_with_owner_into`.
+public machine evaluate_default_calling_application_with_owner(
+    shapes: @[|bs|::BoundaryShapeNode],
+    fields: @[|bs|::BoundaryFieldEdge],
+    semantic_parameters: @[u16],
+    has_result: bool,
+    result_root: u16,
+    native_params: @[DefaultNativeParamSpec],
+    callback_binders: @[|ps|::CallbackBinderRow],
+    callback_demands: @[|ps|::CallbackDemandRow],
+    opaque_shape_roots: @[u16],
+    has_dispatch_only: bool,
+    dispatch_only_formal: u32,
+    has_owner: bool,
+    owner_len: u64
+) -> DefaultCallingApplicationOutcome {
+    mutable spec_buf: [|ps|::NativeParamSpecRow; 32];
+    mutable geom_buf: [|bs|::NativeParamGeometryRow; 32];
+    mutable abi_buf: [|ps|::PlanAbiShapeRow; 32];
+    mutable mat_buf: [|ps|::CallbackMatRow; 64];
+    mutable dfs_stack: [|bs|::ShapeDfsFrame; 16];
+    mutable current_path: [|bs|::OpaquePathElement; 16];
+    mutable scratch_path: [|bs|::OpaquePathElement; 16];
+    mutable out_path: [|bs|::OpaquePathElement; 16];
+    mutable node_state: [u8; 256];
+    mutable seen_formals: [bool; 64];
+    evaluate_default_calling_application_with_owner_into(
+        shapes,
+        fields,
+        semantic_parameters,
+        has_result,
+        result_root,
+        native_params,
+        callback_binders,
+        callback_demands,
+        opaque_shape_roots,
+        has_dispatch_only,
+        dispatch_only_formal,
+        has_owner,
+        owner_len,
+        @mutable spec_buf[..],
+        @mutable geom_buf[..],
+        @mutable abi_buf[..],
+        @mutable mat_buf[..],
+        @mutable dfs_stack[..],
+        @mutable current_path[..],
+        @mutable scratch_path[..],
+        @mutable out_path[..],
+        @mutable node_state[..],
+        @mutable seen_formals[..]
+    )
 }
 
 public machine evaluate_default_calling_application(
