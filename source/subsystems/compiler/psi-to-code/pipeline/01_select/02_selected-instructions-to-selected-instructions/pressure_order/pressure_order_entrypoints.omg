@@ -156,6 +156,17 @@ public machine po_compute_extra_savings(
     |po_inter|::compute_extra_savings(single_left, single_right, baseline, together)
 }
 
+public machine po_screen_rule_interactions_slices(
+    rule_count: u64,
+    budget: u64,
+    baseline_cost: u64,
+    single_costs: @[u64],
+    pair_costs: @[u64],
+    out_comparisons: @mutable [|po_inter|::InteractionPairRecord]
+) -> |po_inter|::DenseDiscoveryResult {
+    |po_inter|::screen_rule_interactions_slices(rule_count, budget, baseline_cost, single_costs, pair_costs, out_comparisons)
+}
+
 public machine po_clamp_latency_budget(
     visits: u64,
     checks: u64,
@@ -185,6 +196,79 @@ public machine po_trace_fits_budget(
     budget: u64
 ) -> bool {
     |po_pred|::trace_fits_budget(event_count, test_count, lazy_count, budget)
+}
+
+public machine po_trace_fits_budget_unbounded(
+    event_count: u64,
+    test_count: u64,
+    lazy_count: u64,
+    budget: u64
+) -> bool {
+    |po_pred|::trace_fits_budget_unbounded(event_count, test_count, lazy_count, budget)
+}
+
+public machine po_verify_predicate_plan_slices(
+    events: @[u8],
+    event_count: u64,
+    trace_operator: u8,
+    tests: @[|po_pred|::PredicateTest],
+    test_count: u64,
+    trace_lazy: @[u32],
+    trace_lazy_count: u64,
+    plan_steps: @[|po_pred|::PredicateStep],
+    plan_step_count: u64,
+    plan_operator: u8,
+    plan_lazy: @[u32],
+    plan_lazy_count: u64,
+    budget: u64,
+    event_test_slots: @mutable [u64],
+    test_ready: @mutable [bool]
+) -> |po_pred|::PredicateCheckResult {
+    |po_pred|::verify_predicate_plan_slices(
+        events,
+        event_count,
+        trace_operator,
+        tests,
+        test_count,
+        trace_lazy,
+        trace_lazy_count,
+        plan_steps,
+        plan_step_count,
+        plan_operator,
+        plan_lazy,
+        plan_lazy_count,
+        budget,
+        event_test_slots,
+        test_ready
+    )
+}
+
+public machine po_schedule_predicate_trace_slices(
+    events: @[u8],
+    event_count: u64,
+    trace_operator: u8,
+    tests: @[|po_pred|::PredicateTest],
+    test_count: u64,
+    trace_lazy: @[u32],
+    trace_lazy_count: u64,
+    budget: u64,
+    event_test_slots: @mutable [u64],
+    test_ready: @mutable [bool],
+    out_steps: @mutable [|po_pred|::PredicateStep]
+) -> |po_pred|::PredicateScheduleResult {
+    |po_pred|::schedule_predicate_trace_slices(
+        events,
+        event_count,
+        trace_operator,
+        tests,
+        test_count,
+        trace_lazy,
+        trace_lazy_count,
+        budget,
+        event_test_slots,
+        test_ready,
+        out_steps
+    )
 }
 
 public machine po_mode_ready(

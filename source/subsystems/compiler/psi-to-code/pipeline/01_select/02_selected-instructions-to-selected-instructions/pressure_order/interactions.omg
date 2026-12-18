@@ -297,3 +297,208 @@ public machine screen_rule_interactions(
         }
     }
 }
+
+// --- Unbounded slice rule interaction screening ---
+
+public data InteractionPairRecord [copy] {
+    left_rule: u64;
+    right_rule: u64;
+    extra_savings: SignedDelta128;
+    improves_on_both: bool;
+    requires_both: bool;
+}
+
+public data DenseDiscoveryResult [copy] {
+    valid: bool;
+    winner_rule_count: u64;
+    winner_left_rule: u64;
+    winner_right_rule: u64;
+    winner_cost: u64;
+    comparison_count: u64;
+}
+
+data DenseBestCandidate [copy] {
+    cost: u64;
+    rule_count: u64;
+    left_rule: u64;
+    right_rule: u64;
+}
+
+machine pick_better_dense_candidate(
+    current: DenseBestCandidate,
+    candidate: DenseBestCandidate
+) -> DenseBestCandidate {
+    let better: bool = match candidate.cost != current.cost {
+        true -> candidate.cost < current.cost,
+        _ ->
+            match candidate.rule_count != current.rule_count {
+                true -> candidate.rule_count < current.rule_count,
+                _ ->
+                    match candidate.right_rule != current.right_rule {
+                        true -> candidate.right_rule < current.right_rule,
+                        _ -> candidate.left_rule < current.left_rule
+                    }
+            }
+    };
+    match better {
+        true -> candidate,
+        _ -> current
+    }
+}
+
+machine eval_dense_singles_slice_loop(
+    rule_count: u64,
+    single_costs: @[u64],
+    best: @mutable DenseBestCandidate,
+    rule_index: u64
+)
+    requires rule_count <= single_costs.length && rule_index <= rule_count
+    terminates by rule_count - rule_index
+{
+    transition rule_index < rule_count {
+        true -> {
+            let cost_value: u64 = single_costs[rule_index];
+            $best = pick_better_dense_candidate($best, DenseBestCandidate { cost: cost_value, rule_count: 1u64, left_rule: rule_index, right_rule: rule_index });
+            eval_dense_singles_slice_loop(rule_count, single_costs, best, rule_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine eval_dense_pairs_inner_slice(
+    right_index: u64,
+    baseline_cost: u64,
+    single_costs: @[u64],
+    pair_costs: @[u64],
+    best: @mutable DenseBestCandidate,
+    out_comparisons: @mutable [InteractionPairRecord],
+    comparison_len: @mutable u64,
+    left_index: u64
+) -> bool
+    requires right_index < single_costs.length && left_index <= right_index
+    terminates by right_index - left_index
+{
+    transition left_index < right_index {
+        true -> {
+            let pair_index: u64 = $comparison_len;
+            match pair_index < pair_costs.length && pair_index < out_comparisons.length {
+                true -> {
+                    let together_cost: u64 = pair_costs[pair_index];
+                    $best = pick_better_dense_candidate(
+                        $best,
+                        DenseBestCandidate {
+                            cost: together_cost,
+                            rule_count: 2u64,
+                            left_rule: left_index,
+                            right_rule: right_index
+                        }
+                    );
+                    let left_cost: u64 = single_costs[left_index];
+                    let right_cost: u64 = single_costs[right_index];
+                    let cheaper_single: u64 = min_u64(left_cost, right_cost);
+                    let improves_on_both: bool = together_cost < min_u64(baseline_cost, cheaper_single);
+                    let extra_savings: SignedDelta128 = compute_extra_savings(left_cost, right_cost, baseline_cost, together_cost);
+                    out_comparisons[pair_index] = InteractionPairRecord {
+                        left_rule: left_index,
+                        right_rule: right_index,
+                        extra_savings: extra_savings,
+                        improves_on_both: improves_on_both,
+                        requires_both: improves_on_both && cheaper_single >= baseline_cost
+                    };
+                    $comparison_len = pair_index + 1u64;
+                    eval_dense_pairs_inner_slice(right_index, baseline_cost, single_costs, pair_costs, best, out_comparisons, comparison_len, left_index + 1u64)
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine eval_dense_pairs_outer_slice(
+    rule_count: u64,
+    baseline_cost: u64,
+    single_costs: @[u64],
+    pair_costs: @[u64],
+    best: @mutable DenseBestCandidate,
+    out_comparisons: @mutable [InteractionPairRecord],
+    comparison_len: @mutable u64,
+    right_index: u64
+) -> bool
+    requires rule_count <= single_costs.length && right_index <= rule_count
+    terminates by rule_count - right_index
+{
+    transition right_index < rule_count {
+        true -> {
+            let inner_ok: bool = eval_dense_pairs_inner_slice(right_index, baseline_cost, single_costs, pair_costs, best, out_comparisons, comparison_len, 0u64);
+            match inner_ok {
+                true ->
+                    eval_dense_pairs_outer_slice(rule_count, baseline_cost, single_costs, pair_costs, best, out_comparisons, comparison_len, right_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Mirrors `pressure_order::interactions::screen` for arbitrary `rule_count >= 2`
+// using dense triangular `pair_costs` ordered by `(right_index = 1..rule_count, left_index = 0..right_index)`.
+public machine screen_rule_interactions_slices(
+    rule_count: u64,
+    budget: u64,
+    baseline_cost: u64,
+    single_costs: @[u64],
+    pair_costs: @[u64],
+    out_comparisons: @mutable [InteractionPairRecord]
+) -> DenseDiscoveryResult {
+    let invalid: DenseDiscoveryResult = DenseDiscoveryResult {
+        valid: false,
+        winner_rule_count: 0u64,
+        winner_left_rule: 0u64,
+        winner_right_rule: 0u64,
+        winner_cost: 0u64,
+        comparison_count: 0u64
+    };
+    match rule_count < 2u64 || rule_count > 4294967295u64 || rule_count > single_costs.length {
+        true -> invalid,
+        _ -> {
+            let pair_count: u64 = (rule_count * (rule_count - 1u64)) / 2u64;
+            let needed_cells: u64 = 1u64 + rule_count + pair_count;
+            match needed_cells > budget || pair_count > pair_costs.length || pair_count > out_comparisons.length {
+                true -> invalid,
+                _ -> {
+                    mutable best: DenseBestCandidate = DenseBestCandidate {
+                        cost: baseline_cost,
+                        rule_count: 0u64,
+                        left_rule: 0u64,
+                        right_rule: 0u64
+                    };
+                    eval_dense_singles_slice_loop(rule_count, single_costs, @mutable best, 0u64);
+                    mutable comparison_len: u64 = 0u64;
+                    let pairs_ok: bool = eval_dense_pairs_outer_slice(
+                        rule_count,
+                        baseline_cost,
+                        single_costs,
+                        pair_costs,
+                        @mutable best,
+                        out_comparisons,
+                        @mutable comparison_len,
+                        1u64
+                    );
+                    match !pairs_ok {
+                        true -> invalid,
+                        _ ->
+                            DenseDiscoveryResult {
+                                valid: true,
+                                winner_rule_count: best.rule_count,
+                                winner_left_rule: best.left_rule,
+                                winner_right_rule: best.right_rule,
+                                winner_cost: best.cost,
+                                comparison_count: comparison_len
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
