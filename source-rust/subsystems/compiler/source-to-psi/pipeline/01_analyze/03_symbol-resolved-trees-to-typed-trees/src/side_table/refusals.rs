@@ -38,7 +38,10 @@ pub(super) enum Destination {
     Value,
     Local(TypeReferenceHandle),
     ArrayElement,
-    Field,
+    Field {
+        owner: Option<u32>,
+        declared: Option<TypeId>,
+    },
     Assignment,
     Result,
     Argument,
@@ -59,7 +62,7 @@ impl Destination {
     fn description(self) -> &'static str {
         match self {
             Self::Value | Self::Local(_) | Self::ArrayElement => "the destination",
-            Self::Field => "the field it initializes",
+            Self::Field { .. } => "the field it initializes",
             Self::Assignment => "the place it is assigned to",
             Self::Result => "the machine's result",
             Self::Argument => "the parameter",
@@ -311,6 +314,31 @@ impl SideTableTyper<'_> {
                     return format!(
                         "{place} expects `{required}` but got `{actual}` because these types select different implementations (TypeMismatch)"
                     );
+                }
+                if let Destination::Field {
+                    owner: Some(owner),
+                    declared: Some(declared),
+                } = destination
+                    && let Some(row) = pool.row(declared)
+                    && row.kind == TypeKind::GenericParam
+                    && let Some(parameter) = self.generic_params.iter().find(|parameter| {
+                        parameter.owner_symbol == owner
+                            && parameter
+                                .param_symbol
+                                .is_some_and(|symbol| symbol.raw() == row.data_first)
+                    })
+                    && let Some((_, name)) =
+                        self.data_names.iter().find(|(symbol, _)| *symbol == owner)
+                {
+                    let message = format!(
+                        "{place} requires `{name}` with `{} = {required}`, but this value carries `{actual}`",
+                        parameter.param_name
+                    );
+                    return if self.receiving.machine.is_empty() {
+                        message
+                    } else {
+                        self.receiving.describe(message)
+                    };
                 }
                 let scalar = |carrier| {
                     matches!(

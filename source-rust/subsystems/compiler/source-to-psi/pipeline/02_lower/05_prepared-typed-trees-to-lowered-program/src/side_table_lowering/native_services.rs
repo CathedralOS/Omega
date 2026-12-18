@@ -70,6 +70,22 @@ pub(super) fn declared_type(
                 .collect::<Vec<_>>();
             format!("{} in {}", nested(*base_type)?, domains.join(" + "))
         }
+        TypeReferenceNode::ConstExpression(expression) if expression.is_valid() => {
+            let syntax_trees::expression::ExpressionNode::Integer(literal) =
+                syntax.expressions.expression(*expression)
+            else {
+                return Err("native requirement has an unsupported constant argument");
+            };
+            match literal.landing() {
+                None => literal.to_string(),
+                Some(landing)
+                    if landing.domain == numerics::arithmetic::ArithmeticDomain::Exact =>
+                {
+                    format!("{literal}{}", landing.landed_type)
+                }
+                Some(_) => return Err("native requirement has a non-exact integer argument"),
+            }
+        }
         TypeReferenceNode::Unit => "unit".to_owned(),
         _ => return Err("native requirement has an unsupported declared type"),
     })
@@ -993,6 +1009,26 @@ impl PolicySignatureBuckets {
 mod tests {
     use super::PolicySignatureBuckets;
     use semantic_vocabulary::{CallingOperandKind, CallingSignatureId};
+
+    #[test]
+    fn native_requirement_distinguishes_integer_arguments() {
+        let mut syntax = super::SyntaxTrees::new(source_text::SourceId(1));
+        for value in [3, 4] {
+            let expression =
+                syntax
+                    .expressions
+                    .insert(syntax_trees::expression::ExpressionNode::Integer(
+                        numeric_literals::IntegerLiteral::from_value(value),
+                    ));
+            let reference = syntax
+                .type_references
+                .insert(super::TypeReferenceNode::ConstExpression(expression));
+            assert_eq!(
+                super::declared_type(&syntax, reference).unwrap(),
+                value.to_string()
+            );
+        }
+    }
 
     #[test]
     fn policy_signature_buckets_collect_sorted_dedup_per_service() {
