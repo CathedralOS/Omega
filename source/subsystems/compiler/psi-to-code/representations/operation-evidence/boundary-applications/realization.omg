@@ -283,39 +283,38 @@ machine ops_strictly_ascending(
     }
 }
 
-// Construct and align `TerminalBoundaryApplicationRealizations` 1:1 against sorted `demand_ops`.
-public machine realizations_new(
-    terminal_psi: TerminalPsiIdentity,
+// Unbounded slice-based construction and 1:1 alignment against strictly ascending `demand_ops`.
+// Skips sorting when `input` is already non-decreasing by `terminal_operation`, and uses
+// O(N log N) in-place heapsort otherwise.
+public machine realizations_new_slices(
     demand_ops: @[u64],
     input: @[BoundaryApplicationRealizationCompanion],
-    out: @mutable TerminalBoundaryApplicationRealizations
+    out_rows: @mutable [BoundaryApplicationRealizationCompanion]
 ) -> u8 {
-    out.terminal_psi = terminal_psi;
-    out.count = 0u64;
     match input.length != demand_ops.length || !ops_strictly_ascending(demand_ops) {
         true -> REAL_ERR_DEMAND_MISMATCH,
         _ ->
-            match input.length <= REAL_MAX_ROWS {
+            match input.length <= out_rows.length {
+                false -> REAL_ERR_CAPACITY,
                 true ->
                     match all_valid_in(input, 0u64) {
                         false -> REAL_ERR_EMPTY_COMMITMENT,
                         true -> {
-                            copy_in(input, out, 0u64);
-                            out.count = input.length;
-                            match input.length > 1u64 {
-                                true -> sort_ops(out, input.length, 1u64),
+                            let n: u64 = input.length;
+                            copy_in(input, out_rows, 0u64);
+                            match n > 1u64 && !rows_non_decreasing(@out_rows[..], n, 1u64) {
+                                true -> {
+                                    heap_build_ops(out_rows, n, n / 2u64);
+                                    heap_extract_ops(out_rows, n);
+                                },
                                 _ -> {}
                             };
-                            match ops_align(out, demand_ops, 0u64) {
+                            match ops_align(@out_rows[..], demand_ops, 0u64) {
                                 true -> REAL_OK,
-                                _ -> {
-                                    out.count = 0u64;
-                                    REAL_ERR_DEMAND_MISMATCH
-                                }
+                                _ -> REAL_ERR_DEMAND_MISMATCH
                             }
                         }
-                    },
-                _ -> REAL_ERR_CAPACITY
+                    }
             }
     }
 
@@ -338,70 +337,182 @@ public machine realizations_new(
 
     machine copy_in(
         input: @[BoundaryApplicationRealizationCompanion],
-        out: @mutable TerminalBoundaryApplicationRealizations,
+        out_rows: @mutable [BoundaryApplicationRealizationCompanion],
         i: u64
     )
-        requires i <= input.length && input.length <= REAL_MAX_ROWS
+        requires i <= input.length && input.length <= out_rows.length
         terminates by input.length - i
     {
         transition i < input.length {
             true -> {
-                out.rows[i] = input[i];
-                copy_in(input, out, i + 1u64)
+                out_rows[i] = input[i];
+                copy_in(input, out_rows, i + 1u64)
             },
             _ -> {}
         }
     }
 
-    machine sort_ops(
-        out: @mutable TerminalBoundaryApplicationRealizations,
+    machine rows_non_decreasing(
+        rows: @[BoundaryApplicationRealizationCompanion],
         n: u64,
         i: u64
-    )
-        requires i <= n && n <= REAL_MAX_ROWS
+    ) -> bool
+        requires n <= rows.length && i >= 1u64 && i <= n
         terminates by n - i
     {
         transition i < n {
+            true ->
+                match rows[i - 1u64].terminal_operation <= rows[i].terminal_operation {
+                    true -> rows_non_decreasing(rows, n, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine sift_down_ops(
+        rows: @mutable [BoundaryApplicationRealizationCompanion],
+        root: u64,
+        heap_len: u64,
+        steps_remaining: u64
+    )
+        requires heap_len <= rows.length && root < heap_len
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root < 1073741824u64 {
             true -> {
-                let key: BoundaryApplicationRealizationCompanion = out.rows[i];
-                ins_op(out, i, key);
-                sort_ops(out, n, i + 1u64)
+                let left: u64 = (root * 2u64) + 1u64;
+                match left < heap_len && left < rows.length {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best: u64 = match right < heap_len && right < rows.length {
+                            true ->
+                                match rows[left].terminal_operation < rows[right].terminal_operation {
+                                    true -> right,
+                                    _ -> left
+                                },
+                            _ -> left
+                        };
+                        match best < heap_len && best < rows.length && rows[root].terminal_operation < rows[best].terminal_operation {
+                            true -> {
+                                let tmp: BoundaryApplicationRealizationCompanion = rows[root];
+                                rows[root] = rows[best];
+                                rows[best] = tmp;
+                                sift_down_ops(rows, best, heap_len, steps_remaining - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
             },
             _ -> {}
         }
     }
 
-    machine ins_op(
-        out: @mutable TerminalBoundaryApplicationRealizations,
-        j: u64,
-        key: BoundaryApplicationRealizationCompanion
+    machine heap_build_ops(
+        rows: @mutable [BoundaryApplicationRealizationCompanion],
+        n: u64,
+        rem_parents: u64
     )
-        requires j < REAL_MAX_ROWS
-        terminates by j
+        requires n <= rows.length && rem_parents <= n
+        terminates by rem_parents
     {
-        transition j > 0u64 && out.rows[j - 1u64].terminal_operation > key.terminal_operation {
+        transition rem_parents > 0u64 {
             true -> {
-                out.rows[j] = out.rows[j - 1u64];
-                ins_op(out, j - 1u64, key)
+                let parent: u64 = rem_parents - 1u64;
+                sift_down_ops(rows, parent, n, 64u64);
+                heap_build_ops(rows, n, parent)
             },
-            _ -> {
-                out.rows[j] = key;
-            }
+            _ -> {}
+        }
+    }
+
+    machine heap_extract_ops(
+        rows: @mutable [BoundaryApplicationRealizationCompanion],
+        heap_len: u64
+    )
+        requires heap_len <= rows.length
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            true -> {
+                let last: u64 = heap_len - 1u64;
+                let max_row: BoundaryApplicationRealizationCompanion = rows[0u64];
+                rows[0u64] = rows[last];
+                rows[last] = max_row;
+                sift_down_ops(rows, 0u64, last, 64u64);
+                heap_extract_ops(rows, last)
+            },
+            _ -> {}
         }
     }
 
     machine ops_align(
-        out: @TerminalBoundaryApplicationRealizations,
+        rows: @[BoundaryApplicationRealizationCompanion],
         demand_ops: @[u64],
         i: u64
     ) -> bool
-        requires i <= demand_ops.length && demand_ops.length <= REAL_MAX_ROWS
+        requires i <= demand_ops.length && demand_ops.length <= rows.length
         terminates by demand_ops.length - i
     {
         transition i < demand_ops.length {
             true ->
-                match out.rows[i].terminal_operation == demand_ops[i] {
-                    true -> ops_align(out, demand_ops, i + 1u64),
+                match rows[i].terminal_operation == demand_ops[i] {
+                    true -> ops_align(rows, demand_ops, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Construct and align `TerminalBoundaryApplicationRealizations` 1:1 against sorted `demand_ops`.
+public machine realizations_new(
+    terminal_psi: TerminalPsiIdentity,
+    demand_ops: @[u64],
+    input: @[BoundaryApplicationRealizationCompanion],
+    out: @mutable TerminalBoundaryApplicationRealizations
+) -> u8 {
+    out.terminal_psi = terminal_psi;
+    out.count = 0u64;
+    let status: u8 = realizations_new_slices(demand_ops, input, @mutable out.rows[..]);
+    match status == REAL_OK {
+        true -> {
+            out.count = input.length;
+            REAL_OK
+        },
+        _ -> status
+    }
+}
+
+public machine realizations_validate_for_demands_slices(
+    reals_terminal: @TerminalPsiIdentity,
+    real_rows: @[BoundaryApplicationRealizationCompanion],
+    demand_terminal: @TerminalPsiIdentity,
+    demand_ops: @[u64]
+) -> u8 {
+    match !psi_identity_eq(reals_terminal, demand_terminal) || real_rows.length != demand_ops.length || !ops_strictly_ascending(demand_ops) {
+        true -> REAL_ERR_DEMAND_MISMATCH,
+        _ ->
+            match check_align(real_rows, demand_ops, 0u64) {
+                true -> REAL_OK,
+                _ -> REAL_ERR_DEMAND_MISMATCH
+            }
+    }
+
+    machine check_align(
+        real_rows: @[BoundaryApplicationRealizationCompanion],
+        demand_ops: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= demand_ops.length && demand_ops.length <= real_rows.length
+        terminates by demand_ops.length - i
+    {
+        transition i < demand_ops.length {
+            true ->
+                match real_rows[i].terminal_operation == demand_ops[i] && companion_is_valid(@real_rows[i]) {
+                    true -> check_align(real_rows, demand_ops, i + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -414,30 +525,8 @@ public machine realizations_validate_for_demands(
     demand_terminal: @TerminalPsiIdentity,
     demand_ops: @[u64]
 ) -> u8 {
-    match !psi_identity_eq(@reals.terminal_psi, demand_terminal) || reals.count != demand_ops.length || demand_ops.length > REAL_MAX_ROWS || !ops_strictly_ascending(demand_ops) {
-        true -> REAL_ERR_DEMAND_MISMATCH,
-        _ ->
-            match check_align(reals, demand_ops, 0u64) {
-                true -> REAL_OK,
-                _ -> REAL_ERR_DEMAND_MISMATCH
-            }
-    }
-
-    machine check_align(
-        reals: @TerminalBoundaryApplicationRealizations,
-        demand_ops: @[u64],
-        i: u64
-    ) -> bool
-        requires i <= demand_ops.length && demand_ops.length <= REAL_MAX_ROWS
-        terminates by demand_ops.length - i
-    {
-        transition i < demand_ops.length {
-            true ->
-                match reals.rows[i].terminal_operation == demand_ops[i] && companion_is_valid(@reals.rows[i]) {
-                    true -> check_align(reals, demand_ops, i + 1u64),
-                    _ -> false
-                },
-            _ -> true
-        }
+    match reals.count <= REAL_MAX_ROWS {
+        false -> REAL_ERR_DEMAND_MISMATCH,
+        true -> realizations_validate_for_demands_slices(@reals.terminal_psi, @reals.rows[0u64..reals.count], demand_terminal, demand_ops)
     }
 }
