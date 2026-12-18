@@ -22,6 +22,30 @@ public machine facade_empty_component_binding(
     |comp|::empty_component_binding()
 }
 
+public machine facade_prepare_component_binding_slices(
+    components: @[|comp|::RuntimeComponentSliceRecord],
+    component_count: u64,
+    child_component_ids: @[u64],
+    root_component_id: u64,
+    has_cpu_features: bool,
+    max_depth: u64,
+    max_steps: u64,
+    work_stack: @mutable [|comp|::ComponentWorkEntry],
+    bound_child_ids: @mutable [u64]
+) -> |comp|::PrepareComponentSliceOutcome {
+    |comp|::prepare_component_binding_slices(
+        components,
+        component_count,
+        child_component_ids,
+        root_component_id,
+        has_cpu_features,
+        max_depth,
+        max_steps,
+        work_stack,
+        bound_child_ids
+    )
+}
+
 // 3. dispatch_and_frames.omg
 public machine facade_execute_vm_scalar_step_and_edge(
     request: @|disp|::VmScalarDispatchRequest

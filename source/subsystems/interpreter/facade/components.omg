@@ -103,7 +103,7 @@ machine find_component_slot_loop(
 }
 
 // Explicit worklist traversal avoids mutual recursion while bounding component depth.
-data ComponentWorkEntry [copy] {
+public data ComponentWorkEntry [copy] {
     component_id: u64;
     depth: u64;
 }
@@ -368,6 +368,539 @@ public machine prepare_and_dispatch_component_call(
                                 dispatch_status: |disp|::DISPATCH_OK,
                                 return_contract_status: return_status,
                                 binding: prep.binding,
+                                prepared_argument_count: call_out.prepared_argument_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Unbounded slice-backed component preparation (removes MAX_RUNTIME_COMPONENTS,
+// MAX_COMPONENT_CHILDREN, fixed 16-entry work stack, and fixed 8-level depth cap)
+// =========================================================================
+
+public data RuntimeComponentSliceRecord [copy] {
+    component_id: u64;
+    artifact: |interp|::CanonicalTerminalArtifactView;
+    runtime_identity: u64;
+    runtime_entry: u64;
+    selection_candidate: u64;
+    authority_subject: u64;
+    target_id: u64;
+    target_layout_supported: bool;
+    has_scalar_applications: bool;
+    primary_provider_id: u64;
+    host_provision_provider_id: u64;
+    cpu_features_admitted: bool;
+    child_start: u64;
+    child_count: u64;
+    required_import_count: u64;
+    host_satisfied_import_count: u64;
+    active: bool;
+}
+
+public data TerminalComponentBindingHeader [copy] {
+    component_id: u64;
+    program_identity: u64;
+    selection_candidate: u64;
+    installed_provider_id: u64;
+    target_layouts_admitted: bool;
+    cpu_features_admitted: bool;
+    bound_child_count: u64;
+    bound_import_count: u64;
+    unbound_import_count: u64;
+}
+
+public data PrepareComponentSliceOutcome [copy] {
+    error_code: u8;
+    binding: TerminalComponentBindingHeader;
+    visited_component_count: u64;
+}
+
+public data ComponentCallDispatchSliceOutcome [copy] {
+    error_code: u8;
+    dispatch_status: u8;
+    return_contract_status: u8;
+    binding: TerminalComponentBindingHeader;
+    visited_component_count: u64;
+    prepared_argument_count: u64;
+}
+
+data ComponentWorkPushOutcome [copy] {
+    error_code: u8;
+    next_entry_count: u64;
+}
+
+data ComponentWorklistOutcome [copy] {
+    error_code: u8;
+    visited_component_count: u64;
+}
+
+public machine empty_component_binding_header(
+) -> TerminalComponentBindingHeader {
+    mutable binding: TerminalComponentBindingHeader;
+    binding
+}
+
+machine find_component_slot_slice_loop(
+    components: @[RuntimeComponentSliceRecord],
+    component_limit: u64,
+    component_id: u64,
+    scan_index: u64
+) -> u64
+    requires component_limit <= components.length
+    requires scan_index <= component_limit
+    ensures result <= component_limit
+    terminates by component_limit - scan_index
+{
+    transition scan_index >= component_limit {
+        true -> component_limit,
+        false -> {
+            let candidate: RuntimeComponentSliceRecord = components[scan_index];
+            match candidate.active && candidate.component_id == component_id {
+                true -> scan_index,
+                false -> find_component_slot_slice_loop(components, component_limit, component_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_single_component_slice_record(
+    component: @RuntimeComponentSliceRecord,
+    has_cpu_features: bool
+) -> PrepareComponentSliceOutcome {
+    let program: |interp|::TerminalProgramHandle = |interp|::terminal_program_borrow_produced(@component.artifact);
+    match program.status != |interp|::ARTIFACT_ERR_OK {
+        true ->
+            PrepareComponentSliceOutcome {
+                error_code: |hb|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED,
+                binding: empty_component_binding_header(),
+                visited_component_count: 0u64
+            },
+        false -> {
+            let companions_match: bool = component.runtime_identity == program.terminal_psi_identity && component.runtime_entry == component.selection_candidate
+                && component.authority_subject == program.terminal_psi_identity;
+            match !companions_match {
+                true ->
+                    PrepareComponentSliceOutcome {
+                        error_code: |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION,
+                        binding: empty_component_binding_header(),
+                        visited_component_count: 0u64
+                    },
+                false ->
+                    match !component.target_layout_supported {
+                        true ->
+                            PrepareComponentSliceOutcome {
+                                error_code: |hb|::RUNTIME_ERR_REQUIREMENTS,
+                                binding: empty_component_binding_header(),
+                                visited_component_count: 0u64
+                            },
+                        false ->
+                            match has_cpu_features && !component.cpu_features_admitted {
+                                true ->
+                                    PrepareComponentSliceOutcome {
+                                        error_code: |hb|::RUNTIME_ERR_REQUIREMENTS,
+                                        binding: empty_component_binding_header(),
+                                        visited_component_count: 0u64
+                                    },
+                                false ->
+                                    match component.required_import_count > component.host_satisfied_import_count {
+                                        true ->
+                                            PrepareComponentSliceOutcome {
+                                                error_code: |hb|::RUNTIME_ERR_HOST_IMPORT_UNBOUND,
+                                                binding: empty_component_binding_header(),
+                                                visited_component_count: 0u64
+                                            },
+                                        false -> {
+                                            let installed_provider: u64 = match component.has_scalar_applications {
+                                                true -> component.primary_provider_id,
+                                                false -> component.host_provision_provider_id
+                                            };
+                                            mutable binding: TerminalComponentBindingHeader = empty_component_binding_header();
+                                            binding.component_id = component.component_id;
+                                            binding.program_identity = program.terminal_psi_identity;
+                                            binding.selection_candidate = component.selection_candidate;
+                                            binding.installed_provider_id = installed_provider;
+                                            binding.target_layouts_admitted = true;
+                                            binding.cpu_features_admitted = component.cpu_features_admitted;
+                                            binding.bound_child_count = component.child_count;
+                                            binding.bound_import_count = component.required_import_count;
+                                            binding.unbound_import_count = 0u64;
+                                            PrepareComponentSliceOutcome {
+                                                error_code: |hb|::RUNTIME_ERR_OK,
+                                                binding: binding,
+                                                visited_component_count: 1u64
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine push_component_children_slice_loop(
+    child_component_ids: @[u64],
+    child_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    work_stack: @mutable [ComponentWorkEntry],
+    stack_entry_count: u64,
+    child_depth: u64
+) -> ComponentWorkPushOutcome
+    requires child_start <= child_component_ids.length
+    requires child_count <= child_component_ids.length - child_start
+    requires child_offset <= child_count
+    requires stack_entry_count <= work_stack.length
+    ensures result.next_entry_count <= work_stack.length
+    terminates by child_count - child_offset
+{
+    transition child_offset >= child_count {
+        true -> ComponentWorkPushOutcome {
+                error_code: |hb|::RUNTIME_ERR_OK,
+                next_entry_count: stack_entry_count
+            },
+        false -> {
+            transition stack_entry_count >= work_stack.length {
+                true -> ComponentWorkPushOutcome {
+                        error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                        next_entry_count: stack_entry_count
+                    },
+                false -> {
+                    work_stack[stack_entry_count] = ComponentWorkEntry {
+                        component_id: child_component_ids[child_start + child_offset],
+                        depth: child_depth
+                    };
+                    push_component_children_slice_loop(
+                        child_component_ids,
+                        child_start,
+                        child_count,
+                        child_offset + 1u64,
+                        work_stack,
+                        stack_entry_count + 1u64,
+                        child_depth
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine record_direct_children_slice_loop(
+    child_component_ids: @[u64],
+    child_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    bound_child_ids: @mutable [u64]
+)
+    requires child_start <= child_component_ids.length
+    requires child_count <= child_component_ids.length - child_start
+    requires child_count <= bound_child_ids.length
+    requires child_offset <= child_count
+    terminates by child_count - child_offset
+{
+    transition child_offset >= child_count {
+        true -> {},
+        false -> {
+            bound_child_ids[child_offset] = child_component_ids[child_start + child_offset];
+            record_direct_children_slice_loop(child_component_ids, child_start, child_count, child_offset + 1u64, bound_child_ids)
+        }
+    }
+}
+
+machine prepare_component_worklist_slice_loop(
+    components: @[RuntimeComponentSliceRecord],
+    component_limit: u64,
+    child_component_ids: @[u64],
+    has_cpu_features: bool,
+    max_depth: u64,
+    work_stack: @mutable [ComponentWorkEntry],
+    stack_entry_count: u64,
+    visited_count: u64,
+    remaining_steps: u64
+) -> ComponentWorklistOutcome
+    requires component_limit <= components.length
+    requires stack_entry_count <= work_stack.length
+    terminates by remaining_steps
+{
+    transition stack_entry_count == 0u64 {
+        true -> ComponentWorklistOutcome {
+                error_code: |hb|::RUNTIME_ERR_OK,
+                visited_component_count: visited_count
+            },
+        false -> {
+            transition remaining_steps == 0u64 {
+                true -> ComponentWorklistOutcome {
+                        error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                        visited_component_count: visited_count
+                    },
+                false -> {
+                    let top_index: u64 = stack_entry_count - 1u64;
+                    let work_entry: ComponentWorkEntry = work_stack[top_index];
+                    transition work_entry.depth > max_depth {
+                        true -> ComponentWorklistOutcome {
+                                error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                                visited_component_count: visited_count
+                            },
+                        false -> {
+                            let slot_index: u64 = find_component_slot_slice_loop(components, component_limit, work_entry.component_id, 0u64);
+                            transition slot_index >= component_limit {
+                                true ->
+                                    ComponentWorklistOutcome {
+                                        error_code: |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION,
+                                        visited_component_count: visited_count
+                                    },
+                                false -> {
+                                    let child_record: RuntimeComponentSliceRecord = components[slot_index];
+                                    let child_outcome: PrepareComponentSliceOutcome = validate_single_component_slice_record(@child_record, has_cpu_features);
+                                    transition child_outcome.error_code != |hb|::RUNTIME_ERR_OK {
+                                        true -> ComponentWorklistOutcome {
+                                                error_code: child_outcome.error_code,
+                                                visited_component_count: visited_count
+                                            },
+                                        false -> {
+                                            transition child_record.child_start <= child_component_ids.length {
+                                                false ->
+                                                    ComponentWorklistOutcome {
+                                                        error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                                                        visited_component_count: visited_count
+                                                    },
+                                                true -> {
+                                                    transition child_record.child_count <= child_component_ids.length - child_record.child_start {
+                                                        false ->
+                                                            ComponentWorklistOutcome {
+                                                                error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                                                                visited_component_count: visited_count
+                                                            },
+                                                        true -> {
+                                                            let next_visited: u64 = match visited_count < 18446744073709551615u64 {
+                                                                true -> visited_count + 1u64,
+                                                                false -> visited_count
+                                                            };
+                                                            let next_depth: u64 = match work_entry.depth < 18446744073709551615u64 {
+                                                                true -> work_entry.depth + 1u64,
+                                                                false -> work_entry.depth
+                                                            };
+                                                            let push_outcome: ComponentWorkPushOutcome = push_component_children_slice_loop(
+                                                                child_component_ids,
+                                                                child_record.child_start,
+                                                                child_record.child_count,
+                                                                0u64,
+                                                                work_stack,
+                                                                top_index,
+                                                                next_depth
+                                                            );
+                                                            transition push_outcome.error_code != |hb|::RUNTIME_ERR_OK {
+                                                                true ->
+                                                                    ComponentWorklistOutcome {
+                                                                        error_code: push_outcome.error_code,
+                                                                        visited_component_count: next_visited
+                                                                    },
+                                                                false ->
+                                                                    prepare_component_worklist_slice_loop(
+                                                                        components,
+                                                                        component_limit,
+                                                                        child_component_ids,
+                                                                        has_cpu_features,
+                                                                        max_depth,
+                                                                        work_stack,
+                                                                        push_outcome.next_entry_count,
+                                                                        next_visited,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine prepare_component_binding_slices(
+    components: @[RuntimeComponentSliceRecord],
+    component_count: u64,
+    child_component_ids: @[u64],
+    root_component_id: u64,
+    has_cpu_features: bool,
+    max_depth: u64,
+    max_steps: u64,
+    work_stack: @mutable [ComponentWorkEntry],
+    bound_child_ids: @mutable [u64]
+) -> PrepareComponentSliceOutcome {
+    let component_limit: u64 = match component_count <= components.length {
+        true -> component_count,
+        false -> components.length
+    };
+    let root_slot: u64 = find_component_slot_slice_loop(components, component_limit, root_component_id, 0u64);
+    transition root_slot >= component_limit {
+        true ->
+            PrepareComponentSliceOutcome {
+                error_code: |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION,
+                binding: empty_component_binding_header(),
+                visited_component_count: 0u64
+            },
+        false -> {
+            let root_record: RuntimeComponentSliceRecord = components[root_slot];
+            let root_outcome: PrepareComponentSliceOutcome = validate_single_component_slice_record(@root_record, has_cpu_features);
+            transition root_outcome.error_code != |hb|::RUNTIME_ERR_OK {
+                true -> root_outcome,
+                false -> {
+                    transition root_record.child_start <= child_component_ids.length {
+                        false ->
+                            PrepareComponentSliceOutcome {
+                                error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                                binding: empty_component_binding_header(),
+                                visited_component_count: 1u64
+                            },
+                        true -> {
+                            transition root_record.child_count <= child_component_ids.length - root_record.child_start && root_record.child_count <= bound_child_ids.length {
+                                false ->
+                                    PrepareComponentSliceOutcome {
+                                        error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                                        binding: empty_component_binding_header(),
+                                        visited_component_count: 1u64
+                                    },
+                                true -> {
+                                    let push_outcome: ComponentWorkPushOutcome = push_component_children_slice_loop(
+                                        child_component_ids,
+                                        root_record.child_start,
+                                        root_record.child_count,
+                                        0u64,
+                                        work_stack,
+                                        0u64,
+                                        1u64
+                                    );
+                                    transition push_outcome.error_code != |hb|::RUNTIME_ERR_OK {
+                                        true ->
+                                            PrepareComponentSliceOutcome {
+                                                error_code: push_outcome.error_code,
+                                                binding: empty_component_binding_header(),
+                                                visited_component_count: 1u64
+                                            },
+                                        false -> {
+                                            let worklist_outcome: ComponentWorklistOutcome = prepare_component_worklist_slice_loop(
+                                                components,
+                                                component_limit,
+                                                child_component_ids,
+                                                has_cpu_features,
+                                                max_depth,
+                                                work_stack,
+                                                push_outcome.next_entry_count,
+                                                1u64,
+                                                max_steps
+                                            );
+                                            transition worklist_outcome.error_code != |hb|::RUNTIME_ERR_OK {
+                                                true ->
+                                                    PrepareComponentSliceOutcome {
+                                                        error_code: worklist_outcome.error_code,
+                                                        binding: empty_component_binding_header(),
+                                                        visited_component_count: worklist_outcome.visited_component_count
+                                                    },
+                                                false -> {
+                                                    record_direct_children_slice_loop(
+                                                        child_component_ids,
+                                                        root_record.child_start,
+                                                        root_record.child_count,
+                                                        0u64,
+                                                        bound_child_ids
+                                                    );
+                                                    PrepareComponentSliceOutcome {
+                                                        error_code: |hb|::RUNTIME_ERR_OK,
+                                                        binding: root_outcome.binding,
+                                                        visited_component_count: worklist_outcome.visited_component_count
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine prepare_and_dispatch_component_call_slices(
+    components: @[RuntimeComponentSliceRecord],
+    component_count: u64,
+    child_component_ids: @[u64],
+    root_component_id: u64,
+    has_cpu_features: bool,
+    max_depth: u64,
+    max_steps: u64,
+    work_stack: @mutable [ComponentWorkEntry],
+    bound_child_ids: @mutable [u64],
+    dispatch_request: @|disp|::CallAndComponentDispatchRequest,
+    return_check: |decl_inst|::ComponentReturnCheckInput
+) -> ComponentCallDispatchSliceOutcome {
+    let prep: PrepareComponentSliceOutcome = prepare_component_binding_slices(
+        components,
+        component_count,
+        child_component_ids,
+        root_component_id,
+        has_cpu_features,
+        max_depth,
+        max_steps,
+        work_stack,
+        bound_child_ids
+    );
+    match prep.error_code != |hb|::RUNTIME_ERR_OK {
+        true ->
+            ComponentCallDispatchSliceOutcome {
+                error_code: prep.error_code,
+                dispatch_status: |disp|::DISPATCH_ERR_COMPONENT_CUSTODY_REJECTED,
+                return_contract_status: |decl_inst|::COMPONENT_RETURN_INACTIVE_OR_WRONG_PROVIDER,
+                binding: empty_component_binding_header(),
+                visited_component_count: prep.visited_component_count,
+                prepared_argument_count: 0u64
+            },
+        false -> {
+            let call_out: |disp|::CallAndComponentDispatchOutcome = |disp|::dispatch_call_and_component_boundary(dispatch_request);
+            match call_out.status != |disp|::DISPATCH_OK {
+                true ->
+                    ComponentCallDispatchSliceOutcome {
+                        error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                        dispatch_status: call_out.status,
+                        return_contract_status: |decl_inst|::COMPONENT_RETURN_NOT_RETURNED,
+                        binding: prep.binding,
+                        visited_component_count: prep.visited_component_count,
+                        prepared_argument_count: call_out.prepared_argument_count
+                    },
+                false -> {
+                    let return_status: u8 = |decl_inst|::validate_component_return_contract(return_check);
+                    match return_status != |decl_inst|::COMPONENT_RETURN_OK {
+                        true ->
+                            ComponentCallDispatchSliceOutcome {
+                                error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                                dispatch_status: |disp|::DISPATCH_OK,
+                                return_contract_status: return_status,
+                                binding: prep.binding,
+                                visited_component_count: prep.visited_component_count,
+                                prepared_argument_count: call_out.prepared_argument_count
+                            },
+                        false ->
+                            ComponentCallDispatchSliceOutcome {
+                                error_code: |hb|::RUNTIME_ERR_OK,
+                                dispatch_status: |disp|::DISPATCH_OK,
+                                return_contract_status: return_status,
+                                binding: prep.binding,
+                                visited_component_count: prep.visited_component_count,
                                 prepared_argument_count: call_out.prepared_argument_count
                             }
                     }
