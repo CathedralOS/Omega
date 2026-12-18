@@ -123,24 +123,29 @@ machine is_leaf_formed(
     kind == TERM_VALUE || kind == TERM_BOOLEAN || kind == TERM_INT_LIT || kind == TERM_FLOAT_LIT
 }
 
+data PushArgsResult [copy] {
+    ok: bool;
+    sp: u64;
+}
+
 machine push_term_args(
     arg_indices: @[u64],
     start: u64,
     remaining: u64,
     stack: @mutable [u64],
     sp: u64
-) -> u64
+) -> PushArgsResult
     requires start <= arg_indices.length
     requires remaining <= arg_indices.length - start
     requires sp <= stack.length
-    ensures result <= stack.length
+    ensures result.sp <= stack.length
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> sp,
+        true -> PushArgsResult { ok: true, sp: sp },
         false ->
             match sp < stack.length {
-                false -> sp,
+                false -> PushArgsResult { ok: false, sp: sp },
                 true -> {
                     let arg_index: u64 = start + (remaining - 1u64);
                     match arg_index < arg_indices.length {
@@ -148,7 +153,7 @@ machine push_term_args(
                             stack[sp] = arg_indices[arg_index];
                             push_term_args(arg_indices, start, remaining - 1u64, stack, sp + 1u64)
                         },
-                        false -> sp
+                        false -> PushArgsResult { ok: false, sp: sp }
                     }
                 }
             }
@@ -162,7 +167,6 @@ machine check_formed_loop(
     sp: u64,
     remaining_steps: u64
 ) -> bool
-    requires stack.length <= 64u64
     requires sp <= stack.length
     terminates by remaining_steps
 {
@@ -184,11 +188,14 @@ machine check_formed_loop(
                                     match n.kind == TERM_DECL_APP {
                                         false -> false,
                                         true ->
-                                            match n.args_start <= arg_indices.length && n.args_len <= arg_indices.length - n.args_start {
+                                            match n.args_start <= arg_indices.length && n.args_len <= arg_indices.length - n.args_start && n.args_len <= stack.length - top {
                                                 false -> false,
                                                 true -> {
-                                                    let next_sp: u64 = push_term_args(arg_indices, n.args_start, n.args_len, stack, top);
-                                                    check_formed_loop(terms, arg_indices, stack, next_sp, remaining_steps - 1u64)
+                                                    let pushed: PushArgsResult = push_term_args(arg_indices, n.args_start, n.args_len, stack, top);
+                                                    match pushed.ok {
+                                                        false -> false,
+                                                        true -> check_formed_loop(terms, arg_indices, stack, pushed.sp, remaining_steps - 1u64)
+                                                    }
                                                 }
                                             }
                                     }
@@ -201,14 +208,13 @@ machine check_formed_loop(
 }
 
 // Mirrors expressions.rs::erased_term Call operand check with a zero-stack leaf fast path.
+// Fails closed (`formed = false`) on stack overflow, step exhaustion, or out-of-range indices.
 public machine erased_term_operands_formed(
     terms: @[ScalarTermNode],
     arg_indices: @[u64],
     root: u64,
     stack: @mutable [u64]
-) -> FormationCheckResult
-    requires stack.length <= 64u64
-{
+) -> FormationCheckResult {
     match root < terms.length {
         false -> FormationCheckResult { formed: false, used_stack: false },
         true -> {
@@ -222,12 +228,21 @@ public machine erased_term_operands_formed(
                             match n.args_len == 0u64 {
                                 true -> FormationCheckResult { formed: true, used_stack: false },
                                 false ->
-                                    match n.args_start <= arg_indices.length && n.args_len <= arg_indices.length - n.args_start {
+                                    match n.args_start <= arg_indices.length && n.args_len <= arg_indices.length - n.args_start && n.args_len <= stack.length {
                                         false -> FormationCheckResult { formed: false, used_stack: false },
                                         true -> {
-                                            let sp0: u64 = push_term_args(arg_indices, n.args_start, n.args_len, stack, 0u64);
-                                            let ok: bool = check_formed_loop(terms, arg_indices, stack, sp0, 1024u64);
-                                            FormationCheckResult { formed: ok, used_stack: true }
+                                            let pushed: PushArgsResult = push_term_args(arg_indices, n.args_start, n.args_len, stack, 0u64);
+                                            match pushed.ok {
+                                                false -> FormationCheckResult { formed: false, used_stack: true },
+                                                true -> {
+                                                    let step_budget: u64 = match terms.length <= 1048576u64 {
+                                                        true -> terms.length * 2u64 + 1u64,
+                                                        false -> terms.length
+                                                    };
+                                                    let ok: bool = check_formed_loop(terms, arg_indices, stack, pushed.sp, step_budget);
+                                                    FormationCheckResult { formed: ok, used_stack: true }
+                                                }
+                                            }
                                         }
                                     }
                             }

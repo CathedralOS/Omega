@@ -59,9 +59,7 @@ public machine erased_term_operands_formed(
     arg_indices: @[u64],
     root: u64,
     stack: @mutable [u64]
-) -> |expr|::FormationCheckResult
-    requires stack.length <= 64u64
-{
+) -> |expr|::FormationCheckResult {
     |expr|::erased_term_operands_formed(terms, arg_indices, root, stack)
 }
 
