@@ -2745,7 +2745,7 @@ machine finish_child(
                 |children|::Result::Retained -> {
                     transition |checked|::remember(@mutable child.scopes.completed, child.cursors[depth].key, result, @child.execution.product_text[..length]) {
                         true -> true,
-                        false -> fail_child(command, path, "local dependency declarations exceed hosted storage")
+                        false -> fail_child(command, path, "dependency declarations exceed hosted storage")
                     }
                 },
                 |children|::Result::NotPackage -> refuse_non_package(command),

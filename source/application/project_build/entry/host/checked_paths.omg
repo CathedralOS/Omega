@@ -1,4 +1,4 @@
-// project/services.rs::settle_dependency_command, for local declarations.
+// project/services.rs::settle_dependency_command.
 // One traversal fixes the requester lineage, target and empty child inputs.
 // Only the name of a completed package can be replayed. Every caller still
 // consumes its own acquisition cursor and checks its own registration batch.
@@ -13,11 +13,12 @@ use {wire}/codec_bytes.omg as bytes;
 
 public data Key [copy] {
     case Unavailable;
-    case Local(directory: [u8; 32], capture: [u8; 32]);
+    case Captured(installed: bool, identity: [u8; 32], capture: [u8; 32]);
 }
 
 data Declaration [copy] {
-    directory: [u8; 32];
+    installed: bool;
+    identity: [u8; 32];
     capture: [u8; 32];
     result: |receiver|::Invocation;
     name: |views|::FieldSpan;
@@ -56,8 +57,9 @@ public machine identify(
             |digest|::dde_len(@mutable encoder, count);
             transition append_files(@mutable encoder, pool, files, executable, count, 0) {
                 false -> Key::Unavailable,
-                true -> Key::Local {
-                        directory: |digest|::content_identity(directory),
+                true -> Key::Captured {
+                        installed: false,
+                        identity: |digest|::content_identity(directory),
                         capture: |digest|::dde_finish(@encoder)
                     }
             }
@@ -116,10 +118,10 @@ public machine lookup(
 ) -> Lookup {
     transition key {
         Key::Unavailable -> Lookup::Missing,
-        Key::Local { directory, capture } -> {
+        Key::Captured { installed, identity, capture } -> {
             transition {
                 table.used > table.text.length || table.count > table.rows.length -> Lookup::Invalid,
-                _ -> find(table, @directory, @capture, output, 0)
+                _ -> find(table, installed, @identity, @capture, output, 0)
             }
         }
     }
@@ -127,7 +129,8 @@ public machine lookup(
 
 machine find(
     table: @Table,
-    directory: @[u8; 32],
+    installed: bool,
+    identity: @[u8; 32],
     capture: @[u8; 32],
     output: @mutable [u8],
     index: u64
@@ -139,7 +142,8 @@ machine find(
     transition {
         index == table.count -> Lookup::Missing,
         index >= table.rows.length -> Lookup::Invalid,
-        !|views|::view_bytes_equal(@table.rows[index].directory[..], all, @directory[..]) -> find(table, directory, capture, output, index + 1),
+        table.rows[index].installed != installed || !|views|::view_bytes_equal(@table.rows[index].identity[..], all, @identity[..]) ->
+            find(table, installed, identity, capture, output, index + 1),
         !|views|::view_bytes_equal(@table.rows[index].capture[..], all, @capture[..]) -> Lookup::Changed,
         _ -> {
             let row: Declaration = table.rows[index];
@@ -167,7 +171,7 @@ public machine remember(
     let next: u64 = table.count;
     transition key {
         Key::Unavailable -> true,
-        Key::Local { directory, capture } -> {
+        Key::Captured { installed, identity, capture } -> {
             transition {
                 size == 0 || size > text.length || next >= table.rows.length -> false,
                 _ -> {
@@ -176,7 +180,8 @@ public machine remember(
                         false -> false,
                         true -> {
                             table.rows[next] = Declaration {
-                                directory: directory,
+                                installed: installed,
+                                identity: identity,
                                 capture: capture,
                                 result: result,
                                 name: |views|::FieldSpan { offset: table.used, length: size }
