@@ -122,78 +122,76 @@ public data ResolvedRoot [copy] {
     backing_size: u64;
 }
 
-machine find_param_loop(
-    ctx: @FunctionRootContext,
+machine find_param_slice_loop(
+    params: @[ParamDecl],
     place: u64,
     idx: u64
 ) -> u64
-    requires ctx.param_count <= MAX_PARAMS
-    requires idx <= ctx.param_count
-    terminates by ctx.param_count - idx
+    requires idx <= params.length
+    ensures result <= params.length
+    terminates by params.length - idx
 {
-    match idx == ctx.param_count {
-        true -> MAX_PARAMS,
-        _ ->
-            match ctx.params[idx].place == place {
+    transition idx < params.length {
+        false -> params.length,
+        true ->
+            match params[idx].place == place {
                 true -> idx,
-                _ -> find_param_loop(ctx, place, idx + 1u64)
+                _ -> find_param_slice_loop(params, place, idx + 1u64)
             }
     }
 }
 
-machine find_home_loop(
-    ctx: @FunctionRootContext,
+machine find_home_slice_loop(
+    homes: @[HomeEntry],
     place: u64,
     idx: u64
 ) -> u64
-    requires ctx.home_count <= MAX_HOMES
-    requires idx <= ctx.home_count
-    terminates by ctx.home_count - idx
+    requires idx <= homes.length
+    ensures result <= homes.length
+    terminates by homes.length - idx
 {
-    match idx == ctx.home_count {
-        true -> MAX_HOMES,
-        _ ->
-            match ctx.homes[idx].place == place {
+    transition idx < homes.length {
+        false -> homes.length,
+        true ->
+            match homes[idx].place == place {
                 true -> idx,
-                _ -> find_home_loop(ctx, place, idx + 1u64)
+                _ -> find_home_slice_loop(homes, place, idx + 1u64)
             }
     }
 }
 
-machine find_block_param_loop(
-    ctx: @FunctionRootContext,
+machine find_block_param_slice_loop(
+    block_params: @[BlockParamEntry],
     place: u64,
     idx: u64
 ) -> u64
-    requires ctx.block_param_count <= MAX_BLOCKS
-    requires idx <= ctx.block_param_count
-    terminates by ctx.block_param_count - idx
+    requires idx <= block_params.length
+    ensures result <= block_params.length
+    terminates by block_params.length - idx
 {
-    match idx == ctx.block_param_count {
-        true -> MAX_BLOCKS,
-        _ ->
-            match ctx.block_params[idx].place == place {
+    transition idx < block_params.length {
+        false -> block_params.length,
+        true ->
+            match block_params[idx].place == place {
                 true -> idx,
-                _ -> find_block_param_loop(ctx, place, idx + 1u64)
+                _ -> find_block_param_slice_loop(block_params, place, idx + 1u64)
             }
     }
 }
 
-// Mirrors `unit/argument_roots.rs::resolve` with single `in_address_joins` check.
-public machine resolve_argument_root(
-    ctx: @FunctionRootContext,
+// Unbounded caller-slice `unit/argument_roots.rs::resolve` with single `in_address_joins` check.
+public machine resolve_argument_root_from(
+    params: @[ParamDecl],
+    homes: @[HomeEntry],
+    block_params: @[BlockParamEntry],
     place: u64,
     expected_type: u64,
     expected_access: u8
-) -> ResolvedRoot
-    requires ctx.param_count <= MAX_PARAMS
-    requires ctx.home_count <= MAX_HOMES
-    requires ctx.block_param_count <= MAX_BLOCKS
-{
-    let pidx: u64 = find_param_loop(ctx, place, 0u64);
-    match pidx < ctx.param_count {
+) -> ResolvedRoot {
+    let pidx: u64 = find_param_slice_loop(params, place, 0u64);
+    match pidx < params.length {
         true -> {
-            let p: ParamDecl = ctx.params[pidx];
+            let p: ParamDecl = params[pidx];
             match p.structural_type == expected_type && p.access == expected_access {
                 true ->
                     ResolvedRoot {
@@ -218,10 +216,10 @@ public machine resolve_argument_root(
             }
         },
         _ -> {
-            let hidx: u64 = find_home_loop(ctx, place, 0u64);
-            match hidx < ctx.home_count {
+            let hidx: u64 = find_home_slice_loop(homes, place, 0u64);
+            match hidx < homes.length {
                 true -> {
-                    let h: HomeEntry = ctx.homes[hidx];
+                    let h: HomeEntry = homes[hidx];
                     match h.is_block_param {
                         true ->
                             ResolvedRoot {
@@ -246,10 +244,10 @@ public machine resolve_argument_root(
                     }
                 },
                 _ -> {
-                    let bidx: u64 = find_block_param_loop(ctx, place, 0u64);
-                    match bidx < ctx.block_param_count {
+                    let bidx: u64 = find_block_param_slice_loop(block_params, place, 0u64);
+                    match bidx < block_params.length {
                         true -> {
-                            let bp: BlockParamEntry = ctx.block_params[bidx];
+                            let bp: BlockParamEntry = block_params[bidx];
                             let is_join: bool = bp.in_address_joins;
                             match is_join || bp.in_block_views {
                                 true ->
@@ -304,6 +302,56 @@ public machine resolve_argument_root(
     }
 }
 
+// Mirrors `unit/argument_roots.rs::resolve` with single `in_address_joins` check.
+public machine resolve_argument_root(
+    ctx: @FunctionRootContext,
+    place: u64,
+    expected_type: u64,
+    expected_access: u8
+) -> ResolvedRoot
+    requires ctx.param_count <= MAX_PARAMS
+    requires ctx.home_count <= MAX_HOMES
+    requires ctx.block_param_count <= MAX_BLOCKS
+{
+    resolve_argument_root_from(
+        @ctx.params[0u64..ctx.param_count],
+        @ctx.homes[0u64..ctx.home_count],
+        @ctx.block_params[0u64..ctx.block_param_count],
+        place,
+        expected_type,
+        expected_access
+    )
+}
+
+// Unbounded caller-slice `unit/owned_store_home.rs::block_home`.
+// Returns the matching index into `homes`, or `homes.length` when no owned home matches.
+public machine match_owned_block_home_from(
+    homes: @[HomeEntry],
+    block: u64,
+    place: u64,
+    structural_type: u64,
+    access: u8
+) -> u64
+    ensures result <= homes.length
+{
+    match access != ACCESS_OWNED {
+        true -> homes.length,
+        _ -> {
+            let hidx: u64 = find_home_slice_loop(homes, place, 0u64);
+            match hidx < homes.length {
+                true -> {
+                    let h: HomeEntry = homes[hidx];
+                    match h.is_block_param && h.owner_block == block && h.structural_type == structural_type && h.access == ACCESS_OWNED {
+                        true -> hidx,
+                        _ -> homes.length
+                    }
+                },
+                _ -> homes.length
+            }
+        }
+    }
+}
+
 // Mirrors `unit/owned_store_home.rs::block_home`.
 public machine match_owned_block_home(
     ctx: @FunctionRootContext,
@@ -314,21 +362,10 @@ public machine match_owned_block_home(
 ) -> u64
     requires ctx.home_count <= MAX_HOMES
 {
-    match access != ACCESS_OWNED {
-        true -> MAX_HOMES,
-        _ -> {
-            let hidx: u64 = find_home_loop(ctx, place, 0u64);
-            match hidx < ctx.home_count {
-                true -> {
-                    let h: HomeEntry = ctx.homes[hidx];
-                    match (h.is_block_param && h.owner_block == block && h.structural_type == structural_type && h.access == ACCESS_OWNED) {
-                        true -> hidx,
-                        _ -> MAX_HOMES
-                    }
-                },
-                _ -> MAX_HOMES
-            }
-        }
+    let hidx: u64 = match_owned_block_home_from(@ctx.homes[0u64..ctx.home_count], block, place, structural_type, access);
+    match hidx < ctx.home_count {
+        true -> hidx,
+        _ -> MAX_HOMES
     }
 }
 
@@ -357,24 +394,39 @@ public data CallResultRow [copy] {
     location_count: u64;
 }
 
-machine fold_fragments_loop(
+public data FlatCallResultRow [copy] {
+    psi_operation: u64;
+    place: u64;
+    home_producer: u64;
+    shape_byte_size: u64;
+    placement_byte_size: u64;
+    loc_start: u64;
+    loc_count: u64;
+    multiplicity: u8;
+    is_aggregate: bool;
+    is_integer_class: bool;
+    has_qualifications: bool;
+    has_claims: bool;
+}
+
+machine fold_fragments_range_loop(
     locs: @[PlacementLocation],
+    start: u64,
+    count: u64,
     idx: u64,
     cursor: u64,
     target_size: u64
 ) -> bool
-    requires idx <= locs.length
-    requires cursor <= target_size
-    requires target_size <= U32_MAX
-    terminates by locs.length - idx
+    requires start <= locs.length && count <= locs.length - start && idx <= count && cursor <= target_size && target_size <= U32_MAX
+    terminates by count - idx
 {
-    transition idx < locs.length {
+    transition idx < count {
         false -> cursor == target_size,
         true -> {
-            let loc: PlacementLocation = locs[idx];
-            match (!loc.is_register || loc.value_byte_offset != cursor || loc.byte_size < 1u64 || loc.byte_size > 8u64 || loc.byte_size > target_size - cursor) {
+            let loc: PlacementLocation = locs[start + idx];
+            match !loc.is_register || loc.value_byte_offset != cursor || loc.byte_size < 1u64 || loc.byte_size > 8u64 || loc.byte_size > target_size - cursor {
                 true -> false,
-                _ -> fold_fragments_loop(locs, idx + 1u64, cursor + loc.byte_size, target_size)
+                _ -> fold_fragments_range_loop(locs, start, count, idx + 1u64, cursor + loc.byte_size, target_size)
             }
         }
     }
@@ -385,9 +437,9 @@ public machine has_store_fragments_slices(
     placement_byte_size: u64,
     locs: @[PlacementLocation]
 ) -> bool {
-    match (!is_integer_class || placement_byte_size == 0u64 || placement_byte_size > U32_MAX) {
+    match !is_integer_class || placement_byte_size == 0u64 || placement_byte_size > U32_MAX {
         true -> false,
-        _ -> fold_fragments_loop(locs, 0u64, 0u64, placement_byte_size)
+        _ -> fold_fragments_range_loop(locs, 0u64, locs.length, 0u64, 0u64, placement_byte_size)
     }
 }
 
@@ -399,15 +451,37 @@ public machine has_store_fragments(
     has_store_fragments_slices(row.is_integer_class, row.placement_byte_size, @row.locations[0u64..row.location_count])
 }
 
+public machine has_store_fragments_flat(
+    row: @FlatCallResultRow,
+    locations: @[PlacementLocation]
+) -> bool {
+    match row.is_integer_class && row.placement_byte_size > 0u64 && row.placement_byte_size <= U32_MAX && row.loc_start <= locations.length && row.loc_count <= locations.length - row.loc_start {
+        true -> fold_fragments_range_loop(locations, row.loc_start, row.loc_count, 0u64, 0u64, row.placement_byte_size),
+        _ -> false
+    }
+}
+
 machine call_row_matches_projected(
     row: @CallResultRow,
     place: u64
 ) -> bool
     requires row.location_count <= MAX_LOCATIONS
 {
-    match (row.is_aggregate && row.place == place && row.home_producer == row.psi_operation && row.shape_byte_size == row.placement_byte_size
-            && row.multiplicity == MULT_AFFINE && !row.has_qualifications && !row.has_claims) {
+    match row.is_aggregate && row.place == place && row.home_producer == row.psi_operation && row.shape_byte_size == row.placement_byte_size && row.multiplicity == MULT_AFFINE
+            && !row.has_qualifications && !row.has_claims {
         true -> has_store_fragments(row),
+        _ -> false
+    }
+}
+
+machine flat_call_row_matches_projected(
+    row: @FlatCallResultRow,
+    locations: @[PlacementLocation],
+    place: u64
+) -> bool {
+    match row.is_aggregate && row.place == place && row.home_producer == row.psi_operation && row.shape_byte_size == row.placement_byte_size && row.multiplicity == MULT_AFFINE
+            && !row.has_qualifications && !row.has_claims {
+        true -> has_store_fragments_flat(row, locations),
         _ -> false
     }
 }
@@ -454,6 +528,55 @@ public machine find_unique_projected_result_source(
     unique_projected_loop(rows, place, 0u64, rows.length, 0u64)
 }
 
+machine unique_projected_flat_loop(
+    rows: @[FlatCallResultRow],
+    locations: @[PlacementLocation],
+    place: u64,
+    idx: u64,
+    matched_idx: u64,
+    match_count: u64
+) -> u64
+    requires idx <= rows.length && matched_idx <= rows.length && match_count <= idx
+    ensures result <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false ->
+            match match_count == 1u64 {
+                true -> matched_idx,
+                _ -> rows.length
+            },
+        true -> {
+            let row: FlatCallResultRow = rows[idx];
+            match row.loc_start <= locations.length && row.loc_count <= locations.length - row.loc_start {
+                false -> rows.length,
+                true ->
+                    match flat_call_row_matches_projected(@row, locations, place) {
+                        true ->
+                            match match_count == 0u64 {
+                                true -> unique_projected_flat_loop(rows, locations, place, idx + 1u64, idx, 1u64),
+                                _ -> rows.length
+                            },
+                        _ -> unique_projected_flat_loop(rows, locations, place, idx + 1u64, matched_idx, match_count)
+                    }
+            }
+        }
+    }
+}
+
+// Unbounded flat-CSR version of `find_unique_projected_result_source`: lifts both
+// `MAX_CALLS` and `MAX_LOCATIONS` per call row. Fails closed (`rows.length`) if
+// any row has an out-of-bounds location range or if matches are absent/ambiguous.
+public machine find_unique_projected_result_source_from(
+    rows: @[FlatCallResultRow],
+    locations: @[PlacementLocation],
+    place: u64
+) -> u64
+    ensures result <= rows.length
+{
+    unique_projected_flat_loop(rows, locations, place, 0u64, rows.length, 0u64)
+}
+
 // ---------------------------------------------------------------------------
 // 3. Scalar field store & write-only primitive store destination validation
 //    (`unit/structural_scalar.rs`, `unit/write_only_primitive_store.rs`)
@@ -491,14 +614,12 @@ machine is_writable_access(
     access == ACCESS_OWNED || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
 
-public machine validate_scalar_field_store(
-    ctx: @FunctionRootContext,
+public machine validate_scalar_field_store_from(
+    params: @[ParamDecl],
+    homes: @[HomeEntry],
+    block_params: @[BlockParamEntry],
     req: @FieldStoreRequest
-) -> FieldStoreResult
-    requires ctx.param_count <= MAX_PARAMS
-    requires ctx.home_count <= MAX_HOMES
-    requires ctx.block_param_count <= MAX_BLOCKS
-{
+) -> FieldStoreResult {
     let storage: ResolvedRoot = match req.dest_kind {
         0u8 ->
             match !is_writable_access(req.access) {
@@ -513,11 +634,11 @@ public machine validate_scalar_field_store(
                         backing_size: 0u64
                     },
                 _ -> {
-                    let pidx: u64 = find_param_loop(ctx, req.place, 0u64);
-                    match pidx < ctx.param_count {
+                    let pidx: u64 = find_param_slice_loop(params, req.place, 0u64);
+                    match pidx < params.length {
                         true -> {
-                            let p: ParamDecl = ctx.params[pidx];
-                            match (p.structural_type == req.structural_type && p.multiplicity == req.multiplicity && p.access == req.access) {
+                            let p: ParamDecl = params[pidx];
+                            match p.structural_type == req.structural_type && p.multiplicity == req.multiplicity && p.access == req.access {
                                 true ->
                                     ResolvedRoot {
                                         error: ERR_OK,
@@ -541,11 +662,11 @@ public machine validate_scalar_field_store(
                             }
                         },
                         _ -> {
-                            let bidx: u64 = find_block_param_loop(ctx, req.place, 0u64);
-                            match bidx < ctx.block_param_count {
+                            let bidx: u64 = find_block_param_slice_loop(block_params, req.place, 0u64);
+                            match bidx < block_params.length {
                                 true -> {
-                                    let bp: BlockParamEntry = ctx.block_params[bidx];
-                                    match (bp.structural_type == req.structural_type && bp.multiplicity == req.multiplicity && bp.access == req.access) {
+                                    let bp: BlockParamEntry = block_params[bidx];
+                                    match bp.structural_type == req.structural_type && bp.multiplicity == req.multiplicity && bp.access == req.access {
                                         true ->
                                             ResolvedRoot {
                                                 error: ERR_OK,
@@ -584,10 +705,10 @@ public machine validate_scalar_field_store(
                 }
             },
         1u8 -> {
-            let hidx: u64 = find_home_loop(ctx, req.place, 0u64);
-            match hidx < ctx.home_count {
+            let hidx: u64 = find_home_slice_loop(homes, req.place, 0u64);
+            match hidx < homes.length {
                 true -> {
-                    let h: HomeEntry = ctx.homes[hidx];
+                    let h: HomeEntry = homes[hidx];
                     let matches_prod: bool = !h.is_block_param && h.producer_op == req.producer_op && h.structural_type == req.structural_type;
                     match req.has_ref_dest {
                         true ->
@@ -651,8 +772,8 @@ public machine validate_scalar_field_store(
             }
         },
         2u8 -> {
-            let hidx: u64 = match_owned_block_home(ctx, req.owner_block, req.place, req.structural_type, req.access);
-            match hidx < ctx.home_count {
+            let hidx: u64 = match_owned_block_home_from(homes, req.owner_block, req.place, req.structural_type, req.access);
+            match hidx < homes.length {
                 true ->
                     ResolvedRoot {
                         error: ERR_OK,
@@ -661,7 +782,7 @@ public machine validate_scalar_field_store(
                         source_block: req.owner_block,
                         structural_type: req.structural_type,
                         access: ACCESS_OWNED,
-                        backing_size: ctx.homes[hidx].backing_size
+                        backing_size: homes[hidx].backing_size
                     },
                 _ ->
                     ResolvedRoot {
@@ -705,8 +826,7 @@ public machine validate_scalar_field_store(
                         field_byte_offset: 0u64
                     },
                 _ ->
-                    match (req.carrier_byte_offset > U32_MAX || req.scalar_byte_offset > U32_MAX - req.carrier_byte_offset
-                            || req.field_byte_size > U32_MAX - (req.carrier_byte_offset + req.scalar_byte_offset)) {
+                    match req.carrier_byte_offset > U32_MAX || req.scalar_byte_offset > U32_MAX - req.carrier_byte_offset || req.field_byte_size > U32_MAX - (req.carrier_byte_offset + req.scalar_byte_offset) {
                         true ->
                             FieldStoreResult {
                                 error: ERR_PATH_OVERFLOW_OR_OOB,
@@ -742,10 +862,23 @@ public machine validate_scalar_field_store(
     }
 }
 
-// Mirrors `unit/write_only_primitive_store.rs` destination resolution:
-// skips block-parameter scan for Owned access and probes parameter table first.
-public machine validate_write_only_primitive_dest(
+public machine validate_scalar_field_store(
     ctx: @FunctionRootContext,
+    req: @FieldStoreRequest
+) -> FieldStoreResult
+    requires ctx.param_count <= MAX_PARAMS
+    requires ctx.home_count <= MAX_HOMES
+    requires ctx.block_param_count <= MAX_BLOCKS
+{
+    validate_scalar_field_store_from(@ctx.params[0u64..ctx.param_count], @ctx.homes[0u64..ctx.home_count], @ctx.block_params[0u64..ctx.block_param_count], req)
+}
+
+// Unbounded caller-slice `unit/write_only_primitive_store.rs` destination resolution:
+// skips block-parameter scan for Owned access and probes parameter table first.
+public machine validate_write_only_primitive_dest_from(
+    params: @[ParamDecl],
+    homes: @[HomeEntry],
+    block_params: @[BlockParamEntry],
     dest_kind: u8,
     place: u64,
     producer_op: u64,
@@ -755,13 +888,9 @@ public machine validate_write_only_primitive_dest(
     multiplicity: u8,
     expected_shape_size: u64,
     path_empty: bool
-) -> ResolvedRoot
-    requires ctx.param_count <= MAX_PARAMS
-    requires ctx.home_count <= MAX_HOMES
-    requires ctx.block_param_count <= MAX_BLOCKS
-{
+) -> ResolvedRoot {
     match dest_kind {
-        0u8 -> {
+        0u8 ->
             // Custody is preserved unless affine/claims whole-root overwrite is forbidden.
             match !is_writable_access(access) {
                 true ->
@@ -777,13 +906,13 @@ public machine validate_write_only_primitive_dest(
                 _ -> {
                     let check_blocks: bool = access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW;
                     let bidx: u64 = match check_blocks {
-                        true -> find_block_param_loop(ctx, place, 0u64),
-                        _ -> MAX_BLOCKS
+                        true -> find_block_param_slice_loop(block_params, place, 0u64),
+                        _ -> block_params.length
                     };
-                    match bidx < ctx.block_param_count {
+                    match bidx < block_params.length {
                         true -> {
-                            let bp: BlockParamEntry = ctx.block_params[bidx];
-                            match (bp.structural_type == structural_type && bp.multiplicity == multiplicity && bp.access == access) {
+                            let bp: BlockParamEntry = block_params[bidx];
+                            match bp.structural_type == structural_type && bp.multiplicity == multiplicity && bp.access == access {
                                 true ->
                                     ResolvedRoot {
                                         error: ERR_OK,
@@ -807,11 +936,11 @@ public machine validate_write_only_primitive_dest(
                             }
                         },
                         _ -> {
-                            let pidx: u64 = find_param_loop(ctx, place, 0u64);
-                            match pidx < ctx.param_count {
+                            let pidx: u64 = find_param_slice_loop(params, place, 0u64);
+                            match pidx < params.length {
                                 true -> {
-                                    let p: ParamDecl = ctx.params[pidx];
-                                    match (p.structural_type == structural_type && p.multiplicity == multiplicity && p.access == access) {
+                                    let p: ParamDecl = params[pidx];
+                                    match p.structural_type == structural_type && p.multiplicity == multiplicity && p.access == access {
                                         true ->
                                             match p.backing_size == expected_shape_size {
                                                 true ->
@@ -861,13 +990,12 @@ public machine validate_write_only_primitive_dest(
                         }
                     }
                 }
-            }
-        },
+            },
         1u8 -> {
-            let hidx: u64 = find_home_loop(ctx, place, 0u64);
-            match hidx < ctx.home_count {
+            let hidx: u64 = find_home_slice_loop(homes, place, 0u64);
+            match hidx < homes.length {
                 true -> {
-                    let h: HomeEntry = ctx.homes[hidx];
+                    let h: HomeEntry = homes[hidx];
                     match !h.is_block_param && h.producer_op == producer_op && h.structural_type == structural_type {
                         true ->
                             match h.has_claims && path_empty {
@@ -917,10 +1045,10 @@ public machine validate_write_only_primitive_dest(
             }
         },
         2u8 -> {
-            let hidx: u64 = match_owned_block_home(ctx, owner_block, place, structural_type, access);
-            match hidx < ctx.home_count {
+            let hidx: u64 = match_owned_block_home_from(homes, owner_block, place, structural_type, access);
+            match hidx < homes.length {
                 true -> {
-                    let h: HomeEntry = ctx.homes[hidx];
+                    let h: HomeEntry = homes[hidx];
                     match h.has_claims && path_empty {
                         true ->
                             ResolvedRoot {
@@ -967,6 +1095,40 @@ public machine validate_write_only_primitive_dest(
                 backing_size: 0u64
             }
     }
+}
+
+// Mirrors `unit/write_only_primitive_store.rs` destination resolution:
+// skips block-parameter scan for Owned access and probes parameter table first.
+public machine validate_write_only_primitive_dest(
+    ctx: @FunctionRootContext,
+    dest_kind: u8,
+    place: u64,
+    producer_op: u64,
+    owner_block: u64,
+    structural_type: u64,
+    access: u8,
+    multiplicity: u8,
+    expected_shape_size: u64,
+    path_empty: bool
+) -> ResolvedRoot
+    requires ctx.param_count <= MAX_PARAMS
+    requires ctx.home_count <= MAX_HOMES
+    requires ctx.block_param_count <= MAX_BLOCKS
+{
+    validate_write_only_primitive_dest_from(
+        @ctx.params[0u64..ctx.param_count],
+        @ctx.homes[0u64..ctx.home_count],
+        @ctx.block_params[0u64..ctx.block_param_count],
+        dest_kind,
+        place,
+        producer_op,
+        owner_block,
+        structural_type,
+        access,
+        multiplicity,
+        expected_shape_size,
+        path_empty
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1086,6 +1248,21 @@ public data CaseArmSpec [copy] {
     payload_count: u64;
 }
 
+public data FlatCaseArmSpec [copy] {
+    case_id: u64;
+    declared_case_id: u64;
+    target_structural_params: u64;
+    structural_bindings: u64;
+    cleanup_actions: u64;
+    target_scalar_params: u64;
+    declared_field_start: u64;
+    declared_field_count: u64;
+    layout_field_start: u64;
+    layout_field_count: u64;
+    payload_start: u64;
+    payload_count: u64;
+}
+
 public data CaseLoweringSummary [copy] {
     error: u8;
     edge_clones_skipped: u64;
@@ -1113,96 +1290,19 @@ machine is_reading_borrow_access(
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
-// Mirrors `control_flow/blocks/structural_case.rs::case_source` and `parameter_root`.
-public machine resolve_structural_case_source(
-    context: @FunctionRootContext,
+machine resolve_structural_case_parameter_root_from(
+    params: @[ParamDecl],
     place: u64,
     declared_access: u8,
     declared_multiplicity: u8,
     declared_structural_type: u64,
     parameter_is_borrowed_reference_class: bool,
     layout_shape_matches_parameter: bool
-) -> CaseSourceResolution
-    requires context.param_count <= MAX_PARAMS
-    requires context.home_count <= MAX_HOMES
-    requires context.block_param_count <= MAX_BLOCKS
-{
-    let home_index: u64 = find_home_loop(context, place, 0u64);
-    match home_index < context.home_count {
+) -> CaseSourceResolution {
+    let parameter_index: u64 = find_param_slice_loop(params, place, 0u64);
+    match parameter_index < params.length {
         true -> {
-            let home_entry: HomeEntry = context.homes[home_index];
-            CaseSourceResolution {
-                error: ERR_OK,
-                source_kind: CASE_SOURCE_HOME,
-                structural_type: home_entry.structural_type,
-                backing_size: home_entry.backing_size
-            }
-        },
-        _ -> {
-            let block_parameter_index: u64 = find_block_param_loop(context, place, 0u64);
-            match block_parameter_index < context.block_param_count {
-                true -> {
-                    let block_parameter: BlockParamEntry = context.block_params[block_parameter_index];
-                    match block_parameter.in_address_joins && block_parameter.is_address_join_type {
-                        true ->
-                            match is_reading_borrow_access(block_parameter.access) {
-                                true ->
-                                    CaseSourceResolution {
-                                        error: ERR_OK,
-                                        source_kind: CASE_SOURCE_BORROWED_BLOCK_PARAMETER,
-                                        structural_type: block_parameter.structural_type,
-                                        backing_size: block_parameter.backing_size
-                                    },
-                                _ ->
-                                    CaseSourceResolution {
-                                        error: ERR_ACCESS_MISMATCH,
-                                        source_kind: CASE_SOURCE_NONE,
-                                        structural_type: 0u64,
-                                        backing_size: 0u64
-                                    }
-                            },
-                        _ ->
-                            resolve_structural_case_parameter_root(
-                                context,
-                                place,
-                                declared_access,
-                                declared_multiplicity,
-                                declared_structural_type,
-                                parameter_is_borrowed_reference_class,
-                                layout_shape_matches_parameter
-                            )
-                    }
-                },
-                _ ->
-                    resolve_structural_case_parameter_root(
-                        context,
-                        place,
-                        declared_access,
-                        declared_multiplicity,
-                        declared_structural_type,
-                        parameter_is_borrowed_reference_class,
-                        layout_shape_matches_parameter
-                    )
-            }
-        }
-    }
-}
-
-machine resolve_structural_case_parameter_root(
-    context: @FunctionRootContext,
-    place: u64,
-    declared_access: u8,
-    declared_multiplicity: u8,
-    declared_structural_type: u64,
-    parameter_is_borrowed_reference_class: bool,
-    layout_shape_matches_parameter: bool
-) -> CaseSourceResolution
-    requires context.param_count <= MAX_PARAMS
-{
-    let parameter_index: u64 = find_param_loop(context, place, 0u64);
-    match parameter_index < context.param_count {
-        true -> {
-            let parameter_decl: ParamDecl = context.params[parameter_index];
+            let parameter_decl: ParamDecl = params[parameter_index];
             match parameter_decl.access == ACCESS_WRITE_ONLY_BORROW {
                 true -> CaseSourceResolution {
                         error: ERR_ACCESS_MISMATCH,
@@ -1271,21 +1371,122 @@ machine resolve_structural_case_parameter_root(
     }
 }
 
-machine count_non_erased_fields(
+// Unbounded caller-slice `control_flow/blocks/structural_case.rs::case_source`.
+public machine resolve_structural_case_source_from(
+    params: @[ParamDecl],
+    homes: @[HomeEntry],
+    block_params: @[BlockParamEntry],
+    place: u64,
+    declared_access: u8,
+    declared_multiplicity: u8,
+    declared_structural_type: u64,
+    parameter_is_borrowed_reference_class: bool,
+    layout_shape_matches_parameter: bool
+) -> CaseSourceResolution {
+    let home_index: u64 = find_home_slice_loop(homes, place, 0u64);
+    match home_index < homes.length {
+        true -> {
+            let home_entry: HomeEntry = homes[home_index];
+            CaseSourceResolution {
+                error: ERR_OK,
+                source_kind: CASE_SOURCE_HOME,
+                structural_type: home_entry.structural_type,
+                backing_size: home_entry.backing_size
+            }
+        },
+        _ -> {
+            let block_parameter_index: u64 = find_block_param_slice_loop(block_params, place, 0u64);
+            match block_parameter_index < block_params.length {
+                true -> {
+                    let block_parameter: BlockParamEntry = block_params[block_parameter_index];
+                    match block_parameter.in_address_joins && block_parameter.is_address_join_type {
+                        true ->
+                            match is_reading_borrow_access(block_parameter.access) {
+                                true ->
+                                    CaseSourceResolution {
+                                        error: ERR_OK,
+                                        source_kind: CASE_SOURCE_BORROWED_BLOCK_PARAMETER,
+                                        structural_type: block_parameter.structural_type,
+                                        backing_size: block_parameter.backing_size
+                                    },
+                                _ ->
+                                    CaseSourceResolution {
+                                        error: ERR_ACCESS_MISMATCH,
+                                        source_kind: CASE_SOURCE_NONE,
+                                        structural_type: 0u64,
+                                        backing_size: 0u64
+                                    }
+                            },
+                        _ ->
+                            resolve_structural_case_parameter_root_from(
+                                params,
+                                place,
+                                declared_access,
+                                declared_multiplicity,
+                                declared_structural_type,
+                                parameter_is_borrowed_reference_class,
+                                layout_shape_matches_parameter
+                            )
+                    }
+                },
+                _ ->
+                    resolve_structural_case_parameter_root_from(
+                        params,
+                        place,
+                        declared_access,
+                        declared_multiplicity,
+                        declared_structural_type,
+                        parameter_is_borrowed_reference_class,
+                        layout_shape_matches_parameter
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors `control_flow/blocks/structural_case.rs::case_source` and `parameter_root`.
+public machine resolve_structural_case_source(
+    context: @FunctionRootContext,
+    place: u64,
+    declared_access: u8,
+    declared_multiplicity: u8,
+    declared_structural_type: u64,
+    parameter_is_borrowed_reference_class: bool,
+    layout_shape_matches_parameter: bool
+) -> CaseSourceResolution
+    requires context.param_count <= MAX_PARAMS
+    requires context.home_count <= MAX_HOMES
+    requires context.block_param_count <= MAX_BLOCKS
+{
+    resolve_structural_case_source_from(
+        @context.params[0u64..context.param_count],
+        @context.homes[0u64..context.home_count],
+        @context.block_params[0u64..context.block_param_count],
+        place,
+        declared_access,
+        declared_multiplicity,
+        declared_structural_type,
+        parameter_is_borrowed_reference_class,
+        layout_shape_matches_parameter
+    )
+}
+
+machine count_non_erased_fields_range(
     fields: @[DeclaredCaseField],
+    start: u64,
+    count: u64,
     idx: u64,
     acc: u64
 ) -> u64
-    requires idx <= fields.length
-    requires acc <= idx
-    terminates by fields.length - idx
+    requires start <= fields.length && count <= fields.length - start && idx <= count && acc <= idx
+    terminates by count - idx
 {
-    transition idx < fields.length {
+    transition idx < count {
         false -> acc,
         true ->
-            match fields[idx].is_erased {
-                true -> count_non_erased_fields(fields, idx + 1u64, acc),
-                _ -> count_non_erased_fields(fields, idx + 1u64, acc + 1u64)
+            match fields[start + idx].is_erased {
+                true -> count_non_erased_fields_range(fields, start, count, idx + 1u64, acc),
+                _ -> count_non_erased_fields_range(fields, start, count, idx + 1u64, acc + 1u64)
             }
     }
 }
@@ -1297,22 +1498,23 @@ public data FieldLookup [copy] {
     scalar_type: u64;
 }
 
-machine find_non_erased_field_loop(
+machine find_non_erased_field_range_loop(
     fields: @[DeclaredCaseField],
+    start: u64,
+    count: u64,
     target_field_id: u64,
     idx: u64,
     ordinal: u64
 ) -> FieldLookup
-    requires idx <= fields.length
-    requires ordinal <= idx
-    terminates by fields.length - idx
+    requires start <= fields.length && count <= fields.length - start && idx <= count && ordinal <= idx
+    terminates by count - idx
 {
-    transition idx < fields.length {
+    transition idx < count {
         false -> FieldLookup { found: false, non_erased_ordinal: 0u64, scalar_type: 0u64 },
         true -> {
-            let f: DeclaredCaseField = fields[idx];
+            let f: DeclaredCaseField = fields[start + idx];
             match f.is_erased {
-                true -> find_non_erased_field_loop(fields, target_field_id, idx + 1u64, ordinal),
+                true -> find_non_erased_field_range_loop(fields, start, count, target_field_id, idx + 1u64, ordinal),
                 _ ->
                     match f.field_id == target_field_id {
                         true -> FieldLookup {
@@ -1320,39 +1522,50 @@ machine find_non_erased_field_loop(
                                 non_erased_ordinal: ordinal,
                                 scalar_type: f.scalar_type
                             },
-                        _ -> find_non_erased_field_loop(fields, target_field_id, idx + 1u64, ordinal + 1u64)
+                        _ -> find_non_erased_field_range_loop(fields, start, count, target_field_id, idx + 1u64, ordinal + 1u64)
                     }
             }
         }
     }
 }
 
-machine validate_payloads_loop(
-    arm: @CaseArmSpec,
+machine validate_payloads_range_loop(
+    declared_fields: @[DeclaredCaseField],
+    decl_start: u64,
+    decl_count: u64,
+    layout_fields: @[LayoutCaseField],
+    layout_start: u64,
+    layout_count: u64,
+    payloads: @[CasePayloadBinding],
+    payload_start: u64,
+    payload_count: u64,
     base_offset: u64,
     idx: u64,
     checksum: u64
 ) -> CaseLoweringSummary
-    requires arm.declared_field_count <= MAX_FIELDS
-    requires arm.layout_field_count <= MAX_FIELDS
-    requires arm.payload_count <= MAX_PAYLOADS
-    requires idx <= arm.payload_count
-    requires base_offset <= U32_MAX
-    terminates by arm.payload_count - idx
+    requires decl_start <= declared_fields.length
+        && decl_count <= declared_fields.length - decl_start
+        && layout_start <= layout_fields.length
+        && layout_count <= layout_fields.length - layout_start
+        && payload_start <= payloads.length
+        && payload_count <= payloads.length - payload_start
+        && idx <= payload_count
+        && base_offset <= U32_MAX
+    terminates by payload_count - idx
 {
-    match idx == arm.payload_count {
-        true ->
+    transition idx < payload_count {
+        false ->
             CaseLoweringSummary {
                 error: ERR_OK,
                 edge_clones_skipped: 0u64,
                 all_edges_trivial: false,
-                total_payloads: arm.payload_count,
+                total_payloads: payload_count,
                 payload_offset_checksum: checksum
             },
-        _ -> {
-            let p: CasePayloadBinding = arm.payloads[idx];
-            let found: FieldLookup = find_non_erased_field_loop(@arm.declared_fields[0u64..arm.declared_field_count], p.field_id, 0u64, 0u64);
-            match !found.found || found.non_erased_ordinal >= arm.layout_field_count {
+        true -> {
+            let p: CasePayloadBinding = payloads[payload_start + idx];
+            let found: FieldLookup = find_non_erased_field_range_loop(declared_fields, decl_start, decl_count, p.field_id, 0u64, 0u64);
+            match !found.found || found.non_erased_ordinal >= layout_count {
                 true ->
                     CaseLoweringSummary {
                         error: ERR_PAYLOAD_MISMATCH,
@@ -1362,9 +1575,9 @@ machine validate_payloads_loop(
                         payload_offset_checksum: 0u64
                     },
                 _ -> {
-                    let lf: LayoutCaseField = arm.layout_fields[found.non_erased_ordinal];
-                    match (found.scalar_type != p.scalar_type || lf.shape_size != p.shape_size || p.param_scalar_type != p.scalar_type
-                            || lf.byte_offset > U32_MAX - base_offset || lf.shape_size > U32_MAX - (base_offset + lf.byte_offset)) {
+                    let lf: LayoutCaseField = layout_fields[layout_start + found.non_erased_ordinal];
+                    match found.scalar_type != p.scalar_type || lf.shape_size != p.shape_size || p.param_scalar_type != p.scalar_type || lf.byte_offset > U32_MAX - base_offset
+                            || lf.shape_size > U32_MAX - (base_offset + lf.byte_offset) {
                         true ->
                             CaseLoweringSummary {
                                 error: ERR_PAYLOAD_MISMATCH,
@@ -1375,7 +1588,20 @@ machine validate_payloads_loop(
                             },
                         _ -> {
                             let field_off: u64 = base_offset + lf.byte_offset;
-                            validate_payloads_loop(arm, base_offset, idx + 1u64, checksum ^ field_off)
+                            validate_payloads_range_loop(
+                                declared_fields,
+                                decl_start,
+                                decl_count,
+                                layout_fields,
+                                layout_start,
+                                layout_count,
+                                payloads,
+                                payload_start,
+                                payload_count,
+                                base_offset,
+                                idx + 1u64,
+                                checksum ^ field_off
+                            )
                         }
                     }
                 }
@@ -1408,8 +1634,8 @@ machine validate_cases_loop(
             },
         true -> {
             let arm: CaseArmSpec = arms[idx];
-            match (arm.case_id != arm.declared_case_id || arm.target_structural_params != arm.structural_bindings || arm.payload_count != arm.target_scalar_params
-                    || arm.declared_field_count > MAX_FIELDS || arm.layout_field_count > MAX_FIELDS || arm.payload_count > MAX_PAYLOADS) {
+            match arm.case_id != arm.declared_case_id || arm.target_structural_params != arm.structural_bindings || arm.payload_count != arm.target_scalar_params
+                    || arm.declared_field_count > MAX_FIELDS || arm.layout_field_count > MAX_FIELDS || arm.payload_count > MAX_PAYLOADS {
                 true ->
                     CaseLoweringSummary {
                         error: ERR_CASE_DECL_MISMATCH,
@@ -1419,7 +1645,7 @@ machine validate_cases_loop(
                         payload_offset_checksum: 0u64
                     },
                 _ -> {
-                    let non_erased: u64 = count_non_erased_fields(@arm.declared_fields[0u64..arm.declared_field_count], 0u64, 0u64);
+                    let non_erased: u64 = count_non_erased_fields_range(@arm.declared_fields[..], 0u64, arm.declared_field_count, 0u64, 0u64);
                     match non_erased != arm.layout_field_count {
                         true ->
                             CaseLoweringSummary {
@@ -1437,7 +1663,20 @@ machine validate_cases_loop(
                             match arm.payload_count == 0u64 {
                                 true -> validate_cases_loop(arms, base_offset, idx + 1u64, next_skipped, total_payloads, checksum),
                                 _ -> {
-                                    let psum: CaseLoweringSummary = validate_payloads_loop(@arm, base_offset, 0u64, checksum);
+                                    let psum: CaseLoweringSummary = validate_payloads_range_loop(
+                                        @arm.declared_fields[..],
+                                        0u64,
+                                        arm.declared_field_count,
+                                        @arm.layout_fields[..],
+                                        0u64,
+                                        arm.layout_field_count,
+                                        @arm.payloads[..],
+                                        0u64,
+                                        arm.payload_count,
+                                        base_offset,
+                                        0u64,
+                                        checksum
+                                    );
                                     match psum.error != ERR_OK {
                                         true -> psum,
                                         _ ->
@@ -1468,7 +1707,7 @@ public machine validate_structural_case_terminator(
     layout_case_count: u64,
     arms: @[CaseArmSpec]
 ) -> CaseLoweringSummary {
-    match (base_offset > U32_MAX || sum_byte_size > U32_MAX || base_offset + sum_byte_size > region_byte_size) {
+    match base_offset > U32_MAX || sum_byte_size > U32_MAX || base_offset + sum_byte_size > region_byte_size {
         true ->
             CaseLoweringSummary {
                 error: ERR_REGION_BOUNDS,
@@ -1488,6 +1727,149 @@ public machine validate_structural_case_terminator(
                         payload_offset_checksum: 0u64
                     },
                 _ -> validate_cases_loop(arms, base_offset, 0u64, 0u64, 0u64, 0u64)
+            }
+    }
+}
+
+machine validate_flat_cases_loop(
+    arms: @[FlatCaseArmSpec],
+    declared_fields: @[DeclaredCaseField],
+    layout_fields: @[LayoutCaseField],
+    payloads: @[CasePayloadBinding],
+    base_offset: u64,
+    idx: u64,
+    skipped: u64,
+    total_payloads: u64,
+    checksum: u64
+) -> CaseLoweringSummary
+    requires idx <= arms.length && skipped <= idx && base_offset <= U32_MAX
+    terminates by arms.length - idx
+{
+    transition idx < arms.length {
+        false ->
+            CaseLoweringSummary {
+                error: ERR_OK,
+                edge_clones_skipped: skipped,
+                all_edges_trivial: skipped == arms.length,
+                total_payloads: total_payloads,
+                payload_offset_checksum: checksum
+            },
+        true -> {
+            let arm: FlatCaseArmSpec = arms[idx];
+            match arm.case_id == arm.declared_case_id && arm.target_structural_params == arm.structural_bindings && arm.payload_count == arm.target_scalar_params
+                    && arm.declared_field_start <= declared_fields.length && arm.declared_field_count <= declared_fields.length - arm.declared_field_start
+                    && arm.layout_field_start <= layout_fields.length && arm.layout_field_count <= layout_fields.length - arm.layout_field_start
+                    && arm.payload_start <= payloads.length && arm.payload_count <= payloads.length - arm.payload_start {
+                false ->
+                    CaseLoweringSummary {
+                        error: ERR_CASE_DECL_MISMATCH,
+                        edge_clones_skipped: 0u64,
+                        all_edges_trivial: false,
+                        total_payloads: 0u64,
+                        payload_offset_checksum: 0u64
+                    },
+                true -> {
+                    let non_erased: u64 = count_non_erased_fields_range(declared_fields, arm.declared_field_start, arm.declared_field_count, 0u64, 0u64);
+                    match non_erased != arm.layout_field_count {
+                        true ->
+                            CaseLoweringSummary {
+                                error: ERR_FIELD_COUNT_MISMATCH,
+                                edge_clones_skipped: 0u64,
+                                all_edges_trivial: false,
+                                total_payloads: 0u64,
+                                payload_offset_checksum: 0u64
+                            },
+                        _ -> {
+                            let next_skipped: u64 = match arm.structural_bindings == 0u64 && arm.cleanup_actions == 0u64 {
+                                true -> skipped + 1u64,
+                                _ -> skipped
+                            };
+                            match arm.payload_count == 0u64 {
+                                true ->
+                                    validate_flat_cases_loop(
+                                        arms,
+                                        declared_fields,
+                                        layout_fields,
+                                        payloads,
+                                        base_offset,
+                                        idx + 1u64,
+                                        next_skipped,
+                                        total_payloads,
+                                        checksum
+                                    ),
+                                _ -> {
+                                    let psum: CaseLoweringSummary = validate_payloads_range_loop(
+                                        declared_fields,
+                                        arm.declared_field_start,
+                                        arm.declared_field_count,
+                                        layout_fields,
+                                        arm.layout_field_start,
+                                        arm.layout_field_count,
+                                        payloads,
+                                        arm.payload_start,
+                                        arm.payload_count,
+                                        base_offset,
+                                        0u64,
+                                        checksum
+                                    );
+                                    match psum.error != ERR_OK {
+                                        true -> psum,
+                                        _ ->
+                                            validate_flat_cases_loop(
+                                                arms,
+                                                declared_fields,
+                                                layout_fields,
+                                                payloads,
+                                                base_offset,
+                                                idx + 1u64,
+                                                next_skipped,
+                                                total_payloads +% arm.payload_count,
+                                                psum.payload_offset_checksum
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded flat-CSR version of `validate_structural_case_terminator`:
+// lifts `MAX_CASES`, `MAX_FIELDS`, and `MAX_PAYLOADS` per arm.
+public machine validate_structural_case_terminator_from(
+    base_offset: u64,
+    sum_byte_size: u64,
+    region_byte_size: u64,
+    declared_case_count: u64,
+    layout_case_count: u64,
+    arms: @[FlatCaseArmSpec],
+    declared_fields: @[DeclaredCaseField],
+    layout_fields: @[LayoutCaseField],
+    payloads: @[CasePayloadBinding]
+) -> CaseLoweringSummary {
+    match base_offset > U32_MAX || sum_byte_size > U32_MAX || base_offset + sum_byte_size > region_byte_size {
+        true ->
+            CaseLoweringSummary {
+                error: ERR_REGION_BOUNDS,
+                edge_clones_skipped: 0u64,
+                all_edges_trivial: false,
+                total_payloads: 0u64,
+                payload_offset_checksum: 0u64
+            },
+        _ ->
+            match arms.length != declared_case_count || arms.length != layout_case_count {
+                true ->
+                    CaseLoweringSummary {
+                        error: ERR_CASE_COUNT_MISMATCH,
+                        edge_clones_skipped: 0u64,
+                        all_edges_trivial: false,
+                        total_payloads: 0u64,
+                        payload_offset_checksum: 0u64
+                    },
+                _ -> validate_flat_cases_loop(arms, declared_fields, layout_fields, payloads, base_offset, 0u64, 0u64, 0u64, 0u64)
             }
     }
 }
@@ -1514,6 +1896,19 @@ public data BorrowedArrivalTable [copy] {
     count: u64;
 }
 
+public data FlatBorrowedArrivalSlot [copy] {
+    place: u64;
+    source_start: u64;
+    source_count: u64;
+    has_sources: bool;
+}
+
+public data FlatArrivalMergeResult [copy] {
+    merged_source_count: u64;
+    merged: bool;
+    ok: bool;
+}
+
 machine origin_less(
     a: BorrowedOrigin,
     b: BorrowedOrigin
@@ -1528,112 +1923,130 @@ machine origin_eq(
     a.root_id == b.root_id && a.access == b.access
 }
 
-machine contains_origin_loop(
+machine contains_origin_range_loop(
     arr: @[BorrowedOrigin],
-    target: BorrowedOrigin,
-    idx: u64
+    cur: u64,
+    end: u64,
+    target: BorrowedOrigin
 ) -> bool
-    requires idx <= arr.length
-    terminates by arr.length - idx
+    requires cur <= end && end <= arr.length
+    terminates by end - cur
 {
-    transition idx < arr.length {
+    transition cur < end {
         false -> false,
         true ->
-            match origin_eq(arr[idx], target) {
+            match origin_eq(arr[cur], target) {
                 true -> true,
-                _ -> contains_origin_loop(arr, target, idx + 1u64)
+                _ -> contains_origin_range_loop(arr, cur + 1u64, end, target)
             }
     }
 }
 
-machine is_sorted_origins_loop(
+machine is_sorted_origins_range_loop(
     arr: @[BorrowedOrigin],
-    idx: u64
+    cur: u64,
+    end: u64
 ) -> bool
-    requires idx <= arr.length
-    terminates by arr.length - idx
+    requires cur <= end && end <= arr.length
+    terminates by end - cur
 {
-    transition arr.length <= 1u64 || idx >= arr.length - 1u64 {
-        true -> true,
-        false ->
-            match origin_less(arr[idx + 1u64], arr[idx]) {
+    transition end > 1u64 && cur < end - 1u64 {
+        true ->
+            match origin_less(arr[cur + 1u64], arr[cur]) {
                 true -> false,
-                _ -> is_sorted_origins_loop(arr, idx + 1u64)
-            }
+                _ -> is_sorted_origins_range_loop(arr, cur + 1u64, end)
+            },
+        false -> true
     }
 }
 
-machine sift_down_origin(
+machine sift_down_origin_range(
     arr: @mutable [BorrowedOrigin],
+    start: u64,
     pos: u64
 ) -> u8
-    requires pos < arr.length
-    terminates by pos
+    requires start <= pos && pos < arr.length
+    terminates by pos - start
 {
-    transition pos == 0u64 {
-        true -> 0u8,
-        false ->
+    transition pos > start {
+        false -> 0u8,
+        true ->
             match origin_less(arr[pos], arr[pos - 1u64]) {
                 true -> {
                     let tmp: BorrowedOrigin = arr[pos - 1u64];
                     arr[pos - 1u64] = arr[pos];
                     arr[pos] = tmp;
-                    sift_down_origin(arr, pos - 1u64)
+                    sift_down_origin_range(arr, start, pos - 1u64)
                 },
                 _ -> 0u8
             }
     }
 }
 
-machine insertion_sort_origins(
+machine insertion_sort_origins_range(
     arr: @mutable [BorrowedOrigin],
-    idx: u64
+    start: u64,
+    end: u64,
+    cur: u64
 ) -> u8
-    requires idx <= arr.length
-    terminates by arr.length - idx
+    requires start <= cur && cur <= end && end <= arr.length
+    terminates by end - cur
 {
-    transition idx < arr.length {
+    transition cur < end {
         false -> 0u8,
         true -> {
-            _ = sift_down_origin(arr, idx);
-            insertion_sort_origins(arr, idx + 1u64)
+            _ = sift_down_origin_range(arr, start, cur);
+            insertion_sort_origins_range(arr, start, end, cur + 1u64)
         }
     }
 }
 
-machine append_unique_origins(
+data AppendOriginsOutcome [copy] {
+    end: u64;
+    ok: bool;
+}
+
+machine append_unique_origins_range(
     dst: @mutable [BorrowedOrigin],
-    dst_count: u64,
+    dst_start: u64,
+    dst_end_cap: u64,
+    dst_end: u64,
     incoming: @[BorrowedOrigin],
+    inc_start: u64,
+    inc_count: u64,
     idx: u64,
     added: bool
-) -> u64
-    requires dst_count <= dst.length
-    requires dst.length <= MAX_SOURCES_PER_KEY
-    requires idx <= incoming.length
-    terminates by incoming.length - idx
+) -> AppendOriginsOutcome
+    requires dst_start <= dst_end
+        && dst_end <= dst_end_cap
+        && dst_end_cap <= dst.length
+        && inc_start <= incoming.length
+        && inc_count <= incoming.length - inc_start
+        && idx <= inc_count
+    ensures result.end >= dst_start && result.end <= dst_end_cap
+    terminates by inc_count - idx
 {
-    transition idx < incoming.length {
+    transition idx < inc_count {
         false -> {
-            match added && dst_count > 1u64 && !is_sorted_origins_loop(@dst[0u64..dst_count], 0u64) {
+            match added && dst_end - dst_start > 1u64 && !is_sorted_origins_range_loop(@dst[..], dst_start, dst_end) {
                 true -> {
-                    _ = insertion_sort_origins(@mutable dst[0u64..dst_count], 1u64);
+                    _ = insertion_sort_origins_range(dst, dst_start, dst_end, dst_start);
                 },
                 _ -> {}
             };
-            dst_count
+            AppendOriginsOutcome { end: dst_end, ok: true }
         },
         true -> {
-            let cand: BorrowedOrigin = incoming[idx];
-            match contains_origin_loop(@dst[0u64..dst_count], cand, 0u64) {
-                true -> append_unique_origins(dst, dst_count, incoming, idx + 1u64, added),
+            let cand: BorrowedOrigin = incoming[inc_start + idx];
+            match contains_origin_range_loop(@dst[..], dst_start, dst_end, cand) {
+                true -> append_unique_origins_range(dst, dst_start, dst_end_cap, dst_end, incoming, inc_start, inc_count, idx + 1u64, added),
                 _ -> {
-                    transition dst_count < dst.length {
+                    transition dst_end < dst_end_cap {
                         true -> {
-                            dst[dst_count] = cand;
-                            append_unique_origins(dst, dst_count + 1u64, incoming, idx + 1u64, true)
+                            dst[dst_end] = cand;
+                            append_unique_origins_range(dst, dst_start, dst_end_cap, dst_end + 1u64, incoming, inc_start, inc_count, idx + 1u64, true)
                         },
-                        false -> dst.length + 1u64
+                        false -> AppendOriginsOutcome { end: dst_end, ok: false }
                     }
                 }
             }
@@ -1667,16 +2080,20 @@ machine merge_slot_origins(
     let rc: u64 = right_slot.source_count;
     match lc <= MAX_SOURCES_PER_KEY && rc <= MAX_SOURCES_PER_KEY {
         true -> {
-            let new_count: u64 = append_unique_origins(
+            let res: AppendOriginsOutcome = append_unique_origins_range(
                 @mutable left_slot.sources[..],
+                0u64,
+                MAX_SOURCES_PER_KEY,
                 lc,
-                @right_slot.sources[0u64..rc],
+                @right_slot.sources[..],
+                0u64,
+                rc,
                 0u64,
                 false
             );
-            match new_count <= MAX_SOURCES_PER_KEY {
+            match res.ok {
                 true -> {
-                    left_slot.source_count = new_count;
+                    left_slot.source_count = res.end;
                 },
                 _ -> {
                     left_slot.has_sources = false;
@@ -1755,5 +2172,150 @@ public machine merge_borrowed_arrivals(
             left.identity_tag = 0u64;
             true
         }
+    }
+}
+
+machine find_flat_arrival_slot(
+    slots: @[FlatBorrowedArrivalSlot],
+    place: u64,
+    idx: u64
+) -> u64
+    requires idx <= slots.length
+    ensures result <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        false -> slots.length,
+        true ->
+            match slots[idx].place == place {
+                true -> idx,
+                _ -> find_flat_arrival_slot(slots, place, idx + 1u64)
+            }
+    }
+}
+
+machine merge_flat_arrivals_loop(
+    left_slots: @[FlatBorrowedArrivalSlot],
+    left_sources: @[BorrowedOrigin],
+    right_slots: @[FlatBorrowedArrivalSlot],
+    right_sources: @[BorrowedOrigin],
+    out_slots: @mutable [FlatBorrowedArrivalSlot],
+    out_sources: @mutable [BorrowedOrigin],
+    idx: u64,
+    out_cursor: u64
+) -> FlatArrivalMergeResult
+    requires left_slots.length <= out_slots.length && idx <= left_slots.length && out_cursor <= out_sources.length
+    terminates by left_slots.length - idx
+{
+    transition idx < left_slots.length {
+        false -> FlatArrivalMergeResult { merged_source_count: out_cursor, merged: true, ok: true },
+        true -> {
+            let lslot: FlatBorrowedArrivalSlot = left_slots[idx];
+            let ridx: u64 = find_flat_arrival_slot(right_slots, lslot.place, 0u64);
+            match ridx < right_slots.length {
+                false -> {
+                    out_slots[idx] = FlatBorrowedArrivalSlot {
+                        place: lslot.place,
+                        source_start: out_cursor,
+                        source_count: 0u64,
+                        has_sources: false
+                    };
+                    merge_flat_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, idx + 1u64, out_cursor)
+                },
+                true -> {
+                    let rslot: FlatBorrowedArrivalSlot = right_slots[ridx];
+                    match !lslot.has_sources || !rslot.has_sources {
+                        true -> {
+                            out_slots[idx] = FlatBorrowedArrivalSlot {
+                                place: lslot.place,
+                                source_start: out_cursor,
+                                source_count: 0u64,
+                                has_sources: false
+                            };
+                            merge_flat_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, idx + 1u64, out_cursor)
+                        },
+                        false ->
+                            match lslot.source_start <= left_sources.length && lslot.source_count <= left_sources.length - lslot.source_start
+                                    && rslot.source_start <= right_sources.length && rslot.source_count <= right_sources.length - rslot.source_start {
+                                false -> FlatArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
+                                true -> {
+                                    let out_cap: u64 = out_sources.length;
+                                    let left_res: AppendOriginsOutcome = append_unique_origins_range(
+                                        out_sources,
+                                        out_cursor,
+                                        out_cap,
+                                        out_cursor,
+                                        left_sources,
+                                        lslot.source_start,
+                                        lslot.source_count,
+                                        0u64,
+                                        false
+                                    );
+                                    match !left_res.ok {
+                                        true -> FlatArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
+                                        false -> {
+                                            let merged_res: AppendOriginsOutcome = append_unique_origins_range(
+                                                out_sources,
+                                                out_cursor,
+                                                out_cap,
+                                                left_res.end,
+                                                right_sources,
+                                                rslot.source_start,
+                                                rslot.source_count,
+                                                0u64,
+                                                false
+                                            );
+                                            match !merged_res.ok {
+                                                true -> FlatArrivalMergeResult { merged_source_count: out_cursor, merged: false, ok: false },
+                                                false -> {
+                                                    out_slots[idx] = FlatBorrowedArrivalSlot {
+                                                        place: lslot.place,
+                                                        source_start: out_cursor,
+                                                        source_count: merged_res.end - out_cursor,
+                                                        has_sources: true
+                                                    };
+                                                    merge_flat_arrivals_loop(
+                                                        left_slots,
+                                                        left_sources,
+                                                        right_slots,
+                                                        right_sources,
+                                                        out_slots,
+                                                        out_sources,
+                                                        idx + 1u64,
+                                                        merged_res.end
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded flat-CSR version of `merge_borrowed_arrivals`: lifts both
+// `MAX_ARRIVAL_KEYS` and `MAX_SOURCES_PER_KEY`, preserving the O(1)
+// identity-tag / empty fast path and sorted unique origin output.
+public machine merge_borrowed_arrivals_flat_into(
+    left_identity_tag: u64,
+    right_identity_tag: u64,
+    left_slots: @[FlatBorrowedArrivalSlot],
+    left_sources: @[BorrowedOrigin],
+    right_slots: @[FlatBorrowedArrivalSlot],
+    right_sources: @[BorrowedOrigin],
+    out_slots: @mutable [FlatBorrowedArrivalSlot],
+    out_sources: @mutable [BorrowedOrigin]
+) -> FlatArrivalMergeResult {
+    match (left_identity_tag != 0u64 && left_identity_tag == right_identity_tag) || left_slots.length == 0u64 {
+        true -> FlatArrivalMergeResult { merged_source_count: 0u64, merged: false, ok: true },
+        _ ->
+            match left_slots.length > out_slots.length {
+                true -> FlatArrivalMergeResult { merged_source_count: 0u64, merged: false, ok: false },
+                false -> merge_flat_arrivals_loop(left_slots, left_sources, right_slots, right_sources, out_slots, out_sources, 0u64, 0u64)
+            }
     }
 }

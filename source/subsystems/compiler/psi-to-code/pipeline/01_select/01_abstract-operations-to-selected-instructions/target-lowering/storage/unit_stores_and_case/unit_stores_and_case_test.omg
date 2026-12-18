@@ -938,3 +938,445 @@ public machine test_wired_unit_stores_and_case_entrypoints()
     require_true(s8.valid && s8.byte_size == 1u64);
     require_true(!sbad.valid);
 }
+
+public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
+    satisfies UnitStoresAndCaseTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Argument roots, owned block homes, scalar/write-only stores, and case source
+    //    past MAX_PARAMS=16, MAX_HOMES=16, MAX_BLOCKS=16 (24 each).
+    mutable params: [|usc|::ParamDecl; 24];
+    mutable homes: [|usc|::HomeEntry; 24];
+    mutable block_params: [|usc|::BlockParamEntry; 24];
+    init_roots(@mutable params[..], @mutable homes[..], @mutable block_params[..], 0u64);
+
+    let root_p: |usc|::ResolvedRoot = |ep|::unit_stores_resolve_argument_root_from(
+        @params[..],
+        @homes[..],
+        @block_params[..],
+        123u64,
+        700u64,
+        |usc|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(root_p.error == |usc|::ERR_OK && root_p.source_kind == |usc|::SRC_PLACEMENT && root_p.source_id == 923u64);
+
+    let root_h: |usc|::ResolvedRoot = |ep|::unit_stores_resolve_argument_root_from(
+        @params[..],
+        @homes[..],
+        @block_params[..],
+        223u64,
+        701u64,
+        |usc|::ACCESS_OWNED
+    );
+    require_true(root_h.error == |usc|::ERR_OK && root_h.source_kind == |usc|::SRC_BLOCK_PARAM && root_h.source_block == 523u64);
+
+    let root_bp: |usc|::ResolvedRoot = |ep|::unit_stores_resolve_argument_root_from(
+        @params[..],
+        @homes[..],
+        @block_params[..],
+        323u64,
+        702u64,
+        |usc|::ACCESS_SHARED_BORROW
+    );
+    require_true(root_bp.error == |usc|::ERR_OK && root_bp.source_kind == |usc|::SRC_BLOCK_PARAM && root_bp.source_block == 623u64);
+
+    // Owned block home at index 23 (> MAX_HOMES=16).
+    require_true(|ep|::unit_stores_match_owned_block_home_from(@homes[..], 523u64, 223u64, 701u64, |usc|::ACCESS_OWNED) == 23u64);
+    // Negative twin: non-owned access fails closed to homes.length.
+    require_true(|ep|::unit_stores_match_owned_block_home_from(@homes[..], 523u64, 223u64, 701u64, |usc|::ACCESS_MUTABLE_BORROW) == 24u64);
+
+    // Scalar field store against parameter at index 23 (> MAX_PARAMS=16).
+    let store_req: |usc|::FieldStoreRequest = |usc|::FieldStoreRequest {
+        dest_kind: |usc|::DEST_PARAMETER,
+        place: 123u64,
+        producer_op: 0u64,
+        owner_block: 0u64,
+        structural_type: 700u64,
+        access: |usc|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |usc|::MULT_AFFINE,
+        has_ref_dest: false,
+        ref_carrier_type: 0u64,
+        dest_is_view: false,
+        dest_shape_size: 32u64,
+        carrier_byte_offset: 8u64,
+        scalar_byte_offset: 8u64,
+        field_byte_size: 8u64,
+        source_matches_exact: true
+    };
+    let store_ok: |usc|::FieldStoreResult = |ep|::unit_stores_validate_scalar_field_store_from(@params[..], @homes[..], @block_params[..], @store_req);
+    require_true(store_ok.error == |usc|::ERR_OK && store_ok.dest_storage_id == 923u64 && store_ok.field_byte_offset == 16u64);
+
+    // Write-only primitive store against owned block home at index 23.
+    let wo_ok: |usc|::ResolvedRoot = |ep|::unit_stores_validate_write_only_primitive_dest_from(
+        @params[..],
+        @homes[..],
+        @block_params[..],
+        |usc|::DEST_OWNED_BLOCK_PARAM,
+        223u64,
+        0u64,
+        523u64,
+        701u64,
+        |usc|::ACCESS_OWNED,
+        |usc|::MULT_AFFINE,
+        32u64,
+        false
+    );
+    require_true(wo_ok.error == |usc|::ERR_OK && wo_ok.source_kind == |usc|::SRC_BLOCK_PARAM && wo_ok.source_block == 523u64);
+
+    // Structural case source against borrowed block parameter at index 23 (> MAX_BLOCKS=16).
+    let case_src: |usc|::CaseSourceResolution = |ep|::unit_stores_resolve_structural_case_source_from(
+        @params[..],
+        @homes[..],
+        @block_params[..],
+        323u64,
+        |usc|::ACCESS_SHARED_BORROW,
+        |usc|::MULT_UNRESTRICTED,
+        702u64,
+        true,
+        true
+    );
+    require_true(case_src.error == |usc|::ERR_OK && case_src.source_kind == |usc|::CASE_SOURCE_BORROWED_BLOCK_PARAMETER);
+
+    // 2. Projected call-result source past MAX_CALLS=16 (20 rows) and MAX_LOCATIONS=8 (12 fragments on row 19).
+    mutable flat_calls: [|usc|::FlatCallResultRow; 20];
+    mutable flat_locs: [|usc|::PlacementLocation; 12];
+    init_flat_calls(@mutable flat_calls[..], 0u64);
+    init_flat_locs(@mutable flat_locs[..], 0u64);
+    require_true(|ep|::unit_stores_find_unique_projected_result_source_from(@flat_calls[..], @flat_locs[..], 419u64) == 19u64);
+    // Negative twin: OOB loc_start/loc_count fails closed to rows.length (20).
+    flat_calls[0u64].loc_start = 10u64;
+    flat_calls[0u64].loc_count = 5u64;
+    require_true(|ep|::unit_stores_find_unique_projected_result_source_from(@flat_calls[..], @flat_locs[..], 419u64) == 20u64);
+
+    // 3. Structural case terminator past MAX_CASES=16 (20 arms), MAX_FIELDS=16 (20 declared, 18 layout), MAX_PAYLOADS=16 (18 payloads).
+    mutable flat_arms: [|usc|::FlatCaseArmSpec; 20];
+    mutable decl_fields: [|usc|::DeclaredCaseField; 20];
+    mutable layout_fields: [|usc|::LayoutCaseField; 18];
+    mutable payloads: [|usc|::CasePayloadBinding; 18];
+    init_flat_cases(@mutable flat_arms[..], @mutable decl_fields[..], @mutable layout_fields[..], @mutable payloads[..], 0u64);
+
+    let case_ok: |usc|::CaseLoweringSummary = |ep|::unit_stores_validate_structural_case_terminator_from(
+        16u64,
+        256u64,
+        512u64,
+        20u64,
+        20u64,
+        @flat_arms[..],
+        @decl_fields[..],
+        @layout_fields[..],
+        @payloads[..]
+    );
+    require_true(case_ok.error == |usc|::ERR_OK && case_ok.edge_clones_skipped == 20u64 && case_ok.all_edges_trivial && case_ok.total_payloads == 18u64);
+    // Negative twin: OOB payload_start fails closed with ERR_CASE_DECL_MISMATCH.
+    flat_arms[19u64].payload_start = 10u64;
+    let case_bad: |usc|::CaseLoweringSummary = |ep|::unit_stores_validate_structural_case_terminator_from(
+        16u64,
+        256u64,
+        512u64,
+        20u64,
+        20u64,
+        @flat_arms[..],
+        @decl_fields[..],
+        @layout_fields[..],
+        @payloads[..]
+    );
+    require_true(case_bad.error == |usc|::ERR_CASE_DECL_MISMATCH);
+
+    // 4. Borrowed arrival flat CSR merge past MAX_ARRIVAL_KEYS=16 (20 keys) and MAX_SOURCES_PER_KEY=8 (12 unique sources on key 19).
+    mutable left_slots: [|usc|::FlatBorrowedArrivalSlot; 20];
+    mutable right_slots: [|usc|::FlatBorrowedArrivalSlot; 20];
+    mutable left_srcs: [|usc|::BorrowedOrigin; 25];
+    mutable right_srcs: [|usc|::BorrowedOrigin; 27];
+    mutable out_slots: [|usc|::FlatBorrowedArrivalSlot; 20];
+    mutable out_srcs: [|usc|::BorrowedOrigin; 64];
+    init_flat_arrivals(@mutable left_slots[..], @mutable right_slots[..], @mutable left_srcs[..], @mutable right_srcs[..], 0u64);
+
+    // Fast path: matching non-zero identity tags skip merge cleanly.
+    let same_res: |usc|::FlatArrivalMergeResult = |ep|::unit_stores_merge_borrowed_arrivals_flat_into(
+        77u64,
+        77u64,
+        @left_slots[..],
+        @left_srcs[..],
+        @right_slots[..],
+        @right_srcs[..],
+        @mutable out_slots[..],
+        @mutable out_srcs[..]
+    );
+    require_true(same_res.ok && !same_res.merged && same_res.merged_source_count == 0u64);
+
+    // Negative twin: undersized out_sources (8 < 31 total merged origins) fails closed (`ok == false`).
+    mutable tiny_out_srcs: [|usc|::BorrowedOrigin; 8];
+    let bad_merge: |usc|::FlatArrivalMergeResult = |ep|::unit_stores_merge_borrowed_arrivals_flat_into(
+        1u64,
+        2u64,
+        @left_slots[..],
+        @left_srcs[..],
+        @right_slots[..],
+        @right_srcs[..],
+        @mutable out_slots[..],
+        @mutable tiny_out_srcs[..]
+    );
+    require_true(!bad_merge.ok);
+
+    // Positive: 19 keys with 1 merged source each + key 19 merging 6 left + 8 right (2 shared) -> 12 sorted unique sources = 31 total!
+    let ok_merge: |usc|::FlatArrivalMergeResult = |ep|::unit_stores_merge_borrowed_arrivals_flat_into(
+        1u64,
+        2u64,
+        @left_slots[..],
+        @left_srcs[..],
+        @right_slots[..],
+        @right_srcs[..],
+        @mutable out_slots[..],
+        @mutable out_srcs[..]
+    );
+    require_true(ok_merge.ok && ok_merge.merged && ok_merge.merged_source_count == 31u64);
+    require_true(out_slots[19u64].has_sources && out_slots[19u64].source_start == 19u64 && out_slots[19u64].source_count == 12u64);
+    require_true(out_srcs[19u64].root_id == 100u64 && out_srcs[30u64].root_id == 111u64);
+
+    machine init_roots(
+        ps: @mutable [|usc|::ParamDecl],
+        hs: @mutable [|usc|::HomeEntry],
+        bps: @mutable [|usc|::BlockParamEntry],
+        i: u64
+    )
+        requires ps.length == 24u64 && hs.length == 24u64 && bps.length == 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            true -> {
+                ps[i] = |usc|::ParamDecl {
+                    place: 100u64 + i,
+                    structural_type: 700u64,
+                    access: |usc|::ACCESS_MUTABLE_BORROW,
+                    multiplicity: |usc|::MULT_AFFINE,
+                    placement_id: 900u64 + i,
+                    backing_size: 32u64,
+                    is_address_join_type: false
+                };
+                hs[i] = |usc|::HomeEntry {
+                    place: 200u64 + i,
+                    is_block_param: true,
+                    owner_block: 500u64 + i,
+                    producer_op: 0u64,
+                    structural_type: 701u64,
+                    access: |usc|::ACCESS_OWNED,
+                    multiplicity: |usc|::MULT_AFFINE,
+                    has_claims: false,
+                    backing_size: 32u64
+                };
+                bps[i] = |usc|::BlockParamEntry {
+                    block: 600u64 + i,
+                    place: 300u64 + i,
+                    structural_type: 702u64,
+                    access: |usc|::ACCESS_SHARED_BORROW,
+                    multiplicity: |usc|::MULT_UNRESTRICTED,
+                    backing_size: 32u64,
+                    is_address_join_type: true,
+                    in_address_joins: true,
+                    in_block_views: false
+                };
+                init_roots(ps, hs, bps, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_flat_calls(
+        rows: @mutable [|usc|::FlatCallResultRow],
+        i: u64
+    )
+        requires rows.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            true -> {
+                let lc: u64 = match i == 19u64 {
+                    true -> 12u64,
+                    false -> 0u64
+                };
+                rows[i] = |usc|::FlatCallResultRow {
+                    psi_operation: 800u64 + i,
+                    place: 400u64 + i,
+                    home_producer: 800u64 + i,
+                    shape_byte_size: 96u64,
+                    placement_byte_size: 96u64,
+                    loc_start: 0u64,
+                    loc_count: lc,
+                    multiplicity: |usc|::MULT_AFFINE,
+                    is_aggregate: true,
+                    is_integer_class: true,
+                    has_qualifications: false,
+                    has_claims: false
+                };
+                init_flat_calls(rows, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_flat_locs(
+        locs: @mutable [|usc|::PlacementLocation],
+        i: u64
+    )
+        requires locs.length == 12u64 && i <= 12u64
+        terminates by 12u64 - i
+    {
+        transition i < 12u64 {
+            true -> {
+                locs[i] = |usc|::PlacementLocation {
+                    is_register: true,
+                    value_byte_offset: i * 8u64,
+                    byte_size: 8u64
+                };
+                init_flat_locs(locs, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_flat_cases(
+        arms: @mutable [|usc|::FlatCaseArmSpec],
+        dfields: @mutable [|usc|::DeclaredCaseField],
+        lfields: @mutable [|usc|::LayoutCaseField],
+        pays: @mutable [|usc|::CasePayloadBinding],
+        i: u64
+    )
+        requires arms.length == 20u64 && dfields.length == 20u64 && lfields.length == 18u64 && pays.length == 18u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            true -> {
+                let is_erased: bool = i == 3u64 || i == 11u64;
+                dfields[i] = |usc|::DeclaredCaseField {
+                    field_id: 1000u64 + i,
+                    is_erased: is_erased,
+                    scalar_type: 1u64
+                };
+                let is_last: bool = i == 19u64;
+                arms[i] = |usc|::FlatCaseArmSpec {
+                    case_id: i,
+                    declared_case_id: i,
+                    target_structural_params: 0u64,
+                    structural_bindings: 0u64,
+                    cleanup_actions: 0u64,
+                    target_scalar_params: match is_last {
+                        true -> 18u64,
+                        false -> 0u64
+                    },
+                    declared_field_start: 0u64,
+                    declared_field_count: match is_last {
+                        true -> 20u64,
+                        false -> 0u64
+                    },
+                    layout_field_start: 0u64,
+                    layout_field_count: match is_last {
+                        true -> 18u64,
+                        false -> 0u64
+                    },
+                    payload_start: 0u64,
+                    payload_count: match is_last {
+                        true -> 18u64,
+                        false -> 0u64
+                    }
+                };
+                match i < 18u64 {
+                    true -> {
+                        // Map non-erased ordinals 0..17 to declared field IDs skipping erased 3 and 11.
+                        let fid_off: u64 = match i < 3u64 {
+                            true -> i,
+                            false ->
+                                match i < 10u64 {
+                                    true -> i + 1u64,
+                                    false -> i + 2u64
+                                }
+                        };
+                        lfields[i] = |usc|::LayoutCaseField { byte_offset: i * 8u64, shape_size: 8u64 };
+                        pays[i] = |usc|::CasePayloadBinding {
+                            field_id: 1000u64 + fid_off,
+                            scalar_type: 1u64,
+                            shape_size: 8u64,
+                            param_value: 2000u64 + i,
+                            param_scalar_type: 1u64
+                        };
+                    },
+                    false -> {}
+                };
+                init_flat_cases(arms, dfields, lfields, pays, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_flat_arrivals(
+        ls: @mutable [|usc|::FlatBorrowedArrivalSlot],
+        rs: @mutable [|usc|::FlatBorrowedArrivalSlot],
+        lsrc: @mutable [|usc|::BorrowedOrigin],
+        rsrc: @mutable [|usc|::BorrowedOrigin],
+        i: u64
+    )
+        requires ls.length == 20u64 && rs.length == 20u64 && lsrc.length == 25u64 && rsrc.length == 27u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            true -> {
+                match i < 19u64 {
+                    true -> {
+                        ls[i] = |usc|::FlatBorrowedArrivalSlot {
+                            place: 10u64 + i,
+                            source_start: i,
+                            source_count: 1u64,
+                            has_sources: true
+                        };
+                        rs[i] = |usc|::FlatBorrowedArrivalSlot {
+                            place: 10u64 + i,
+                            source_start: i,
+                            source_count: 1u64,
+                            has_sources: true
+                        };
+                        lsrc[i] = |usc|::BorrowedOrigin { root_id: 10u64 + i, access: |usc|::ACCESS_SHARED_BORROW };
+                        rsrc[i] = |usc|::BorrowedOrigin { root_id: 10u64 + i, access: |usc|::ACCESS_SHARED_BORROW };
+                    },
+                    false -> {
+                        // Key 19: 6 left sources (105..100 reversed) + 8 right sources (111..104 reversed) -> 12 sorted unique (100..111).
+                        ls[19u64] = |usc|::FlatBorrowedArrivalSlot {
+                            place: 29u64,
+                            source_start: 19u64,
+                            source_count: 6u64,
+                            has_sources: true
+                        };
+                        rs[19u64] = |usc|::FlatBorrowedArrivalSlot {
+                            place: 29u64,
+                            source_start: 19u64,
+                            source_count: 8u64,
+                            has_sources: true
+                        };
+                        fill_rev_origins(lsrc, 19u64, 6u64, 105u64, 0u64);
+                        fill_rev_origins(rsrc, 19u64, 8u64, 111u64, 0u64);
+                    }
+                };
+                init_flat_arrivals(ls, rs, lsrc, rsrc, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_rev_origins(
+        dst: @mutable [|usc|::BorrowedOrigin],
+        start: u64,
+        count: u64,
+        top_root: u64,
+        idx: u64
+    )
+        requires start <= dst.length && count <= dst.length - start && idx <= count && count <= top_root
+        terminates by count - idx
+    {
+        transition idx < count {
+            true -> {
+                dst[start + idx] = |usc|::BorrowedOrigin { root_id: top_root - idx, access: |usc|::ACCESS_SHARED_BORROW };
+                fill_rev_origins(dst, start, count, top_root, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
