@@ -2,7 +2,11 @@
 // `Quotient::lift` or `Quotient::define` (`wiki/spec/proofs/quotients.md`), hide carrier fields,
 // and reject invalid equivalence or congruence laws.
 
-use super::{program, support};
+use super::{
+    program,
+    proof_boundaries::{checked_image, rejected},
+    support,
+};
 
 use program::invoke;
 
@@ -20,8 +24,7 @@ fn fixture(tier: &str, case: &str) -> String {
 fn refused(from: &str, to: &str, expected: &[&str]) {
     let run = fixture("run", "lifted_join");
     assert_eq!(run.matches(from).count(), 1, "the change has one site");
-    let (output, report) = invoke(&run.replace(from, to), &["--check"]);
-    assert!(!output.status.success(), "{report}");
+    let report = rejected(&run.replace(from, to));
     for expected in expected {
         assert!(report.contains(expected), "{expected}: {report}");
     }
@@ -29,7 +32,7 @@ fn refused(from: &str, to: &str, expected: &[&str]) {
 
 #[test]
 fn a_lifted_quotient_runs_natively_and_in_psi() {
-    program::assert_silent_return(&fixture("run", "lifted_join"));
+    checked_image(&fixture("run", "lifted_join"), true);
 }
 
 #[test]
@@ -40,8 +43,7 @@ fn a_stored_quotient_requires_the_fourth_equivalence_law() {
     let plain = run
         .replace(row, "")
         .replace("::MereEquivalence<", "::Equivalence<");
-    let (output, report) = invoke(&plain, &["--check"]);
-    assert!(!output.status.success(), "{report}");
+    let report = rejected(&plain);
     assert!(
         report.contains("quotient must select a closed MereEquivalence conformance"),
         "{report}"
@@ -89,21 +91,19 @@ fn an_executable_quotient_carrier_must_be_copyable() {
 fn class_result_refused(from: &str, to: &str, expected: &str) {
     let run = fixture("run", "class_result");
     assert_eq!(run.matches(from).count(), 1, "the change has one site");
-    let (output, report) = invoke(&run.replace(from, to), &["--check"]);
-    assert!(!output.status.success(), "{report}");
+    let report = rejected(&run.replace(from, to));
     assert!(report.contains(expected), "{expected}: {report}");
 }
 
 #[test]
 fn an_operation_that_returns_a_class_runs_natively_and_in_psi() {
-    program::assert_silent_return(&fixture("run", "class_result"));
+    checked_image(&fixture("run", "class_result"), true);
 }
 
 fn opaque_member_refused(case: &str, original: &str, replacement: &str, field: &str) {
     let source = fixture("run", case);
     assert_eq!(source.matches(original).count(), 1);
-    let (output, report) = invoke(&source.replace(original, replacement), &["--check"]);
-    assert_eq!(output.status.code(), Some(1), "{report}");
+    let report = rejected(&source.replace(original, replacement));
     assert!(
         report.contains(&format!("cannot access field `{field}` of opaque quotient"))
             && report.contains("`Quotient::lift` or `Quotient::define`"),
@@ -170,8 +170,7 @@ fn the_ordinary_carrier_still_selects_its_declared_fields() {
     );
     let (output, report) = invoke(&with_math_projection, &["--check"]);
     assert!(output.status.success(), "{report}");
-    let (output, report) = invoke(&source.replace(observe, "a.key.missing"), &["--check"]);
-    assert_eq!(output.status.code(), Some(1), "{report}");
+    let report = rejected(&source.replace(observe, "a.key.missing"));
     assert!(
         report.contains("data `Key` has no field `missing`"),
         "{report}"
@@ -203,7 +202,7 @@ requires equivalent(left, right)
 
 #[test]
 fn a_generic_stored_quotient_uses_the_relation_at_its_closed_carrier() {
-    program::assert_silent_return(&fixture("run", "generic_stored"));
+    checked_image(&fixture("run", "generic_stored"), true);
 }
 
 #[test]
@@ -211,8 +210,7 @@ fn a_generic_stored_quotient_rejects_a_witness_at_a_different_carrier() {
     let source = fixture("run", "generic_stored");
     let selection = "as SameKey<T>;";
     assert_eq!(source.matches(selection).count(), 1);
-    let (output, report) = invoke(&source.replace(selection, "as SameKey<u64>;"), &["--check"]);
-    assert!(!output.status.success(), "{report}");
+    let report = rejected(&source.replace(selection, "as SameKey<u64>;"));
     assert!(report.contains("different carrier"), "{report}");
 }
 
@@ -225,7 +223,7 @@ fn two_generic_stored_quotient_applications_keep_their_own_carrier() {
     );
     assert_ne!(source, run);
     source.push_str("\nmachine classify_wide(a: Tagged<u64>) -> ByKey<u64> { a as ByKey<u64> }\nmachine take_wide(value: ByKey<u64>) { }\n");
-    program::assert_silent_return(&source);
+    checked_image(&source, true);
 }
 
 #[test]
@@ -234,8 +232,7 @@ fn a_generic_stored_quotient_must_prove_its_open_and_closed_laws() {
     let original = "requires same_key::<T>(a, b) ensures same_key::<T>(b, a)";
     assert_eq!(run.matches(original).count(), 1);
     let source = run.replace(original, "ensures same_key::<T>(b, a)");
-    let (output, report) = invoke(&source, &["--check"]);
-    assert!(!output.status.success(), "{report}");
+    let report = rejected(&source);
     for argument in ["T", "u8"] {
         let expected = format!(
             "cannot prove ensures contract for `SameKey::symmetric`: same_key::<{argument}>(b, a)"
@@ -252,13 +249,12 @@ fn a_generic_stored_quotient_checks_the_nested_type_in_its_relation() {
         .replace("key: Key;", "key: Key<T>;")
         .replace("Identity::<Key>", "Identity::<Key<T>>")
         .replace("key: Key {", "key: Key::<u8> {");
-    program::assert_silent_return(&run);
+    checked_image(&run, true);
 
     let written = "Identity::<Key<T>>";
     assert_eq!(run.matches(written).count(), 1);
     let wrong = run.replace(written, "Identity::<Key<u64>>");
-    let (output, report) = invoke(&wrong, &["--check"]);
-    assert!(!output.status.success(), "{report}");
+    let report = rejected(&wrong);
     assert!(
         report.contains("Identity operand differs from the written carrier"),
         "{report}"

@@ -51,6 +51,7 @@ mod data_and_indexing;
 #[cfg(test)]
 #[path = "declarations/tests.rs"]
 mod decl_tests;
+mod positivity;
 mod providers_and_policies;
 mod reachability;
 mod signatures;
@@ -146,6 +147,8 @@ pub(crate) fn lower_declarations_and_signatures(
         let Item::Data(definition) = context.syntax.items.item(item_handle) else {
             continue;
         };
+        let recursive_result =
+            positivity::check(context, bootstrap_machine, symbol_id, definition)?;
         if !definition.type_parameters.is_empty() {
             continue;
         }
@@ -169,7 +172,8 @@ pub(crate) fn lower_declarations_and_signatures(
                             )
                     })
             });
-        if is_directly_recursive_proof_data(context, symbol_id, definition)
+        if recursive_result
+            || is_directly_recursive_proof_data(context, symbol_id, definition)
             || has_universe_witness_field
         {
             skipped_data_symbols.push(symbol_id);
@@ -196,6 +200,21 @@ pub(crate) fn lower_declarations_and_signatures(
         }
         if skipped_data_symbols.len() == before {
             break;
+        }
+    }
+    for &(symbol_id, item_handle) in &data_items {
+        let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        if let Some(quotient) = &definition.quotient {
+            super::structural_laws::quotient_contracts::formation(
+                context,
+                bootstrap_machine,
+                symbol_id,
+                definition,
+                quotient,
+                &skipped_data_symbols,
+            )?;
         }
     }
     let skipped_proof_data = !skipped_data_symbols.is_empty();

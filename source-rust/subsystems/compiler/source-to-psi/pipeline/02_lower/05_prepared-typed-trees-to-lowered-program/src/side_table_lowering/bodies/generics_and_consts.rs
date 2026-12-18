@@ -512,20 +512,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Unserved::Call("Quotient::lift unresolved operation machine"),
             ));
         };
-        let respects_exists = self.context.syntax.root_items().any(|item| {
-            matches!(
-                item,
-                syntax_trees::item::Item::Machine(decl)
-                    if decl.name.as_str(self.context.syntax) == respects_name
-            )
-        });
-        if !respects_exists {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Call("Quotient::lift unresolved respects proof machine"),
-            ));
-        }
+        super::super::structural_laws::quotient_contracts::congruence(
+            self.context,
+            self.machine_id,
+            op_name,
+            respects_name,
+        )?;
         let op_machine_id = op_plan.machine_id;
         let op_sig_info = self
             .signatures

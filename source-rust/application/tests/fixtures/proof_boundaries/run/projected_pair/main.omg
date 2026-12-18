@@ -1,0 +1,14 @@
+data Pair [copy] { low: i32; high: i32; }
+data Envelope [copy] { left: Pair; right: Pair; }
+machine pick(pair: Pair, proof [erased]: i32) -> i32
+requires pair.low < pair.high
+{ pair.high }
+machine forward(packet: Envelope) -> i32
+requires packet.right.low < packet.right.high
+{ pick(packet.right, 1935827731) }
+machine main() crashes? Trap {
+    let packet: Envelope = Envelope { left: Pair { low: 9, high: 2 }, right: Pair { low: 3, high: 7 } };
+    transition forward(packet) == 7 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

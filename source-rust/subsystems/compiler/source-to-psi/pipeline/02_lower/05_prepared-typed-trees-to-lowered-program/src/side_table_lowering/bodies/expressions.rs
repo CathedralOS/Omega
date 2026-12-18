@@ -820,6 +820,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         });
                     }
                 }
+                if !self.erased_context
+                    && let Some(symbol) = symbol
+                    && self
+                        .context
+                        .resolved
+                        .mathematical_definitions
+                        .iter()
+                        .any(|(candidate, _)| *candidate == symbol)
+                {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        "mathematical binding has no executable realization",
+                    ));
+                }
                 let mut error = refuse(
                     self.machine_id,
                     Construct::Machine,

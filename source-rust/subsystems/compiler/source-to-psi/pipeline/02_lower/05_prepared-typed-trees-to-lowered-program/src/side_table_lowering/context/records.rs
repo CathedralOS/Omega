@@ -468,6 +468,28 @@ impl<'a> SideTableContext<'a> {
         self.active_layouts.push(owner_symbol, canonical_args);
         self.outer_spec_type_args.push(spec_type_args);
         let result: Checked<_> = (|| {
+            if let Some(quotient) = &definition.quotient {
+                let carrier = self.type_reference_type(quotient.carrier).ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("missing quotient carrier"),
+                    )
+                })?;
+                let Some(ValueType::Record(record, _, _)) =
+                    self.lower_type(machine_id, carrier, type_args)?
+                else {
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("quotient requires a record carrier"),
+                    ));
+                };
+                if let Some(type_id) = cache_type_id {
+                    self.bind_type_record(type_id, record);
+                }
+                return Ok(record);
+            }
             let record_id = self.declare_data_record(
                 machine_id,
                 owner_symbol,
