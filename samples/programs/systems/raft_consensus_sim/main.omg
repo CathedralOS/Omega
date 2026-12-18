@@ -1,0 +1,78 @@
+// Expected exit: 0.
+use raft.omg;
+use safety.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+machine converged(
+    node: @|raft|::Node
+)
+    crashes? Trap
+{
+    |raft|::check(node.term == 4 && node.last == 3 && node.committed == 3);
+    |raft|::check(node.log[1].term == 1 && node.log[1].command == 10);
+    |raft|::check(node.log[2].term == 2 && node.log[2].command == 20);
+    |raft|::check(node.log[3].term == 4 && node.log[3].command == 30);
+}
+
+machine main()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+    terminates?
+    crashes? Trap
+{
+    mutable cluster: |raft|::Cluster;
+    |safety|::step(@mutable cluster, 0, true, 5);
+    // A repeated RequestVote is idempotent. A different equally fresh candidate loses.
+    let first: |raft|::Node = cluster.nodes[0];
+    let rival: |raft|::Node = cluster.nodes[1];
+    let retry: bool = |raft|::request_vote(@mutable cluster.nodes[4], @first, 1);
+    let second_vote: bool = |raft|::request_vote(@mutable cluster.nodes[4], @rival, 2);
+    |raft|::check(retry && !second_vote && cluster.nodes[4].voted_for == 1);
+    |raft|::propose(@mutable cluster.nodes[0], 10);
+    |safety|::step(@mutable cluster, 0, false, 5);
+    |raft|::check(cluster.nodes[0].committed == 1 && cluster.nodes[4].committed == 0);
+    |safety|::step(@mutable cluster, 0, false, 5);
+    |raft|::check(cluster.nodes[4].committed == 1);
+    |console|::Console::write_line("term 1: node 1 elected, command 10 committed on all five nodes");
+
+    cluster.split = true;
+    |raft|::propose(@mutable cluster.nodes[0], 99);
+    |safety|::step(@mutable cluster, 0, false, 2);
+    |raft|::check(cluster.nodes[0].committed == 1 && cluster.nodes[1].committed == 1);
+    |raft|::check(cluster.nodes[1].log[2].command == 99 && cluster.nodes[2].last == 1);
+    |console|::Console::write_line("split 2/3: two copies of command 99, commit index stays at 1");
+
+    |safety|::step(@mutable cluster, 2, true, 3);
+    |raft|::propose(@mutable cluster.nodes[2], 20);
+    |safety|::step(@mutable cluster, 2, false, 3);
+    |safety|::step(@mutable cluster, 2, false, 3);
+    |raft|::check(cluster.nodes[4].committed == 2 && cluster.nodes[0].term == 1);
+    |raft|::check(|raft|::is_leader(@cluster.nodes[0]) && |raft|::is_leader(@cluster.nodes[2]));
+    |console|::Console::write_line("term 2: node 3 commits command 20 on three replicas");
+
+    cluster.split = false;
+    |safety|::step(@mutable cluster, 0, false, 2);
+    |raft|::check(cluster.nodes[0].term == 2 && !|raft|::is_leader(@cluster.nodes[0]));
+    |raft|::check(cluster.nodes[2].log[2].command == 20 && |raft|::is_leader(@cluster.nodes[2]));
+    // Node 1 times out before the new leader's next heartbeat. Its log
+    // has the same length, but the last entry belongs to an older term.
+    |safety|::step(@mutable cluster, 0, true, 2);
+    |raft|::check(cluster.nodes[0].term == 3 && !|raft|::is_leader(@cluster.nodes[0]));
+    |console|::Console::write_line("heal: node 1 steps down, then loses term 3 with a stale log");
+
+    |safety|::step(@mutable cluster, 2, true, 5);
+    |safety|::step(@mutable cluster, 2, false, 5);
+    |raft|::check(cluster.nodes[0].committed == 2 && cluster.nodes[1].committed == 2);
+    |raft|::check(cluster.nodes[0].log[2].command == 20 && cluster.nodes[1].log[2].command == 20);
+    |raft|::propose(@mutable cluster.nodes[2], 30);
+    |safety|::step(@mutable cluster, 2, false, 5);
+    |safety|::step(@mutable cluster, 2, false, 5);
+    converged(@cluster.nodes[0]);
+    converged(@cluster.nodes[1]);
+    converged(@cluster.nodes[2]);
+    converged(@cluster.nodes[3]);
+    converged(@cluster.nodes[4]);
+    |console|::Console::write_line("term 4: node 3 repairs both logs, all five commit [10, 20, 30]");
+    |process_exit|::ProcessExit::exit_process(0);
+}

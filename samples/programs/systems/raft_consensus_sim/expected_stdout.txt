@@ -1,0 +1,5 @@
+term 1: node 1 elected, command 10 committed on all five nodes
+split 2/3: two copies of command 99, commit index stays at 1
+term 2: node 3 commits command 20 on three replicas
+heal: node 1 steps down, then loses term 3 with a stale log
+term 4: node 3 repairs both logs, all five commit [10, 20, 30]

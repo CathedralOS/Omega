@@ -1,0 +1,450 @@
+// Slot zero is the empty prefix. Node IDs on the wire are one-based.
+public data Entry [copy] {
+    term: u64;
+    command: u64;
+}
+public data Role [copy] {
+    case Follower;
+    case Candidate;
+    case Leader;
+}
+public data Node [copy] {
+    term: u64;
+    voted_for: u64;
+    role: Role;
+    log: [Entry; 4];
+    last: u64;
+    committed: u64;
+}
+public data Cluster [copy] {
+    nodes: [Node; 5];
+    split: bool;
+}
+
+public machine check(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> done(),
+        false -> failed()
+    }
+    machine done() {
+    }
+    machine failed()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine observe(
+    node: @mutable Node,
+    term: u64
+) {
+    transition term > node.term {
+        true -> advance(node, term),
+        false -> done()
+    }
+    machine advance(
+        node: @mutable Node,
+        term: u64
+    ) {
+        node.term = term;
+        node.voted_for = 0;
+        node.role = Role::Follower;
+    }
+    machine done() {
+    }
+}
+
+machine last_term(
+    node: @Node
+) -> u64
+    crashes? Trap
+{
+    transition node.last < 4 {
+        true -> node.log[node.last].term,
+        false -> failed()
+    }
+    machine failed(
+    ) -> u64
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine request_vote(
+    node: @mutable Node,
+    candidate: @Node,
+    identity: u64
+) -> bool
+    crashes? Trap
+{
+    observe(node, candidate.term);
+    let offered: u64 = last_term(candidate);
+    let local: u64 = last_term(node);
+    transition node.term == candidate.term && (node.voted_for == 0 || node.voted_for == identity) && (offered > local || (offered == local && candidate.last >= node.last)) {
+        true -> grant(node, identity),
+        false -> false
+    }
+    machine grant(
+        node: @mutable Node,
+        identity: u64
+    ) -> bool {
+        node.voted_for = identity;
+        transition {
+            _ -> true
+        }
+    }
+}
+
+public machine propose(
+    node: @mutable Node,
+    command: u64
+)
+    crashes? Trap
+{
+    transition is_leader(node) && node.last < 3 {
+        true -> append(node, node.last + 1, command),
+        false -> failed()
+    }
+    machine append(
+        node: @mutable Node,
+        index: u64,
+        command: u64
+    )
+        requires index < 4
+    {
+        node.log[index] = Entry { term: node.term, command: command };
+        node.last = index;
+    }
+    machine failed()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine is_leader(
+    node: @Node
+) -> bool {
+    transition node.role {
+        Role::Leader -> true,
+        _ -> false
+    }
+}
+
+// A delivery includes retries. Probe backwards until prevLogTerm matches,
+// then send the remaining suffix in one AppendEntries request.
+public machine append_entries(
+    node: @mutable Node,
+    leader: @Node
+) -> bool
+    terminates?
+    crashes? Trap
+{
+    observe(node, leader.term);
+    transition node.term > leader.term {
+        true -> false,
+        false -> accept_term(node, leader)
+    }
+    machine accept_term(
+        node: @mutable Node,
+        leader: @Node
+    ) -> bool
+        terminates?
+        crashes? Trap
+    {
+        node.role = Role::Follower;
+        transition leader.last < 4 {
+            true -> probe(node, leader, leader.last),
+            false -> failed()
+        }
+    }
+    machine probe(
+        node: @mutable Node,
+        leader: @Node,
+        previous: u64
+    ) -> bool
+        requires previous < 4
+        terminates?
+        crashes? Trap
+    {
+        transition {
+            previous <= node.last && node.log[previous].term == leader.log[previous].term -> copy_suffix(node, leader, previous + 1),
+            previous > 0 -> probe(node, leader, previous - 1),
+            _ -> failed()
+        }
+    }
+    machine copy_suffix(
+        node: @mutable Node,
+        leader: @Node,
+        index: u64
+    ) -> bool
+        terminates?
+        crashes? Trap
+    {
+        transition {
+            index > leader.last -> heartbeat(node, leader),
+            index < 4 && index > node.committed -> replace(node, leader, index),
+            _ -> failed()
+        }
+    }
+    machine replace(
+        node: @mutable Node,
+        leader: @Node,
+        index: u64
+    ) -> bool
+        requires index < 4
+        terminates?
+        crashes? Trap
+    {
+        node.log[index] = leader.log[index];
+        node.last = index;
+        transition {
+            _ -> copy_suffix(node, leader, index + 1)
+        }
+    }
+    machine heartbeat(
+        node: @mutable Node,
+        leader: @Node
+    ) -> bool {
+        transition leader.committed > node.committed {
+            true -> advance(node, leader.committed),
+            false -> true
+        }
+    }
+    machine advance(
+        node: @mutable Node,
+        committed: u64
+    ) -> bool {
+        node.committed = committed;
+        transition {
+            _ -> true
+        }
+    }
+    machine failed(
+    ) -> bool
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+// One synchronous round starts with the sender's own vote or log copy.
+// Each reachable peer contributes at most one positive response.
+data Round {
+    sender: Node;
+    source: u64;
+    election: bool;
+    replies: u64;
+    highest_term: u64;
+}
+
+machine connected(
+    split: bool,
+    source: u64,
+    peer: u64
+) -> bool {
+    (!split || (source < 2 && peer < 2) || (source >= 2 && peer >= 2))
+}
+
+machine deliver(
+    peer: @mutable Node,
+    round: @Round
+) -> bool
+    terminates?
+    crashes? Trap
+{
+    transition round.election {
+        true -> request_vote(peer, @round.sender, round.sender.voted_for),
+        false -> append_entries(peer, @round.sender)
+    }
+}
+
+machine broadcast(
+    cluster: @mutable Cluster,
+    round: @mutable Round,
+    peer: u64
+)
+    terminates?
+    crashes? Trap
+{
+    transition {
+        peer >= 5 -> done(),
+        peer != round.source && connected(cluster.split, round.source, peer) -> send(cluster, round, peer),
+        _ -> broadcast(cluster, round, peer + 1)
+    }
+    machine send(
+        cluster: @mutable Cluster,
+        round: @mutable Round,
+        peer: u64
+    )
+        requires peer < 5
+        terminates?
+        crashes? Trap
+    {
+        let accepted: bool = deliver(@mutable cluster.nodes[peer], round);
+        record(round, accepted, cluster.nodes[peer].term);
+        transition {
+            _ -> broadcast(cluster, round, peer + 1)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine record(
+    round: @mutable Round,
+    accepted: bool,
+    term: u64
+)
+    crashes? Trap
+{
+    transition {
+        term > round.highest_term -> newer(round, term),
+        !accepted -> done(),
+        round.replies < 5 -> count(round),
+        _ -> failed()
+    }
+    machine newer(
+        round: @mutable Round,
+        term: u64
+    ) {
+        round.highest_term = term;
+    }
+    machine count(
+        round: @mutable Round
+    )
+        requires round.replies < 5
+    {
+        round.replies = round.replies + 1;
+    }
+    machine done() {
+    }
+    machine failed()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine start(
+    node: @mutable Node,
+    identity: u64
+)
+    crashes? Trap
+{
+    transition node.term < 18446744073709551615 {
+        true -> campaign(node, identity, node.term + 1),
+        false -> failed()
+    }
+    machine campaign(
+        node: @mutable Node,
+        identity: u64,
+        term: u64
+    ) {
+        node.term = term;
+        node.role = Role::Candidate;
+        node.voted_for = identity;
+    }
+    machine failed()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine finish(
+    node: @mutable Node,
+    round: @Round
+)
+    crashes? Trap
+{
+    observe(node, round.highest_term);
+    let term: u64 = last_term(node);
+    transition {
+        node.term != round.sender.term || round.replies < 3 -> done(),
+        round.election -> elect(node),
+        term == node.term && node.last > node.committed -> commit(node),
+        _ -> done()
+    }
+    machine elect(
+        node: @mutable Node
+    ) {
+        node.role = Role::Leader;
+    }
+    machine commit(
+        node: @mutable Node
+    ) {
+        node.committed = node.last;
+    }
+    machine done() {
+    }
+}
+
+public machine run_round(
+    cluster: @mutable Cluster,
+    source: u64,
+    election: bool
+) -> u64
+    requires source < 5
+    terminates?
+    crashes? Trap
+{
+    transition election {
+        true -> timeout(cluster, source),
+        false -> replicate(cluster, source)
+    }
+    machine timeout(
+        cluster: @mutable Cluster,
+        source: u64
+    ) -> u64
+        requires source < 5
+        terminates?
+        crashes? Trap
+    {
+        start(@mutable cluster.nodes[source], source + 1);
+        transition {
+            _ -> collect(cluster, source, true)
+        }
+    }
+    machine replicate(
+        cluster: @mutable Cluster,
+        source: u64
+    ) -> u64
+        requires source < 5
+        terminates?
+        crashes? Trap
+    {
+        check(is_leader(@cluster.nodes[source]));
+        transition {
+            _ -> collect(cluster, source, false)
+        }
+    }
+    machine collect(
+        cluster: @mutable Cluster,
+        source: u64,
+        election: bool
+    ) -> u64
+        requires source < 5
+        terminates?
+        crashes? Trap
+    {
+        mutable round: Round = Round {
+            sender: cluster.nodes[source],
+            source: source,
+            election: election,
+            replies: 1,
+            highest_term: cluster.nodes[source].term
+        };
+        broadcast(cluster, @mutable round, 0);
+        finish(@mutable cluster.nodes[source], @round);
+        transition {
+            _ -> round.replies
+        }
+    }
+}
