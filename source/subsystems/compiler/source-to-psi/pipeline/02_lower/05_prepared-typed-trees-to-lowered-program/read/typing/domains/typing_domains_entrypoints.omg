@@ -51,6 +51,42 @@ public machine check_scalar_domain_cast(
     |dom|::check_scalar_domain_cast(before_carrier, after_carrier, before_domains, after_ids, after_is_policy)
 }
 
+public machine domain_set_contains_slice(
+    domains: @[u64],
+    domain_count: u64,
+    domain_id: u64
+) -> bool {
+    |dom|::domain_set_contains_slice(domains, domain_count, domain_id)
+}
+
+public machine domain_set_insert_into(
+    domains: @mutable [u64],
+    domain_count: u64,
+    domain_id: u64
+) -> |dom|::DomainSliceResult {
+    |dom|::domain_set_insert_into(domains, domain_count, domain_id)
+}
+
+public machine add_refinement_chain_into(
+    nodes: @[|dom|::DomainTheoryNode],
+    start_index: u64,
+    domains: @mutable [u64],
+    initial_count: u64
+) -> |dom|::DomainSliceResult {
+    |dom|::add_refinement_chain_into(nodes, start_index, domains, initial_count)
+}
+
+public machine check_scalar_domain_cast_slice(
+    before_carrier: u64,
+    after_carrier: u64,
+    before_domains: @[u64],
+    before_count: u64,
+    after_ids: @[u64],
+    after_is_policy: @[bool]
+) -> u64 {
+    |dom|::check_scalar_domain_cast_slice(before_carrier, after_carrier, before_domains, before_count, after_ids, after_is_policy)
+}
+
 // --- type_parameters.omg ---
 
 public machine can_check_implementation_parameter(
