@@ -2458,3 +2458,148 @@ public machine test_image_macho_cases(
     with_macho_bufs::<test_zero_page_sha256_fast_path_and_non_zero_fallback>();
     with_macho_bufs::<test_wired_all_image_macho_entrypoints>();
 }
+
+data ExportTrieSliceTestBufs {
+    pool: [u8; 1320];
+    entries: [|mexp|::ExportEntry; 220];
+    nodes: [|mexp|::TrieNode; 1200];
+    edges: [|mexp|::TrieEdge; 1200];
+    offsets: [u64; 1200];
+    next_offsets: [u64; 1200];
+    sorted_edges: [|mexp|::TrieEdge; 255];
+    trie_out: [u8; 9000];
+    visited: [bool; 9000];
+    stack_off: [u64; 1200];
+    stack_prefix_len: [u64; 1200];
+    extents: [|mexp|::TrieExtent; 1200];
+    first_bytes: [bool; 256];
+}
+
+public machine test_macho_export_trie_unbounded_slices(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    mutable st: ExportTrieSliceTestBufs;
+    fill_220_exports(@mutable st.pool[..], @mutable st.entries[..], 0u64);
+
+    // 220 six-byte names create 1 + 9 + 220 + 880 = 1110 trie nodes (> 1024 legacy cap)
+    // and > 6000 encoded bytes (> 4096 legacy cap).
+    let legacy_enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(@st.pool[..], @st.entries[..], @mutable bufs.trie_scratch, @mutable st.trie_out[..]);
+    assert_true(legacy_enc.status == |mexp|::EXPORT_ERR_CAPACITY && legacy_enc.bytes_written == 0u64);
+
+    let slice_enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie_slice(
+        @st.pool[..],
+        @st.entries[..],
+        @mutable st.nodes[..],
+        @mutable st.edges[..],
+        @mutable st.offsets[..],
+        @mutable st.next_offsets[..],
+        @mutable st.sorted_edges[..],
+        @mutable st.trie_out[..]
+    );
+    assert_true(slice_enc.status == |mexp|::EXPORT_OK && slice_enc.bytes_written > |mexp|::EXPORT_TRIE_MAX_BYTES && slice_enc.bytes_written <= 9000u64);
+
+    // Legacy 4096-byte validator refuses the >4096-byte trie; slice validator succeeds over 1110 nodes & O(N log N) extent sort.
+    let trie_len: u64 = slice_enc.bytes_written;
+    let legacy_val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@st.trie_out[0u64..trie_len], @mutable bufs.val_scratch);
+    assert_true(legacy_val.status == |mexp|::EXPORT_ERR_CAPACITY);
+
+    let slice_val: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure_slice(
+        @st.trie_out[0u64..trie_len],
+        @mutable st.visited[..],
+        @mutable st.stack_off[..],
+        @mutable st.stack_prefix_len[..],
+        @mutable st.extents[..],
+        @mutable st.first_bytes[..]
+    );
+    assert_true(slice_val.status == |mexp|::EXPORT_OK && slice_val.terminal_count == 220u64);
+
+    // Fail-closed undersized scratch checks for both encoder and validator.
+    assert_true(|mexp|::encode_export_trie_slice(
+        @st.pool[..],
+        @st.entries[..],
+        @mutable st.nodes[0u64..1109u64],
+        @mutable st.edges[..],
+        @mutable st.offsets[..],
+        @mutable st.next_offsets[..],
+        @mutable st.sorted_edges[..],
+        @mutable st.trie_out[..]
+    ).status == |mexp|::EXPORT_ERR_CAPACITY);
+    assert_true(|mexp|::encode_export_trie_slice(
+        @st.pool[..],
+        @st.entries[..],
+        @mutable st.nodes[..],
+        @mutable st.edges[0u64..1108u64],
+        @mutable st.offsets[..],
+        @mutable st.next_offsets[..],
+        @mutable st.sorted_edges[..],
+        @mutable st.trie_out[..]
+    ).status == |mexp|::EXPORT_ERR_CAPACITY);
+    assert_true(|mexp|::encode_export_trie_slice(
+        @st.pool[..],
+        @st.entries[..],
+        @mutable st.nodes[..],
+        @mutable st.edges[..],
+        @mutable st.offsets[..],
+        @mutable st.next_offsets[..],
+        @mutable st.sorted_edges[0u64..254u64],
+        @mutable st.trie_out[..]
+    ).status == |mexp|::EXPORT_ERR_CAPACITY);
+
+    assert_true(|mexp|::validate_export_trie_structure_slice(
+        @st.trie_out[0u64..trie_len],
+        @mutable st.visited[0u64..(trie_len - 1u64)],
+        @mutable st.stack_off[..],
+        @mutable st.stack_prefix_len[..],
+        @mutable st.extents[..],
+        @mutable st.first_bytes[..]
+    ).status == |mexp|::EXPORT_ERR_CAPACITY);
+    assert_true(|mexp|::validate_export_trie_structure_slice(
+        @st.trie_out[0u64..trie_len],
+        @mutable st.visited[..],
+        @mutable st.stack_off[..],
+        @mutable st.stack_prefix_len[..],
+        @mutable st.extents[0u64..1109u64],
+        @mutable st.first_bytes[..]
+    ).status == |mexp|::EXPORT_ERR_CAPACITY);
+    assert_true(|mexp|::validate_export_trie_structure_slice(
+        @st.trie_out[0u64..trie_len],
+        @mutable st.visited[..],
+        @mutable st.stack_off[..],
+        @mutable st.stack_prefix_len[..],
+        @mutable st.extents[..],
+        @mutable st.first_bytes[0u64..255u64]
+    ).status == |mexp|::EXPORT_ERR_CAPACITY);
+
+    machine fill_220_exports(
+        pool: @mutable [u8],
+        dst: @mutable [|mexp|::ExportEntry],
+        idx: u64
+    )
+        requires pool.length == 1320u64 && dst.length == 220u64 && idx <= 220u64
+        terminates by 220u64 - idx
+    {
+        match idx < 220u64 {
+            true -> {
+                // Reverse order to exercise edge & extent heapsorts.
+                let rev: u64 = 219u64 - idx;
+                let base: u64 = idx * 6u64;
+                pool[base] = (65u64 + (rev / 26u64)) as u8;
+                pool[base + 1u64] = (65u64 + (rev % 26u64)) as u8;
+                pool[base + 2u64] = 48u8;
+                pool[base + 3u64] = 49u8;
+                pool[base + 4u64] = 50u8;
+                pool[base + 5u64] = 51u8;
+                dst[idx] = |mexp|::ExportEntry {
+                    name_start: base,
+                    name_len: 6u64,
+                    address: 0x10000u64 + rev * 16u64
+                };
+                fill_220_exports(pool, dst, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
