@@ -1,0 +1,174 @@
+// Static provider candidates belong to the closed applications that made it
+// into this module. Join on requirement symbols before translating either ID.
+// Matches attach_provider_contracts and the static conformance publisher.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/provider_candidates.omg as candidates;
+use production/storage_types.omg as storage;
+use production/machine_order.omg as order;
+
+public machine publish(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    numbering: |order|::Numbering,
+    applications: @[u32],
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    let count: u64 = program.boundary_provider_selection_count;
+    let n: u64 = input.boundary_machine_count;
+    transition {
+        input.candidate_count != 0 -> false,
+        count == 0 -> true,
+        count > program.boundary_provider_selections.length || n > applications.length || n > input.boundary_machines.length -> false,
+        _ -> {
+            mutable by_member: [u32; |symbols|::MAX_SYMBOLS];
+            index_selections(program, @program.boundary_provider_selections[..count], @mutable by_member[..], 0) && emit(
+                program,
+                resolved,
+                typed,
+                numbering,
+                @applications[..n],
+                @by_member[..],
+                input,
+                0
+            )
+        }
+    }
+}
+
+machine index_selections(
+    program: @|ir|::LoweredProgram,
+    selections: @[|ir|::BoundaryProviderSelection],
+    by_member: @mutable [u32],
+    i: u64
+) -> bool
+    requires i <= selections.length
+    terminates by selections.length - i
+{
+    transition i == selections.length {
+        true -> true,
+        false -> {
+            let row: |ir|::BoundaryProviderSelection = selections[i];
+            let member: u64 = row.requirement_member as u64;
+            let machine_id: u64 = row.provider_machine as u64;
+            transition {
+                member == 0 || member > by_member.length || by_member[member - 1] != 0 -> false,
+                machine_id == 0 || row.provider_machine > program.machine_count || machine_id > program.machine_requirement.length -> false,
+                program.machine_requirement[machine_id - 1] != row.requirement_member -> false,
+                _ -> {
+                    by_member[member - 1] = row.provider_machine;
+                    index_selections(program, selections, by_member, i + 1)
+                }
+            }
+        }
+    }
+}
+
+// Walk the emitted order, so unused methods contribute no row and repeated
+// calls to the same boundary share exactly one candidate.
+machine emit(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    numbering: |order|::Numbering,
+    applications: @[u32],
+    by_member: @[u32],
+    input: @mutable |codec|::CanonicalPublishInput,
+    i: u64
+) -> bool
+    requires i <= applications.length
+    terminates by applications.length - i
+{
+    transition i == applications.length {
+        true -> true,
+        false -> {
+            let id: u64 = applications[i] as u64;
+            let slot: u64 = id -| 1;
+            transition {
+                id == 0 || id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
+                _ -> {
+                    let app: |types|::BoundaryApplication = typed.boundary_applications[slot];
+                    let member: u64 = app.symbol as u64;
+                    transition {
+                        member == 0 || member > by_member.length -> false,
+                        _ -> {
+                            let body: u64 = by_member[member - 1] as u64;
+                            let machine_slot: u64 = body -| 1;
+                            let emitted: bool = match {
+                                body == 0 -> true,
+                                machine_slot >= program.machines.length -> false,
+                                _ -> append(resolved, typed, app, program.machines[machine_slot].sym_id, i + 1, |order|::published(numbering, body), input)
+                            };
+                            transition emitted {
+                                false -> false,
+                                true -> emit(program, resolved, typed, numbering, applications, by_member, input, i + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    app: |types|::BoundaryApplication,
+    implementation: u32,
+    boundary: u64,
+    candidate: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    let index: u64 = input.candidate_count;
+    let member: u64 = (app.symbol as u64) -| 1;
+    let body: u64 = (implementation as u64) -| 1;
+    transition {
+        app.receiver != 0 || app.member_arguments != 0 || app.signature == 0 || app.signature != |types|::boundary_signature(typed, app.symbol) -> false,
+        implementation == 0 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> false,
+        member >= typed.boundary_owner.length || member >= resolved.symbol_name.length || body >= resolved.symbol_name.length -> false,
+        typed.sym_types[body] != app.signature || resolved.symbol_name[member] != resolved.symbol_name[body] -> false,
+        index >= input.candidates.length || candidate == 0 || candidate > input.machine_count -> false,
+        _ -> {
+            let owner: u32 = typed.boundary_owner[member];
+            let provider: u32 = resolved.symbol_parent[body];
+            let slot: u64 = (provider as u64) -| 1;
+            transition {
+                provider == 0 || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE -> false,
+                _ -> {
+                    // These source names are distinct from the qualified callable
+                    // and requirement identities assigned by the module interner.
+                    let service: |storage|::Name = |storage|::push_name(resolved, owner, "", input);
+                    let requirement: |storage|::Name = |storage|::push_name(resolved, app.symbol, "::", input);
+                    let prefix: @[u8] = "side_table::provider::";
+                    let declaration: |storage|::Name = |storage|::push_name(resolved, provider, prefix, input);
+                    let method: |storage|::Name = |storage|::push_name(resolved, implementation, "::", input);
+                    transition {
+                        service.len == 0 || requirement.len == 0 || declaration.len <= prefix.length || method.len == 0 -> false,
+                        _ -> {
+                            mutable row: |candidates|::Candidate;
+                            row.boundary = boundary;
+                            row.candidate = candidate;
+                            row.application.start = service.start;
+                            row.application.len = service.len;
+                            row.source_requirement.start = service.start;
+                            row.source_requirement.len = service.len +| requirement.len;
+                            row.declaration.start = declaration.start;
+                            row.declaration.len = declaration.len;
+                            row.provider.start = declaration.start +| prefix.length;
+                            row.provider.len = declaration.len - prefix.length;
+                            row.source_candidate.start = row.provider.start;
+                            row.source_candidate.len = row.provider.len +| method.len;
+                            input.candidates[index] = row;
+                            input.candidate_count = index + 1;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
