@@ -85,61 +85,163 @@ public machine collect_established_stores_with_scratch(
 ) -> |cb|::OptU64
     requires access_count <= accesses.length
 {
-    let est_res: |cb|::OptU64 = collect_establishing(accesses, 0u64, access_count, definition_inst, establishing, 0u64);
-    match !est_res.some {
+    let est_raw: |cb|::OptU64 = collect_establishing(accesses, 0u64, access_count, definition_inst, establishing, 0u64);
+    match !est_raw.some || est_raw.value > establishing.length {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
-        false ->
-            match est_res.value == 0u64 {
+        false -> {
+            let est_count: u64 = sort_and_dedup_op(establishing, est_raw.value);
+            match est_count == 0u64 {
                 true -> |cb|::OptU64 { some: true, value: 0u64 },
-                _ -> collect_writes(accesses, 0u64, access_count, establishing, est_res.value, out_stores, 0u64)
-            }
-    }
-
-    machine insert_op_place(
-        buf: @mutable [OpPlace],
-        len: u64,
-        val: OpPlace
-    ) -> |cb|::OptU64
-        requires len <= buf.length
-        ensures result.value <= buf.length
-    {
-        match contains_op_place(buf, 0u64, len, len, val) {
-            true -> |cb|::OptU64 { some: true, value: len },
-            _ ->
-                match len >= buf.length {
-                    true -> |cb|::OptU64 { some: false, value: len },
-                    _ -> {
-                        insert_sorted_op(buf, len, val);
-                        |cb|::OptU64 { some: true, value: len + 1u64 }
+                _ -> {
+                    let wr_raw: |cb|::OptU64 = collect_writes(accesses, 0u64, access_count, @establishing[..], est_count, out_stores, 0u64);
+                    match wr_raw.some && wr_raw.value <= out_stores.length {
+                        false -> wr_raw,
+                        true -> |cb|::OptU64 {
+                                some: true,
+                                value: sort_and_dedup_u32(out_stores, wr_raw.value)
+                            }
                     }
                 }
+            }
         }
     }
 
-    machine insert_sorted_op(
-        buf: @mutable [OpPlace],
-        pos: u64,
-        val: OpPlace
-    )
-        requires pos < buf.length
-        terminates by pos
+    machine is_strictly_sorted_op(
+        buf: @[OpPlace],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= buf.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
     {
-        transition pos > 0u64 {
+        transition idx < len {
+            true ->
+                match op_place_less(buf[idx - 1u64], buf[idx]) {
+                    true -> is_strictly_sorted_op(buf, len, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine sift_down_op(
+        buf: @mutable [OpPlace],
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= buf.length && root < heap_len
+        terminates by fuel
+    {
+        match fuel > 0u64 && root <= 4611686018427387903u64 {
             true -> {
-                let prev: OpPlace = buf[pos - 1u64];
-                match op_place_less(val, prev) {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
                     true -> {
-                        buf[pos] = prev;
-                        insert_sorted_op(buf, pos - 1u64, val)
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len && op_place_less(buf[left], buf[right]) {
+                            true -> right,
+                            _ -> left
+                        };
+                        match op_place_less(buf[root], buf[largest]) {
+                            true -> {
+                                let tmp: OpPlace = buf[root];
+                                buf[root] = buf[largest];
+                                buf[largest] = tmp;
+                                sift_down_op(buf, largest, heap_len, fuel - 1u64)
+                            },
+                            _ -> {}
+                        }
                     },
-                    _ -> {
-                        buf[pos] = val;
-                    }
+                    _ -> {}
                 }
             },
+            _ -> {}
+        }
+    }
+
+    machine heapify_op(
+        buf: @mutable [OpPlace],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= buf.length && remaining <= len
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
             _ -> {
-                buf[0u64] = val;
+                let root: u64 = remaining - 1u64;
+                sift_down_op(buf, root, len, 64u64);
+                heapify_op(buf, len, root)
             }
+        }
+    }
+
+    machine drain_heap_op(
+        buf: @mutable [OpPlace],
+        heap_len: u64
+    )
+        requires heap_len <= buf.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            _ -> {
+                let last: u64 = heap_len - 1u64;
+                let max_elem: OpPlace = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = max_elem;
+                sift_down_op(buf, 0u64, last, 64u64);
+                drain_heap_op(buf, last)
+            }
+        }
+    }
+
+    machine dedup_sorted_op(
+        buf: @mutable [OpPlace],
+        len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
+        ensures result <= len
+        terminates by len - read_idx
+    {
+        transition read_idx < len {
+            true -> {
+                let cur: OpPlace = buf[read_idx];
+                match !op_place_eq(buf[write_idx - 1u64], cur) {
+                    true -> {
+                        buf[write_idx] = cur;
+                        dedup_sorted_op(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    },
+                    _ -> dedup_sorted_op(buf, len, read_idx + 1u64, write_idx)
+                }
+            },
+            _ -> write_idx
+        }
+    }
+
+    machine sort_and_dedup_op(
+        buf: @mutable [OpPlace],
+        len: u64
+    ) -> u64
+        requires len <= buf.length
+        ensures result <= len
+    {
+        transition len <= 1u64 {
+            true -> len,
+            _ ->
+                match is_strictly_sorted_op(@buf[..], len, 1u64) {
+                    true -> len,
+                    _ -> {
+                        heapify_op(buf, len, len / 2u64);
+                        drain_heap_op(buf, len);
+                        dedup_sorted_op(buf, len, 1u64, 1u64)
+                    }
+                }
         }
     }
 
@@ -187,10 +289,26 @@ public machine collect_established_stores_with_scratch(
                 let row: MemoryAccessRow = accesses[i];
                 match row.has_operation_origin && row.role == ROLE_ADDRESS_LOCAL && row.instruction_id == definition_inst {
                     true -> {
-                        let ins: |cb|::OptU64 = insert_op_place(establishing, len, OpPlace { operation_id: row.operation_id, place_id: row.place_id });
-                        match ins.some {
-                            false -> ins,
-                            true -> collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, ins.value)
+                        let val: OpPlace = OpPlace { operation_id: row.operation_id, place_id: row.place_id };
+                        match len < establishing.length {
+                            true -> {
+                                establishing[len] = val;
+                                collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, len + 1u64)
+                            },
+                            false -> {
+                                let compacted: u64 = sort_and_dedup_op(establishing, len);
+                                match compacted < establishing.length {
+                                    true -> {
+                                        establishing[compacted] = val;
+                                        collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, compacted + 1u64)
+                                    },
+                                    false ->
+                                        match contains_op_place(@establishing[..], 0u64, compacted, 64u64, val) {
+                                            true -> collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, compacted),
+                                            false -> |cb|::OptU64 { some: false, value: compacted }
+                                        }
+                                }
+                            }
                         }
                     },
                     _ -> collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, len)
@@ -200,30 +318,142 @@ public machine collect_established_stores_with_scratch(
         }
     }
 
-    machine insert_sorted_u32(
-        buf: @mutable [u32],
-        pos: u64,
-        val: u32
-    )
-        requires pos < buf.length
-        terminates by pos
+    machine is_strictly_sorted_u32(
+        buf: @[u32],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= buf.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
     {
-        transition pos > 0u64 {
+        transition idx < len {
+            true ->
+                match buf[idx - 1u64] < buf[idx] {
+                    true -> is_strictly_sorted_u32(buf, len, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine sift_down_u32(
+        buf: @mutable [u32],
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= buf.length && root < heap_len
+        terminates by fuel
+    {
+        match fuel > 0u64 && root <= 4611686018427387903u64 {
             true -> {
-                let prev: u32 = buf[pos - 1u64];
-                match prev > val {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
                     true -> {
-                        buf[pos] = prev;
-                        insert_sorted_u32(buf, pos - 1u64, val)
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len && buf[right] > buf[left] {
+                            true -> right,
+                            _ -> left
+                        };
+                        match buf[largest] > buf[root] {
+                            true -> {
+                                let tmp: u32 = buf[root];
+                                buf[root] = buf[largest];
+                                buf[largest] = tmp;
+                                sift_down_u32(buf, largest, heap_len, fuel - 1u64)
+                            },
+                            _ -> {}
+                        }
                     },
-                    _ -> {
-                        buf[pos] = val;
-                    }
+                    _ -> {}
                 }
             },
+            _ -> {}
+        }
+    }
+
+    machine heapify_u32(
+        buf: @mutable [u32],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= buf.length && remaining <= len
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
             _ -> {
-                buf[0u64] = val;
+                let root: u64 = remaining - 1u64;
+                sift_down_u32(buf, root, len, 64u64);
+                heapify_u32(buf, len, root)
             }
+        }
+    }
+
+    machine drain_heap_u32(
+        buf: @mutable [u32],
+        heap_len: u64
+    )
+        requires heap_len <= buf.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            _ -> {
+                let last: u64 = heap_len - 1u64;
+                let max_elem: u32 = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = max_elem;
+                sift_down_u32(buf, 0u64, last, 64u64);
+                drain_heap_u32(buf, last)
+            }
+        }
+    }
+
+    machine dedup_sorted_u32(
+        buf: @mutable [u32],
+        len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
+        ensures result <= len
+        terminates by len - read_idx
+    {
+        transition read_idx < len {
+            true -> {
+                let cur: u32 = buf[read_idx];
+                match cur != buf[write_idx - 1u64] {
+                    true -> {
+                        buf[write_idx] = cur;
+                        dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    },
+                    _ -> dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx)
+                }
+            },
+            _ -> write_idx
+        }
+    }
+
+    machine sort_and_dedup_u32(
+        buf: @mutable [u32],
+        len: u64
+    ) -> u64
+        requires len <= buf.length
+        ensures result <= len
+    {
+        transition len <= 1u64 {
+            true -> len,
+            _ ->
+                match is_strictly_sorted_u32(@buf[..], len, 1u64) {
+                    true -> len,
+                    _ -> {
+                        heapify_u32(buf, len, len / 2u64);
+                        drain_heap_u32(buf, len);
+                        dedup_sorted_u32(buf, len, 1u64, 1u64)
+                    }
+                }
         }
     }
 
@@ -237,6 +467,7 @@ public machine collect_established_stores_with_scratch(
         written: u64
     ) -> |cb|::OptU64
         requires n <= accesses.length && i <= n && est_count <= establishing.length && written <= out_stores.length
+        ensures result.value <= out_stores.length
         terminates by n - i
     {
         transition i < n {
@@ -246,21 +477,30 @@ public machine collect_established_stores_with_scratch(
                     establishing,
                     0u64,
                     est_count,
-                    est_count,
+                    64u64,
                     OpPlace { operation_id: row.operation_id, place_id: row.place_id }
                 );
                 match hit {
                     true ->
-                        match contains_u32(out_stores, written, row.instruction_id) {
-                            true -> collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, written),
-                            _ ->
-                                match written >= out_stores.length {
-                                    true -> |cb|::OptU64 { some: false, value: written },
-                                    _ -> {
-                                        insert_sorted_u32(out_stores, written, row.instruction_id);
-                                        collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, written + 1u64)
-                                    }
+                        match written < out_stores.length {
+                            true -> {
+                                out_stores[written] = row.instruction_id;
+                                collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, written + 1u64)
+                            },
+                            false -> {
+                                let compacted: u64 = sort_and_dedup_u32(out_stores, written);
+                                match compacted < out_stores.length {
+                                    true -> {
+                                        out_stores[compacted] = row.instruction_id;
+                                        collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, compacted + 1u64)
+                                    },
+                                    false ->
+                                        match contains_u32(@out_stores[..], compacted, row.instruction_id) {
+                                            true -> collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, compacted),
+                                            false -> |cb|::OptU64 { some: false, value: compacted }
+                                        }
                                 }
+                            }
                         },
                     _ -> collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, written)
                 }
@@ -291,7 +531,7 @@ public machine contains_u32(
 ) -> bool
     requires count <= sorted.length
 {
-    bsearch(sorted, 0u64, count, count, target)
+    bsearch(sorted, 0u64, count, 64u64, target)
 
     machine bsearch(
         sorted: @[u32],

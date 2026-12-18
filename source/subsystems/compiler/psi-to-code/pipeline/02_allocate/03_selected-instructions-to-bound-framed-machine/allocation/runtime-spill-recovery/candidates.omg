@@ -236,32 +236,151 @@ public machine collect_sorted_neighbors(
 ) -> |cb|::OptU64
     requires pair_count <= interference.length
 {
-    scan_pairs(interference, 0u64, pair_count, reg_id, out_neighbors, 0u64)
+    let raw: |cb|::OptU64 = scan_pairs(interference, 0u64, pair_count, reg_id, out_neighbors, 0u64);
+    match raw.some && raw.value <= out_neighbors.length {
+        false -> raw,
+        true -> |cb|::OptU64 {
+                some: true,
+                value: sort_and_dedup_u32(out_neighbors, raw.value)
+            }
+    }
 
-    machine insert_sorted(
-        buf: @mutable [u32],
-        pos: u64,
-        val: u32
-    )
-        requires pos < buf.length
-        terminates by pos
+    machine is_strictly_sorted_u32(
+        buf: @[u32],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= buf.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
     {
-        transition pos > 0u64 {
+        transition idx < len {
+            true ->
+                match buf[idx - 1u64] < buf[idx] {
+                    true -> is_strictly_sorted_u32(buf, len, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine sift_down_u32(
+        buf: @mutable [u32],
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= buf.length && root < heap_len
+        terminates by fuel
+    {
+        match fuel > 0u64 && root <= 4611686018427387903u64 {
             true -> {
-                let prev: u32 = buf[pos - 1u64];
-                match prev > val {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                match left < heap_len {
                     true -> {
-                        buf[pos] = prev;
-                        insert_sorted(buf, pos - 1u64, val)
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len && buf[right] > buf[left] {
+                            true -> right,
+                            _ -> left
+                        };
+                        match buf[largest] > buf[root] {
+                            true -> {
+                                let tmp: u32 = buf[root];
+                                buf[root] = buf[largest];
+                                buf[largest] = tmp;
+                                sift_down_u32(buf, largest, heap_len, fuel - 1u64)
+                            },
+                            _ -> {}
+                        }
                     },
-                    _ -> {
-                        buf[pos] = val;
-                    }
+                    _ -> {}
                 }
             },
+            _ -> {}
+        }
+    }
+
+    machine heapify_u32(
+        buf: @mutable [u32],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= buf.length && remaining <= len
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
             _ -> {
-                buf[0u64] = val;
+                let root: u64 = remaining - 1u64;
+                sift_down_u32(buf, root, len, 64u64);
+                heapify_u32(buf, len, root)
             }
+        }
+    }
+
+    machine drain_heap_u32(
+        buf: @mutable [u32],
+        heap_len: u64
+    )
+        requires heap_len <= buf.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            _ -> {
+                let last: u64 = heap_len - 1u64;
+                let max_elem: u32 = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = max_elem;
+                sift_down_u32(buf, 0u64, last, 64u64);
+                drain_heap_u32(buf, last)
+            }
+        }
+    }
+
+    machine dedup_sorted_u32(
+        buf: @mutable [u32],
+        len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= len
+        ensures result <= len
+        terminates by len - read_idx
+    {
+        transition read_idx < len {
+            true -> {
+                let cur: u32 = buf[read_idx];
+                match cur != buf[write_idx - 1u64] {
+                    true -> {
+                        buf[write_idx] = cur;
+                        dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    },
+                    _ -> dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx)
+                }
+            },
+            _ -> write_idx
+        }
+    }
+
+    machine sort_and_dedup_u32(
+        buf: @mutable [u32],
+        len: u64
+    ) -> u64
+        requires len <= buf.length
+        ensures result <= len
+    {
+        transition len <= 1u64 {
+            true -> len,
+            _ ->
+                match is_strictly_sorted_u32(@buf[..], len, 1u64) {
+                    true -> len,
+                    _ -> {
+                        heapify_u32(buf, len, len / 2u64);
+                        drain_heap_u32(buf, len);
+                        dedup_sorted_u32(buf, len, 1u64, 1u64)
+                    }
+                }
         }
     }
 
@@ -301,6 +420,7 @@ public machine collect_sorted_neighbors(
         written: u64
     ) -> |cb|::OptU64
         requires pair_count <= interference.length && i <= pair_count && written <= out_neighbors.length
+        ensures result.value <= out_neighbors.length
         terminates by pair_count - i
     {
         transition i < pair_count {
@@ -314,16 +434,25 @@ public machine collect_sorted_neighbors(
                             true -> p.higher,
                             _ -> p.lower
                         };
-                        match contains_u32_sorted(@out_neighbors[..], 0u64, written, written, neighbor) {
-                            true -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written),
-                            false ->
-                                match written >= out_neighbors.length {
-                                    true -> |cb|::OptU64 { some: false, value: written },
-                                    _ -> {
-                                        insert_sorted(out_neighbors, written, neighbor);
-                                        scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written + 1u64)
-                                    }
+                        match written < out_neighbors.length {
+                            true -> {
+                                out_neighbors[written] = neighbor;
+                                scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written + 1u64)
+                            },
+                            false -> {
+                                let compacted: u64 = sort_and_dedup_u32(out_neighbors, written);
+                                match compacted < out_neighbors.length {
+                                    true -> {
+                                        out_neighbors[compacted] = neighbor;
+                                        scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, compacted + 1u64)
+                                    },
+                                    false ->
+                                        match contains_u32_sorted(@out_neighbors[..], 0u64, compacted, 64u64, neighbor) {
+                                            true -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, compacted),
+                                            false -> |cb|::OptU64 { some: false, value: compacted }
+                                        }
                                 }
+                            }
                         }
                     },
                     _ -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written)
