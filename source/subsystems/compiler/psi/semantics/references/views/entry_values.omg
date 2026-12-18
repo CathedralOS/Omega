@@ -126,39 +126,36 @@ machine is_sorted_quals(
 machine sift_down_qual(
     quals: @mutable [u32],
     heap_count: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_count <= quals.length
     requires root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < quals.length {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < quals.length {
-                        true ->
-                            match quals[left_child] < quals[right_child] {
-                                true -> right_child,
-                                false -> left_child
-                            },
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match quals[left_child] < quals[right_child] {
+                        true -> right_child,
                         false -> left_child
-                    };
-                    match quals[root_index] < quals[best_child] {
-                        true -> {
-                            let saved: u32 = quals[root_index];
-                            quals[root_index] = quals[best_child];
-                            quals[best_child] = saved;
-                            sift_down_qual(quals, heap_count, best_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && quals[root_index] < quals[best_child] {
+                true -> {
+                    let saved: u32 = quals[root_index];
+                    quals[root_index] = quals[best_child];
+                    quals[best_child] = saved;
+                    sift_down_qual(quals, heap_count, best_child)
+                },
+                false -> {}
             }
         }
     }
@@ -177,7 +174,7 @@ machine heapify_quals(
         true -> {},
         false -> {
             let root_index: u64 = next_cursor - 1u64;
-            sift_down_qual(quals, qual_count, root_index, 64u64);
+            sift_down_qual(quals, qual_count, root_index);
             heapify_quals(quals, qual_count, root_index)
         }
     }
@@ -197,7 +194,7 @@ machine extract_quals(
             let saved: u32 = quals[0u64];
             quals[0u64] = quals[last_index];
             quals[last_index] = saved;
-            sift_down_qual(quals, last_index, 0u64, 64u64);
+            sift_down_qual(quals, last_index, 0u64);
             extract_quals(quals, last_index)
         }
     }
