@@ -401,16 +401,37 @@ pub(crate) fn export_directory_bytes(
         )
         .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
     }
-    let mut order: Vec<usize> = (0..exports.len()).collect();
-    if !order.is_sorted_by(|&left, &right| exports[left].name <= exports[right].name) {
-        order.sort_unstable_by(|&left, &right| exports[left].name.cmp(&exports[right].name));
+    enum ExportOrder {
+        Identity(usize),
+        Sorted(Vec<usize>),
     }
-    let commitments: Option<Vec<&[u8; 32]>> = if exports.len() <= 1
+    impl ExportOrder {
+        fn len(&self) -> usize {
+            match self {
+                Self::Identity(len) => *len,
+                Self::Sorted(indices) => indices.len(),
+            }
+        }
+        fn index_at(&self, position: usize) -> usize {
+            match self {
+                Self::Identity(_) => position,
+                Self::Sorted(indices) => indices[position],
+            }
+        }
+    }
+    let order = if exports.windows(2).all(|pair| pair[0].name <= pair[1].name) {
+        ExportOrder::Identity(exports.len())
+    } else {
+        let mut indices: Vec<usize> = (0..exports.len()).collect();
+        indices.sort_unstable_by(|&left, &right| exports[left].name.cmp(&exports[right].name));
+        ExportOrder::Sorted(indices)
+    };
+    let has_duplicate_commitment = if exports.len() <= 1
         || exports
             .windows(2)
             .all(|pair| pair[0].slot_commitment < pair[1].slot_commitment)
     {
-        None
+        false
     } else {
         let mut sorted: Vec<&[u8; 32]> = exports
             .iter()
@@ -419,24 +440,21 @@ pub(crate) fn export_directory_bytes(
         if !sorted.is_sorted() {
             sorted.sort_unstable();
         }
-        sorted
-            .windows(2)
-            .any(|pair| pair[0] == pair[1])
-            .then_some(sorted)
+        sorted.windows(2).any(|pair| pair[0] == pair[1])
     };
-    for (position, &index) in order.iter().enumerate() {
+    if has_duplicate_commitment {
+        return Err(Diagnostic::error(
+            "shared component has absent, duplicate or invalid export custody",
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+    }
+    for position in 0..order.len() {
+        let index = order.index_at(position);
         let export = &exports[index];
-        let duplicate_commitment = commitments.as_ref().is_some_and(|sorted| {
-            let commitment_pos = sorted.partition_point(|&entry| entry < &export.slot_commitment);
-            sorted
-                .get(commitment_pos + 1)
-                .is_some_and(|&next| next == &export.slot_commitment)
-        });
         if export.name.is_empty()
             || export.name.contains(&0)
             || export.slot_commitment == [0; 32]
-            || (position > 0 && exports[order[position - 1]].name == export.name)
-            || duplicate_commitment
+            || (position > 0 && exports[order.index_at(position - 1)].name == export.name)
             || !image.symbol_table.symbols.is_valid(export.symbol)
         {
             return Err(Diagnostic::error(
@@ -473,7 +491,8 @@ pub(crate) fn export_directory_bytes(
         Vec::with_capacity(strings_at + total_name_bytes + COMPONENT_DIRECTORY_NAME.len());
     bytes.resize(strings_at, 0);
 
-    for (sorted, &index) in order.iter().enumerate() {
+    for sorted in 0..order.len() {
+        let index = order.index_at(sorted);
         let name_offset = bytes.len();
         bytes.extend_from_slice(&exports[index].name);
         bytes.push(0);
