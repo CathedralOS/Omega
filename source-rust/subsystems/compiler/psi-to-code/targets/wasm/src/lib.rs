@@ -4,6 +4,8 @@
 pub mod atomics;
 pub mod cfg;
 pub mod codec;
+#[cfg(test)]
+mod compact_tests;
 pub mod component;
 pub mod emit;
 pub(crate) mod id_table;
