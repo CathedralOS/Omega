@@ -183,11 +183,9 @@ machine prepare_roots(
         true -> {
             let declarations: bool = declares(phase);
             let root: |parser|::Root = roots.items[index];
+            let whole_page: bool = phase in Pass::Declarations || phase in Pass::Bodies;
             match root {
-                _ if phase in Pass::Constants && !(root in |parser|::Root::Constant) -> {},
-                _ if phase in Pass::Machines && !(root in |parser|::Root::Machine) -> {},
-                _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
-                |parser|::Root::Machine { declaration } -> {
+                |parser|::Root::Machine { declaration } if whole_page || phase in Pass::Machines || phase in Pass::Requested -> {
                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
                     match {
                         |rside|::body_deferred(resolved, sym) -> {},
@@ -200,15 +198,14 @@ machine prepare_roots(
                         }
                     }
                 },
-                |parser|::Root::Conformance { declaration } -> {
+                |parser|::Root::Conformance { declaration } if whole_page || phase in Pass::Requested -> {
                     let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONFORMANCE, prepared);
                     match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
                         true -> prepare_conformance_members(roots, resolved, typed, declaration.members, owner, phase, 0, prepared),
                         false -> {}
                     };
                 },
-                _ if phase in Pass::Requested -> {},
-                |parser|::Root::Data { item } ->
+                |parser|::Root::Data { item } if whole_page || phase in Pass::Records ->
                     match item {
                         |records|::DataItem::Definition { definition } -> {
                             let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
@@ -223,39 +220,26 @@ machine prepare_roots(
                         },
                         _ -> {}
                     },
-                |parser|::Root::Measure { declaration } -> {
+                |parser|::Root::Measure { declaration } if phase in Pass::Bodies -> {
                     // Bind computed calls after every machine header is available.
-                    match !declarations {
-                        true -> {
-                            let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_MEASURE, prepared);
-                            |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
-                        },
-                        false -> {}
-                    }
+                    let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_MEASURE, prepared);
+                    |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
                 },
-                |parser|::Root::Constant { declaration } ->
-                    match phase in Pass::Constants {
-                        true -> {
-                            let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
-                            |stage04_prepare|::prepare_constant(@roots.tables, resolved, typed, declaration.initializer, symbol, initializers, prepared);
-                        },
-                        false -> {}
-                    },
-                |parser|::Root::Domain { declaration } ->
-                    match declarations {
-                        true -> {},
-                        false ->
-                            |stage04_prepare|::prepare_predicates(
-                                lookup(resolved, symbols, index, |rside|::KIND_DOMAIN, prepared),
-                                @roots.tables,
-                                resolved,
-                                typed,
-                                declaration.requires_facts,
-                                declaration.index_arguments.count > 0,
-                                prepared
-                            )
-                    },
-                |parser|::Root::Trait { declaration } ->
+                |parser|::Root::Constant { declaration } if phase in Pass::Constants -> {
+                    let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
+                    |stage04_prepare|::prepare_constant(@roots.tables, resolved, typed, declaration.initializer, symbol, initializers, prepared);
+                },
+                |parser|::Root::Domain { declaration } if phase in Pass::Bodies ->
+                    |stage04_prepare|::prepare_predicates(
+                        lookup(resolved, symbols, index, |rside|::KIND_DOMAIN, prepared),
+                        @roots.tables,
+                        resolved,
+                        typed,
+                        declaration.requires_facts,
+                        declaration.index_arguments.count > 0,
+                        prepared
+                    ),
+                |parser|::Root::Trait { declaration } if whole_page ->
                     match declaration.is_boundary {
                         true -> {
                             let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
