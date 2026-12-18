@@ -2,7 +2,7 @@ use {psi_semantics}/scalars/default_integer_layouts.omg as pc_90;
 use {psi_access_capabilities}/capabilities.omg as pc_00;
 use {psi_access_extents}/extents.omg as pc_01;
 use {psi_access_policies}/fields.omg as pc_02;
-use {psi_validated_placements}/access_fields.omg as pc_03;
+use {psi_validated_placements}/access/access_fields.omg as pc_03;
 use {psi_artifact_authorization}/selection_questions.omg as pc_04;
 use {psi_callable_encoding_catalogs}/catalogs.omg as pc_05;
 use {psi_callable_encoding_evidence_signatures}/evidence.omg as pc_06;

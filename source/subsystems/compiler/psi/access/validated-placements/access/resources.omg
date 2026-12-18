@@ -3,7 +3,7 @@
 // validation & coalescing, O(log R) stable supply checks, profile restriction, and
 // run relocation verification.
 
-use access_fields.omg as af;
+use access/access_fields.omg as af;
 
 const LOCAL_U64_MAX: u64 = 18446744073709551615u64;
 
