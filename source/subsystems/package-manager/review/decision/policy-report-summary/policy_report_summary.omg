@@ -796,42 +796,35 @@ machine copy_u64_slice(
 
 machine sift_down_u64(
     items: @mutable [u64],
-    root: u64,
-    end: u64,
-    steps_left: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires end <= items.length && root < end
-    terminates by steps_left
+    requires heap_size <= items.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition steps_left > 0u64 && root < 9223372036854775807u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match items[right_child] > items[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && items[largest_child] > items[root_index] {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_l: u64 = match items[left] > items[root] {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end && best_l < end {
-                        true ->
-                            match items[right] > items[best_l] {
-                                true -> right,
-                                false -> best_l
-                            },
-                        false -> best_l
-                    };
-                    match best != root && best < end {
-                        false -> {},
-                        true -> {
-                            let tmp: u64 = items[root];
-                            items[root] = items[best];
-                            items[best] = tmp;
-                            sift_down_u64(items, best, end, steps_left - 1u64)
-                        }
-                    }
+                    let saved_item: u64 = items[root_index];
+                    items[root_index] = items[largest_child];
+                    items[largest_child] = saved_item;
+                    sift_down_u64(items, largest_child, heap_size)
                 }
             }
         }
@@ -849,29 +842,29 @@ machine build_heap_u64(
     transition remaining > 0u64 {
         false -> {},
         true -> {
-            let root: u64 = remaining - 1u64;
-            sift_down_u64(items, root, len, len);
-            build_heap_u64(items, len, root)
+            let root_index: u64 = remaining - 1u64;
+            sift_down_u64(items, root_index, len);
+            build_heap_u64(items, len, root_index)
         }
     }
 }
 
 machine drain_heap_u64(
     items: @mutable [u64],
-    end: u64
+    heap_size: u64
 )
-    requires end <= items.length
-    terminates by end
+    requires heap_size <= items.length
+    terminates by heap_size
 {
-    transition end > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last: u64 = end - 1u64;
-            let tmp: u64 = items[0u64];
-            items[0u64] = items[last];
-            items[last] = tmp;
-            sift_down_u64(items, 0u64, last, last);
-            drain_heap_u64(items, last)
+            let last_index: u64 = heap_size - 1u64;
+            let saved_item: u64 = items[0u64];
+            items[0u64] = items[last_index];
+            items[last_index] = saved_item;
+            sift_down_u64(items, 0u64, last_index);
+            drain_heap_u64(items, last_index)
         }
     }
 }
