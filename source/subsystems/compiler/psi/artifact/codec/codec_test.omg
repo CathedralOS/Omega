@@ -10082,6 +10082,52 @@ public machine test_conditional_requires_ensures_soundness(
         ..
     };
     bufs.input.machine_count = 2u64;
+    // The caller owns result obligation 1, followed by the two call requirements.
+    bufs.input.ops[1].requirements.first = 2;
+    bufs.input.ops[1].requirements.count = 2;
+    // Only an unconditional machine may be an entry. Supply both arguments
+    // from a single constant and check the two call edges independently.
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 3 };
+    let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "main");
+    bufs.input.args[2] = 2;
+    bufs.input.args[3] = 2;
+    bufs.input.arg_count = 4;
+    bufs.input.ops[2] = |scalar|::ScalarOperation {
+        id: 1,
+        result: |scalar|::ScalarValue { id: 2, scalar_type: u64_ty },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 50,
+        ..
+    };
+    bufs.input.ops[3] = bufs.input.ops[1];
+    bufs.input.ops[3].id = 2;
+    bufs.input.ops[3].result.id = 3;
+    bufs.input.ops[3].callee = 2;
+    bufs.input.ops[3].argument_start = 2;
+    bufs.input.ops[3].requirements.first = 1;
+    bufs.input.op_count = 4;
+    bufs.input.blocks.rows[2] = |scalar|::ScalarBlock {
+        id: 1,
+        first_op: 2,
+        op_count: 2,
+        exit: |scalar|::ScalarExit::Return { edge: 1, value: 3 },
+        ..
+    };
+    bufs.input.blocks.count = 3;
+    bufs.input.machines[2] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(34),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 3,
+        name_start: main_name,
+        name_len: 4,
+        first_param: 4,
+        first_block: 2,
+        block_count: 1,
+        entry_block: 1,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: u64_ty },
+        ..
+    };
+    bufs.input.machine_count = 3;
     let sum_pub: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let sum_len: u64 = sum_pub.written;
     require_ok(sum_pub.ok && sum_len > 35u64 && sum_len <= bufs.artifact.length);
@@ -10099,6 +10145,23 @@ public machine test_conditional_requires_ensures_soundness(
     require_ok(sum_mod.status == 0u8 && sum_mod.failed_section == |catalog|::SECTION_NONE && sum_mod.next == sum_sem_len);
     require_ok(sum_tables.machines[0].contract.requires_count == 2u64 && sum_tables.machines[0].contract.ensures_count == 1u64);
     require_ok(sum_tables.machines[1].contract.requires_count == 2u64 && sum_tables.machines[1].contract.ensures_count == 1u64);
+
+    // The callee has only a result obligation. On the wire, both the
+    // declaration and the call must carry enough information to prove probe.
+    let linked: |si|::Inspection = |si|::read_with_arguments(
+        @bufs.artifact[..sum_len],
+        |cm|::default_load_limits(),
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..]
+    );
+    require_ok(
+        match linked {
+            |si|::Inspection::Program { summary } -> summary.count == 3 && summary.machines[1].body.result_bound.range.hi == 100,
+            _ -> false
+        }
+    );
+    require_ok(bufs.operations[1].result_interval.valid && bufs.operations[1].result_interval.hi == 100);
 
     // Negative twin 1a: unproved `ensures result <= 99` even with `requires a <= 50 && b <= 50` must be refused.
     bufs.input.contract_ensures[0].right_literal = 99i128;

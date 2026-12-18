@@ -2844,57 +2844,12 @@ machine crash_promise(
     flag.ok && flag.value <= 1
 }
 
-// MachineContract::ensures in callable-encoding/src/contracts.rs. Retain
-// only a single result comparison. The caller checks its actual witness.
+// All result clauses constrain the same declared binder. Intersect them
+// once so every return and every caller sees the whole contract.
 public data ResultBound [copy] {
-    equal: bool;
     present: bool;
-    upper: bool;
-    strict: bool;
-    limit: u64;
-}
-
-machine bound_term(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    result: ScalarValue,
-    first: bool,
-    bound: @mutable ResultBound
-) -> bool {
-    let single: bool = count_is(bytes, pos, 1);
-    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-    let literal: bool = tag.value == 3;
-    transition {
-        !single || !tag.ok || (tag.value != 1 && !literal) -> false,
-        !first && literal != bound.upper -> false,
-        !literal -> {
-            match first {
-                true -> {
-                    bound.upper = true;
-                },
-                false -> {}
-            };
-            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-            let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
-            pos.offset = reader.offset;
-            id.ok && id.value == result.id && ty.status == |err|::CODEC_OK && same_type(admitted_type(ty.value), result.scalar_type)
-        },
-        _ -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-            let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
-            mutable value: |integers|::IntegerValue;
-            transition {
-                ty.status != |err|::CODEC_OK || !same_type(admitted_type(ty.value), result.scalar_type) -> false,
-                |integers|::read_value(@mutable reader, bytes, @mutable value) != |err|::CODEC_OK || !|integers|::admits(ty.value, value) -> false,
-                _ -> {
-                    pos.offset = reader.offset;
-                    bound.limit = value.low;
-                    true
-                }
-            }
-        }
-    }
+    count: u64;
+    range: |ranges|::ScalarInterval;
 }
 
 machine normal_clauses(
@@ -2904,35 +2859,45 @@ machine normal_clauses(
 ) -> bool {
     let clauses: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     let result: ScalarValue = body.result;
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(result.scalar_type);
     transition {
         !clauses.ok -> false,
         clauses.value == 0 -> true,
-        clauses.value != 1 || result.id == 0 || !fixed_integer(result.scalar_type) || result.scalar_type.signed || result.scalar_type.width > 64 -> false,
+        result.id == 0 || !full.valid -> false,
         _ -> {
-            let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            transition {
-                !obligation.ok || obligation.value != 1 || !count_is(bytes, pos, 1) -> false,
-                _ -> {
-                    let op: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-                    // Equal, LessThan or LessOrEqual. The first scalar term tag
-                    // selects the order and both terms must match it.
-                    transition {
-                        !op.ok || (op.value != 4 && op.value != 5 && op.value != 6) -> false,
-                        _ -> {
-                            body.result_bound = ResultBound {
-                                equal: op.value == 4,
-                                present: true,
-                                upper: false,
-                                strict: op.value == 5,
-                                limit: 0
-                            };
-                            bound_term(bytes, pos, result, true, @mutable body.result_bound) && bound_term(
-                                bytes,
-                                pos,
-                                result,
-                                false,
-                                @mutable body.result_bound
-                            )
+            body.result_bound = ResultBound { present: true, count: clauses.value as u64, range: full };
+            intersect(bytes, pos, result, @mutable body.result_bound, clauses.value as u64)
+        }
+    }
+
+    machine intersect(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        result: ScalarValue,
+        bound: @mutable ResultBound,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                let prop: |conditions|::Comparison = |conditions|::read(bytes, pos);
+                let upper: bool = prop.left.id == result.id && prop.right.id == 0;
+                let lower: bool = prop.right.id == result.id && prop.left.id == 0;
+                transition {
+                    !id.ok || id.value != (bound.count -| remaining) +| 1 -> false,
+                    prop.relation == 0 || prop.width != result.scalar_type.width || prop.signed != result.scalar_type.signed || (!upper && !lower) -> false,
+                    _ -> {
+                        let bits: u64 = match upper {
+                            true -> prop.right.bits,
+                            false -> prop.left.bits
+                        };
+                        bound.range = |ranges|::constrain(bound.range, prop.relation, upper, integer_literal(bits, prop.signed));
+                        transition bound.range.valid && bound.range.lo <= bound.range.hi {
+                            false -> false,
+                            true -> intersect(bytes, pos, result, bound, remaining - 1)
                         }
                     }
                 }
@@ -2941,48 +2906,59 @@ machine normal_clauses(
     }
 }
 
-machine proves_normal_bound(
+// A result binder is separate from the SSA value returned on each edge.
+// Every normal return must witness the entire declared range.
+public machine proves_normal_bound(
+    bytes: @[u8],
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
     params: @[ScalarValue],
     ops: @[ScalarOperation]
 ) -> bool {
-    let bound: ResultBound = body.result_bound;
     transition {
-        !bound.present -> true,
-        body.block_count != 1 || body.first_block >= table.rows.length || body.crash_mask != 0 || body.result.id != body.parameter_count +| 1 -> false,
+        !body.result_bound.present -> true,
+        body.block_count == 0 || body.first_block >= table.rows.length || body.block_count > table.rows.length - body.first_block -> false,
+        body.result.id != body.parameter_count +| 1 || body.parameter_count > params.length || body.operation_count > ops.length -> false,
         parameter_type(params, body.parameter_count, body.result.id).tag != 0 -> false,
-        _ -> {
-            let row: ScalarBlock = table.rows[body.first_block];
-            let returned: u64 = match row.exit {
-                ScalarExit::Return { value,.. } -> value,
-                _ -> 0
-            };
-            let ty: ScalarType = body.result.scalar_type;
-            transition {
-                row.id != body.entry_block || row.param_count != 0 || returned == 0 || returned == body.result.id -> false,
-                bound.equal && (!bound.upper || row.op_count == 0) -> false,
-                row.op_count == 0 -> {
-                    let endpoint: u64 = match bound.upper {
-                        true -> 18446744073709551615u64 >>((64u64 -| (ty.width as u64)) & 63u64),
-                        false -> 0
-                    };
-                    !bound.strict && bound.limit == endpoint && returned <= body.parameter_count && same_type(
-                        parameter_type(params, body.parameter_count, returned),
-                        ty
-                    )
-                },
-                row.op_count != 1 || row.first_op != 0 || ops.length == 0 -> false,
-                _ -> {
-                    let op: ScalarOperation = ops[0];
-                    transition {
-                        op.kind != INTEGER_CONSTANT || op.obligation != 0 || op.constant_high != 0 || op.result.id != returned || !same_type(op.result.scalar_type, ty) ->
-                            false,
-                        bound.equal -> op.constant == bound.limit,
-                        op.constant == bound.limit -> !bound.strict,
-                        bound.upper -> op.constant < bound.limit,
-                        _ -> bound.limit < op.constant
-                    }
+        _ ->
+            returns(
+                bytes,
+                body,
+                @table.rows[body.first_block..body.first_block + body.block_count],
+                @params[..body.parameter_count],
+                @ops[..body.operation_count],
+                0,
+                false
+            )
+    }
+
+    machine returns(
+        bytes: @[u8],
+        body: @ScalarBodyResult,
+        rows: @[ScalarBlock],
+        params: @[ScalarValue],
+        ops: @[ScalarOperation],
+        slot: u64,
+        witnessed: bool
+    ) -> bool
+        requires slot <= rows.length
+        terminates by rows.length - slot
+    {
+        transition slot == rows.length {
+            true -> witnessed,
+            false -> {
+                let row: ScalarBlock = rows[slot];
+                transition row.exit {
+                    ScalarExit::Return { value,.. } -> {
+                        let actual: |ranges|::ScalarInterval = operand_range(bytes, body.requirements, params, ops, value);
+                        let required: |ranges|::ScalarInterval = body.result_bound.range;
+                        transition {
+                            value == 0 || value == body.result.id || !actual.valid || !same_type(actual.ty, required.ty) -> false,
+                            actual.lo > actual.hi || actual.lo < required.lo || actual.hi > required.hi -> false,
+                            _ -> returns(bytes, body, rows, params, ops, slot + 1, true)
+                        }
+                    },
+                    _ -> returns(bytes, body, rows, params, ops, slot + 1, witnessed)
                 }
             }
         }
@@ -3763,7 +3739,6 @@ machine check_array_reads(
                     true
                 },
                 runtime.value == 0 -> true,
-                runtime.obligation >= body.first_call_obligation && runtime.obligation <= body.last_call_obligation -> false,
                 _ -> {
                     let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
                     ops[index].runtime_index.carrier = carrier;
@@ -4494,6 +4469,15 @@ machine valid_initializers(
     }
 }
 
+// Body proofs cannot borrow an ID belonging to a result guarantee or a
+// requirement of another invocation in the same machine.
+machine reserved_obligation(
+    body: @ScalarBodyResult,
+    id: u64
+) -> bool {
+    id != 0 && (id <= body.result_bound.count || (id >= body.first_call_obligation && id <= body.last_call_obligation))
+}
+
 machine valid_ops(
     locals: @|local_records|::Locals,
     table: @ScalarBlocks,
@@ -4513,7 +4497,7 @@ machine valid_ops(
         _ -> {
             let op: ScalarOperation = ops[index];
             transition {
-                op.obligation != 0 && op.obligation >= body.first_call_obligation && op.obligation <= body.last_call_obligation -> false,
+                reserved_obligation(body, op.obligation) || reserved_obligation(body, op.runtime_index.obligation) -> false,
                 known_op(ops, index, op.id) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.constant)) ->
                     false,
@@ -4747,6 +4731,13 @@ public machine read_for_target(
     );
     // Standalone clients do not link callee contracts.
     body.ok = body.ok && body.requirements.count == 0 && body.first_call_obligation == 0;
+    match body.ok && body.result_bound.present && body.parameter_count <= parameters.length && body.operation_count <= operations.length {
+        true -> {
+            standalone_ranges(bytes, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], 0);
+            body.ok = proves_normal_bound(bytes, @body, table, parameters, operations);
+        },
+        false -> {}
+    };
     body
 }
 
@@ -4816,14 +4807,9 @@ public machine read_with_records(
         locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable arrays, 0) -> body,
         !check_values(bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,
         tails.count != 0 && body.layout.parameters.span.count != 0 -> body,
-        body.result_bound.present && body.first_call_obligation == 1 -> body,
-        body.result_bound.present && (locals.count != 0 || !proves_normal_bound(@body, table, parameters, operations)) -> body,
+        body.first_call_obligation != 0 && body.first_call_obligation <= body.result_bound.count -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
-            match body.call_obligation_count != 0 {
-                true -> derive_call_ranges(bytes, body.requirements, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], 0),
-                false -> {}
-            };
             body.layout.array_storage = arrays.storage;
             body.tail_count = tails.count;
             body.ok = true;
@@ -5184,9 +5170,26 @@ machine argument_types(
 // The reader has checked SSA identity and dominance. Propagate only
 // unconditional facts. A block argument or an opaque call result cannot
 // inherit the interval of any one predecessor or possible target.
-machine derive_call_ranges(
+public machine result_interval(
     bytes: @[u8],
     caller: |conditions|::Conditions,
+    params: @[ScalarValue],
+    prior: @[ScalarOperation],
+    op: ScalarOperation
+) -> |ranges|::ScalarInterval {
+    let left: |ranges|::ScalarInterval = operand_range(bytes, caller, params, prior, op.left);
+    let right: |ranges|::ScalarInterval = operand_range(bytes, caller, params, prior, op.right);
+    let ty: ScalarType = op.result.scalar_type;
+    match {
+        op.kind == INTEGER_CONSTANT -> literal_range(op.constant, ty),
+        native_checked_integer(op.kind) -> |ranges|::structural(op.kind, 0, left, right, ty),
+        op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant <= 255 -> |ranges|::structural(op.kind, op.constant as u8, left, right, ty),
+        _ -> |ranges|::leaf(op, left, right)
+    }
+}
+
+machine standalone_ranges(
+    bytes: @[u8],
     params: @[ScalarValue],
     ops: @mutable [ScalarOperation],
     index: u64
@@ -5197,17 +5200,9 @@ machine derive_call_ranges(
     transition index < ops.length {
         false -> {},
         true -> {
-            let op: ScalarOperation = ops[index];
-            let left: |ranges|::ScalarInterval = operand_range(bytes, caller, params, @ops[..index], op.left);
-            let right: |ranges|::ScalarInterval = operand_range(bytes, caller, params, @ops[..index], op.right);
-            let ty: ScalarType = op.result.scalar_type;
-            ops[index].result_interval = match {
-                op.kind == INTEGER_CONSTANT -> literal_range(op.constant, ty),
-                native_checked_integer(op.kind) -> |ranges|::structural(op.kind, 0, left, right, ty),
-                op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant <= 255 -> |ranges|::structural(op.kind, op.constant as u8, left, right, ty),
-                _ -> |ranges|::leaf(op, left, right)
-            };
-            derive_call_ranges(bytes, caller, params, ops, index + 1)
+            let value: |ranges|::ScalarInterval = result_interval(bytes, |conditions|::Conditions { .. }, params, @ops[..index], ops[index]);
+            ops[index].result_interval = value;
+            standalone_ranges(bytes, params, ops, index + 1)
         }
     }
 }

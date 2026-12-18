@@ -1612,11 +1612,25 @@ public machine test_rust_ensures_result_bound()
     ).ok);
     let decoded: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
     require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
-    require_true(decoded.result_bound.upper && decoded.result_bound.limit == 4 && !decoded.result_bound.strict);
+    require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 4);
+    // Combine result <= 4 with 4 <= result, preserving two distinct
+    // obligation IDs. Neither a duplicate ID nor an empty interval is valid.
+    mutable pair: [u8; 527];
+    require_true(|bytes|::write_bytes(@mutable pair[..], 0, @encoded[..468]).ok);
+    pair[409] = 2;
+    require_true(|bytes|::write_bytes(@mutable pair[..], 468, @encoded[413..426]).ok);
+    require_true(|bytes|::write_bytes(@mutable pair[..], 481, @encoded[443..468]).ok);
+    require_true(|bytes|::write_bytes(@mutable pair[..], 506, @encoded[426..443]).ok);
+    require_true(!decode_row(2, @pair[..]).ok);
+    pair[468] = 2;
+    let both: |body|::ScalarBodyResult = decode_row(2, @pair[..]);
+    require_true(both.ok && both.result_bound.count == 2 && both.result_bound.range.lo == 4 && both.result_bound.range.hi == 4);
+    pair[490] = 5;
+    require_true(!decode_row(2, @pair[..]).ok);
     // Equal uses the same term order as LessOrEqual but an exact witness.
     encoded[425] = 4;
     let equal: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
-    require_true(equal.ok && equal.result_bound.equal);
+    require_true(equal.ok && equal.result_bound.range.lo == 4 && equal.result_bound.range.hi == 4);
     encoded[171] = 3;
     require_true(!decode_row(2, @encoded[..]).ok);
     encoded[425] = 6;
@@ -1694,7 +1708,7 @@ public machine test_rust_minimum_result_bound()
     ).ok);
     let decoded: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
     require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
-    require_true(!decoded.result_bound.upper && decoded.result_bound.limit == 0 && !decoded.result_bound.strict);
+    require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 255);
     // The bare formal does not establish a nonzero minimum.
     encoded[385] = 1;
     require_true(!decode_row(2, @encoded[..]).ok);
@@ -1743,7 +1757,7 @@ public machine test_rust_identity_result_bound()
     ).ok);
     let decoded: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
     require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
-    require_true(decoded.result_bound.upper && decoded.result_bound.limit == 255 && !decoded.result_bound.strict);
+    require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 255);
     // A returned parameter need not equal its maximum.
     encoded[375] = 4;
     require_true(!decode_row(2, @encoded[..]).ok);
