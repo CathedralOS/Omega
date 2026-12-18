@@ -55,6 +55,22 @@ public machine authority_validate_package_permission_custody(
     |pphr|::validate_package_permission_custody(rows)
 }
 
+public machine authority_validate_package_permission_custody_indexed_into(
+    rows: @[|pphr|::PermissionRow],
+    scratch: @mutable [|pphr|::PermissionRow]
+) -> u8 {
+    |pphr|::validate_package_permission_custody_indexed_into(rows, scratch)
+}
+
+public machine authority_validate_retained_package_permissions_indexed_into(
+    retained: @[|pphr|::PermissionRow],
+    accepted: @[|pphr|::PermissionRow],
+    ret_scratch: @mutable [|pphr|::PermissionRow],
+    acc_scratch: @mutable [|pphr|::PermissionRow]
+) -> u8 {
+    |pphr|::validate_retained_package_permissions_indexed_into(retained, accepted, ret_scratch, acc_scratch)
+}
+
 public machine authority_origin_selected_boundary(
 ) -> |rcpt|::TerminalAuthorityClosureLeafOrigin {
     |rcpt|::origin_selected_boundary()

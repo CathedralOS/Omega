@@ -694,16 +694,31 @@ public machine test_permission_policy_custody_and_retained_reentry(
     fill_perm_rows_48(@mutable sorted48[..], @mutable reversed48[..], 0u64);
 
     assert_true(|pphr|::validate_package_permission_custody(@sorted48[..]) == |pphr|::PERM_OK);
-    assert_true(|pphr|::validate_package_permission_custody_indexed_into(@sorted48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
-    assert_true(|pphr|::validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
-    assert_true(|pphr|::validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[0u64..47u64]) == |pphr|::PERM_SCRATCH_TOO_SMALL);
+    assert_true(|ep|::authority_validate_package_permission_custody_indexed_into(@sorted48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
+    assert_true(|ep|::authority_validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
+    assert_true(|ep|::authority_validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[0u64..47u64]) == |pphr|::PERM_SCRATCH_TOO_SMALL);
 
     assert_true(|pphr|::validate_retained_package_permissions(@sorted48[..], @sorted48[..]) == |pphr|::PERM_OK);
     assert_true(|pphr|::validate_retained_package_permissions(@reversed48[..], @sorted48[..]) == |pphr|::PERM_OK);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(@sorted48[..], @sorted48[..], @mutable ret_scratch[..], @mutable acc_scratch[..]) == |pphr|::PERM_OK);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(@reversed48[..], @sorted48[..], @mutable ret_scratch[..], @mutable acc_scratch[..]) == |pphr|::PERM_OK);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(@reversed48[..], @reversed48[..], @mutable ret_scratch[..], @mutable acc_scratch[..]) == |pphr|::PERM_OK);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
+    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+        @sorted48[..],
+        @sorted48[..],
+        @mutable ret_scratch[..],
+        @mutable acc_scratch[..]
+    ) == |pphr|::PERM_OK);
+    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+        @reversed48[..],
+        @sorted48[..],
+        @mutable ret_scratch[..],
+        @mutable acc_scratch[..]
+    ) == |pphr|::PERM_OK);
+    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+        @reversed48[..],
+        @reversed48[..],
+        @mutable ret_scratch[..],
+        @mutable acc_scratch[..]
+    ) == |pphr|::PERM_OK);
+    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
         @reversed48[..],
         @sorted48[..],
         @mutable ret_scratch[0u64..47u64],
@@ -713,11 +728,16 @@ public machine test_permission_policy_custody_and_retained_reentry(
     // Left-branch binary-search miss (schema/req strictly smaller than sorted48[0] and between rows).
     let left_miss: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 1u64, req_id: 5u64, disp_mask: 1u32 }];
     assert_true(|pphr|::validate_retained_package_permissions(@left_miss[..], @sorted48[..]) == |pphr|::PERM_MISSING_ACCEPTED);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(@left_miss[..], @sorted48[..], @mutable ret_scratch[..], @mutable acc_scratch[..]) == |pphr|::PERM_MISSING_ACCEPTED);
+    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+        @left_miss[..],
+        @sorted48[..],
+        @mutable ret_scratch[..],
+        @mutable acc_scratch[..]
+    ) == |pphr|::PERM_MISSING_ACCEPTED);
 
     // Unretained row fails closed on both sorted and indexed_into paths.
     assert_true(|pphr|::validate_retained_package_permissions(@sorted48[0u64..47u64], @sorted48[..]) == |pphr|::PERM_UNRETAINED_ACCEPTED);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
+    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
         @sorted48[0u64..47u64],
         @sorted48[..],
         @mutable ret_scratch[..],
@@ -728,14 +748,29 @@ public machine test_permission_policy_custody_and_retained_reentry(
     mutable altered48: [|pphr|::PermissionRow; 48] = sorted48;
     altered48[23u64].disp_mask = 999u32;
     assert_true(|pphr|::validate_retained_package_permissions(@altered48[..], @sorted48[..]) == |pphr|::PERM_ALTERED_DISP);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(@altered48[..], @sorted48[..], @mutable ret_scratch[..], @mutable acc_scratch[..]) == |pphr|::PERM_ALTERED_DISP);
+    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+        @altered48[..],
+        @sorted48[..],
+        @mutable ret_scratch[..],
+        @mutable acc_scratch[..]
+    ) == |pphr|::PERM_ALTERED_DISP);
 
     // Duplicate in unsorted 48-row input detected by heapsort path.
     mutable dup48: [|pphr|::PermissionRow; 48] = reversed48;
     dup48[30u64] = reversed48[5u64];
-    assert_true(|pphr|::validate_package_permission_custody_indexed_into(@dup48[..], @mutable ret_scratch[..]) == |pphr|::PERM_DUP_CUSTODY);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(@dup48[..], @sorted48[..], @mutable ret_scratch[..], @mutable acc_scratch[..]) == |pphr|::PERM_DUP_RETAINED);
-    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(@sorted48[..], @dup48[..], @mutable ret_scratch[..], @mutable acc_scratch[..]) == |pphr|::PERM_DUP_CUSTODY);
+    assert_true(|ep|::authority_validate_package_permission_custody_indexed_into(@dup48[..], @mutable ret_scratch[..]) == |pphr|::PERM_DUP_CUSTODY);
+    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+        @dup48[..],
+        @sorted48[..],
+        @mutable ret_scratch[..],
+        @mutable acc_scratch[..]
+    ) == |pphr|::PERM_DUP_RETAINED);
+    assert_true(|ep|::authority_validate_retained_package_permissions_indexed_into(
+        @sorted48[..],
+        @dup48[..],
+        @mutable ret_scratch[..],
+        @mutable acc_scratch[..]
+    ) == |pphr|::PERM_DUP_CUSTODY);
 
     let unused_dig: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
     assert_true(!|mech|::digest32_eq(@unused_dig, @|mech|::zero_digest32()));
