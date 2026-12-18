@@ -694,3 +694,226 @@ public machine test_unbounded_flat_sync_tables_past_16()
     let inc_full: |fst|::IncomingEdgeUpdateResult = |ep|::incoming_add_edge_slices(@mutable inc_rows[..], inc_len, 999u64);
     assert_true(!inc_full.ready_or_first && inc_full.next_len == 24u64);
 }
+
+public machine test_unbounded_visited_and_pending_coordinate_slices_past_caps()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+{
+    // 1. VisitedCoordinateSet slices past VISITED_COORD_MAX_ENTRIES=64 (80 unique coordinates in 160 slots).
+    mutable v_hashes: [u64; 80];
+    mutable v_entries: [|ccf|::VisitedCoordinateKey; 80];
+    mutable v_slots: [u64; 160];
+    let v_state: |ccf|::VisitedCoordinateInsertResult = insert_visited_slices_loop(
+        @mutable v_hashes[..],
+        @mutable v_entries[..],
+        @mutable v_slots[..],
+        0u64,
+        false,
+        0u64,
+        80u64
+    );
+    assert_true(v_state.next_entry_count == 80u64 && v_state.next_promoted);
+    verify_visited_slices_loop(@v_hashes[..], @v_entries[..], @v_slots[..], 80u64, true, 0u64, 80u64);
+    assert_true(!|ep|::visited_coordinate_set_contains_slices(@v_hashes[..], @v_entries[..], 80u64, @v_slots[..], true, make_visited_coord_key(999u64)));
+    // Negative twin: 81st distinct coordinate fails closed without mutating count.
+    let v_ovf: |ccf|::VisitedCoordinateInsertResult = |ep|::visited_coordinate_set_insert_slices(
+        @mutable v_hashes[..],
+        @mutable v_entries[..],
+        80u64,
+        @mutable v_slots[..],
+        true,
+        make_visited_coord_key(999u64)
+    );
+    assert_true(!v_ovf.inserted && v_ovf.next_entry_count == 80u64 && v_ovf.next_promoted);
+
+    // Negative twin: promotion with undersized slots slice (< 17) fails closed without mutating count/promoted.
+    mutable p_hashes: [u64; 20];
+    mutable p_entries: [|ccf|::VisitedCoordinateKey; 20];
+    mutable tiny_v_slots: [u64; 8];
+    let pre: |ccf|::VisitedCoordinateInsertResult = insert_visited_slices_loop(
+        @mutable p_hashes[..],
+        @mutable p_entries[..],
+        @mutable tiny_v_slots[..],
+        0u64,
+        false,
+        0u64,
+        16u64
+    );
+    assert_true(pre.next_entry_count == 16u64 && !pre.next_promoted);
+    let bad_promo: |ccf|::VisitedCoordinateInsertResult = |ep|::visited_coordinate_set_insert_slices(
+        @mutable p_hashes[..],
+        @mutable p_entries[..],
+        16u64,
+        @mutable tiny_v_slots[..],
+        false,
+        make_visited_coord_key(16u64)
+    );
+    assert_true(!bad_promo.inserted && bad_promo.next_entry_count == 16u64 && !bad_promo.next_promoted);
+
+    // 2. PendingCoordinateQueue slices past PENDING_COORD_SLOT_COUNT=32 (48 unique coordinates in 96 slots).
+    mutable h_keys: [|ccf|::VisitedCoordinateKey; 48];
+    mutable p_slots: [|ccf|::PendingCoordinateSlot; 96];
+    let pushed: |ccf|::PendingCoordinatePushResult = push_pending_descending_loop(@mutable h_keys[..], @mutable p_slots[..], 0u64, 0u64, 0u64, 48u64);
+    assert_true(pushed.ok && pushed.next_heap_len == 48u64 && pushed.next_occupied_count == 48u64);
+
+    // Joining an existing key at full heap capacity merges payload_mask in place without growing heap_len.
+    let join_res: |ccf|::PendingCoordinatePushResult = |ep|::pending_coordinate_queue_push_or_join_slices(
+        @mutable h_keys[..],
+        48u64,
+        @mutable p_slots[..],
+        48u64,
+        make_ordered_coord_key(0u64),
+        128u64
+    );
+    assert_true(join_res.ok && join_res.next_heap_len == 48u64 && join_res.next_occupied_count == 48u64);
+
+    // Negative twin: 49th distinct key fails closed without mutating lengths.
+    let p_ovf: |ccf|::PendingCoordinatePushResult = |ep|::pending_coordinate_queue_push_or_join_slices(
+        @mutable h_keys[..],
+        48u64,
+        @mutable p_slots[..],
+        48u64,
+        make_ordered_coord_key(999u64),
+        1u64
+    );
+    assert_true(!p_ovf.ok && p_ovf.next_heap_len == 48u64 && p_ovf.next_occupied_count == 48u64);
+
+    // Pop all 48 in exact min-heap order, checking backward-shift deletion and merged payload on key 0.
+    pop_pending_ordered_loop(@mutable h_keys[..], @mutable p_slots[..], 48u64, 48u64, 0u64, 48u64);
+    let empty_pop: |ccf|::PendingCoordinatePopSliceResult = |ep|::pending_coordinate_queue_pop_min_slices(@mutable h_keys[..], 0u64, @mutable p_slots[..], 0u64);
+    assert_true(!empty_pop.present && empty_pop.next_heap_len == 0u64 && empty_pop.next_occupied_count == 0u64);
+
+    machine make_ordered_coord_key(
+        rank: u64
+    ) -> |ccf|::VisitedCoordinateKey {
+        |ccf|::VisitedCoordinateKey {
+            head_frame: |ccf|::FramePos {
+                machine_id: 1u64,
+                block_rank: rank,
+                operation: 0u64,
+                cleanup: 0u64,
+                has_arm: false,
+                arm: 0u64,
+                has_arrival: false,
+                arrival: 0u64
+            },
+            stack_depth: 1u64,
+            step_tag: 0u64
+        }
+    }
+
+    machine insert_visited_slices_loop(
+        hashes: @mutable [u64],
+        entries: @mutable [|ccf|::VisitedCoordinateKey],
+        slots: @mutable [u64],
+        count: u64,
+        promoted: bool,
+        step: u64,
+        limit: u64
+    ) -> |ccf|::VisitedCoordinateInsertResult
+        requires step <= limit && limit <= 80u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> |ccf|::VisitedCoordinateInsertResult {
+                    inserted: true,
+                    next_entry_count: count,
+                    next_promoted: promoted
+                },
+            false -> {
+                let k: |ccf|::VisitedCoordinateKey = make_visited_coord_key(step);
+                let first: |ccf|::VisitedCoordinateInsertResult = |ep|::visited_coordinate_set_insert_slices(hashes, entries, count, slots, promoted, k);
+                assert_true(first.inserted && first.next_entry_count == step + 1u64);
+                let dup: |ccf|::VisitedCoordinateInsertResult = |ep|::visited_coordinate_set_insert_slices(
+                    hashes,
+                    entries,
+                    first.next_entry_count,
+                    slots,
+                    first.next_promoted,
+                    k
+                );
+                assert_true(!dup.inserted && dup.next_entry_count == first.next_entry_count);
+                insert_visited_slices_loop(hashes, entries, slots, dup.next_entry_count, dup.next_promoted, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine verify_visited_slices_loop(
+        hashes: @[u64],
+        entries: @[|ccf|::VisitedCoordinateKey],
+        slots: @[u64],
+        count: u64,
+        promoted: bool,
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 80u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> {},
+            false -> {
+                assert_true(|ep|::visited_coordinate_set_contains_slices(hashes, entries, count, slots, promoted, make_visited_coord_key(step)));
+                verify_visited_slices_loop(hashes, entries, slots, count, promoted, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine push_pending_descending_loop(
+        hkeys: @mutable [|ccf|::VisitedCoordinateKey],
+        stbl: @mutable [|ccf|::PendingCoordinateSlot],
+        hlen: u64,
+        occ: u64,
+        step: u64,
+        total: u64
+    ) -> |ccf|::PendingCoordinatePushResult
+        requires step <= total && total <= 48u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step == total {
+            true -> |ccf|::PendingCoordinatePushResult { ok: true, next_heap_len: hlen, next_occupied_count: occ },
+            false -> {
+                let rank: u64 = total - 1u64 - step;
+                let res: |ccf|::PendingCoordinatePushResult = |ep|::pending_coordinate_queue_push_or_join_slices(
+                    hkeys,
+                    hlen,
+                    stbl,
+                    occ,
+                    make_ordered_coord_key(rank),
+                    rank + 1u64
+                );
+                assert_true(res.ok && res.next_heap_len == step + 1u64 && res.next_occupied_count == step + 1u64);
+                push_pending_descending_loop(hkeys, stbl, res.next_heap_len, res.next_occupied_count, step + 1u64, total)
+            }
+        }
+    }
+
+    machine pop_pending_ordered_loop(
+        hkeys: @mutable [|ccf|::VisitedCoordinateKey],
+        stbl: @mutable [|ccf|::PendingCoordinateSlot],
+        hlen: u64,
+        occ: u64,
+        step: u64,
+        total: u64
+    )
+        requires step <= total && total <= 48u64
+        terminates by total - step
+        crashes? Trap
+    {
+        transition step == total {
+            true -> {},
+            false -> {
+                let pop: |ccf|::PendingCoordinatePopSliceResult = |ep|::pending_coordinate_queue_pop_min_slices(hkeys, hlen, stbl, occ);
+                let expected_mask: u64 = match step == 0u64 {
+                    true -> 129u64,
+                    false -> step + 1u64
+                };
+                assert_true(pop.present && pop.key.head_frame.block_rank == step && pop.payload_mask == expected_mask);
+                pop_pending_ordered_loop(hkeys, stbl, pop.next_heap_len, pop.next_occupied_count, step + 1u64, total)
+            }
+        }
+    }
+}
