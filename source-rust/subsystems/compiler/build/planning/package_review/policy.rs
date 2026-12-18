@@ -649,9 +649,10 @@ pub(super) fn project(
                     .is_none_or(|supplier| supplier == package)
         })
         .count();
-    let all_native_bindings_covered = projected_native.covered_boundaries.len()
-        >= target_policy_native_count
-        && projected_native.covered_boundaries.len() >= target_native_supply_count;
+    let covered_native_count =
+        projected_native.covered_boundaries.len() + projected_native.covered_unused_generic_count;
+    let all_native_bindings_covered = covered_native_count >= target_policy_native_count
+        && covered_native_count >= target_native_supply_count;
     let mut reached_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
     for body in &module.execution.unoptimized_behavior {
         for operation in &body.operations {
@@ -814,10 +815,6 @@ pub(super) fn project(
     // Fail closed on any inventory category that this side-table policy projection
     // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
     let unsupported = [
-        (
-            !bindings.unused_generic_imports.is_empty(),
-            "unused generic native binding declarations",
-        ),
         (!numeric.is_empty(), "target numeric bindings"),
         (!all_candidates_covered, "checked provider candidates"),
         (!all_selections_covered, "published provider selections"),
