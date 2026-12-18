@@ -227,6 +227,48 @@ public machine ab_target_literal_price(
     |slg|::target_literal_price(target_is_x86, bits)
 }
 
+public machine ab_prove_shared_literal_group_slice(
+    target_is_x86: bool,
+    original: @[|slg|::GroupInstRow],
+    premises: @[|slg|::GroupPremiseLiteral],
+    is_rewrite: bool,
+    before_bytes: u32,
+    after_bytes: u32,
+    retained: @[|slg|::GroupInstRow],
+    nodes: @mutable [|slg|::GroupTermNode],
+    input_regs: @mutable [u32],
+    input_words: @mutable [|slg|::GroupWord],
+    orig_regs: @mutable [u32],
+    orig_words: @mutable [|slg|::GroupWord],
+    placed_regs: @mutable [u32],
+    placed_words: @mutable [|slg|::GroupWord],
+    demand_regs: @mutable [u32],
+    demand_words: @mutable [|slg|::GroupWord],
+    members: @mutable [u32],
+    group_outputs: @mutable [u32]
+) -> |slg|::GroupProveResult {
+    |slg|::prove_shared_literal_group_slice(
+        target_is_x86,
+        original,
+        premises,
+        is_rewrite,
+        before_bytes,
+        after_bytes,
+        retained,
+        nodes,
+        input_regs,
+        input_words,
+        orig_regs,
+        orig_words,
+        placed_regs,
+        placed_words,
+        demand_regs,
+        demand_words,
+        members,
+        group_outputs
+    )
+}
+
 public machine ab_is_typed_scalar_single_def(
     registers: @[|sc|::ShiftRegisterInfo],
     reg_index: u64

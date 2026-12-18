@@ -9864,3 +9864,230 @@ public machine test_copy_transfer_replay_unbounded_slices(
         }
     }
 }
+
+public machine test_shared_literal_group_unbounded_slices(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 71 original rows (> GROUP_MAX_ITEMS=64) with 2 shared-literal premises (r1=1, r2=1),
+    // 73 orig/placed state entries, 71 external demands, and 71 shared group outputs.
+    let prems: [|slg|::GroupPremiseLiteral; 2] = [
+        |slg|::GroupPremiseLiteral { register_id: 1u32, bits: 1u64, is_direct_constant: false },
+        |slg|::GroupPremiseLiteral { register_id: 2u32, bits: 1u64, is_direct_constant: false }
+    ];
+    mutable orig: [|slg|::GroupInstRow; 71];
+    mutable ret: [|slg|::GroupInstRow; 71];
+    orig[0u64] = mk_group_inst(|slg|::GINST_MATERIALIZE_U64, 0u8, 0u32, 0u32, 10u32, 1u32, 1u64, 0u8, 5u32, false);
+    orig[1u64] = mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 1u32, 0u32, 11u32, 1u32, 0u64, 0u8, 3u32, false);
+    fill_group_orig(@mutable orig[..], 2u64);
+
+    ret[0u64] = mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 2u32, 0u32, 10u32, 0u32, 0u64, 0u8, 3u32, false);
+    fill_group_ret(@mutable ret[..], 1u64);
+
+    mutable nodes: [|slg|::GroupTermNode; 16];
+    mutable input_regs: [u32; 8];
+    mutable input_words: [|slg|::GroupWord; 8];
+    mutable orig_regs: [u32; 80];
+    mutable orig_words: [|slg|::GroupWord; 80];
+    mutable placed_regs: [u32; 80];
+    mutable placed_words: [|slg|::GroupWord; 80];
+    mutable demand_regs: [u32; 80];
+    mutable demand_words: [|slg|::GroupWord; 80];
+    mutable members: [u32; 8];
+    mutable group_outputs: [u32; 80];
+
+    let ok_res: |slg|::GroupProveResult = |abe|::ab_prove_shared_literal_group_slice(
+        true,
+        @orig[..],
+        @prems[..],
+        true,
+        215u32,
+        213u32,
+        @ret[..],
+        @mutable nodes[..],
+        @mutable input_regs[..],
+        @mutable input_words[..],
+        @mutable orig_regs[..],
+        @mutable orig_words[..],
+        @mutable placed_regs[..],
+        @mutable placed_words[..],
+        @mutable demand_regs[..],
+        @mutable demand_words[..],
+        @mutable members[..],
+        @mutable group_outputs[..]
+    );
+    require_true(ok_res.status == |slg|::GROUP_STATUS_OK);
+    require_true(ok_res.shared_bits == 1u64 && ok_res.member_count == 2u64 && ok_res.demand_count == 71u64);
+
+    // Negative twin 1: undersized input_regs (< 2 needed) fails closed.
+    let small_inp: |slg|::GroupProveResult = |slg|::prove_shared_literal_group_slice(
+        true,
+        @orig[..],
+        @prems[..],
+        true,
+        215u32,
+        213u32,
+        @ret[..],
+        @mutable nodes[..],
+        @mutable input_regs[0u64..1u64],
+        @mutable input_words[..],
+        @mutable orig_regs[..],
+        @mutable orig_words[..],
+        @mutable placed_regs[..],
+        @mutable placed_words[..],
+        @mutable demand_regs[..],
+        @mutable demand_words[..],
+        @mutable members[..],
+        @mutable group_outputs[..]
+    );
+    require_true(small_inp.status == |slg|::GROUP_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 2: undersized members (< 2 needed) fails closed.
+    let small_mem: |slg|::GroupProveResult = |slg|::prove_shared_literal_group_slice(
+        true,
+        @orig[..],
+        @prems[..],
+        true,
+        215u32,
+        213u32,
+        @ret[..],
+        @mutable nodes[..],
+        @mutable input_regs[..],
+        @mutable input_words[..],
+        @mutable orig_regs[..],
+        @mutable orig_words[..],
+        @mutable placed_regs[..],
+        @mutable placed_words[..],
+        @mutable demand_regs[..],
+        @mutable demand_words[..],
+        @mutable members[0u64..1u64],
+        @mutable group_outputs[..]
+    );
+    require_true(small_mem.status == |slg|::GROUP_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 3: undersized orig_regs (< 73 needed) fails closed.
+    let small_orig: |slg|::GroupProveResult = |slg|::prove_shared_literal_group_slice(
+        true,
+        @orig[..],
+        @prems[..],
+        true,
+        215u32,
+        213u32,
+        @ret[..],
+        @mutable nodes[..],
+        @mutable input_regs[..],
+        @mutable input_words[..],
+        @mutable orig_regs[0u64..70u64],
+        @mutable orig_words[..],
+        @mutable placed_regs[..],
+        @mutable placed_words[..],
+        @mutable demand_regs[..],
+        @mutable demand_words[..],
+        @mutable members[..],
+        @mutable group_outputs[..]
+    );
+    require_true(small_orig.status == |slg|::GROUP_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 4: undersized demand_regs (< 71 needed) fails closed.
+    let small_dem: |slg|::GroupProveResult = |slg|::prove_shared_literal_group_slice(
+        true,
+        @orig[..],
+        @prems[..],
+        true,
+        215u32,
+        213u32,
+        @ret[..],
+        @mutable nodes[..],
+        @mutable input_regs[..],
+        @mutable input_words[..],
+        @mutable orig_regs[..],
+        @mutable orig_words[..],
+        @mutable placed_regs[..],
+        @mutable placed_words[..],
+        @mutable demand_regs[0u64..70u64],
+        @mutable demand_words[..],
+        @mutable members[..],
+        @mutable group_outputs[..]
+    );
+    require_true(small_dem.status == |slg|::GROUP_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 5: undersized placed_regs (< 73 needed) fails closed.
+    let small_placed: |slg|::GroupProveResult = |slg|::prove_shared_literal_group_slice(
+        true,
+        @orig[..],
+        @prems[..],
+        true,
+        215u32,
+        213u32,
+        @ret[..],
+        @mutable nodes[..],
+        @mutable input_regs[..],
+        @mutable input_words[..],
+        @mutable orig_regs[..],
+        @mutable orig_words[..],
+        @mutable placed_regs[0u64..70u64],
+        @mutable placed_words[..],
+        @mutable demand_regs[..],
+        @mutable demand_words[..],
+        @mutable members[..],
+        @mutable group_outputs[..]
+    );
+    require_true(small_placed.status == |slg|::GROUP_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 6: undersized group_outputs (< 71 needed) fails closed.
+    let small_gout: |slg|::GroupProveResult = |slg|::prove_shared_literal_group_slice(
+        true,
+        @orig[..],
+        @prems[..],
+        true,
+        215u32,
+        213u32,
+        @ret[..],
+        @mutable nodes[..],
+        @mutable input_regs[..],
+        @mutable input_words[..],
+        @mutable orig_regs[..],
+        @mutable orig_words[..],
+        @mutable placed_regs[..],
+        @mutable placed_words[..],
+        @mutable demand_regs[..],
+        @mutable demand_words[..],
+        @mutable members[..],
+        @mutable group_outputs[0u64..70u64]
+    );
+    require_true(small_gout.status == |slg|::GROUP_STATUS_CAPACITY_EXCEEDED);
+
+    machine fill_group_orig(
+        out_orig: @mutable [|slg|::GroupInstRow],
+        idx: u64
+    )
+        requires out_orig.length == 71u64 && idx >= 2u64 && idx <= 71u64
+        terminates by 71u64 - idx
+    {
+        transition idx < 71u64 {
+            false -> {},
+            true -> {
+                out_orig[idx] = mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 2u32, 0u32, (10u64 + idx) as u32, 1u32, 0u64, 0u8, 3u32, false);
+                fill_group_orig(out_orig, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_group_ret(
+        out_ret: @mutable [|slg|::GroupInstRow],
+        idx: u64
+    )
+        requires out_ret.length == 71u64 && idx >= 1u64 && idx <= 71u64
+        terminates by 71u64 - idx
+    {
+        transition idx < 71u64 {
+            false -> {},
+            true -> {
+                out_ret[idx] = mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 10u32, 0u32, (10u64 + idx) as u32, 0u32, 0u64, 0u8, 3u32, false);
+                fill_group_ret(out_ret, idx + 1u64)
+            }
+        }
+    }
+}
