@@ -4,7 +4,7 @@
 
 use {block_promotion}/block_promotion.omg as bp;
 use {block_state}/block_state.omg as bs;
-use {cleanup}/cleanup_entrypoints.omg as cl_ep;
+use {cleanup}/cleanup.omg as cl_ep;
 use {slot_analysis}/slot_analysis.omg as sa;
 use {selected_address_cse}/same_block_cse.omg as addr_cse;
 use {selected_address_fold_and_state}/address_fold.omg as addr_fold;
