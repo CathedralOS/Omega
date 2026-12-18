@@ -3573,7 +3573,7 @@ machine translate_program(
                                                                     false -> {}
                                                                 };
                                                                 workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
-                                                                    package_key: custody.package_key,
+                                                                    package_key: |storage|::declaration_key(name_result, custody.package_key),
                                                                     declared_must_crash: routes.guaranteed,
                                                                     derived_termination: program.progress[machine_slot].derive_termination && !program.progress[machine_slot].may_diverge,
                                                                     promises: |canonical_publish|::ScalarPromises {

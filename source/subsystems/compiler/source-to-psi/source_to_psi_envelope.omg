@@ -1,3 +1,4 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/entry/test_entry.omg as tests;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
@@ -2035,9 +2036,7 @@ public machine publish_checked_cli_application(
                 !|views|::shared_byte_list(@workspace.typed.pool, workspace.lowered.locals[parameter].type_id) -> ApplicationPublication { .. },
                 !direct_application(@entries[..], @workspace.parsed.roots, workspace, 0) -> ApplicationPublication { .. },
                 _ -> {
-                    mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
-                    custody.requested_target_id = target as u32;
-                    custody.selection_target_id = target as u32;
+                    let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
                     let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
                         @workspace.resolved,
                         @workspace.typed,
@@ -2117,6 +2116,22 @@ public machine publish_checked_test(
     }
 }
 
+machine application_custody(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    target: u8
+) -> |stage07_canonical|::CanonicalPublicationCustody {
+    mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+    custody.requested_target_id = target as u32;
+    custody.selection_target_id = target as u32;
+    match resolved.has_file_selection && |provenance|::package_key_is_valid(resolved.product_package) {
+        true -> {
+            custody.package_key = resolved.product_package.digest;
+        },
+        false -> {}
+    };
+    custody
+}
+
 machine publish_direct(
     entries: @[|tests|::Entry],
     entry_name: @[u8],
@@ -2127,9 +2142,7 @@ machine publish_direct(
 ) -> ApplicationPublication
     crashes? Trap
 {
-    mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
-    custody.requested_target_id = target as u32;
-    custody.selection_target_id = target as u32;
+    let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
     transition entry_name.length > 0 && target != 0 && direct_application(entries, @workspace.parsed.roots, workspace, 0) {
         true -> {
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_for_entry(

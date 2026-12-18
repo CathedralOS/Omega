@@ -49,18 +49,18 @@ machine find(
     }
 }
 
-// Only files in the current Product instance have a retained logical
-// filename. Never attribute a toolchain or dependency service to this key.
+// A service and its requirements share the declaring file's package.
 machine service_name(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
-    key: @[u8; 32],
+    key: [u8; 32],
     input: @mutable |codec|::CanonicalPublishInput
 ) -> |storage|::Name {
     let path: |storage|::Name = |storage|::push_declaration_path(resolved, owner, input);
+    let package: [u8; 32] = |storage|::declaration_key(path, key);
     transition {
         !path.product_path -> path,
-        !|identities|::encode_service(input, path.start, key) -> |storage|::Name { .. },
+        !|identities|::encode_service(input, path.start, @package) -> |storage|::Name { .. },
         _ -> |storage|::Name { start: path.start, len: input.name_len -| path.start, .. }
     }
 }
@@ -79,7 +79,7 @@ machine service(
         existing != 0 -> existing,
         index >= catalog.owners.length || index >= input.services.length -> 0,
         _ -> {
-            let name: |storage|::Name = service_name(resolved, owner, @catalog.package_key, input);
+            let name: |storage|::Name = service_name(resolved, owner, catalog.package_key, input);
             transition name.len > 0 {
                 false -> 0,
                 true -> {
@@ -449,10 +449,11 @@ machine declare(
                 true -> |storage|::push_declaration_path(resolved, owner, input),
                 false -> |storage|::push_name(resolved, owner, prefix, input)
             };
+            let package: [u8; 32] = |storage|::declaration_key(root, catalog.package_key);
             let leaf: |storage|::Name = |storage|::push_name(resolved, member, "::", input);
             let name: u64 = match {
                 root.len == 0 || leaf.len == 0 -> |codec|::CANONICAL_MAX_NAMES,
-                root.product_path -> |identities|::encode_requirement(input, root.start, leaf.start, @catalog.package_key, order, scalars, structural),
+                root.product_path -> |identities|::encode_requirement(input, root.start, leaf.start, @package, order, scalars, structural),
                 row.member_arguments == |types|::TYPE_NONE -> root.start,
                 owner != resolved.selection_protocol -> |codec|::CANONICAL_MAX_NAMES,
                 _ -> |identities|::append_application(input, root.start +| prefix.length, leaf.start, scalars, structural)

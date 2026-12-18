@@ -1287,24 +1287,12 @@ public machine test_product_query_filenames_belong_to_the_same_package()
     files[1].has_package_identity = true;
     files[1].package_identity = files[0].package_identity;
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    mutable first: |resolve_batch|::ResolvedPage;
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    check(|resolve_batch|::resolve_imported_with_entry(
-        entry,
-        files[0],
-        @pages[0].parsed.roots,
-        bytes,
-        @pages[1..],
-        |sources|::SourceRoots { .. },
-        @imports[..],
-        @mutable first,
-        @mutable bindings[..],
-        @mutable symbols
-    ) in |resolve_batch|::ModuleResult::Complete);
+    check(resolve(entry, files[0], bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|provenance|::package_key_eq(symbols.product_package, files[0].package_identity));
     let scope: u32 = bindings[0].module_scope;
     let slot: u64 = (scope as u64) -| 1;
     check(scope > |side|::ROOT_SYMBOL && slot < symbols.module_filename.length);
@@ -1315,33 +1303,54 @@ public machine test_product_query_filenames_belong_to_the_same_package()
     // module's filename or let a foreign file take the entry's owner.
     pages[1].file.path = files[0].path;
     pages[1].file.package_identity.digest[0] = 18;
-    check(|resolve_batch|::resolve_imported_with_entry(
-        entry,
-        files[0],
-        @pages[0].parsed.roots,
-        bytes,
-        @pages[1..],
-        |sources|::SourceRoots { .. },
-        @imports[..],
-        @mutable first,
-        @mutable bindings[..],
-        @mutable symbols
-    ) in |resolve_batch|::ModuleResult::Complete);
+    check(resolve(entry, files[0], bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(!symbols.file_aliases[0].same_instance && bindings[0].module_scope == scope);
     check(symbols.module_filename[slot] == 0);
+    let imported: |side|::ModuleFile = |side|::declaration_file(@symbols, scope);
+    check(imported.filename == symbols.module_filename[0]);
+    check(|provenance|::package_key_eq(imported.package, pages[1].file.package_identity));
+    check(|provenance|::package_key_eq(symbols.product_package, files[0].package_identity));
 
     // Reintroducing the original key makes the duplicate path ambiguous.
     pages[1].file.package_identity = files[0].package_identity;
-    check(|resolve_batch|::resolve_imported_with_entry(
-        entry,
-        files[0],
-        @pages[0].parsed.roots,
-        bytes,
-        @pages[1..],
-        |sources|::SourceRoots { .. },
-        @imports[..],
-        @mutable first,
-        @mutable bindings[..],
-        @mutable symbols
-    ) in |resolve_batch|::ModuleResult::InvalidPage);
+    check(resolve(entry, files[0], bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    check(!|provenance|::package_key_is_valid(symbols.product_package));
+
+    // An anonymous batch reusing the table must not inherit the old key.
+    pages[1].file.path = files[1].path;
+    pages[1].file.has_package_identity = false;
+    files[0].has_package_identity = false;
+    check(resolve(entry, files[0], bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(!|provenance|::package_key_is_valid(symbols.product_package));
+    check(symbols.imported_file_count == 0);
+    files[0].has_package_identity = true;
+    files[0].package_identity = |provenance|::package_key_zero();
+    check(resolve(entry, files[0], bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    check(!|provenance|::package_key_is_valid(symbols.product_package));
+
+    machine resolve(
+        entry: @[u8],
+        file: |custody|::SourceFile,
+        bytes: @[u8],
+        pages: @[|batch|::ParsedSource],
+        bindings: @mutable [|resolve_batch|::ResolvedPage],
+        symbols: @mutable |side|::ResolvedSyntaxSideTable
+    ) -> |resolve_batch|::ModuleResult
+        requires pages.length > 0
+    {
+        let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+        mutable first: |resolve_batch|::ResolvedPage;
+        |resolve_batch|::resolve_imported_with_entry(
+            entry,
+            file,
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            |sources|::SourceRoots { .. },
+            @imports[..],
+            @mutable first,
+            bindings,
+            symbols
+        )
+    }
 }

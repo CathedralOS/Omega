@@ -26,6 +26,38 @@ data Storage {
     bytes: [u8; 32768];
 }
 
+public machine test_application_publication_uses_the_selected_package()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    let entry: @[u8] = "machine main() {}";
+    check(|frontend|::parse_through_check_text(entry, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    check(publish(@mutable storage));
+    let original: u8 = storage.application.publication.input.machines[0].package_key[0];
+
+    // The same checked body can belong to two distinct packages.
+    storage.source.resolved.has_file_selection = true;
+    storage.source.resolved.product_package.digest[0] = 17;
+    check(publish(@mutable storage));
+    check(storage.application.publication.input.machines[0].package_key[0] == 17);
+    storage.source.resolved.product_package.digest[0] = 18;
+    check(publish(@mutable storage));
+    check(storage.application.publication.input.machines[0].package_key[0] == 18);
+
+    check(|frontend|::parse_through_check_text(entry, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    check(publish(@mutable storage));
+    check(storage.application.publication.input.machines[0].package_key[0] == original);
+
+    machine publish(
+        storage: @mutable Storage
+    ) -> bool
+        crashes? Trap
+    {
+        |frontend|::publish_checked_application("main", 2, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok
+    }
+}
+
 // Local machine 1 belongs to a different program on each side.
 machine prepare(
     storage: @mutable Storage,
