@@ -5336,13 +5336,14 @@ machine field_source(
         terminates by remaining
     {
         let index: u64 = op.argument_count -| remaining;
+        let slot: u64 = op.argument_start +| index;
         transition {
-            remaining == 0 || remaining > op.argument_count || op.argument_start >= args.length || index >= args.length - op.argument_start -> 0,
+            remaining == 0 || remaining > op.argument_count || slot >= args.length -> 0,
             _ -> {
                 let offset: u64 = op.constant_high +| scalar_position(records, op.record_arguments.first as u64, op.record_arguments.count as u64, index);
                 transition {
                     offset > field -> 0,
-                    offset == field -> args[op.argument_start + index],
+                    offset == field -> args[slot],
                     _ -> initializer(records, args, op, field, remaining - 1)
                 }
             }
