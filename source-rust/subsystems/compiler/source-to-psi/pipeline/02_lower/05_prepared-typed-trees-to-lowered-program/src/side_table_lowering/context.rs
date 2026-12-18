@@ -4290,24 +4290,32 @@ impl<'a> SideTableContext<'a> {
                             *self.syntax.type_references.type_reference(referee)
                             && self.type_reference_has_nested_policy(element_type)
                             && let Some(row) = self.typed.type_pool.row(type_id)
-                            && row.kind == TypeKind::Reference
-                            && let Some(inner_type_id) = TypeId::new(row.data_first)
-                            && let Some(inner_row) = self.typed.type_pool.row(inner_type_id)
-                            && inner_row.kind == TypeKind::Slice
-                            && let Some(element_type_id) = TypeId::new(inner_row.data_first)
                         {
-                            let structural_access = match access {
-                                language_core::ReferenceAccess::Shared => {
-                                    StructuralAccess::SharedBorrow
-                                }
-                                language_core::ReferenceAccess::Mutable => {
-                                    StructuralAccess::MutableBorrow
-                                }
-                                language_core::ReferenceAccess::WriteOnly => {
-                                    StructuralAccess::WriteOnlyBorrow
-                                }
-                            };
-                            Some((element_type, element_type_id, Some(structural_access)))
+                            if row.kind == TypeKind::Reference
+                                && let Some(inner_type_id) = TypeId::new(row.data_first)
+                                && let Some(inner_row) = self.typed.type_pool.row(inner_type_id)
+                                && inner_row.kind == TypeKind::Slice
+                                && let Some(element_type_id) = TypeId::new(inner_row.data_first)
+                            {
+                                let structural_access = match access {
+                                    language_core::ReferenceAccess::Shared => {
+                                        StructuralAccess::SharedBorrow
+                                    }
+                                    language_core::ReferenceAccess::Mutable => {
+                                        StructuralAccess::MutableBorrow
+                                    }
+                                    language_core::ReferenceAccess::WriteOnly => {
+                                        StructuralAccess::WriteOnlyBorrow
+                                    }
+                                };
+                                Some((element_type, element_type_id, Some(structural_access)))
+                            } else if row.kind == TypeKind::Slice
+                                && let Some(element_type_id) = TypeId::new(row.data_first)
+                            {
+                                Some((element_type, element_type_id, None))
+                            } else {
+                                None
+                            }
                         } else {
                             None
                         }

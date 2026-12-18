@@ -950,6 +950,69 @@ fn access_policy_contract_rejects_unadmitted_access_views() {
 }
 
 #[test]
+fn external_access_view_read_and_write_twins() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    for sample_dir in [
+        "samples/spec/resources/device_access_mmio/valid",
+        "samples/spec/build/installed_entry_storage",
+        "samples/spec/build/installed_entry_storage/local",
+    ] {
+        let result =
+            publish_sample_entry_with_imports(&root.join(sample_dir), "main.omg", &library);
+        assert!(
+            result.is_ok(),
+            "expected {sample_dir} to publish cleanly, got {result:?}"
+        );
+    }
+    for (sample_dir, expected_fragment) in [
+        (
+            "samples/spec/resources/device_access_mmio/invalid",
+            "field `command` is not readable under its access policy",
+        ),
+        (
+            "samples/spec/build/installed_entry_storage/invalid_local",
+            "cannot prove requires contract",
+        ),
+    ] {
+        let Err(errors) =
+            publish_sample_entry_with_imports(&root.join(sample_dir), "main.omg", &library)
+        else {
+            panic!("expected {sample_dir} to be rejected");
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains(expected_fragment)),
+            "expected {sample_dir} rejection containing `{expected_fragment}`, got {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn stored_mutable_slice_loan_twins() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let valid_dir = root.join("samples/spec/resources/captured_window_slot_retirement/local");
+    let valid_result = publish_sample_entry_with_imports(&valid_dir, "main.omg", &library);
+    assert!(
+        valid_result.is_ok(),
+        "expected captured_window_slot_retirement/local to publish cleanly, got {valid_result:?}"
+    );
+    let invalid_dir =
+        root.join("samples/spec/resources/captured_window_slot_retirement/invalid_local");
+    let Err(errors) = publish_sample_entry_with_imports(&invalid_dir, "main.omg", &library) else {
+        panic!("expected captured_window_slot_retirement/invalid_local to be rejected");
+    };
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("while local borrow `windows` is still active")),
+        "expected active local borrow rejection, got {errors:?}"
+    );
+}
+
+#[test]
 fn negative_standalone_samples_fail_closed_soundness_audit() {
     let root = repo_root();
     let product_inputs = standalone_product_inputs();

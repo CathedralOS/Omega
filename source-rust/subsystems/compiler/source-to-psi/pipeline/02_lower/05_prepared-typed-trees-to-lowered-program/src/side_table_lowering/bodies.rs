@@ -1287,6 +1287,39 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let ValueType::Record(ref_rec_id, _, _) = expected_ty else {
             return false;
         };
+        // A mutable range/slice borrow (`@mutable a[..]` / `@mutable a[0..n]`)
+        // is wrapped in `ExpressionKind::Borrow` for call-argument lowering.
+        // When stored in a slice-view field, slot, or element, unwrap that
+        // outer wrapper so persistent lowering locates the slice descriptor
+        // directly.
+        if matches!(
+            self.context.records.get(ref_rec_id).map(|rec| &rec.shape),
+            Some(
+                StorageShape::ElementView { .. }
+                    | StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                    )
+            )
+        ) && matches!(
+            value.kind,
+            ExpressionKind::Borrow { ref place, .. }
+                if matches!(
+                    place.kind,
+                    ExpressionKind::CollectionView { .. }
+                        | ExpressionKind::CollectionSubslice { .. }
+                )
+        ) {
+            let dummy = Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(false),
+                result: None,
+                source,
+            };
+            if let ExpressionKind::Borrow { place, .. } = std::mem::replace(value, dummy).kind {
+                *value = *place;
+                return true;
+            }
+        }
         // A direct mutable slice parameter carries permission on the slot.
         // A stored view must carry it in the descriptor. Reborrow the exact
         // element type so lowering emits the loan and its handback.
@@ -3946,9 +3979,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }),
                     _ => None,
                 };
+                let expected_element_record = match result_type {
+                    Some(ValueType::Record(record_id, _, _)) => self
+                        .context
+                        .records
+                        .get(record_id)
+                        .and_then(|record| match record.shape {
+                            StorageShape::FixedArray { element, .. } => {
+                                let is_scalar = matches!(
+                                    self.context.records.get(element).map(|rec| &rec.shape),
+                                    Some(StorageShape::PrimitiveScalar { .. })
+                                );
+                                (!is_scalar).then_some(ValueType::record(element))
+                            }
+                            _ => None,
+                        }),
+                    _ => None,
+                };
                 let mut elements = Vec::with_capacity(element_handles.len());
                 for element_handle in element_handles {
                     let mut elem = self.lower_expression(element_handle)?;
+                    if let Some(target_ty) = expected_element_record {
+                        let elem_source = elem.source;
+                        self.coerce_reference_field_value(&mut elem, target_ty, elem_source);
+                    }
                     if let Some(target_ty) = expected_scalar_type
                         && elem.result != Some(target_ty)
                     {

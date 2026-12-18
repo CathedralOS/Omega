@@ -3,7 +3,9 @@
 //! control flow, target queries and partial or duplicate slot rosters.
 use super::*;
 use access_admission::{AccessFields, ValidatedPlacement};
-use access_vocabulary::{AccessExposure, BoundaryReach, FieldAccess, StablePermissions};
+use access_vocabulary::{
+    AccessExposure, BoundaryReach, ExternalRead, FieldAccess, StablePermissions,
+};
 use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::identifier::Identifier;
@@ -601,29 +603,55 @@ impl<'ctx> Plan<'_, 'ctx> {
             if std::mem::replace(&mut seen[slot], true) {
                 return None;
             }
-            let [read, take, write, swap, exposure] = self.fields(
+            let transfer_width_bits = u16::from(width(&fields[slot])?) * 8;
+            let field_access = if let Some([read, take, write, swap, exposure]) = self.fields(
                 *permissions,
                 "FieldAccess::Stable",
                 ["read", "take", "write", "swap", "exposure"],
-            )?;
-            self.variant(exposure, "Exposure", "Exported")?;
-            let operations = StablePermissions {
-                read: self.boolean(read)?,
-                take: self.boolean(take)?,
-                write: self.boolean(write)?,
-                swap: self.boolean(swap)?,
+            ) {
+                self.variant(exposure, "Exposure", "Exported")?;
+                let operations = StablePermissions {
+                    read: self.boolean(read)?,
+                    take: self.boolean(take)?,
+                    write: self.boolean(write)?,
+                    swap: self.boolean(swap)?,
+                };
+                FieldAccess::Stable {
+                    transfer_width_bits,
+                    operations,
+                    exposure: AccessExposure::Exported,
+                }
+            } else if let Some([read, write, exposure]) = self.fields(
+                *permissions,
+                "FieldAccess::External",
+                ["read", "write", "exposure"],
+            ) {
+                self.variant(exposure, "Exposure", "Exported")?;
+                let read = if self.variant(read, "ExternalRead", "None").is_some() {
+                    ExternalRead::None
+                } else if self.variant(read, "ExternalRead", "Read").is_some() {
+                    ExternalRead::Read
+                } else if self.variant(read, "ExternalRead", "Take").is_some() {
+                    ExternalRead::Take
+                } else {
+                    return None;
+                };
+                let write = self.boolean(write)?;
+                FieldAccess::External {
+                    transfer_width_bits,
+                    read,
+                    write,
+                    exposure: AccessExposure::Exported,
+                }
+            } else {
+                return None;
             };
-            let transfer_width_bits = u16::from(width(&fields[slot])?) * 8;
-            access
-                .set(
-                    access.key_at(slot)?,
-                    FieldAccess::Stable {
-                        transfer_width_bits,
-                        operations,
-                        exposure: AccessExposure::Exported,
-                    },
-                )
-                .ok()?;
+            let key = access
+                .entries()
+                .iter()
+                .find(|entry| entry.field() == member.as_str(syntax))?
+                .key();
+            access.set(key, field_access).ok()?;
         }
         Some(access)
     }
