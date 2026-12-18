@@ -408,8 +408,74 @@ machine token_slice_eq(
     }
 }
 
+machine append_header_clause(
+    tok: |rw_tokens|::CodeToken,
+    has_question: bool,
+    machine_span: |rw_plan|::ByteSpan,
+    node: |rw_analysis|::MachineEffectNode,
+    rule_mask: u8,
+    candidates: @mutable [|rw_plan|::RewriteCandidateRow],
+    candidate_count: u64
+) -> bool
+    requires candidate_count < candidates.length
+{
+    let tok_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: tok.start, end: tok.start +| tok.len };
+    transition {
+        tok.kind == |rw_tokens|::TOK_TERMINATES && has_question && (rule_mask & |src|::REWRITE_MASK_TERMINATES) != 0u8 && !node.may_diverge -> {
+            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
+                anchor: machine_span,
+                rule: |rw_rules|::RULE_REDUNDANT_TERMINATES,
+                target_kind: |rw_plan|::TARGET_MACHINE_TERMINATES,
+                strip_suspend: false,
+                strip_block: false
+            };
+            true
+        },
+        tok.kind == |rw_tokens|::TOK_SUSPENDS && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.may_suspend -> {
+            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
+                anchor: tok_span,
+                rule: |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+                target_kind: |rw_plan|::TARGET_MACHINE_SUSPENDS,
+                strip_suspend: false,
+                strip_block: false
+            };
+            true
+        },
+        tok.kind == |rw_tokens|::TOK_BLOCKS && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.may_block -> {
+            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
+                anchor: tok_span,
+                rule: |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+                target_kind: |rw_plan|::TARGET_MACHINE_BLOCKS,
+                strip_suspend: false,
+                strip_block: false
+            };
+            true
+        },
+        tok.kind == |rw_tokens|::TOK_CRASHES && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.all_crashes && node.crash_mask == 0u64 -> {
+            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
+                anchor: tok_span,
+                rule: |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+                target_kind: |rw_plan|::TARGET_MACHINE_CRASHES,
+                strip_suspend: false,
+                strip_block: false
+            };
+            true
+        },
+        tok.kind == |rw_tokens|::TOK_INVOKES && (rule_mask & |src|::REWRITE_MASK_INVOKES) != 0u8 && !node.all_invokes && node.service_mask == 0u64 -> {
+            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
+                anchor: tok_span,
+                rule: |rw_rules|::RULE_REDUNDANT_INVOKES,
+                target_kind: |rw_plan|::TARGET_MACHINE_INVOKES,
+                strip_suspend: false,
+                strip_block: false
+            };
+            true
+        },
+        _ -> false
+    }
+}
+
 machine scan_header_clauses_for_candidates(
-    source: @[u8],
     code_tokens: @[|rw_tokens|::CodeToken],
     token_cursor: u64,
     token_count: u64,
@@ -425,7 +491,7 @@ machine scan_header_clauses_for_candidates(
     ensures result <= candidates.length
     terminates by token_count - token_cursor
 {
-    transition token_cursor == token_count {
+    transition token_cursor == token_count || candidate_count == candidates.length {
         true -> candidate_count,
         false -> {
             let tok: |rw_tokens|::CodeToken = code_tokens[token_cursor];
@@ -433,71 +499,12 @@ machine scan_header_clauses_for_candidates(
                 true -> candidate_count,
                 false -> {
                     let has_question: bool = token_cursor +| 1u64 < token_count && code_tokens[token_cursor +| 1u64].kind == |rw_tokens|::TOK_QUESTION;
-                    let tok_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: tok.start, end: tok.start +| tok.len };
-                    let next_count: u64 = match {
-                        tok.kind == |rw_tokens|::TOK_TERMINATES && has_question && (rule_mask & |src|::REWRITE_MASK_TERMINATES) != 0u8 && !node.may_diverge && candidate_count < candidates.length -> {
-                            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
-                                anchor: machine_span,
-                                rule: |rw_rules|::RULE_REDUNDANT_TERMINATES,
-                                target_kind: |rw_plan|::TARGET_MACHINE_TERMINATES,
-                                strip_suspend: false,
-                                strip_block: false
-                            };
-                            candidate_count + 1u64
-                        },
-                        tok.kind == |rw_tokens|::TOK_SUSPENDS && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.may_suspend && candidate_count < candidates.length -> {
-                            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
-                                anchor: tok_span,
-                                rule: |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
-                                target_kind: |rw_plan|::TARGET_MACHINE_SUSPENDS,
-                                strip_suspend: false,
-                                strip_block: false
-                            };
-                            candidate_count + 1u64
-                        },
-                        tok.kind == |rw_tokens|::TOK_BLOCKS && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.may_block && candidate_count < candidates.length -> {
-                            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
-                                anchor: tok_span,
-                                rule: |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
-                                target_kind: |rw_plan|::TARGET_MACHINE_BLOCKS,
-                                strip_suspend: false,
-                                strip_block: false
-                            };
-                            candidate_count + 1u64
-                        },
-                        tok.kind == |rw_tokens|::TOK_CRASHES && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.all_crashes && node.crash_mask == 0u64 && candidate_count < candidates.length -> {
-                            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
-                                anchor: tok_span,
-                                rule: |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
-                                target_kind: |rw_plan|::TARGET_MACHINE_CRASHES,
-                                strip_suspend: false,
-                                strip_block: false
-                            };
-                            candidate_count + 1u64
-                        },
-                        tok.kind == |rw_tokens|::TOK_INVOKES && (rule_mask & |src|::REWRITE_MASK_INVOKES) != 0u8 && !node.all_invokes && node.service_mask == 0u64 && candidate_count < candidates.length -> {
-                            candidates[candidate_count] = |rw_plan|::RewriteCandidateRow {
-                                anchor: tok_span,
-                                rule: |rw_rules|::RULE_REDUNDANT_INVOKES,
-                                target_kind: |rw_plan|::TARGET_MACHINE_INVOKES,
-                                strip_suspend: false,
-                                strip_block: false
-                            };
-                            candidate_count + 1u64
-                        },
-                        _ -> candidate_count
+                    let added: bool = append_header_clause(tok, has_question, machine_span, node, rule_mask, candidates, candidate_count);
+                    let next_count: u64 = match added {
+                        true -> candidate_count + 1u64,
+                        false -> candidate_count
                     };
-                    scan_header_clauses_for_candidates(
-                        source,
-                        code_tokens,
-                        token_cursor + 1u64,
-                        token_count,
-                        machine_span,
-                        node,
-                        rule_mask,
-                        candidates,
-                        next_count
-                    )
+                    scan_header_clauses_for_candidates(code_tokens, token_cursor + 1u64, token_count, machine_span, node, rule_mask, candidates, next_count)
                 }
             }
         }
@@ -547,7 +554,6 @@ machine collect_rewrite_candidates_loop(
                                         true -> {
                                             let machine_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: tok.start, end: tok.start +| tok.len };
                                             scan_header_clauses_for_candidates(
-                                                source,
                                                 code_tokens,
                                                 token_cursor + 1u64,
                                                 token_count,

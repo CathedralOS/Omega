@@ -1137,10 +1137,10 @@ machine discover_build_layout(
                     transition parsed.roots.items[found_root.index] {
                         |parser|::Root::Machine { declaration } -> {
                             let path_first: u64 = declaration.path.start.arena_index as u64;
-                            transition path_first == 0u64 || path_first > parsed.roots.members.length {
+                            transition path_first == 0u64 || path_first -| 1u64 >= parsed.roots.members.length {
                                 true -> |edit|::LayoutDiscovery::NonCanonicalSignature,
                                 false -> {
-                                    let path_slot: u64 = path_first - 1u64;
+                                    let path_slot: u64 = path_first -| 1u64;
                                     let name_span: |rel|::SyntaxSpan = parsed.roots.members[path_slot].source_span.span;
                                     let token_len: u64 = parsed.tokens.token_len;
                                     let machine_tok: TokenIndexLookup = find_semantic_token_at_span_loop(
@@ -1237,7 +1237,7 @@ machine discover_build_layout(
                                                             let boundary: BoundaryLookup = match ctrl_bound.found {
                                                                 true -> ctrl_bound,
                                                                 false ->
-                                                                    match declaration.nested_machines.count > 0u32 && nested_first > 0u64 && nested_first <= parsed.roots.tables.nested_machines.items.length {
+                                                                    match declaration.nested_machines.count > 0u32 && nested_first > 0u64 && nested_first - 1u64 < parsed.roots.tables.nested_machines.items.length {
                                                                         true ->
                                                                             BoundaryLookup {
                                                                                 found: true,

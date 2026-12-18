@@ -226,7 +226,7 @@ machine append_hex_digest(
     ensures result <= text.length
     terminates by digest.length - index
 {
-    transition index == digest.length || start + 2 > text.length {
+    transition index == digest.length || start >= text.length || start + 1 >= text.length {
         true -> start,
         false -> {
             let digits: @[u8] = "0123456789abcdef";
