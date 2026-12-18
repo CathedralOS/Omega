@@ -15,6 +15,100 @@ use {psi_semantics_boundary_invocations}/boundary.omg as boundary_invocations;
 use {boundary_results}/boundary_results.omg;
 use refusals.omg;
 
+// Scalar configuration structs for the unbounded slice-based Cluster 1 stages.
+
+public data CallableEnvelopeAndReachScalarConfig [copy] {
+    envelope_required_flags: |callable_envelopes|::EnvelopeFlags;
+    envelope_selected_flags: |callable_envelopes|::EnvelopeFlags;
+    reachable_machine_count: u64;
+    reachable_initial_roots_mask: u64;
+    reachable_expected_mask: u64;
+}
+
+public data CallableRefinementSolverScalarConfig [copy] {
+    refinement_req_crash_policy: u64;
+    refinement_sel_crash_policy: u64;
+    refinement_req_result: |callable_refinement|::ResultShape;
+    refinement_sel_result: |callable_refinement|::ResultShape;
+    refinement_contract_id: u64;
+    refinement_runtime_owner_kind: u64;
+    solver_root_def_index: u64;
+    solver_contract_root_type: u64;
+    solver_expected_contract: u64;
+    terminal_has_boundary: bool;
+    terminal_boundary_declared: bool;
+    terminal_target_kind: u64;
+    terminal_unresolved_ceiling: bool;
+    terminal_ceiling_contract_found: bool;
+    terminal_ceiling_envelope_nonempty: bool;
+    terminal_invocation_op_kind: u64;
+    terminal_cleanup_retained_found: bool;
+    terminal_cleanup_callee_matches: bool;
+    terminal_cleanup_scalars_empty: bool;
+    terminal_cleanup_struct_args_match: bool;
+    terminal_cleanup_owned_type_matches: bool;
+}
+
+public data CallableCallerAndLayoutScalarConfig [copy] {
+    caller_actual_nominal: |caller_matching|::CallerNominal;
+    caller_declared_nominal: |caller_matching|::CallerNominal;
+    caller_revision_digest: u64;
+    caller_machine_input: |caller_matching|::MachineCallerInput;
+    caller_closure_fuel: u64;
+    layout_arg_access: u64;
+    layout_expected_access: u64;
+    layout_expected_has_projected_quals: bool;
+    layout_path_empty: bool;
+    layout_expected_is_shared_byte_view: bool;
+    layout_field_carrier: u64;
+    layout_sealed_decl_matches: bool;
+    layout_pure_contract_matches: bool;
+    layout_single_structural_param: bool;
+    layout_input_is_shared_opaque_target: bool;
+    layout_result_is_copyable_packed_4_fields: bool;
+    layout_all_fields_relevant_and_typed: bool;
+}
+
+public data CallableBoundaryGatesScalarConfig [copy] {
+    boundary_formal_access: u64;
+    boundary_arg_shape_kind: u64;
+    boundary_has_shared_mutation: bool;
+    boundary_inline_root: u64;
+    boundary_witness_formal_place: u64;
+    boundary_witness_formal_owned: bool;
+    boundary_witness_actual_owned: bool;
+    boundary_witness_actual_place: u64;
+    boundary_witness_actual_path_empty: bool;
+    boundary_witness_root: u64;
+    boundary_witness_forward_op_id: u64;
+    boundary_witness_other_terminator_uses_root: bool;
+    invocation_ref_outputs_empty: bool;
+    invocation_arity_matches: bool;
+    invocation_is_pure_run_custody: bool;
+    invocation_service_ceiling_empty: bool;
+    invocation_all_owned: bool;
+    invocation_is_planned_access_lifecycle: bool;
+    invocation_all_owned_or_shared: bool;
+    invocation_has_completion_receipts: bool;
+    invocation_has_native_write_reach: bool;
+    invocation_accessor_kind: u8;
+    invocation_accessor_read_shared_only: bool;
+    invocation_plain_read_only_ok: bool;
+    invocation_allow_checked_provider: bool;
+    invocation_has_checked_provider: bool;
+    invocation_closed_provider: bool;
+    result_is_lease_get_mut: bool;
+    result_covers_writable: bool;
+    result_has_regions: bool;
+    result_has_declared_lifetimes: bool;
+    result_is_structural: bool;
+    result_has_borrowed_storage: bool;
+    result_group_count: u64;
+    result_keeps_input: bool;
+    result_preserves_storage: bool;
+    result_output_access: u64;
+}
+
 public data CallableVerificationBundle [copy] {
     // 1. callable-envelopes inputs.
     envelope_types: [|callable_envelopes|::StructuralTypeDecl; 4];
@@ -197,87 +291,6 @@ public data CallableVerificationBundle [copy] {
     result_output_access: u64;
 }
 
-machine verify_envelope_and_reach(
-    bundle: @CallableVerificationBundle,
-    scratch: @mutable |refusals|::VerifierScratch
-) -> |refusals|::ClusterVerifyOutcome {
-    let bounds_ok: bool = bundle.envelope_type_count <= 4u64 && bundle.envelope_field_count <= 4u64 && bundle.envelope_service_count <= 4u64 && bundle.envelope_param_order_count <= 4u64
-        && bundle.envelope_scalar_kind_count <= 4u64 && bundle.envelope_struct_type_count <= 4u64 && bundle.envelope_required_service_count <= 4u64
-        && bundle.envelope_selected_service_count <= 4u64 && bundle.envelope_required_invocation_count <= 4u64 && bundle.envelope_selected_invocation_count <= 4u64
-        && bundle.reachable_machine_count <= |callable_reachable|::MAX_MACHINES && bundle.reachable_site_count <= 4u64;
-    transition bounds_ok {
-        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 1u64),
-        true -> {
-            let empty_cases: [|callable_envelopes|::StructuralCaseDecl; 0] = [];
-            let empty_domains: [|callable_envelopes|::StructuralDomainDecl; 0] = [];
-            let empty_premises: [|callable_envelopes|::TerminalCallableTerminationPremise; 0] = [];
-            let empty_paths: [|callable_envelopes|::PathStep; 0] = [];
-            let envelope_status: u32 = |callable_envelopes|::validate_envelope(
-                @bundle.envelope_types[..bundle.envelope_type_count],
-                @bundle.envelope_fields[..bundle.envelope_field_count],
-                @empty_cases[..],
-                @empty_domains[..],
-                @bundle.envelope_services[..bundle.envelope_service_count],
-                @bundle.envelope_param_order[..bundle.envelope_param_order_count],
-                @bundle.envelope_scalar_kinds[..bundle.envelope_scalar_kind_count],
-                @bundle.envelope_struct_types[..bundle.envelope_struct_type_count],
-                @bundle.envelope_selected_services[..bundle.envelope_selected_service_count],
-                @bundle.envelope_selected_invocations[..bundle.envelope_selected_invocation_count],
-                bundle.envelope_selected_flags,
-                @empty_premises[..],
-                @empty_paths[..],
-                @empty_paths[..]
-            );
-            transition envelope_status != |callable_envelopes|::ENV_OK {
-                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_ENVELOPE_INVALID, envelope_status as u64),
-                false -> {
-                    let published_match: bool = |callable_envelopes|::published_services_match(
-                        @bundle.envelope_selected_invocations[..bundle.envelope_selected_invocation_count],
-                        @bundle.envelope_selected_services[..bundle.envelope_selected_service_count]
-                    );
-                    transition !published_match {
-                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_PUBLISHED_SERVICES_MISMATCH, 1u64),
-                        false -> {
-                            let refine_status: u32 = |callable_envelopes|::callable_envelope_refines(
-                                @bundle.envelope_required_services[..bundle.envelope_required_service_count],
-                                @bundle.envelope_selected_services[..bundle.envelope_selected_service_count],
-                                @bundle.envelope_required_invocations[..bundle.envelope_required_invocation_count],
-                                @empty_paths[..],
-                                @bundle.envelope_selected_invocations[..bundle.envelope_selected_invocation_count],
-                                @empty_paths[..],
-                                bundle.envelope_required_flags,
-                                bundle.envelope_selected_flags,
-                                @empty_premises[..],
-                                @empty_paths[..],
-                                @empty_premises[..],
-                                @empty_paths[..]
-                            );
-                            transition refine_status != |callable_envelopes|::ENV_OK {
-                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_ENVELOPE_REFINEMENT, refine_status as u64),
-                                false -> {
-                                    let reach_summary: |callable_reachable|::ReachSummary = |callable_reachable|::solve_reachable_callables(
-                                        bundle.reachable_machine_count,
-                                        @bundle.reachable_sites[..bundle.reachable_site_count],
-                                        bundle.reachable_initial_roots_mask,
-                                        @mutable scratch.reachable_selected_masks[..],
-                                        @mutable scratch.reachable_unresolved_flags[..]
-                                    );
-                                    let any_unresolved: bool = has_unresolved_site(@scratch.reachable_unresolved_flags[..bundle.reachable_site_count], 0u64);
-                                    let expected_reached: bool = (reach_summary.reached_mask & bundle.reachable_expected_mask) == bundle.reachable_expected_mask;
-                                    transition any_unresolved || !expected_reached {
-                                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED, reach_summary.reached_mask),
-                                        false -> |refusals|::cluster_admitted(2u64, 4u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine has_unresolved_site(
     unresolved_flags: @[bool],
     site_index: u64
@@ -296,100 +309,223 @@ machine has_unresolved_site(
     }
 }
 
-machine verify_refinement_solver_and_terminal(
-    bundle: @CallableVerificationBundle,
-    scratch: @mutable |refusals|::VerifierScratch
+// ---------- Unbounded Slice-Based Cluster 1 Verification Stages ----------
+
+// Stages 1–2: Callable envelope validation/refinement and unbounded reachability
+// (`solve_reachable_callables_into`, up to 64 machines and unbounded sites).
+public machine verify_envelope_and_reach_slices(
+    config: @CallableEnvelopeAndReachScalarConfig,
+    envelope_types: @[|callable_envelopes|::StructuralTypeDecl],
+    envelope_fields: @[|callable_envelopes|::StructuralFieldDecl],
+    envelope_cases: @[|callable_envelopes|::StructuralCaseDecl],
+    envelope_domains: @[|callable_envelopes|::StructuralDomainDecl],
+    envelope_services: @[u64],
+    envelope_param_order: @[u32],
+    envelope_scalar_kinds: @[u32],
+    envelope_struct_types: @[u64],
+    envelope_required_services: @[u64],
+    envelope_selected_services: @[u64],
+    envelope_required_invocations: @[|callable_envelopes|::TerminalCallableInvocation],
+    envelope_required_inv_paths: @[|callable_envelopes|::PathStep],
+    envelope_selected_invocations: @[|callable_envelopes|::TerminalCallableInvocation],
+    envelope_selected_inv_paths: @[|callable_envelopes|::PathStep],
+    envelope_required_premises: @[|callable_envelopes|::TerminalCallableTerminationPremise],
+    envelope_required_premise_paths: @[|callable_envelopes|::PathStep],
+    envelope_selected_premises: @[|callable_envelopes|::TerminalCallableTerminationPremise],
+    envelope_selected_premise_paths: @[|callable_envelopes|::PathStep],
+    reachable_sites: @[|callable_reachable|::CallSiteDesc],
+    reachable_selected_masks: @mutable [u64],
+    reachable_unresolved_flags: @mutable [bool],
+    formal_desc_scratch: @mutable [u64],
+    formal_inputs_scratch: @mutable [u64],
+    formal_active_scratch: @mutable [bool],
+    formal_ceiling_scratch: @mutable [bool]
 ) -> |refusals|::ClusterVerifyOutcome {
-    let bounds_ok: bool = bundle.refinement_param_order_count <= 2u64 && bundle.refinement_scalar_count <= 2u64 && bundle.refinement_ensures_count <= 2u64
-        && bundle.refinement_expected_lane_count <= 2u64 && bundle.refinement_prop_decl_count <= 2u64 && bundle.refinement_prop_app_count <= 2u64
-        && bundle.refinement_evidence_term_count <= 2u64 && bundle.refinement_evidence_subject_count <= 4u64 && bundle.refinement_all_lane_count <= 2u64
-        && bundle.solver_def_count <= 4u64 && bundle.solver_source_count <= 4u64 && bundle.solver_root_def_index < bundle.solver_def_count && bundle.solver_contract_type_count <= 2u64
-        && bundle.solver_contract_field_count <= 2u64 && bundle.solver_contract_path_len <= 2u64;
-    transition bounds_ok {
-        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 2u64),
-        true -> {
-            let empty_erased_scalars: [|callable_refinement|::ScalarFormal; 0] = [];
-            let empty_erased_proofs: [u64; 0] = [];
-            let empty_structurals: [|callable_refinement|::StructuralFormal; 0] = [];
+    let envelope_status: u32 = |callable_envelopes|::validate_envelope(
+        envelope_types,
+        envelope_fields,
+        envelope_cases,
+        envelope_domains,
+        envelope_services,
+        envelope_param_order,
+        envelope_scalar_kinds,
+        envelope_struct_types,
+        envelope_selected_services,
+        envelope_selected_invocations,
+        config.envelope_selected_flags,
+        envelope_selected_premises,
+        envelope_selected_inv_paths,
+        envelope_selected_premise_paths
+    );
+    transition envelope_status != |callable_envelopes|::ENV_OK {
+        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_ENVELOPE_INVALID, envelope_status as u64),
+        false -> {
+            let published_match: bool = |callable_envelopes|::published_services_match(envelope_selected_invocations, envelope_selected_services);
+            transition !published_match {
+                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_PUBLISHED_SERVICES_MISMATCH, 1u64),
+                false -> {
+                    let refine_status: u32 = |callable_envelopes|::callable_envelope_refines(
+                        envelope_required_services,
+                        envelope_selected_services,
+                        envelope_required_invocations,
+                        envelope_required_inv_paths,
+                        envelope_selected_invocations,
+                        envelope_selected_inv_paths,
+                        config.envelope_required_flags,
+                        config.envelope_selected_flags,
+                        envelope_required_premises,
+                        envelope_required_premise_paths,
+                        envelope_selected_premises,
+                        envelope_selected_premise_paths
+                    );
+                    transition refine_status != |callable_envelopes|::ENV_OK {
+                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_ENVELOPE_REFINEMENT, refine_status as u64),
+                        false -> {
+                            let reach_res: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
+                                config.reachable_machine_count,
+                                reachable_sites,
+                                config.reachable_initial_roots_mask,
+                                reachable_selected_masks,
+                                reachable_unresolved_flags,
+                                formal_desc_scratch,
+                                formal_inputs_scratch,
+                                formal_active_scratch,
+                                formal_ceiling_scratch
+                            );
+                            transition !reach_res.ok || reachable_sites.length > reachable_unresolved_flags.length {
+                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 1u64),
+                                false -> {
+                                    let any_unresolved: bool = has_unresolved_site(@reachable_unresolved_flags[..reachable_sites.length], 0u64);
+                                    let expected_reached: bool = (reach_res.summary.reached_mask & config.reachable_expected_mask) == config.reachable_expected_mask;
+                                    transition any_unresolved || !expected_reached {
+                                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED, reach_res.summary.reached_mask),
+                                        false -> |refusals|::cluster_admitted(2u64, 4u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Stages 3–5: Callable refinement substitutions & evidence roster, callable
+// solver value/storage-contract resolution, and terminal projection checks
+// over caller-owned slices.
+public machine verify_refinement_solver_and_terminal_slices(
+    config: @CallableRefinementSolverScalarConfig,
+    refinement_req_param_order: @[u64],
+    refinement_sel_param_order: @[u64],
+    refinement_req_scalars: @[|callable_refinement|::ScalarFormal],
+    refinement_sel_scalars: @[|callable_refinement|::ScalarFormal],
+    refinement_req_erased_scalars: @[|callable_refinement|::ScalarFormal],
+    refinement_sel_erased_scalars: @[|callable_refinement|::ScalarFormal],
+    refinement_req_erased_proofs: @[u64],
+    refinement_sel_erased_proofs: @[u64],
+    refinement_req_structurals: @[|callable_refinement|::StructuralFormal],
+    refinement_sel_structurals: @[|callable_refinement|::StructuralFormal],
+    refinement_value_pairs_scratch: @mutable [|callable_refinement|::IdPair],
+    refinement_place_pairs_scratch: @mutable [|callable_refinement|::IdPair],
+    refinement_ensures_obligations: @[u64],
+    refinement_expected_lanes: @[|callable_refinement|::ExpectedEvidenceLane],
+    refinement_prop_decls: @[|callable_refinement|::PropDeclaration],
+    refinement_prop_apps: @[|callable_refinement|::PropApplication],
+    refinement_evidence_terms: @[|callable_refinement|::EvidenceTerm],
+    refinement_evidence_subjects: @[|callable_refinement|::EvidenceSubject],
+    refinement_all_lanes: @[|callable_refinement|::EvidenceLane],
+    refinement_actual_lanes_scratch: @mutable [|callable_refinement|::EvidenceLane],
+    solver_defs: @[|callable_solver|::QueryDef],
+    solver_sources: @[|callable_solver|::SourceRow],
+    solver_segs: @[|callable_solver|::PathSeg],
+    solver_slots_scratch: @mutable [|callable_solver|::QuerySlot],
+    solver_lookup_scratch: @mutable [u64],
+    solver_contract_types: @[|callable_solver|::ContractTypeRow],
+    solver_contract_fields: @[|callable_solver|::ContractFieldRow],
+    solver_contract_cases: @[|callable_solver|::ContractCaseRow],
+    solver_contract_path: @[|callable_solver|::PathSeg]
+) -> |refusals|::ClusterVerifyOutcome {
+    transition config.solver_root_def_index >= solver_defs.length {
+        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 2u64),
+        false -> {
             let subst_result: |callable_refinement|::SubstBuildResult = |callable_refinement|::build_refinement_substitutions(
-                bundle.refinement_req_crash_policy,
-                bundle.refinement_sel_crash_policy,
-                @bundle.refinement_param_order[..bundle.refinement_param_order_count],
-                @bundle.refinement_param_order[..bundle.refinement_param_order_count],
-                @bundle.refinement_req_scalars[..bundle.refinement_scalar_count],
-                @bundle.refinement_sel_scalars[..bundle.refinement_scalar_count],
-                @empty_erased_scalars[..],
-                @empty_erased_scalars[..],
-                @empty_erased_proofs[..],
-                @empty_erased_proofs[..],
-                @empty_structurals[..],
-                @empty_structurals[..],
-                bundle.refinement_req_result,
-                bundle.refinement_sel_result,
-                @mutable scratch.refinement_value_pairs[..],
-                @mutable scratch.refinement_place_pairs[..]
+                config.refinement_req_crash_policy,
+                config.refinement_sel_crash_policy,
+                refinement_req_param_order,
+                refinement_sel_param_order,
+                refinement_req_scalars,
+                refinement_sel_scalars,
+                refinement_req_erased_scalars,
+                refinement_sel_erased_scalars,
+                refinement_req_erased_proofs,
+                refinement_sel_erased_proofs,
+                refinement_req_structurals,
+                refinement_sel_structurals,
+                config.refinement_req_result,
+                config.refinement_sel_result,
+                refinement_value_pairs_scratch,
+                refinement_place_pairs_scratch
             );
             transition subst_result.status != |callable_refinement|::ERR_OK {
                 true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_REFINEMENT_SUBSTITUTION, subst_result.status),
                 false -> {
                     let roster_status: u64 = |callable_refinement|::validate_contract_evidence_roster(
-                        bundle.refinement_contract_id,
-                        bundle.refinement_runtime_owner_kind,
-                        @bundle.refinement_ensures_obligations[..bundle.refinement_ensures_count],
-                        @bundle.refinement_expected_lanes[..bundle.refinement_expected_lane_count],
-                        @bundle.refinement_prop_decls[..bundle.refinement_prop_decl_count],
-                        @bundle.refinement_prop_apps[..bundle.refinement_prop_app_count],
-                        @bundle.refinement_evidence_terms[..bundle.refinement_evidence_term_count],
-                        @bundle.refinement_evidence_subjects[..bundle.refinement_evidence_subject_count],
-                        @bundle.refinement_all_lanes[..bundle.refinement_all_lane_count],
-                        @mutable scratch.refinement_actual_lanes[..]
+                        config.refinement_contract_id,
+                        config.refinement_runtime_owner_kind,
+                        refinement_ensures_obligations,
+                        refinement_expected_lanes,
+                        refinement_prop_decls,
+                        refinement_prop_apps,
+                        refinement_evidence_terms,
+                        refinement_evidence_subjects,
+                        refinement_all_lanes,
+                        refinement_actual_lanes_scratch
                     );
                     transition roster_status != |callable_refinement|::ERR_OK {
                         true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_EVIDENCE_ROSTER, roster_status),
                         false -> {
-                            let empty_segs: [|callable_solver|::PathSeg; 0] = [];
                             let solve_result: |callable_solver|::SolveResult = |callable_solver|::resolve_callable_value(
-                                @bundle.solver_defs[..bundle.solver_def_count],
-                                @bundle.solver_sources[..bundle.solver_source_count],
-                                @empty_segs[..],
-                                bundle.solver_root_def_index,
-                                @mutable scratch.solver_slots[..],
-                                @mutable scratch.solver_lookup[..]
+                                solver_defs,
+                                solver_sources,
+                                solver_segs,
+                                config.solver_root_def_index,
+                                solver_slots_scratch,
+                                solver_lookup_scratch
                             );
                             transition solve_result.status != |callable_solver|::SOLVE_OK {
                                 true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_SOLVER_MISMATCH, solve_result.status as u64),
                                 false -> {
-                                    let empty_cases: [|callable_solver|::ContractCaseRow; 0] = [];
                                     let contract_lookup: |callable_solver|::ContractLookup = |callable_solver|::callable_storage_contract(
-                                        @bundle.solver_contract_types[..bundle.solver_contract_type_count],
-                                        @bundle.solver_contract_fields[..bundle.solver_contract_field_count],
-                                        @empty_cases[..],
-                                        bundle.solver_contract_root_type,
-                                        @bundle.solver_contract_path[..bundle.solver_contract_path_len],
+                                        solver_contract_types,
+                                        solver_contract_fields,
+                                        solver_contract_cases,
+                                        config.solver_contract_root_type,
+                                        solver_contract_path,
                                         0u64,
-                                        bundle.solver_contract_path_len
+                                        solver_contract_path.length
                                     );
-                                    transition !contract_lookup.found || contract_lookup.contract != bundle.solver_expected_contract {
+                                    transition !contract_lookup.found || contract_lookup.contract != config.solver_expected_contract {
                                         true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_STORAGE_CONTRACT_MISSING, contract_lookup.contract),
                                         false -> {
                                             let row_status: u64 = |terminal_projection|::validate_reached_invocation_row(
-                                                bundle.terminal_has_boundary,
-                                                bundle.terminal_boundary_declared,
-                                                bundle.terminal_target_kind,
-                                                bundle.terminal_unresolved_ceiling,
-                                                bundle.terminal_ceiling_contract_found,
-                                                bundle.terminal_ceiling_envelope_nonempty
+                                                config.terminal_has_boundary,
+                                                config.terminal_boundary_declared,
+                                                config.terminal_target_kind,
+                                                config.terminal_unresolved_ceiling,
+                                                config.terminal_ceiling_contract_found,
+                                                config.terminal_ceiling_envelope_nonempty
                                             );
-                                            let invocation_shape: |terminal_projection|::InvocationShape = |terminal_projection|::classify_operation_invocation(bundle.terminal_invocation_op_kind);
+                                            let invocation_shape: |terminal_projection|::InvocationShape = |terminal_projection|::classify_operation_invocation(config.terminal_invocation_op_kind);
                                             transition row_status != |terminal_projection|::REACH_ROW_OK || invocation_shape.target_kind == |terminal_projection|::INV_TARGET_NONE {
                                                 true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_TERMINAL_PROJECTION, row_status),
                                                 false -> {
                                                     let cleanup_ok: bool = |terminal_projection|::verify_retained_cleanup_call(
-                                                        bundle.terminal_cleanup_retained_found,
-                                                        bundle.terminal_cleanup_callee_matches,
-                                                        bundle.terminal_cleanup_scalars_empty,
-                                                        bundle.terminal_cleanup_struct_args_match,
-                                                        bundle.terminal_cleanup_owned_type_matches
+                                                        config.terminal_cleanup_retained_found,
+                                                        config.terminal_cleanup_callee_matches,
+                                                        config.terminal_cleanup_scalars_empty,
+                                                        config.terminal_cleanup_struct_args_match,
+                                                        config.terminal_cleanup_owned_type_matches
                                                     );
                                                     transition !cleanup_ok {
                                                         true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_CLEANUP_MISMATCH, 1u64),
@@ -409,70 +545,65 @@ machine verify_refinement_solver_and_terminal(
     }
 }
 
-machine verify_caller_and_boundary_permissions(
-    bundle: @CallableVerificationBundle,
-    scratch: @mutable |refusals|::VerifierScratch
+// Stages 6–7: Caller nominal/telescope/domain-routing matching and stored-view
+// presentation / layout-target snapshot checks over caller-owned slices.
+public machine verify_caller_and_layout_slices(
+    config: @CallableCallerAndLayoutScalarConfig,
+    caller_static_args: @[u64],
+    caller_telescope: @[|caller_matching|::TelescopeParamRow],
+    caller_domains: @[|caller_matching|::DomainDeclRow],
+    caller_req_edges: @[u64],
+    caller_required_seeds: @[u64],
+    caller_delivered_seeds: @[u64],
+    caller_required_closure_scratch: @mutable [u64],
+    caller_delivered_closure_scratch: @mutable [u64]
 ) -> |refusals|::ClusterVerifyOutcome {
-    let bounds_ok: bool = bundle.caller_telescope_count <= 2u64 && bundle.caller_domain_count <= 4u64 && bundle.caller_req_edge_count <= 4u64
-        && bundle.caller_required_seed_count <= 2u64 && bundle.caller_delivered_seed_count <= 2u64 && bundle.boundary_inline_decl_count <= 4u64
-        && bundle.boundary_witness_op_count <= 2u64 && bundle.invocation_completion_arg_count <= 2u64 && bundle.invocation_provider_choice_count <= 2u64
-        && bundle.result_param_access_count <= 2u64 && bundle.result_ref_output_count <= 2u64 && bundle.result_dep_count <= 2u64 && bundle.result_provider_anchor_count <= 2u64
-        && bundle.result_provider_origin_count <= 2u64;
-    transition bounds_ok {
-        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 3u64),
-        true -> {
-            let nominal_ok: bool = |caller_matching|::caller_nominal_matches(
-                bundle.caller_actual_nominal,
-                bundle.caller_declared_nominal,
-                bundle.caller_revision_digest
-            );
-            transition !nominal_ok {
-                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLER_NOMINAL_MISMATCH, 1u64),
+    let nominal_ok: bool = |caller_matching|::caller_nominal_matches(
+        config.caller_actual_nominal,
+        config.caller_declared_nominal,
+        config.caller_revision_digest
+    );
+    transition !nominal_ok {
+        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLER_NOMINAL_MISMATCH, 1u64),
+        false -> {
+            let caller_status: u64 = |caller_matching|::caller_matches_machine(config.caller_machine_input, caller_static_args, caller_telescope);
+            transition caller_status != |caller_matching|::MATCH_TRUE {
+                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLER_MATCH_FAILED, caller_status),
                 false -> {
-                    let caller_status: u64 = |caller_matching|::caller_matches_machine(
-                        bundle.caller_machine_input,
-                        @bundle.caller_static_args[..bundle.caller_telescope_count],
-                        @bundle.caller_telescope[..bundle.caller_telescope_count]
+                    let unauthorized: |caller_matching|::LookupU64 = |caller_matching|::find_unauthorized_routed_domain(
+                        caller_domains,
+                        caller_req_edges,
+                        caller_required_seeds,
+                        caller_delivered_seeds,
+                        caller_required_closure_scratch,
+                        caller_delivered_closure_scratch,
+                        config.caller_closure_fuel
                     );
-                    transition caller_status != |caller_matching|::MATCH_TRUE {
-                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLER_MATCH_FAILED, caller_status),
+                    transition unauthorized.found {
+                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN, unauthorized.value),
                         false -> {
-                            let unauthorized: |caller_matching|::LookupU64 = |caller_matching|::find_unauthorized_routed_domain(
-                                @bundle.caller_domains[..bundle.caller_domain_count],
-                                @bundle.caller_req_edges[..bundle.caller_req_edge_count],
-                                @bundle.caller_required_seeds[..bundle.caller_required_seed_count],
-                                @bundle.caller_delivered_seeds[..bundle.caller_delivered_seed_count],
-                                @mutable scratch.caller_required_closure[..],
-                                @mutable scratch.caller_delivered_closure[..],
-                                32u64
+                            let presentation_ok: bool = |call_layout_target|::allows_stored_view_field_presentation(
+                                config.layout_arg_access,
+                                config.layout_expected_access,
+                                config.layout_expected_has_projected_quals,
+                                config.layout_path_empty,
+                                config.layout_expected_is_shared_byte_view,
+                                config.layout_field_carrier
                             );
-                            transition unauthorized.found {
-                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN, unauthorized.value),
+                            transition !presentation_ok {
+                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALL_VIEW_PRESENTATION_DENIED, config.layout_field_carrier),
                                 false -> {
-                                    let presentation_ok: bool = |call_layout_target|::allows_stored_view_field_presentation(
-                                        bundle.layout_arg_access,
-                                        bundle.layout_expected_access,
-                                        bundle.layout_expected_has_projected_quals,
-                                        bundle.layout_path_empty,
-                                        bundle.layout_expected_is_shared_byte_view,
-                                        bundle.layout_field_carrier
+                                    let snapshot_status: u64 = |call_layout_target|::validate_layout_target_snapshot(
+                                        config.layout_sealed_decl_matches,
+                                        config.layout_pure_contract_matches,
+                                        config.layout_single_structural_param,
+                                        config.layout_input_is_shared_opaque_target,
+                                        config.layout_result_is_copyable_packed_4_fields,
+                                        config.layout_all_fields_relevant_and_typed
                                     );
-                                    transition !presentation_ok {
-                                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALL_VIEW_PRESENTATION_DENIED, bundle.layout_field_carrier),
-                                        false -> {
-                                            let snapshot_status: u64 = |call_layout_target|::validate_layout_target_snapshot(
-                                                bundle.layout_sealed_decl_matches,
-                                                bundle.layout_pure_contract_matches,
-                                                bundle.layout_single_structural_param,
-                                                bundle.layout_input_is_shared_opaque_target,
-                                                bundle.layout_result_is_copyable_packed_4_fields,
-                                                bundle.layout_all_fields_relevant_and_typed
-                                            );
-                                            transition snapshot_status != |call_layout_target|::SNAPSHOT_OK {
-                                                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALL_LAYOUT_TARGET_INVALID, snapshot_status),
-                                                false -> verify_boundary_gates(bundle)
-                                            }
-                                        }
+                                    transition snapshot_status != |call_layout_target|::SNAPSHOT_OK {
+                                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALL_LAYOUT_TARGET_INVALID, snapshot_status),
+                                        false -> |refusals|::cluster_admitted(2u64, 5u64)
                                     }
                                 }
                             }
@@ -484,111 +615,115 @@ machine verify_caller_and_boundary_permissions(
     }
 }
 
-machine verify_boundary_gates(
-    bundle: @CallableVerificationBundle
-) -> |refusals|::ClusterVerifyOutcome
-    requires bundle.boundary_inline_decl_count <= 4u64
-    requires bundle.boundary_witness_op_count <= 2u64
-    requires bundle.invocation_completion_arg_count <= 2u64
-    requires bundle.invocation_provider_choice_count <= 2u64
-    requires bundle.result_param_access_count <= 2u64
-    requires bundle.result_ref_output_count <= 2u64
-    requires bundle.result_dep_count <= 2u64
-    requires bundle.result_provider_anchor_count <= 2u64
-    requires bundle.result_provider_origin_count <= 2u64
-{
+// Stages 8–10: Boundary access permissions (using `inline_data_with_scratch`),
+// boundary invocation effects/completion/provider choices, and boundary result
+// outputs/frontiers/provider origins over caller-owned slices.
+public machine verify_boundary_gates_slices(
+    config: @CallableBoundaryGatesScalarConfig,
+    boundary_inline_decls: @[|boundary_access|::InlineTypeDecl],
+    boundary_inline_scheduled_scratch: @mutable [u64],
+    boundary_witness_ops: @[|boundary_access|::WitnessOpRow],
+    invocation_completion_args: @[|boundary_invocations|::CompletionArgRow],
+    invocation_provider_choices: @[|boundary_invocations|::ProviderChoiceRow],
+    result_param_accesses: @[u64],
+    result_ref_outputs: @[|boundary_results|::BoundaryRefOutputRow],
+    result_deps: @[|boundary_results|::BoundaryDepRow],
+    result_provider_anchors: @[|boundary_results|::ProviderAnchorRow],
+    result_provider_origins: @[|boundary_results|::ProviderOriginRow]
+) -> |refusals|::ClusterVerifyOutcome {
     let classified: |boundary_access|::ClassifiedBoundaryAccess = |boundary_access|::classify_closed_boundary_arg_access(
-        bundle.boundary_formal_access,
-        bundle.boundary_arg_shape_kind,
-        bundle.boundary_has_shared_mutation
+        config.boundary_formal_access,
+        config.boundary_arg_shape_kind,
+        config.boundary_has_shared_mutation
     );
     transition !classified.ok {
-        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_BOUNDARY_ACCESS_DENIED, bundle.boundary_formal_access),
+        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_BOUNDARY_ACCESS_DENIED, config.boundary_formal_access),
         false -> {
-            let inline_pure: bool = |boundary_access|::inline_data_is_pure(
-                @bundle.boundary_inline_decls[..bundle.boundary_inline_decl_count],
-                bundle.boundary_inline_root
+            let inline_pure: bool = |boundary_access|::inline_data_with_scratch(
+                boundary_inline_decls,
+                config.boundary_inline_root,
+                boundary_inline_scheduled_scratch
             );
             transition !inline_pure {
-                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_BOUNDARY_INLINE_DATA_IMPURE, bundle.boundary_inline_root),
+                true -> |refusals|::cluster_refused(|refusals|::REFUSAL_BOUNDARY_INLINE_DATA_IMPURE, config.boundary_inline_root),
                 false -> {
                     let witness_root_ok: bool = |boundary_access|::witness_supplies_root_check(
-                        bundle.boundary_witness_formal_place,
-                        bundle.boundary_witness_formal_owned,
-                        bundle.boundary_witness_actual_owned,
-                        bundle.boundary_witness_actual_place,
-                        bundle.boundary_witness_actual_path_empty,
-                        bundle.boundary_witness_root,
-                        bundle.boundary_witness_forward_op_id,
-                        @bundle.boundary_witness_ops[..bundle.boundary_witness_op_count],
-                        bundle.boundary_witness_other_terminator_uses_root
+                        config.boundary_witness_formal_place,
+                        config.boundary_witness_formal_owned,
+                        config.boundary_witness_actual_owned,
+                        config.boundary_witness_actual_place,
+                        config.boundary_witness_actual_path_empty,
+                        config.boundary_witness_root,
+                        config.boundary_witness_forward_op_id,
+                        boundary_witness_ops,
+                        config.boundary_witness_other_terminator_uses_root
                     );
                     transition !witness_root_ok {
-                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_BOUNDARY_WITNESS_ROOT_MISSING, bundle.boundary_witness_root),
+                        true -> |refusals|::cluster_refused(|refusals|::REFUSAL_BOUNDARY_WITNESS_ROOT_MISSING, config.boundary_witness_root),
                         false -> {
                             let write_effect: u8 = |boundary_invocations|::classify_boundary_write_effect(
-                                bundle.invocation_ref_outputs_empty,
-                                bundle.invocation_arity_matches,
-                                bundle.invocation_is_pure_run_custody,
-                                bundle.invocation_service_ceiling_empty,
-                                bundle.invocation_all_owned,
-                                bundle.invocation_is_planned_access_lifecycle,
-                                bundle.invocation_all_owned_or_shared,
-                                bundle.invocation_has_completion_receipts,
-                                bundle.invocation_has_native_write_reach,
+                                config.invocation_ref_outputs_empty,
+                                config.invocation_arity_matches,
+                                config.invocation_is_pure_run_custody,
+                                config.invocation_service_ceiling_empty,
+                                config.invocation_all_owned,
+                                config.invocation_is_planned_access_lifecycle,
+                                config.invocation_all_owned_or_shared,
+                                config.invocation_has_completion_receipts,
+                                config.invocation_has_native_write_reach,
                                 false,
                                 false,
                                 false,
-                                bundle.invocation_accessor_kind,
-                                bundle.invocation_accessor_read_shared_only,
+                                config.invocation_accessor_kind,
+                                config.invocation_accessor_read_shared_only,
                                 false,
-                                bundle.invocation_plain_read_only_ok,
-                                bundle.invocation_allow_checked_provider,
-                                bundle.invocation_has_checked_provider,
-                                bundle.invocation_closed_provider && bundle.invocation_completion_arg_count > 0u64
+                                config.invocation_plain_read_only_ok,
+                                config.invocation_allow_checked_provider,
+                                config.invocation_has_checked_provider,
+                                config.invocation_closed_provider && invocation_completion_args.length > 0u64
                             );
                             transition write_effect == |boundary_invocations|::EFFECT_OPAQUE {
                                 true -> |refusals|::cluster_refused(|refusals|::REFUSAL_BOUNDARY_WRITE_EFFECT_DENIED, write_effect as u64),
                                 false -> {
                                     let preserves_storage: bool = |boundary_invocations|::boundary_completion_preserves_storage(
-                                        bundle.invocation_has_completion_receipts,
-                                        bundle.invocation_arity_matches,
+                                        config.invocation_has_completion_receipts,
+                                        config.invocation_arity_matches,
                                         false,
                                         true,
                                         true,
                                         false,
-                                        bundle.invocation_ref_outputs_empty,
-                                        @bundle.invocation_completion_args[..bundle.invocation_completion_arg_count]
+                                        config.invocation_ref_outputs_empty,
+                                        invocation_completion_args
                                     );
                                     transition !preserves_storage {
                                         true -> |refusals|::cluster_refused(|refusals|::REFUSAL_BOUNDARY_STORAGE_NOT_PRESERVED, 1u64),
                                         false -> {
-                                            let provider_choice: |boundary_invocations|::UniqueChoiceResult = |boundary_invocations|::select_unique_provider_choice(@bundle.invocation_provider_choices[..bundle.invocation_provider_choice_count]);
+                                            let provider_choice: |boundary_invocations|::UniqueChoiceResult = |boundary_invocations|::select_unique_provider_choice(invocation_provider_choices);
                                             transition !provider_choice.ok {
                                                 true ->
                                                     |refusals|::cluster_refused(
                                                         |refusals|::REFUSAL_BOUNDARY_PROVIDER_CHOICE_AMBIGUOUS,
-                                                        bundle.invocation_provider_choice_count
+                                                        invocation_provider_choices.length
                                                     ),
                                                 false -> {
                                                     let outputs_status: u64 = |boundary_results|::validate_declared_reference_outputs(
-                                                        bundle.result_is_lease_get_mut,
-                                                        bundle.result_covers_writable,
-                                                        @bundle.result_param_accesses[..bundle.result_param_access_count],
-                                                        @bundle.result_ref_outputs[..bundle.result_ref_output_count],
-                                                        @bundle.result_deps[..bundle.result_dep_count]
+                                                        config.result_is_lease_get_mut,
+                                                        config.result_covers_writable,
+                                                        result_param_accesses,
+                                                        result_ref_outputs,
+                                                        result_deps
                                                     );
                                                     transition outputs_status != |boundary_results|::ERR_OK {
                                                         true -> |refusals|::cluster_refused(|refusals|::REFUSAL_BOUNDARY_RESULT_OUTPUTS_INVALID, outputs_status),
                                                         false -> {
                                                             let frontier_status: u64 = |boundary_results|::validate_result_lifetime_frontier(
-                                                                bundle.result_has_regions,
-                                                                bundle.result_has_declared_lifetimes,
-                                                                bundle.result_is_structural,
-                                                                bundle.result_has_borrowed_storage,
-                                                                bundle.result_group_count,
-                                                                @bundle.result_param_accesses[..bundle.result_param_access_count],
-                                                                @bundle.result_deps[..bundle.result_dep_count]
+                                                                config.result_has_regions,
+                                                                config.result_has_declared_lifetimes,
+                                                                config.result_is_structural,
+                                                                config.result_has_borrowed_storage,
+                                                                config.result_group_count,
+                                                                result_param_accesses,
+                                                                result_deps
                                                             );
                                                             transition frontier_status != |boundary_results|::ERR_OK {
                                                                 true ->
@@ -598,11 +733,11 @@ machine verify_boundary_gates(
                                                                     ),
                                                                 false -> {
                                                                     let origin_status: u64 = |boundary_results|::validate_provider_output_origins(
-                                                                        bundle.result_keeps_input,
-                                                                        bundle.result_preserves_storage,
-                                                                        @bundle.result_provider_anchors[..bundle.result_provider_anchor_count],
-                                                                        @bundle.result_provider_origins[..bundle.result_provider_origin_count],
-                                                                        bundle.result_output_access
+                                                                        config.result_keeps_input,
+                                                                        config.result_preserves_storage,
+                                                                        result_provider_anchors,
+                                                                        result_provider_origins,
+                                                                        config.result_output_access
                                                                     );
                                                                     transition origin_status != |boundary_results|::ERR_OK {
                                                                         true ->
@@ -610,7 +745,7 @@ machine verify_boundary_gates(
                                                                                 |refusals|::REFUSAL_BOUNDARY_PROVIDER_ORIGIN_INVALID,
                                                                                 origin_status
                                                                             ),
-                                                                        false -> |refusals|::cluster_admitted(5u64, 14u64)
+                                                                        false -> |refusals|::cluster_admitted(3u64, 9u64)
                                                                     }
                                                                 }
                                                             }
@@ -624,6 +759,249 @@ machine verify_boundary_gates(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// ---------- Legacy Fixed-Capacity Delegation Helpers ----------
+
+machine verify_envelope_and_reach(
+    bundle: @CallableVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::ClusterVerifyOutcome {
+    let bounds_ok: bool = bundle.envelope_type_count <= 4u64 && bundle.envelope_field_count <= 4u64 && bundle.envelope_service_count <= 4u64 && bundle.envelope_param_order_count <= 4u64
+        && bundle.envelope_scalar_kind_count <= 4u64 && bundle.envelope_struct_type_count <= 4u64 && bundle.envelope_required_service_count <= 4u64
+        && bundle.envelope_selected_service_count <= 4u64 && bundle.envelope_required_invocation_count <= 4u64 && bundle.envelope_selected_invocation_count <= 4u64
+        && bundle.reachable_machine_count <= |callable_reachable|::MAX_MACHINES && bundle.reachable_site_count <= 4u64;
+    transition bounds_ok {
+        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 1u64),
+        true -> {
+            let empty_cases: [|callable_envelopes|::StructuralCaseDecl; 0] = [];
+            let empty_domains: [|callable_envelopes|::StructuralDomainDecl; 0] = [];
+            let empty_premises: [|callable_envelopes|::TerminalCallableTerminationPremise; 0] = [];
+            let empty_paths: [|callable_envelopes|::PathStep; 0] = [];
+            mutable formal_desc: [u64; 32];
+            mutable formal_inputs: [u64; 32];
+            mutable formal_active: [bool; 32];
+            mutable formal_ceiling: [bool; 32];
+            let cfg: CallableEnvelopeAndReachScalarConfig = CallableEnvelopeAndReachScalarConfig {
+                envelope_required_flags: bundle.envelope_required_flags,
+                envelope_selected_flags: bundle.envelope_selected_flags,
+                reachable_machine_count: bundle.reachable_machine_count,
+                reachable_initial_roots_mask: bundle.reachable_initial_roots_mask,
+                reachable_expected_mask: bundle.reachable_expected_mask
+            };
+            verify_envelope_and_reach_slices(
+                @cfg,
+                @bundle.envelope_types[..bundle.envelope_type_count],
+                @bundle.envelope_fields[..bundle.envelope_field_count],
+                @empty_cases[..],
+                @empty_domains[..],
+                @bundle.envelope_services[..bundle.envelope_service_count],
+                @bundle.envelope_param_order[..bundle.envelope_param_order_count],
+                @bundle.envelope_scalar_kinds[..bundle.envelope_scalar_kind_count],
+                @bundle.envelope_struct_types[..bundle.envelope_struct_type_count],
+                @bundle.envelope_required_services[..bundle.envelope_required_service_count],
+                @bundle.envelope_selected_services[..bundle.envelope_selected_service_count],
+                @bundle.envelope_required_invocations[..bundle.envelope_required_invocation_count],
+                @empty_paths[..],
+                @bundle.envelope_selected_invocations[..bundle.envelope_selected_invocation_count],
+                @empty_paths[..],
+                @empty_premises[..],
+                @empty_paths[..],
+                @empty_premises[..],
+                @empty_paths[..],
+                @bundle.reachable_sites[..bundle.reachable_site_count],
+                @mutable scratch.reachable_selected_masks[..],
+                @mutable scratch.reachable_unresolved_flags[..],
+                @mutable formal_desc[..],
+                @mutable formal_inputs[..],
+                @mutable formal_active[..],
+                @mutable formal_ceiling[..]
+            )
+        }
+    }
+}
+
+machine verify_refinement_solver_and_terminal(
+    bundle: @CallableVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::ClusterVerifyOutcome {
+    let bounds_ok: bool = bundle.refinement_param_order_count <= 2u64 && bundle.refinement_scalar_count <= 2u64 && bundle.refinement_ensures_count <= 2u64
+        && bundle.refinement_expected_lane_count <= 2u64 && bundle.refinement_prop_decl_count <= 2u64 && bundle.refinement_prop_app_count <= 2u64
+        && bundle.refinement_evidence_term_count <= 2u64 && bundle.refinement_evidence_subject_count <= 4u64 && bundle.refinement_all_lane_count <= 2u64
+        && bundle.solver_def_count <= 4u64 && bundle.solver_source_count <= 4u64 && bundle.solver_root_def_index < bundle.solver_def_count && bundle.solver_contract_type_count <= 2u64
+        && bundle.solver_contract_field_count <= 2u64 && bundle.solver_contract_path_len <= 2u64;
+    transition bounds_ok {
+        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 2u64),
+        true -> {
+            let empty_erased_scalars: [|callable_refinement|::ScalarFormal; 0] = [];
+            let empty_erased_proofs: [u64; 0] = [];
+            let empty_structurals: [|callable_refinement|::StructuralFormal; 0] = [];
+            let empty_segs: [|callable_solver|::PathSeg; 0] = [];
+            let empty_cases: [|callable_solver|::ContractCaseRow; 0] = [];
+            let cfg: CallableRefinementSolverScalarConfig = CallableRefinementSolverScalarConfig {
+                refinement_req_crash_policy: bundle.refinement_req_crash_policy,
+                refinement_sel_crash_policy: bundle.refinement_sel_crash_policy,
+                refinement_req_result: bundle.refinement_req_result,
+                refinement_sel_result: bundle.refinement_sel_result,
+                refinement_contract_id: bundle.refinement_contract_id,
+                refinement_runtime_owner_kind: bundle.refinement_runtime_owner_kind,
+                solver_root_def_index: bundle.solver_root_def_index,
+                solver_contract_root_type: bundle.solver_contract_root_type,
+                solver_expected_contract: bundle.solver_expected_contract,
+                terminal_has_boundary: bundle.terminal_has_boundary,
+                terminal_boundary_declared: bundle.terminal_boundary_declared,
+                terminal_target_kind: bundle.terminal_target_kind,
+                terminal_unresolved_ceiling: bundle.terminal_unresolved_ceiling,
+                terminal_ceiling_contract_found: bundle.terminal_ceiling_contract_found,
+                terminal_ceiling_envelope_nonempty: bundle.terminal_ceiling_envelope_nonempty,
+                terminal_invocation_op_kind: bundle.terminal_invocation_op_kind,
+                terminal_cleanup_retained_found: bundle.terminal_cleanup_retained_found,
+                terminal_cleanup_callee_matches: bundle.terminal_cleanup_callee_matches,
+                terminal_cleanup_scalars_empty: bundle.terminal_cleanup_scalars_empty,
+                terminal_cleanup_struct_args_match: bundle.terminal_cleanup_struct_args_match,
+                terminal_cleanup_owned_type_matches: bundle.terminal_cleanup_owned_type_matches
+            };
+            verify_refinement_solver_and_terminal_slices(
+                @cfg,
+                @bundle.refinement_param_order[..bundle.refinement_param_order_count],
+                @bundle.refinement_param_order[..bundle.refinement_param_order_count],
+                @bundle.refinement_req_scalars[..bundle.refinement_scalar_count],
+                @bundle.refinement_sel_scalars[..bundle.refinement_scalar_count],
+                @empty_erased_scalars[..],
+                @empty_erased_scalars[..],
+                @empty_erased_proofs[..],
+                @empty_erased_proofs[..],
+                @empty_structurals[..],
+                @empty_structurals[..],
+                @mutable scratch.refinement_value_pairs[..],
+                @mutable scratch.refinement_place_pairs[..],
+                @bundle.refinement_ensures_obligations[..bundle.refinement_ensures_count],
+                @bundle.refinement_expected_lanes[..bundle.refinement_expected_lane_count],
+                @bundle.refinement_prop_decls[..bundle.refinement_prop_decl_count],
+                @bundle.refinement_prop_apps[..bundle.refinement_prop_app_count],
+                @bundle.refinement_evidence_terms[..bundle.refinement_evidence_term_count],
+                @bundle.refinement_evidence_subjects[..bundle.refinement_evidence_subject_count],
+                @bundle.refinement_all_lanes[..bundle.refinement_all_lane_count],
+                @mutable scratch.refinement_actual_lanes[..],
+                @bundle.solver_defs[..bundle.solver_def_count],
+                @bundle.solver_sources[..bundle.solver_source_count],
+                @empty_segs[..],
+                @mutable scratch.solver_slots[..],
+                @mutable scratch.solver_lookup[..],
+                @bundle.solver_contract_types[..bundle.solver_contract_type_count],
+                @bundle.solver_contract_fields[..bundle.solver_contract_field_count],
+                @empty_cases[..],
+                @bundle.solver_contract_path[..bundle.solver_contract_path_len]
+            )
+        }
+    }
+}
+
+machine verify_caller_and_boundary_permissions(
+    bundle: @CallableVerificationBundle,
+    scratch: @mutable |refusals|::VerifierScratch
+) -> |refusals|::ClusterVerifyOutcome {
+    let bounds_ok: bool = bundle.caller_telescope_count <= 2u64 && bundle.caller_domain_count <= 4u64 && bundle.caller_req_edge_count <= 4u64
+        && bundle.caller_required_seed_count <= 2u64 && bundle.caller_delivered_seed_count <= 2u64 && bundle.boundary_inline_decl_count <= 4u64
+        && bundle.boundary_witness_op_count <= 2u64 && bundle.invocation_completion_arg_count <= 2u64 && bundle.invocation_provider_choice_count <= 2u64
+        && bundle.result_param_access_count <= 2u64 && bundle.result_ref_output_count <= 2u64 && bundle.result_dep_count <= 2u64 && bundle.result_provider_anchor_count <= 2u64
+        && bundle.result_provider_origin_count <= 2u64;
+    transition bounds_ok {
+        false -> |refusals|::cluster_refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 3u64),
+        true -> {
+            let caller_cfg: CallableCallerAndLayoutScalarConfig = CallableCallerAndLayoutScalarConfig {
+                caller_actual_nominal: bundle.caller_actual_nominal,
+                caller_declared_nominal: bundle.caller_declared_nominal,
+                caller_revision_digest: bundle.caller_revision_digest,
+                caller_machine_input: bundle.caller_machine_input,
+                caller_closure_fuel: 32u64,
+                layout_arg_access: bundle.layout_arg_access,
+                layout_expected_access: bundle.layout_expected_access,
+                layout_expected_has_projected_quals: bundle.layout_expected_has_projected_quals,
+                layout_path_empty: bundle.layout_path_empty,
+                layout_expected_is_shared_byte_view: bundle.layout_expected_is_shared_byte_view,
+                layout_field_carrier: bundle.layout_field_carrier,
+                layout_sealed_decl_matches: bundle.layout_sealed_decl_matches,
+                layout_pure_contract_matches: bundle.layout_pure_contract_matches,
+                layout_single_structural_param: bundle.layout_single_structural_param,
+                layout_input_is_shared_opaque_target: bundle.layout_input_is_shared_opaque_target,
+                layout_result_is_copyable_packed_4_fields: bundle.layout_result_is_copyable_packed_4_fields,
+                layout_all_fields_relevant_and_typed: bundle.layout_all_fields_relevant_and_typed
+            };
+            let caller_out: |refusals|::ClusterVerifyOutcome = verify_caller_and_layout_slices(
+                @caller_cfg,
+                @bundle.caller_static_args[..bundle.caller_telescope_count],
+                @bundle.caller_telescope[..bundle.caller_telescope_count],
+                @bundle.caller_domains[..bundle.caller_domain_count],
+                @bundle.caller_req_edges[..bundle.caller_req_edge_count],
+                @bundle.caller_required_seeds[..bundle.caller_required_seed_count],
+                @bundle.caller_delivered_seeds[..bundle.caller_delivered_seed_count],
+                @mutable scratch.caller_required_closure[..],
+                @mutable scratch.caller_delivered_closure[..]
+            );
+            match caller_out {
+                |refusals|::ClusterVerifyOutcome::Refused { reason } -> |refusals|::ClusterVerifyOutcome::Refused { reason: reason },
+                |refusals|::ClusterVerifyOutcome::Admitted { summary } -> {
+                    mutable inline_scheduled: [u64; 32];
+                    let boundary_cfg: CallableBoundaryGatesScalarConfig = CallableBoundaryGatesScalarConfig {
+                        boundary_formal_access: bundle.boundary_formal_access,
+                        boundary_arg_shape_kind: bundle.boundary_arg_shape_kind,
+                        boundary_has_shared_mutation: bundle.boundary_has_shared_mutation,
+                        boundary_inline_root: bundle.boundary_inline_root,
+                        boundary_witness_formal_place: bundle.boundary_witness_formal_place,
+                        boundary_witness_formal_owned: bundle.boundary_witness_formal_owned,
+                        boundary_witness_actual_owned: bundle.boundary_witness_actual_owned,
+                        boundary_witness_actual_place: bundle.boundary_witness_actual_place,
+                        boundary_witness_actual_path_empty: bundle.boundary_witness_actual_path_empty,
+                        boundary_witness_root: bundle.boundary_witness_root,
+                        boundary_witness_forward_op_id: bundle.boundary_witness_forward_op_id,
+                        boundary_witness_other_terminator_uses_root: bundle.boundary_witness_other_terminator_uses_root,
+                        invocation_ref_outputs_empty: bundle.invocation_ref_outputs_empty,
+                        invocation_arity_matches: bundle.invocation_arity_matches,
+                        invocation_is_pure_run_custody: bundle.invocation_is_pure_run_custody,
+                        invocation_service_ceiling_empty: bundle.invocation_service_ceiling_empty,
+                        invocation_all_owned: bundle.invocation_all_owned,
+                        invocation_is_planned_access_lifecycle: bundle.invocation_is_planned_access_lifecycle,
+                        invocation_all_owned_or_shared: bundle.invocation_all_owned_or_shared,
+                        invocation_has_completion_receipts: bundle.invocation_has_completion_receipts,
+                        invocation_has_native_write_reach: bundle.invocation_has_native_write_reach,
+                        invocation_accessor_kind: bundle.invocation_accessor_kind,
+                        invocation_accessor_read_shared_only: bundle.invocation_accessor_read_shared_only,
+                        invocation_plain_read_only_ok: bundle.invocation_plain_read_only_ok,
+                        invocation_allow_checked_provider: bundle.invocation_allow_checked_provider,
+                        invocation_has_checked_provider: bundle.invocation_has_checked_provider,
+                        invocation_closed_provider: bundle.invocation_closed_provider,
+                        result_is_lease_get_mut: bundle.result_is_lease_get_mut,
+                        result_covers_writable: bundle.result_covers_writable,
+                        result_has_regions: bundle.result_has_regions,
+                        result_has_declared_lifetimes: bundle.result_has_declared_lifetimes,
+                        result_is_structural: bundle.result_is_structural,
+                        result_has_borrowed_storage: bundle.result_has_borrowed_storage,
+                        result_group_count: bundle.result_group_count,
+                        result_keeps_input: bundle.result_keeps_input,
+                        result_preserves_storage: bundle.result_preserves_storage,
+                        result_output_access: bundle.result_output_access
+                    };
+                    |refusals|::combine_cluster_pair(
+                        summary,
+                        verify_boundary_gates_slices(
+                            @boundary_cfg,
+                            @bundle.boundary_inline_decls[..bundle.boundary_inline_decl_count],
+                            @mutable inline_scheduled[..],
+                            @bundle.boundary_witness_ops[..bundle.boundary_witness_op_count],
+                            @bundle.invocation_completion_args[..bundle.invocation_completion_arg_count],
+                            @bundle.invocation_provider_choices[..bundle.invocation_provider_choice_count],
+                            @bundle.result_param_accesses[..bundle.result_param_access_count],
+                            @bundle.result_ref_outputs[..bundle.result_ref_output_count],
+                            @bundle.result_deps[..bundle.result_dep_count],
+                            @bundle.result_provider_anchors[..bundle.result_provider_anchor_count],
+                            @bundle.result_provider_origins[..bundle.result_provider_origin_count]
+                        )
+                    )
                 }
             }
         }

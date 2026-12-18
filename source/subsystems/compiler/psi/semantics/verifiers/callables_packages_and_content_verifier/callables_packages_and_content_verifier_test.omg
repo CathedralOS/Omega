@@ -1655,3 +1655,741 @@ public machine test_wired_callables_packages_and_content_verifier_entrypoints(
         |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING
     );
 }
+
+machine init_reachable_call_chain(
+    sites: @mutable [|callable_reachable|::CallSiteDesc],
+    edge_count: u64,
+    idx: u64
+)
+    requires edge_count <= 63u64
+    requires edge_count <= sites.length
+    requires idx <= edge_count
+    terminates by edge_count - idx
+{
+    transition idx == edge_count {
+        true -> {},
+        false -> {
+            sites[idx] = |callable_reachable|::CallSiteDesc {
+                caller: idx,
+                target_kind: |callable_reachable|::TARGET_DIRECT,
+                direct_callee: idx + 1u64,
+                constructed_mask: 0u64,
+                actual_kind: |callable_reachable|::ACTUAL_NONE,
+                actual_mask: 0u64,
+                registrar_roots_mask: 0u64
+            };
+            init_reachable_call_chain(sites, edge_count, idx + 1u64)
+        }
+    }
+}
+
+machine init_caller_domain_chain(
+    domains: @mutable [|caller_matching|::DomainDeclRow],
+    req_edges: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 64u64
+    requires count <= domains.length
+    requires count - 1u64 <= req_edges.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            match idx + 1u64 < count {
+                true -> {
+                    domains[idx] = |caller_matching|::DomainDeclRow {
+                        id: idx + 1u64,
+                        req_start: idx,
+                        req_len: 1u64,
+                        has_routes: true,
+                        caller_authorized: true
+                    };
+                    req_edges[idx] = idx + 2u64;
+                },
+                false -> {
+                    domains[idx] = |caller_matching|::DomainDeclRow {
+                        id: idx + 1u64,
+                        req_start: 0u64,
+                        req_len: 0u64,
+                        has_routes: true,
+                        caller_authorized: true
+                    };
+                }
+            };
+            init_caller_domain_chain(domains, req_edges, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_inline_type_chain(
+    decls: @mutable [|boundary_access|::InlineTypeDecl],
+    count: u64,
+    idx: u64
+)
+    requires count >= 2u64
+    requires count <= 64u64
+    requires count <= decls.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            match idx + 1u64 < count {
+                true -> {
+                    decls[idx] = |boundary_access|::InlineTypeDecl {
+                        type_id: idx + 1u64,
+                        has_erased_lifetimes: false,
+                        shape_kind: 4u64,
+                        scalar_kind: 0u64,
+                        has_custom_storage: false,
+                        leaf_fields_inline_ok: true,
+                        child_a: idx + 2u64,
+                        child_b: 0u64
+                    };
+                },
+                false -> {
+                    decls[idx] = |boundary_access|::InlineTypeDecl {
+                        type_id: idx + 1u64,
+                        has_erased_lifetimes: false,
+                        shape_kind: 0u64,
+                        scalar_kind: 1u64,
+                        has_custom_storage: false,
+                        leaf_fields_inline_ok: true,
+                        child_a: 0u64,
+                        child_b: 0u64
+                    };
+                }
+            };
+            init_inline_type_chain(decls, count, idx + 1u64)
+        }
+    }
+}
+
+machine test_c1_stage1_2_envelope_reach_slices(
+    base: @|callables_verifier|::CallableVerificationBundle
+)
+    crashes? Trap
+{
+    // 40 reachable machines (> 32 legacy MAX_MACHINES cap) and 39 call sites (> 4 legacy cap),
+    // plus 6 envelope services (> 4 legacy cap).
+    let env_types: [|callable_envelopes|::StructuralTypeDecl; 1] = [base.envelope_types[0u64]];
+    let empty_fields: [|callable_envelopes|::StructuralFieldDecl; 0] = [];
+    let empty_cases: [|callable_envelopes|::StructuralCaseDecl; 0] = [];
+    let empty_domains: [|callable_envelopes|::StructuralDomainDecl; 0] = [];
+    let env_services: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+    let env_param_order: [u32; 1] = [|callable_envelopes|::PARAM_STRUCTURAL];
+    let empty_scalars: [u32; 0] = [];
+    let env_struct_types: [u64; 1] = [1u64];
+    let env_invocations: [|callable_envelopes|::TerminalCallableInvocation; 6] = [
+        |callable_envelopes|::TerminalCallableInvocation::Service { service: 1u64 },
+        |callable_envelopes|::TerminalCallableInvocation::Service { service: 2u64 },
+        |callable_envelopes|::TerminalCallableInvocation::Service { service: 3u64 },
+        |callable_envelopes|::TerminalCallableInvocation::Service { service: 4u64 },
+        |callable_envelopes|::TerminalCallableInvocation::Service { service: 5u64 },
+        |callable_envelopes|::TerminalCallableInvocation::Service { service: 6u64 }
+    ];
+    let empty_premises: [|callable_envelopes|::TerminalCallableTerminationPremise; 0] = [];
+    let empty_paths: [|callable_envelopes|::PathStep; 0] = [];
+
+    mutable sites: [|callable_reachable|::CallSiteDesc; 39];
+    init_reachable_call_chain(@mutable sites[..], 39u64, 0u64);
+    mutable sel_masks: [u64; 39];
+    mutable unres_flags: [bool; 39];
+    mutable f_desc: [u64; 40];
+    mutable f_inputs: [u64; 40];
+    mutable f_active: [bool; 40];
+    mutable f_ceiling: [bool; 40];
+
+    let expected_40: u64 = (1u64 << 40u64) - 1u64;
+    let cfg: |callables_verifier|::CallableEnvelopeAndReachScalarConfig = |callables_verifier|::CallableEnvelopeAndReachScalarConfig {
+        envelope_required_flags: base.envelope_required_flags,
+        envelope_selected_flags: base.envelope_selected_flags,
+        reachable_machine_count: 40u64,
+        reachable_initial_roots_mask: 1u64,
+        reachable_expected_mask: expected_40
+    };
+
+    let ok_res: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_envelope_and_reach_slices(
+        @cfg,
+        @env_types[..],
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_domains[..],
+        @env_services[..],
+        @env_param_order[..],
+        @empty_scalars[..],
+        @env_struct_types[..],
+        @env_services[..],
+        @env_services[..],
+        @env_invocations[..],
+        @empty_paths[..],
+        @env_invocations[..],
+        @empty_paths[..],
+        @empty_premises[..],
+        @empty_paths[..],
+        @empty_premises[..],
+        @empty_paths[..],
+        @sites[..],
+        @mutable sel_masks[..],
+        @mutable unres_flags[..],
+        @mutable f_desc[..],
+        @mutable f_inputs[..],
+        @mutable f_active[..],
+        @mutable f_ceiling[..]
+    );
+    let ok_adm: bool = match ok_res {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(ok_adm);
+
+    // Negative twin: undersized formal_desc scratch (32 < 40) fails closed.
+    let small_formal: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_envelope_and_reach_slices(
+        @cfg,
+        @env_types[..],
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_domains[..],
+        @env_services[..],
+        @env_param_order[..],
+        @empty_scalars[..],
+        @env_struct_types[..],
+        @env_services[..],
+        @env_services[..],
+        @env_invocations[..],
+        @empty_paths[..],
+        @env_invocations[..],
+        @empty_paths[..],
+        @empty_premises[..],
+        @empty_paths[..],
+        @empty_premises[..],
+        @empty_paths[..],
+        @sites[..],
+        @mutable sel_masks[..],
+        @mutable unres_flags[..],
+        @mutable f_desc[0u64..32u64],
+        @mutable f_inputs[..],
+        @mutable f_active[..],
+        @mutable f_ceiling[..]
+    );
+    expect_cluster_refusal(small_formal, |refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED);
+
+    // Negative twin: dropping edge 38 -> 39 leaves machine 39 unreached.
+    let short_sites: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_envelope_and_reach_slices(
+        @cfg,
+        @env_types[..],
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_domains[..],
+        @env_services[..],
+        @env_param_order[..],
+        @empty_scalars[..],
+        @env_struct_types[..],
+        @env_services[..],
+        @env_services[..],
+        @env_invocations[..],
+        @empty_paths[..],
+        @env_invocations[..],
+        @empty_paths[..],
+        @empty_premises[..],
+        @empty_paths[..],
+        @empty_premises[..],
+        @empty_paths[..],
+        @sites[0u64..38u64],
+        @mutable sel_masks[..],
+        @mutable unres_flags[..],
+        @mutable f_desc[..],
+        @mutable f_inputs[..],
+        @mutable f_active[..],
+        @mutable f_ceiling[..]
+    );
+    expect_cluster_refusal(short_sites, |refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED);
+}
+
+machine test_c1_stage3_5_refinement_solver_slices(
+    base: @|callables_verifier|::CallableVerificationBundle
+)
+    crashes? Trap
+{
+    // 6 scalar formals (> 2 legacy cap) and 6 solver query defs (> 4 legacy cap).
+    let param_order: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
+    let req_scalars: [|callable_refinement|::ScalarFormal; 6] = [
+        |callable_refinement|::ScalarFormal { id: 100u64, scalar_type: 1u64 },
+        |callable_refinement|::ScalarFormal { id: 101u64, scalar_type: 1u64 },
+        |callable_refinement|::ScalarFormal { id: 102u64, scalar_type: 1u64 },
+        |callable_refinement|::ScalarFormal { id: 103u64, scalar_type: 1u64 },
+        |callable_refinement|::ScalarFormal { id: 104u64, scalar_type: 1u64 },
+        |callable_refinement|::ScalarFormal { id: 105u64, scalar_type: 1u64 }
+    ];
+    let sel_scalars: [|callable_refinement|::ScalarFormal; 6] = [
+        |callable_refinement|::ScalarFormal { id: 200u64, scalar_type: 1u64 },
+        |callable_refinement|::ScalarFormal { id: 201u64, scalar_type: 1u64 },
+        |callable_refinement|::ScalarFormal { id: 202u64, scalar_type: 1u64 },
+        |callable_refinement|::ScalarFormal { id: 203u64, scalar_type: 1u64 },
+        |callable_refinement|::ScalarFormal { id: 204u64, scalar_type: 1u64 },
+        |callable_refinement|::ScalarFormal { id: 205u64, scalar_type: 1u64 }
+    ];
+    let empty_erased_scalars: [|callable_refinement|::ScalarFormal; 0] = [];
+    let empty_erased_proofs: [u64; 0] = [];
+    let empty_structurals: [|callable_refinement|::StructuralFormal; 0] = [];
+    mutable val_pairs: [|callable_refinement|::IdPair; 12];
+    mutable place_pairs: [|callable_refinement|::IdPair; 12];
+    mutable actual_lanes: [|callable_refinement|::EvidenceLane; 4];
+
+    let solver_defs: [|callable_solver|::QueryDef; 6] = [
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_SCALAR,
+                machine: 1u64,
+                node_id: 10u64,
+                root: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                contract: 7u64
+            },
+            sources_start: 0u64,
+            sources_len: 1u64
+        },
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_SCALAR,
+                machine: 1u64,
+                node_id: 11u64,
+                root: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                contract: 7u64
+            },
+            sources_start: 1u64,
+            sources_len: 1u64
+        },
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_SCALAR,
+                machine: 1u64,
+                node_id: 12u64,
+                root: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                contract: 7u64
+            },
+            sources_start: 2u64,
+            sources_len: 1u64
+        },
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_SCALAR,
+                machine: 1u64,
+                node_id: 13u64,
+                root: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                contract: 7u64
+            },
+            sources_start: 3u64,
+            sources_len: 1u64
+        },
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_SCALAR,
+                machine: 1u64,
+                node_id: 14u64,
+                root: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                contract: 7u64
+            },
+            sources_start: 4u64,
+            sources_len: 1u64
+        },
+        |callable_solver|::QueryDef {
+            key: |callable_solver|::QueryKey {
+                kind: |callable_solver|::QUERY_SCALAR,
+                machine: 1u64,
+                node_id: 15u64,
+                root: 0u64,
+                path_start: 0u64,
+                path_len: 0u64,
+                contract: 7u64
+            },
+            sources_start: 5u64,
+            sources_len: 1u64
+        }
+    ];
+    let solver_sources: [|callable_solver|::SourceRow; 6] = [
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_VALUE,
+            target_query_idx: 1u64,
+            descriptor_bit: 0u64,
+            descriptor_contract: 0u64,
+            input_bit: 0u64
+        },
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_VALUE,
+            target_query_idx: 2u64,
+            descriptor_bit: 0u64,
+            descriptor_contract: 0u64,
+            input_bit: 0u64
+        },
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_VALUE,
+            target_query_idx: 3u64,
+            descriptor_bit: 0u64,
+            descriptor_contract: 0u64,
+            input_bit: 0u64
+        },
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_VALUE,
+            target_query_idx: 4u64,
+            descriptor_bit: 0u64,
+            descriptor_contract: 0u64,
+            input_bit: 0u64
+        },
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_VALUE,
+            target_query_idx: 5u64,
+            descriptor_bit: 0u64,
+            descriptor_contract: 0u64,
+            input_bit: 0u64
+        },
+        |callable_solver|::SourceRow {
+            kind: |callable_solver|::SRC_CONSTRUCTED,
+            target_query_idx: 0u64,
+            descriptor_bit: 2u64,
+            descriptor_contract: 7u64,
+            input_bit: 0u64
+        }
+    ];
+    let empty_segs: [|callable_solver|::PathSeg; 0] = [];
+    let empty_cases: [|callable_solver|::ContractCaseRow; 0] = [];
+    mutable solver_slots: [|callable_solver|::QuerySlot; 8];
+    mutable solver_lookup: [u64; 16];
+
+    let cfg: |callables_verifier|::CallableRefinementSolverScalarConfig = |callables_verifier|::CallableRefinementSolverScalarConfig {
+        refinement_req_crash_policy: base.refinement_req_crash_policy,
+        refinement_sel_crash_policy: base.refinement_sel_crash_policy,
+        refinement_req_result: base.refinement_req_result,
+        refinement_sel_result: base.refinement_sel_result,
+        refinement_contract_id: base.refinement_contract_id,
+        refinement_runtime_owner_kind: base.refinement_runtime_owner_kind,
+        solver_root_def_index: 0u64,
+        solver_contract_root_type: base.solver_contract_root_type,
+        solver_expected_contract: base.solver_expected_contract,
+        terminal_has_boundary: base.terminal_has_boundary,
+        terminal_boundary_declared: base.terminal_boundary_declared,
+        terminal_target_kind: base.terminal_target_kind,
+        terminal_unresolved_ceiling: base.terminal_unresolved_ceiling,
+        terminal_ceiling_contract_found: base.terminal_ceiling_contract_found,
+        terminal_ceiling_envelope_nonempty: base.terminal_ceiling_envelope_nonempty,
+        terminal_invocation_op_kind: base.terminal_invocation_op_kind,
+        terminal_cleanup_retained_found: base.terminal_cleanup_retained_found,
+        terminal_cleanup_callee_matches: base.terminal_cleanup_callee_matches,
+        terminal_cleanup_scalars_empty: base.terminal_cleanup_scalars_empty,
+        terminal_cleanup_struct_args_match: base.terminal_cleanup_struct_args_match,
+        terminal_cleanup_owned_type_matches: base.terminal_cleanup_owned_type_matches
+    };
+
+    let ok_res: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_refinement_solver_and_terminal_slices(
+        @cfg,
+        @param_order[..],
+        @param_order[..],
+        @req_scalars[..],
+        @sel_scalars[..],
+        @empty_erased_scalars[..],
+        @empty_erased_scalars[..],
+        @empty_erased_proofs[..],
+        @empty_erased_proofs[..],
+        @empty_structurals[..],
+        @empty_structurals[..],
+        @mutable val_pairs[..],
+        @mutable place_pairs[..],
+        @base.refinement_ensures_obligations[0u64..2u64],
+        @base.refinement_expected_lanes[0u64..1u64],
+        @base.refinement_prop_decls[0u64..1u64],
+        @base.refinement_prop_apps[0u64..1u64],
+        @base.refinement_evidence_terms[0u64..1u64],
+        @base.refinement_evidence_subjects[0u64..2u64],
+        @base.refinement_all_lanes[0u64..1u64],
+        @mutable actual_lanes[..],
+        @solver_defs[..],
+        @solver_sources[..],
+        @empty_segs[..],
+        @mutable solver_slots[..],
+        @mutable solver_lookup[..],
+        @base.solver_contract_types[0u64..1u64],
+        @base.solver_contract_fields[0u64..1u64],
+        @empty_cases[..],
+        @base.solver_contract_path[0u64..1u64]
+    );
+    let ok_adm: bool = match ok_res {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(ok_adm);
+
+    // Negative twin: undersized refinement_value_pairs scratch (2 < 7) fails closed.
+    let small_pairs: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_refinement_solver_and_terminal_slices(
+        @cfg,
+        @param_order[..],
+        @param_order[..],
+        @req_scalars[..],
+        @sel_scalars[..],
+        @empty_erased_scalars[..],
+        @empty_erased_scalars[..],
+        @empty_erased_proofs[..],
+        @empty_erased_proofs[..],
+        @empty_structurals[..],
+        @empty_structurals[..],
+        @mutable val_pairs[0u64..2u64],
+        @mutable place_pairs[..],
+        @base.refinement_ensures_obligations[0u64..2u64],
+        @base.refinement_expected_lanes[0u64..1u64],
+        @base.refinement_prop_decls[0u64..1u64],
+        @base.refinement_prop_apps[0u64..1u64],
+        @base.refinement_evidence_terms[0u64..1u64],
+        @base.refinement_evidence_subjects[0u64..2u64],
+        @base.refinement_all_lanes[0u64..1u64],
+        @mutable actual_lanes[..],
+        @solver_defs[..],
+        @solver_sources[..],
+        @empty_segs[..],
+        @mutable solver_slots[..],
+        @mutable solver_lookup[..],
+        @base.solver_contract_types[0u64..1u64],
+        @base.solver_contract_fields[0u64..1u64],
+        @empty_cases[..],
+        @base.solver_contract_path[0u64..1u64]
+    );
+    expect_cluster_refusal(small_pairs, |refusals|::REFUSAL_CALLABLE_REFINEMENT_SUBSTITUTION);
+}
+
+machine test_c1_stage6_10_caller_and_boundary_slices(
+    base: @|callables_verifier|::CallableVerificationBundle
+)
+    crashes? Trap
+{
+    // Stages 6–7: 20 caller domains (> 4 bundle cap & > 16 scratch closure cap) with fuel 64 (> 32).
+    let empty_static: [u64; 0] = [];
+    let empty_tel: [|caller_matching|::TelescopeParamRow; 0] = [];
+    mutable domains: [|caller_matching|::DomainDeclRow; 20];
+    mutable req_edges: [u64; 19];
+    init_caller_domain_chain(@mutable domains[..], @mutable req_edges[..], 20u64, 0u64);
+    let req_seeds: [u64; 1] = [1u64];
+    let empty_deliv: [u64; 0] = [];
+    mutable req_closure: [u64; 24];
+    mutable deliv_closure: [u64; 24];
+
+    let caller_cfg: |callables_verifier|::CallableCallerAndLayoutScalarConfig = |callables_verifier|::CallableCallerAndLayoutScalarConfig {
+        caller_actual_nominal: base.caller_actual_nominal,
+        caller_declared_nominal: base.caller_declared_nominal,
+        caller_revision_digest: base.caller_revision_digest,
+        caller_machine_input: base.caller_machine_input,
+        caller_closure_fuel: 64u64,
+        layout_arg_access: base.layout_arg_access,
+        layout_expected_access: base.layout_expected_access,
+        layout_expected_has_projected_quals: base.layout_expected_has_projected_quals,
+        layout_path_empty: base.layout_path_empty,
+        layout_expected_is_shared_byte_view: base.layout_expected_is_shared_byte_view,
+        layout_field_carrier: base.layout_field_carrier,
+        layout_sealed_decl_matches: base.layout_sealed_decl_matches,
+        layout_pure_contract_matches: base.layout_pure_contract_matches,
+        layout_single_structural_param: base.layout_single_structural_param,
+        layout_input_is_shared_opaque_target: base.layout_input_is_shared_opaque_target,
+        layout_result_is_copyable_packed_4_fields: base.layout_result_is_copyable_packed_4_fields,
+        layout_all_fields_relevant_and_typed: base.layout_all_fields_relevant_and_typed
+    };
+
+    let caller_ok: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_caller_and_layout_slices(
+        @caller_cfg,
+        @empty_static[..],
+        @empty_tel[..],
+        @domains[..],
+        @req_edges[..],
+        @req_seeds[..],
+        @empty_deliv[..],
+        @mutable req_closure[..],
+        @mutable deliv_closure[..]
+    );
+    let caller_adm: bool = match caller_ok {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(caller_adm);
+
+    // Negative twin: undersized req_closure scratch (8 < 20) fails closed.
+    let caller_small: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_caller_and_layout_slices(
+        @caller_cfg,
+        @empty_static[..],
+        @empty_tel[..],
+        @domains[..],
+        @req_edges[..],
+        @req_seeds[..],
+        @empty_deliv[..],
+        @mutable req_closure[0u64..8u64],
+        @mutable deliv_closure[..]
+    );
+    expect_cluster_refusal(caller_small, |refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN);
+
+    // Negative twin: unauthorized domain at depth 19 (beyond 16-entry scratch cap) is caught.
+    domains[19u64].caller_authorized = false;
+    let caller_unauth: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_caller_and_layout_slices(
+        @caller_cfg,
+        @empty_static[..],
+        @empty_tel[..],
+        @domains[..],
+        @req_edges[..],
+        @req_seeds[..],
+        @empty_deliv[..],
+        @mutable req_closure[..],
+        @mutable deliv_closure[..]
+    );
+    expect_cluster_refusal(caller_unauth, |refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN);
+
+    // Stages 8–10: 36 inline type declarations (> 32 legacy inline_data_is_pure cap & > 4 bundle cap).
+    mutable inline_decls: [|boundary_access|::InlineTypeDecl; 36];
+    init_inline_type_chain(@mutable inline_decls[..], 36u64, 0u64);
+    mutable inline_sched: [u64; 36];
+    let empty_witness: [|boundary_access|::WitnessOpRow; 0] = [];
+    let empty_comp: [|boundary_invocations|::CompletionArgRow; 0] = [];
+    let boundary_cfg: |callables_verifier|::CallableBoundaryGatesScalarConfig = |callables_verifier|::CallableBoundaryGatesScalarConfig {
+        boundary_formal_access: base.boundary_formal_access,
+        boundary_arg_shape_kind: base.boundary_arg_shape_kind,
+        boundary_has_shared_mutation: base.boundary_has_shared_mutation,
+        boundary_inline_root: 1u64,
+        boundary_witness_formal_place: base.boundary_witness_formal_place,
+        boundary_witness_formal_owned: base.boundary_witness_formal_owned,
+        boundary_witness_actual_owned: base.boundary_witness_actual_owned,
+        boundary_witness_actual_place: base.boundary_witness_actual_place,
+        boundary_witness_actual_path_empty: base.boundary_witness_actual_path_empty,
+        boundary_witness_root: base.boundary_witness_root,
+        boundary_witness_forward_op_id: base.boundary_witness_forward_op_id,
+        boundary_witness_other_terminator_uses_root: base.boundary_witness_other_terminator_uses_root,
+        invocation_ref_outputs_empty: base.invocation_ref_outputs_empty,
+        invocation_arity_matches: base.invocation_arity_matches,
+        invocation_is_pure_run_custody: base.invocation_is_pure_run_custody,
+        invocation_service_ceiling_empty: base.invocation_service_ceiling_empty,
+        invocation_all_owned: base.invocation_all_owned,
+        invocation_is_planned_access_lifecycle: base.invocation_is_planned_access_lifecycle,
+        invocation_all_owned_or_shared: base.invocation_all_owned_or_shared,
+        invocation_has_completion_receipts: base.invocation_has_completion_receipts,
+        invocation_has_native_write_reach: base.invocation_has_native_write_reach,
+        invocation_accessor_kind: base.invocation_accessor_kind,
+        invocation_accessor_read_shared_only: base.invocation_accessor_read_shared_only,
+        invocation_plain_read_only_ok: base.invocation_plain_read_only_ok,
+        invocation_allow_checked_provider: base.invocation_allow_checked_provider,
+        invocation_has_checked_provider: base.invocation_has_checked_provider,
+        invocation_closed_provider: base.invocation_closed_provider,
+        result_is_lease_get_mut: base.result_is_lease_get_mut,
+        result_covers_writable: base.result_covers_writable,
+        result_has_regions: base.result_has_regions,
+        result_has_declared_lifetimes: base.result_has_declared_lifetimes,
+        result_is_structural: base.result_is_structural,
+        result_has_borrowed_storage: base.result_has_borrowed_storage,
+        result_group_count: base.result_group_count,
+        result_keeps_input: base.result_keeps_input,
+        result_preserves_storage: base.result_preserves_storage,
+        result_output_access: base.result_output_access
+    };
+
+    let bound_ok: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_boundary_gates_slices(
+        @boundary_cfg,
+        @inline_decls[..],
+        @mutable inline_sched[..],
+        @empty_witness[..],
+        @empty_comp[..],
+        @base.invocation_provider_choices[0u64..1u64],
+        @base.result_param_accesses[0u64..2u64],
+        @base.result_ref_outputs[0u64..1u64],
+        @base.result_deps[0u64..1u64],
+        @base.result_provider_anchors[0u64..1u64],
+        @base.result_provider_origins[0u64..1u64]
+    );
+    let bound_adm: bool = match bound_ok {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(bound_adm);
+
+    // Negative twin: undersized inline_sched scratch (16 < 36) fails closed.
+    let bound_small: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_boundary_gates_slices(
+        @boundary_cfg,
+        @inline_decls[..],
+        @mutable inline_sched[0u64..16u64],
+        @empty_witness[..],
+        @empty_comp[..],
+        @base.invocation_provider_choices[0u64..1u64],
+        @base.result_param_accesses[0u64..2u64],
+        @base.result_ref_outputs[0u64..1u64],
+        @base.result_deps[0u64..1u64],
+        @base.result_provider_anchors[0u64..1u64],
+        @base.result_provider_origins[0u64..1u64]
+    );
+    expect_cluster_refusal(bound_small, |refusals|::REFUSAL_BOUNDARY_INLINE_DATA_IMPURE);
+
+    // Negative twin: impure leaf at depth 35 (beyond legacy 32-type cap) fails closed.
+    inline_decls[35u64].has_erased_lifetimes = true;
+    let bound_impure: |refusals|::ClusterVerifyOutcome = |callables_verifier|::verify_boundary_gates_slices(
+        @boundary_cfg,
+        @inline_decls[..],
+        @mutable inline_sched[..],
+        @empty_witness[..],
+        @empty_comp[..],
+        @base.invocation_provider_choices[0u64..1u64],
+        @base.result_param_accesses[0u64..2u64],
+        @base.result_ref_outputs[0u64..1u64],
+        @base.result_deps[0u64..1u64],
+        @base.result_provider_anchors[0u64..1u64],
+        @base.result_provider_origins[0u64..1u64]
+    );
+    expect_cluster_refusal(bound_impure, |refusals|::REFUSAL_BOUNDARY_INLINE_DATA_IMPURE);
+}
+
+public machine test_cluster1_stage1_2_envelope_reach_slices(
+    scratch: @mutable |refusals|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap
+{
+    let base: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    let base_ok: bool = match |callables_verifier|::verify_callables_refinement_and_boundary(@base, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(base_ok);
+    test_c1_stage1_2_envelope_reach_slices(@base);
+}
+
+public machine test_cluster1_stage3_5_refinement_solver_slices(
+    scratch: @mutable |refusals|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap
+{
+    let base: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    let base_ok: bool = match |callables_verifier|::verify_callables_refinement_and_boundary(@base, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(base_ok);
+    test_c1_stage3_5_refinement_solver_slices(@base);
+}
+
+public machine test_cluster1_stage6_10_caller_and_boundary_slices(
+    scratch: @mutable |refusals|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap
+{
+    let base: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    let base_ok: bool = match |callables_verifier|::verify_callables_refinement_and_boundary(@base, scratch) {
+        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        _ -> false
+    };
+    require_true(base_ok);
+    test_c1_stage6_10_caller_and_boundary_slices(@base);
+}
