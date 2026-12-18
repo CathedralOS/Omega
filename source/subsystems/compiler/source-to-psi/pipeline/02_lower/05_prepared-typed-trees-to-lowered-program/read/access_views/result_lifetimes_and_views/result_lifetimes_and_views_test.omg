@@ -516,7 +516,7 @@ public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     member_buf[0u64].region = |rl|::make_region_fixed(555u32);
     member_buf[21u64].region = |rl|::make_region_fixed(555u32);
 
-    let walk_ok: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
+    let walk_ok: |rl|::FrontierWalkSliceResult = |entry|::walk_frontier_slice(
         @types[..],
         8u64,
         @root_regs[..],
@@ -542,7 +542,7 @@ public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     assert_true(legacy_walk.status == |rl|::err_capacity());
     assert_true(!legacy_walk.known);
 
-    let small_stack_walk: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
+    let small_stack_walk: |rl|::FrontierWalkSliceResult = |entry|::walk_frontier_slice(
         @types[..],
         8u64,
         @root_regs[..],
@@ -554,7 +554,7 @@ public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     );
     assert_true(small_stack_walk.status == |rl|::err_capacity());
 
-    let small_member_walk: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
+    let small_member_walk: |rl|::FrontierWalkSliceResult = |entry|::walk_frontier_slice(
         @types[..],
         8u64,
         @root_regs[..],
@@ -575,7 +575,7 @@ public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     out_entries[0u64].position = 999u64;
     out_entries[11u64].dep_count = 999u64;
 
-    let outs_ok: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(@slots[..], 12u64, @inputs[..], 24u64, @mutable out_entries[..]);
+    let outs_ok: |rl|::RefOutputsSliceResult = |entry|::declared_reference_outputs_slice(@slots[..], 12u64, @inputs[..], 24u64, @mutable out_entries[..]);
     assert_true(outs_ok.status == |rl|::rl_ok());
     assert_true(outs_ok.count == 12u64);
     assert_true(check_ref_outputs(@out_entries[..], 0u64, 12u64));
@@ -585,7 +585,7 @@ public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     let legacy_outs: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots[..], 12u64, @inputs[..], 24u64);
     assert_true(legacy_outs.status == |rl|::err_capacity());
 
-    let small_outs: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(
+    let small_outs: |rl|::RefOutputsSliceResult = |entry|::declared_reference_outputs_slice(
         @slots[..],
         12u64,
         @inputs[..],
@@ -595,11 +595,11 @@ public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     assert_true(small_outs.status == |rl|::err_capacity());
 
     // Negative twin: missing readable anchor on slot 11 (beyond legacy 8-slot cap) is caught.
-    let missing_anchor: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(@slots[..], 12u64, @inputs[..], 23u64, @mutable out_entries[..]);
+    let missing_anchor: |rl|::RefOutputsSliceResult = |entry|::declared_reference_outputs_slice(@slots[..], 12u64, @inputs[..], 23u64, @mutable out_entries[..]);
     assert_true(missing_anchor.status == |rl|::err_no_readable_anchor());
 
     // Negative twin: invalid writable path on slot 11 is caught with err_bad_writable_path.
     slots[11u64].path = |rl|::path_push(|rl|::empty_path(), |rl|::seg_all_elements(), 0u64);
-    let bad_path: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(@slots[..], 12u64, @inputs[..], 24u64, @mutable out_entries[..]);
+    let bad_path: |rl|::RefOutputsSliceResult = |entry|::declared_reference_outputs_slice(@slots[..], 12u64, @inputs[..], 24u64, @mutable out_entries[..]);
     assert_true(bad_path.status == |rl|::err_bad_writable_path());
 }

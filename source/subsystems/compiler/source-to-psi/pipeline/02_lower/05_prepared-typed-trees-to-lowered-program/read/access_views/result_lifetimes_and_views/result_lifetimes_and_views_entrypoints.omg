@@ -27,6 +27,29 @@ public machine loan_index_range_at(
     |rl|::loan_index_range_at(rows, target_point)
 }
 
+public machine walk_frontier_slice(
+    types: @[|rl|::TypeShapeEntry],
+    root_type: u64,
+    root_regions: @[|rl|::RegionKey],
+    root_region_count: u64,
+    allow_borrowing_opaque: bool,
+    allow_rigid_non_reference: bool,
+    stack: @mutable [|rl|::WorkFrame],
+    members: @mutable [|rl|::MemberEntry]
+) -> |rl|::FrontierWalkSliceResult {
+    |rl|::walk_frontier_slice(types, root_type, root_regions, root_region_count, allow_borrowing_opaque, allow_rigid_non_reference, stack, members)
+}
+
+public machine declared_reference_outputs_slice(
+    slots: @[|rl|::OutputSlotInput],
+    slot_count: u64,
+    inputs: @[|rl|::InputDependency],
+    input_count: u64,
+    out_entries: @mutable [|rl|::RefOutputEntry]
+) -> |rl|::RefOutputsSliceResult {
+    |rl|::declared_reference_outputs_slice(slots, slot_count, inputs, input_count, out_entries)
+}
+
 public machine resolve_source_view(
     input: @|sv|::SourceViewInput
 ) -> |sv|::SourceViewResult {
