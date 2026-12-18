@@ -15,7 +15,12 @@ pub(crate) const INLINE_VECTOR_MAX_STORES: usize = 16;
 pub(crate) fn vector256_zero_keys(
     builder: &Builder<'_>,
 ) -> Option<(RegisterConstraintKey, RegisterConstraintKey)> {
-    if !builder.allow_vector128_copy {
+    if !builder.allow_vector128_copy
+        || !extent_copy::allows_vector256_zero_fill(
+            builder.environment.target().architecture,
+            builder.x86_deployment_features,
+        )
+    {
         return None;
     }
     Some((
@@ -27,7 +32,12 @@ pub(crate) fn vector256_zero_keys(
 pub(crate) fn vector128_zero_keys(
     builder: &Builder<'_>,
 ) -> Option<(RegisterConstraintKey, RegisterConstraintKey)> {
-    if !builder.allow_vector128_copy {
+    if !builder.allow_vector128_copy
+        || !extent_copy::allows_vector128_zero_fill(
+            builder.environment.target().architecture,
+            builder.x86_deployment_features,
+        )
+    {
         return None;
     }
     Some((

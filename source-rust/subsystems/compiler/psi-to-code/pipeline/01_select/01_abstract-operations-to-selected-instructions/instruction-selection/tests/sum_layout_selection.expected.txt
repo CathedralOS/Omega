@@ -88,8 +88,11 @@ slot size=32 align=8
 block SelectedBlockId(0) Source(BlockId(1))
   MaterializeI64 Unsigned(4)
   FrameAddress { slot: Local(Structural { operation: OperationId(2), place: PlaceId(1) }), byte_offset: 0 }
-  PackedMaterializeZero256
-  PackedStore256 { byte_offset: 0 }
+  MaterializeI64 Unsigned(0)
+  Store { byte_offset: 0, byte_size: 8 }
+  Store { byte_offset: 8, byte_size: 8 }
+  Store { byte_offset: 16, byte_size: 8 }
+  Store { byte_offset: 24, byte_size: 8 }
   MaterializeI64 Unsigned(8)
   CompareI64
   MaterializeBooleanU64LessThan
@@ -100,7 +103,10 @@ block SelectedBlockId(0) Source(BlockId(1))
   Store64 { slot: Local(Structural { operation: OperationId(2), place: PlaceId(1) }), byte_offset: 16 }
   term ReturnUnit
 access offset=0 count=32
-access offset=0 count=32
+access offset=0 count=8
+access offset=8 count=8
+access offset=16 count=8
+access offset=24 count=8
 access offset=0 count=4
 access offset=8 count=8
 access offset=16 count=8

@@ -241,14 +241,17 @@ pub(crate) fn transport(
         && outgoing.is_some()
         && pointer.is_some()
         && descriptor_words.is_none()
-        && builder.environment.target().architecture == target::Architecture::X86_64)
-        .then(|| {
-            Some((
-                builder.constraints.keys.packed_load_256?,
-                builder.constraints.keys.packed_store_256?,
-            ))
-        })
-        .flatten();
+        && crate::instruction_selection::selection::extent_copy::allows_x86_vector256_copy(
+            builder.environment.target().architecture,
+            builder.x86_deployment_features,
+        ))
+    .then(|| {
+        Some((
+            builder.constraints.keys.packed_load_256?,
+            builder.constraints.keys.packed_store_256?,
+        ))
+    })
+    .flatten();
     let vector128_stack_keys = (builder.allow_vector128_copy
         && outgoing.is_some()
         && pointer.is_some()

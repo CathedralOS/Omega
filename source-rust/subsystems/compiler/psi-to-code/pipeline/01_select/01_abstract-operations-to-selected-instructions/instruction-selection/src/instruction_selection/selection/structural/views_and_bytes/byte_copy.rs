@@ -29,14 +29,15 @@ pub(crate) fn copy(
     if byte_size > extent_copy::INLINE_MAX_BYTES {
         return bulk(builder, origin, provenance, from, to, byte_size, false);
     }
+    let architecture = builder.environment.target().architecture;
     let use_zmm = byte_size == 64
-        && builder
-            .x86_deployment_features
-            .contains(target::X86TargetFeature::Avx512f);
+        && extent_copy::allows_x86_vector512_copy(architecture, builder.x86_deployment_features);
+    let use_ymm = !use_zmm
+        && extent_copy::allows_x86_vector256_copy(architecture, builder.x86_deployment_features);
     let vector_bytes = if use_zmm { 64 } else { 32 };
     let vector_keys = (builder.allow_vector128_copy
         && byte_size >= extent_copy::VECTOR128_MIN_BYTES
-        && builder.environment.target().architecture == target::Architecture::X86_64)
+        && (use_zmm || use_ymm))
         .then(|| {
             let keys = &builder.constraints.keys;
             if use_zmm {
@@ -503,5 +504,146 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn x86_inline_copy_gates_wide_vectors_on_deployment_features() {
+        let run_inline_copy = |features: target::X86FeatureSet, byte_size: u32| {
+            let mut selected_kinds = Vec::new();
+            with_builder(NativeTarget::linux_x64(), |builder, row| {
+                builder.allow_vector128_copy = true;
+                builder.x86_deployment_features = features;
+                let mut make_endpoint = |place_raw: u64| {
+                    let place = PlaceId::new(place_raw).unwrap();
+                    CopyEnd {
+                        place,
+                        pointer: transport_register(builder, place, 0).unwrap(),
+                        byte_offset: 0,
+                        elements: &[],
+                    }
+                };
+                let source = make_endpoint(1);
+                let destination = make_endpoint(2);
+                copy(
+                    builder,
+                    SelectedMemoryAccessOrigin::Operation(row.operation),
+                    Default::default(),
+                    source,
+                    destination,
+                    byte_size,
+                )
+                .unwrap();
+                selected_kinds = builder
+                    .instructions
+                    .iter()
+                    .map(|instruction| instruction.kind)
+                    .collect();
+            });
+            selected_kinds
+        };
+
+        for sse_features in [
+            target::X86FeatureSet::EMPTY,
+            target::X86FeatureSet::from_feature(target::X86TargetFeature::Sse4_1),
+        ] {
+            for byte_size in [32_u32, 64_u32] {
+                let selected_kinds = run_inline_copy(sse_features, byte_size);
+                assert!(
+                    !selected_kinds.iter().any(|instruction_kind| matches!(
+                        instruction_kind,
+                        SelectedInstructionKind::PackedLoad256 { .. }
+                            | SelectedInstructionKind::PackedStore256 { .. }
+                            | SelectedInstructionKind::PackedLoad512 { .. }
+                            | SelectedInstructionKind::PackedStore512 { .. }
+                    )),
+                    "SSE-only x86 inline copy of {byte_size} bytes must not emit YMM/ZMM forms: {selected_kinds:?}"
+                );
+                let load128_count = selected_kinds
+                    .iter()
+                    .filter(|instruction_kind| {
+                        matches!(
+                            instruction_kind,
+                            SelectedInstructionKind::PackedLoad128 { .. }
+                        )
+                    })
+                    .count();
+                let store128_count = selected_kinds
+                    .iter()
+                    .filter(|instruction_kind| {
+                        matches!(
+                            instruction_kind,
+                            SelectedInstructionKind::PackedStore128 { .. }
+                        )
+                    })
+                    .count();
+                assert_eq!(load128_count, (byte_size / 16) as usize);
+                assert_eq!(store128_count, (byte_size / 16) as usize);
+            }
+        }
+
+        for avx_features in [
+            target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx),
+            target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx2),
+        ] {
+            let selected_kinds = run_inline_copy(avx_features, 64);
+            assert_eq!(
+                selected_kinds
+                    .iter()
+                    .filter(|instruction_kind| {
+                        matches!(
+                            instruction_kind,
+                            SelectedInstructionKind::PackedLoad256 { .. }
+                        )
+                    })
+                    .count(),
+                2
+            );
+            assert_eq!(
+                selected_kinds
+                    .iter()
+                    .filter(|instruction_kind| {
+                        matches!(
+                            instruction_kind,
+                            SelectedInstructionKind::PackedStore256 { .. }
+                        )
+                    })
+                    .count(),
+                2
+            );
+            assert!(!selected_kinds.iter().any(|instruction_kind| matches!(
+                instruction_kind,
+                SelectedInstructionKind::PackedLoad512 { .. }
+                    | SelectedInstructionKind::PackedStore512 { .. }
+            )));
+        }
+
+        let avx512_kinds = run_inline_copy(
+            target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx512f),
+            64,
+        );
+        assert_eq!(
+            avx512_kinds
+                .iter()
+                .filter(|instruction_kind| {
+                    matches!(
+                        instruction_kind,
+                        SelectedInstructionKind::PackedLoad512 { .. }
+                    )
+                })
+                .count(),
+            1
+        );
+        assert_eq!(
+            avx512_kinds
+                .iter()
+                .filter(|instruction_kind| {
+                    matches!(
+                        instruction_kind,
+                        SelectedInstructionKind::PackedStore512 { .. }
+                    )
+                })
+                .count(),
+            1
+        );
     }
 }
