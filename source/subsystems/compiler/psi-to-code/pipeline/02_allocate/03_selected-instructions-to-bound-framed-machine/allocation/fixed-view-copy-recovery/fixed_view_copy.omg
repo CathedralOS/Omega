@@ -619,73 +619,43 @@ machine init_iota_indices(
     }
 }
 
-machine pick_larger_boundary_child(
-    boundaries: @[AuthenticatedBoundary],
-    indices: @[u64],
-    best_after_left: u64,
-    best_val_1: u64,
-    right: u64,
-    heap_end: u64
-) -> u64
-    requires heap_end <= indices.length
-{
-    transition right < heap_end {
-        true -> {
-            let right_val: u64 = indices[right];
-            match best_val_1 < boundaries.length && right_val < boundaries.length && ordered_index_less(boundaries, best_val_1, right_val) {
-                true -> right,
-                false -> best_after_left
-            }
-        },
-        false -> best_after_left
-    }
-}
-
 machine sift_down_boundary_indices(
     boundaries: @[AuthenticatedBoundary],
     indices: @mutable [u64],
-    root: u64,
-    heap_end: u64,
-    depth_remaining: u64
+    root_index: u64,
+    heap_end: u64
 )
-    requires heap_end <= indices.length && heap_end <= boundaries.length && root < heap_end
-    terminates by depth_remaining
+    requires heap_end <= indices.length && heap_end <= boundaries.length && root_index < heap_end
+    terminates by heap_end - root_index
 {
-    transition depth_remaining > 0u64 {
+    let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            transition root <= 4611686018427387903u64 {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_end - tail_count;
+            let left_value: u64 = indices[left_child];
+            let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let left: u64 = root + root + 1u64;
-                    transition left < heap_end && left < indices.length {
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let root_val: u64 = indices[root];
-                            let left_val: u64 = indices[left];
-                            let best_after_left: u64 = match root_val < boundaries.length && left_val < boundaries.length && ordered_index_less(
-                                    boundaries,
-                                    root_val,
-                                    left_val
-                                ) {
-                                true -> left,
-                                false -> root
-                            };
-                            let best_val_1: u64 = match best_after_left == left {
-                                true -> left_val,
-                                false -> root_val
-                            };
-                            let largest: u64 = pick_larger_boundary_child(boundaries, @indices[..], best_after_left, best_val_1, right, heap_end);
-                            transition largest > root && largest < heap_end {
-                                true -> {
-                                    let largest_val: u64 = indices[largest];
-                                    indices[root] = largest_val;
-                                    indices[largest] = root_val;
-                                    sift_down_boundary_indices(boundaries, indices, largest, heap_end, depth_remaining - 1u64)
-                                },
-                                false -> {}
-                            }
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_end - (tail_count - 1u64);
+                    let right_value: u64 = indices[right_child];
+                    match left_value < boundaries.length && right_value < boundaries.length && ordered_index_less(boundaries, left_value, right_value) {
+                        true -> right_child,
+                        false -> left_child
                     }
+                },
+                false -> left_child
+            };
+            let root_value: u64 = indices[root_index];
+            let best_value: u64 = indices[best_child];
+            transition heap_end - best_child < heap_end - root_index && root_value < boundaries.length && best_value < boundaries.length && ordered_index_less(
+                    boundaries,
+                    root_value,
+                    best_value
+                ) {
+                true -> {
+                    indices[root_index] = best_value;
+                    indices[best_child] = root_value;
+                    sift_down_boundary_indices(boundaries, indices, best_child, heap_end)
                 },
                 false -> {}
             }
@@ -706,7 +676,7 @@ machine build_boundary_index_heap(
     transition remaining > 0u64 {
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_boundary_indices(boundaries, indices, root, count, 64u64);
+            sift_down_boundary_indices(boundaries, indices, root, count);
             build_boundary_index_heap(boundaries, indices, count, root)
         },
         false -> {}
@@ -728,7 +698,7 @@ machine drain_boundary_index_heap(
             let last_val: u64 = indices[last];
             indices[0u64] = last_val;
             indices[last] = top_val;
-            sift_down_boundary_indices(boundaries, indices, 0u64, last, 64u64);
+            sift_down_boundary_indices(boundaries, indices, 0u64, last);
             drain_boundary_index_heap(boundaries, indices, last)
         },
         false -> {}
@@ -750,67 +720,36 @@ machine heapsort_boundary_indices(
     drain_boundary_index_heap(boundaries, indices, count);
 }
 
-machine pick_larger_group_run_child(
-    runs: @[GroupRun],
-    best_after_left: u64,
-    best_first_idx: u64,
-    right: u64,
-    heap_end: u64
-) -> u64
-    requires heap_end <= runs.length
-{
-    transition right < heap_end {
-        true -> {
-            let right_run: GroupRun = runs[right];
-            match best_first_idx < right_run.first_boundary_index {
-                true -> right,
-                false -> best_after_left
-            }
-        },
-        false -> best_after_left
-    }
-}
-
 machine sift_down_group_runs(
     runs: @mutable [GroupRun],
-    root: u64,
-    heap_end: u64,
-    depth_remaining: u64
+    root_index: u64,
+    heap_end: u64
 )
-    requires heap_end <= runs.length && root < heap_end
-    terminates by depth_remaining
+    requires heap_end <= runs.length && root_index < heap_end
+    terminates by heap_end - root_index
 {
-    transition depth_remaining > 0u64 {
+    let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            transition root <= 4611686018427387903u64 {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_end - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let left: u64 = root + root + 1u64;
-                    transition left < heap_end && left < runs.length {
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let root_run: GroupRun = runs[root];
-                            let left_run: GroupRun = runs[left];
-                            let best_after_left: u64 = match root_run.first_boundary_index < left_run.first_boundary_index {
-                                true -> left,
-                                false -> root
-                            };
-                            let best_first_idx: u64 = match best_after_left == left {
-                                true -> left_run.first_boundary_index,
-                                false -> root_run.first_boundary_index
-                            };
-                            let largest: u64 = pick_larger_group_run_child(@runs[..], best_after_left, best_first_idx, right, heap_end);
-                            transition largest > root && largest < heap_end {
-                                true -> {
-                                    let largest_run: GroupRun = runs[largest];
-                                    runs[root] = largest_run;
-                                    runs[largest] = root_run;
-                                    sift_down_group_runs(runs, largest, heap_end, depth_remaining - 1u64)
-                                },
-                                false -> {}
-                            }
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_end - (tail_count - 1u64);
+                    match runs[left_child].first_boundary_index < runs[right_child].first_boundary_index {
+                        true -> right_child,
+                        false -> left_child
                     }
+                },
+                false -> left_child
+            };
+            let root_run: GroupRun = runs[root_index];
+            let best_run: GroupRun = runs[best_child];
+            transition heap_end - best_child < heap_end - root_index && root_run.first_boundary_index < best_run.first_boundary_index {
+                true -> {
+                    runs[root_index] = best_run;
+                    runs[best_child] = root_run;
+                    sift_down_group_runs(runs, best_child, heap_end)
                 },
                 false -> {}
             }
@@ -830,7 +769,7 @@ machine build_group_run_heap(
     transition remaining > 0u64 {
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_group_runs(runs, root, count, 64u64);
+            sift_down_group_runs(runs, root, count);
             build_group_run_heap(runs, count, root)
         },
         false -> {}
@@ -851,7 +790,7 @@ machine drain_group_run_heap(
             let last_run: GroupRun = runs[last];
             runs[0u64] = last_run;
             runs[last] = top_run;
-            sift_down_group_runs(runs, 0u64, last, 64u64);
+            sift_down_group_runs(runs, 0u64, last);
             drain_group_run_heap(runs, last)
         },
         false -> {}
@@ -1398,67 +1337,35 @@ machine fill_destination_keys(
     }
 }
 
-machine pick_larger_u64_child(
-    values: @[u64],
-    best_after_left: u64,
-    best_val_1: u64,
-    right: u64,
-    heap_end: u64
-) -> u64
-    requires heap_end <= values.length
-{
-    transition right < heap_end {
-        true -> {
-            let right_val: u64 = values[right];
-            match best_val_1 < right_val {
-                true -> right,
-                false -> best_after_left
-            }
-        },
-        false -> best_after_left
-    }
-}
-
 machine sift_down_u64(
     values: @mutable [u64],
-    root: u64,
-    heap_end: u64,
-    depth_remaining: u64
+    root_index: u64,
+    heap_end: u64
 )
-    requires heap_end <= values.length && root < heap_end
-    terminates by depth_remaining
+    requires heap_end <= values.length && root_index < heap_end
+    terminates by heap_end - root_index
 {
-    transition depth_remaining > 0u64 {
+    let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            transition root <= 4611686018427387903u64 {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_end - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let left: u64 = root + root + 1u64;
-                    transition left < heap_end && left < values.length {
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let root_val: u64 = values[root];
-                            let left_val: u64 = values[left];
-                            let best_after_left: u64 = match root_val < left_val {
-                                true -> left,
-                                false -> root
-                            };
-                            let best_val_1: u64 = match best_after_left == left {
-                                true -> left_val,
-                                false -> root_val
-                            };
-                            let largest: u64 = pick_larger_u64_child(@values[..], best_after_left, best_val_1, right, heap_end);
-                            transition largest > root && largest < heap_end {
-                                true -> {
-                                    let largest_val: u64 = values[largest];
-                                    values[root] = largest_val;
-                                    values[largest] = root_val;
-                                    sift_down_u64(values, largest, heap_end, depth_remaining - 1u64)
-                                },
-                                false -> {}
-                            }
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_end - (tail_count - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
+                },
+                false -> left_child
+            };
+            transition heap_end - best_child < heap_end - root_index && values[root_index] < values[best_child] {
+                true -> {
+                    let saved_root: u64 = values[root_index];
+                    values[root_index] = values[best_child];
+                    values[best_child] = saved_root;
+                    sift_down_u64(values, best_child, heap_end)
                 },
                 false -> {}
             }
@@ -1478,7 +1385,7 @@ machine build_u64_heap(
     transition remaining > 0u64 {
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u64(values, root, count, 64u64);
+            sift_down_u64(values, root, count);
             build_u64_heap(values, count, root)
         },
         false -> {}
@@ -1499,7 +1406,7 @@ machine drain_u64_heap(
             let last_val: u64 = values[last];
             values[0u64] = last_val;
             values[last] = top_val;
-            sift_down_u64(values, 0u64, last, 64u64);
+            sift_down_u64(values, 0u64, last);
             drain_u64_heap(values, last)
         },
         false -> {}
