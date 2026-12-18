@@ -12404,8 +12404,19 @@ machine OmegaScalarCompiler::prove_place_bound(
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) &&
             ((decl.arm_scope < 0) || (base + before < self.parser.arm_scope_ends[decl.arm_scope])) &&
             (omega_unsigned_width(lkind) > 0) &&
-            (self.prove_index_at_length(source, state_index, self.local_befores[lslot], decl.initial_value, root,
-                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 0) == 1) &&
+            ((self.statement_arm_direct_stable_goal(state_index, before,
+                OmegaGuardGoal::OrderedCells(65536 + lslot, 0, root, 8, 0)) == 1) ||
+             ((guard >= 0) &&
+              (self.guard_implies(OmegaGuardGoal::OrderedCells(65536 + lslot, 0, root, 8, 0), guard, truth) == 1)) ||
+             (self.prove_index_at_length(source, state_index, self.local_befores[lslot], decl.initial_value, root,
+                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 0) == 1)) {
+            true -> slice_floor_vis_lower(stmt_off, base, lslot, lkind, decl.initial_value)
+            _ -> slice_floor_local(stmt_off + 1, base)
+        }
+    }
+    machine slice_floor_vis_lower(stmt_off: i32, base: i32, lslot: i32, lkind: i32, init_expr: i32) {
+        transition ((self.assigned_bound_depth < 4) &&
+             (self.prove_slice_floor_local_init(source, state_index, before, lslot, init_expr, minimum) == 1)) ||
             (self.prove_place_bound(source, state_index, before, 65536 + lslot, 0, -1, lkind, minimum, -1, guard, truth) == 1) {
             true -> 1
             _ -> slice_floor_local(stmt_off + 1, base)
@@ -12707,6 +12718,33 @@ machine OmegaScalarCompiler::prove_place_bound(
             true -> 1
             _ -> contract(index + 1)
         }
+    }
+}
+
+machine OmegaScalarCompiler::prove_slice_floor_local_init(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    lslot: i32, init_expr: i32, minimum: i32
+) -> i32 {
+    self.assigned_bound_depth = self.assigned_bound_depth + 1;
+    let ok: i32 = self.prove_bound(source, state_index, self.local_befores[lslot], init_expr,
+        minimum, -1, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot]);
+    self.assigned_bound_depth = self.assigned_bound_depth - 1;
+    transition ok {
+        1 -> 1
+        _ -> check_match()
+    }
+    machine check_match() {
+        transition self.value_kinds[init_expr] {
+            OmegaCheckedValueKind::MatchExpr -> run_match()
+            _ -> 0
+        }
+    }
+    machine run_match() {
+        self.assigned_bound_depth = self.assigned_bound_depth + 1;
+        let mok: i32 = self.match_meets_bound_at_use(source, state_index, before, self.local_befores[lslot],
+            self.parser.expressions[init_expr], OmegaMatchBound::Interval(minimum, -1));
+        self.assigned_bound_depth = self.assigned_bound_depth - 1;
+        return mok;
     }
 }
 

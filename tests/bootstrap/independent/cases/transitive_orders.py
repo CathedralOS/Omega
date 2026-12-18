@@ -30149,6 +30149,267 @@ public machine main() -> u8 {
     )
 
 
+def standalone_request_full_proof_and_use_site_match_cases():
+    """PR #149: tag-19 field-upper chaining, guard sum midpoints, use-site MatchExpr slice floors, and conditional/CaseMatch field pairs."""
+    pos_cursor_chain = b"""data Cursor [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+machine step(buf: @[u8], state: Cursor) -> Cursor
+    requires state.section_end <= buf.length && state.cursor <= state.section_end
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    match state.ok && state.cursor < state.section_end {
+        true -> Cursor { ok: true, cursor: state.cursor + 1u64, section_end: state.section_end },
+        _ -> state
+    }
+}
+machine chain(buf: @[u8], state: Cursor) -> Cursor
+    requires state.section_end <= buf.length && state.cursor <= state.section_end
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    let a: Cursor = step(buf, state);
+    let b: Cursor = step(buf, a);
+    let c: Cursor = match b.ok {
+        true -> step(buf, b),
+        _ -> b
+    };
+    step(buf, c)
+}
+public machine main() -> u8 {
+    mutable b: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    let s: Cursor = Cursor { ok: true, cursor: 0u64, section_end: 5u64 };
+    let r: Cursor = chain(@b[..], s);
+    match r.ok && r.cursor == 4u64 && r.section_end == 5u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_cursor_modified = b"""data Cursor [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+machine bad_step(buf: @[u8], state: Cursor) -> Cursor
+    requires state.section_end <= buf.length && state.cursor <= state.section_end
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    match state.ok && state.section_end < 100u64 {
+        true -> Cursor { ok: true, cursor: state.cursor, section_end: state.section_end + 1u64 },
+        _ -> state
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_cursor_missing_pair = b"""data Cursor [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+machine step(buf: @[u8], state: Cursor) -> Cursor
+    requires state.section_end <= buf.length && state.cursor <= state.section_end
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    state
+}
+machine bad_chain(buf: @[u8], state: Cursor) -> Cursor
+    requires state.section_end <= buf.length
+{
+    step(buf, state)
+}
+public machine main() -> u8 { 42u8 }
+"""
+    pos_sum_midpoint = b"""data Span [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+machine take_span(buf: @[u8], cur: u64, end: u64, n: u64) -> Span
+    requires end <= buf.length && cur <= end
+    ensures result.cursor <= buf.length && result.cursor <= result.section_end
+{
+    match n <= end - cur {
+        true -> Span { ok: true, cursor: cur + n, section_end: end },
+        _ -> Span { ok: false, cursor: cur, section_end: end }
+    }
+}
+public machine main() -> u8 {
+    mutable b: [u8; 8] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8];
+    let r: Span = take_span(@b[..], 2u64, 7u64, 4u64);
+    match r.ok && r.cursor == 6u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_sum_midpoint_unbounded = b"""data Span [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+machine bad_take_span(buf: @[u8], cur: u64, end: u64, n: u64) -> Span
+    requires cur <= end
+    ensures result.cursor <= buf.length
+{
+    match n <= end - cur {
+        true -> Span { ok: true, cursor: cur + n, section_end: end },
+        _ -> Span { ok: false, cursor: 0u64, section_end: end }
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    pos_use_site_match_floor = b"""machine encode_frame(output: @mutable [u8], tag: u8, space: u8, coord: u64, lim: u64) -> u64 {
+    let coord_ok: bool = coord <= 1000u64 && (space != 0u8 || coord == 0u64);
+    let lim_ok: bool = match tag == 2u8 {
+        true -> lim < 1000u64,
+        _ -> lim == 0u64
+    };
+    let frame_len: u64 = match space == 4u8 {
+        true -> 48u64,
+        _ -> 40u64
+    };
+    match coord_ok && lim_ok && output.length >= frame_len {
+        false -> 0u64,
+        _ -> {
+            output[0u64] = 255u8;
+            output[39u64] = space;
+            match space == 4u8 {
+                true -> { output[47u64] = 99u8; },
+                _ -> {}
+            };
+            frame_len
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable out: [u8; 48];
+    let l1: u64 = encode_frame(@mutable out[..], 1u8, 1u8, 5u64, 0u64);
+    let l4: u64 = encode_frame(@mutable out[..], 2u8, 4u8, 9u64, 10u64);
+    match l1 == 40u64 && l4 == 48u64 && out[0] == 255u8 && out[39] == 4u8 && out[47] == 99u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_use_site_match_unguarded = b"""machine bad_encode_unguarded(output: @mutable [u8], space: u8) -> u64 {
+    let frame_len: u64 = match space == 4u8 {
+        true -> 48u64,
+        _ -> 40u64
+    };
+    match output.length >= frame_len {
+        false -> 0u64,
+        _ -> {
+            output[47u64] = 99u8;
+            frame_len
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_use_site_match_mutable_cond = b"""machine bad_encode_mutable_cond(output: @mutable [u8], space: u8) -> u64 {
+    mutable sp: u8 = space;
+    let frame_len: u64 = match sp == 4u8 {
+        true -> 48u64,
+        _ -> 40u64
+    };
+    sp = 4u8;
+    match output.length >= frame_len {
+        false -> 0u64,
+        _ -> {
+            match sp == 4u8 {
+                true -> { output[47u64] = 99u8; },
+                _ -> {}
+            };
+            frame_len
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    pos_cond_pair_and_case_match = b"""data Tag [copy] {
+    case A;
+    case B;
+}
+data Pair [copy] {
+    ok: bool;
+    lo: u64;
+    hi: u64;
+}
+machine make_cond_pair(x: u64, y: u64) -> Pair
+    ensures !result.ok || result.lo <= result.hi
+{
+    match x <= y {
+        true -> Pair { ok: true, lo: x, hi: y },
+        _ -> Pair { ok: false, lo: x, hi: y }
+    }
+}
+machine select_pair(t: Tag, a: u64, b: u64) -> Pair
+    requires a <= b
+    ensures result.lo <= result.hi
+{
+    match t {
+        Tag::A -> Pair { ok: true, lo: a, hi: b },
+        Tag::B -> Pair { ok: true, lo: a, hi: a }
+    }
+}
+machine diff_if_ok(x: u64, y: u64) -> u64 {
+    let p: Pair = make_cond_pair(x, y);
+    match p.ok {
+        false -> 0u64,
+        _ -> p.hi - p.lo
+    }
+}
+public machine main() -> u8 {
+    let d: u64 = diff_if_ok(10u64, 52u64);
+    let q: Pair = select_pair(Tag::A, 3u64, 7u64);
+    match d == 42u64 && q.lo == 3u64 && q.hi == 7u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_cond_pair_undischarged = b"""data Pair [copy] {
+    ok: bool;
+    lo: u64;
+    hi: u64;
+}
+machine make_cond_pair(x: u64, y: u64) -> Pair
+    ensures !result.ok || result.lo <= result.hi
+{
+    match x <= y {
+        true -> Pair { ok: true, lo: x, hi: y },
+        _ -> Pair { ok: false, lo: x, hi: y }
+    }
+}
+machine bad_diff(x: u64, y: u64) -> u64 {
+    let p: Pair = make_cond_pair(x, y);
+    p.hi - p.lo
+}
+public machine main() -> u8 { 42u8 }
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_cursor_chain)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_sum_midpoint)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_use_site_match_floor)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_cond_pair_and_case_match)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_cursor_modified)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_cursor_missing_pair)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_sum_midpoint_unbounded)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_use_site_match_unguarded)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_use_site_match_mutable_cond)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_cond_pair_undischarged)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("cursor-chain-pfield-eq-pr149", p1, 42),
+            ("sum-midpoint-guard-upper-pr149", p2, 42),
+            ("use-site-match-slice-floor-pr149", p3, 42),
+            ("cond-pair-and-case-match-pr149", p4, 42),
+        ],
+        [
+            ("cursor-chain-pfield-modified-pr149", n1, (2, n1r[0][1] + neg_cursor_modified.index(b"ensures result.section_end"))),
+            ("cursor-chain-missing-pair-req-pr149", n2, (2, n2r[0][1] + neg_cursor_missing_pair.index(b"step(buf, state)"))),
+            ("sum-midpoint-unbounded-hi-pr149", n3, (2, n3r[0][1] + neg_sum_midpoint_unbounded.index(b"ensures result.cursor"))),
+            ("use-site-match-floor-unguarded-pr149", n4, (2, n4r[0][1] + neg_use_site_match_unguarded.index(b"output[47u64] = 99u8;"))),
+            ("use-site-match-floor-mut-cond-pr149", n5, (2, n5r[0][1] + neg_use_site_match_mutable_cond.index(b"output[47u64] = 99u8;"))),
+            ("cond-pair-undischarged-pr149", n6, (2, n6r[0][1] + neg_cond_pair_undischarged.index(b"p.hi - p.lo") + b"p.hi - p.lo".index(b"-"))),
+        ],
+    )
+
+
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -30605,6 +30866,9 @@ if __name__ == "__main__":
     cj_pr148_pos, cj_pr148_neg = correlated_joined_match_guard_cases()
     programs.extend(cj_pr148_pos)
     refusals.extend(cj_pr148_neg)
+    sr_pr149_pos, sr_pr149_neg = standalone_request_full_proof_and_use_site_match_cases()
+    programs.extend(sr_pr149_pos)
+    refusals.extend(sr_pr149_neg)
     run_cases(__doc__, programs, refusals)
 
 

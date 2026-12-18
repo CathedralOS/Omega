@@ -2078,16 +2078,16 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine field_result_equal_param_field_prove(field: i32, slot: i32, pfield: i32, delta: i32) {
         transition self.prove_result_field_eq_param_field(source, state_index, before, result_expression,
-            field, slot, pfield, delta, self.value_guard.condition, self.value_guard.truth, 8) {
+            field, slot, pfield, delta, self.value_guard.condition, self.value_guard.truth, 24) {
             1 -> 1
             _ -> unsupported()
         }
     }
     machine field_result_equal_param_prove(field: i32, slot: i32) {
         transition (self.prove_result_field_param_upper(source, state_index, before, result_expression,
-                field, slot, 0, 0, self.value_guard.condition, self.value_guard.truth, 8) == 1) &&
+                field, slot, 0, 0, self.value_guard.condition, self.value_guard.truth, 24) == 1) &&
             (self.prove_result_field_param_lower(source, state_index, before, result_expression,
-                field, slot, 0, self.value_guard.condition, self.value_guard.truth, 8) == 1) {
+                field, slot, 0, self.value_guard.condition, self.value_guard.truth, 24) == 1) {
             true -> 1
             _ -> unsupported()
         }
@@ -2115,7 +2115,7 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine field_result_lower_prove(field: i32, slot: i32, strict: i32) {
         transition self.prove_result_field_param_lower(source, state_index, before, result_expression,
-            field, slot, strict, self.value_guard.condition, self.value_guard.truth, 8) {
+            field, slot, strict, self.value_guard.condition, self.value_guard.truth, 24) {
             1 -> 1
             _ -> unsupported()
         }
@@ -2178,7 +2178,7 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine field_result_param_field_prove(field: i32, slot: i32, pfield: i32, strict: i32) {
         transition self.prove_result_field_param_field_upper(source, state_index, before, result_expression,
-            field, slot, pfield, strict, self.value_guard.condition, self.value_guard.truth, 8) {
+            field, slot, pfield, strict, self.value_guard.condition, self.value_guard.truth, 24) {
             1 -> 1
             _ -> unsupported()
         }
@@ -2224,14 +2224,14 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine field_result_diff_prove(field: i32, other: i32, slot: i32, is_slice_len: i32, strict: i32) {
         transition self.prove_result_field_param_diff(source, state_index, before, result_expression,
-            field, other, slot, is_slice_len, strict, self.value_guard.condition, self.value_guard.truth, 8) {
+            field, other, slot, is_slice_len, strict, self.value_guard.condition, self.value_guard.truth, 24) {
             1 -> 1
             _ -> unsupported()
         }
     }
     machine field_result_pair_prove(left_field: i32, right_field: i32, strict: i32) {
         transition self.prove_result_field_pair_order(source, state_index, before, result_expression,
-            left_field, right_field, strict, self.value_guard.condition, self.value_guard.truth, 8) {
+            left_field, right_field, strict, self.value_guard.condition, self.value_guard.truth, 24) {
             1 -> 1
             _ -> unsupported()
         }
@@ -2252,7 +2252,7 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine field_result_prove(field: i32, slot: i32, is_slice_len: i32, strict: i32) {
         transition self.prove_result_field_param_upper(source, state_index, before, result_expression,
-            field, slot, is_slice_len, strict, self.value_guard.condition, self.value_guard.truth, 8) {
+            field, slot, is_slice_len, strict, self.value_guard.condition, self.value_guard.truth, 24) {
             1 -> 1
             _ -> unsupported()
         }
@@ -3056,6 +3056,15 @@ machine OmegaScalarCompiler::prove_result_param_upper(
         transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(state_index, before, goal) == 1) {
             true -> 1
+            _ -> add_guard_midpoint(row, self.guard_sum_upper_expr(state_index, before,
+                row.left, row.right, guard, truth, strict))
+        }
+    }
+    machine add_guard_midpoint(row: OmegaBinaryExpressionSyntax, hi: i32) {
+        transition (hi >= 0) &&
+            (self.prove_result_param_upper(source, state_index, before, hi,
+                param, is_slice_len, 0, guard, truth, depth - 1) == 1) {
+            true -> 1
             _ -> add_one_strict(row)
         }
     }
@@ -3789,12 +3798,12 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
         }
     }
     machine call_pfield_eq_bound(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.is_slice_len == 19) && (b.field == field) && (b.outer_field >= 0) &&
+        transition (b.is_slice_len == 19) && (b.field == field) && (b.param_offset >= 0) &&
             (b.strict == 0) && (b.guard_value == 0) &&
-            (b.param_offset >= 0) && (b.param_offset < row.argument_count) &&
+            (b.outer_field >= 0) && (b.outer_field < row.argument_count) &&
             (self.prove_result_field_param_upper(source, state_index, before,
-                self.parser.call_arguments[row.first_argument + b.param_offset],
-                b.outer_field, param, is_slice_len, strict, guard, truth, depth - 1) == 1) {
+                self.parser.call_arguments[row.first_argument + b.outer_field],
+                b.param_offset, param, is_slice_len, strict, guard, truth, depth - 1) == 1) {
             true -> 1
             _ -> call_scan(callee, row, offset + 1)
         }
@@ -3970,6 +3979,29 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
         }
     }
     machine place_origin() {
+        let root: i32 = self.place_roots[value];
+        transition (root >= 65536) && (root < 81920) && (self.place_offsets[value] == 0) &&
+            (self.place_fields[value] < 0) && (self.place_indirect[value] == 0) {
+            true -> place_local_init(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> place_origin_default()
+        }
+    }
+    machine place_local_init(lslot: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
+            ((guard < 0) || (self.local_guard_conditions[lslot] > 0)) {
+            true -> place_local_init_run(lslot, lrow.initial_value)
+            _ -> place_origin_default()
+        }
+    }
+    machine place_local_init_run(lslot: i32, init_expr: i32) {
+        transition self.prove_result_field_param_upper(source, state_index, self.local_befores[lslot],
+            init_expr, field, param, is_slice_len, strict,
+            self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], depth - 1) {
+            1 -> 1
+            _ -> place_entry_field()
+        }
+    }
+    machine place_origin_default() {
         let origin: i32 = self.immutable_value_source(value);
         transition (origin >= 0) && (origin != value) &&
             (self.prove_result_field_param_upper(source, state_index, before, origin,
@@ -5465,6 +5497,8 @@ machine OmegaScalarCompiler::prove_result_field_pair_order(
                 record_scan(self.parser.struct_literals[self.parser.expressions[value].payload0], 0, -1, -1)
             OmegaCheckedValueKind::Call -> call(self.value_payloads[value])
             OmegaCheckedValueKind::MatchExpr -> match_expr(self.parser.expressions[value])
+            OmegaCheckedValueKind::CaseMatch -> case_match_expr(self.parser.expressions[value])
+            OmegaCheckedValueKind::CaseArmBody -> case_arm_expr(self.parser.expressions[value])
             OmegaCheckedValueKind::JoinedMatchValue -> joined_match(self.value_payloads[value])
             OmegaCheckedValueKind::Place -> place_origin()
             _ -> 0
@@ -5574,7 +5608,8 @@ machine OmegaScalarCompiler::prove_result_field_pair_order(
         }
     }
     machine match_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
-        transition (row.payload2 < 0) && (self.pure_value(choice.condition) == 1) {
+        transition (row.payload2 < 0) &&
+            ((self.pure_value(choice.condition) == 1) || (self.read_only_value(choice.condition, 16) == 1)) {
             true -> match_arm_check(row, choice, choice.condition, 1, choice.condition, 1, arm_count + 1)
             _ -> match_arm_bool_subj(row, choice, arm_count)
         }
@@ -5624,6 +5659,43 @@ machine OmegaScalarCompiler::prove_result_field_pair_order(
         self.restore_branch_scope(outer, first, count);
         return ok;
     }
+    machine case_match_expr(row: OmegaExpressionSyntax) {
+        transition true { true -> case_match_next(row, row.payload0) }
+    }
+    machine case_match_next(row: OmegaExpressionSyntax, idx: i32) {
+        transition idx >= 0 {
+            true -> case_match_arm(row, self.parser.match_arms[idx])
+            _ -> case_match_fallback(row)
+        }
+    }
+    machine case_match_fallback(row: OmegaExpressionSyntax) {
+        transition row.payload1 >= 0 {
+            true -> self.prove_result_field_pair_order(source, state_index, before, row.payload1,
+                left_field, right_field, strict, guard, truth, depth - 1)
+            _ -> 1
+        }
+    }
+    machine case_match_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm) {
+        transition self.prove_result_field_pair_order(source, state_index, before, choice.value,
+            left_field, right_field, strict, guard, truth, depth - 1) {
+            1 -> case_match_next(row, choice.next_arm)
+            _ -> 0
+        }
+    }
+    machine case_arm_expr(row: OmegaExpressionSyntax) {
+        let arm_body_stmt: i32 = row.payload1;
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        let arm_before: i32 = self.parser.arm_scope_ends[arm_body_stmt] - body.first_statement;
+        let arm_val: i32 = row.payload0;
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        let ok: i32 = self.prove_result_field_pair_order(source, state_index, arm_before, arm_val,
+            left_field, right_field, strict, self.value_guard.condition, self.value_guard.truth, depth - 1);
+        self.restore_branch_scope(outer, first, count);
+        return ok;
+    }
     machine joined_match(test: i32) {
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         let end: i32 = self.parser.match_ends[test];
@@ -5641,6 +5713,7 @@ machine OmegaScalarCompiler::prove_result_field_pair_order(
     }
     machine joined_inspect(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
         transition row.kind {
+            OmegaStatementKind::CaseArmBody -> joined_walk(first_stmt, test, self.parser.arm_scope_ends[cursor], limit, found)
             OmegaStatementKind::ArmResult -> joined_arm(first_stmt, test, cursor, limit, found, row.item_index)
             _ -> joined_walk(first_stmt, test, cursor + 1, limit, found)
         }
@@ -5660,6 +5733,29 @@ machine OmegaScalarCompiler::prove_result_field_pair_order(
         }
     }
     machine place_origin() {
+        let root: i32 = self.place_roots[value];
+        transition (root >= 65536) && (root < 81920) && (self.place_offsets[value] == 0) &&
+            (self.place_fields[value] < 0) && (self.place_indirect[value] == 0) {
+            true -> place_local_init(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> place_origin_default()
+        }
+    }
+    machine place_local_init(lslot: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
+            ((guard < 0) || (self.local_guard_conditions[lslot] > 0)) {
+            true -> place_local_init_run(lslot, lrow.initial_value)
+            _ -> place_origin_default()
+        }
+    }
+    machine place_local_init_run(lslot: i32, init_expr: i32) {
+        transition self.prove_result_field_pair_order(source, state_index, self.local_befores[lslot],
+            init_expr, left_field, right_field, strict,
+            self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], depth - 1) {
+            1 -> 1
+            _ -> place_entry_pair()
+        }
+    }
+    machine place_origin_default() {
         let origin: i32 = self.immutable_value_source(value);
         transition (origin >= 0) && (origin != value) {
             true -> self.prove_result_field_pair_order(source, state_index, before, origin,
@@ -7853,7 +7949,38 @@ machine OmegaScalarCompiler::prove_result_field_eq_param_field(
                 self.parser.call_arguments[crow.first_argument + b.outer_field],
                 b.param_offset, param_slot, pfield, delta - b.guard_value, guard, truth, depth - 1) == 1) {
             true -> 1
+            _ -> call_bound_scalar_eq(callee, crow, offset, b)
+        }
+    }
+    machine call_bound_scalar_eq(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.is_slice_len == 0) && (b.strict == 0) &&
+            (b.field == field) && (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> call_scalar_eq_scan(callee, crow, offset, b.param_offset, 0)
             _ -> call_scan(callee, crow, offset + 1)
+        }
+    }
+    machine call_scalar_eq_scan(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, poff: i32, idx2: i32) {
+        transition idx2 < self.result_field_bound_count[callee] {
+            true -> call_scalar_eq_row(callee, crow, offset, poff, idx2,
+                self.result_field_bounds[self.result_field_bound_first[callee] + idx2])
+            _ -> call_scan(callee, crow, offset + 1)
+        }
+    }
+    machine call_scalar_eq_row(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        poff: i32, idx2: i32, b2: OmegaResultFieldBound) {
+        transition (b2.outer_field < 0) && (b2.is_slice_len == 3) && (b2.strict == 0) &&
+            (b2.field == field) && (b2.param_offset == poff) {
+            true -> call_scalar_eq_arg(callee, crow, offset, poff, idx2,
+                self.parser.call_arguments[crow.first_argument + poff])
+            _ -> call_scalar_eq_scan(callee, crow, offset, poff, idx2 + 1)
+        }
+    }
+    machine call_scalar_eq_arg(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        poff: i32, idx2: i32, arg: i32) {
+        transition self.prove_expr_eq_param_field_plus(source, state_index, before, arg,
+            param_slot, pfield, delta, guard, truth, depth - 1) {
+            1 -> 1
+            _ -> call_scalar_eq_scan(callee, crow, offset, poff, idx2 + 1)
         }
     }
     machine place() {

@@ -1775,6 +1775,104 @@ machine OmegaScalarCompiler::match_meets_bound(
     }
 }
 
+// Return 1 if stable equality/inequality predicate `cond` is proved true at `(before, value_guard)`,
+// 0 if proved false, and -1 otherwise.
+machine OmegaScalarCompiler::cond_known_value(
+    @mutable self, state: i32, before: i32, cond: i32
+) -> i32 {
+    transition (cond >= 0) && (self.stable_predicate(state, cond) == 1) {
+        true -> expr_kind(self.parser.expressions[cond])
+        _ -> -1
+    }
+    machine expr_kind(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> bin(self.parser.binary_expressions[row.payload0])
+            _ -> -1
+        }
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> eq_sides(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::NotEqual -> eq_sides(row.left, row.right, 1)
+            _ -> -1
+        }
+    }
+    machine eq_sides(lhs: i32, rhs: i32, invert: i32) {
+        let rlit: i32 = self.interval_literal(rhs);
+        transition rlit >= 0 {
+            true -> check_place(self.immutable_value_source(lhs), rlit, invert)
+            _ -> eq_sides_swap(lhs, rhs, invert, self.interval_literal(lhs))
+        }
+    }
+    machine eq_sides_swap(lhs: i32, rhs: i32, invert: i32, llit: i32) {
+        transition llit >= 0 {
+            true -> check_place(self.immutable_value_source(rhs), llit, invert)
+            _ -> -1
+        }
+    }
+    machine check_place(place: i32, lit: i32, invert: i32) {
+        transition self.value_kinds[place] {
+            OmegaCheckedValueKind::Place -> place_bounds(place, lit, invert)
+            _ -> -1
+        }
+    }
+    machine place_bounds(place: i32, lit: i32, invert: i32) {
+        let root: i32 = self.place_roots[place];
+        let off: i32 = self.place_offsets[place];
+        transition (root >= 0) && (off >= 0) && (self.place_indirect[place] == 0) &&
+            (omega_unsigned_width(self.place_types[place]) > 0) {
+            true -> test_eq(root, off, lit, invert)
+            _ -> -1
+        }
+    }
+    machine test_eq(root: i32, off: i32, lit: i32, invert: i32) {
+        let eq_goal: OmegaGuardGoal = OmegaGuardGoal::Interval(root, off, lit, lit);
+        transition ((self.value_guard.condition >= 0) &&
+                (self.guard_implies(eq_goal, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+            (self.statement_arm_direct_stable_goal(state, before, eq_goal) == 1) ||
+            (self.statement_arm_stable_goal(state, before, eq_goal) == 1) {
+            true -> 1 - invert
+            _ -> test_ne(root, off, lit, invert)
+        }
+    }
+    machine test_ne(root: i32, off: i32, lit: i32, invert: i32) {
+        let ne_goal: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqual(root, off, lit);
+        transition ((self.value_guard.condition >= 0) &&
+                (self.guard_implies(ne_goal, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+            (self.statement_arm_direct_stable_goal(state, before, ne_goal) == 1) ||
+            (self.statement_arm_stable_goal(state, before, ne_goal) == 1) {
+            true -> invert
+            _ -> -1
+        }
+    }
+}
+
+// When an immutable local was initialized from a single-arm guarded match whose condition
+// is stable across the state and known true/false at `use_before`, prove `bound` using
+// only the selected arm evaluated at `init_before`.
+machine OmegaScalarCompiler::match_meets_bound_at_use(
+    @mutable self, source: @[u8], state: i32, use_before: i32, init_before: i32,
+    row: OmegaExpressionSyntax, bound: OmegaMatchBound
+) -> i32 {
+    transition (row.payload2 < 0) && (row.payload0 >= 0) && (row.payload1 >= 0) {
+        true -> check_single(self.parser.match_arms[row.payload0])
+        _ -> 0
+    }
+    machine check_single(choice: OmegaValueMatchArm) {
+        transition choice.next_arm < 0 {
+            true -> select(choice, self.cond_known_value(state, use_before, choice.condition))
+            _ -> 0
+        }
+    }
+    machine select(choice: OmegaValueMatchArm, known: i32) {
+        transition known {
+            1 -> self.match_result_meets_bound(source, state, init_before, choice.value, bound, choice.condition, 1)
+            0 -> self.match_result_meets_bound(source, state, init_before, row.payload1, bound, choice.condition, 0)
+            _ -> 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::case_match_meets_bound(
     @mutable self, source: @[u8], state: i32, before: i32, row: OmegaExpressionSyntax,
     bound: OmegaMatchBound
