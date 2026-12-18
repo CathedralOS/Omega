@@ -93,6 +93,78 @@ public data PrivateCellsVerdict [copy] {
     active_lock_clauses: u64;
 }
 
+public data PrivateCellsEngineScalarAggregateDispatchConfig [copy] {
+    // 1. Engine callee entry, termination, and ensured unsigned bounds.
+    callee_machine_id: u64;
+    callee_terminates: bool;
+    // 2. Activation scalar access and frame arrival plan.
+    scalar_op_kind: u64;
+    scalar_location_includes_shared: bool;
+    arrival_prior_visits: u64;
+    arrival_machine_terminates: bool;
+    // 3. Aggregate establishment & opaque return discipline.
+    aggregate_all_paths_valid: bool;
+    opaque_reference_outputs_empty: bool;
+    opaque_local_root_intros_empty: bool;
+    opaque_may_suspend_or_block: bool;
+    // 4. Storage window indexing, extent facts, and computed call dispatch.
+    window_start: u64;
+    window_end: u64;
+    window_literal_offset: u64;
+    extent_min_len: u64;
+    extent_max_len: u64;
+    computed_targets_resolved: bool;
+}
+
+public data PrivateCellsStage1To4Result [copy] {
+    admitted: bool;
+    refusal_code: u32;
+    refined_bound_max: u64;
+    resolved_window_index: u64;
+    removed_scalar_formals: u64;
+    removed_place_formals: u64;
+}
+
+public data PrivateCellsLocationsEffectsGuardsConfig [copy] {
+    // 5. Private storage location isolation & overlap check.
+    private_location: |cell_location|::LocationSpec;
+    other_write_location: |cell_location|::LocationSpec;
+    // 6. Control frontier visit, guard assumption, and CAS witness match.
+    frontier_linear_steps: u64;
+    incoming_guard: |normal_effects|::GuardDecision;
+    cas_expected_value: u64;
+    cas_observed_value: u64;
+    // 7. Guard lock destructor/constructor precheck.
+    guard_destructor_access: u64;
+    guard_destructor_type_matches: bool;
+    guard_while_blocks_replacement: bool;
+}
+
+public data PrivateCellsStage5To7Result [copy] {
+    admitted: bool;
+    refusal_code: u32;
+    held_guard_value: u64;
+    feasible_effect_branches: u64;
+}
+
+public data PrivateCellsWaitsParamsLocksConfig [copy] {
+    // 8. Private waits & continuation readiness.
+    wait_observation_kind: u64;
+    wait_orbit_stuck: bool;
+    continuation_cycle_status: u64;
+    continuation_shared_args_mask: u64;
+    paused_site_returns_without_authority: bool;
+    // 9. Private parameter non-escaping boundary & call restoration lookup.
+    boundary_empty_ref_outputs: bool;
+    boundary_may_block: bool;
+    expected_remaining_private_count: u64;
+    lookup_restoration_position: |private_params|::CallRestorationPosition;
+    expected_restored_count: u64;
+    // 10. Branch lock conditions & home stability/isolation.
+    requested_lock_guard: |branch_locks|::GuardConj;
+    location_spec: |storage_locs|::LocationSpec;
+}
+
 machine refused_private_cells(
     code: u32
 ) -> PrivateCellsVerdict {
@@ -107,140 +179,155 @@ machine refused_private_cells(
     }
 }
 
-public machine verify_private_cells_and_storage(
-    request: @PrivateCellsRequest
-) -> PrivateCellsVerdict {
+machine refused_stage1_to_4(
+    code: u32
+) -> PrivateCellsStage1To4Result {
+    PrivateCellsStage1To4Result {
+        admitted: false,
+        refusal_code: code,
+        refined_bound_max: 0u64,
+        resolved_window_index: 0u64,
+        removed_scalar_formals: 0u64,
+        removed_place_formals: 0u64
+    }
+}
+
+machine refused_stage5_to_7(
+    code: u32
+) -> PrivateCellsStage5To7Result {
+    PrivateCellsStage5To7Result {
+        admitted: false,
+        refusal_code: code,
+        held_guard_value: 0u64,
+        feasible_effect_branches: 0u64
+    }
+}
+
+/// Unbounded caller-slice verifier for Stages 1-4 (engine entry/bounds,
+/// activation scalar access and slice-based frame arrival plan, aggregate
+/// establishment and opaque return discipline, and storage window/extent/dispatch).
+public machine verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+    config: @PrivateCellsEngineScalarAggregateDispatchConfig,
+    active_machines: @[u64],
+    bound_clauses: @[|cells_engine|::BoundClauseSpec],
+    incoming_scalar_bound: @[bool],
+    incoming_place_bound: @[bool],
+    structural_params: @[|aggregate_opaque|::StructuralParamPair]
+) -> PrivateCellsStage1To4Result {
     // Stage 1: Private-cells engine — serial mode, recursion/termination entry, and unsigned bound refinement.
-    let active_machines: [u64; 1] = [request.active_machine_id];
-    let callee_allowed: bool = |cells_engine|::allow_callee_entry(@active_machines[..], request.callee_machine_id, request.callee_terminates);
-    let bound_clauses: [|cells_engine|::BoundClauseSpec; 1] = [|cells_engine|::BoundClauseSpec { kind: |cells_engine|::CLAUSE_LESS_OR_EQUAL_CONST, constant_val: request.bound_upper_limit }];
-    let ensured_range: |cells_engine|::UnsignedRange = |cells_engine|::extract_ensured_unsigned_bounds(true, @bound_clauses[..]);
+    let callee_allowed: bool = |cells_engine|::allow_callee_entry(active_machines, config.callee_machine_id, config.callee_terminates);
+    let ensured_range: |cells_engine|::UnsignedRange = |cells_engine|::extract_ensured_unsigned_bounds(true, bound_clauses);
     let refined_range: |cells_engine|::UnsignedRange = |cells_engine|::refine_unsigned_bound(|cells_engine|::BOUND_UNSIGNED, 0u64, 1024u64, ensured_range);
     let stage1_ok: bool = callee_allowed && ensured_range.valid && refined_range.valid && refined_range.max <= 1024u64;
 
     transition stage1_ok {
-        false -> refused_private_cells(PRIVATE_CELLS_REFUSED_ENGINE_ENTRY_OR_BOUNDS),
-        true -> verify_scalar_aggregate_and_dispatch(request, refined_range.max)
-    }
-}
-
-machine verify_scalar_aggregate_and_dispatch(
-    request: @PrivateCellsRequest,
-    refined_bound_max: u64
-) -> PrivateCellsVerdict {
-    // Stage 2: Activation scalar access & bounded frame arrival plan.
-    let resolved_access: |scalar_access|::ResolvedScalarAccess = |scalar_access|::resolve_scalar_access(request.scalar_op_kind);
-    let applied_outcome: u64 = |scalar_access|::apply_scalar_access(
-        resolved_access.kind,
-        true,
-        request.scalar_location_includes_shared,
-        true,
-        true,
-        false,
-        true
-    );
-    let bound_scalars: [bool; 8] = [true, false, false, false, false, false, false, false];
-    let bound_places: [bool; 8] = [true, false, false, false, false, false, false, false];
-    let arrival_plan: |scalar_access|::ArrivalPlan = |scalar_access|::plan_frame_arrival(
-        true,
-        request.arrival_prior_visits,
-        true,
-        request.arrival_machine_terminates,
-        1u64,
-        bound_scalars,
-        1u64,
-        bound_places
-    );
-    let stage2_ok: bool = resolved_access.kind != |scalar_access|::ACCESS_NONE && applied_outcome != |scalar_access|::APPLY_ERR && arrival_plan.accepted;
-
-    transition stage2_ok {
-        false -> refused_private_cells(PRIVATE_CELLS_REFUSED_SCALAR_ACCESS_OR_ARRIVAL),
+        false -> refused_stage1_to_4(PRIVATE_CELLS_REFUSED_ENGINE_ENTRY_OR_BOUNDS),
         true -> {
-            // Stage 3: Aggregate establishment & opaque call non-escaping return discipline.
-            let establish_plan: |aggregate_opaque|::EstablishPlan = |aggregate_opaque|::plan_establish_aggregate(
-                |aggregate_opaque|::OP_ESTABLISH_RECORD,
-                0u64,
-                2u64,
-                request.aggregate_all_paths_valid
+            // Stage 2: Activation scalar access & unbounded slice frame arrival plan.
+            let resolved_access: |scalar_access|::ResolvedScalarAccess = |scalar_access|::resolve_scalar_access(config.scalar_op_kind);
+            let applied_outcome: u64 = |scalar_access|::apply_scalar_access(
+                resolved_access.kind,
+                true,
+                config.scalar_location_includes_shared,
+                true,
+                true,
+                false,
+                true
             );
-            let opaque_spec: |aggregate_opaque|::OpaqueCallSpec = |aggregate_opaque|::OpaqueCallSpec {
-                is_callable_role: true,
-                is_provider_exec: true,
-                has_required_contract: false,
-                scalar_arity_matches: true,
-                structural_arity_matches: true,
-                reference_outputs_empty: request.opaque_reference_outputs_empty,
-                local_root_introductions_empty: request.opaque_local_root_intros_empty,
-                published_sync_entries_empty: true,
-                result_kind: |aggregate_opaque|::RESULT_SCALAR,
-                result_plain_or_affine: true,
-                result_ref_regions_empty: true,
-                result_no_code_cleanup_and_no_linear: true,
-                result_has_borrowed_storage: false,
-                fixed_service_reach_empty: true,
-                published_service_ceiling_empty: true,
-                pending_provider: false,
-                unconditional_termination: true,
-                requires_and_crashes_empty: true,
-                may_suspend_or_block: request.opaque_may_suspend_or_block
-            };
-            let no_escaped_loans: bool = |aggregate_opaque|::returns_without_escaping_loans(opaque_spec);
-            let no_new_authority: bool = |aggregate_opaque|::returns_without_new_authority(opaque_spec);
-            let borrowed_param_pair: |aggregate_opaque|::StructuralParamPair = |aggregate_opaque|::StructuralParamPair {
-                formal_access: |aggregate_opaque|::ACCESS_BORROWED,
-                actual_access: |aggregate_opaque|::ACCESS_BORROWED,
-                has_borrowed_storage: false,
-                located: true
-            };
-            let structural_params: [|aggregate_opaque|::StructuralParamPair; 8] = [
-                borrowed_param_pair,
-                borrowed_param_pair,
-                borrowed_param_pair,
-                borrowed_param_pair,
-                borrowed_param_pair,
-                borrowed_param_pair,
-                borrowed_param_pair,
-                borrowed_param_pair
-            ];
-            let opaque_return: |aggregate_opaque|::OpaqueReturnOutcome = |aggregate_opaque|::frame_opaque_normal_return(
-                opaque_spec,
-                @structural_params[..],
-                1u64
+            let arrival_plan: |scalar_access|::ArrivalPlan = |scalar_access|::plan_frame_arrival_in_slice(
+                true,
+                config.arrival_prior_visits,
+                true,
+                config.arrival_machine_terminates,
+                incoming_scalar_bound.length,
+                incoming_scalar_bound,
+                incoming_place_bound.length,
+                incoming_place_bound
             );
-            let stage3_ok: bool = establish_plan.status == |aggregate_opaque|::STATUS_OK && no_escaped_loans && no_new_authority && opaque_return.kind == |aggregate_opaque|::RETURN_GUARANTEED;
+            let stage2_ok: bool = resolved_access.kind != |scalar_access|::ACCESS_NONE && applied_outcome != |scalar_access|::APPLY_ERR && arrival_plan.accepted;
 
-            transition stage3_ok {
-                false -> refused_private_cells(PRIVATE_CELLS_REFUSED_AGGREGATE_OR_OPAQUE_RETURN),
+            transition stage2_ok {
+                false -> refused_stage1_to_4(PRIVATE_CELLS_REFUSED_SCALAR_ACCESS_OR_ARRIVAL),
                 true -> {
-                    // Stage 4: Storage window index resolution, unsigned extent fact, and computed call dispatch.
-                    let window_outcome: |storage_dispatch|::IndexOutcome = |storage_dispatch|::resolve_window_index(
-                        request.window_start,
-                        request.window_end,
-                        |storage_dispatch|::OPERAND_LITERAL,
-                        request.window_literal_offset
-                    );
-                    let extent_outcome: |storage_dispatch|::ExtentFactOutcome = |storage_dispatch|::classify_unsigned_extent(
-                        true,
-                        request.extent_min_len,
-                        request.extent_max_len,
-                        true
-                    );
-                    let computed_call: |storage_dispatch|::ComputedCallOutcome = |storage_dispatch|::dispatch_computed_call(
-                        false,
+                    // Stage 3: Aggregate establishment & opaque call non-escaping return discipline.
+                    let establish_plan: |aggregate_opaque|::EstablishPlan = |aggregate_opaque|::plan_establish_aggregate(
+                        |aggregate_opaque|::OP_ESTABLISH_RECORD,
                         0u64,
-                        request.computed_targets_resolved,
-                        1u64,
-                        request.callee_machine_id,
-                        false,
-                        0u64,
-                        0u64
+                        2u64,
+                        config.aggregate_all_paths_valid
                     );
-                    let stage4_ok: bool = window_outcome.kind == |storage_dispatch|::INDEX_FIXED && extent_outcome.kind != |storage_dispatch|::EXTENT_NONE
-                        && computed_call.kind == |storage_dispatch|::CALL_MACHINE;
+                    let opaque_spec: |aggregate_opaque|::OpaqueCallSpec = |aggregate_opaque|::OpaqueCallSpec {
+                        is_callable_role: true,
+                        is_provider_exec: true,
+                        has_required_contract: false,
+                        scalar_arity_matches: true,
+                        structural_arity_matches: true,
+                        reference_outputs_empty: config.opaque_reference_outputs_empty,
+                        local_root_introductions_empty: config.opaque_local_root_intros_empty,
+                        published_sync_entries_empty: true,
+                        result_kind: |aggregate_opaque|::RESULT_SCALAR,
+                        result_plain_or_affine: true,
+                        result_ref_regions_empty: true,
+                        result_no_code_cleanup_and_no_linear: true,
+                        result_has_borrowed_storage: false,
+                        fixed_service_reach_empty: true,
+                        published_service_ceiling_empty: true,
+                        pending_provider: false,
+                        unconditional_termination: true,
+                        requires_and_crashes_empty: true,
+                        may_suspend_or_block: config.opaque_may_suspend_or_block
+                    };
+                    let no_escaped_loans: bool = |aggregate_opaque|::returns_without_escaping_loans(opaque_spec);
+                    let no_new_authority: bool = |aggregate_opaque|::returns_without_new_authority(opaque_spec);
+                    let opaque_return: |aggregate_opaque|::OpaqueReturnOutcome = |aggregate_opaque|::frame_opaque_normal_return(
+                        opaque_spec,
+                        structural_params,
+                        structural_params.length
+                    );
+                    let stage3_ok: bool = establish_plan.status == |aggregate_opaque|::STATUS_OK && no_escaped_loans && no_new_authority && opaque_return.kind == |aggregate_opaque|::RETURN_GUARANTEED;
 
-                    transition stage4_ok {
-                        false -> refused_private_cells(PRIVATE_CELLS_REFUSED_STORAGE_WINDOW_OR_DISPATCH),
-                        true -> verify_locations_effects_and_guards(request, refined_bound_max, window_outcome.fixed_index)
+                    transition stage3_ok {
+                        false -> refused_stage1_to_4(PRIVATE_CELLS_REFUSED_AGGREGATE_OR_OPAQUE_RETURN),
+                        true -> {
+                            // Stage 4: Storage window index resolution, unsigned extent fact, and computed call dispatch.
+                            let window_outcome: |storage_dispatch|::IndexOutcome = |storage_dispatch|::resolve_window_index(
+                                config.window_start,
+                                config.window_end,
+                                |storage_dispatch|::OPERAND_LITERAL,
+                                config.window_literal_offset
+                            );
+                            let extent_outcome: |storage_dispatch|::ExtentFactOutcome = |storage_dispatch|::classify_unsigned_extent(
+                                true,
+                                config.extent_min_len,
+                                config.extent_max_len,
+                                true
+                            );
+                            let computed_call: |storage_dispatch|::ComputedCallOutcome = |storage_dispatch|::dispatch_computed_call(
+                                false,
+                                0u64,
+                                config.computed_targets_resolved,
+                                1u64,
+                                config.callee_machine_id,
+                                false,
+                                0u64,
+                                0u64
+                            );
+                            let stage4_ok: bool = window_outcome.kind == |storage_dispatch|::INDEX_FIXED && extent_outcome.kind != |storage_dispatch|::EXTENT_NONE
+                                && computed_call.kind == |storage_dispatch|::CALL_MACHINE;
+
+                            transition stage4_ok {
+                                false -> refused_stage1_to_4(PRIVATE_CELLS_REFUSED_STORAGE_WINDOW_OR_DISPATCH),
+                                true ->
+                                    PrivateCellsStage1To4Result {
+                                        admitted: true,
+                                        refusal_code: PRIVATE_CELLS_ADMITTED,
+                                        refined_bound_max: refined_range.max,
+                                        resolved_window_index: window_outcome.fixed_index,
+                                        removed_scalar_formals: arrival_plan.removed_scalar_formals,
+                                        removed_place_formals: arrival_plan.removed_place_formals
+                                    }
+                            }
+                        }
                     }
                 }
             }
@@ -248,145 +335,51 @@ machine verify_scalar_aggregate_and_dispatch(
     }
 }
 
-machine verify_locations_effects_and_guards(
-    request: @PrivateCellsRequest,
-    refined_bound_max: u64,
-    resolved_window_index: u64
-) -> PrivateCellsVerdict {
+/// Unbounded caller-slice verifier for Stages 5-7 (private storage location
+/// isolation and disjointness, control frontier and guard assumptions, and
+/// normal effect-call branch join and guard lock prechecks).
+public machine verify_private_cells_locations_effects_and_guards_slices(
+    config: @PrivateCellsLocationsEffectsGuardsConfig,
+    cell_homes: @[|cell_location|::HomeSpec],
+    path_segments: @[|cell_location|::PathSegmentSpec],
+    active_guards: @[|normal_effects|::GuardDecision],
+    branch_outcomes: @[|effect_guards|::BranchOutcome],
+    ctor_struct_accesses: @[u64]
+) -> PrivateCellsStage5To7Result {
     // Stage 5: Private storage location isolation and disjointness from concurrent writes.
-    let cell_allocation: |cell_location|::AllocationSpec = |cell_location|::AllocationSpec {
-        kind: request.cell_allocation_kind,
-        id: request.cell_allocation_id
-    };
-    let cell_homes: [|cell_location|::HomeSpec; 2] = [
-        |cell_location|::HomeSpec {
-            allocation: cell_allocation,
-            path_start: 0u64,
-            path_len: 1u64,
-            range_count: 0u64
-        },
-        |cell_location|::HomeSpec {
-            allocation: |cell_location|::AllocationSpec {
-                kind: |cell_location|::ALLOC_PRIVATE,
-                id: request.cell_allocation_id
-            },
-            path_start: 1u64,
-            path_len: 1u64,
-            range_count: 0u64
-        }
-    ];
-    let path_segments: [|cell_location|::PathSegmentSpec; 2] = [
-        |cell_location|::PathSegmentSpec {
-            kind: |cell_location|::SEG_FIELD,
-            start_or_id: 1u64,
-            end: 1u64
-        },
-        |cell_location|::PathSegmentSpec {
-            kind: |cell_location|::SEG_FIELD,
-            start_or_id: request.other_write_field_id,
-            end: request.other_write_field_id
-        }
-    ];
-    let private_loc: |cell_location|::LocationSpec = |cell_location|::LocationSpec {
-        is_choice: false,
-        choice_identity: 0u64,
-        single_alloc: cell_allocation,
-        home_start: 0u64,
-        home_count: 1u64,
-        tail_start: 0u64,
-        tail_len: 1u64,
-        tail_range_count: 0u64,
-        indices_hash: 0u64,
-        indices_count: 0u64
-    };
-    let other_loc: |cell_location|::LocationSpec = |cell_location|::LocationSpec {
-        is_choice: false,
-        choice_identity: 0u64,
-        single_alloc: |cell_location|::AllocationSpec {
-            kind: |cell_location|::ALLOC_PRIVATE,
-            id: request.cell_allocation_id
-        },
-        home_start: 1u64,
-        home_count: 1u64,
-        tail_start: 1u64,
-        tail_len: 1u64,
-        tail_range_count: 0u64,
-        indices_hash: 0u64,
-        indices_count: 0u64
-    };
-    let includes_shared_cell: bool = |cell_location|::location_includes_shared(private_loc, @cell_homes[..]);
-    let cell_stable: bool = |cell_location|::location_is_stable(private_loc, @cell_homes[..]);
-    let may_alias_write: bool = |cell_location|::location_may_be_written_by(private_loc, other_loc, @cell_homes[..], @path_segments[..]);
+    let includes_shared_cell: bool = |cell_location|::location_includes_shared(config.private_location, cell_homes);
+    let cell_stable: bool = |cell_location|::location_is_stable(config.private_location, cell_homes);
+    let may_alias_write: bool = |cell_location|::location_may_be_written_by(config.private_location, config.other_write_location, cell_homes, path_segments);
     let stage5_ok: bool = !includes_shared_cell && cell_stable && !may_alias_write;
 
     transition stage5_ok {
-        false -> refused_private_cells(PRIVATE_CELLS_REFUSED_STORAGE_LOCATION_ESCAPE),
+        false -> refused_stage5_to_7(PRIVATE_CELLS_REFUSED_STORAGE_LOCATION_ESCAPE),
         true -> {
             // Stage 6: Control frontier visit bound, guard assumption consistency, and CAS witness match.
-            let frontier_decision: u64 = |control_frontier|::frontier_queue_decision(false, true, true, true, request.frontier_linear_steps, false, false);
-            let active_guards: [|normal_effects|::GuardDecision; 1] = [|normal_effects|::GuardDecision { selector_id: 1u64, answer: true, is_literal: false, literal_answer: false }];
-            let assume_outcome: u64 = |normal_effects|::assume_decision(
-                @active_guards[..],
-                |normal_effects|::GuardDecision {
-                    selector_id: 1u64,
-                    answer: request.incoming_guard_answer,
-                    is_literal: false,
-                    literal_answer: false
-                }
-            );
+            let frontier_decision: u64 = |control_frontier|::frontier_queue_decision(false, true, true, true, config.frontier_linear_steps, false, false);
+            let assume_outcome: u64 = |normal_effects|::assume_decision(active_guards, config.incoming_guard);
             let cas_branch: |normal_effects|::CompareBranchRes = |normal_effects|::compare_witness_branch(
                 true,
                 true,
-                request.cas_expected_value,
+                config.cas_expected_value,
                 true,
-                request.cas_observed_value
+                config.cas_observed_value
             );
             let stage6_ok: bool = frontier_decision == |control_frontier|::FRONTIER_LINEAR && assume_outcome != |normal_effects|::ASSUME_CONFLICT
                 && cas_branch.goes_matched;
 
             transition stage6_ok {
-                false -> refused_private_cells(PRIVATE_CELLS_REFUSED_CONTROL_COVERAGE_OR_EFFECT),
+                false -> refused_stage5_to_7(PRIVATE_CELLS_REFUSED_CONTROL_COVERAGE_OR_EFFECT),
                 true -> {
                     // Stage 7: Normal effect-call branch join and guard lock destructor/constructor precheck.
-                    let branch_outcomes: [|effect_guards|::BranchOutcome; 4] = [
-                        |effect_guards|::BranchOutcome {
-                            when_count: 1u64,
-                            feasible: true,
-                            status: request.effect_branch_status,
-                            has_scalar: true,
-                            scalar_value: 7u64
-                        },
-                        |effect_guards|::BranchOutcome {
-                            when_count: 0u64,
-                            feasible: false,
-                            status: |effect_guards|::BRANCH_OK,
-                            has_scalar: false,
-                            scalar_value: 0u64
-                        },
-                        |effect_guards|::BranchOutcome {
-                            when_count: 0u64,
-                            feasible: false,
-                            status: |effect_guards|::BRANCH_OK,
-                            has_scalar: false,
-                            scalar_value: 0u64
-                        },
-                        |effect_guards|::BranchOutcome {
-                            when_count: 0u64,
-                            feasible: false,
-                            status: |effect_guards|::BRANCH_OK,
-                            has_scalar: false,
-                            scalar_value: 0u64
-                        }
-                    ];
-                    let join_result: |effect_guards|::JoinReplayResult = |effect_guards|::apply_normal_effects_join(@branch_outcomes[..], 1u64);
-                    let ctor_accesses: [u64; 4] = [request.guard_ctor_borrow_access, 0u64, 0u64, 0u64];
+                    let join_result: |effect_guards|::JoinReplayResult = |effect_guards|::apply_normal_effects_join(branch_outcomes, branch_outcomes.length);
                     let guard_precheck: |effect_guards|::GuardPrecheckResult = |effect_guards|::precheck_guard_locks(
                         0u64,
                         1u64,
-                        request.guard_destructor_access,
-                        request.guard_destructor_type_matches,
-                        @ctor_accesses[..],
-                        1u64
+                        config.guard_destructor_access,
+                        config.guard_destructor_type_matches,
+                        ctor_struct_accesses,
+                        ctor_struct_accesses.length
                     );
                     let held_value: |effect_guards|::HeldValueResult = |effect_guards|::derive_guard_held_value(
                         |effect_guards|::UPDATE_CAS,
@@ -394,13 +387,19 @@ machine verify_locations_effects_and_guards(
                         1u64,
                         true,
                         0u64,
-                        request.guard_while_blocks_replacement
+                        config.guard_while_blocks_replacement
                     );
                     let stage7_ok: bool = join_result.status == |effect_guards|::BRANCH_OK && guard_precheck.valid && held_value.valid;
 
                     transition stage7_ok {
-                        false -> refused_private_cells(PRIVATE_CELLS_REFUSED_EFFECT_CALL_OR_GUARD_LOCK),
-                        true -> verify_waits_params_and_locks(request, refined_bound_max, resolved_window_index, held_value.held_value)
+                        false -> refused_stage5_to_7(PRIVATE_CELLS_REFUSED_EFFECT_CALL_OR_GUARD_LOCK),
+                        true ->
+                            PrivateCellsStage5To7Result {
+                                admitted: true,
+                                refusal_code: PRIVATE_CELLS_ADMITTED,
+                                held_guard_value: held_value.held_value,
+                                feasible_effect_branches: join_result.feasible_count
+                            }
                     }
                 }
             }
@@ -408,19 +407,83 @@ machine verify_locations_effects_and_guards(
     }
 }
 
-machine verify_waits_params_and_locks(
-    request: @PrivateCellsRequest,
+machine record_call_restorations_loop(
+    state: @mutable |private_params|::CallRestorationSliceState,
+    entries_scratch: @mutable [|private_params|::CallRestorationRow],
+    slots_scratch: @mutable [u64],
+    records: @[|private_params|::CallRestorationRow],
+    record_index: u64
+) -> bool
+    requires record_index <= records.length
+    terminates by records.length - record_index
+{
+    transition record_index == records.length {
+        true -> true,
+        false -> {
+            let row: |private_params|::CallRestorationRow = records[record_index];
+            let ok: bool = |private_params|::call_restoration_table_record_slice(state, entries_scratch, slots_scratch, row.position, row.restored_count);
+            transition ok {
+                false -> false,
+                true -> record_call_restorations_loop(state, entries_scratch, slots_scratch, records, record_index + 1u64)
+            }
+        }
+    }
+}
+
+machine include_witness_guards_loop(
+    pos_scratch: @mutable [u64],
+    neg_scratch: @mutable [u64],
+    current_len: u64,
+    witness_guards: @[|branch_locks|::GuardConj],
+    guard_index: u64
+) -> |branch_locks|::ActiveCondSliceResult
+    requires pos_scratch.length == neg_scratch.length
+    requires current_len <= pos_scratch.length
+    requires guard_index <= witness_guards.length
+    ensures result.len <= pos_scratch.length
+    terminates by witness_guards.length - guard_index
+{
+    transition guard_index == witness_guards.length {
+        true -> |branch_locks|::ActiveCondSliceResult { len: current_len, overflow: false },
+        false -> {
+            let step: |branch_locks|::ActiveCondSliceResult = |branch_locks|::witness_include_in_place(
+                pos_scratch,
+                neg_scratch,
+                current_len,
+                witness_guards[guard_index]
+            );
+            transition step.overflow {
+                true -> step,
+                false -> include_witness_guards_loop(pos_scratch, neg_scratch, step.len, witness_guards, guard_index + 1u64)
+            }
+        }
+    }
+}
+
+/// Unbounded caller-slice verifier for Stages 8-10 (waits and continuations,
+/// private parameter non-escaping boundary and open-addressing call restoration
+/// slice table, and unbounded witness/lock-condition sets and home stability).
+public machine verify_private_cells_waits_params_and_locks_slices(
+    config: @PrivateCellsWaitsParamsLocksConfig,
     refined_bound_max: u64,
     resolved_window_index: u64,
-    held_guard_value: u64
+    held_guard_value: u64,
+    candidates: @mutable [|private_params|::CandidateSlot],
+    exposed_uses: @[u64],
+    restoration_records: @[|private_params|::CallRestorationRow],
+    restoration_entries_scratch: @mutable [|private_params|::CallRestorationRow],
+    restoration_slots_scratch: @mutable [u64],
+    witness_guards: @[|branch_locks|::GuardConj],
+    active_cond_pos_scratch: @mutable [u64],
+    active_cond_neg_scratch: @mutable [u64]
 ) -> PrivateCellsVerdict {
     // Stage 8: Private wait progress classification, periodic trip assessment, and continuation/paused-site checks.
-    let progress_status: u64 = |wait_classify|::require_progress(request.wait_observation_kind, |wait_classify|::SCOPE_EXECUTABLE);
-    let trip_status: u64 = |wait_classify|::periodic_trip_assess(false, false, true, request.wait_orbit_stuck);
+    let progress_status: u64 = |wait_classify|::require_progress(config.wait_observation_kind, |wait_classify|::SCOPE_EXECUTABLE);
+    let trip_status: u64 = |wait_classify|::periodic_trip_assess(false, false, true, config.wait_orbit_stuck);
     let cycle_obligation: u64 = |continuation_ready|::check_callee_cycle_obligation(
-        request.continuation_cycle_status,
+        config.continuation_cycle_status,
         1u64,
-        request.continuation_shared_args_mask
+        config.continuation_shared_args_mask
     );
     let paused_site_valid: bool = |continuation_ready|::validate_paused_call_site(|continuation_ready|::PausedSiteSpec {
         machine_matches: true,
@@ -430,7 +493,7 @@ machine verify_waits_params_and_locks(
         unit_result: true,
         normal_return: true,
         crash_routes_empty: true,
-        returns_without_authority: request.paused_site_returns_without_authority,
+        returns_without_authority: config.paused_site_returns_without_authority,
         caller_is_local_machine: true
     });
     let stage8_ok: bool = progress_status == |wait_classify|::FAIL_NONE && trip_status == |wait_classify|::FAIL_NONE && cycle_obligation == |continuation_ready|::CONT_OK
@@ -439,16 +502,16 @@ machine verify_waits_params_and_locks(
     transition stage8_ok {
         false -> refused_private_cells(PRIVATE_CELLS_REFUSED_WAIT_OR_CONTINUATION),
         true -> {
-            // Stage 9: Private parameter non-escaping boundary header, exposure check, and restoration table.
+            // Stage 9: Private parameter non-escaping boundary header, exposure check, and unbounded restoration table.
             let boundary_flags: |private_params|::BoundaryHeaderFlags = |private_params|::BoundaryHeaderFlags {
                 empty_service_ceiling: true,
                 empty_fixed_reach: true,
                 empty_sync_entries: true,
                 no_attachment: true,
-                empty_ref_outputs: request.boundary_empty_ref_outputs,
+                empty_ref_outputs: config.boundary_empty_ref_outputs,
                 has_decl: true,
                 may_suspend: false,
-                may_block: request.boundary_may_block,
+                may_block: config.boundary_may_block,
                 empty_args: true,
                 empty_struct_args: true,
                 empty_receipts: true,
@@ -461,51 +524,216 @@ machine verify_waits_params_and_locks(
                 has_mut_or_wo_param: false
             };
             let header_non_escaping: bool = |private_params|::is_non_escaping_header(boundary_flags);
-            mutable candidates: [|private_params|::CandidateSlot; 2] = [
-                |private_params|::CandidateSlot { place: 10u64, is_private: true },
-                |private_params|::CandidateSlot { place: 20u64, is_private: true }
-            ];
-            let exposed_uses: [u64; 1] = [request.private_candidate_used_place];
-            let remaining_private_count: u64 = |private_params|::expose_private_candidates(@mutable candidates[..], 2u64, @exposed_uses[..]);
-            mutable restoration_table: |private_params|::CallRestorationTable = |private_params|::call_restoration_table_new();
-            let call_position: |private_params|::CallRestorationPosition = |private_params|::CallRestorationPosition { block_id: 2u64, operation_index: 1u64 };
-            let recorded_restore: bool = |private_params|::call_restoration_table_record(@mutable restoration_table, call_position, 2u64);
-            let restore_lookup: |private_params|::CallRestorationLookup = |private_params|::call_restoration_table_get(@restoration_table, call_position);
-            let stage9_ok: bool = header_non_escaping && remaining_private_count == 2u64 && recorded_restore && restore_lookup.found && restore_lookup.restored_count == 2u64;
+            let remaining_private_count: u64 = |private_params|::expose_private_candidates(candidates, candidates.length, exposed_uses);
+            mutable table_state: |private_params|::CallRestorationSliceState = |private_params|::call_restoration_slice_state_new();
+            let recorded_all: bool = record_call_restorations_loop(
+                @mutable table_state,
+                restoration_entries_scratch,
+                restoration_slots_scratch,
+                restoration_records,
+                0u64
+            );
+            let restore_lookup: |private_params|::CallRestorationLookup = |private_params|::call_restoration_table_get_slice(
+                table_state,
+                @restoration_entries_scratch[..],
+                @restoration_slots_scratch[..],
+                config.lookup_restoration_position
+            );
+            let stage9_ok: bool = header_non_escaping && remaining_private_count == config.expected_remaining_private_count && recorded_all && restore_lookup.found
+                && restore_lookup.restored_count == config.expected_restored_count;
 
             transition stage9_ok {
                 false -> refused_private_cells(PRIVATE_CELLS_REFUSED_PRIVATE_PARAMETER_ESCAPE),
                 true -> {
-                    // Stage 10: Branch lock-condition witness compatibility & private storage home stability.
-                    let base_guard: |branch_locks|::GuardConj = |branch_locks|::GuardConj { pos_mask: 1u64, neg_mask: 0u64 };
-                    let requested_guard: |branch_locks|::GuardConj = |branch_locks|::GuardConj {
-                        pos_mask: request.lock_guard_pos_mask,
-                        neg_mask: request.lock_guard_neg_mask
-                    };
-                    let guards_compatible: bool = |branch_locks|::compatible(base_guard, requested_guard);
-                    let zero_conds: [u64; 16] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
+                    // Stage 10: Unbounded branch lock-condition witness set & private storage home stability.
+                    transition active_cond_pos_scratch.length == active_cond_neg_scratch.length && witness_guards.length > 0u64 {
+                        false -> refused_private_cells(PRIVATE_CELLS_REFUSED_LOCK_CONDITION_OR_HOME),
+                        true -> {
+                            let active_set: |branch_locks|::ActiveCondSliceResult = include_witness_guards_loop(
+                                active_cond_pos_scratch,
+                                active_cond_neg_scratch,
+                                0u64,
+                                witness_guards,
+                                0u64
+                            );
+                            let active_permits_guard: bool = !active_set.overflow && active_set.len > 0u64 && |branch_locks|::active_permits_slice(
+                                @active_cond_pos_scratch[..],
+                                @active_cond_neg_scratch[..],
+                                active_set.len,
+                                config.requested_lock_guard
+                            );
+                            let home_shared: bool = |storage_locs|::includes_shared(config.location_spec);
+                            let home_stable: bool = |storage_locs|::location_stable(config.location_spec);
+                            let stage10_ok: bool = active_permits_guard && !home_shared && home_stable;
+
+                            transition stage10_ok {
+                                false -> refused_private_cells(PRIVATE_CELLS_REFUSED_LOCK_CONDITION_OR_HOME),
+                                true ->
+                                    PrivateCellsVerdict {
+                                        admitted: true,
+                                        refusal_code: PRIVATE_CELLS_ADMITTED,
+                                        refined_bound_max: refined_bound_max,
+                                        resolved_window_index: resolved_window_index,
+                                        held_guard_value: held_guard_value,
+                                        restored_call_rows: restore_lookup.restored_count,
+                                        active_lock_clauses: active_set.len
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_private_cells_and_storage(
+    request: @PrivateCellsRequest
+) -> PrivateCellsVerdict {
+    // Stage 1-4: Delegate through the unbounded slice stage verifier.
+    let active_machines: [u64; 1] = [request.active_machine_id];
+    let bound_clauses: [|cells_engine|::BoundClauseSpec; 1] = [|cells_engine|::BoundClauseSpec { kind: |cells_engine|::CLAUSE_LESS_OR_EQUAL_CONST, constant_val: request.bound_upper_limit }];
+    let bound_scalars: [bool; 1] = [true];
+    let bound_places: [bool; 1] = [true];
+    let structural_params: [|aggregate_opaque|::StructuralParamPair; 1] = [|aggregate_opaque|::StructuralParamPair { formal_access: |aggregate_opaque|::ACCESS_BORROWED, actual_access: |aggregate_opaque|::ACCESS_BORROWED, has_borrowed_storage: false, located: true }];
+    let stage1_4_cfg: PrivateCellsEngineScalarAggregateDispatchConfig = PrivateCellsEngineScalarAggregateDispatchConfig {
+        callee_machine_id: request.callee_machine_id,
+        callee_terminates: request.callee_terminates,
+        scalar_op_kind: request.scalar_op_kind,
+        scalar_location_includes_shared: request.scalar_location_includes_shared,
+        arrival_prior_visits: request.arrival_prior_visits,
+        arrival_machine_terminates: request.arrival_machine_terminates,
+        aggregate_all_paths_valid: request.aggregate_all_paths_valid,
+        opaque_reference_outputs_empty: request.opaque_reference_outputs_empty,
+        opaque_local_root_intros_empty: request.opaque_local_root_intros_empty,
+        opaque_may_suspend_or_block: request.opaque_may_suspend_or_block,
+        window_start: request.window_start,
+        window_end: request.window_end,
+        window_literal_offset: request.window_literal_offset,
+        extent_min_len: request.extent_min_len,
+        extent_max_len: request.extent_max_len,
+        computed_targets_resolved: request.computed_targets_resolved
+    };
+    let stage1_4_res: PrivateCellsStage1To4Result = verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+        @stage1_4_cfg,
+        @active_machines[..],
+        @bound_clauses[..],
+        @bound_scalars[..],
+        @bound_places[..],
+        @structural_params[..]
+    );
+
+    transition stage1_4_res.admitted {
+        false -> refused_private_cells(stage1_4_res.refusal_code),
+        true -> {
+            // Stage 5-7: Delegate through the unbounded slice stage verifier.
+            let cell_allocation: |cell_location|::AllocationSpec = |cell_location|::AllocationSpec {
+                kind: request.cell_allocation_kind,
+                id: request.cell_allocation_id
+            };
+            let cell_homes: [|cell_location|::HomeSpec; 2] = [
+                |cell_location|::HomeSpec {
+                    allocation: cell_allocation,
+                    path_start: 0u64,
+                    path_len: 1u64,
+                    range_count: 0u64
+                },
+                |cell_location|::HomeSpec {
+                    allocation: |cell_location|::AllocationSpec {
+                        kind: |cell_location|::ALLOC_PRIVATE,
+                        id: request.cell_allocation_id
+                    },
+                    path_start: 1u64,
+                    path_len: 1u64,
+                    range_count: 0u64
+                }
+            ];
+            let path_segments: [|cell_location|::PathSegmentSpec; 2] = [
+                |cell_location|::PathSegmentSpec {
+                    kind: |cell_location|::SEG_FIELD,
+                    start_or_id: 1u64,
+                    end: 1u64
+                },
+                |cell_location|::PathSegmentSpec {
+                    kind: |cell_location|::SEG_FIELD,
+                    start_or_id: request.other_write_field_id,
+                    end: request.other_write_field_id
+                }
+            ];
+            let private_loc: |cell_location|::LocationSpec = |cell_location|::LocationSpec {
+                is_choice: false,
+                choice_identity: 0u64,
+                single_alloc: cell_allocation,
+                home_start: 0u64,
+                home_count: 1u64,
+                tail_start: 0u64,
+                tail_len: 1u64,
+                tail_range_count: 0u64,
+                indices_hash: 0u64,
+                indices_count: 0u64
+            };
+            let other_loc: |cell_location|::LocationSpec = |cell_location|::LocationSpec {
+                is_choice: false,
+                choice_identity: 0u64,
+                single_alloc: |cell_location|::AllocationSpec {
+                    kind: |cell_location|::ALLOC_PRIVATE,
+                    id: request.cell_allocation_id
+                },
+                home_start: 1u64,
+                home_count: 1u64,
+                tail_start: 1u64,
+                tail_len: 1u64,
+                tail_range_count: 0u64,
+                indices_hash: 0u64,
+                indices_count: 0u64
+            };
+            let active_guards: [|normal_effects|::GuardDecision; 1] = [|normal_effects|::GuardDecision { selector_id: 1u64, answer: true, is_literal: false, literal_answer: false }];
+            let branch_outcomes: [|effect_guards|::BranchOutcome; 1] = [|effect_guards|::BranchOutcome { when_count: 1u64, feasible: true, status: request.effect_branch_status, has_scalar: true, scalar_value: 7u64 }];
+            let ctor_accesses: [u64; 1] = [request.guard_ctor_borrow_access];
+            let stage5_7_cfg: PrivateCellsLocationsEffectsGuardsConfig = PrivateCellsLocationsEffectsGuardsConfig {
+                private_location: private_loc,
+                other_write_location: other_loc,
+                frontier_linear_steps: request.frontier_linear_steps,
+                incoming_guard: |normal_effects|::GuardDecision {
+                    selector_id: 1u64,
+                    answer: request.incoming_guard_answer,
+                    is_literal: false,
+                    literal_answer: false
+                },
+                cas_expected_value: request.cas_expected_value,
+                cas_observed_value: request.cas_observed_value,
+                guard_destructor_access: request.guard_destructor_access,
+                guard_destructor_type_matches: request.guard_destructor_type_matches,
+                guard_while_blocks_replacement: request.guard_while_blocks_replacement
+            };
+            let stage5_7_res: PrivateCellsStage5To7Result = verify_private_cells_locations_effects_and_guards_slices(
+                @stage5_7_cfg,
+                @cell_homes[..],
+                @path_segments[..],
+                @active_guards[..],
+                @branch_outcomes[..],
+                @ctor_accesses[..]
+            );
+
+            transition stage5_7_res.admitted {
+                false -> refused_private_cells(stage5_7_res.refusal_code),
+                true -> {
+                    // Stage 8-10: Delegate through the unbounded slice stage verifier.
+                    mutable candidates: [|private_params|::CandidateSlot; 2] = [
+                        |private_params|::CandidateSlot { place: 10u64, is_private: true },
+                        |private_params|::CandidateSlot { place: 20u64, is_private: true }
                     ];
-                    let active_set: |branch_locks|::ActiveCondSet = |branch_locks|::witness_include(
-                        |branch_locks|::ActiveCondSet { pos: zero_conds, neg: zero_conds, len: 0u64 },
-                        base_guard
-                    );
-                    let active_permits_guard: bool = |branch_locks|::active_permits(active_set, requested_guard);
+                    let exposed_uses: [u64; 1] = [request.private_candidate_used_place];
+                    let call_position: |private_params|::CallRestorationPosition = |private_params|::CallRestorationPosition {
+                        block_id: 2u64,
+                        operation_index: 1u64
+                    };
+                    let restoration_records: [|private_params|::CallRestorationRow; 1] = [|private_params|::CallRestorationRow { position: call_position, restored_count: 2u64 }];
+                    mutable restoration_entries_scratch: [|private_params|::CallRestorationRow; 4];
+                    mutable restoration_slots_scratch: [u64; 8];
+                    let witness_guards: [|branch_locks|::GuardConj; 1] = [|branch_locks|::GuardConj { pos_mask: 1u64, neg_mask: 0u64 }];
+                    mutable active_cond_pos_scratch: [u64; 4];
+                    mutable active_cond_neg_scratch: [u64; 4];
                     let home_spec: |storage_locs|::HomeSpec = |storage_locs|::HomeSpec {
                         alloc_kind: request.home_alloc_kind,
                         alloc_id: request.cell_allocation_id,
@@ -527,23 +755,37 @@ machine verify_waits_params_and_locks(
                         tail_seg1: 0u64,
                         index_count: 0u64
                     };
-                    let home_shared: bool = |storage_locs|::includes_shared(location_spec);
-                    let home_stable: bool = |storage_locs|::location_stable(location_spec);
-                    let stage10_ok: bool = guards_compatible && active_permits_guard && !home_shared && home_stable;
-
-                    transition stage10_ok {
-                        false -> refused_private_cells(PRIVATE_CELLS_REFUSED_LOCK_CONDITION_OR_HOME),
-                        true ->
-                            PrivateCellsVerdict {
-                                admitted: true,
-                                refusal_code: PRIVATE_CELLS_ADMITTED,
-                                refined_bound_max: refined_bound_max,
-                                resolved_window_index: resolved_window_index,
-                                held_guard_value: held_guard_value,
-                                restored_call_rows: restore_lookup.restored_count,
-                                active_lock_clauses: active_set.len
-                            }
-                    }
+                    let stage8_10_cfg: PrivateCellsWaitsParamsLocksConfig = PrivateCellsWaitsParamsLocksConfig {
+                        wait_observation_kind: request.wait_observation_kind,
+                        wait_orbit_stuck: request.wait_orbit_stuck,
+                        continuation_cycle_status: request.continuation_cycle_status,
+                        continuation_shared_args_mask: request.continuation_shared_args_mask,
+                        paused_site_returns_without_authority: request.paused_site_returns_without_authority,
+                        boundary_empty_ref_outputs: request.boundary_empty_ref_outputs,
+                        boundary_may_block: request.boundary_may_block,
+                        expected_remaining_private_count: 2u64,
+                        lookup_restoration_position: call_position,
+                        expected_restored_count: 2u64,
+                        requested_lock_guard: |branch_locks|::GuardConj {
+                            pos_mask: request.lock_guard_pos_mask,
+                            neg_mask: request.lock_guard_neg_mask
+                        },
+                        location_spec: location_spec
+                    };
+                    verify_private_cells_waits_params_and_locks_slices(
+                        @stage8_10_cfg,
+                        stage1_4_res.refined_bound_max,
+                        stage1_4_res.resolved_window_index,
+                        stage5_7_res.held_guard_value,
+                        @mutable candidates[..],
+                        @exposed_uses[..],
+                        @restoration_records[..],
+                        @mutable restoration_entries_scratch[..],
+                        @mutable restoration_slots_scratch[..],
+                        @witness_guards[..],
+                        @mutable active_cond_pos_scratch[..],
+                        @mutable active_cond_neg_scratch[..]
+                    )
                 }
             }
         }

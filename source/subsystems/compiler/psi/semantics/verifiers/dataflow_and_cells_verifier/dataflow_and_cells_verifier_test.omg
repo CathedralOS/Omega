@@ -18,11 +18,16 @@ use {psi_semantics_descriptor_loan_choices}/flat_loan_choice_nodes.omg as flat_l
 use {psi_semantics_descriptor_terminal_flow}/terminators.omg as terminal_exit;
 use {psi_semantics_descriptor_terminal_flow}/calls.omg as terminal_calls;
 use {psi_semantics_descriptor_terminal_flow}/storage_and_writes.omg as terminal_writes;
+use {private_cells_engine}/private_cells_engine.omg as cells_engine;
 use {private_cells_activation_and_scalar_access}/private_cells_activation.omg as scalar_access;
+use {private_cells_aggregate_and_opaque}/private_cells_aggregate_and_opaque.omg as aggregate_opaque;
 use {private_cells_storage_location}/private_cells_storage_location.omg as cell_location;
+use {psi_semantics_private_cell_control_and_effects}/normal_effects_and_cas_attempt.omg as normal_effects;
 use {psi_semantics_private_cell_effect_calls_and_guards}/private_cell_effect_calls_and_guards.omg as effect_guards;
 use {psi_semantics_private_cell_waits_and_continuations}/continuation_and_readiness.omg as continuation_ready;
 use {psi_semantics_private_cell_waits_and_continuations}/private_wait_classification.omg as wait_classify;
+use {private_parameters}/private_parameters.omg as private_params;
+use {psi_semantics_private_storage_locations_and_lock_checks}/branch_conditions_and_witnesses.omg as branch_locks;
 use {psi_semantics_private_storage_locations_and_lock_checks}/storage_locations.omg as storage_locs;
 use {spin_conditions}/spin_conditions.omg as spin_cond;
 use {psi_semantics_spin_observations_and_helpers}/retry_observation_region.omg as retry_region;
@@ -1175,4 +1180,645 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
     );
     assert_true(!small_cons.admitted);
     assert_true(small_cons.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_TERMINAL_FLOW_OR_EXIT);
+}
+
+// ---------- Private Cells Unbounded Slice-Stage Helpers & Tests ----------
+
+machine init_private_candidates(
+    candidates: @mutable [|private_params|::CandidateSlot],
+    idx: u64
+)
+    requires candidates.length <= 1024u64
+    requires idx <= candidates.length
+    terminates by candidates.length - idx
+{
+    transition idx == candidates.length {
+        true -> {},
+        false -> {
+            candidates[idx] = |private_params|::CandidateSlot { place: 10u64 + idx * 10u64, is_private: true };
+            init_private_candidates(candidates, idx + 1u64)
+        }
+    }
+}
+
+machine init_call_restoration_records(
+    records: @mutable [|private_params|::CallRestorationRow],
+    idx: u64
+)
+    requires records.length <= 1024u64
+    requires idx <= records.length
+    terminates by records.length - idx
+{
+    transition idx == records.length {
+        true -> {},
+        false -> {
+            records[idx] = |private_params|::CallRestorationRow {
+                position: |private_params|::CallRestorationPosition { block_id: 20u64 + idx, operation_index: 3u64 + idx },
+                restored_count: 1u64 + idx
+            };
+            init_call_restoration_records(records, idx + 1u64)
+        }
+    }
+}
+
+machine init_dirty_u64_slice(
+    buf: @mutable [u64],
+    sentinel: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx == buf.length {
+        true -> {},
+        false -> {
+            buf[idx] = sentinel;
+            init_dirty_u64_slice(buf, sentinel, idx + 1u64)
+        }
+    }
+}
+
+machine init_distinct_witness_guards(
+    guards: @mutable [|branch_locks|::GuardConj],
+    idx: u64
+)
+    requires guards.length <= 24u64
+    requires idx <= guards.length
+    terminates by guards.length - idx
+{
+    transition idx == guards.length {
+        true -> {},
+        false -> {
+            guards[idx] = |branch_locks|::GuardConj { pos_mask: 1u64 << idx, neg_mask: 1u64 << (idx + 24u64) };
+            init_distinct_witness_guards(guards, idx + 1u64)
+        }
+    }
+}
+
+public machine test_private_cells_stage1_4_unbounded_slices()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    // 12 active machines (> 1), 4 bound clauses tightening upper bound to 64 (> 1),
+    // 12 scalar & 12 place bound flags (> 8 legacy fixed array), and 6 structural params.
+    let active_machines: [u64; 12] = [
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64
+    ];
+    let bound_clauses: [|cells_engine|::BoundClauseSpec; 4] = [
+        |cells_engine|::BoundClauseSpec {
+            kind: |cells_engine|::CLAUSE_LESS_OR_EQUAL_CONST,
+            constant_val: 512u64
+        },
+        |cells_engine|::BoundClauseSpec {
+            kind: |cells_engine|::CLAUSE_LESS_OR_EQUAL_CONST,
+            constant_val: 256u64
+        },
+        |cells_engine|::BoundClauseSpec {
+            kind: |cells_engine|::CLAUSE_LESS_OR_EQUAL_CONST,
+            constant_val: 128u64
+        },
+        |cells_engine|::BoundClauseSpec {
+            kind: |cells_engine|::CLAUSE_LESS_OR_EQUAL_CONST,
+            constant_val: 64u64
+        }
+    ];
+    let scalar_bound: [bool; 12] = [
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true
+    ];
+    let place_bound: [bool; 12] = [
+        true,
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true
+    ];
+    let ok_param: |aggregate_opaque|::StructuralParamPair = |aggregate_opaque|::StructuralParamPair {
+        formal_access: |aggregate_opaque|::ACCESS_BORROWED,
+        actual_access: |aggregate_opaque|::ACCESS_BORROWED,
+        has_borrowed_storage: false,
+        located: true
+    };
+    mutable struct_params: [|aggregate_opaque|::StructuralParamPair; 6] = [ok_param, ok_param, ok_param, ok_param, ok_param, ok_param];
+
+    let cfg: |cells_verifier|::PrivateCellsEngineScalarAggregateDispatchConfig = |cells_verifier|::PrivateCellsEngineScalarAggregateDispatchConfig {
+        callee_machine_id: 99u64,
+        callee_terminates: true,
+        scalar_op_kind: |scalar_access|::SCALAR_OP_PRIMITIVE_READ,
+        scalar_location_includes_shared: false,
+        arrival_prior_visits: 1u64,
+        arrival_machine_terminates: true,
+        aggregate_all_paths_valid: true,
+        opaque_reference_outputs_empty: true,
+        opaque_local_root_intros_empty: true,
+        opaque_may_suspend_or_block: false,
+        window_start: 10u64,
+        window_end: 20u64,
+        window_literal_offset: 3u64,
+        extent_min_len: 4u64,
+        extent_max_len: 16u64,
+        computed_targets_resolved: true
+    };
+
+    let ok_res: |cells_verifier|::PrivateCellsStage1To4Result = |cells_verifier|::verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+        @cfg,
+        @active_machines[..],
+        @bound_clauses[..],
+        @scalar_bound[..],
+        @place_bound[..],
+        @struct_params[..]
+    );
+    assert_true(ok_res.admitted);
+    assert_true(ok_res.refined_bound_max == 64u64);
+    assert_true(ok_res.resolved_window_index == 13u64);
+    assert_true(ok_res.removed_scalar_formals == 2u64);
+    assert_true(ok_res.removed_place_formals == 3u64);
+
+    // Negative twin: non-terminating recursive call to active_machines[11] fails closed.
+    mutable rec_cfg: |cells_verifier|::PrivateCellsEngineScalarAggregateDispatchConfig = cfg;
+    rec_cfg.callee_machine_id = 12u64;
+    rec_cfg.callee_terminates = false;
+    let rec_res: |cells_verifier|::PrivateCellsStage1To4Result = |cells_verifier|::verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+        @rec_cfg,
+        @active_machines[..],
+        @bound_clauses[..],
+        @scalar_bound[..],
+        @place_bound[..],
+        @struct_params[..]
+    );
+    assert_true(!rec_res.admitted);
+    assert_true(rec_res.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_ENGINE_ENTRY_OR_BOUNDS);
+
+    // Negative twin: arrival prior visits reaching MAX_CERTAIN_BLOCK_REVISITS fails closed.
+    mutable visit_cfg: |cells_verifier|::PrivateCellsEngineScalarAggregateDispatchConfig = cfg;
+    visit_cfg.arrival_prior_visits = |scalar_access|::MAX_CERTAIN_BLOCK_REVISITS;
+    visit_cfg.arrival_machine_terminates = false;
+    let visit_res: |cells_verifier|::PrivateCellsStage1To4Result = |cells_verifier|::verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+        @visit_cfg,
+        @active_machines[..],
+        @bound_clauses[..],
+        @scalar_bound[..],
+        @place_bound[..],
+        @struct_params[..]
+    );
+    assert_true(!visit_res.admitted);
+    assert_true(visit_res.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_SCALAR_ACCESS_OR_ARRIVAL);
+
+    // Negative twin: unlocated mutable structural param at index 5 fails closed.
+    struct_params[5u64] = |aggregate_opaque|::StructuralParamPair {
+        formal_access: |aggregate_opaque|::ACCESS_MUTABLE,
+        actual_access: |aggregate_opaque|::ACCESS_MUTABLE,
+        has_borrowed_storage: true,
+        located: false
+    };
+    let opaque_res: |cells_verifier|::PrivateCellsStage1To4Result = |cells_verifier|::verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+        @cfg,
+        @active_machines[..],
+        @bound_clauses[..],
+        @scalar_bound[..],
+        @place_bound[..],
+        @struct_params[..]
+    );
+    assert_true(!opaque_res.admitted);
+    assert_true(opaque_res.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_AGGREGATE_OR_OPAQUE_RETURN);
+}
+
+public machine test_private_cells_stage5_7_unbounded_slices()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    // 6 cell homes (> 2), 6 path segments (> 2), 8 active guards (> 1),
+    // 10 branch outcomes (> 4), and 10 ctor struct accesses (> 4).
+    let priv_alloc: |cell_location|::AllocationSpec = |cell_location|::AllocationSpec { kind: |cell_location|::ALLOC_PRIVATE, id: 77u64 };
+    let cell_homes: [|cell_location|::HomeSpec; 6] = [
+        |cell_location|::HomeSpec {
+            allocation: priv_alloc,
+            path_start: 0u64,
+            path_len: 1u64,
+            range_count: 0u64
+        },
+        |cell_location|::HomeSpec {
+            allocation: priv_alloc,
+            path_start: 1u64,
+            path_len: 1u64,
+            range_count: 0u64
+        },
+        |cell_location|::HomeSpec {
+            allocation: priv_alloc,
+            path_start: 2u64,
+            path_len: 1u64,
+            range_count: 0u64
+        },
+        |cell_location|::HomeSpec {
+            allocation: priv_alloc,
+            path_start: 3u64,
+            path_len: 1u64,
+            range_count: 0u64
+        },
+        |cell_location|::HomeSpec {
+            allocation: priv_alloc,
+            path_start: 4u64,
+            path_len: 1u64,
+            range_count: 0u64
+        },
+        |cell_location|::HomeSpec {
+            allocation: priv_alloc,
+            path_start: 5u64,
+            path_len: 1u64,
+            range_count: 0u64
+        }
+    ];
+    mutable path_segments: [|cell_location|::PathSegmentSpec; 6] = [
+        |cell_location|::PathSegmentSpec {
+            kind: |cell_location|::SEG_FIELD,
+            start_or_id: 1u64,
+            end: 1u64
+        },
+        |cell_location|::PathSegmentSpec {
+            kind: |cell_location|::SEG_FIELD,
+            start_or_id: 2u64,
+            end: 2u64
+        },
+        |cell_location|::PathSegmentSpec {
+            kind: |cell_location|::SEG_FIELD,
+            start_or_id: 3u64,
+            end: 3u64
+        },
+        |cell_location|::PathSegmentSpec {
+            kind: |cell_location|::SEG_FIELD,
+            start_or_id: 4u64,
+            end: 4u64
+        },
+        |cell_location|::PathSegmentSpec {
+            kind: |cell_location|::SEG_FIELD,
+            start_or_id: 10u64,
+            end: 10u64
+        },
+        |cell_location|::PathSegmentSpec {
+            kind: |cell_location|::SEG_FIELD,
+            start_or_id: 20u64,
+            end: 20u64
+        }
+    ];
+    let private_loc: |cell_location|::LocationSpec = |cell_location|::LocationSpec {
+        is_choice: false,
+        choice_identity: 0u64,
+        single_alloc: priv_alloc,
+        home_start: 4u64,
+        home_count: 1u64,
+        tail_start: 4u64,
+        tail_len: 1u64,
+        tail_range_count: 0u64,
+        indices_hash: 0u64,
+        indices_count: 0u64
+    };
+    let other_loc: |cell_location|::LocationSpec = |cell_location|::LocationSpec {
+        is_choice: false,
+        choice_identity: 0u64,
+        single_alloc: priv_alloc,
+        home_start: 5u64,
+        home_count: 1u64,
+        tail_start: 5u64,
+        tail_len: 1u64,
+        tail_range_count: 0u64,
+        indices_hash: 0u64,
+        indices_count: 0u64
+    };
+    let active_guards: [|normal_effects|::GuardDecision; 8] = [
+        |normal_effects|::GuardDecision {
+            selector_id: 1u64,
+            answer: true,
+            is_literal: false,
+            literal_answer: false
+        },
+        |normal_effects|::GuardDecision {
+            selector_id: 2u64,
+            answer: true,
+            is_literal: false,
+            literal_answer: false
+        },
+        |normal_effects|::GuardDecision {
+            selector_id: 3u64,
+            answer: true,
+            is_literal: false,
+            literal_answer: false
+        },
+        |normal_effects|::GuardDecision {
+            selector_id: 4u64,
+            answer: true,
+            is_literal: false,
+            literal_answer: false
+        },
+        |normal_effects|::GuardDecision {
+            selector_id: 5u64,
+            answer: true,
+            is_literal: false,
+            literal_answer: false
+        },
+        |normal_effects|::GuardDecision {
+            selector_id: 6u64,
+            answer: true,
+            is_literal: false,
+            literal_answer: false
+        },
+        |normal_effects|::GuardDecision {
+            selector_id: 7u64,
+            answer: true,
+            is_literal: false,
+            literal_answer: false
+        },
+        |normal_effects|::GuardDecision {
+            selector_id: 8u64,
+            answer: true,
+            is_literal: false,
+            literal_answer: false
+        }
+    ];
+    let ok_branch: |effect_guards|::BranchOutcome = |effect_guards|::BranchOutcome {
+        when_count: 1u64,
+        feasible: true,
+        status: |effect_guards|::BRANCH_OK,
+        has_scalar: true,
+        scalar_value: 7u64
+    };
+    let dead_branch: |effect_guards|::BranchOutcome = |effect_guards|::BranchOutcome {
+        when_count: 1u64,
+        feasible: false,
+        status: |effect_guards|::BRANCH_OK,
+        has_scalar: false,
+        scalar_value: 0u64
+    };
+    let branch_outcomes: [|effect_guards|::BranchOutcome; 10] = [
+        ok_branch,
+        ok_branch,
+        dead_branch,
+        ok_branch,
+        ok_branch,
+        ok_branch,
+        dead_branch,
+        ok_branch,
+        ok_branch,
+        ok_branch
+    ];
+    mutable ctor_accesses: [u64; 10] = [
+        |effect_guards|::ACCESS_SHARED_BORROW,
+        |effect_guards|::ACCESS_MUTABLE_BORROW,
+        |effect_guards|::ACCESS_SHARED_BORROW,
+        |effect_guards|::ACCESS_SHARED_BORROW,
+        |effect_guards|::ACCESS_MUTABLE_BORROW,
+        |effect_guards|::ACCESS_SHARED_BORROW,
+        |effect_guards|::ACCESS_SHARED_BORROW,
+        |effect_guards|::ACCESS_MUTABLE_BORROW,
+        |effect_guards|::ACCESS_SHARED_BORROW,
+        |effect_guards|::ACCESS_SHARED_BORROW
+    ];
+
+    let cfg: |cells_verifier|::PrivateCellsLocationsEffectsGuardsConfig = |cells_verifier|::PrivateCellsLocationsEffectsGuardsConfig {
+        private_location: private_loc,
+        other_write_location: other_loc,
+        frontier_linear_steps: 2u64,
+        incoming_guard: |normal_effects|::GuardDecision {
+            selector_id: 8u64,
+            answer: true,
+            is_literal: false,
+            literal_answer: false
+        },
+        cas_expected_value: 5u64,
+        cas_observed_value: 5u64,
+        guard_destructor_access: |effect_guards|::ACCESS_OWNED,
+        guard_destructor_type_matches: true,
+        guard_while_blocks_replacement: true
+    };
+
+    let ok_res: |cells_verifier|::PrivateCellsStage5To7Result = |cells_verifier|::verify_private_cells_locations_effects_and_guards_slices(
+        @cfg,
+        @cell_homes[..],
+        @path_segments[..],
+        @active_guards[..],
+        @branch_outcomes[..],
+        @ctor_accesses[..]
+    );
+    assert_true(ok_res.admitted);
+    assert_true(ok_res.held_guard_value == 1u64);
+    assert_true(ok_res.feasible_effect_branches == 8u64);
+
+    // Negative twin: aliasing write field at path_segments[5] fails closed.
+    path_segments[5u64] = |cell_location|::PathSegmentSpec {
+        kind: |cell_location|::SEG_FIELD,
+        start_or_id: 10u64,
+        end: 10u64
+    };
+    let alias_res: |cells_verifier|::PrivateCellsStage5To7Result = |cells_verifier|::verify_private_cells_locations_effects_and_guards_slices(
+        @cfg,
+        @cell_homes[..],
+        @path_segments[..],
+        @active_guards[..],
+        @branch_outcomes[..],
+        @ctor_accesses[..]
+    );
+    assert_true(!alias_res.admitted);
+    assert_true(alias_res.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_STORAGE_LOCATION_ESCAPE);
+    path_segments[5u64] = |cell_location|::PathSegmentSpec {
+        kind: |cell_location|::SEG_FIELD,
+        start_or_id: 20u64,
+        end: 20u64
+    };
+
+    // Negative twin: incoming guard conflicts with active_guards[7] fails closed.
+    mutable bad_guard_cfg: |cells_verifier|::PrivateCellsLocationsEffectsGuardsConfig = cfg;
+    bad_guard_cfg.incoming_guard = |normal_effects|::GuardDecision {
+        selector_id: 8u64,
+        answer: false,
+        is_literal: false,
+        literal_answer: false
+    };
+    let guard_res: |cells_verifier|::PrivateCellsStage5To7Result = |cells_verifier|::verify_private_cells_locations_effects_and_guards_slices(
+        @bad_guard_cfg,
+        @cell_homes[..],
+        @path_segments[..],
+        @active_guards[..],
+        @branch_outcomes[..],
+        @ctor_accesses[..]
+    );
+    assert_true(!guard_res.admitted);
+    assert_true(guard_res.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_CONTROL_COVERAGE_OR_EFFECT);
+
+    // Negative twin: owned ctor access at index 9 (beyond legacy 4-slot cap) fails closed.
+    ctor_accesses[9u64] = |effect_guards|::ACCESS_OWNED;
+    let ctor_res: |cells_verifier|::PrivateCellsStage5To7Result = |cells_verifier|::verify_private_cells_locations_effects_and_guards_slices(
+        @cfg,
+        @cell_homes[..],
+        @path_segments[..],
+        @active_guards[..],
+        @branch_outcomes[..],
+        @ctor_accesses[..]
+    );
+    assert_true(!ctor_res.admitted);
+    assert_true(ctor_res.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_EFFECT_CALL_OR_GUARD_LOCK);
+}
+
+public machine test_private_cells_stage8_10_unbounded_slices()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    // 12 sorted candidates (> 2), 12 restoration rows (> 8 inline limit -> open-addressing promotion
+    // in dirty non-power-of-two slots), and 20 distinct witness clauses (> 16 legacy ActiveCondSet cap).
+    mutable candidates: [|private_params|::CandidateSlot; 12];
+    init_private_candidates(@mutable candidates[..], 0u64);
+    let exposed_uses: [u64; 4] = [30u64, 999u64, 110u64, 555u64];
+
+    mutable records: [|private_params|::CallRestorationRow; 12];
+    init_call_restoration_records(@mutable records[..], 0u64);
+    mutable entries_scratch: [|private_params|::CallRestorationRow; 16];
+    mutable slots_scratch: [u64; 23];
+    init_dirty_u64_slice(@mutable slots_scratch[..], 99999u64, 0u64);
+
+    mutable witness_guards: [|branch_locks|::GuardConj; 20];
+    init_distinct_witness_guards(@mutable witness_guards[..], 0u64);
+    mutable active_pos: [u64; 24];
+    mutable active_neg: [u64; 24];
+    init_dirty_u64_slice(@mutable active_pos[..], 12345u64, 0u64);
+    init_dirty_u64_slice(@mutable active_neg[..], 67890u64, 0u64);
+
+    let home_spec: |storage_locs|::HomeSpec = |storage_locs|::HomeSpec {
+        alloc_kind: |storage_locs|::ALLOC_PRIVATE,
+        alloc_id: 77u64,
+        range_count: 0u64,
+        path_len: 1u64,
+        seg0: 1u64,
+        seg1: 0u64
+    };
+    let loc_spec: |storage_locs|::LocationSpec = |storage_locs|::LocationSpec {
+        is_choice: false,
+        choice_count: 1u64,
+        root_id: 77u64,
+        h0: home_spec,
+        h1: |storage_locs|::empty_home(),
+        h2: |storage_locs|::empty_home(),
+        tail_range_count: 0u64,
+        tail_len: 0u64,
+        tail_seg0: 0u64,
+        tail_seg1: 0u64,
+        index_count: 0u64
+    };
+    // Requested guard negates bits 0..18, so ONLY witness clause #19 (beyond 16-slot cap) permits it.
+    let cfg: |cells_verifier|::PrivateCellsWaitsParamsLocksConfig = |cells_verifier|::PrivateCellsWaitsParamsLocksConfig {
+        wait_observation_kind: |wait_classify|::OBS_KNOWN_FALSE,
+        wait_orbit_stuck: false,
+        continuation_cycle_status: |continuation_ready|::CYCLE_SHARED_PARAMS,
+        continuation_shared_args_mask: 1u64,
+        paused_site_returns_without_authority: true,
+        boundary_empty_ref_outputs: true,
+        boundary_may_block: false,
+        expected_remaining_private_count: 10u64,
+        lookup_restoration_position: |private_params|::CallRestorationPosition { block_id: 31u64, operation_index: 14u64 },
+        expected_restored_count: 12u64,
+        requested_lock_guard: |branch_locks|::GuardConj { pos_mask: 1u64 << 19u64, neg_mask: (1u64 << 19u64) - 1u64 },
+        location_spec: loc_spec
+    };
+
+    let ok_res: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_waits_params_and_locks_slices(
+        @cfg,
+        64u64,
+        13u64,
+        1u64,
+        @mutable candidates[..],
+        @exposed_uses[..],
+        @records[..],
+        @mutable entries_scratch[..],
+        @mutable slots_scratch[..],
+        @witness_guards[..],
+        @mutable active_pos[..],
+        @mutable active_neg[..]
+    );
+    assert_true(ok_res.admitted);
+    assert_true(ok_res.restored_call_rows == 12u64);
+    assert_true(ok_res.active_lock_clauses == 20u64);
+
+    // Negative twin: undersized restoration_entries_scratch (8 < 12) fails closed.
+    init_private_candidates(@mutable candidates[..], 0u64);
+    let small_entries: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_waits_params_and_locks_slices(
+        @cfg,
+        64u64,
+        13u64,
+        1u64,
+        @mutable candidates[..],
+        @exposed_uses[..],
+        @records[..],
+        @mutable entries_scratch[0u64..8u64],
+        @mutable slots_scratch[..],
+        @witness_guards[..],
+        @mutable active_pos[..],
+        @mutable active_neg[..]
+    );
+    assert_true(!small_entries.admitted);
+    assert_true(small_entries.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_PRIVATE_PARAMETER_ESCAPE);
+
+    // Negative twin: undersized active_cond scratch (16 < 20) fails closed on overflow.
+    init_private_candidates(@mutable candidates[..], 0u64);
+    let small_conds: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_waits_params_and_locks_slices(
+        @cfg,
+        64u64,
+        13u64,
+        1u64,
+        @mutable candidates[..],
+        @exposed_uses[..],
+        @records[..],
+        @mutable entries_scratch[..],
+        @mutable slots_scratch[..],
+        @witness_guards[..],
+        @mutable active_pos[0u64..16u64],
+        @mutable active_neg[0u64..16u64]
+    );
+    assert_true(!small_conds.admitted);
+    assert_true(small_conds.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_LOCK_CONDITION_OR_HOME);
+
+    // Negative twin: requested guard conflicting with all 20 witness clauses fails closed.
+    init_private_candidates(@mutable candidates[..], 0u64);
+    mutable bad_lock_cfg: |cells_verifier|::PrivateCellsWaitsParamsLocksConfig = cfg;
+    bad_lock_cfg.requested_lock_guard = |branch_locks|::GuardConj { pos_mask: 0u64, neg_mask: (1u64 << 20u64) - 1u64 };
+    let bad_lock: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_waits_params_and_locks_slices(
+        @bad_lock_cfg,
+        64u64,
+        13u64,
+        1u64,
+        @mutable candidates[..],
+        @exposed_uses[..],
+        @records[..],
+        @mutable entries_scratch[..],
+        @mutable slots_scratch[..],
+        @witness_guards[..],
+        @mutable active_pos[..],
+        @mutable active_neg[..]
+    );
+    assert_true(!bad_lock.admitted);
+    assert_true(bad_lock.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_LOCK_CONDITION_OR_HOME);
 }
