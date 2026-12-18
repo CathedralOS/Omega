@@ -704,19 +704,28 @@ machine selected_seals(
             let owner: u64 = evidence[index].start;
             transition {
                 owner > machine_count || owner > selection.seen.length -> false,
-                owner > 0 && (selection.count == 0 || selection.seen[owner - 1]) && !checked_integer(checked, index) -> false,
+                owner > 0 && (selection.count == 0 || selection.seen[owner - 1]) && !supported_goal(checked, index) -> false,
                 _ -> selected_seals(selection, machine_count, evidence, checked, index + 1)
             }
         }
     }
 }
 
-machine checked_integer(
+// Integer goals are already matched. For a runtime read the catalog
+// binds the operation and value here. Scalar inspection still has to
+// match the declared extent and carrier before it admits the body.
+machine supported_goal(
     checked: @[|seals|::GoalLink],
     index: u64
 ) -> bool {
     transition index < checked.length {
-        true -> checked[index].psi_operation != 0 && |body|::native_checked_integer(checked[index].site.operation),
+        true -> {
+            let link: |seals|::GoalLink = checked[index];
+            link.psi_operation != 0 && match link.projection_index == 0 {
+                true -> |body|::native_checked_integer(link.site.operation),
+                false -> link.site.operation == 0
+            }
+        },
         false -> false
     }
 }

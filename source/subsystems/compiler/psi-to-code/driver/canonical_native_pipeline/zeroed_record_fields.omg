@@ -1353,8 +1353,8 @@ machine indexed_read(
                 false -> rejected,
                 true -> {
                     operations[at] = address_math(op.id, |ir|::ADMIT_OP_ADD, pointer, base, offset);
-                    locals.next_register = pointer + 1;
-                    read_address(locals, field, scalar, op.result.id, ty, at + 1, operations)
+                    locals.next_register = pointer +| 1;
+                    read_address(locals, field, scalar, op.result.id, ty, at +| 1, operations)
                 }
             }
         }

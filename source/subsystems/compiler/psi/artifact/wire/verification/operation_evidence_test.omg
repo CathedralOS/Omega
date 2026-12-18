@@ -284,6 +284,22 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     require_true(|evidence|::integer_seal(@data [..231], @keys[..], @goals[..], 1, op, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
     require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 4294967297, op, 4, @mutable work) in |evidence|::IntegerSeal::Unsealed);
     require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4294967300, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+    // A projection uses the same owner index but cannot reuse an
+    // integer goal or the seal for a different SSA index.
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op, 5, 4, @mutable work).start == 0);
+    match index < goals.length {
+        true -> {
+            goals[index].site.operation = 0;
+            goals[index].projection_index = 5;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op, 5, 4, @mutable work).start == 156);
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op, 6, 4, @mutable work).start == 0);
+    require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, 3, 5, 4, @mutable work).start == 0);
+    require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
     mutable spent: |loading|::LoadAccount;
     require_true(|evidence|::integer_seal(@data [..], @keys[..], @goals[..], 1, op, 4, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);
 }

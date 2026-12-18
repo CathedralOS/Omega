@@ -416,7 +416,15 @@ machine bind_operation_seals(
             let op: |scalar|::ScalarOperation = operations[i];
             transition {
                 op.runtime_index.value != 0 -> {
-                    let link: |evidence|::GoalLink = |evidence|::projection_goal(keys, goals, owner, op.runtime_index.obligation, work);
+                    let link: |evidence|::GoalLink = |evidence|::projection_goal(
+                        keys,
+                        goals,
+                        owner,
+                        op.id,
+                        op.runtime_index.value,
+                        op.runtime_index.obligation,
+                        work
+                    );
                     transition bind_index(section, link, @mutable operations[i]) {
                         true -> bind_operation_seals(section, keys, goals, work, owner, operations, i + 1),
                         false -> false
