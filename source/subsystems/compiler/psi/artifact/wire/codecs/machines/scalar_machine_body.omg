@@ -1,3 +1,4 @@
+use codecs/machines/record_requirements.omg as record_rules;
 use codecs/machines/structural_guarantees.omg as guarantees;
 use foundation_validation/foundation_validation.omg as foundation;
 use codecs/layout/record_write_frames.omg as frames;
@@ -248,7 +249,7 @@ public machine same_type(
         && (a.tag == |places|::SCALAR_CALLABLE) == (a.contract_id != 0)
 }
 
-machine admitted_type(
+public machine admitted_type(
     value: |places|::ScalarTypeWire
 ) -> ScalarType {
     transition {
@@ -2202,6 +2203,7 @@ machine read_operands(
             transition {
                 !place.ok || place_id == 0 || place_id > locals.slots.length || index >= locals.scalars.length -> false,
                 !locals.slots[place_id - 1].live || primitive != locals.slots[place_id - 1].primitive -> false,
+                store && locals.slots[place_id - 1].requirements.end != 0 -> false,
                 store && ((!entry && !|sets|::contains (locals.addressed, place_id)) || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::is_shared(locals, place_id)) ->
                     false,
                 |local_records|::is_write_only(locals, place_id) -> store && primitive && store_field_value(bytes, pos, op, locals, place_id, index),
@@ -5360,7 +5362,6 @@ public machine read_for_target(
     body.ok = body.ok && body.requirements.count == 0 && body.first_call_obligation == 0;
     match body.ok && body.result_bound.present && body.parameter_count <= parameters.length && body.operation_count <= operations.length {
         true -> {
-            standalone_ranges(bytes, @body, table, arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], 0);
             body.ok = proves_normal_bound(bytes, @body, table, parameters, operations, arguments);
         },
         false -> {}
@@ -5437,6 +5438,8 @@ public machine read_with_records(
         locals.count != 0 && !define_array_parameters(table, @body, @locals, @mutable arrays, locals.count) -> body,
         locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable arrays, 0) -> body,
         !check_values(bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,
+        (locals.has_requirements || body.result_bound.present) && !local_ranges(bytes, @body, table, arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], @locals, 0) ->
+            body,
         tails.count != 0 && body.layout.parameters.span.count != 0 -> body,
         body.first_call_obligation != 0 && body.first_call_obligation <= body.result_bound.count -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
@@ -5861,29 +5864,51 @@ machine argument_types(
     }
 }
 
-// A field read is a copy of the last value written in this block. Stop
-// at operations that may change or alias storage. A join needs evidence
-// from every predecessor, never just the previous row in wire order.
+// Follow the last write along a unique predecessor chain. An owned move
+// changes the place, never the field. Calls, aliases, and joins end the
+// search because an earlier definition might no longer reach this read.
 machine field_source(
-    records: @|inputs|::Table,
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
     args: @[u64],
     ops: @[ScalarOperation],
     place: u64,
     field: u64,
-    end: u64
+    block: u64,
+    end: u64,
+    remaining: u64
 ) -> u64
-    terminates by end
+    terminates by remaining
 {
     transition {
-        end == 0 || end > ops.length -> 0,
+        remaining == 0 || block >= table.rows.length || end > ops.length || place == 0 -> 0,
+        end < table.rows[block].first_op -> 0,
+        end == table.rows[block].first_op -> {
+            let target: u64 = table.rows[block].id;
+            let prior: u64 = unique_predecessor(table, body, target, body.block_count, MAX_BLOCKS);
+            transition {
+                target == body.entry_block || prior >= table.rows.length -> 0,
+                _ -> {
+                    let row: ScalarBlock = table.rows[prior];
+                    let stop: u64 = row.first_op +| row.op_count;
+                    transition stop <= end {
+                        false -> 0,
+                        true -> field_source(table, body, args, ops, place, field, prior, stop, remaining - 1)
+                    }
+                }
+            }
+        },
+        end == 0 -> 0,
         _ -> {
             let write: ScalarOperation = ops[end - 1];
             transition {
                 write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == place && write.constant == field -> write.right,
-                local_constructor(write.kind) && write.left == place -> initializer(records, args, write, field, write.argument_count),
-                direct_call(write.kind) || (local_record_operation(write.kind) && !local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD) ->
+                local_constructor(write.kind) && write.left == place -> initializer(@table.records, args, write, field, write.argument_count),
+                (write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT) && write.left == place ->
+                    field_source(table, body, args, ops, write.right, field, block, end - 1, remaining - 1),
+                direct_call(write.kind) || (local_record_operation(write.kind) && !local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL) ->
                     0,
-                _ -> field_source(records, args, ops, place, field, end - 1)
+                _ -> field_source(table, body, args, ops, place, field, block, end - 1, remaining - 1)
             }
         }
     }
@@ -5931,13 +5956,7 @@ public machine result_interval(
         false -> op.left,
         true -> {
             let slot: u64 = owner(table, body, prior.length, body.block_count);
-            match slot < table.count && slot < table.rows.length && table.rows[slot].first_op <= prior.length {
-                true -> {
-                    let first: u64 = table.rows[slot].first_op;
-                    field_source(@table.records, arguments, @prior[first..], op.left, op.constant, prior.length - first)
-                },
-                false -> 0u64
-            }
+            field_source(table, body, arguments, prior, op.left, op.constant, slot, prior.length, prior.length +| body.block_count)
         }
     };
     let left: |ranges|::ScalarInterval = operand_range(bytes, body, table, arguments, params, prior, source);
@@ -5952,24 +5971,94 @@ public machine result_interval(
     }
 }
 
-machine standalone_ranges(
+// Compute facts available without trusting any callee. Each constructor
+// must satisfy its declaration before an alias can acquire those facts.
+machine local_ranges(
     bytes: @[u8],
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
     arguments: @[u64],
     params: @[ScalarValue],
     ops: @mutable [ScalarOperation],
+    locals: @|local_records|::Locals,
     index: u64
-)
+) -> bool
     requires index <= ops.length
     terminates by ops.length - index
 {
     transition index < ops.length {
-        false -> {},
+        false -> true,
         true -> {
-            let value: |ranges|::ScalarInterval = result_interval(bytes, body, table, arguments, params, @ops[..index], ops[index]);
+            let op: ScalarOperation = ops[index];
+            let value: |ranges|::ScalarInterval = result_interval(bytes, body, table, arguments, params, @ops[..index], op);
             ops[index].result_interval = value;
-            standalone_ranges(bytes, body, table, arguments, params, ops, index + 1)
+            transition {
+                (op.kind == |structural|::OP_ESTABLISH_RECORD || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && !proves_record(bytes, body, table, arguments, params, @ops[..index], locals, op) ->
+                    false,
+                _ -> local_ranges(bytes, body, table, arguments, params, ops, locals, index + 1)
+            }
+        }
+    }
+}
+
+machine proves_record(
+    bytes: @[u8],
+    body: @ScalarBodyResult,
+    table: @ScalarBlocks,
+    arguments: @[u64],
+    params: @[ScalarValue],
+    prior: @[ScalarOperation],
+    locals: @|local_records|::Locals,
+    op: ScalarOperation
+) -> bool {
+    mutable fields: [|record_rules|::Field; 64];
+    transition {
+        op.left == 0 || op.left > locals.slots.length -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[op.left - 1];
+            let span: |local_records|::Requirements = home.requirements;
+            let count: u64 = home.count;
+            transition {
+                span.end == 0 -> true,
+                span.start >= span.end || span.end > bytes.length || count > fields.length -> false,
+                !bind(bytes, body, table, arguments, params, prior, locals, op, home, @mutable fields[..count], 0) -> false,
+                _ -> |record_rules|::proves(@bytes[span.start..span.end], @fields[..count])
+            }
+        }
+    }
+
+    machine bind(
+        bytes: @[u8],
+        body: @ScalarBodyResult,
+        table: @ScalarBlocks,
+        arguments: @[u64],
+        params: @[ScalarValue],
+        prior: @[ScalarOperation],
+        locals: @|local_records|::Locals,
+        op: ScalarOperation,
+        home: |local_records|::Place,
+        fields: @mutable [|record_rules|::Field],
+        index: u64
+    ) -> bool
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        let slot: u64 = |local_records|::member_start(locals, home.first +| index);
+        let arg: u64 = op.argument_start +| index;
+        transition {
+            index == fields.length -> true,
+            slot >= locals.members.length || slot >= locals.member_count -> false,
+            locals.members[slot].storage != 0 || locals.members[slot].width != 1 -> false,
+            op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && (arg >= arguments.length || index >= op.argument_count) -> false,
+            _ -> {
+                let ty: ScalarType = local_field_type(@body.layout, op.left, index);
+                let value: |ranges|::ScalarInterval = match op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && arg < arguments.length {
+                    true -> operand_range(bytes, body, table, arguments, params, prior, arguments[arg]),
+                    false -> literal_range(0, ty)
+                };
+                fields[index] = |record_rules|::Field { id: locals.members[slot].id, value: value };
+                bind(bytes, body, table, arguments, params, prior, locals, op, home, fields, index + 1)
+            }
         }
     }
 }
@@ -5984,7 +6073,7 @@ machine integer_literal(
     }
 }
 
-machine literal_range(
+public machine literal_range(
     bits: u64,
     ty: ScalarType
 ) -> |ranges|::ScalarInterval {
@@ -5994,7 +6083,8 @@ machine literal_range(
         valid: range.valid && value >= range.lo && value <= range.hi,
         lo: value,
         hi: value,
-        ty: ty
+        ty: ty,
+        ..
     }
 }
 
@@ -6136,6 +6226,10 @@ machine operand_range(
                     !value.valid || value.lo > value.hi -> false,
                     !same_type(formal.ty, value.ty) -> false,
                     _ -> {
+                        result.divisor = match result.valid {
+                            true -> |ranges|::common_factor($result, value),
+                            false -> value.divisor
+                        };
                         result.lo = match result.valid && result.lo < value.lo {
                             true -> result.lo,
                             false -> value.lo

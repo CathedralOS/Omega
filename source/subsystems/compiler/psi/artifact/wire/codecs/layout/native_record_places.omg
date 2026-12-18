@@ -247,7 +247,13 @@ public data CaseFields [copy] {
     count: u64;
 }
 
+public data Requirements [copy] {
+    start: u64;
+    end: u64;
+}
+
 public data Place [copy] {
+    requirements: Requirements;
     multiplicity: u8;
     // A constructor identifies one case of this place. A zero tag
     // supplies no evidence, even for a case with an empty payload.
@@ -305,6 +311,7 @@ public data Member [copy] {
 }
 
 public data Locals {
+    has_requirements: bool;
     arrivals: [BlockRoot; 512];
     arrival_count: u64;
     // Mutable loans have both permissions. Shared and write-only loans have one.
@@ -393,6 +400,7 @@ public machine declarations(
     locals.parameter_fields = 0;
     locals.wire_base = first;
     locals.result_place = 0;
+    locals.has_requirements = false;
     locals.open_reference = 0;
     locals.return_sources = |sets|::PlaceSet { .. };
     locals.forwards_result = false;
@@ -524,8 +532,10 @@ machine read_parameters(
                 |inputs|::borrowed(parameter.access) && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
                 parameter.access == |tags|::ACCESS_WRITE_ONLY_BORROW && records[row].header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR -> false,
                 parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity != records[row].header.multiplicity -> false,
+                records[row].clause_count != 0 && |inputs|::writable(parameter.access) -> false,
                 !read_parameter_layout(bytes, records, row, parameter, locals, @mutable home) -> false,
                 _ -> {
+                    home.requirements = requirements(@records[row]);
                     home.count = locals.total -| start;
                     home.multiplicity = records[row].header.multiplicity;
                     parameters[index].place = index + 1;
@@ -638,6 +648,7 @@ machine record_layout(
                     Place {
                         storage: storage,
                         multiplicity: prior.multiplicity,
+                        requirements: prior.requirements,
                         primitive: prior.primitive,
                         referent: prior.referent,
                         access: prior.access,
@@ -773,7 +784,7 @@ public machine result_matches(
     multiplicity: u8
 ) -> bool {
     let row: u64 = storage_index(records, storage, 0);
-    row < records.length && (scalar_reference(records, row) || record_index(records, storage, true) == row || plain_sum(@records[row]) || plain_storage(
+    row < records.length && (scalar_reference(records, row) || packed_record(@records[row]) || plain_sum(@records[row]) || plain_storage(
         @records[row],
         |types|::TAG_FIXED_ARRAY,
         records[row].header.declaration_identity == 0
@@ -852,9 +863,25 @@ machine read_storage(
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
             place.multiplicity = row.header.multiplicity;
+            place.requirements = requirements(@row);
             place.primitive = row.header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR;
             read_slots(bytes, records, @row, locals, true, row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
         }
+    }
+}
+
+machine packed_record(
+    row: @|catalog|::StructuralRow
+) -> bool {
+    row.header.shape.shape_tag == |types|::TAG_RECORD_PACKED && row.header.shape.declares_requires == (row.clause_count != 0) && passive_cleanup(row)
+}
+
+machine requirements(
+    row: @|catalog|::StructuralRow
+) -> Requirements {
+    transition row.clause_count != 0 {
+        true -> Requirements { start: row.payload_end, end: row.end },
+        false -> Requirements { .. }
     }
 }
 
@@ -882,12 +909,15 @@ machine read_slots(
                 }
             }
         },
-        h.shape.shape_tag != |types|::TAG_RECORD_PACKED || !plain_local(row) -> false,
+        !packed_record(row) -> false,
+        // Only whole records of scalar fields have a constructor proof.
+        h.shape.declares_requires && (!allow_records || row.payload_end >= row.end || row.end > bytes.length) -> false,
         row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count == 0 || row.field_count > locals.scalars.length -> false,
         _ -> {
             let input: @[u8] = @bytes[..row.payload_end];
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
             let n: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+            locals.has_requirements = locals.has_requirements || h.shape.declares_requires;
             n.status == |codec|::CODEC_OK && (n.value as u64) == row.field_count && read_fields(
                 bytes,
                 records,
@@ -895,8 +925,8 @@ machine read_slots(
                 @mutable reader,
                 locals,
                 row.field_count,
-                allow_records,
-                allow_arrays
+                allow_records && !h.shape.declares_requires,
+                allow_arrays && !h.shape.declares_requires
             ) && reader.offset == input.length
         }
     }
@@ -936,10 +966,15 @@ machine plain_sum(
 machine plain_local(
     row: @|catalog|::StructuralRow
 ) -> bool {
+    !row.header.shape.declares_requires && row.clause_count == 0 && passive_cleanup(row)
+}
+
+machine passive_cleanup(
+    row: @|catalog|::StructuralRow
+) -> bool {
     let h: |types|::DeclarationHeader = row.header;
-    !h.shape.declares_requires && row.clause_count == 0 && (h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
-        && !h.owns_linear_claim && h.no_code_affine_cleanup && h.descriptor_cleanup && !h.has_erased_lifetimes && h.cleanup_declaration == 0 && h.cleanup_machine == 0
-        && h.quotient_carrier == 0
+    (h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && !h.owns_linear_claim && h.no_code_affine_cleanup
+        && h.descriptor_cleanup && !h.has_erased_lifetimes && h.cleanup_declaration == 0 && h.cleanup_machine == 0 && h.quotient_carrier == 0
 }
 
 // A scalarized owned sum travels in the ordinary record argument span.
@@ -1951,6 +1986,7 @@ public machine pass_record(
             let home: Place = locals.slots[place - 1];
             transition {
                 !home.live || home.referent != 0 -> false,
+                home.requirements.end != 0 && |inputs|::writable(access) -> false,
                 home.element.tag != 0 && loan -> pass_array(locals, place, access),
                 home.element.tag == 0 && (home.count == 0 || home.extent != 0) -> false,
                 home.case_count != 0 && (loan || !live_sum(locals, place)) -> false,

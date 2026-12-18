@@ -836,7 +836,8 @@ machine seed_param_intervals(
                                 valid: true,
                                 lo: range.minimum,
                                 hi: range.maximum,
-                                ty: param.scalar_type
+                                ty: param.scalar_type,
+                                ..
                             };
                         },
                         false -> {}
@@ -1096,7 +1097,8 @@ machine call_args_satisfy_callee_requires(
                                 valid: true,
                                 lo: req.left_literal,
                                 hi: req.left_literal,
-                                ty: req.carrier
+                                ty: req.carrier,
+                                ..
                             },
                         left_arg_id > 0u64 && left_arg_id < 256u64 -> env[left_arg_id],
                         _ -> |ranges|::ScalarInterval { .. }
@@ -1106,7 +1108,8 @@ machine call_args_satisfy_callee_requires(
                                 valid: true,
                                 lo: req.right_literal,
                                 hi: req.right_literal,
-                                ty: req.carrier
+                                ty: req.carrier,
+                                ..
                             },
                         right_arg_id > 0u64 && right_arg_id < 256u64 -> env[right_arg_id],
                         _ -> |ranges|::ScalarInterval { .. }
@@ -1213,7 +1216,8 @@ machine eval_block_ops_intervals(
                         valid: true,
                         lo: res_range.minimum,
                         hi: res_range.maximum,
-                        ty: res_ty
+                        ty: res_ty,
+                        ..
                     };
                     let left_iv: |ranges|::ScalarInterval = match op.left > 0u64 && op.left < 256u64 {
                         true -> env[op.left],
@@ -1302,7 +1306,8 @@ machine return_value_proves_prop(
                         valid: true,
                         lo: prop.left_literal,
                         hi: prop.left_literal,
-                        ty: prop.carrier
+                        ty: prop.carrier,
+                        ..
                     },
                 prop.left_value_id < 256u64 -> env[prop.left_value_id],
                 _ -> |ranges|::ScalarInterval { .. }
@@ -1313,7 +1318,8 @@ machine return_value_proves_prop(
                         valid: true,
                         lo: prop.right_literal,
                         hi: prop.right_literal,
-                        ty: prop.carrier
+                        ty: prop.carrier,
+                        ..
                     },
                 prop.right_value_id < 256u64 -> env[prop.right_value_id],
                 _ -> |ranges|::ScalarInterval { .. }

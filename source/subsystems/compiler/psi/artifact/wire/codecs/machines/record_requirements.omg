@@ -1,0 +1,157 @@
+// A record requirement is stated over the fields of the value being
+// constructed. Resolve the declaration's field IDs against its initializer
+// slots, never against the caller's SSA namespace.
+use codecs/machines/scalar_intervals.omg as ranges;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/proofs/proposition_table.omg as proposition;
+use codecs/structural/structural_operation_encode.omg as ops;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/terms/integer_values.omg as integers;
+
+public data Field [copy] {
+    id: u64;
+    value: |ranges|::ScalarInterval;
+}
+
+// The catalog bounds the list, and the proposition reader checks the
+// complete postorder tree before any field facts are consumed.
+public machine proves(
+    clauses: @[u8],
+    fields: @[Field]
+) -> bool {
+    mutable reader: |wire|::WireReader;
+    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, clauses);
+    count.status == |err|::CODEC_OK && count.value != 0 && check(clauses, @mutable reader, fields, count.value)
+
+    machine check(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        fields: @[Field],
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> reader.offset == bytes.length,
+            false -> {
+                let row: |proposition|::Statement = |proposition|::read(reader, bytes);
+                transition {
+                    row.status != |err|::CODEC_OK || row.rows != 1 || row.tag < |proposition|::EQUAL || row.tag > |proposition|::LESS_OR_EQUAL -> false,
+                    row.operands.left >= row.operands.right || row.operands.right >= row.end || row.end > bytes.length -> false,
+                    _ -> {
+                        let left: |ranges|::ScalarInterval = term(@bytes[row.operands.left..row.operands.right], fields);
+                        let right: |ranges|::ScalarInterval = term(@bytes[row.operands.right..row.end], fields);
+                        transition |ranges|::satisfy(left, right, false, row.tag) {
+                            false -> false,
+                            true -> check(bytes, reader, fields, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine term(
+    bytes: @[u8],
+    fields: @[Field]
+) -> |ranges|::ScalarInterval {
+    mutable reader: |wire|::WireReader;
+    let count: u32 = |wire|::read_u32(@mutable reader, bytes).value;
+    mutable stack: [|ranges|::ScalarInterval; 256];
+    rows(bytes, @mutable reader, fields, @mutable stack[..], 0, count)
+
+    machine rows(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        fields: @[Field],
+        stack: @mutable [|ranges|::ScalarInterval],
+        live: u64,
+        remaining: u32
+    ) -> |ranges|::ScalarInterval
+        terminates by remaining
+    {
+        let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+        transition {
+            remaining == 0 && reader.offset == bytes.length && live == 1 && stack.length != 0 -> stack[0],
+            remaining == 0 || live > stack.length -> invalid,
+            _ -> {
+                let tag: u8 = |wire|::read_u8(reader, bytes).value;
+                transition {
+                    // ExactIntegerRemainder. The canonical reader has already
+                    // checked that the two handles name these live children.
+                    tag == 29 && live >= 2 -> {
+                        let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+                        let left: |ranges|::ScalarInterval = stack[live - 2];
+                        let right: |ranges|::ScalarInterval = stack[live - 1];
+                        _ = |wire|::read_u32(reader, bytes);
+                        _ = |wire|::read_u32(reader, bytes);
+                        transition {
+                            !|scalar|::same_type(ty, left.ty) || !|scalar|::same_type(ty, right.ty) || left.lo < 0 || right.lo <= 0 -> invalid,
+                            _ -> {
+                                stack[live - 2] = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, left, right, ty);
+                                rows(bytes, reader, fields, stack, live - 1, remaining - 1)
+                            }
+                        }
+                    },
+                    live >= stack.length -> invalid,
+                    _ -> {
+                        let value: |ranges|::ScalarInterval = leaf(bytes, reader, fields, tag);
+                        stack[live] = value;
+                        transition value.valid && value.lo <= value.hi {
+                            false -> invalid,
+                            true -> rows(bytes, reader, fields, stack, live + 1, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine leaf(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    fields: @[Field],
+    tag: u8
+) -> |ranges|::ScalarInterval {
+    let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    transition {
+        tag == 3 -> {
+            let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+            mutable literal: |integers|::IntegerValue;
+            transition |integers|::read_value(reader, bytes, @mutable literal) == |err|::CODEC_OK {
+                true -> |scalar|::literal_range(literal.low, ty),
+                false -> invalid
+            }
+        },
+        tag == 35 -> {
+            let root: u64 = |wire|::read_id(reader, bytes).value;
+            let depth: u32 = |wire|::read_u32(reader, bytes).value;
+            let segment: u8 = |wire|::read_u8(reader, bytes).value;
+            let id: u64 = |wire|::read_id(reader, bytes).value;
+            let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+            transition root == 1 && depth == 1 && segment == 1 {
+                false -> invalid,
+                true -> lookup(fields, id, ty)
+            }
+        },
+        _ -> invalid
+    }
+
+    machine lookup(
+        fields: @[Field],
+        id: u64,
+        ty: |scalar|::ScalarType
+    ) -> |ranges|::ScalarInterval
+        terminates by fields.length
+    {
+        transition {
+            fields.length == 0 -> |ranges|::ScalarInterval { .. },
+            fields[0].id == id && |scalar|::same_type(fields[0].value.ty, ty) -> fields[0].value,
+            _ -> lookup(@fields[1..], id, ty)
+        }
+    }
+}
