@@ -223,6 +223,34 @@ public machine request_operand(
     }
 }
 
+// Resolve a deferred Product service path (`|alias|::Member`) against the
+// issuing Build file's `use` imports, admitting either a local file import or
+// a package import (`use {pkg}/path.omg`). Returns the matched import ordinal
+// on success, or `items.length` on refusal.
+public machine request_service_operand(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier],
+    path: @[u8],
+    output: @mutable |authored|::EntryImports
+) -> u64 {
+    |authored|::reset(output);
+    transition {
+        path.length == 0 || !valid_imports(source, source_id, generation, items, members) -> items.length,
+        _ -> {
+            let ordinal: u64 = find(source, items, path, 0);
+            transition {
+                ordinal >= items.length -> items.length,
+                !request(source, source_id, generation, items[ordinal], members, ordinal, true, output) -> items.length,
+                (output.count == 1 && output.package_count == 0) || (output.count == 0 && output.package_count == 1) -> ordinal,
+                _ -> items.length
+            }
+        }
+    }
+}
+
 public machine selected_path<'request>(
     selected: @'request |authored|::EntryImports
 ) -> @'request[u8] {

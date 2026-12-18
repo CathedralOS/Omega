@@ -35,6 +35,8 @@ use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_host_requests}/dependency_options.omg as options;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as codec;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {checked_program_to_psi}/production/boundary_identity.omg as identities;
 
 public trait SuccessorPlanTests {
     machine run(
@@ -1067,4 +1069,126 @@ public machine test_child_provider_and_native_requests_require_returned_accounti
     |closure|::reset(@mutable buffers.packages);
     |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
     check(buffers.packages.requires_admission);
+}
+
+public machine test_deferred_product_service_ceilings_resolve_canonically_and_fail_closed(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 2;
+    buffers.host.roots.consumed = 2;
+    buffers.host.roots.committed = 1;
+    buffers.host.roots.descriptions = 1;
+    buffers.host.roots.deferred_count = 1;
+    let written: |codec|::WriteResult = |codec|::write_bytes(@mutable buffers.host.roots.service_paths[..], 0, "|time_host|::TimeHost");
+    check(written.ok);
+    buffers.host.roots.service_bytes = written.next_pos;
+    buffers.host.deferred[0] = |paths|::PathSpan { offset: 0, len: written.next_pos };
+    buffers.host.dependencies[0].deferred_start = 0;
+    buffers.host.dependencies[0].deferred_count = 1;
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    // Positive 1: child packages with accounted deferred services (committed == 0) are retained.
+    buffers.host.roots.committed = 0;
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, false);
+    check(!buffers.packages.requires_admission);
+    // Positive 2: root Application with accounted deferred service is retained and captured.
+    buffers.host.roots.committed = 1;
+    buffers.host.roots.issued = 2;
+    buffers.host.roots.consumed = 2;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    let captured: |ceilings|::Capture = |ceilings|::capture(@mutable buffers.packages.ceilings, @buffers.host);
+    match captured {
+        |ceilings|::Capture::Saved { batch } -> {
+            check(batch.count == 0 && batch.deferred_count == 1 && buffers.packages.ceilings.deferred_count == 1);
+            check(|ceilings|::bind(@mutable buffers.packages.ceilings, batch, buffers.host.dependencies[0], 0));
+            check(buffers.packages.ceilings.bound == 1 && buffers.packages.ceilings.services[0].deferred);
+        },
+        _ -> check(false)
+    };
+    // Prepare a closed single-edge graph (`system` -> target_key) and matching `use {system}/time_host.omg;`.
+    buffers.packages.status = |closure|::Status::Closed;
+    buffers.packages.root.bytes[0] = 1u8;
+    mutable target_key: |graph|::PackageKeyDigest;
+    target_key.bytes[0] = 2u8;
+    buffers.packages.packages[0] = target_key;
+    buffers.packages.count = 1;
+    let alias_write: |codec|::WriteResult = |codec|::write_bytes(@mutable buffers.packages.aliases[..], 0, "system");
+    check(alias_write.ok);
+    buffers.packages.used = alias_write.next_pos;
+    buffers.packages.edges[0] = |graph|::PackageDependencyEdge {
+        requester: buffers.packages.root,
+        target: target_key,
+        purpose: |graph|::PURPOSE_PRODUCT,
+        alias_offset: 0,
+        alias_len: alias_write.next_pos
+    };
+    buffers.packages.length = 1;
+    // Build parsed import `use {system}/time_host.omg;` (source: "use {system}/time_host.omg;").
+    let src: @[u8] = "use {system}/time_host.omg;";
+    mutable import_items: [|imports|::UseItem; 1];
+    import_items[0] = |imports|::UseItem {
+        root: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 5, end: 11 } }),
+        components: |rel|::page_handle_span(0, 1, 1),
+        alias: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 13, end: 22 } }),
+        span: |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: 26 } },
+        ..
+    };
+    mutable import_members: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 13, end: 22 } })];
+    // Negative 1: unannotated deferred ceiling fails closed during resolve_deferred_ceilings.
+    check(!|closure|::resolve_deferred_ceilings(@mutable buffers.packages));
+    check(buffers.packages.ceilings.deferred_count == 1);
+    // Positive 3: annotate + resolve rewrites `|time_host|::TimeHost` to exact canonical service identity.
+    check(|closure|::annotate_deferred_ceilings(@mutable buffers.packages.ceilings, src, 0, 1, @import_items[..], @import_members[..]));
+    check(|closure|::resolve_deferred_ceilings(@mutable buffers.packages));
+    check(buffers.packages.ceilings.deferred_count == 0 && !buffers.packages.ceilings.services[0].deferred);
+    mutable expected: [u8; 512];
+    let expected_len: u64 = |identities|::format_service_identity(@target_key.bytes, "time_host.omg::TimeHost", @mutable expected[..], 0);
+    match expected_len > 0 && expected_len <= expected.length {
+        true -> {
+            check(|views|::view_bytes_equal(@buffers.packages.ceilings.names[..], buffers.packages.ceilings.services[0].name, @expected[..expected_len]));
+        },
+        false -> check(false)
+    };
+}
+
+public machine test_deferred_product_service_ceilings_unimported_alias_fails_closed(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    |closure|::reset(@mutable buffers.packages);
+    buffers.packages.status = |closure|::Status::Closed;
+    buffers.packages.root.bytes[0] = 1u8;
+    let bad: |codec|::WriteResult = |codec|::write_bytes(@mutable buffers.packages.ceilings.names[..], 0, "|missing|::TimeHost");
+    check(bad.ok);
+    buffers.packages.ceilings.count = 1;
+    buffers.packages.ceilings.bound = 1;
+    buffers.packages.ceilings.used = bad.next_pos;
+    buffers.packages.ceilings.services[0].name = |views|::FieldSpan { offset: 0, length: 19 };
+    buffers.packages.ceilings.services[0].deferred = true;
+    buffers.packages.ceilings.deferred_count = 1;
+    let src: @[u8] = "use {system}/time_host.omg;";
+    mutable import_items: [|imports|::UseItem; 1];
+    import_items[0] = |imports|::UseItem {
+        root: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 5, end: 11 } }),
+        components: |rel|::page_handle_span(0, 1, 1),
+        alias: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 13, end: 22 } }),
+        span: |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: 26 } },
+        ..
+    };
+    mutable import_members: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 13, end: 22 } })];
+    check(!|closure|::annotate_deferred_ceilings(@mutable buffers.packages.ceilings, src, 0, 1, @import_items[..], @import_members[..]));
+    check(!|closure|::resolve_deferred_ceilings(@mutable buffers.packages));
+    check(buffers.packages.ceilings.deferred_count == 1);
 }

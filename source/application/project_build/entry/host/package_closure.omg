@@ -15,6 +15,11 @@ use {pm_dependency_declarations_edit}/identity.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as bytes;
+use product/product_imports.omg as deferred_imports;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {checked_program_to_psi}/production/boundary_identity.omg as identities;
 
 public data Status [copy] {
     case Pending;
@@ -71,6 +76,7 @@ public machine reset(
     result.ceilings.count = 0;
     result.ceilings.used = 0;
     result.ceilings.bound = 0;
+    result.ceilings.deferred_count = 0;
     result.child_providers = 0;
     result.child_natives = 0;
     result.count = 0;
@@ -126,7 +132,10 @@ machine retain_requests_scoped(
     // Count every ticket even if two descriptions interned one service.
     let described: u64 = host.roots.descriptions;
     let services: u64 = host.roots.service_count;
-    let reflected: bool = returned && services != 0 && services <= described && services <= host.roots.services.length && host.roots.option_count <= host.roots.options.length;
+    let deferred: u64 = host.roots.deferred_count;
+    let deferred_ok: bool = deferred == 0 || (returned && deferred <= host.roots.deferred.length);
+    let reflected: bool = returned && (services != 0 || deferred != 0) && services +| deferred <= described && services <= host.roots.services.length
+        && deferred <= host.roots.deferred.length && host.roots.option_count <= host.roots.options.length;
     let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables;
     let consumed_after_commit: u64 = consumed -| committed;
     // Only bundled toolchain libraries (e.g. {system}) may enable unsafe atoms
@@ -138,8 +147,8 @@ machine retain_requests_scoped(
     result.requires_admission = result.requires_admission || result.pending_providers != 0 || (!application && committed != 0) || (providers != 0
         && !pending && !child_provider_ok) || (natives != 0 && !native_ok) || (groups != 0 && (!returned || groups > host.roots.groups.length))
         || host.roots.issued != consumed || consumed > host.roots.pending.length || consumed < committed || consumed_after_commit != accounted
-        || (!reflected && (described != 0 || services != 0 || host.roots.option_count != 0)) || host.roots.deferred_count != 0 || !unsafe_ok || count > host.dependencies.length
-        || !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, 0);
+        || (!reflected && (described != 0 || services != 0 || deferred != 0 || host.roots.option_count != 0)) || !deferred_ok || !unsafe_ok || count > host.dependencies.length
+        || !ordinary(@host.dependencies[..count], reflected, deferred != 0, host.service_ids.length, host.deferred.length, 0);
 
     match !result.requires_admission {
         true -> {
@@ -168,7 +177,9 @@ machine retain_requests_scoped(
     machine ordinary(
         rows: @[|requests|::Dependency],
         reflected: bool,
+        has_deferred: bool,
         capacity: u64,
+        deferred_capacity: u64,
         index: u64
     ) -> bool
         requires index <= rows.length
@@ -176,10 +187,11 @@ machine retain_requests_scoped(
     {
         transition {
             index == rows.length -> true,
-            !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) || (!reflected && rows[index].service_count != 0) || rows[index].deferred_count != 0 ->
+            !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) || (!reflected && (rows[index].service_count != 0 || rows[index].deferred_count != 0)) || (!has_deferred && rows[index].deferred_count != 0) ->
                 false,
             rows[index].service_start > capacity || rows[index].service_count > capacity - rows[index].service_start -> false,
-            _ -> ordinary(rows, reflected, capacity, index + 1)
+            rows[index].deferred_start > deferred_capacity || rows[index].deferred_count > deferred_capacity - rows[index].deferred_start -> false,
+            _ -> ordinary(rows, reflected, has_deferred, capacity, deferred_capacity, index + 1)
         }
     }
 }
@@ -524,6 +536,317 @@ public machine finish_application(
                 _ -> {}
             };
             status
+        }
+    }
+}
+
+// Annotate every unannotated deferred Product service ceiling (`|alias|::Member`)
+// against its issuing Build file's `use` imports, rewriting `name` to
+// `<file_path>::<Member>` and recording `deferred_package` (empty for local
+// imports). Must be called right after `ceilings::capture` while the issuing
+// Build file's source and parsed imports are still live.
+public machine annotate_deferred_ceilings(
+    table: @mutable |ceilings|::Table,
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier]
+) -> bool {
+    let total: u64 = table.count;
+    transition {
+        total > table.services.length || table.used > table.names.length -> false,
+        table.deferred_count == 0 -> true,
+        _ -> annotate_all(table, source, source_id, generation, items, members, total, 0)
+    }
+
+    machine join_file_member(
+        file_path: @[u8],
+        member_name: @[u8],
+        output: @mutable [u8]
+    ) -> u64 {
+        let first: |bytes|::WriteResult = |bytes|::write_bytes(output, 0, file_path);
+        transition !first.ok {
+            true -> 0,
+            false -> {
+                let sep: |bytes|::WriteResult = |bytes|::write_bytes(output, first.next_pos, "::");
+                transition !sep.ok {
+                    true -> 0,
+                    false -> {
+                        let tail: |bytes|::WriteResult = |bytes|::write_bytes(output, sep.next_pos, member_name);
+                        match tail.ok {
+                            true -> tail.next_pos,
+                            false -> 0
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine annotate_all(
+        table: @mutable |ceilings|::Table,
+        source: @[u8],
+        source_id: u64,
+        generation: u32,
+        items: @[|imports|::UseItem],
+        members: @[|ids|::Identifier],
+        total: u64,
+        index: u64
+    ) -> bool
+        requires index <= total && total <= table.services.length
+        terminates by total - index
+    {
+        transition {
+            index == total -> true,
+            !table.services[index].deferred || table.services[index].annotated ->
+                annotate_all(table, source, source_id, generation, items, members, total, index + 1),
+            _ -> {
+                let span: |views|::FieldSpan = table.services[index].name;
+                transition {
+                    span.length == 0 || span.offset > table.used || span.length > table.used - span.offset || table.used > table.names.length -> false,
+                    _ -> {
+                        mutable raw: [u8; 512];
+                        let copied_raw: |bytes|::WriteResult = |bytes|::write_bytes(@mutable raw[..], 0, @table.names[span.offset..span.offset + span.length]);
+                        transition !copied_raw.ok || copied_raw.next_pos == 0 || copied_raw.next_pos > raw.length {
+                            true -> false,
+                            false -> {
+                                mutable selected: |authored|::EntryImports;
+                                let written: @[u8] = @raw[..copied_raw.next_pos];
+                                let ordinal: u64 = |deferred_imports|::request_service_operand(
+                                    source,
+                                    source_id,
+                                    generation,
+                                    items,
+                                    members,
+                                    written,
+                                    @mutable selected
+                                );
+                                transition ordinal >= items.length {
+                                    true -> false,
+                                    false -> {
+                                        let alias_start: u64 = items[ordinal].alias.source_span.span.start;
+                                        let alias_end: u64 = items[ordinal].alias.source_span.span.end;
+                                        transition alias_start >= alias_end || alias_end > source.length {
+                                            true -> false,
+                                            false -> {
+                                                let suffix: @[u8] = |deferred_imports|::member(written, @source[alias_start..alias_end]);
+                                                transition suffix.length == 0 {
+                                                    true -> false,
+                                                    false -> {
+                                                        mutable combined: [u8; 1024];
+                                                        mutable pkg_span: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: 0 };
+                                                        let combined_len: u64 = match selected.package_count == 1 {
+                                                            true -> {
+                                                                let pkg: |authored|::PendingPackage = selected.packages[0];
+                                                                match selected.used > selected.paths.length || pkg.root.start > selected.used
+                                                                        || pkg.root.len > selected.used - pkg.root.start || pkg.path.start > selected.used
+                                                                        || pkg.path.len > selected.used - pkg.path.start || pkg.root.len == 0 {
+                                                                    true -> 0u64,
+                                                                    false -> {
+                                                                        let pkg_alias: @[u8] = @selected.paths[pkg.root.start..pkg.root.start + pkg.root.len];
+                                                                        let file_path: @[u8] = @selected.paths[pkg.path.start..pkg.path.start + pkg.path.len];
+                                                                        let pkg_start: u64 = table.used;
+                                                                        let pkg_write: |bytes|::WriteResult = |bytes|::write_bytes(
+                                                                            @mutable table.names[..],
+                                                                            pkg_start,
+                                                                            pkg_alias
+                                                                        );
+                                                                        match !pkg_write.ok || pkg_write.next_pos > table.names.length {
+                                                                            true -> 0u64,
+                                                                            false -> {
+                                                                                table.used = pkg_write.next_pos;
+                                                                                pkg_span = |views|::FieldSpan { offset: pkg_start, length: pkg_alias.length };
+                                                                                join_file_member(file_path, suffix, @mutable combined[..])
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            false -> {
+                                                                let file_path: @[u8] = |deferred_imports|::selected_path(@selected);
+                                                                match file_path.length == 0 || !(selected.edges[0].target in |authored|::Target::Local) {
+                                                                    true -> 0u64,
+                                                                    false -> join_file_member(file_path, suffix, @mutable combined[..])
+                                                                }
+                                                            }
+                                                        };
+                                                        transition combined_len == 0 || combined_len > combined.length || table.used > table.names.length {
+                                                            true -> false,
+                                                            false -> {
+                                                                let name_start: u64 = table.used;
+                                                                let name_write: |bytes|::WriteResult = |bytes|::write_bytes(
+                                                                    @mutable table.names[..],
+                                                                    name_start,
+                                                                    @combined[..combined_len]
+                                                                );
+                                                                transition !name_write.ok || name_write.next_pos > table.names.length {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        table.used = name_write.next_pos;
+                                                                        table.services[index].name = |views|::FieldSpan {
+                                                                            offset: name_start,
+                                                                            length: combined_len
+                                                                        };
+                                                                        table.services[index].deferred_package = pkg_span;
+                                                                        table.services[index].annotated = true;
+                                                                        annotate_all(table, source, source_id, generation, items, members, total, index + 1)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolve every annotated deferred Product service ceiling in a closed closure
+// against the closed dependency graph, rewriting each entry to its exact
+// canonical `trait-application(declaration(nominal(...)))` service identity.
+// Works uniformly for both root Application and child Package ceilings by
+// identifying each ceiling's requester via its bound edge `alias_offset`.
+// Fails closed if any deferred entry is unannotated or cannot be resolved.
+public machine resolve_deferred_ceilings(
+    result: @mutable Closure
+) -> bool {
+    let total: u64 = result.ceilings.count;
+    transition {
+        !(result.status in Status::Closed) || total > result.ceilings.services.length || result.ceilings.used > result.ceilings.names.length -> false,
+        result.length > result.edges.length || result.used > result.aliases.length -> false,
+        result.ceilings.deferred_count == 0 -> true,
+        _ -> {
+            let resolved: bool = resolve_all(result, total, 0);
+            match resolved {
+                true -> {
+                    result.ceilings.deferred_count = 0;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+
+    machine find_requester_edge(
+        edges: @[|graph|::PackageDependencyEdge],
+        alias_offset: u64,
+        index: u64
+    ) -> u64
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        transition {
+            index == edges.length -> edges.length,
+            edges[index].alias_offset == alias_offset -> index,
+            _ -> find_requester_edge(edges, alias_offset, index + 1)
+        }
+    }
+
+    machine find_package_target(
+        edges: @[|graph|::PackageDependencyEdge],
+        aliases: @[u8],
+        requester: |graph|::PackageKeyDigest,
+        package_alias: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        transition {
+            index == edges.length -> edges.length,
+            !|views|::view_bytes_equal(@edges[index].requester.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @requester.bytes[..]) ->
+                find_package_target(edges, aliases, requester, package_alias, index + 1),
+            edges[index].alias_offset <= aliases.length && edges[index].alias_len <= aliases.length - edges[index].alias_offset && |views|::view_bytes_equal(aliases, |views|::FieldSpan { offset: edges[index].alias_offset, length: edges[index].alias_len }, package_alias) ->
+                index,
+            _ -> find_package_target(edges, aliases, requester, package_alias, index + 1)
+        }
+    }
+
+    machine resolve_all(
+        result: @mutable Closure,
+        total: u64,
+        index: u64
+    ) -> bool
+        requires index <= total && total <= result.ceilings.services.length && result.length <= result.edges.length && result.used <= result.aliases.length
+        terminates by total - index
+    {
+        transition {
+            index == total -> true,
+            !result.ceilings.services[index].deferred -> resolve_all(result, total, index + 1),
+            !result.ceilings.services[index].annotated || !result.ceilings.services[index].bound -> false,
+            _ -> {
+                let span: |views|::FieldSpan = result.ceilings.services[index].name;
+                let pkg_span: |views|::FieldSpan = result.ceilings.services[index].deferred_package;
+                let req_idx: u64 = find_requester_edge(@result.edges[..result.length], result.ceilings.services[index].alias_offset, 0);
+                transition {
+                    req_idx >= result.length || req_idx >= result.edges.length -> false,
+                    span.length == 0 || span.offset > result.ceilings.used || span.length > result.ceilings.used - span.offset || result.ceilings.used > result.ceilings.names.length ->
+                        false,
+                    pkg_span.offset > result.ceilings.used || pkg_span.length > result.ceilings.used - pkg_span.offset -> false,
+                    _ -> {
+                        let requester: |graph|::PackageKeyDigest = result.edges[req_idx].requester;
+                        mutable owner_key: [u8; 32];
+                        let has_owner: bool = match pkg_span.length == 0 {
+                            true -> {
+                                owner_key = requester.bytes;
+                                true
+                            },
+                            false -> {
+                                let pkg_alias: @[u8] = @result.ceilings.names[pkg_span.offset..pkg_span.offset + pkg_span.length];
+                                let edge_idx: u64 = find_package_target(@result.edges[..result.length], @result.aliases[..result.used], requester, pkg_alias, 0);
+                                match edge_idx >= result.length || edge_idx >= result.edges.length {
+                                    true -> false,
+                                    false -> {
+                                        owner_key = result.edges[edge_idx].target.bytes;
+                                        true
+                                    }
+                                }
+                            }
+                        };
+                        transition !has_owner {
+                            true -> false,
+                            false -> {
+                                mutable file_member: [u8; 1024];
+                                let copied: |bytes|::WriteResult = |bytes|::write_bytes(
+                                    @mutable file_member[..],
+                                    0,
+                                    @result.ceilings.names[span.offset..span.offset + span.length]
+                                );
+                                transition !copied.ok || copied.next_pos == 0 || copied.next_pos > file_member.length {
+                                    true -> false,
+                                    false -> {
+                                        let write_start: u64 = result.ceilings.used;
+                                        let written_len: u64 = |identities|::format_service_identity(
+                                            @owner_key,
+                                            @file_member[..copied.next_pos],
+                                            @mutable result.ceilings.names[..],
+                                            write_start
+                                        );
+                                        transition written_len == 0 || write_start > result.ceilings.names.length || written_len > result.ceilings.names.length - write_start {
+                                            true -> false,
+                                            false -> {
+                                                result.ceilings.used = write_start + written_len;
+                                                result.ceilings.services[index].name = |views|::FieldSpan { offset: write_start, length: written_len };
+                                                result.ceilings.services[index].deferred = false;
+                                                resolve_all(result, total, index + 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
