@@ -1,3 +1,4 @@
+use {compiler_psi}/layouts/geometry/geometry.omg as geom;
 use reflection.omg as rf;
 
 public trait CompileTimeFixedLayoutsReflectionTests {
@@ -363,4 +364,295 @@ public machine test_rejects_wrapping_nested_spans_and_array_overflow()
 
     let r_ovf: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @nfields[..], @ncases[..], 3u64, target);
     require_true(r_ovf.error == |rf|::REFL_ERR_ARRAY_OVERFLOW);
+}
+
+public machine test_unbounded_resolve_field_geometry_slice()
+    satisfies CompileTimeFixedLayoutsReflectionTests::run
+    crashes? Trap
+{
+    let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts {
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        case_tag_size: 4u64,
+        case_tag_alignment: 4u64
+    };
+    // 160 types (> 128 legacy cap):
+    // - types[0..158] = u64 primitive rows
+    // - types[158] = record with 40 common u64 fields (> 32 legacy cap) -> (320, 8)
+    // - types[159] = sum with tag(4,4), 40 common u64 fields, and 24 cases (> 16 legacy cap)
+    //   of 10 u64 fields each (240 case fields > 64 legacy cap; 281 DFS frames > 256 legacy cap) -> (408, 8).
+    mutable types: [|rf|::ReflectedTypeRow; 160];
+    init_u64_types(@mutable types[..], 0u64, 158u64);
+    types[158u64] = |rf|::ReflectedTypeRow {
+        kind: |rf|::TYPE_KIND_DATA_DEF,
+        common_fields_start: 0u64,
+        common_fields_len: 40u64,
+        cases_start: 0u64,
+        cases_len: 0u64,
+        ..
+    };
+    types[159u64] = |rf|::ReflectedTypeRow {
+        kind: |rf|::TYPE_KIND_DATA_DEF,
+        common_fields_start: 0u64,
+        common_fields_len: 40u64,
+        cases_start: 0u64,
+        cases_len: 24u64,
+        ..
+    };
+    mutable nfields: [|rf|::NestedFieldRef; 280];
+    init_nested_fields(@mutable nfields[..], 0u64);
+    mutable ncases: [|rf|::NestedCaseRef; 24];
+    init_nested_cases(@mutable ncases[..], 0u64);
+
+    // Legacy fixed-capacity wrapper rejects 160-type table cleanly.
+    let legacy_res: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry(@types[..], @nfields[..], @ncases[..], 159u64, target);
+    require_true(legacy_res.error == |rf|::REFL_ERR_CAPACITY);
+
+    // Caller-owned scratch slices pre-dirtied with stale completed state and bogus geometries.
+    mutable state: [u8; 160];
+    mutable geoms: [|geom|::StorageGeometry; 160];
+    mutable stack: [|rf|::GeomFrame; 320];
+    mutable common_buf: [|geom|::StorageGeometry; 48];
+    mutable common_off: [u64; 48];
+    mutable case_ranges: [|geom|::U64SliceRange; 32];
+    mutable case_fields: [|geom|::StorageGeometry; 256];
+    mutable case_off_ranges: [|geom|::U64SliceRange; 32];
+    mutable case_off: [u64; 256];
+    dirty_u8(@mutable state [..], 2u8, 0u64);
+    dirty_geoms(@mutable geoms[..], |geom|::storage_geometry(999999u64, 64u64), 0u64);
+
+    let sum_res: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry_slice(
+        @types[..],
+        @nfields[..],
+        @ncases[..],
+        159u64,
+        target,
+        @mutable state [..],
+        @mutable geoms[..],
+        @mutable stack[..],
+        @mutable common_buf[..],
+        @mutable common_off[..],
+        @mutable case_ranges[..],
+        @mutable case_fields[..],
+        @mutable case_off_ranges[..],
+        @mutable case_off[..]
+    );
+    require_true(sum_res.error == |rf|::REFL_OK && sum_res.geometry.byte_size == 408u64 && sum_res.geometry.byte_alignment == 8u64);
+
+    dirty_u8(@mutable state [..], 2u8, 0u64);
+    let rec_res: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry_slice(
+        @types[..],
+        @nfields[..],
+        @ncases[..],
+        158u64,
+        target,
+        @mutable state [..],
+        @mutable geoms[..],
+        @mutable stack[..],
+        @mutable common_buf[..],
+        @mutable common_off[..],
+        @mutable case_ranges[..],
+        @mutable case_fields[..],
+        @mutable case_off_ranges[..],
+        @mutable case_off[..]
+    );
+    require_true(rec_res.error == |rf|::REFL_OK && rec_res.geometry.byte_size == 320u64 && rec_res.geometry.byte_alignment == 8u64);
+
+    // Fail-closed twins for each undersized scratch buffer.
+    mutable small_stack: [|rf|::GeomFrame; 200];
+    require_true(|rf|::resolve_field_geometry_slice(
+        @types[..],
+        @nfields[..],
+        @ncases[..],
+        159u64,
+        target,
+        @mutable state [..],
+        @mutable geoms[..],
+        @mutable small_stack[..],
+        @mutable common_buf[..],
+        @mutable common_off[..],
+        @mutable case_ranges[..],
+        @mutable case_fields[..],
+        @mutable case_off_ranges[..],
+        @mutable case_off[..]
+    ).error == |rf|::REFL_ERR_CAPACITY);
+    mutable small_common: [|geom|::StorageGeometry; 32];
+    require_true(|rf|::resolve_field_geometry_slice(
+        @types[..],
+        @nfields[..],
+        @ncases[..],
+        158u64,
+        target,
+        @mutable state [..],
+        @mutable geoms[..],
+        @mutable stack[..],
+        @mutable small_common[..],
+        @mutable common_off[..],
+        @mutable case_ranges[..],
+        @mutable case_fields[..],
+        @mutable case_off_ranges[..],
+        @mutable case_off[..]
+    ).error == |rf|::REFL_ERR_CAPACITY);
+    mutable small_cases: [|geom|::U64SliceRange; 16];
+    require_true(|rf|::resolve_field_geometry_slice(
+        @types[..],
+        @nfields[..],
+        @ncases[..],
+        159u64,
+        target,
+        @mutable state [..],
+        @mutable geoms[..],
+        @mutable stack[..],
+        @mutable common_buf[..],
+        @mutable common_off[..],
+        @mutable small_cases[..],
+        @mutable case_fields[..],
+        @mutable case_off_ranges[..],
+        @mutable case_off[..]
+    ).error == |rf|::REFL_ERR_CAPACITY);
+    mutable small_case_fields: [|geom|::StorageGeometry; 64];
+    require_true(|rf|::resolve_field_geometry_slice(
+        @types[..],
+        @nfields[..],
+        @ncases[..],
+        159u64,
+        target,
+        @mutable state [..],
+        @mutable geoms[..],
+        @mutable stack[..],
+        @mutable common_buf[..],
+        @mutable common_off[..],
+        @mutable case_ranges[..],
+        @mutable small_case_fields[..],
+        @mutable case_off_ranges[..],
+        @mutable case_off[..]
+    ).error == |rf|::REFL_ERR_CAPACITY);
+
+    // Real Rust policy DEPTH_LIMIT (64) stays enforced even with ample scratch slices.
+    mutable deep_types: [|rf|::ReflectedTypeRow; 66];
+    deep_types[0u64] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 8u16, .. };
+    init_array_chain(@mutable deep_types[..], 1u64, 66u64);
+    let deep_res: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry_slice(
+        @deep_types[..],
+        @nfields[..],
+        @ncases[..],
+        65u64,
+        target,
+        @mutable state [..],
+        @mutable geoms[..],
+        @mutable stack[..],
+        @mutable common_buf[..],
+        @mutable common_off[..],
+        @mutable case_ranges[..],
+        @mutable case_fields[..],
+        @mutable case_off_ranges[..],
+        @mutable case_off[..]
+    );
+    require_true(deep_res.error == |rf|::REFL_ERR_DEPTH_LIMIT);
+
+    machine init_u64_types(
+        buf: @mutable [|rf|::ReflectedTypeRow],
+        idx: u64,
+        end_excl: u64
+    )
+        requires idx <= end_excl && end_excl <= buf.length
+        terminates by end_excl - idx
+    {
+        transition idx < end_excl {
+            true -> {
+                buf[idx] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, int_bits: 64u16, .. };
+                init_u64_types(buf, idx + 1u64, end_excl)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_nested_fields(
+        buf: @mutable [|rf|::NestedFieldRef],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = |rf|::NestedFieldRef { is_erased: false, type_index: idx % 158u64 };
+                init_nested_fields(buf, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_nested_cases(
+        buf: @mutable [|rf|::NestedCaseRef],
+        idx: u64
+    )
+        requires idx <= buf.length && buf.length <= 1000u64
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = |rf|::NestedCaseRef { fields_start: 40u64 + idx * 10u64, fields_len: 10u64 };
+                init_nested_cases(buf, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine dirty_u8(
+        buf: @mutable [u8],
+        val: u8,
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = val;
+                dirty_u8(buf, val, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine dirty_geoms(
+        buf: @mutable [|geom|::StorageGeometry],
+        val: |geom|::StorageGeometry,
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = val;
+                dirty_geoms(buf, val, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_array_chain(
+        buf: @mutable [|rf|::ReflectedTypeRow],
+        idx: u64,
+        end_excl: u64
+    )
+        requires idx >= 1u64 && idx <= end_excl && end_excl <= buf.length
+        terminates by end_excl - idx
+    {
+        transition idx < end_excl {
+            true -> {
+                buf[idx] = |rf|::ReflectedTypeRow {
+                    kind: |rf|::TYPE_KIND_FIXED_ARRAY,
+                    array_elem_type: idx - 1u64,
+                    array_len: 1u64,
+                    has_array_len: true,
+                    ..
+                };
+                init_array_chain(buf, idx + 1u64, end_excl)
+            },
+            _ -> {}
+        }
+    }
 }
