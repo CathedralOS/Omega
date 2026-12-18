@@ -119,41 +119,49 @@ machine project_assumptions(
     }
 }
 
-public machine prepare_driver_inputs_stage(
+// Prepares native driver installation inputs using caller-provided scratch slices,
+// lifting the 16-row ceiling across callback entries, interrupt operations,
+// installation assumptions, and private-entry RAM initializers.
+public machine prepare_driver_inputs_stage_with_scratch(
     config: DriverInputsAdmissionConfig,
     callback_entries: @[u32],
     interrupt_operations: @[u32],
     assumptions: @[|installation_inputs|::InstallationAssumptionRow],
     access_view_inputs: @[|installation_inputs|::AccessViewInputRow],
     private_entry_ram_initializers: @[|installation_inputs|::PrivateEntryRamInitRow],
-    anchor_candidates: @[|inputs_and_suppliers|::AnchorMachineCandidate]
+    anchor_candidates: @[|inputs_and_suppliers|::AnchorMachineCandidate],
+    callback_ids_wide: @mutable [u64],
+    interrupt_ops_wide: @mutable [u64],
+    projected_assumptions: @mutable [|inputs_and_suppliers|::InstallationAssumptionRow],
+    wide_bootstrap_keys: @mutable [|inputs_and_suppliers|::AssumptionKey],
+    wide_delivery_keys: @mutable [|inputs_and_suppliers|::AssumptionKey],
+    env_bootstrap_keys: @mutable [|installation_inputs|::KeyPair],
+    env_delivery_keys: @mutable [|installation_inputs|::KeyPair],
+    matched_view_ids: @mutable [u32]
 ) -> DriverInputsStageResult
     reaches none
 {
-    match callback_entries.length > MAX_DRIVER_INPUT_ROWS || interrupt_operations.length > MAX_DRIVER_INPUT_ROWS || assumptions.length > MAX_DRIVER_INPUT_ROWS
-            || private_entry_ram_initializers.length > MAX_DRIVER_INPUT_ROWS {
+    match callback_entries.length > callback_ids_wide.length || interrupt_operations.length > interrupt_ops_wide.length || assumptions.length > projected_assumptions.length
+            || private_entry_ram_initializers.length > matched_view_ids.length {
         true -> failed_inputs_result(INPUTS_STAGE_ERR_CAPACITY, 1u64),
         false -> {
-            mutable callback_ids_wide: [u64; 16];
-            mutable interrupt_ops_wide: [u64; 16];
-            mutable projected_assumptions: [|inputs_and_suppliers|::InstallationAssumptionRow; 16];
-            project_u32_to_u64(callback_entries, @mutable callback_ids_wide[..], 0u64);
-            project_u32_to_u64(interrupt_operations, @mutable interrupt_ops_wide[..], 0u64);
-            project_assumptions(assumptions, @mutable projected_assumptions[..], 0u64);
+            project_u32_to_u64(callback_entries, callback_ids_wide, 0u64);
+            project_u32_to_u64(interrupt_operations, interrupt_ops_wide, 0u64);
+            project_assumptions(assumptions, projected_assumptions, 0u64);
 
-            let wide_assumption_status: u64 = |inputs_and_suppliers|::validate_installation_assumptions(
+            let wide_assumption_status: u64 = |inputs_and_suppliers|::validate_installation_assumptions_with_scratch(
                 config.artifact_psi_id,
                 config.target_profile_id as u64,
                 config.root_entry_machine_id as u64,
                 @callback_ids_wide[0u64..callback_entries.length],
                 @interrupt_ops_wide[0u64..interrupt_operations.length],
-                @projected_assumptions[0u64..assumptions.length]
+                @projected_assumptions[0u64..assumptions.length],
+                wide_bootstrap_keys,
+                wide_delivery_keys
             );
             match wide_assumption_status != |inputs_and_suppliers|::ASSUMPTION_OK {
                 true -> failed_inputs_result(INPUTS_STAGE_ERR_ASSUMPTIONS, wide_assumption_status),
                 false -> {
-                    mutable bootstrap_keys: [|installation_inputs|::KeyPair; 16];
-                    mutable delivery_keys: [|installation_inputs|::KeyPair; 16];
                     let env_validation: |installation_inputs|::ValidateResult = |installation_inputs|::validate_installation_environment_inputs(
                         config.artifact_psi_id,
                         config.target_profile_id,
@@ -161,18 +169,17 @@ public machine prepare_driver_inputs_stage(
                         callback_entries,
                         interrupt_operations,
                         assumptions,
-                        @mutable bootstrap_keys[..],
-                        @mutable delivery_keys[..]
+                        env_bootstrap_keys,
+                        env_delivery_keys
                     );
                     match env_validation.code != |installation_inputs|::OK {
                         true -> failed_inputs_result(INPUTS_STAGE_ERR_ASSUMPTIONS, env_validation.code as u64),
                         false -> {
-                            mutable matched_view_ids: [u32; 16];
                             let ram_match: |installation_inputs|::MatchRamResult = |installation_inputs|::match_private_entry_ram_inputs(
                                 config.root_entry_machine_id,
                                 access_view_inputs,
                                 private_entry_ram_initializers,
-                                @mutable matched_view_ids[..]
+                                matched_view_ids
                             );
                             match ram_match.code != |installation_inputs|::OK {
                                 true -> failed_inputs_result(INPUTS_STAGE_ERR_PRIVATE_ENTRY_RAM, ram_match.code as u64),
@@ -277,4 +284,42 @@ public machine prepare_driver_inputs_stage(
             }
         }
     }
+}
+
+public machine prepare_driver_inputs_stage(
+    config: DriverInputsAdmissionConfig,
+    callback_entries: @[u32],
+    interrupt_operations: @[u32],
+    assumptions: @[|installation_inputs|::InstallationAssumptionRow],
+    access_view_inputs: @[|installation_inputs|::AccessViewInputRow],
+    private_entry_ram_initializers: @[|installation_inputs|::PrivateEntryRamInitRow],
+    anchor_candidates: @[|inputs_and_suppliers|::AnchorMachineCandidate]
+) -> DriverInputsStageResult
+    reaches none
+{
+    mutable callback_ids_wide: [u64; 16];
+    mutable interrupt_ops_wide: [u64; 16];
+    mutable projected_assumptions: [|inputs_and_suppliers|::InstallationAssumptionRow; 16];
+    mutable wide_bootstrap_keys: [|inputs_and_suppliers|::AssumptionKey; 16];
+    mutable wide_delivery_keys: [|inputs_and_suppliers|::AssumptionKey; 16];
+    mutable env_bootstrap_keys: [|installation_inputs|::KeyPair; 16];
+    mutable env_delivery_keys: [|installation_inputs|::KeyPair; 16];
+    mutable matched_view_ids: [u32; 16];
+    prepare_driver_inputs_stage_with_scratch(
+        config,
+        callback_entries,
+        interrupt_operations,
+        assumptions,
+        access_view_inputs,
+        private_entry_ram_initializers,
+        anchor_candidates,
+        @mutable callback_ids_wide[..],
+        @mutable interrupt_ops_wide[..],
+        @mutable projected_assumptions[..],
+        @mutable wide_bootstrap_keys[..],
+        @mutable wide_delivery_keys[..],
+        @mutable env_bootstrap_keys[..],
+        @mutable env_delivery_keys[..],
+        @mutable matched_view_ids[..]
+    )
 }
