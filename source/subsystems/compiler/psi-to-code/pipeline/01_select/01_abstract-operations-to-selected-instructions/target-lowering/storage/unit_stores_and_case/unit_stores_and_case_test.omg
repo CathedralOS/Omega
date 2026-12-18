@@ -1380,3 +1380,539 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
         }
     }
 }
+
+public machine test_unbounded_storage_operations_lowering()
+    satisfies UnitStoresAndCaseTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Deep 12-segment paths (> MAX_PATH_SEGS = 8).
+    mutable deep_path: [|sol|::PathSegment; 12];
+    init_deep_segs(@mutable deep_path[..], 0u64);
+    require_true(|ep|::unit_stores_path_slice_starts_with(@deep_path[..], @deep_path[0u64..10u64]));
+    require_true(|ep|::unit_stores_paths_slice_overlap(@deep_path[0u64..10u64], @deep_path[..]));
+    require_true(!|ep|::unit_stores_path_slice_contains_referent(@deep_path[..]));
+    require_true(|ep|::unit_stores_path_slice_has_non_referent_suffix_under(@deep_path[..], @deep_path[0u64..10u64]));
+    // Negative twin: referent segment at index 11 (> 8) sets contains_referent and clears non_referent_suffix_under.
+    deep_path[11u64] = |sol|::PathSegment { kind: |sol|::SEG_REFERENT, id: 0u64 };
+    require_true(|ep|::unit_stores_path_slice_contains_referent(@deep_path[..]));
+    require_true(!|ep|::unit_stores_path_slice_has_non_referent_suffix_under(@deep_path[..], @deep_path[0u64..10u64]));
+
+    // 2. Homes, views, and trivials past MAX_LIVE_HOMES / MAX_LIVE_VIEWS / MAX_LIVE_TRIVIAL = 16 (20 each).
+    mutable counts: |sol|::LiveStorageCounts = |ep|::unit_stores_live_storage_counts_init();
+    mutable homes: [|sol|::HomeRequirement; 24];
+    mutable views: [|sol|::LiveViewEntry; 20];
+    mutable trivials: [|sol|::LiveTrivialEntry; 20];
+    let sh8: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 8u64, alignment: 8u64 };
+    let rec_layout: |sol|::HomeLayoutSpec = |sol|::HomeLayoutSpec {
+        type_known: true,
+        structural_type: 500u64,
+        shape_kind: |sol|::SHAPE_RECORD,
+        sum_layout_ok: false,
+        sum_shape: |sol|::ValueShapeKey { valid: false, byte_size: 0u64, alignment: 0u64 },
+        aggregate_shape: sh8
+    };
+    require_true(establish_20_descriptor_locals(@mutable counts, @mutable homes[..], @mutable views[..], rec_layout, 0u64));
+    require_true(counts.home_count == 20u64 && counts.view_count == 20u64);
+
+    // Negative twin: 21st descriptor local fails atomically on view capacity (20/20) without mutating home_count.
+    let overflow_loc: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_establish_structural_local_into(
+        @mutable counts,
+        @mutable homes[..],
+        @mutable views[..],
+        999u64,
+        999u64,
+        |usc|::MULT_AFFINE,
+        false,
+        true,
+        true,
+        true,
+        rec_layout
+    );
+    require_true(overflow_loc.err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && counts.home_count == 20u64 && counts.view_count == 20u64);
+
+    // 20 trivial affine locals (> 16), plus negative twin on capacity exhaustion (21st).
+    require_true(establish_20_trivials(@mutable counts, @homes[..], @mutable trivials[..], 0u64));
+    require_true(counts.trivial_count == 20u64);
+    require_true(|ep|::unit_stores_lower_establish_trivial_affine_local_into(
+        @mutable counts,
+        @homes[..],
+        @mutable trivials[..],
+        777u64,
+        777u64,
+        600u64,
+        true,
+        true
+    ).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // Primitive store, observe, and scalar read against the 20th home (place 19 > 16).
+    require_true(|ep|::unit_stores_lower_primitive_local_store_from(@counts, @homes[..], 300u64, 19u64, true, true).err == |sol|::SOL_OK);
+    let obs_ok: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_observe_storage_location_into(
+        @mutable counts,
+        @homes[..],
+        @views[..],
+        301u64,
+        401u64,
+        |sol|::SCALAR_U64,
+        19u64,
+        false,
+        0u64,
+        true
+    );
+    require_true(obs_ok.err == |sol|::SOL_OK && obs_ok.selected_type == 500u64 && counts.retained_scalar_count == 1u64);
+    let psr_ok: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_primitive_scalar_read_into(
+        @mutable counts,
+        @homes[..],
+        302u64,
+        402u64,
+        |sol|::SCALAR_U64,
+        |sol|::SCALAR_U64,
+        19u64,
+        false,
+        0u64,
+        0u8,
+        true,
+        |sol|::SCALAR_U64,
+        true
+    );
+    require_true(psr_ok.err == |sol|::SOL_OK && counts.retained_scalar_count == 2u64);
+
+    // 3. Establish structural record with 20 operands (> MAX_OPERANDS = 16) with 12-segment paths, consuming all 20 affine homes.
+    mutable operands: [|sol|::FlatRecordOperandSpec; 20];
+    init_20_operands(@mutable operands[..], 0u64);
+    mutable consumed_scratch: [|sol|::FlatConsumedPlace; 20];
+    let est_hdr: |sol|::FlatEstablishStructuralHeader = |sol|::FlatEstablishStructuralHeader {
+        op_id: 500u64,
+        result_place: 500u64,
+        result_type: 500u64,
+        declared_field_count: 20u64,
+        provided_field_count: 20u64,
+        array_element_count: 0u64,
+        fixed_array_len: 0u64,
+        elem_view_capacity: 0u64,
+        layout_spec: rec_layout,
+        est_kind: |sol|::EST_RECORD,
+        result_multiplicity: |usc|::MULT_AFFINE,
+        shape_kind: |sol|::SHAPE_RECORD,
+        result_has_claims: false,
+        result_quals_empty: true,
+        result_proj_quals_empty: true,
+        has_result_case: false,
+        case_found: false,
+        elem_view_is_owned: false
+    };
+    mutable refs: [|sol|::FlatLiveRefEntry; 20];
+    mutable ref_segs: [|sol|::PathSegment; 240];
+    // Negative twin 1: undersized consumed_scratch (19 < 20) rejects 20th operand atomically without deactivating homes.
+    let est_small: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_establish_structural_into(
+        @mutable counts,
+        @mutable homes[..],
+        @views[..],
+        @refs[..],
+        @est_hdr,
+        @operands[..],
+        @deep_path[..],
+        @mutable consumed_scratch[0u64..19u64]
+    );
+    require_true(est_small.err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && counts.home_count == 20u64 && homes[19u64].active);
+    // Negative twin 2: duplicate move of place 0 at operand 19 with overlapping 12-segment path fails closed.
+    operands[19u64].arg_place = 0u64;
+    let est_dup: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_establish_structural_into(
+        @mutable counts,
+        @mutable homes[..],
+        @views[..],
+        @refs[..],
+        @est_hdr,
+        @operands[..],
+        @deep_path[..],
+        @mutable consumed_scratch[..]
+    );
+    require_true(est_dup.err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && counts.home_count == 20u64);
+    operands[19u64].arg_place = 19u64;
+
+    // Positive: 20 operands with 0-length paths consume all 20 affine homes and publish home 21 (place 500).
+    let est_ok: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_establish_structural_into(
+        @mutable counts,
+        @mutable homes[..],
+        @views[..],
+        @refs[..],
+        @est_hdr,
+        @operands[..],
+        @deep_path[..],
+        @mutable consumed_scratch[..]
+    );
+    require_true(est_ok.err == |sol|::SOL_OK && est_ok.consumed_count == 20u64 && est_ok.relocated_count == 20u64 && counts.home_count == 21u64);
+    require_true(!homes[19u64].active && homes[20u64].active && homes[20u64].place == 500u64);
+
+    // 4. 20 WindowOrigins (> MAX_ORIGINS = 16) + 20 FlatLiveRefEntry (> MAX_LIVE_REFS = 16) with 12-segment paths.
+    mutable origins: [|sol|::WindowOriginSpec; 20];
+    init_20_origins(@mutable origins[..], 0u64);
+    require_true(|ep|::unit_stores_validate_root_window_loan_from(false, false, true, false, true, @origins[..], |sol|::DISP_REPLACE_DISCARDABLE));
+    // Negative twin: 20th origin unadmitted fails closed.
+    origins[19u64].omega_origin_admitted = false;
+    require_true(!|ep|::unit_stores_validate_root_window_loan_from(false, false, true, false, true, @origins[..], |sol|::DISP_REPLACE_DISCARDABLE));
+    origins[19u64].omega_origin_admitted = true;
+
+    // Populate 20 active FlatLiveRefEntry with non-referent 12-segment paths (240 segments > 128).
+    deep_path[11u64] = |sol|::PathSegment { kind: |sol|::SEG_FIELD, id: 11u64 };
+    init_20_flat_refs(@mutable refs[..], @mutable ref_segs[..], @deep_path[..], 0u64);
+    counts.ref_count = 20u64;
+    counts.path_seg_count = 240u64;
+
+    // Store structural field with 12-segment referent path and 20 origins:
+    // DISP_FILL_VACANCY fails closed because ref[19] lies under custody_path (deep_path[0..10]).
+    mutable store_path: [|sol|::PathSegment; 12];
+    init_deep_segs(@mutable store_path[..], 0u64);
+    store_path[11u64] = |sol|::PathSegment { kind: |sol|::SEG_REFERENT, id: 0u64 };
+    mutable store_hdr: |sol|::FlatStoreStructuralFieldHeader = |sol|::FlatStoreStructuralFieldHeader {
+        op_id: 600u64,
+        referent_carrier_type: 500u64,
+        field_type: 500u64,
+        byte_offset: 16u64,
+        opened_value_type: 0u64,
+        storage_place: 800u64,
+        destination: |sol|::WindowRootSpec {
+            root_kind: |sol|::WROOT_OWNED_RESULT,
+            place: 500u64,
+            structural_type: 500u64,
+            access: |usc|::ACCESS_OWNED,
+            block_or_producer_id: 500u64,
+            in_prepared_params_matching: false,
+            is_address_param_matching: false,
+            in_block_views_matching: false
+        },
+        field_shape: sh8,
+        val_input: |sol|::ValueInputSpec {
+            place: 500u64,
+            access: |usc|::ACCESS_OWNED,
+            path_empty: true,
+            has_arrival_param: false,
+            arrival_access: 0u8,
+            arrival_type: 0u64,
+            arrival_multiplicity: 0u8,
+            arrival_is_descriptor_join: false,
+            arrival_observation_matches: false,
+            projection_ok: true,
+            projected_type: 500u64
+        },
+        value_home_shape: sh8,
+        disposition: |sol|::DISP_FILL_VACANCY,
+        value_access: |usc|::ACCESS_OWNED,
+        has_field: true,
+        selects_child: false,
+        referent_proj_ok: true,
+        field_path_ok: true,
+        descriptors_ok: true,
+        indices_ok: true,
+        value_path_empty: true,
+        has_opened_value_type: false,
+        opened_field_seal_ok: false,
+        field_contains_reference: true,
+        is_native_window: false
+    };
+    let store_blocked: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_store_structural_field_into(
+        @counts,
+        @homes[..],
+        @views[..],
+        @mutable refs[..],
+        @ref_segs[..],
+        @store_hdr,
+        @store_path[..],
+        @origins[..],
+        @deep_path[0u64..10u64]
+    );
+    require_true(store_blocked.err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW && refs[19u64].active);
+
+    // Positive: DISP_REPLACE_DISCARDABLE discards all 20 active refs under custody_path and succeeds.
+    store_hdr.disposition = |sol|::DISP_REPLACE_DISCARDABLE;
+    let store_ok: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_store_structural_field_into(
+        @counts,
+        @homes[..],
+        @views[..],
+        @mutable refs[..],
+        @ref_segs[..],
+        @store_hdr,
+        @store_path[..],
+        @origins[..],
+        @deep_path[0u64..10u64]
+    );
+    require_true(store_ok.err == |sol|::SOL_OK && store_ok.through_reference && !refs[0u64].active && !refs[19u64].active);
+
+    // 5. Move structural field with 12-segment referent path & 20 origins, plus scalar read through 20th root reading ref.
+    refs[19u64] = |sol|::FlatLiveRefEntry {
+        carrier_place: 500u64,
+        path_offset: 0u64,
+        path_len: 0u64,
+        carrier_type: 500u64,
+        referent_type: 501u64,
+        referent_access: |usc|::ACCESS_SHARED_BORROW,
+        active: true
+    };
+    let sfr_spec: |sol|::ScalarFieldReadSpec = |sol|::ScalarFieldReadSpec {
+        op_id: 610u64,
+        result_value: 611u64,
+        result_scalar_kind: |sol|::SCALAR_U32,
+        place: 500u64,
+        has_param_or_join: false,
+        param_type: 0u64,
+        param_access: 0u8,
+        backing_access_ok: true,
+        backing_access: |usc|::ACCESS_SHARED_BORROW,
+        field_declared: true,
+        field_is_atomic: false,
+        field_scalar_kind: |sol|::SCALAR_U32,
+        storage_path_ok: true,
+        has_trailing_case: false,
+        trailing_case_id: 0u64
+    };
+    let sfr_ok: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_structural_scalar_field_read_into(
+        @mutable counts,
+        @homes[..],
+        @views[..],
+        @refs[..],
+        sfr_spec
+    );
+    require_true(sfr_ok.err == |sol|::SOL_OK && sfr_ok.through_reference && sfr_ok.selected_type == 501u64);
+
+    let copy_spec: |sol|::CopyExtentSpec = |sol|::CopyExtentSpec {
+        op_id: 620u64,
+        result_place: 700u64,
+        result_type: 500u64,
+        result_multiplicity: |usc|::MULT_AFFINE,
+        result_has_claims: false,
+        result_quals_empty: true,
+        result_proj_quals_empty: true,
+        result_layout: rec_layout,
+        source_place: 500u64,
+        copy_path_kind: |sol|::COPY_PATH_ORDINARY,
+        path_empty: false,
+        endpoint_type: 500u64,
+        endpoint_shape: sh8,
+        byte_offset: 0u64,
+        indices_ok: true,
+        has_package_storage_type: false,
+        package_storage_type: 0u64,
+        ends_with_fixed_index: false,
+        fixed_index: 0u64,
+        parent_is_u8_fixed_array: false,
+        array_literal_len: 0u64,
+        byte_carrier_scalar_size: 0u64,
+        byte_carrier_result_shape: sh8,
+        quotient_licensed: false,
+        shared_descriptor_copy_ok: false
+    };
+    mutable move_hdr: |sol|::FlatMoveStructuralFieldHeader = |sol|::FlatMoveStructuralFieldHeader {
+        referent_carrier_type: 500u64,
+        source: store_hdr.destination,
+        copy_spec: copy_spec,
+        selects_child: false,
+        referent_proj_ok: true,
+        field_path_ok: true,
+        descriptors_ok: true,
+        subtree_leaves_ok: true
+    };
+    let move_ok: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_move_structural_field_into(
+        @mutable counts,
+        @mutable homes[..],
+        @refs[..],
+        @move_hdr,
+        @store_path[..],
+        @origins[..]
+    );
+    require_true(move_ok.err == |sol|::SOL_OK && counts.home_count == 22u64);
+    // Negative twin: moving into place 500 (which has active ref[19]) fails closed.
+    move_hdr.copy_spec.result_place = 500u64;
+    require_true(|ep|::unit_stores_lower_move_structural_field_into(@mutable counts, @mutable homes[..], @refs[..], @move_hdr, @store_path[..], @origins[..]).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    machine init_deep_segs(
+        arr: @mutable [|sol|::PathSegment],
+        i: u64
+    )
+        requires arr.length == 12u64 && i <= 12u64
+        terminates by 12u64 - i
+    {
+        transition i < 12u64 {
+            false -> {},
+            true -> {
+                arr[i] = |sol|::PathSegment { kind: |sol|::SEG_FIELD, id: i };
+                init_deep_segs(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine establish_20_descriptor_locals(
+        cnt: @mutable |sol|::LiveStorageCounts,
+        hm: @mutable [|sol|::HomeRequirement],
+        vw: @mutable [|sol|::LiveViewEntry],
+        layout: |sol|::HomeLayoutSpec,
+        i: u64
+    ) -> bool
+        requires i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            false -> true,
+            true -> {
+                let out: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_establish_structural_local_into(
+                    cnt,
+                    hm,
+                    vw,
+                    100u64 + i,
+                    i,
+                    |usc|::MULT_AFFINE,
+                    false,
+                    true,
+                    true,
+                    true,
+                    layout
+                );
+                match out.err == |sol|::SOL_OK {
+                    false -> false,
+                    true -> establish_20_descriptor_locals(cnt, hm, vw, layout, i + 1u64)
+                }
+            }
+        }
+    }
+
+    machine establish_20_trivials(
+        cnt: @mutable |sol|::LiveStorageCounts,
+        hm: @[|sol|::HomeRequirement],
+        tr: @mutable [|sol|::LiveTrivialEntry],
+        i: u64
+    ) -> bool
+        requires i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            false -> true,
+            true -> {
+                let out: |sol|::StorageLoweringOut = |ep|::unit_stores_lower_establish_trivial_affine_local_into(
+                    cnt,
+                    hm,
+                    tr,
+                    200u64 + i,
+                    200u64 + i,
+                    600u64,
+                    true,
+                    true
+                );
+                match out.err == |sol|::SOL_OK {
+                    false -> false,
+                    true -> establish_20_trivials(cnt, hm, tr, i + 1u64)
+                }
+            }
+        }
+    }
+
+    machine init_20_operands(
+        arr: @mutable [|sol|::FlatRecordOperandSpec],
+        i: u64
+    )
+        requires arr.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            false -> {},
+            true -> {
+                arr[i] = |sol|::FlatRecordOperandSpec {
+                    expected_nested_type: 500u64,
+                    arg_place: i,
+                    arg_path_offset: 0u64,
+                    arg_path_len: 0u64,
+                    val_input: |sol|::ValueInputSpec {
+                        place: i,
+                        access: |usc|::ACCESS_OWNED,
+                        path_empty: true,
+                        has_arrival_param: false,
+                        arrival_access: 0u8,
+                        arrival_type: 0u64,
+                        arrival_multiplicity: 0u8,
+                        arrival_is_descriptor_join: false,
+                        arrival_observation_matches: false,
+                        projection_ok: true,
+                        projected_type: 500u64
+                    },
+                    kind: |sol|::OPVAL_STRUCTURAL,
+                    field_scalar_kind: 0u8,
+                    source_scalar_kind: 0u8,
+                    field_category: |sol|::FIELD_CAT_STRUCTURAL,
+                    arg_access: |usc|::ACCESS_OWNED,
+                    field_id_matches: true,
+                    field_is_erased: false,
+                    field_requires_evidence: false,
+                    has_range_obligation: false,
+                    carrier_matches: true,
+                    descriptor_presentation_unchanged: true,
+                    reference_bearing: true
+                };
+                init_20_operands(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine init_20_origins(
+        arr: @mutable [|sol|::WindowOriginSpec],
+        i: u64
+    )
+        requires arr.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            false -> {},
+            true -> {
+                arr[i] = |sol|::WindowOriginSpec {
+                    is_native_address: false,
+                    omega_root_place: 1000u64 + i,
+                    omega_origin_admitted: true,
+                    native_discardable: false
+                };
+                init_20_origins(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine copy_12_segs(
+        src: @[|sol|::PathSegment],
+        dst: @mutable [|sol|::PathSegment],
+        j: u64
+    )
+        requires src.length == 12u64 && dst.length == 12u64 && j <= 12u64
+        terminates by 12u64 - j
+    {
+        transition j < 12u64 {
+            false -> {},
+            true -> {
+                dst[j] = src[j];
+                copy_12_segs(src, dst, j + 1u64)
+            }
+        }
+    }
+
+    machine init_20_flat_refs(
+        rf: @mutable [|sol|::FlatLiveRefEntry],
+        segs: @mutable [|sol|::PathSegment],
+        tmpl: @[|sol|::PathSegment],
+        i: u64
+    )
+        requires rf.length == 20u64 && segs.length == 240u64 && tmpl.length == 12u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            false -> {},
+            true -> {
+                let off: u64 = i * 12u64;
+                copy_12_segs(tmpl, @mutable segs[off..off + 12u64], 0u64);
+                rf[i] = |sol|::FlatLiveRefEntry {
+                    carrier_place: 800u64,
+                    path_offset: off,
+                    path_len: 12u64,
+                    carrier_type: 500u64,
+                    referent_type: 501u64,
+                    referent_access: |usc|::ACCESS_SHARED_BORROW,
+                    active: true
+                };
+                init_20_flat_refs(rf, segs, tmpl, i + 1u64)
+            }
+        }
+    }
+}

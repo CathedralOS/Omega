@@ -159,3 +159,281 @@ public machine unit_stores_merge_borrowed_arrivals_flat_into(
         out_sources
     )
 }
+
+public machine unit_stores_live_storage_counts_init(
+) -> |sol|::LiveStorageCounts
+    ensures result.home_count == 0u64 && result.view_count == 0u64 && result.ref_count == 0u64 && result.path_seg_count == 0u64 && result.trivial_count == 0u64
+{
+    |sol|::live_storage_counts_init()
+}
+
+public machine unit_stores_path_slice_starts_with(
+    haystack: @[|sol|::PathSegment],
+    prefix: @[|sol|::PathSegment]
+) -> bool {
+    |sol|::path_slice_starts_with(haystack, prefix)
+}
+
+public machine unit_stores_paths_slice_overlap(
+    a: @[|sol|::PathSegment],
+    b: @[|sol|::PathSegment]
+) -> bool {
+    |sol|::paths_slice_overlap(a, b)
+}
+
+public machine unit_stores_path_slice_contains_referent(
+    p: @[|sol|::PathSegment]
+) -> bool {
+    |sol|::path_slice_contains_referent(p)
+}
+
+public machine unit_stores_path_slice_has_non_referent_suffix_under(
+    entry_path: @[|sol|::PathSegment],
+    custody_path: @[|sol|::PathSegment]
+) -> bool {
+    |sol|::path_slice_has_non_referent_suffix_under(entry_path, custody_path)
+}
+
+public machine unit_stores_resolve_value_input_from(
+    counts: @|sol|::LiveStorageCounts,
+    homes: @[|sol|::HomeRequirement],
+    views: @[|sol|::LiveViewEntry],
+    spec: |sol|::ValueInputSpec
+) -> |sol|::StorageLoweringOut {
+    |sol|::resolve_value_input_from(counts, homes, views, spec)
+}
+
+public machine unit_stores_publish_established_home_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @mutable [|sol|::HomeRequirement],
+    op_id: u64,
+    place: u64,
+    multiplicity: u8,
+    has_claims: bool,
+    quals_empty: bool,
+    proj_quals_empty: bool,
+    layout_spec: |sol|::HomeLayoutSpec
+) -> |sol|::StorageLoweringOut {
+    |sol|::publish_established_home_into(counts, homes, op_id, place, multiplicity, has_claims, quals_empty, proj_quals_empty, layout_spec)
+}
+
+public machine unit_stores_resolve_field_root_from(
+    counts: @|sol|::LiveStorageCounts,
+    homes: @[|sol|::HomeRequirement],
+    views: @[|sol|::LiveViewEntry],
+    spec: |sol|::FieldRootSpec
+) -> |sol|::FieldRootOut {
+    |sol|::resolve_field_root_from(counts, homes, views, spec)
+}
+
+public machine unit_stores_lower_byte_sequence_field_op_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @[|sol|::HomeRequirement],
+    views: @[|sol|::LiveViewEntry],
+    spec: |sol|::ByteFieldOpSpec
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_byte_sequence_field_op_into(counts, homes, views, spec)
+}
+
+public machine unit_stores_lower_structural_scalar_field_read_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @[|sol|::HomeRequirement],
+    views: @[|sol|::LiveViewEntry],
+    refs: @[|sol|::FlatLiveRefEntry],
+    spec: |sol|::ScalarFieldReadSpec
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_structural_scalar_field_read_into(counts, homes, views, refs, spec)
+}
+
+public machine unit_stores_lower_establish_primitive_local_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @mutable [|sol|::HomeRequirement],
+    spec: |sol|::PrimitiveLocalSpec
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_establish_primitive_local_into(counts, homes, spec)
+}
+
+public machine unit_stores_lower_primitive_local_store_from(
+    counts: @|sol|::LiveStorageCounts,
+    homes: @[|sol|::HomeRequirement],
+    op_id: u64,
+    destination: u64,
+    type_matches_scalar: bool,
+    source_scalar_matches: bool
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_primitive_local_store_from(counts, homes, op_id, destination, type_matches_scalar, source_scalar_matches)
+}
+
+public machine unit_stores_lower_observe_storage_location_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @[|sol|::HomeRequirement],
+    views: @[|sol|::LiveViewEntry],
+    op_id: u64,
+    result_value: u64,
+    result_scalar_kind: u8,
+    source_place: u64,
+    has_arrival_param: bool,
+    arrival_type: u64,
+    indices_ok: bool
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_observe_storage_location_into(
+        counts,
+        homes,
+        views,
+        op_id,
+        result_value,
+        result_scalar_kind,
+        source_place,
+        has_arrival_param,
+        arrival_type,
+        indices_ok
+    )
+}
+
+public machine unit_stores_lower_primitive_scalar_read_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @[|sol|::HomeRequirement],
+    op_id: u64,
+    result_value: u64,
+    result_scalar_kind: u8,
+    storage_scalar_kind: u8,
+    source_place: u64,
+    has_param_or_join_or_view: bool,
+    param_type: u64,
+    param_access: u8,
+    projection_ok: bool,
+    projection_scalar_kind: u8,
+    indices_ok: bool
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_primitive_scalar_read_into(
+        counts,
+        homes,
+        op_id,
+        result_value,
+        result_scalar_kind,
+        storage_scalar_kind,
+        source_place,
+        has_param_or_join_or_view,
+        param_type,
+        param_access,
+        projection_ok,
+        projection_scalar_kind,
+        indices_ok
+    )
+}
+
+public machine unit_stores_lower_establish_structural_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @mutable [|sol|::HomeRequirement],
+    views: @[|sol|::LiveViewEntry],
+    refs: @[|sol|::FlatLiveRefEntry],
+    header: @|sol|::FlatEstablishStructuralHeader,
+    operands: @[|sol|::FlatRecordOperandSpec],
+    operand_path_segs: @[|sol|::PathSegment],
+    consumed_scratch: @mutable [|sol|::FlatConsumedPlace]
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_establish_structural_into(counts, homes, views, refs, header, operands, operand_path_segs, consumed_scratch)
+}
+
+public machine unit_stores_lower_establish_trivial_affine_local_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @[|sol|::HomeRequirement],
+    trivials: @mutable [|sol|::LiveTrivialEntry],
+    op_id: u64,
+    place: u64,
+    structural_type: u64,
+    place_kind_matches: bool,
+    type_is_empty_record: bool
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_establish_trivial_affine_local_into(counts, homes, trivials, op_id, place, structural_type, place_kind_matches, type_is_empty_record)
+}
+
+public machine unit_stores_lower_establish_structural_local_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @mutable [|sol|::HomeRequirement],
+    views: @mutable [|sol|::LiveViewEntry],
+    op_id: u64,
+    place: u64,
+    multiplicity: u8,
+    has_claims: bool,
+    quals_empty: bool,
+    proj_quals_empty: bool,
+    is_descriptor: bool,
+    layout_spec: |sol|::HomeLayoutSpec
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_establish_structural_local_into(
+        counts,
+        homes,
+        views,
+        op_id,
+        place,
+        multiplicity,
+        has_claims,
+        quals_empty,
+        proj_quals_empty,
+        is_descriptor,
+        layout_spec
+    )
+}
+
+public machine unit_stores_validate_window_root_from(
+    counts: @|sol|::LiveStorageCounts,
+    homes: @[|sol|::HomeRequirement],
+    root: |sol|::WindowRootSpec,
+    required_access: u8
+) -> bool {
+    |sol|::validate_window_root_from(counts, homes, root, required_access)
+}
+
+public machine unit_stores_validate_root_window_loan_from(
+    selects_child: bool,
+    path_empty: bool,
+    path_has_referent: bool,
+    root_is_param: bool,
+    descriptors_ok: bool,
+    origins: @[|sol|::WindowOriginSpec],
+    disposition: u8
+) -> bool {
+    |sol|::validate_root_window_loan_from(selects_child, path_empty, path_has_referent, root_is_param, descriptors_ok, origins, disposition)
+}
+
+public machine unit_stores_lower_store_structural_field_into(
+    counts: @|sol|::LiveStorageCounts,
+    homes: @[|sol|::HomeRequirement],
+    views: @[|sol|::LiveViewEntry],
+    refs: @mutable [|sol|::FlatLiveRefEntry],
+    path_segs: @[|sol|::PathSegment],
+    header: @|sol|::FlatStoreStructuralFieldHeader,
+    path: @[|sol|::PathSegment],
+    origins: @[|sol|::WindowOriginSpec],
+    custody_path: @[|sol|::PathSegment]
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_store_structural_field_into(counts, homes, views, refs, path_segs, header, path, origins, custody_path)
+}
+
+public machine unit_stores_lower_copy_extent_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @mutable [|sol|::HomeRequirement],
+    spec: @|sol|::CopyExtentSpec
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_copy_extent_into(counts, homes, spec)
+}
+
+public machine unit_stores_lower_leaf_transport_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @mutable [|sol|::HomeRequirement],
+    spec: @|sol|::LeafTransportSpec
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_leaf_transport_into(counts, homes, spec)
+}
+
+public machine unit_stores_lower_move_structural_field_into(
+    counts: @mutable |sol|::LiveStorageCounts,
+    homes: @mutable [|sol|::HomeRequirement],
+    refs: @[|sol|::FlatLiveRefEntry],
+    header: @|sol|::FlatMoveStructuralFieldHeader,
+    path: @[|sol|::PathSegment],
+    origins: @[|sol|::WindowOriginSpec]
+) -> |sol|::StorageLoweringOut {
+    |sol|::lower_move_structural_field_into(counts, homes, refs, header, path, origins)
+}
