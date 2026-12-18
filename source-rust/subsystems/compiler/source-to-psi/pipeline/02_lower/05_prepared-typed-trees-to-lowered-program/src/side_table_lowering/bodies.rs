@@ -1097,6 +1097,21 @@ fn lower_single_machine(
         // A single written statement can emit several arms and temporaries.
         // Keep its ordinal before partitioning changes the lowered sequence.
         for statement in &lowered_statements[first..] {
+            if let Statement::Dispatch { arms, default, .. } = statement {
+                // The dispatch occupies the statement slot. Its exit arms follow it.
+                for (arm_index, (target, source)) in arms
+                    .iter()
+                    .map(|(_, target, source)| (target, source))
+                    .chain(default.iter().map(|(target, source)| (target, source)))
+                    .enumerate()
+                {
+                    if !matches!(target, Target::Crash(_))
+                        && let Some(span) = source.span()
+                    {
+                        lowerer.names.exits.push((span, index + 1 + arm_index));
+                    }
+                }
+            }
             if let Statement::Arm { source, target, .. } = statement
                 && !matches!(target, Target::Crash(_))
                 && let Some(span) = source.span()
@@ -5947,7 +5962,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         .unwrap_or_default();
                                     let stated_domain =
                                         super::contracts::format_domain_membership_statement(
-                                            self.context.syntax,
+                                            self.context,
                                             definition,
                                             carrier_label.as_deref(),
                                             name,
@@ -6045,7 +6060,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .unwrap_or_default();
                             let stated_domain =
                                 super::contracts::format_domain_membership_statement(
-                                    self.context.syntax,
+                                    self.context,
                                     domain_def,
                                     Some(&carrier_label),
                                     domain_name,
@@ -6559,6 +6574,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .and_then(|literal| literal.value_u64()),
                             _ => None,
                         };
+                        if selected.is_none()
+                            && let [argument] = arguments
+                            && argument.const_literal.is_none()
+                            && let Some(signature) = self.context.family_signature(record)
+                            && let [parameter] = self.context.syntax.items.type_parameters(
+                                self.context
+                                    .syntax
+                                    .items
+                                    .state_signature(signature)
+                                    .type_parameters,
+                            )
+                        {
+                            let name = parameter.name.as_str(self.context.syntax);
+                            return Err(crate::reject(
+                                self.machine_id,
+                                source,
+                                format!(
+                                    "cannot pass a runtime value to `const` finite-family parameter `{name}`"
+                                ),
+                            ));
+                        }
                         let Some((field, (_, contract))) = rows
                             .iter()
                             .enumerate()
@@ -6729,6 +6765,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.erased_context = saved_erased_context;
                     let arg_expr = lowered_arg?;
                     if selected_constant && arg_expr.result != expected {
+                        if let (Some(required), Some(actual)) = (expected, arg_expr.result)
+                            && let Some(detail) =
+                                self.context.const_argument_mismatch(required, actual)
+                        {
+                            return Err(crate::reject(self.machine_id, arg_expr.source, detail));
+                        }
                         return Err(refuse(
                             self.machine_id,
                             Construct::Machine,
@@ -6966,20 +7008,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .unwrap_or_else(|| "value".to_owned());
                             let expected_name = self
                                 .context
-                                .domain_name_for_symbol(expected_domain.raw())
-                                .unwrap_or("<unknown>");
+                                .qualified_domain_name(expected_domain.raw(), &carrier);
                             let body_owner = &self.names.machine;
                             let detail = match actual_domain {
                                 None => format!(
-                                    "this value's type carries no domain and the parameter it is passed for declares `{carrier}::{expected_name}` while reading the body of `{body_owner}`"
+                                    "this value's type carries no domain and the parameter it is passed for declares `{expected_name}` while reading the body of `{body_owner}`"
                                 ),
                                 Some(actual_symbol) => {
                                     let actual_name = self
                                         .context
-                                        .domain_name_for_symbol(actual_symbol.raw())
-                                        .unwrap_or("<unknown>");
+                                        .qualified_domain_name(actual_symbol.raw(), &carrier);
                                     format!(
-                                        "this value's type carries `{carrier}::{actual_name}` and the parameter it is passed for declares `{carrier}::{expected_name}` while reading the body of `{body_owner}`"
+                                        "this value's type carries `{actual_name}` and the parameter it is passed for declares `{expected_name}` while reading the body of `{body_owner}`"
                                     )
                                 }
                             };
@@ -7140,6 +7180,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         call_arg_texts.push(self.static_argument_display_name(static_arg));
                         arguments.push(lowered_val);
                     }
+                }
+                if matches!(callee, CallTarget::Boundary { .. }) {
+                    let name = if call.callee.is_valid() {
+                        self.context
+                            .syntax
+                            .expressions
+                            .expression(call.callee)
+                            .display_name(self.context.syntax)
+                    } else {
+                        target_name.clone()
+                    };
+                    self.names.push_callee(call_span, &name);
                 }
                 if !call_arg_texts.is_empty() {
                     self.names.push_call(call_span, &call_arg_texts);
@@ -7371,11 +7423,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             self.context.trait_name_for_record(src_rec_id)
                                         && src_trait != target_trait
                                     {
-                                        return Err(refuse(
+                                        return Err(crate::reject(
                                             self.machine_id,
-                                            Construct::Machine,
-                                            Unserved::Expression(
-                                                "cannot rebind nominal trait callable to another trait",
+                                            self.origin_for_expression(field.value),
+                                            format!(
+                                                "cannot rebind nominal trait callable to another trait: this value has the machine contract `{src_trait}::{field_name}` but the field it initializes requires `{target_trait}::{field_name}`"
                                             ),
                                         ));
                                     }
@@ -7961,12 +8013,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some(access_policy) = domain_def.access_policy.as_deref()
             && !self.access_policy_is_unrestricted(access_policy)
         {
-            return Err(refuse(
+            return Err(crate::reject(
                 self.machine_id,
-                Construct::Machine,
-                Unserved::Expression(
-                    "this executable membership test requires retained authorized provenance",
-                ),
+                source,
+                "this executable membership test requires retained authorized provenance: the tested operand has no retained issuance on at least one incoming path",
             ));
         }
         let syntax = self.context.syntax;

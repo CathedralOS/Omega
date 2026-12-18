@@ -46,7 +46,7 @@ pub(super) enum Destination {
     Result,
     Argument,
     Pattern,
-    Arm,
+    Arm(Option<TypeId>),
     DomainMembership,
 }
 
@@ -68,7 +68,7 @@ impl Destination {
             Self::Result => "the machine's result",
             Self::Argument => "the parameter",
             Self::Pattern => "the subject",
-            Self::Arm => "the match's common result type",
+            Self::Arm(_) => "the match's common result type",
             Self::DomainMembership => "the domain",
         }
     }
@@ -229,6 +229,48 @@ impl SideTableTyper<'_> {
             let expected_carrier = pool.peel_references(expected);
             let found_carrier = pool.peel_references(found);
             let place = destination.description();
+            if let Some(row) = pool.row(found)
+                && row.kind == TypeKind::GenericInstance
+                && let Some(outcome) =
+                    self.resolved
+                        .intrinsics
+                        .iter()
+                        .find_map(|&(symbol, kind)| match kind {
+                            super::IntrinsicDeclaration::AtomicOutcome(outcome)
+                                if symbol.raw() == row.data_first =>
+                            {
+                                Some(outcome)
+                            }
+                            _ => None,
+                        })
+                && let Some(required) = self.type_description(expected, 0, None)
+            {
+                return format!(
+                    "atomic exchange requires its exact core outcome `{}` for the resident but {place} requires `{required}` (TypeMismatch)",
+                    outcome.name()
+                );
+            }
+            if matches!(destination, Destination::Argument)
+                && pool.kind(expected_carrier) == Some(TypeKind::GenericParam)
+                && pool.kind(found_carrier) != Some(TypeKind::GenericParam)
+                && let Some(parameter) = self.type_description(expected_carrier, 0, None)
+                && let Some(value) = self.type_description(found_carrier, 0, None)
+            {
+                return format!(
+                    "this value has type `{value}` but the parameter it is passed for requires the type parameter `{parameter}`: a generic body must be valid for every `{parameter}` (TypeMismatch)"
+                );
+            }
+            if matches!(destination, Destination::Pattern)
+                && let Some(head) = expression
+                && let Some(variant) = self.resolved_variant(head)
+                && let Some(subject) = self.type_description(expected, 0, None)
+            {
+                let pattern = self.ast.expressions.expression(head).display_name(self.ast);
+                return format!(
+                    "match pattern does not select a record or case of its subject's exact carrier: `{pattern}` (case `{}`) does not belong to `{subject}` (TypeMismatch)",
+                    variant.variant_name
+                );
+            }
             if let (Some(parameter), Some(argument)) = (pool.row(expected), pool.row(found))
                 && parameter.kind == TypeKind::Reference
                 && argument.kind == TypeKind::Reference
@@ -359,6 +401,16 @@ impl SideTableTyper<'_> {
                         Some(TypeKind::Int | TypeKind::Float | TypeKind::Bool)
                     )
                 };
+                if let Destination::Arm(Some(witness)) = destination
+                    && scalar(witness)
+                    && scalar(found)
+                    && witness != found
+                    && let Some(common) = self.type_description(witness, 0, None)
+                {
+                    return format!(
+                        "this value has scalar carrier `{actual}` but {place} requires `{common}` under the preceding case equation for `{required}` (TypeMismatch)"
+                    );
+                }
                 if scalar(expected) && scalar(found) {
                     if matches!(destination, Destination::Pattern) {
                         return format!(
@@ -367,7 +419,7 @@ impl SideTableTyper<'_> {
                     }
                     if let Some(handle) = expression
                         && !self.receiving.machine.is_empty()
-                        && !matches!(destination, Destination::Arm)
+                        && !matches!(destination, Destination::Arm(_))
                     {
                         let explicit = matches!(self.ast.expressions.expression(handle),
                             super::ExpressionNode::Integer(literal) if literal.landing().is_some());

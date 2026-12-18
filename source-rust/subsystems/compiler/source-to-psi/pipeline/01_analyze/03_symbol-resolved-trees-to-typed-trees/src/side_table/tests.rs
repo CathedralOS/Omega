@@ -4165,3 +4165,66 @@ fn mathematical_partial_application_and_quotient_define_type_strongly() {
         bad_define_res.refusals()
     );
 }
+
+#[test]
+fn unrelated_input_does_not_prove_a_result_lifetime() {
+    let wrong =
+        parse_resolve_and_type("machine expose<'view>(input: @[u8]) -> @'view [u8] { input }");
+    assert!(
+        matches!(wrong.refusals(), [refusal] if refusal.kind == TypeRefusalKind::InvalidLifetimeArgument)
+    );
+    let diagnostics = wrong.typing_diagnostics();
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("a result lifetime relates the returned view to the input of that lifetime"),
+        "{diagnostics:?}"
+    );
+    assert!(
+        diagnostics[0].message.contains("body of `expose`"),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn pattern_mismatch_preserves_constructor_and_subject_application() {
+    let wrong = parse_resolve_and_type(
+        "
+        data Maybe<Element [copy]> [copy] { case Some(value: Element); case None; }
+        data Other [copy] { case Some(value: u32); }
+        machine read(input: Maybe<u32>) -> u32 {
+            transition input { Other::Some { value } -> value, _ -> 0 }
+        }
+    ",
+    );
+    let diagnostics = wrong.typing_diagnostics();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("Other::Some")
+                && diagnostic.message.contains("Maybe<u32>")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn returned_variant_checks_the_storage_backing_a_nested_slice() {
+    let source = "
+        data View<'backing> [copy] { bytes: @'backing [u8]; }
+        data Packet<'backing> [copy] { case Full(view: View<'backing>); }
+        machine pack<'backing>(input: @'backing [u8]) -> Packet<'backing> {
+            let local: [u8; 2] = [1, 2];
+            Packet::Full { view: View { bytes: input } }
+        }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = parse_resolve_and_type(&source.replace("bytes: input", "bytes: @local[..]"));
+    let diagnostics = wrong.typing_diagnostics();
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("Storage for `local` does not outlive the call")),
+        "{diagnostics:?}"
+    );
+}

@@ -523,6 +523,12 @@ impl SideTableTyper<'_> {
             return;
         }
         let unwrapped = self.unwrap_transparent_return_expr(expression);
+        if let ExpressionNode::StructLiteral(literal) = self.ast.expressions.expression(unwrapped) {
+            for field in self.ast.expressions.struct_fields(literal.fields) {
+                self.check_escaping_local_borrow_return(field.value, return_type);
+            }
+            return;
+        }
         match self.ast.expressions.expression(unwrapped) {
             ExpressionNode::Borrow(borrow) => {
                 if let Some(name) = self.local_non_param_borrow_target(borrow.target) {
@@ -604,6 +610,12 @@ impl SideTableTyper<'_> {
     }
 
     fn local_non_param_borrow_target(&self, target: ExpressionHandle) -> Option<String> {
+        // A range borrows the array storage itself. A local reference or
+        // slice, in contrast, can forward externally owned backing storage.
+        let (target, indexed) = match self.ast.expressions.expression(target) {
+            ExpressionNode::Indexed(indexed) => (indexed.collection, true),
+            _ => (target, false),
+        };
         let ExpressionNode::Name { members, .. } = self.ast.expressions.expression(target) else {
             return None;
         };
@@ -613,12 +625,19 @@ impl SideTableTyper<'_> {
             .identifier_path_members(*members)
             .last()?;
         let name = ident.as_str(self.ast);
+        let symbol = self.resolved.expression_symbol(self.dense_index, target);
         let is_local_non_param = self
             .local_bindings
             .iter()
             .rev()
             .find(|binding| binding.name_text == name)
-            .is_some_and(|binding| !binding.is_parameter);
+            .is_some_and(|binding| {
+                !binding.is_parameter
+                    && (!indexed
+                        || (binding.symbol_id == symbol
+                            && self.typed.type_pool.kind(binding.type_id)
+                                == Some(super::TypeKind::Array)))
+            });
         is_local_non_param.then(|| name.to_owned())
     }
 

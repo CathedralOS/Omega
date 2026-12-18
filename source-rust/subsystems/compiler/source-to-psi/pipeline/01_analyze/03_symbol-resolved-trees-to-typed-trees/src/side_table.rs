@@ -7004,11 +7004,12 @@ impl<'input> SideTableTyper<'input> {
                             None => false,
                         };
                         if !compatible {
-                            self.record_refusal(
+                            self.record_diagnostic(
                                 TypeRefusalKind::InvalidLifetimeArgument,
                                 self.ast.expressions.source_span(expression),
                                 Some(return_type),
                                 None,
+                                self.receiving.describe("a result lifetime relates the returned view to the input of that lifetime, but this input does not provide it".into()),
                             );
                         }
                     }
@@ -8825,6 +8826,9 @@ impl<'input> SideTableTyper<'input> {
                     subject_types.push(self.type_expression(subject, None));
                 }
                 let mut unified_result = expected_type;
+                // A case equation may justify an arm locally without constraining
+                // the next arm. Keep the first concrete witness for diagnostics only.
+                let mut arm_witness = None;
                 // A leading uninhabited arm cannot choose the expected type for
                 // its peers. Keep its declared type until the join is known.
                 let mut deferred_arms = Vec::new();
@@ -8845,12 +8849,23 @@ impl<'input> SideTableTyper<'input> {
                     if arm.guard.is_valid() {
                         self.check_bool_condition(arm.guard);
                     }
+                    let destination = Destination::Arm(arm_witness);
                     if let Some(arm_type) =
-                        self.type_at_destination(arm.value, unified_result, Destination::Arm)
+                        self.type_at_destination(arm.value, unified_result, destination)
                     {
                         if unified_result.is_none() && self.is_never_type(arm_type) {
                             deferred_arms.push((arm.value, arm_type));
                         } else {
+                            if let Some(common) = unified_result {
+                                let witness = self.active_type_equations[saved_equations..]
+                                    .iter()
+                                    .find_map(|&(parameter, concrete)| {
+                                        (parameter == common).then_some(concrete)
+                                    });
+                                if arm_witness.is_none() {
+                                    arm_witness = witness;
+                                }
+                            }
                             unified_result = match unified_result {
                                 None => Some(arm_type),
                                 Some(current) => {

@@ -1148,6 +1148,7 @@ pub(crate) fn lower_machine_contracts(
         }
     }
 
+    let mut ensures_texts = Vec::new();
     if !machine_decl.satisfies.is_empty() {
         inherit_satisfies_trait_contracts(
             context,
@@ -1158,6 +1159,7 @@ pub(crate) fn lower_machine_contracts(
             signature,
             &mut requires_clauses,
             &mut ensures_clauses,
+            &mut ensures_texts,
             &mut authored_crash_routes,
         )?;
     }
@@ -1171,6 +1173,7 @@ pub(crate) fn lower_machine_contracts(
         signature,
         &mut requires_clauses,
         &mut ensures_clauses,
+        &mut ensures_texts,
         &mut authored_crash_routes,
     )?;
 
@@ -1198,7 +1201,7 @@ pub(crate) fn lower_machine_contracts(
     };
 
     let mut requires_texts: Vec<Option<crate::ClauseText>> = vec![None; requires_clauses.len()];
-    let mut ensures_texts: Vec<Option<crate::ClauseText>> = vec![None; ensures_clauses.len()];
+    ensures_texts.resize(ensures_clauses.len(), None);
 
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
@@ -1217,11 +1220,18 @@ pub(crate) fn lower_machine_contracts(
                     lower_signature_fact(
                         context,
                         &requires_scope,
-                        fact,
+                        fact.clone(),
                         signature,
                         false,
                         &mut requires_clauses,
                     )?;
+                    let mut rendered = rendered;
+                    if matches!(&requires_clauses[before..], [Proposition::Falsehood])
+                        && let Some(reason) =
+                            array_equation_mismatch(context, &requires_scope, &fact)
+                    {
+                        rendered.pieces = vec![crate::Piece::Text(reason)];
+                    }
                     requires_texts.resize(requires_clauses.len(), None);
                     for slot in &mut requires_texts[before..] {
                         *slot = Some(rendered.clone());
@@ -1404,15 +1414,35 @@ pub(crate) fn format_scalar_carrier_name(scalar_type: ScalarType) -> String {
 }
 
 pub(crate) fn format_domain_membership_statement(
-    syntax: &syntax_trees::SyntaxTrees,
+    context: &SideTableContext<'_>,
     domain_def: Option<&DomainDefinition>,
     carrier_label: Option<&str>,
     fallback_name: &str,
     const_arguments: &[String],
 ) -> String {
+    let syntax = context.syntax;
     let Some(definition) = domain_def else {
         return format!("domain `{fallback_name}`");
     };
+    // Follow the same single membership expansion as the proof. Stop at
+    // conjunctions and applied domains rather than guessing a failing branch.
+    let mut definition = definition;
+    let mut seen = Vec::new();
+    while const_arguments.is_empty()
+        && definition.type_parameters.is_empty()
+        && let [ProofFact::Membership(member)] = syntax.items.proof_facts(definition.facts)
+        && member.domain_arguments.is_empty()
+        && !seen.contains(&definition.name.source_span())
+        && let Some(parent) = resolve_membership_domain(
+            context,
+            syntax.items.identifier_path_members(member.domain),
+            member.value,
+            None,
+        )
+    {
+        seen.push(definition.name.source_span());
+        definition = parent;
+    }
     let domain_name = definition.name.as_str(syntax);
     let qualified_name = match carrier_label {
         Some(carrier) if !domain_name.contains("::") => format!("{carrier}::{domain_name}"),
@@ -1490,9 +1520,7 @@ fn clause_text_from_proof_fact(
                 &mut out,
             );
             out.push_text(" in ");
-            let parts = syntax
-                .expressions
-                .identifier_path_members(membership.domain);
+            let parts = syntax.items.identifier_path_members(membership.domain);
             for (index, part) in parts.iter().enumerate() {
                 if index != 0 {
                     out.push_text("::");
@@ -3109,6 +3137,28 @@ fn expand_result_domain_predicates(
     )
 }
 
+fn lower_inherited_guarantee(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    fact: ProofFact,
+    signature: &mut Signature,
+    clauses: &mut Vec<Proposition>,
+    texts: &mut Vec<Option<crate::ClauseText>>,
+) -> Checked<()> {
+    let text = clause_text_from_proof_fact(
+        context.syntax,
+        &scope.formal_names,
+        &scope.const_bindings,
+        &[],
+        true,
+        &fact,
+    );
+    texts.resize(clauses.len(), None);
+    lower_signature_fact(context, scope, fact, signature, true, clauses)?;
+    texts.resize(clauses.len(), Some(text));
+    Ok(())
+}
+
 fn inherit_satisfies_trait_contracts(
     context: &SideTableContext<'_>,
     machine_id: MachineId,
@@ -3118,6 +3168,7 @@ fn inherit_satisfies_trait_contracts(
     signature: &mut Signature,
     requires_clauses: &mut Vec<Proposition>,
     ensures_clauses: &mut Vec<Proposition>,
+    ensures_texts: &mut Vec<Option<crate::ClauseText>>,
     authored_crash_routes: &mut Vec<terminal_psi::CrashRouteBucket>,
 ) -> Checked<()> {
     let satisfies_list: Vec<_> = context
@@ -3230,13 +3281,13 @@ fn inherit_satisfies_trait_contracts(
                 }
                 CapabilityContractKind::Ensures => {
                     for fact in facts {
-                        lower_signature_fact(
+                        lower_inherited_guarantee(
                             context,
                             &sat_ens_scope,
                             fact,
                             signature,
-                            true,
                             ensures_clauses,
+                            ensures_texts,
                         )?;
                     }
                 }
@@ -3948,6 +3999,7 @@ fn inherit_enclosing_conformance_trait_contracts(
     signature: &mut Signature,
     requires_clauses: &mut Vec<Proposition>,
     ensures_clauses: &mut Vec<Proposition>,
+    ensures_texts: &mut Vec<Option<crate::ClauseText>>,
     authored_crash_routes: &mut Vec<terminal_psi::CrashRouteBucket>,
 ) -> Checked<()> {
     let machine_name = machine_decl.name.as_str(context.syntax);
@@ -4191,13 +4243,13 @@ fn inherit_enclosing_conformance_trait_contracts(
             }
             CapabilityContractKind::Ensures => {
                 for fact in facts {
-                    lower_signature_fact(
+                    lower_inherited_guarantee(
                         context,
                         &sat_ens_scope,
                         fact,
                         signature,
-                        true,
                         ensures_clauses,
+                        ensures_texts,
                     )?;
                 }
             }
@@ -7189,6 +7241,52 @@ fn try_lower_type_equality_proposition(
     })
 }
 
+fn array_equation_mismatch(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    fact: &ProofFact,
+) -> Option<String> {
+    let ProofFact::Expression(expression) = fact else {
+        return None;
+    };
+    let ExpressionNode::Binary(binary) = context.syntax.expressions.expression(*expression) else {
+        return None;
+    };
+    if binary.operator != BinaryOperator::Equal {
+        return None;
+    }
+    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+    for (subject, array) in [(binary.left, binary.right), (binary.right, binary.left)] {
+        let ExpressionNode::TypeExpression(reference) =
+            context.syntax.expressions.expression(array)
+        else {
+            continue;
+        };
+        let TypeReferenceNode::FixedArray {
+            length: FixedArrayLength::ConstParameter(parameter),
+            ..
+        } = context.syntax.type_references.type_reference(*reference)
+        else {
+            continue;
+        };
+        let (carrier, true) = resolve_type_expr_to_type_id(context, scope, subject)? else {
+            continue;
+        };
+        let required = resolve_array_extent_u64(context, scope, carrier)?;
+        let symbol = context
+            .resolved
+            .type_symbol(context.dense_index, *reference)?;
+        let supplied = context.extent_for_symbol(scope.machine_id, symbol, scope.spec_type_args)?;
+        if required != supplied {
+            return Some(format!(
+                "requires equation binds `{}` to {required} but its explicit argument is {supplied}",
+                parameter.as_str(context.syntax)
+            ));
+        }
+    }
+    None
+}
+
 fn try_compare_fixed_array_type_expr(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -8003,17 +8101,15 @@ fn check_inlined_machine_argument_domains(
         let carrier = carrier_name_for_type_reference(context, param.type_reference)
             .unwrap_or_else(|| "value".to_owned());
         let display = |domain: symbol_resolved_trees::side_table::SymbolId| {
-            context
-                .domain_name_for_symbol(domain.raw())
-                .unwrap_or("<unknown>")
+            context.qualified_domain_name(domain.raw(), &carrier)
         };
         let expected_domain = display(expected_domain);
         let detail = match actual_domain.map(display) {
             None => format!(
-                "this value's type carries no domain and the parameter it is passed for declares `{carrier}::{expected_domain}`"
+                "this value's type carries no domain and the parameter it is passed for declares `{expected_domain}`"
             ),
             Some(found) => format!(
-                "this value's type carries `{carrier}::{found}` and the parameter it is passed for declares `{carrier}::{expected_domain}`"
+                "this value's type carries `{found}` and the parameter it is passed for declares `{expected_domain}`"
             ),
         };
         return Err(crate::reject(
