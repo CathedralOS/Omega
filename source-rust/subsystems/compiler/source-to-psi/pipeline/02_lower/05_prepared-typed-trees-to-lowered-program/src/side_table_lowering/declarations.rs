@@ -104,9 +104,9 @@ pub(crate) fn lower_declarations_and_signatures(
     }
 
     // Pass 1b: Pre-register compiler-builtin shorthand atomic cell types (`AtomicBool`,
-    // `AtomicI8`..`AtomicI64`, `AtomicU8`..`AtomicU128`) referenced in user declarations so
-    // records containing atomic cell fields lower with canonical `StorageShape::AtomicCell`.
-    preregister_builtin_atomic_records(context, &data_items, &machine_sources);
+    // `AtomicI8`..`AtomicI64`, `AtomicU8`..`AtomicU128`) from all typed references so
+    // every placement lowers with canonical `StorageShape::AtomicCell`.
+    preregister_builtin_atomic_records(context);
     for &(symbol, handle) in &data_items {
         if let Item::Data(data) = context.syntax.items.item(handle) {
             super::indexed::declare(context, bootstrap_machine, symbol, data)?;

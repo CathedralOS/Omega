@@ -74,13 +74,6 @@ framework or a list of unimplemented features.
 10. **Verifying costs more than writing.** You waited longer than you worked.
 
 ## Entries
-### Stage 05 misses atomic cell types used only in locals
-- Category: Branch per shape.
-- Where: [Atomic record registration](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/declarations.rs#L3635) and [Wasm atomic local](source-rust/application/tests/wasm_compare_tests.rs#L1011)
-- Saw: On clean `032fb84a7`, `mbx test --release -p omega --test wasm_compare_tests wasm32_wasi_simd_and_atomics_agree` stops before emission with `data declaration not lowered to RecordType`. Registration visits fields, variant payloads and signatures. An isolated local `AtomicU32` fails until an unused record field mentions the same type, then Psi and Wasmtime agree.
-- Cost: Unrelated declarations decide whether a valid local cell lowers. Resolve builtin cells from the typed references for every placement, keeping user declarations distinct.
-- Reported: 2026-12-17, Codex, while checking Wasm SIMD128 loops
-
 ### Exact arithmetic loses the identity of a register-backed field read
 - Category: Re-deriving.
 - Where: [Fragment reads](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/structural/storage/primitive_locals.rs#L427), [copy propagation](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/cleanup/cleanup.rs#L2756), [operand audit](source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport.rs#L3150)
