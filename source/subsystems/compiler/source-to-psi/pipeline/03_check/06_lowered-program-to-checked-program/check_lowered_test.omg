@@ -6593,17 +6593,18 @@ public machine test_length_bound_tracks_both_fields()
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && verdict.refusal.inst_index == difference);
 }
 
-public machine test_provider_crash_ceiling_refuses_excess_abort_and_admits_matching_requirement()
-    satisfies CheckLoweredTests::run
-    crashes? Trap
-{
-    mutable typed: |tside|::TypedSyntaxSideTable;
-    |tside|::init_typed_side_table(@mutable typed);
-    mutable program: |lpir|::LoweredProgram;
-    |lpir|::init_lowered_program(@mutable program);
-    let entry: u32 = |lpir|::append_block(@mutable program);
-    let zero: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 0u64);
-    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, zero, 0u32, 0u32, 0u32);
+public trait ProviderCeilingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine provider_program(
+    program: @mutable |lpir|::LoweredProgram
+) {
+    |lpir|::init_lowered_program(program);
+    let entry: u32 = |lpir|::append_block(program);
+    let zero: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, entry, |lpir|::TERM_RETURN, zero, 0u32, 0u32, 0u32);
     program.machines[0] = |lpir|::LoweredMachine {
         sym_id: 2u32,
         spec_id: 1u32,
@@ -6613,6 +6614,54 @@ public machine test_provider_crash_ceiling_refuses_excess_abort_and_admits_match
         ..
     };
     program.machine_count = 1u32;
+    |lpir|::record_machine_requirement(program, 0, 10);
+}
+
+public machine test_boundary_limits_the_reach_of_an_uncalled_implementation()
+    satisfies ProviderCeilingTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    provider_program(@mutable program);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    program.reach.counts[0] = 1;
+    program.reach.symbols[0] = 7;
+
+    // Ordinary requirements may defer reach to the selected body.
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+    // A boundary requirement with no service rows promises reaches none.
+    typed.boundary_owner[9] = 3;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION && verdict.refusal.machine_index == 1 && verdict.refusal.related_id == 10);
+    program.reach.counts[0] = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // The requirement may allow more services than the implementation.
+    program.reach.counts[0] = 1;
+    program.requirement_count = 1;
+    program.requirement_members[0] = 10;
+    program.requirement_reach.counts[0] = 2;
+    program.requirement_reach.symbols[0] = 5;
+    program.requirement_reach.symbols[1] = 7;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+    program.reach.symbols[0] = 8;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_provider_crash_ceiling_refuses_excess_abort_and_admits_matching_requirement()
+    satisfies ProviderCeilingTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    provider_program(@mutable program);
     program.crash_routes[0] = |lpir|::LoweredCrashRoute {
         machine_id: 1u32,
         cause: |lpir|::CRASH_ABORT,
@@ -6621,7 +6670,6 @@ public machine test_provider_crash_ceiling_refuses_excess_abort_and_admits_match
     };
     program.crash_route_count = 1u64;
     let requirement_symbol: u32 = 10u32;
-    |lpir|::record_machine_requirement(@mutable program, 0u32, requirement_symbol);
 
     // Case 65/68 negative twin: requirement allows no crashes, provider declares Abort.
     |lpir|::record_requirement_crash_ceiling(@mutable program, requirement_symbol, 0u8);

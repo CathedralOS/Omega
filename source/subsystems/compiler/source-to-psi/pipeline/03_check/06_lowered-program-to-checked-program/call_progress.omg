@@ -1155,6 +1155,24 @@ public machine permits_requirement(
     }
 }
 
+// A boundary call spends its requirement's reach in the caller. In the
+// opposite direction that same row limits the provider's published reach.
+// Stage 05 stores no service row for an explicit 'reaches none'.
+public machine permits_provider(
+    program: @|ir|::LoweredProgram,
+    member: u32,
+    provider_slot: u64
+) -> bool {
+    transition {
+        provider_slot >= program.reach.counts.length -> false,
+        program.reach.counts[provider_slot] == 0 -> true,
+        _ -> {
+            let requirement: u64 = |ir|::requirement_id(program, member);
+            requirement != 0 && permits(@program.requirement_reach, @program.reach, |ceilings|::AXIS_REACH, requirement - 1, provider_slot)
+        }
+    }
+}
+
 machine permits(
     rows: @|ir|::ServiceRows,
     targets: @|ir|::ServiceRows,
