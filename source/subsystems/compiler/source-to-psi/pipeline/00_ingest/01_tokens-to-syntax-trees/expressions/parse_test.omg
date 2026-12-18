@@ -6,6 +6,7 @@ use primary/struct_literals.omg as constructors;
 use operators/outcome_proof_selectors.omg as selectors;
 use patterns/match_arms.omg as arms;
 use patterns/match_fields.omg as named_fields;
+use patterns/row_publication.omg as row_pub;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use primary/calls.omg;
 use primary/static_calls.omg;
@@ -694,4 +695,19 @@ public machine test_wired_all_expressions_entrypoints()
     // parse.omg through facade
     check(|ep|::type_message(|parse|::TypeIssue::LateLifetime).length > 0u64);
     check(|ep|::error_message(|parse|::ExpressionError::ExpectedExpression).length > 0u64);
+
+    // operators/field_conditions.omg through facade (empty span succeeds; invalid non-empty fails closed)
+    mutable fc_table: |values|::ExpressionTable;
+    mutable fc_result: |rel|::PageHandle = |rel|::PageHandle { .. };
+    let empty_span: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
+    check(|ep|::build_field_conditions(@mutable fc_table, |rel|::PageHandle { .. }, empty_span, @mutable fc_result));
+    let bad_span: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+        start: |rel|::PageHandle { arena_index: 1u32, generation: 1u32 },
+        count: 1u32
+    };
+    check(!|ep|::build_field_conditions(@mutable fc_table, |rel|::PageHandle { .. }, bad_span, @mutable fc_result));
+
+    // patterns/row_publication.omg through facade (valid move + fail-closed invalid)
+    check(|ep|::row_publication_placement(8u64, 1u64, 3u64, 0u64, 0u64) in |row_pub|::Placement::Move);
+    check(|ep|::row_publication_placement(4u64, 0u64, 5u64, 0u64, 0u64) in |row_pub|::Placement::Invalid);
 }

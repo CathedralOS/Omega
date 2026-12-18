@@ -3,6 +3,7 @@
 
 use build_root_operands.omg as bro;
 use type_syntax.omg as typer;
+use types/implementation_values.omg as impv;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -21,4 +22,18 @@ public machine complete_stored_fields(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     |typer|::complete_stored_fields(resolved, typed);
+}
+
+public machine deferred_provider_alias(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    alias: u32
+) -> bool {
+    |impv|::deferred(resolved, alias)
+}
+
+public machine valid_provider_alias(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    alias: u32
+) -> bool {
+    |impv|::valid_alias(resolved, alias)
 }

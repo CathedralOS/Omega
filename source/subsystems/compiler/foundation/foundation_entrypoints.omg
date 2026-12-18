@@ -64,6 +64,14 @@ use semantic-records/source/identity.omg as sid;
 use semantic-records/source/source_records.omg as srec_src;
 use semantic-records/source/source_selections.omg as ssel;
 use test-selection/selection.omg as tsel;
+use declaration-identity/builtin.omg as dbi;
+use language-core/intrinsics/byte_predicates.omg as lcbp;
+use language-core/intrinsics/sealed_intrinsics.omg as lcsi;
+use language-core/machine/cpu_features.omg as lccf;
+use numerics/arithmetic.omg as narith;
+use numerics/integer_carrier.omg as nicar;
+use semantic-records/scalars/bit_ranges.omg as sbr;
+use semantic-records/scalars/integer_types.omg as sity;
 
 // 1. check-site/check_site.omg
 public machine fe_check_site_equals(
@@ -592,4 +600,123 @@ public machine fe_select_group(
     index: u64
 ) -> |tsel|::Selection {
     |tsel|::select_group(text, groups, tags, selectors, index)
+}
+
+// 61. declaration-identity/builtin.omg
+public machine fe_builtin_fixed_int_u8(
+) -> |dbi|::FixedInteger
+    reaches none
+{
+    |dbi|::fixed_int_u8()
+}
+
+public machine fe_builtin_fixed_int_signed(
+    width: u16
+) -> |dbi|::FixedInteger
+    reaches none
+{
+    |dbi|::fixed_int_signed(width)
+}
+
+// 62. language-core/intrinsics/byte_predicates.omg
+public machine fe_pred_is_valid_utf8(
+    bytes: @[u8]
+) -> bool
+    reaches none
+{
+    |lcbp|::pred_is_valid_utf8(bytes)
+}
+
+public machine fe_pred_is_concat_preserving(
+    predicate: u8
+) -> bool
+    reaches none
+{
+    |lcbp|::pred_is_concat_preserving(predicate)
+}
+
+// 63. language-core/intrinsics/sealed_intrinsics.omg
+public machine fe_native_borrow_is_slice(
+    borrow: u8
+) -> bool
+    reaches none
+{
+    |lcsi|::native_borrow_is_slice(borrow)
+}
+
+public machine fe_native_borrow_is_shared(
+    borrow: u8
+) -> bool
+    reaches none
+{
+    |lcsi|::native_borrow_is_shared(borrow)
+}
+
+// 64. language-core/machine/cpu_features.omg
+public machine fe_x86_feature_tag(
+    feature: u8
+) -> u8
+    reaches none
+{
+    |lccf|::x86_feature_tag(feature)
+}
+
+public machine fe_x86_feature_name(
+    feature: u8
+) -> @[u8]
+    reaches none
+{
+    |lccf|::x86_feature_name(feature)
+}
+
+// 65. numerics/arithmetic.omg
+public machine fe_arith_is_valid(
+    domain: u8
+) -> bool {
+    |narith|::arith_is_valid(domain)
+}
+
+public machine fe_arith_from_name(
+    name: @[u8]
+) -> u8 {
+    |narith|::arith_from_name(name)
+}
+
+// 66. numerics/integer_carrier.omg
+public machine fe_carrier_fixed_int_new(
+    sign: u8,
+    width: u64
+) -> |nicar|::OptFixedInteger {
+    |nicar|::fixed_int_new(sign, width)
+}
+
+public machine fe_carrier_fixed_int_is_signed(
+    fi: |nicar|::FixedInteger
+) -> bool {
+    |nicar|::fixed_int_is_signed(fi)
+}
+
+// 67. semantic-records/scalars/bit_ranges.omg
+public machine fe_bit_width_mask_u64(
+    width: u64
+) -> u64 {
+    |sbr|::bit_width_mask_u64(width)
+}
+
+public machine fe_i64_to_raw_u64(
+    v: i64
+) -> u64 {
+    |sbr|::i64_to_raw_u64(v)
+}
+
+// 68. semantic-records/scalars/integer_types.omg
+public machine fe_int_val_u(
+    v: u64
+) -> |sity|::IntegerVal {
+    |sity|::int_val_u(v)
+}
+
+public machine fe_int_type_supported_address(
+) -> |sity|::IntegerType {
+    |sity|::int_type_supported_address()
 }

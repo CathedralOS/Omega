@@ -3,6 +3,7 @@
 use expressions/values.omg;
 use statements/control_flow.omg;
 use names/identifiers.omg as id;
+use names/import_qualifiers.omg as iq;
 use storage/relocation.omg as rel;
 use declarations.omg;
 use mathematics.omg as math;
@@ -553,4 +554,15 @@ public machine test_syntax_trees_entrypoints_wiring(
     let empty_buckets: [u32; 0] = [];
     require_true(!|entry|::flat_set_contains(@empty_entries[..], @empty_buckets[..], 0u64, 7u32));
     require_true(|entry|::empty_target_count_entry().target_handle == 0u32);
+
+    // names/import_qualifiers.omg through facade (positive + fail-closed empty/Product/Description)
+    let empty_quals: [|iq|::FileQualifier; 0] = [];
+    require_true(!|entry|::used_in_build(false, @empty_quals[..]));
+    let prod_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Product,.. }];
+    require_true(!|entry|::used_in_build(true, @prod_qual[..]));
+    let desc_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Description,.. }];
+    require_true(!|entry|::used_in_build(false, @desc_qual[..]));
+    require_true(|entry|::used_in_build(true, @desc_qual[..]));
+    let code_qual: [|iq|::FileQualifier; 1] = [|iq|::FileQualifier { role: |iq|::FileQualifierRole::Code,.. }];
+    require_true(|entry|::used_in_build(false, @code_qual[..]));
 }
