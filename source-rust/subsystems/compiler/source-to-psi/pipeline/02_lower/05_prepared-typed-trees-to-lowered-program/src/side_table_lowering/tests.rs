@@ -9186,3 +9186,27 @@ fn build_program_companion_registers_launch_program_request() {
         "non-companion Launcher::launch_program must not register as a Build request"
     );
 }
+
+#[test]
+fn provider_extent_matches_by_value_and_parameter_position() {
+    use prepared_source::side_table::encode_spec_const_value;
+    let syntax = SyntaxTrees::new(SourceId(1));
+    let (dense, resolved, mut typed, mut prepared) = build_side_tables(&syntax, 0);
+    let length = typed.type_pool.intern_const_u64(3).raw();
+    let encoded = encode_spec_const_value(prepared.push_const_value(PreparedConstValue::Uint(3)));
+    let context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let expected = [length, TypeId::U8.raw()];
+    let actual = [encoded, TypeId::U8.raw()];
+    assert!(context.provider_arguments_match(&expected, &[(0, 3)], &actual));
+    assert!(!context.provider_arguments_match(&[0, TypeId::U8.raw()], &[(0, 4)], &actual));
+    assert!(!context.provider_arguments_match(
+        &expected,
+        &[(0, 3)],
+        &[TypeId::U64.raw(), TypeId::U8.raw()]
+    ));
+    assert!(!context.provider_arguments_match(
+        &expected,
+        &[(0, 3)],
+        &[encoded, TypeId::BOOL.raw()]
+    ));
+}

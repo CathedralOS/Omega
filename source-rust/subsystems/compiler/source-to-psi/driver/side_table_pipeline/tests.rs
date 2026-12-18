@@ -3937,7 +3937,18 @@ fn assert_side_table_twins(sample: &str, positive: &str, negative: &str) {
         .unwrap_or_else(|| panic!("{sample} invalid twin published"));
     let refused = invalid.iter().any(|diagnostic| match sample {
         "some_package_lifetime" => diagnostic.message.contains("package fields must agree"),
-        "open_index_distributivity" => diagnostic.message.contains("domain indices must match"),
+        "open_index_distributivity" => {
+            diagnostic.message.contains("domain indices must match")
+                && diagnostic
+                    .message
+                    .contains("cannot prove same-family record indices are equal")
+        }
+        "named_const_callable_family" => {
+            diagnostic
+                .message
+                .contains("expects an array with 5 elements")
+                && diagnostic.message.contains("the supplied array has 4")
+        }
         _ => matches!(
             diagnostic.refusal_kind,
             Some(diagnostics::RefusalKind::Checking(
@@ -3962,6 +3973,48 @@ fn assert_side_table_twins(sample: &str, positive: &str, negative: &str) {
         ),
         "{sample} did not complete: {outcome:?}"
     );
+}
+
+#[test]
+fn language_rejection_twins_preserve_the_responsible_obligation() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    for (family, case, expected) in [
+        (
+            "method_array_operand_inference",
+            "returned_reference",
+            "storage is changed while a conflicting reference remains live",
+        ),
+        (
+            "nested_machine_invocation",
+            "local",
+            "this value has scalar carrier `bool` but the machine's result requires `u64`",
+        ),
+        (
+            "outcome_structural_evidence",
+            "local",
+            "cannot prove ensures contract for exit from pick: above(6, gate.threshold)",
+        ),
+        (
+            "reflection_declaration_inspection",
+            "local",
+            "requirement `type == type` in the signature of `describe`",
+        ),
+    ] {
+        let publish = |variant: &str| {
+            let path = format!("samples/spec/language/{family}/{variant}/main.omg");
+            publish_additive_sample_entry_for_parity(&root, &path, &library, true, "main")
+        };
+        let artifact = publish(case).unwrap_or_else(|errors| panic!("{family}: {errors:?}"));
+        assert_sealed_psi_artifact(&artifact);
+        let errors = publish(&format!("invalid_{case}"))
+            .err()
+            .unwrap_or_else(|| panic!("{family} accepted invalid twin"));
+        assert!(
+            errors.iter().any(|error| error.message.contains(expected)),
+            "{family}: {errors:?}"
+        );
+    }
 }
 
 #[test]
