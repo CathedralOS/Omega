@@ -55,17 +55,16 @@ public machine select_project_inspection_mode(
     |publication_txn|::select_inspection_mode(state_directory_exists)
 }
 
-// Plans and gates a publication transaction by validating strict target order,
-// resume update parity, multi-target review decision budgets, baseline source
-// recovery routing, and concurrent-edit publish preconditions.
-public machine plan_publication_transaction(
+// Plans and gates a publication transaction using caller-owned review-row and
+// resume-match scratch slices (lifting the legacy 8-row and 16-key caps).
+public machine plan_publication_transaction_with_scratch(
     targets: @[u64],
     source_target: u64,
     has_refresh_selection: bool,
     requested_update_keys: @[u64],
     has_accepted_graph: bool,
     accepted_package_keys: @[u64],
-    review_rows: @[|txn_state|::TargetReviewRow; 8],
+    review_rows: @[|txn_state|::TargetReviewRow],
     review_row_count: u64,
     is_resume: bool,
     review_byte_limit: u64,
@@ -75,7 +74,8 @@ public machine plan_publication_transaction(
     build_matches_before: bool,
     lock_matches_before: bool,
     proposal_present: bool,
-    proposal_digest_matches: bool
+    proposal_digest_matches: bool,
+    matched_keys_scratch: @mutable [u64]
 ) -> PublicationPlanSummary {
     let inspection_mode: |publication_txn|::ProjectInspectionMode = |publication_txn|::select_inspection_mode(state_directory_exists);
     let target_status: |txn_proposal|::TargetValidationStatus = |txn_proposal|::validate_targets(targets, targets.length, source_target);
@@ -103,7 +103,6 @@ public machine plan_publication_transaction(
                 recovery_source_path: old_source_plan.source_path
             },
         false -> {
-            mutable matched_keys: [u64; 16];
             let resume_outcome: |txn_proposal|::ResumeMatchResult = |txn_proposal|::match_resume_updates(
                 has_refresh_selection,
                 requested_update_keys,
@@ -111,7 +110,7 @@ public machine plan_publication_transaction(
                 has_accepted_graph,
                 accepted_package_keys,
                 accepted_package_keys.length,
-                @mutable matched_keys[..]
+                matched_keys_scratch
             );
             let resume_ok: bool = match resume_outcome.status {
                 |txn_proposal|::ResumeMatchStatus::RefreshAll -> true,
@@ -130,7 +129,7 @@ public machine plan_publication_transaction(
                         recovery_source_path: old_source_plan.source_path
                     },
                 false -> {
-                    let decisions_outcome: |txn_state|::DecisionsOutcome = |txn_state|::prepare_change_decisions(
+                    let decisions_outcome: |txn_state|::DecisionsOutcome = |txn_state|::prepare_change_decisions_in_slice(
                         review_rows,
                         review_row_count,
                         is_resume,
@@ -182,6 +181,50 @@ public machine plan_publication_transaction(
             }
         }
     }
+}
+
+// Fixed-capacity (8 review rows / 16 matched keys) compatibility wrapper over
+// `plan_publication_transaction_with_scratch`.
+public machine plan_publication_transaction(
+    targets: @[u64],
+    source_target: u64,
+    has_refresh_selection: bool,
+    requested_update_keys: @[u64],
+    has_accepted_graph: bool,
+    accepted_package_keys: @[u64],
+    review_rows: @[|txn_state|::TargetReviewRow; 8],
+    review_row_count: u64,
+    is_resume: bool,
+    review_byte_limit: u64,
+    old_source_input: |txn_state|::OldSourceRecoveryInput,
+    state_directory_exists: bool,
+    has_pending_journal: bool,
+    build_matches_before: bool,
+    lock_matches_before: bool,
+    proposal_present: bool,
+    proposal_digest_matches: bool
+) -> PublicationPlanSummary {
+    mutable matched_keys_scratch: [u64; 16];
+    plan_publication_transaction_with_scratch(
+        targets,
+        source_target,
+        has_refresh_selection,
+        requested_update_keys,
+        has_accepted_graph,
+        accepted_package_keys,
+        @review_rows[..],
+        review_row_count,
+        is_resume,
+        review_byte_limit,
+        old_source_input,
+        state_directory_exists,
+        has_pending_journal,
+        build_matches_before,
+        lock_matches_before,
+        proposal_present,
+        proposal_digest_matches,
+        @mutable matched_keys_scratch[..]
+    )
 }
 
 public machine encode_publication_commit_journal(
