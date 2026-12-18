@@ -12,7 +12,7 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_stage03_frame_layout}/callee_save_storage.omg as frame_layout;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 
-use {selected_analyses_dataflow}/liveness_flow.omg as flow;
+use {selected_analyses_dataflow}/dataflow/liveness_flow.omg as flow;
 use {home_assignment}/exact_home_solver.omg as exact;
 use {home_assignment}/production.omg;
 use {preservation_compute}/preservation_compute.omg as preservation;

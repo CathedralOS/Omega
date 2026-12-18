@@ -1,7 +1,7 @@
 // Backward CFG dataflow liveness fixpoint solver with edge substitutions and operand constraint checks.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/liveness/{liveness.rs,compute/{control.rs,flow.rs,compute.rs},edge_values/edge_values.rs}` 1:1.
 
-use tied_registers.omg as tr;
+use dataflow/tied_registers.omg as tr;
 
 public const LIVE_OK: u32 = 0u32;
 public const LIVE_ERR_UNSUPPORTED_USE_DEF: u32 = 1u32;

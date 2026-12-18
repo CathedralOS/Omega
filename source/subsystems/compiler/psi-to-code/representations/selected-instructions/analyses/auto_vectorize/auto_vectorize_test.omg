@@ -1,0 +1,1025 @@
+use simd_cost.omg as sc;
+use auto_vectorize/disjointness.omg as avd;
+use auto_vectorize/widening.omg as avw;
+use auto_vectorize/saturating.omg as avs;
+use auto_vectorize/memory_index.omg as avm;
+use auto_vectorize/reduction.omg as avr;
+use auto_vectorize/abs_diff.omg as ava;
+use auto_vectorize/unroll_cost.omg as avu;
+use auto_vectorize/model.omg as avmod;
+use auto_vectorize/auto_vectorize.omg as ae;
+
+public data Trap {}
+
+public trait AutoVectorizeAnalysisTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+public machine test_auto_vectorize_disjointness_and_field_ranges()
+    satisfies AutoVectorizeAnalysisTests::run
+    crashes? Trap
+{
+    // 1. Stage-03 exclusivity and disjointness (direct mutable borrow, view descriptor, shared rejection, self-alias rejection).
+    let params: [|avd|::StructuralParamContract; 3] = [
+        |avd|::StructuralParamContract {
+            place_id: 10u32,
+            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            has_type_decl: true,
+            type_shape: |avd|::SHAPE_ELEMENT_VIEW,
+            has_view_access: true,
+            view_access: |avd|::STRUCTURAL_ACCESS_MUTABLE_BORROW
+        },
+        |avd|::StructuralParamContract {
+            place_id: 20u32,
+            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            has_type_decl: false,
+            type_shape: |avd|::SHAPE_OTHER,
+            has_view_access: false,
+            view_access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW
+        },
+        |avd|::StructuralParamContract {
+            place_id: 30u32,
+            access: |avd|::STRUCTURAL_ACCESS_OWNED,
+            has_type_decl: false,
+            type_shape: |avd|::SHAPE_OTHER,
+            has_view_access: false,
+            view_access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW
+        }
+    ];
+    let locals: [u32; 1] = [40u32];
+    let srcs_ok: [u32; 2] = [20u32, 40u32];
+    let srcs_alias: [u32; 2] = [10u32, 20u32];
+    let srcs_unknown: [u32; 1] = [99u32];
+
+    require_true(|avd|::has_exclusive_structural_parameter(@params[..]));
+    require_true(|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 10u32, @srcs_ok[..]));
+    require_true(|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 30u32, @srcs_ok[..]));
+    // Shared-only destination is rejected.
+    require_true(!|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 20u32, @srcs_unknown[0u64..0u64]));
+    require_true(!|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 20u32, @locals[..]));
+    // Self-aliasing, unknown source place, or missing structural contract are rejected.
+    require_true(!|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 10u32, @srcs_alias[..]));
+    require_true(!|ae|::an_proves_stage03_disjointness(true, @params[..], @locals[..], 10u32, @srcs_unknown[..]));
+    require_true(!|ae|::an_proves_stage03_disjointness(false, @params[..], @locals[..], 10u32, @srcs_ok[..]));
+
+    // 2. Unit-stride load bytes, narrow store, and signed lane width classification.
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD8_INDEXED, 0u32, 1u8, 1u8, false) == 1u8);
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD16_OFFSET, 0u32, 2u8, 2u8, false) == 2u8);
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD16_OFFSET, 4u32, 2u8, 2u8, false) == 0u8);
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD_INDEXED, 8u32, 4u8, 4u8, false) == 0u8);
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD_INDEXED, 8u32, 4u8, 4u8, true) == 4u8);
+    require_true(|ae|::an_unit_stride_load_bytes(|avd|::MEM_KIND_LOAD_INDEXED, 0u32, 2u8, 4u8, false) == 0u8);
+    require_true(|avd|::is_narrow_store(|avd|::MEM_KIND_STORE_INDEXED, 0u32, 1u8, 1u8));
+    require_true(|avd|::is_narrow_store(|avd|::MEM_KIND_STORE_INDEXED, 0u32, 2u8, 2u8));
+    require_true(!|avd|::is_narrow_store(|avd|::MEM_KIND_STORE_INDEXED, 0u32, 4u8, 4u8));
+    require_true(!|avd|::is_narrow_store(|avd|::MEM_KIND_STORE_INDEXED, 4u32, 2u8, 2u8));
+    require_true(|avd|::signed_lane_width(|avd|::EXT_KIND_SIGN_EXTEND_I8, true, 8u8) == 8u8);
+    require_true(|avd|::signed_lane_width(|avd|::EXT_KIND_SIGN_EXTEND_I16, true, 16u8) == 16u8);
+    require_true(|avd|::signed_lane_width(|avd|::EXT_KIND_EXTEND_INTEGER_WORD, true, 12u8) == 12u8);
+    require_true(|avd|::signed_lane_width(|avd|::EXT_KIND_EXTEND_INTEGER_WORD, false, 12u8) == 0u8);
+    require_true(|avd|::signed_lane_width(|avd|::EXT_KIND_EXTEND_INTEGER_WORD, true, 32u8) == 0u8);
+
+    // 3. Disjoint array fields with entry AddressOffset projection, overlap rejection, and clobber rejection.
+    let entry_ok: [|avd|::EntryBlockInstSpec; 1] = [|avd|::EntryBlockInstSpec { kind: |avd|::ENTRY_INST_ADDRESS_OFFSET, byte_offset: 32u32, src_vreg: 1u32, has_def: true, def_vreg: 2u32 }];
+    let entry_clobbered: [|avd|::EntryBlockInstSpec; 2] = [
+        |avd|::EntryBlockInstSpec {
+            kind: |avd|::ENTRY_INST_ADDRESS_OFFSET,
+            byte_offset: 32u32,
+            src_vreg: 1u32,
+            has_def: true,
+            def_vreg: 2u32
+        },
+        |avd|::EntryBlockInstSpec {
+            kind: |avd|::ENTRY_INST_OTHER,
+            byte_offset: 0u32,
+            src_vreg: 3u32,
+            has_def: true,
+            def_vreg: 1u32
+        }
+    ];
+    let read_acc: |avd|::IndexedFieldAccessSpec = |avd|::IndexedFieldAccessSpec {
+        place_id: 7u32,
+        byte_offset: 0u32,
+        byte_count: 4u32,
+        index_vreg: 3u32,
+        stride: 4u32,
+        has_extent: true,
+        extent: 8u64
+    };
+    let write_acc: |avd|::IndexedFieldAccessSpec = |avd|::IndexedFieldAccessSpec {
+        place_id: 7u32,
+        byte_offset: 32u32,
+        byte_count: 4u32,
+        index_vreg: 3u32,
+        stride: 4u32,
+        has_extent: true,
+        extent: 8u64
+    };
+    let overlap_acc: |avd|::IndexedFieldAccessSpec = |avd|::IndexedFieldAccessSpec {
+        place_id: 7u32,
+        byte_offset: 28u32,
+        byte_count: 4u32,
+        index_vreg: 3u32,
+        stride: 4u32,
+        has_extent: true,
+        extent: 8u64
+    };
+    let read_base: |avd|::BasePointerSpec = |avd|::BasePointerSpec { kind: |avd|::BASE_PTR_DIRECT, vreg: 1u32, byte_offset: 0u32 };
+    let write_base_direct: |avd|::BasePointerSpec = |avd|::BasePointerSpec { kind: |avd|::BASE_PTR_DIRECT, vreg: 2u32, byte_offset: 0u32 };
+    let write_base_overlap: |avd|::BasePointerSpec = |avd|::BasePointerSpec { kind: |avd|::BASE_PTR_FIELD, vreg: 1u32, byte_offset: 28u32 };
+
+    require_true(|ae|::an_disjoint_array_fields(@entry_ok[..], true, 8u64, 4u8, @read_acc, @read_base, @write_acc, @write_base_direct));
+    require_true(!|ae|::an_disjoint_array_fields(@entry_ok[..], true, 8u64, 4u8, @read_acc, @read_base, @overlap_acc, @write_base_overlap));
+    require_true(!|ae|::an_disjoint_array_fields(@entry_clobbered[..], true, 8u64, 4u8, @read_acc, @read_base, @write_acc, @write_base_direct));
+    require_true(!|ae|::an_disjoint_array_fields(@entry_ok[..], false, 8u64, 4u8, @read_acc, @read_base, @write_acc, @write_base_direct));
+}
+
+machine make_widening_node(
+    node_kind: u8,
+    lane_bytes: u8,
+    bin_op: u8,
+    in0: u64,
+    in1: u64
+) -> |avw|::WideningDagNode {
+    |avw|::WideningDagNode {
+        node_kind: node_kind,
+        lane_bytes: lane_bytes,
+        bin_op: bin_op,
+        widen_op: |avw|::WIDEN_OP_EXTEND,
+        extension: |avw|::EXT_UNSIGNED_BYTE,
+        in0: in0,
+        in1: in1,
+        in2: 0u64
+    }
+}
+
+public machine test_auto_vectorize_widening_fusion_and_compaction()
+    satisfies AutoVectorizeAnalysisTests::run
+    crashes? Trap
+{
+    // 1. Output span and capability checks.
+    require_true(|ae|::an_widening_output_span(|avw|::WIDEN_OP_EXTEND, |avw|::EXT_UNSIGNED_BYTE, 4u8) == 2u64);
+    require_true(|ae|::an_widening_output_span(|avw|::WIDEN_OP_EXTEND, |avw|::EXT_UNSIGNED_BYTE, 2u8) == 1u64);
+    require_true(|ae|::an_widening_output_span(|avw|::WIDEN_OP_PRODUCT, |avw|::EXT_UNSIGNED_BYTE, 4u8) == 1u64);
+    let all_caps: u32 = 1023u32;
+    require_true(|avw|::widening_instruction_supported(|avw|::WIDEN_OP_ACCUMULATE, |avw|::EXT_SIGNED_HALFWORD, all_caps));
+    require_true(!|avw|::widening_instruction_supported(|avw|::WIDEN_OP_EXTEND, |avw|::EXT_UNSIGNED_BYTE_TO_WORD, all_caps));
+    require_true(|avw|::widening_half_instruction_supported(
+        |avw|::WIDEN_OP_ACCUMULATE,
+        |avw|::EXT_SIGNED_HALFWORD,
+        true,
+        |avw|::CAP_WIDEN_MUL_ADD_I16X4_TO_I32X4
+    ));
+    require_true(!|avw|::widening_half_instruction_supported(|avw|::WIDEN_OP_EXTEND, |avw|::EXT_UNSIGNED_BYTE, true, |avw|::CAP_WIDEN_U8X8_TO_I16X8));
+
+    // 2. Signed i16 loads -> Extend(SignedHalfword) -> MulI32x4 -> Product -> AddU32x4 -> Accumulate + dead Extend/Product compaction.
+    mutable dag: [|avw|::WideningDagNode; 10];
+    mutable live: [bool; 10];
+    mutable pos: [u64; 10];
+
+    // 0: load i16, 1: extend0, 2: load i16, 3: extend2, 4: load i32 acc, 5: mul(1,3), 6: add(5,4)
+    dag[0u64] = make_widening_node(|avw|::NODE_LOAD, 2u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    let r_ld0: |avw|::WideningAppendResult = |ae|::an_widening_load_into(@mutable dag[..], 1u64, true, 2u8, true, 4u8);
+    require_true(r_ld0.ok && r_ld0.new_len == 2u64 && r_ld0.result_idx == 1u64);
+    dag[2u64] = make_widening_node(|avw|::NODE_LOAD, 2u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    let r_ld1: |avw|::WideningAppendResult = |ae|::an_widening_load_into(@mutable dag[..], 3u64, true, 2u8, true, 4u8);
+    require_true(r_ld1.ok && r_ld1.new_len == 4u64 && r_ld1.result_idx == 3u64);
+    dag[4u64] = make_widening_node(|avw|::NODE_LOAD, 4u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    dag[5u64] = make_widening_node(|avw|::NODE_BINARY, 0u8, |avw|::BIN_MUL_I32X4, 1u64, 3u64);
+    dag[6u64] = make_widening_node(|avw|::NODE_BINARY, 0u8, |avw|::BIN_ADD_U32X4, 5u64, 4u64);
+    let sel_mla: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
+        @mutable dag[..],
+        7u64,
+        6u64,
+        4u8,
+        all_caps,
+        true,
+        @mutable live[..],
+        @mutable pos[..]
+    );
+    // Dead extends (1,3) and dead product (5) are compacted; 3 loads + 1 Accumulate remain -> len 4, root 3.
+    require_true(sel_mla.ok && sel_mla.new_len == 4u64 && sel_mla.new_root == 3u64);
+    require_true(dag[3u64].node_kind == |avw|::NODE_WIDENING && dag[3u64].widen_op == |avw|::WIDEN_OP_ACCUMULATE);
+    require_true(dag[3u64].extension == |avw|::EXT_SIGNED_HALFWORD && dag[3u64].in0 == 0u64 && dag[3u64].in1 == 1u64 && dag[3u64].in2 == 2u64);
+
+    // 3. Unsigned byte to word with `allow_fused == false` collapses double extend into `UnsignedByteToWord`.
+    dag[0u64] = make_widening_node(|avw|::NODE_LOAD, 1u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    let r_u8: |avw|::WideningAppendResult = |ae|::an_widening_load_into(@mutable dag[..], 1u64, false, 1u8, true, 4u8);
+    require_true(r_u8.ok && r_u8.new_len == 3u64 && r_u8.result_idx == 2u64);
+    let r_norm: |avw|::WideningAppendResult = |ae|::an_widening_normalize_into(@mutable dag[..], 3u64, 2u64, 8u8, false);
+    require_true(r_norm.ok && r_norm.new_len == 3u64 && r_norm.result_idx == 2u64);
+    let sel_u8: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
+        @mutable dag[..],
+        3u64,
+        2u64,
+        4u8,
+        all_caps,
+        false,
+        @mutable live[..],
+        @mutable pos[..]
+    );
+    require_true(sel_u8.ok && sel_u8.new_len == 2u64 && sel_u8.new_root == 1u64);
+    require_true(dag[1u64].node_kind == |avw|::NODE_WIDENING && dag[1u64].extension == |avw|::EXT_UNSIGNED_BYTE_TO_WORD && dag[1u64].in0 == 0u64);
+
+    // 4. All-live DAG fast path & negative twin: raw unextended narrow load + dead load rejection.
+    dag[0u64] = make_widening_node(|avw|::NODE_LOAD, 4u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    dag[1u64] = make_widening_node(|avw|::NODE_BROADCAST, 0u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    dag[2u64] = make_widening_node(|avw|::NODE_BINARY, 0u8, |avw|::BIN_ADD_U32X4, 0u64, 1u64);
+    let sel_live: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
+        @mutable dag[..],
+        3u64,
+        2u64,
+        4u8,
+        0u32,
+        false,
+        @mutable live[..],
+        @mutable pos[..]
+    );
+    require_true(sel_live.ok && sel_live.new_len == 3u64 && sel_live.new_root == 2u64);
+
+    // Dead load at slot 3 fails closed.
+    dag[3u64] = make_widening_node(|avw|::NODE_LOAD, 4u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    let sel_dead_load: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
+        @mutable dag[..],
+        4u64,
+        2u64,
+        4u8,
+        0u32,
+        false,
+        @mutable live[..],
+        @mutable pos[..]
+    );
+    require_true(!sel_dead_load.ok);
+
+    // Raw narrow load as root fails closed.
+    dag[0u64] = make_widening_node(|avw|::NODE_LOAD, 2u8, |avw|::BIN_OTHER, 0u64, 0u64);
+    let sel_raw: |avw|::WideningSelectResult = |ae|::an_widening_select_into(
+        @mutable dag[..],
+        1u64,
+        0u64,
+        4u8,
+        0u32,
+        false,
+        @mutable live[..],
+        @mutable pos[..]
+    );
+    require_true(!sel_raw.ok);
+}
+
+public machine test_auto_vectorize_saturating_scale_and_clamp()
+    satisfies AutoVectorizeAnalysisTests::run
+    crashes? Trap
+{
+    // 1. Scale parsing and capability checks.
+    require_true(|avs|::saturating_range_bytes(|avs|::RANGE_SIGNED_HALFWORD) == 2u8);
+    require_true(|avs|::saturating_range_bytes(|avs|::RANGE_UNSIGNED_BYTE) == 1u8);
+    require_true(|avs|::saturating_scale_supported(false, 7u32));
+    require_true(!|avs|::saturating_scale_supported(true, 7u32));
+    require_true(|avs|::saturating_scale_supported(true, 31u32));
+
+    let add_ok: |avs|::ScaleInstSpec = |avs|::ScaleInstSpec {
+        kind: |avs|::SCALE_INST_ADDRESS_OFFSET,
+        param: 128u32,
+        src_vreg: 1u32,
+        dst_vreg: 2u32
+    };
+    let ext_ok: |avs|::ScaleInstSpec = |avs|::ScaleInstSpec {
+        kind: |avs|::SCALE_INST_SIGN_EXTEND_I32,
+        param: 0u32,
+        src_vreg: 2u32,
+        dst_vreg: 3u32
+    };
+    let shr_ok: |avs|::ScaleInstSpec = |avs|::ScaleInstSpec {
+        kind: |avs|::SCALE_INST_SHIFT_RIGHT_IMM,
+        param: 8u32,
+        src_vreg: 3u32,
+        dst_vreg: 4u32
+    };
+    let shr_bad: |avs|::ScaleInstSpec = |avs|::ScaleInstSpec {
+        kind: |avs|::SCALE_INST_SHIFT_RIGHT_IMM,
+        param: 32u32,
+        src_vreg: 3u32,
+        dst_vreg: 4u32
+    };
+    let sp_ok: |avs|::ScaleParseResult = |ae|::an_saturating_scale_parse(1u32, @add_ok, @ext_ok, @shr_ok);
+    require_true(sp_ok.ok && sp_ok.bias == 128u32 && sp_ok.shift == 8u8 && sp_ok.result_vreg == 4u32);
+    let sp_bad: |avs|::ScaleParseResult = |ae|::an_saturating_scale_parse(1u32, @add_ok, @ext_ok, @shr_bad);
+    require_true(!sp_bad.ok);
+
+    // 2. Entry constant resolution through CopyI64 chain and clamp proving for UnsignedByte & SignedHalfword.
+    let entry: [|avs|::EntryConstInstSpec; 5] = [
+        |avs|::EntryConstInstSpec {
+            kind: |avs|::ENTRY_CONST_MATERIALIZE_I64,
+            has_def: true,
+            def_vreg: 10u32,
+            src_vreg: 0u32,
+            immediate: 0i64
+        },
+        |avs|::EntryConstInstSpec {
+            kind: |avs|::ENTRY_CONST_MATERIALIZE_I64,
+            has_def: true,
+            def_vreg: 11u32,
+            src_vreg: 0u32,
+            immediate: 255i64
+        },
+        |avs|::EntryConstInstSpec {
+            kind: |avs|::ENTRY_CONST_MATERIALIZE_I64,
+            has_def: true,
+            def_vreg: 12u32,
+            src_vreg: 0u32,
+            immediate: -32768i64
+        },
+        |avs|::EntryConstInstSpec {
+            kind: |avs|::ENTRY_CONST_MATERIALIZE_I64,
+            has_def: true,
+            def_vreg: 13u32,
+            src_vreg: 0u32,
+            immediate: 32767i64
+        },
+        |avs|::EntryConstInstSpec {
+            kind: |avs|::ENTRY_CONST_COPY_I64,
+            has_def: true,
+            def_vreg: 14u32,
+            src_vreg: 13u32,
+            immediate: 0i64
+        }
+    ];
+
+    // UnsignedByte clamp [0, 255] via CompareI64Zero + CompareI64Immediate.
+    let cmp_u8_lo: |avs|::CompareInstSpec = |avs|::CompareInstSpec {
+        kind: |avs|::CMP_KIND_COMPARE_I64_ZERO,
+        left_vreg: 1u32,
+        right_vreg: 0u32,
+        immediate: 0i64
+    };
+    let sel_u8_lo: |avs|::SelectInstSpec = |avs|::SelectInstSpec {
+        is_select_i64: true,
+        condition: |avs|::COND_I64_LT,
+        yes_vreg: 10u32,
+        no_vreg: 1u32,
+        result_vreg: 2u32
+    };
+    let cmp_u8_hi: |avs|::CompareInstSpec = |avs|::CompareInstSpec {
+        kind: |avs|::CMP_KIND_COMPARE_I64_IMM,
+        left_vreg: 2u32,
+        right_vreg: 0u32,
+        immediate: 255i64
+    };
+    let sel_u8_hi: |avs|::SelectInstSpec = |avs|::SelectInstSpec {
+        is_select_i64: true,
+        condition: |avs|::COND_I64_GT,
+        yes_vreg: 11u32,
+        no_vreg: 2u32,
+        result_vreg: 3u32
+    };
+    let c_u8: |avs|::ClampResult = |ae|::an_saturating_clamp(@entry[..], 1u32, @cmp_u8_lo, @sel_u8_lo, @cmp_u8_hi, @sel_u8_hi);
+    require_true(c_u8.ok && c_u8.range == |avs|::RANGE_UNSIGNED_BYTE && c_u8.result_vreg == 3u32);
+
+    // SignedHalfword clamp [-32768, 32767] with reversed compare, inverted select, and copied constant v14 -> v13 (32767).
+    let cmp_i16_hi: |avs|::CompareInstSpec = |avs|::CompareInstSpec {
+        kind: |avs|::CMP_KIND_COMPARE_I64,
+        left_vreg: 14u32,
+        right_vreg: 1u32,
+        immediate: 0i64
+    };
+    let sel_i16_hi: |avs|::SelectInstSpec = |avs|::SelectInstSpec {
+        is_select_i64: true,
+        condition: |avs|::COND_I64_GE,
+        yes_vreg: 1u32,
+        no_vreg: 14u32,
+        result_vreg: 2u32
+    };
+    let cmp_i16_lo: |avs|::CompareInstSpec = |avs|::CompareInstSpec {
+        kind: |avs|::CMP_KIND_COMPARE_I64,
+        left_vreg: 2u32,
+        right_vreg: 12u32,
+        immediate: 0i64
+    };
+    let sel_i16_lo: |avs|::SelectInstSpec = |avs|::SelectInstSpec {
+        is_select_i64: true,
+        condition: |avs|::COND_I64_LE,
+        yes_vreg: 12u32,
+        no_vreg: 2u32,
+        result_vreg: 3u32
+    };
+    let c_i16: |avs|::ClampResult = |ae|::an_saturating_clamp(@entry[..], 1u32, @cmp_i16_hi, @sel_i16_hi, @cmp_i16_lo, @sel_i16_lo);
+    require_true(c_i16.ok && c_i16.range == |avs|::RANGE_SIGNED_HALFWORD && c_i16.result_vreg == 3u32);
+
+    // Negative twin: duplicate lower bounds and unsupported condition both fail closed.
+    let sel_bad_cond: |avs|::SelectInstSpec = |avs|::SelectInstSpec {
+        is_select_i64: true,
+        condition: |avs|::COND_OTHER,
+        yes_vreg: 10u32,
+        no_vreg: 1u32,
+        result_vreg: 2u32
+    };
+    let c_bad_cond: |avs|::ClampResult = |ae|::an_saturating_clamp(@entry[..], 1u32, @cmp_u8_lo, @sel_bad_cond, @cmp_u8_hi, @sel_u8_hi);
+    require_true(!c_bad_cond.ok);
+    let c_dup_lo: |avs|::ClampResult = |ae|::an_saturating_clamp(@entry[..], 1u32, @cmp_u8_lo, @sel_u8_lo, @cmp_i16_lo, @sel_i16_lo);
+    require_true(!c_dup_lo.ok);
+}
+
+public machine test_auto_vectorize_memory_index_cfg_and_pointer_origins()
+    satisfies AutoVectorizeAnalysisTests::run
+    crashes? Trap
+{
+    // 1. CFG predecessor index: None, Single (including duplicate same-block edge), and Multiple.
+    let edges: [|avm|::CfgEdgeSpec; 4] = [
+        |avm|::CfgEdgeSpec { from_block: 0u32, to_block: 1u32 },
+        |avm|::CfgEdgeSpec { from_block: 0u32, to_block: 1u32 },
+        |avm|::CfgEdgeSpec { from_block: 1u32, to_block: 2u32 },
+        |avm|::CfgEdgeSpec { from_block: 3u32, to_block: 2u32 }
+    ];
+    mutable preds: [|avm|::BlockPredState; 4];
+    |ae|::an_build_loop_cfg_predecessors_into(4u64, @edges[..], @mutable preds[..]);
+    require_true(preds[0u64].kind == |avm|::PRED_NONE);
+    require_true(preds[1u64].kind == |avm|::PRED_SINGLE && preds[1u64].single_pred == 0u32);
+    require_true(preds[2u64].kind == |avm|::PRED_MULTIPLE);
+    require_true(preds[3u64].kind == |avm|::PRED_NONE);
+
+    // 2. Pointer origins: structural param -> CopyI64 -> AddressOffset, edge-bound Unknown, and cycle protection.
+    let vreg_inits: [|avm|::VregParamInitSpec; 6] = [
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: true, place_id: 10u32 },
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: false, place_id: 0u32 },
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: false, place_id: 0u32 },
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: false, place_id: 0u32 },
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: false, place_id: 0u32 },
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: false, place_id: 0u32 }
+    ];
+    let defs: [|avm|::PointerDefInstSpec; 4] = [
+        |avm|::PointerDefInstSpec {
+            kind: |avm|::PTR_DEF_COPY_I64,
+            byte_offset: 0u32,
+            src_vreg: 0u32,
+            has_def: true,
+            def_vreg: 1u32
+        },
+        |avm|::PointerDefInstSpec {
+            kind: |avm|::PTR_DEF_ADDRESS_OFFSET,
+            byte_offset: 24u32,
+            src_vreg: 1u32,
+            has_def: true,
+            def_vreg: 2u32
+        },
+        // v3 defined twice -> becomes Unknown.
+        |avm|::PointerDefInstSpec {
+            kind: |avm|::PTR_DEF_COPY_I64,
+            byte_offset: 0u32,
+            src_vreg: 0u32,
+            has_def: true,
+            def_vreg: 3u32
+        },
+        |avm|::PointerDefInstSpec {
+            kind: |avm|::PTR_DEF_COPY_I64,
+            byte_offset: 0u32,
+            src_vreg: 0u32,
+            has_def: true,
+            def_vreg: 3u32
+        }
+    ];
+    let edge_vregs: [u32; 1] = [4u32];
+    mutable origins: [|avm|::PointerOriginEntry; 6];
+    |ae|::an_build_pointer_origins_into(@vreg_inits[..], @defs[..], @edge_vregs[..], @mutable origins[..]);
+    let p_copy: |avm|::ProjectedParamResult = |ae|::an_projected_parameter(@origins[..], 1u32);
+    require_true(p_copy.found && p_copy.place_id == 10u32 && p_copy.byte_offset == 0u32);
+    let p_off: |avm|::ProjectedParamResult = |ae|::an_projected_parameter(@origins[..], 2u32);
+    require_true(p_off.found && p_off.place_id == 10u32 && p_off.byte_offset == 24u32);
+    let p_multi: |avm|::ProjectedParamResult = |ae|::an_projected_parameter(@origins[..], 3u32);
+    require_true(!p_multi.found);
+    let p_edge: |avm|::ProjectedParamResult = |ae|::an_projected_parameter(@origins[..], 4u32);
+    require_true(!p_edge.found);
+
+    // 3. Mixed-width parameter resolution: direct zero-offset projection AND preheader Load64 view descriptor.
+    let params: [|avd|::StructuralParamContract; 1] = [|avd|::StructuralParamContract { place_id: 10u32, access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW, has_type_decl: true, type_shape: |avd|::SHAPE_ELEMENT_VIEW, has_view_access: false, view_access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW }];
+    let entry_insts: [|avm|::PointerDefInstSpec; 1] = [|avm|::PointerDefInstSpec { kind: |avm|::PTR_DEF_LOAD64_ZERO, byte_offset: 0u32, src_vreg: 1u32, has_def: true, def_vreg: 5u32 }];
+    let mw_direct: |avm|::ProjectedParamResult = |ae|::an_mixed_width_parameter(@origins[..], @entry_insts[..], @params[..], |avd|::BASE_PTR_DIRECT, 1u32);
+    require_true(mw_direct.found && mw_direct.place_id == 10u32);
+    let mw_view: |avm|::ProjectedParamResult = |ae|::an_mixed_width_parameter(@origins[..], @entry_insts[..], @params[..], |avd|::BASE_PTR_DIRECT, 5u32);
+    require_true(mw_view.found && mw_view.place_id == 10u32);
+    // Negative twin: non-Direct base does not use the preheader Load64 fallback, and non-zero offset projection fails.
+    let mw_field_fail: |avm|::ProjectedParamResult = |ae|::an_mixed_width_parameter(@origins[..], @entry_insts[..], @params[..], |avd|::BASE_PTR_FIELD, 5u32);
+    require_true(!mw_field_fail.found);
+    let mw_offset_fail: |avm|::ProjectedParamResult = |ae|::an_mixed_width_parameter(@origins[..], @entry_insts[..], @params[..], |avd|::BASE_PTR_DIRECT, 2u32);
+    require_true(!mw_offset_fail.found);
+
+    // 4. First-wins dense access_by_inst table.
+    let acc_rows: [|avm|::AccessRowInstSpec; 3] = [
+        |avm|::AccessRowInstSpec { inst_id: 2u32 },
+        |avm|::AccessRowInstSpec { inst_id: 0u32 },
+        |avm|::AccessRowInstSpec { inst_id: 2u32 }
+    ];
+    mutable acc_tbl: [u32; 4];
+    |ae|::an_build_access_by_inst_into(4u64, @acc_rows[..], @mutable acc_tbl[..]);
+    require_true(acc_tbl[0u64] == 1u32 && acc_tbl[1u64] == |avm|::NO_ACCESS_INDEX && acc_tbl[2u64] == 0u32 && acc_tbl[3u64] == |avm|::NO_ACCESS_INDEX);
+}
+
+public machine test_auto_vectorize_reduction_recurrence_and_finish()
+    satisfies AutoVectorizeAnalysisTests::run
+    crashes? Trap
+{
+    // 1. ForwardedBases header reload parsing & structural transport preservation.
+    let pairs: [|avr|::ForwardedHeaderPair; 2] = [
+        |avr|::ForwardedHeaderPair {
+            is_param_frame_addr_zero: true,
+            slot_id: 7u32,
+            addr_def_vreg: 20u32,
+            is_load64_zero: true,
+            load_src_vreg: 20u32,
+            load_dst_vreg: 21u32,
+            has_obligations_or_unclaimed_work: false
+        },
+        |avr|::ForwardedHeaderPair {
+            is_param_frame_addr_zero: false,
+            slot_id: 0u32,
+            addr_def_vreg: 0u32,
+            is_load64_zero: false,
+            load_src_vreg: 0u32,
+            load_dst_vreg: 0u32,
+            has_obligations_or_unclaimed_work: false
+        }
+    ];
+    mutable slots: [|avr|::ForwardedBaseSlot; 4];
+    let f_res: |avr|::ForwardedParseResult = |ae|::an_parse_forwarded_bases_into(@pairs[..], @mutable slots[..]);
+    require_true(f_res.ok && f_res.slot_count == 1u64 && f_res.instruction_count == 2u64);
+    require_true(|avr|::forwarded_bases_preserves(@slots[..], f_res.slot_count, |avr|::STRUCT_TRANSPORT_UNUSED, true, 0u32, 0u32));
+    require_true(|avr|::forwarded_bases_preserves(@slots[..], f_res.slot_count, |avr|::STRUCT_TRANSPORT_REG_ADDR_ZERO, true, 7u32, 21u32));
+    require_true(!|avr|::forwarded_bases_preserves(@slots[..], f_res.slot_count, |avr|::STRUCT_TRANSPORT_REG_ADDR_ZERO, true, 7u32, 22u32));
+
+    // 2. Reduction recurrence recognition: carried accumulator v1 updated via WrappingAddI64(v1, v4) -> SignExtendI32 -> CopyI64.
+    //    Also carries an invariant copied parameter v2 -> v6 (copied back to v2), which must be ignored!
+    let bindings: [|avr|::EdgeRegBinding; 3] = [
+        |avr|::EdgeRegBinding { is_register_transport: true, parameter: 0u32, argument: 5u32 },
+        |avr|::EdgeRegBinding { is_register_transport: true, parameter: 2u32, argument: 6u32 },
+        |avr|::EdgeRegBinding { is_register_transport: true, parameter: 1u32, argument: 9u32 }
+    ];
+    let body: [|avr|::ReductionBodyInst; 4] = [
+        |avr|::ReductionBodyInst {
+            inst_id: 10u32,
+            kind: |avr|::RED_INST_COPY_I64,
+            work_only_claimed: true,
+            has_obligations: false,
+            has_def: true,
+            def_vreg: 6u32,
+            in0_vreg: 2u32,
+            has_in1: false,
+            in1_vreg: 0u32
+        },
+        |avr|::ReductionBodyInst {
+            inst_id: 11u32,
+            kind: |avr|::RED_INST_WRAPPING_ADD_I64,
+            work_only_claimed: true,
+            has_obligations: false,
+            has_def: true,
+            def_vreg: 7u32,
+            in0_vreg: 1u32,
+            has_in1: true,
+            in1_vreg: 4u32
+        },
+        |avr|::ReductionBodyInst {
+            inst_id: 12u32,
+            kind: |avr|::RED_INST_SIGN_EXTEND_I32,
+            work_only_claimed: true,
+            has_obligations: false,
+            has_def: true,
+            def_vreg: 8u32,
+            in0_vreg: 7u32,
+            has_in1: false,
+            in1_vreg: 0u32
+        },
+        |avr|::ReductionBodyInst {
+            inst_id: 13u32,
+            kind: |avr|::RED_INST_COPY_I64,
+            work_only_claimed: true,
+            has_obligations: false,
+            has_def: true,
+            def_vreg: 9u32,
+            in0_vreg: 8u32,
+            has_in1: false,
+            in1_vreg: 0u32
+        }
+    ];
+    mutable originals: [u32; 16];
+    let rec_ok: |avr|::RecurrenceResult = |ae|::an_recognize_reduction_recurrence_with_scratch(
+        false,
+        @bindings[..],
+        @body[..],
+        0u32,
+        true,
+        3u32,
+        true,
+        true,
+        16u64,
+        @mutable originals[..]
+    );
+    require_true(rec_ok.found && rec_ok.accumulator == 1u32 && rec_ok.update_inst_id == 11u32 && rec_ok.term_vreg == 4u32 && rec_ok.normalize_kind == |avr|::NORM_SIGN_EXTEND_I32);
+
+    // Negative twin: boundary settlement or unsigned sign-mismatch fails closed.
+    let rec_boundary: |avr|::RecurrenceResult = |ae|::an_recognize_reduction_recurrence_with_scratch(
+        true,
+        @bindings[..],
+        @body[..],
+        0u32,
+        false,
+        0u32,
+        true,
+        true,
+        16u64,
+        @mutable originals[..]
+    );
+    require_true(!rec_boundary.found);
+    let rec_wrong_norm: |avr|::RecurrenceResult = |ae|::an_recognize_reduction_recurrence_with_scratch(
+        false,
+        @bindings[..],
+        @body[..],
+        0u32,
+        false,
+        0u32,
+        true,
+        false,
+        16u64,
+        @mutable originals[..]
+    );
+    require_true(!rec_wrong_norm.found);
+
+    // 3. `finish_reduction_into`: terminal MulI32x4 -> MLA pop, missing FMA key rejection, and header base-def conflict rejection.
+    let dag: [|avr|::ReductionDagNodeSpec; 3] = [
+        |avr|::ReductionDagNodeSpec {
+            kind: |avr|::RED_NODE_LOAD,
+            base_root_vreg: 10u32,
+            lhs: 0u64,
+            rhs: 0u64
+        },
+        |avr|::ReductionDagNodeSpec {
+            kind: |avr|::RED_NODE_LOAD,
+            base_root_vreg: 11u32,
+            lhs: 0u64,
+            rhs: 0u64
+        },
+        |avr|::ReductionDagNodeSpec {
+            kind: |avr|::RED_NODE_MUL_I32X4,
+            base_root_vreg: 0u32,
+            lhs: 0u64,
+            rhs: 1u64
+        }
+    ];
+    let h_ok: [|avr|::HeaderDefSpec; 1] = [|avr|::HeaderDefSpec { position: 0u64, def_vreg: 10u32 }];
+    let h_conflict: [|avr|::HeaderDefSpec; 1] = [|avr|::HeaderDefSpec { position: 2u64, def_vreg: 10u32 }];
+    let fin_no_fma: |avr|::ReductionFinishResult = |ae|::an_finish_reduction_into(@dag[..], 3u64, 2u64, 7u32, @h_ok[..], 2u64, 1u32);
+    require_true(!fin_no_fma.ok && fin_no_fma.new_dag_len == 3u64);
+    let fin_ok: |avr|::ReductionFinishResult = |ae|::an_finish_reduction_into(@dag[..], 3u64, 2u64, 15u32, @h_ok[..], 2u64, 1u32);
+    require_true(fin_ok.ok && fin_ok.input_idx == 0u64 && fin_ok.has_multiplier && fin_ok.multiplier_idx == 1u64 && fin_ok.new_dag_len == 2u64);
+    let fin_conflict: |avr|::ReductionFinishResult = |ae|::an_finish_reduction_into(@dag[..], 3u64, 2u64, 15u32, @h_conflict[..], 2u64, 1u32);
+    require_true(!fin_conflict.ok && fin_conflict.new_dag_len == 3u64);
+}
+
+public machine test_auto_vectorize_abs_diff_expression_and_accumulate()
+    satisfies AutoVectorizeAnalysisTests::run
+    crashes? Trap
+{
+    // 1. Operation::new mapping across ordered & wrapped lane widths.
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_UNSIGNED, 1u8) == |ava|::ABS_OP_U8X16);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_UNSIGNED, 2u8) == |ava|::ABS_OP_U16X8);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_SIGNED, 2u8) == |ava|::ABS_OP_SIGNED_HALFWORDS);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_UNSIGNED, 4u8) == |ava|::ABS_OP_U32X4);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_SIGNED, 4u8) == |ava|::ABS_OP_I32X4);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_WRAPPED, 2u8) == |ava|::ABS_OP_WRAPPED_HALFWORDS);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_WRAPPED, 4u8) == |ava|::ABS_OP_WRAPPED_WORDS);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_SIGNED, 1u8) == |ava|::ABS_OP_NONE);
+    require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_WRAPPED, 1u8) == |ava|::ABS_OP_NONE);
+
+    // 2. Ordered subtraction select (mirroring `expression::tests::ordered_subtractions_must_use_the_compared_operands_and_order`).
+    let ext_s16: |ava|::AbsExtension = |ava|::AbsExtension { bits: 16u8, signed: true };
+    let ext_u16: |ava|::AbsExtension = |ava|::AbsExtension { bits: 16u8, signed: false };
+    let ext_s8: |ava|::AbsExtension = |ava|::AbsExtension { bits: 8u8, signed: true };
+    let left: |ava|::AbsDiffValue = |ava|::abs_val_input(0u8, @ext_s16);
+    let right: |ava|::AbsDiffValue = |ava|::abs_val_input(1u8, @ext_s16);
+    let fwd: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@left, @right);
+    let rev: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@right, @left);
+    let zero: |ava|::AbsDiffValue = |ava|::abs_val_zero();
+
+    let sel_ge: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_GE, @left, @right, @fwd, @rev, @ext_s16);
+    require_true(sel_ge.kind == |ava|::VAL_MAGNITUDE && sel_ge.diff_form == |ava|::DIFF_ORDERED_SIGNED && sel_ge.ext0.bits == 64u8);
+    let sel_lt_inv: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LT, @left, @right, @rev, @fwd, @ext_s16);
+    require_true(sel_lt_inv.kind == |ava|::VAL_MAGNITUDE && sel_lt_inv.diff_form == |ava|::DIFF_ORDERED_SIGNED);
+    let sel_swap: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LE, @right, @left, @fwd, @rev, @ext_s16);
+    require_true(sel_swap.kind == |ava|::VAL_MAGNITUDE && sel_swap.diff_form == |ava|::DIFF_ORDERED_SIGNED);
+    // Negative twins: reversed select, duplicate branches, unsigned compare on signed input.
+    require_true(|ae|::an_abs_diff_select(|ava|::ABS_COND_I64_GE, @left, @right, @rev, @fwd, @ext_s16).kind == |ava|::VAL_NONE);
+    require_true(|ae|::an_abs_diff_select(|ava|::ABS_COND_I64_GE, @left, @right, @fwd, @fwd, @ext_s16).kind == |ava|::VAL_NONE);
+    require_true(|ae|::an_abs_diff_select(|ava|::ABS_COND_U64_GT, @left, @right, @fwd, @rev, @ext_s16).kind == |ava|::VAL_NONE);
+
+    // 3. Sign test & narrow `-32768` negation guard (mirroring `sign_test_uses_the_effective_input_extension_and_the_actual_subtraction_width`).
+    let neg_full: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@zero, @fwd);
+    let sel_sign_full: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LT, @fwd, @zero, @neg_full, @fwd, @ext_s16);
+    require_true(sel_sign_full.kind == |ava|::VAL_MAGNITUDE && sel_sign_full.diff_form == |ava|::DIFF_ORDERED_SIGNED && sel_sign_full.ext0.bits == 64u8);
+
+    let left_u: |ava|::AbsDiffValue = |ava|::abs_val_extend(@left, @ext_u16, 16u8);
+    let right_u: |ava|::AbsDiffValue = |ava|::abs_val_extend(@right, @ext_u16, 16u8);
+    let delta_u: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@left_u, @right_u);
+    let neg_u: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@zero, @delta_u);
+    let sel_sign_u: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LT, @delta_u, @zero, @neg_u, @delta_u, @ext_s16);
+    require_true(sel_sign_u.kind == |ava|::VAL_MAGNITUDE && sel_sign_u.diff_form == |ava|::DIFF_ORDERED_UNSIGNED);
+
+    let narrow: |ava|::AbsDiffValue = |ava|::abs_val_extend(@fwd, @ext_s16, 16u8);
+    let neg_narrow_raw: |ava|::AbsDiffValue = |ava|::abs_val_subtract(@zero, @narrow);
+    require_true(|ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LT, @narrow, @zero, @neg_narrow_raw, @narrow, @ext_s16).kind == |ava|::VAL_NONE);
+    let neg_narrow_ext: |ava|::AbsDiffValue = |ava|::abs_val_extend(@neg_narrow_raw, @ext_s16, 16u8);
+    let sel_wrapped: |ava|::AbsDiffValue = |ae|::an_abs_diff_select(|ava|::ABS_COND_I64_LT, @narrow, @zero, @neg_narrow_ext, @narrow, @ext_s16);
+    require_true(sel_wrapped.kind == |ava|::VAL_MAGNITUDE && sel_wrapped.diff_form == |ava|::DIFF_WRAPPED && sel_wrapped.ext0.bits == 16u8);
+    require_true(|ava|::abs_val_extend(@fwd, @ext_s8, 16u8).kind == |ava|::VAL_NONE);
+
+    // 4. `accumulate::plan` for x86 vs aarch64.
+    let all_caps: u32 = 63u32;
+    let p_arm_u8: |ava|::AbsAccumulatePlanResult = |ae|::an_abs_diff_accumulate_plan(5u32, 1u8, false, true, all_caps, false);
+    require_true(p_arm_u8.ok && p_arm_u8.accumulator == 5u32 && p_arm_u8.normalize_signed);
+    require_true(!|ae|::an_abs_diff_accumulate_plan(5u32, 1u8, true, true, all_caps, false).ok);
+    require_true(!|ae|::an_abs_diff_accumulate_plan(5u32, 2u8, false, false, all_caps, true).ok);
+    require_true(|ae|::an_abs_diff_accumulate_plan(5u32, 4u8, true, false, 7u32, true).ok);
+    require_true(|ava|::BYTE_BATCH == 2048u64);
+}
+
+machine make_map_unroll_demand(
+    peak_vectors: u16,
+    live_gprs: u16
+) -> |avu|::UnrollDemand {
+    |avu|::UnrollDemand {
+        x86: false,
+        wide: false,
+        loads: 2u32,
+        half_loads: 0u32,
+        quarter_loads: 0u32,
+        shared_extensions: 0u32,
+        reused_addresses: 0u32,
+        arithmetic: 2u32,
+        arithmetic_q4: 2u32,
+        has_reduction: false,
+        reduction: |sc|::op_cost(0u32, 0u16),
+        invariant_vectors: 1u16,
+        peak_vectors: peak_vectors,
+        live_gprs: live_gprs,
+        register_cutoff: false
+    }
+}
+
+public machine test_auto_vectorize_unroll_cost_and_x86_plan()
+    satisfies AutoVectorizeAnalysisTests::run
+    crashes? Trap
+{
+    let m4: |sc|::SimdProfile = |sc|::simd_profile_apple_m4();
+    let d_base: |avu|::UnrollDemand = make_map_unroll_demand(2u16, 6u16);
+
+    // 1. Exact `Demand::cost` quarter-cycle scores mirroring `unroll::tests::compare_equal_work_before_charging_spills_and_breaking_ties`.
+    let l_1: |avu|::UnrollLayout = |avu|::UnrollLayout { vectors: 1u32, paired: false };
+    let l_2u: |avu|::UnrollLayout = |avu|::UnrollLayout { vectors: 2u32, paired: false };
+    let l_2p: |avu|::UnrollLayout = |avu|::UnrollLayout { vectors: 2u32, paired: true };
+    let l_4u: |avu|::UnrollLayout = |avu|::UnrollLayout { vectors: 4u32, paired: false };
+    let l_4p: |avu|::UnrollLayout = |avu|::UnrollLayout { vectors: 4u32, paired: true };
+    require_true(|ae|::an_unroll_demand_cost(@m4, @d_base, @l_1).cycles_q4 == 4u32);
+    require_true(|ae|::an_unroll_demand_cost(@m4, @d_base, @l_2u).cycles_q4 == 7u32);
+    require_true(|ae|::an_unroll_demand_cost(@m4, @d_base, @l_2p).cycles_q4 == 6u32);
+    require_true(|ae|::an_unroll_demand_cost(@m4, @d_base, @l_4u).cycles_q4 == 12u32);
+    require_true(|ae|::an_unroll_demand_cost(@m4, @d_base, @l_4p).cycles_q4 == 12u32);
+
+    // 2. `select` layout choices under trip bounds, pairing, vector spill pressure, and GPR spill pressure.
+    let c_1: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_base, 1u64, true);
+    require_true(c_1.vectors == 1u32 && !c_1.paired);
+    let c_3: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_base, 3u64, true);
+    require_true(c_3.vectors == 2u32 && c_3.paired);
+    let c_64p: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_base, 64u64, true);
+    require_true(c_64p.vectors == 4u32 && c_64p.paired);
+    let c_64u: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_base, 64u64, false);
+    require_true(c_64u.vectors == 4u32 && !c_64u.paired);
+
+    let d_peak6: |avu|::UnrollDemand = make_map_unroll_demand(6u16, 6u16);
+    let c_p6: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_peak6, 64u64, true);
+    require_true(c_p6.vectors == 2u32 && c_p6.paired);
+    let d_peak12: |avu|::UnrollDemand = make_map_unroll_demand(12u16, 6u16);
+    let c_p12: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_peak12, 64u64, true);
+    require_true(c_p12.vectors == 1u32 && !c_p12.paired);
+    let d_gpr24: |avu|::UnrollDemand = make_map_unroll_demand(2u16, 24u16);
+    require_true(|ae|::an_unroll_select_layout(@m4, @d_gpr24, 64u64, true).vectors == 1u32);
+
+    // 3. Reduction equal-work pricing (`dot`: 2 loads, M4 MLA -> 48, 24, 12 q4 for 4 vectors).
+    let d_dot: |avu|::UnrollDemand = |avu|::UnrollDemand {
+        x86: false,
+        wide: false,
+        loads: 2u32,
+        half_loads: 0u32,
+        quarter_loads: 0u32,
+        shared_extensions: 0u32,
+        reused_addresses: 0u32,
+        arithmetic: 1u32,
+        arithmetic_q4: 1u32,
+        has_reduction: true,
+        reduction: |sc|::m4_vector_mla(),
+        invariant_vectors: 0u16,
+        peak_vectors: 2u16,
+        live_gprs: 7u16,
+        register_cutoff: true
+    };
+    let dot_1: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_dot, 1u64, true);
+    let dot_2: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_dot, 2u64, true);
+    let dot_4: |avu|::UnrollLayout = |ae|::an_unroll_select_layout(@m4, @d_dot, 4u64, true);
+    require_true(dot_1.vectors == 1u32 && |ae|::an_unroll_demand_cost(@m4, @d_dot, @dot_1).cycles_q4 == 12u32);
+    require_true(dot_2.vectors == 2u32 && |ae|::an_unroll_demand_cost(@m4, @d_dot, @dot_2).cycles_q4 == 12u32);
+    require_true(dot_4.vectors == 4u32 && |ae|::an_unroll_demand_cost(@m4, @d_dot, @dot_4).cycles_q4 == 12u32);
+
+    // 4. `x86_select_width_plan`: AVX2 256-bit, short constant bound fallback to 128-bit, and missing SSE4.1 rejection.
+    let x86_avx2: |avu|::X86PlanInput = |avu|::X86PlanInput {
+        features: |avu|::X86_FEAT_SSSE3 | |avu|::X86_FEAT_SSE4_1 | |avu|::X86_FEAT_AVX2,
+        needs_sse4_1: true,
+        needs_ssse3: false,
+        has_f32_splat: true,
+        widening: false,
+        has_narrow: false,
+        narrow_is_wrapping: false,
+        narrow_has_shift: false,
+        has_reduce: false,
+        has_const_limit: true,
+        const_limit: 16u64,
+        vector_lanes_128: 4u64,
+        has_widen_load64_zext: true,
+        has_narrow_shift_keys: true,
+        has_avx2_core_keys: true,
+        has_avx2_splat_f32x8: true,
+        has_avx2_reduce_keys: true,
+        has_avx2_extract_128: true,
+        has_sse_128_core_keys: true,
+        has_sse_128_reduce_keys: true
+    };
+    require_true(|ae|::an_x86_select_width_plan(@x86_avx2) == |avu|::X86_PLAN_256);
+
+    let x86_short: |avu|::X86PlanInput = |avu|::X86PlanInput {
+        features: |avu|::X86_FEAT_SSE4_1 | |avu|::X86_FEAT_AVX2,
+        needs_sse4_1: true,
+        needs_ssse3: false,
+        has_f32_splat: false,
+        widening: false,
+        has_narrow: false,
+        narrow_is_wrapping: false,
+        narrow_has_shift: false,
+        has_reduce: false,
+        has_const_limit: true,
+        const_limit: 4u64,
+        vector_lanes_128: 4u64,
+        has_widen_load64_zext: true,
+        has_narrow_shift_keys: true,
+        has_avx2_core_keys: true,
+        has_avx2_splat_f32x8: true,
+        has_avx2_reduce_keys: true,
+        has_avx2_extract_128: true,
+        has_sse_128_core_keys: true,
+        has_sse_128_reduce_keys: true
+    };
+    require_true(|ae|::an_x86_select_width_plan(@x86_short) == |avu|::X86_PLAN_128);
+
+    let x86_no_sse41: |avu|::X86PlanInput = |avu|::X86PlanInput {
+        features: |avu|::X86_FEAT_SSSE3,
+        needs_sse4_1: true,
+        needs_ssse3: false,
+        has_f32_splat: false,
+        widening: false,
+        has_narrow: false,
+        narrow_is_wrapping: false,
+        narrow_has_shift: false,
+        has_reduce: false,
+        has_const_limit: false,
+        const_limit: 0u64,
+        vector_lanes_128: 4u64,
+        has_widen_load64_zext: true,
+        has_narrow_shift_keys: true,
+        has_avx2_core_keys: true,
+        has_avx2_splat_f32x8: true,
+        has_avx2_reduce_keys: true,
+        has_avx2_extract_128: true,
+        has_sse_128_core_keys: true,
+        has_sse_128_reduce_keys: true
+    };
+    require_true(|ae|::an_x86_select_width_plan(@x86_no_sse41) == |avu|::X86_PLAN_REJECT);
+}
+
+public machine test_auto_vectorize_model_ops_bases_and_last_uses()
+    satisfies AutoVectorizeAnalysisTests::run
+    crashes? Trap
+{
+    // 1. ElementDomain helpers.
+    let u8_dom: |avmod|::ElementDomainSpec = |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 1u8 };
+    let i16_dom: |avmod|::ElementDomainSpec = |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 2u8 };
+    let f32_dom: |avmod|::ElementDomainSpec = |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_FLOAT32, elem_size: 0u8 };
+    require_true(|avmod|::element_domain_vector_lanes(u8_dom) == 16u64 && |avmod|::element_domain_index_shift(u8_dom) == 0u8);
+    require_true(|avmod|::element_domain_vector_lanes(i16_dom) == 8u64 && |avmod|::element_domain_index_shift(i16_dom) == 1u8);
+    require_true(|avmod|::element_domain_elem_size(f32_dom) == 4u8 && |avmod|::element_domain_vector_lanes(f32_dom) == 4u64 && |avmod|::element_domain_index_shift(f32_dom) == 2u8);
+
+    // 2. VectorBinaryOp::integer mapping via facade entrypoint.
+    require_true(|ae|::an_vector_binary_op_integer(|avmod|::SCALAR_KIND_WRAPPING_ADD, 1u8) == |avmod|::VEC_BINOP_ADD_U8X16);
+    require_true(|ae|::an_vector_binary_op_integer(|avmod|::SCALAR_KIND_EXACT_MUL, 1u8) == |avmod|::VEC_BINOP_NONE);
+    require_true(|ae|::an_vector_binary_op_integer(|avmod|::SCALAR_KIND_WRAPPING_MUL, 2u8) == |avmod|::VEC_BINOP_MUL_I16X8);
+    require_true(|ae|::an_vector_binary_op_integer(|avmod|::SCALAR_KIND_BITWISE_XOR, 2u8) == |avmod|::VEC_BINOP_BITXOR_U8X16);
+    require_true(|ae|::an_vector_binary_op_integer(|avmod|::SCALAR_KIND_BITWISE_XOR, 4u8) == |avmod|::VEC_BINOP_BITXOR_U32X4);
+
+    // 3. BasePointerSource indexed_field and sib_displacement.
+    let direct: |avmod|::BasePointerSourceSpec = |avmod|::BasePointerSourceSpec {
+        root_vreg: 3u32,
+        byte_offset: 0u32,
+        kind: |avmod|::BASE_PTR_DIRECT
+    };
+    let same: |avmod|::IndexedFieldResult = |ae|::an_base_ptr_indexed_field(direct, 0i32);
+    require_true(same.valid && same.base.kind == |avmod|::BASE_PTR_DIRECT);
+    let neg: |avmod|::IndexedFieldResult = |ae|::an_base_ptr_indexed_field(direct, -4i32);
+    require_true(!neg.valid);
+    let field_res: |avmod|::IndexedFieldResult = |ae|::an_base_ptr_indexed_field(direct, 16i32);
+    require_true(field_res.valid && field_res.base.kind == |avmod|::BASE_PTR_FIELD && field_res.base.byte_offset == 16u32);
+    require_true(|avmod|::base_ptr_root_vreg(field_res.base) == 3u32);
+    require_true(|ae|::an_base_ptr_sib_displacement(field_res.base) == 16i32);
+    let nested: |avmod|::IndexedFieldResult = |ae|::an_base_ptr_indexed_field(field_res.base, 4i32);
+    require_true(!nested.valid);
+    let max_sib: |avmod|::BasePointerSourceSpec = |avmod|::BasePointerSourceSpec {
+        root_vreg: 3u32,
+        byte_offset: |avmod|::MAX_SIB_BASE_OFFSET,
+        kind: |avmod|::BASE_PTR_FIELD
+    };
+    let over_sib: |avmod|::BasePointerSourceSpec = |avmod|::BasePointerSourceSpec {
+        root_vreg: 3u32,
+        byte_offset: |avmod|::MAX_SIB_BASE_OFFSET + 1u32,
+        kind: |avmod|::BASE_PTR_FIELD
+    };
+    require_true(|ae|::an_base_ptr_sib_displacement(max_sib) == 2147483551i32);
+    require_true(|ae|::an_base_ptr_sib_displacement(over_sib) == 0i32);
+    require_true(|avmod|::narrow_store_is_byte(|avmod|::NARROW_CONV_SAT_U8));
+    require_true(!|avmod|::narrow_store_is_byte(|avmod|::NARROW_CONV_SAT_I16));
+
+    // 4. LoopIsa::for_target.
+    require_true(|ae|::an_loop_isa_for_target(|avmod|::TARGET_PROFILE_MACOS_ARM64) == |avmod|::LOOP_ISA_NEON);
+    require_true(|ae|::an_loop_isa_for_target(|avmod|::TARGET_PROFILE_LINUX_X64) == |avmod|::LOOP_ISA_X86);
+    require_true(|ae|::an_loop_isa_for_target(|avmod|::TARGET_PROFILE_LINUX_RISCV64) == |avmod|::LOOP_ISA_UNAVAILABLE);
+    require_true(|ae|::an_loop_isa_for_target(|avmod|::TARGET_PROFILE_NONE) == |avmod|::LOOP_ISA_UNAVAILABLE);
+
+    // 5. can_repeat_stores and last_uses on store vs self-read vs reduction with multiplier.
+    mutable dag: [|avmod|::VecDagNodeSpec; 3] = [
+        |avmod|::VecDagNodeSpec {
+            place_id: 1u32,
+            lhs: 0u64,
+            rhs: 0u64,
+            kind: |avmod|::DAG_NODE_LOAD,
+            operand_count: 0u8
+        },
+        |avmod|::VecDagNodeSpec {
+            place_id: 0u32,
+            lhs: 0u64,
+            rhs: 0u64,
+            kind: |avmod|::DAG_NODE_BROADCAST,
+            operand_count: 0u8
+        },
+        |avmod|::VecDagNodeSpec {
+            place_id: 0u32,
+            lhs: 0u64,
+            rhs: 1u64,
+            kind: |avmod|::DAG_NODE_BINARY,
+            operand_count: 2u8
+        }
+    ];
+    let store_out: |avmod|::LoopOutputSpec = |avmod|::LoopOutputSpec {
+        store_place: 2u32,
+        multiplier: 0u64,
+        kind: |avmod|::LOOP_OUTPUT_STORE,
+        has_multiplier: false
+    };
+    require_true(|ae|::an_vectorizable_loop_can_repeat_stores(store_out, @dag[..], 3u64));
+    mutable last_uses: [u64; 3] = [0u64, 0u64, 0u64];
+    let len1: u64 = |ae|::an_vectorizable_loop_last_uses_into(@dag[..], 3u64, 2u64, store_out, @mutable last_uses[..]);
+    require_true(len1 == 3u64 && last_uses[0u64] == 2u64 && last_uses[1u64] == 2u64 && last_uses[2u64] == 3u64);
+
+    // Reading the written store place forbids repeat stores.
+    dag[0u64] = |avmod|::VecDagNodeSpec {
+        place_id: 2u32,
+        lhs: 0u64,
+        rhs: 0u64,
+        kind: |avmod|::DAG_NODE_LOAD,
+        operand_count: 0u8
+    };
+    require_true(!|ae|::an_vectorizable_loop_can_repeat_stores(store_out, @dag[..], 3u64));
+
+    // Reduction with multiplier extends multiplier's last_use to dag_len.
+    let red_out: |avmod|::LoopOutputSpec = |avmod|::LoopOutputSpec {
+        store_place: 0u32,
+        multiplier: 1u64,
+        kind: |avmod|::LOOP_OUTPUT_REDUCE,
+        has_multiplier: true
+    };
+    require_true(!|ae|::an_vectorizable_loop_can_repeat_stores(red_out, @dag[..], 3u64));
+    let len2: u64 = |ae|::an_vectorizable_loop_last_uses_into(@dag[..], 3u64, 2u64, red_out, @mutable last_uses[..]);
+    require_true(len2 == 3u64 && last_uses[0u64] == 2u64 && last_uses[1u64] == 3u64 && last_uses[2u64] == 3u64);
+}

@@ -1,7 +1,7 @@
 // Physical register write traversal and bounded work-usage accounting for callee-saved preservation.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/register_writes/{error.rs,state.rs,work.rs}` 1:1.
 
-use work_accounting.omg as wa;
+use dataflow/work_accounting.omg as wa;
 
 public const RW_OK: u32 = 0u32;
 public const RW_ERR_HOME_ROSTER_MISMATCH: u32 = 1u32;

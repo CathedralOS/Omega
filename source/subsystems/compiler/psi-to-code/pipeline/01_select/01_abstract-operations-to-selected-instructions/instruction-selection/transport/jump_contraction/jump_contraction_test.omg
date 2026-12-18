@@ -1,4 +1,4 @@
-use {selected_analyses_dataflow}/reachability.omg;
+use {selected_analyses_dataflow}/dataflow/reachability.omg;
 use boolean_branch_fusion.omg as bbf;
 use forward_fixed_views.omg as ffv;
 use jump_contraction.omg as jc;
