@@ -63,7 +63,7 @@ machine OmegaScalarCompiler::scan_signed_bound_literal(
 // can be emitted.
 machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[u8], state_index: i32, expression: i32) {
     let kind: i32 = self.state_types[state_index];
-    transition ((kind == 8) || (kind == 32) || (kind == 64) || (omega_signed_width(kind) > 0) ||
+    transition ((kind == 2) || (kind == 8) || (kind == 32) || (kind == 64) || (omega_signed_width(kind) > 0) ||
             ((kind >= 100000) && (kind < 104096))) &&
         (state_index >= 0) && (state_index < self.program_state_count()) {
         true -> authored(kind)
@@ -179,7 +179,7 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         transition path {
             OmegaResultFieldPath::Direct{field} -> record_field_leaf(row, field)
             OmegaResultFieldPath::Nested{outer, inner} -> nested_field_leaf(row, outer, inner)
-            _ -> {}
+            _ -> record_param_field_pair_op(row)
         }
     }
     machine nested_field_leaf(row: OmegaBinaryExpressionSyntax, outer: i32, inner: i32) {
@@ -212,8 +212,46 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         }
     }
     machine scalar_leaf(kind: i32, row: OmegaBinaryExpressionSyntax) {
-        transition self.is_result_binding(source, row.left) {
-            1 -> dispatch_kind(kind, row)
+        transition (kind != 2) && (self.is_result_binding(source, row.left) == 1) {
+            true -> dispatch_kind(kind, row)
+            _ -> record_param_field_pair_op(row)
+        }
+    }
+    machine record_param_field_pair_op(row: OmegaBinaryExpressionSyntax) {
+        transition self.result_field_bound_total < 4096 {
+            true -> record_param_field_pair_dir(row)
+            _ -> {}
+        }
+    }
+    machine record_param_field_pair_dir(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> record_param_field_pair(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> record_param_field_pair(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> record_param_field_pair(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::Greater -> record_param_field_pair(row.right, row.left, 1)
+            _ -> {}
+        }
+    }
+    machine record_param_field_pair(left_expr: i32, right_expr: i32, strict: i32) {
+        transition (self.check_place(source, state_index, 0, left_expr, 0) == 1) &&
+            (self.check_place(source, state_index, 0, right_expr, 0) == 1) {
+            true -> record_param_field_pair_check(left_expr, right_expr, strict,
+                self.place_roots[left_expr], self.place_roots[right_expr])
+            _ -> {}
+        }
+    }
+    machine record_param_field_pair_check(left_expr: i32, right_expr: i32, strict: i32, lroot: i32, rroot: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let end_slot: i32 = first + self.state_parameter_count(state_index);
+        transition (lroot == rroot) && (lroot >= first) && (lroot < end_slot) &&
+            (self.place_indirect[left_expr] == 1) && (self.place_indirect[right_expr] == 1) &&
+            (self.place_fields[left_expr] >= 0) && (self.place_fields[right_expr] >= 0) &&
+            (self.parameter_types[lroot] >= 500000) && (self.parameter_types[lroot] < 504096) &&
+            (omega_slice_element(self.parameter_types[lroot]) == 0) &&
+            (self.place_types[left_expr] == self.place_types[right_expr]) &&
+            (omega_unsigned_width(self.place_types[left_expr]) > 0) {
+            true -> push_nested_field_bound(self.place_fields[left_expr], self.place_fields[right_expr],
+                lroot - first, 13, strict)
             _ -> {}
         }
     }
@@ -1197,7 +1235,10 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
     }
     machine field_bound_check(outer: i32, field: i32, param_or_max: i32, mode: i32, strict: i32, offset: i32, b: OmegaResultFieldBound) {
         transition (b.outer_field == outer) && (b.field == field) &&
-            ((b.is_slice_len == mode) || (((mode == 0) || (mode == 1)) && ((b.is_slice_len == 0) || (b.is_slice_len == 1)))) {
+            ((b.is_slice_len == mode) ||
+             (((mode == 0) || (mode == 1)) &&
+              ((b.is_slice_len == 0) || (b.is_slice_len == 1) ||
+               ((b.is_slice_len == 2) && (b.param_offset >= 0) && (b.param_offset <= 2147483647 - strict))))) {
             true -> field_bound_mode(outer, field, param_or_max, mode, strict, offset, b)
             _ -> field_bound_scan(outer, field, param_or_max, mode, strict, offset + 1)
         }
@@ -1212,8 +1253,22 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
     }
     machine field_bound_upper_kind(outer: i32, field: i32, slot: i32, mode: i32, strict: i32, offset: i32, b: OmegaResultFieldBound) {
         transition b.is_slice_len {
+            2 -> field_bound_const_upper_ok(outer, field, slot, mode, strict, offset, b.param_offset)
             1 -> field_bound_slice_ok(outer, field, slot, mode, strict, offset, b)
             _ -> field_bound_param_ok(outer, field, slot, mode, strict, offset, b)
+        }
+    }
+    machine field_bound_const_upper_ok(outer: i32, field: i32, slot: i32, mode: i32, strict: i32, offset: i32, cap: i32) {
+        transition ((cap + strict == 0) &&
+                ((mode == 1) || (omega_unsigned_width(self.parameter_types[slot]) > 0))) ||
+            ((mode == 1) &&
+                (self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, cap + strict, -1,
+                    self.value_guard.condition, self.value_guard.truth) == 1)) ||
+            ((mode == 0) && (omega_unsigned_width(self.parameter_types[slot]) > 0) &&
+                (self.prove_place_bound(source, state_index, before, slot, 0, -1, self.parameter_types[slot], cap + strict, -1,
+                    self.value_guard.condition, self.value_guard.truth) == 1)) {
+            true -> 1
+            _ -> field_bound_scan(outer, field, slot, mode, strict, offset + 1)
         }
     }
     machine field_bound_pair_ok(outer: i32, field: i32, other: i32, strict: i32, offset: i32, b: OmegaResultFieldBound) {
@@ -1864,6 +1919,24 @@ machine OmegaScalarCompiler::prove_result_predicate(
     // Parameter/field exit predicates require either a Unit exit or a pure
     // terminal result so nothing can mutate the place after `before`.
     machine place_exit(row: OmegaBinaryExpressionSyntax) {
+        transition result_expression >= 0 {
+            true -> place_exit_kind(row)
+            _ -> direct_place_exit(row)
+        }
+    }
+    machine place_exit_kind(row: OmegaBinaryExpressionSyntax) {
+        transition self.value_kinds[result_expression] {
+            OmegaCheckedValueKind::JoinedMatchValue -> joined_place_exit(row, self.value_payloads[result_expression])
+            _ -> direct_place_exit(row)
+        }
+    }
+    machine joined_place_exit(row: OmegaBinaryExpressionSyntax, test: i32) {
+        transition self.prove_joined_place_exit(source, state_index, test, expression) {
+            1 -> 1
+            _ -> unsupported()
+        }
+    }
+    machine direct_place_exit(row: OmegaBinaryExpressionSyntax) {
         transition (result_expression < 0) || (self.pure_value(result_expression) == 1) {
             true -> place_path(row, self.parser.expressions[row.left])
             _ -> unsupported()
@@ -2005,7 +2078,57 @@ machine OmegaScalarCompiler::prove_result_predicate(
         is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
         transition self.resolve_exit_const_word(source, state_index, row.right, kind) {
             1 -> word_interval(row.operator, self.literal_value, self.literal_high, kind, is_result, root, off, ext, field)
-            _ -> param_upper(row, kind, is_result)
+            _ -> path_or_place_pair(row, kind, is_result, root, off, ext, field)
+        }
+    }
+    machine path_or_place_pair(row: OmegaBinaryExpressionSyntax, kind: i32,
+        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
+        transition is_result {
+            1 -> param_upper(row, kind, is_result)
+            _ -> place_pair_rhs(row, kind, root, off, ext, field)
+        }
+    }
+    machine place_pair_rhs(row: OmegaBinaryExpressionSyntax, kind: i32,
+        lroot: i32, loff: i32, lext: i32, lfield: i32) {
+        transition self.check_place(source, state_index, before, row.right, 0) {
+            1 -> place_pair_op(row, kind, lroot, loff, lext, lfield,
+                self.place_roots[row.right], self.place_offsets[row.right],
+                self.place_extent[row.right], self.place_fields[row.right],
+                self.place_types[row.right])
+            _ -> unsupported()
+        }
+    }
+    machine place_pair_op(row: OmegaBinaryExpressionSyntax, kind: i32,
+        lroot: i32, loff: i32, lext: i32, lfield: i32,
+        rroot: i32, roff: i32, rext: i32, rfield: i32, rkind: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (rroot >= first) && (rroot < first + self.state_parameter_count(state_index)) &&
+            (roff >= 0) && (rkind == kind) && (rext == lext) {
+            true -> place_pair_dir(row, kind, lroot, loff, lext, lfield, rroot, roff, rext, rfield)
+            _ -> unsupported()
+        }
+    }
+    machine place_pair_dir(row: OmegaBinaryExpressionSyntax, kind: i32,
+        lroot: i32, loff: i32, lext: i32, lfield: i32,
+        rroot: i32, roff: i32, rext: i32, rfield: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual ->
+                place_pair_prove(lroot, loff, lext, lfield, rroot, roff, rext, rfield, kind, 0)
+            OmegaBinaryOperatorKind::Less ->
+                place_pair_prove(lroot, loff, lext, lfield, rroot, roff, rext, rfield, kind, 1)
+            OmegaBinaryOperatorKind::GreaterEqual ->
+                place_pair_prove(rroot, roff, rext, rfield, lroot, loff, lext, lfield, kind, 0)
+            OmegaBinaryOperatorKind::Greater ->
+                place_pair_prove(rroot, roff, rext, rfield, lroot, loff, lext, lfield, kind, 1)
+            _ -> unsupported()
+        }
+    }
+    machine place_pair_prove(lroot: i32, loff: i32, lext: i32, lfield: i32,
+        rroot: i32, roff: i32, rext: i32, rfield: i32, kind: i32, strict: i32) {
+        transition self.prove_exit_place_order(source, state_index, before,
+            lroot, loff, lext, lfield, rroot, roff, rext, rfield, kind, strict) {
+            1 -> 1
+            _ -> unsupported()
         }
     }
     machine scan_word(row: OmegaBinaryExpressionSyntax, kind: i32,
@@ -7246,3 +7369,207 @@ machine OmegaScalarCompiler::prove_expr_param_field_upper(
 
 
 
+
+// Prove a place-based exit postcondition across every leaf arm of a JoinedMatchValue.
+machine OmegaScalarCompiler::prove_joined_place_exit(
+    @mutable self, source: @[u8], state_index: i32, test: i32, predicate_expr: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+    let end: i32 = self.parser.match_ends[test];
+    transition (test >= body.first_statement) && (end > test) &&
+        (end < body.first_statement + body.statement_count) {
+        true -> walk(body.first_statement, test + 1, end, 0)
+        _ -> 0
+    }
+    machine walk(first_stmt: i32, cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> inspect(first_stmt, cursor, limit, found, self.parser.statements[cursor])
+            _ -> found
+        }
+    }
+    machine inspect(first_stmt: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::CaseArmBody -> 0
+            OmegaStatementKind::ArmResult -> arm(first_stmt, cursor, limit, found, row.item_index)
+            _ -> walk(first_stmt, cursor + 1, limit, found)
+        }
+    }
+    machine arm(first_stmt: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> arm_kind(first_stmt, cursor, limit, found, expr)
+            _ -> walk(first_stmt, cursor + 1, limit, found)
+        }
+    }
+    machine arm_kind(first_stmt: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> prove_arm(first_stmt, cursor, limit, expr)
+            _ -> join_close(first_stmt, cursor, limit, found)
+        }
+    }
+    machine prove_arm(first_stmt: i32, cursor: i32, limit: i32, expr: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        let ok: i32 = self.prove_result_predicate(source, state_index, cursor - first_stmt, expr, predicate_expr);
+        self.restore_branch_scope(outer, first, count);
+        transition ok {
+            1 -> walk(first_stmt, cursor + 1, limit, 1)
+            _ -> 0
+        }
+    }
+    machine join_close(first_stmt: i32, cursor: i32, limit: i32, found: i32) {
+        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+            true -> walk(first_stmt, cursor + 1, limit, found)
+            _ -> 0
+        }
+    }
+}
+
+// Prove `(lroot, loff, lfield) <=/< (rroot, roff, rfield)` at statement `before`
+// by walking the active control-flow path backwards to the last unconditional
+// write to `(lroot, loff)` (requiring `(rroot, roff)` to be unmodified) or to
+// the entry contract when neither place was modified.
+machine OmegaScalarCompiler::prove_exit_place_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    lroot: i32, loff: i32, lext: i32, lfield: i32,
+    rroot: i32, roff: i32, rext: i32, rfield: i32,
+    kind: i32, strict: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+    transition (before >= 0) && (before < body.statement_count) {
+        true -> step(body.first_statement, before - 1, self.enclosing_match_edges[body.first_statement + before])
+        _ -> 0
+    }
+    machine step(base: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= 0 {
+            true -> inspect(base, cursor, active_edge, self.parser.statements[base + cursor])
+            _ -> from_entry()
+        }
+    }
+    machine inspect(base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::Assignment -> assignment(base, cursor, active_edge,
+                self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::Assembly -> assembly_target(base, cursor, active_edge,
+                self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::MatchTest -> match_test(base, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> match_otherwise(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::MatchEnd -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::LocalData -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::Call -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::UnitExpression -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::JoinedResult -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> step(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine match_test(base: i32, cursor: i32, active_edge: i32) {
+        transition active_edge == base + cursor + 1 {
+            true -> step(base, cursor - 1, self.enclosing_match_edges[base + cursor])
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine match_otherwise(base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= base) {
+            true -> step(base, (mtest - base) - 1, self.enclosing_match_edges[mtest])
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine assembly_target(base: i32, cursor: i32, active_edge: i32, tgt: i32) {
+        transition ((self.place_roots[tgt] != lroot) ||
+                (self.place_offsets[tgt] + self.place_extent[tgt] <= loff) ||
+                (loff + lext <= self.place_offsets[tgt])) &&
+            ((self.place_roots[tgt] != rroot) ||
+                (self.place_offsets[tgt] + self.place_extent[tgt] <= roff) ||
+                (roff + rext <= self.place_offsets[tgt])) {
+            true -> step(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine assignment(base: i32, cursor: i32, active_edge: i32, row: OmegaAssignmentStatementSyntax) {
+        let tgt: i32 = row.target;
+        transition (self.place_roots[tgt] == rroot) &&
+            (self.place_offsets[tgt] + self.place_extent[tgt] > roff) &&
+            (roff + rext > self.place_offsets[tgt]) {
+            true -> 0
+            _ -> check_left(base, cursor, active_edge, tgt, row.value)
+        }
+    }
+    machine check_left(base: i32, cursor: i32, active_edge: i32, tgt: i32, rhs: i32) {
+        transition (self.place_roots[tgt] != lroot) ||
+            (self.place_offsets[tgt] + self.place_extent[tgt] <= loff) ||
+            (loff + lext <= self.place_offsets[tgt]) {
+            true -> step(base, cursor - 1, active_edge)
+            _ -> match_left(base, cursor, active_edge, tgt, rhs)
+        }
+    }
+    machine match_left(base: i32, cursor: i32, active_edge: i32, tgt: i32, rhs: i32) {
+        transition (self.place_roots[tgt] == lroot) && (self.place_offsets[tgt] == loff) &&
+            (self.place_extent[tgt] == lext) && (self.place_types[tgt] == kind) &&
+            (self.enclosing_match_edges[base + cursor] == active_edge) &&
+            (self.call_effects.preserves_since(state_index, cursor + 1, before - 1, lroot, loff) == 1) &&
+            (self.call_effects.preserves_since(state_index, cursor + 1, before - 1, rroot, roff) == 1) {
+            true -> prove_rhs(cursor, rhs)
+            _ -> 0
+        }
+    }
+    machine prove_rhs(cursor: i32, rhs: i32) {
+        transition self.value_kinds[rhs] {
+            OmegaCheckedValueKind::Literal -> (strict == 0) && (self.value_payloads[rhs] == 0)
+            OmegaCheckedValueKind::ExactAddition -> prove_add(cursor, self.parser.binary_expressions[self.value_payloads[rhs]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> prove_word(cursor, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> prove_word(cursor, self.parser.binary_expressions[self.parser.expressions[rhs].payload0])
+            _ -> 0
+        }
+    }
+    machine prove_word(cursor: i32, arow: OmegaBinaryExpressionSyntax) {
+        transition arow.operator {
+            OmegaBinaryOperatorKind::Add -> prove_add(cursor, arow)
+            _ -> 0
+        }
+    }
+    machine prove_add(cursor: i32, arow: OmegaBinaryExpressionSyntax) {
+        let mid: i32 = self.midpoint_upper_operand(source, state_index, cursor,
+            arow.left, arow.right, -1, 0, strict, 1);
+        transition mid >= 0 {
+            true -> prove_add_mid_kind(cursor, arow, mid)
+            _ -> prove_add_guard(cursor, arow)
+        }
+    }
+    machine prove_add_mid_kind(cursor: i32, arow: OmegaBinaryExpressionSyntax, mid: i32) {
+        transition self.value_kinds[mid] {
+            OmegaCheckedValueKind::Place -> prove_add_mid_place(cursor, arow, mid)
+            _ -> prove_add_guard(cursor, arow)
+        }
+    }
+    machine prove_add_mid_place(cursor: i32, arow: OmegaBinaryExpressionSyntax, mid: i32) {
+        transition (self.place_roots[mid] == rroot) && (self.place_offsets[mid] == roff) &&
+            (self.place_fields[mid] == rfield) {
+            true -> 1
+            _ -> prove_add_guard(cursor, arow)
+        }
+    }
+    machine prove_add_guard(cursor: i32, arow: OmegaBinaryExpressionSyntax) {
+        let hi: i32 = self.guard_diff_upper_operand(state_index, cursor,
+            arow.left, arow.right, -1, 0, strict, 1);
+        transition hi >= 0 {
+            true -> prove_add_guard_kind(hi)
+            _ -> 0
+        }
+    }
+    machine prove_add_guard_kind(hi: i32) {
+        transition self.value_kinds[hi] {
+            OmegaCheckedValueKind::Place -> (self.place_roots[hi] == rroot) &&
+                (self.place_offsets[hi] == roff) && (self.place_fields[hi] == rfield)
+            _ -> 0
+        }
+    }
+    machine from_entry() {
+        return (self.call_effects.preserves_since(state_index, 0, before - 1, lroot, loff) == 1) &&
+            (self.call_effects.preserves_since(state_index, 0, before - 1, rroot, roff) == 1) &&
+            (self.entry_field_pair_order(state_index, before, lroot, loff, lfield, rroot, roff, rfield, strict) == 1);
+    }
+}

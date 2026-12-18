@@ -60,6 +60,15 @@ machine OmegaScalarCompiler::entry_order_path(
             OmegaEntryBoundKind::InclusiveOrder -> link(index * 2, row.right, index + 1)
             OmegaEntryBoundKind::EqualOrder -> link_equal(index, row.right, row.root)
             OmegaEntryBoundKind::SliceExtent{term, order, width} -> index_extent(index, row.root, term)
+            OmegaEntryBoundKind::VariableSum{limit, relation} -> index_variable_sum(index, limit)
+            _ -> index_edges(index + 1)
+        }
+    }
+    machine index_variable_sum(index: i32, upper: i32) {
+        let first_p: i32 = self.state_first_parameter(state_index);
+        let end_p: i32 = first_p + self.state_parameter_count(state_index);
+        transition (upper >= first_p) && (upper < end_p) {
+            true -> link_equal(index, upper, upper)
             _ -> index_edges(index + 1)
         }
     }
@@ -107,7 +116,21 @@ machine OmegaScalarCompiler::entry_order_path(
     machine edge(edge_id: i32, reversed: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::SliceExtent{term, order, width} -> extent_edge(edge_id, reversed, row, term, order)
+            OmegaEntryBoundKind::VariableSum{limit, relation} -> variable_sum_edge(edge_id, reversed, row, relation)
             _ -> order_edge(edge_id, reversed, row)
+        }
+    }
+    machine variable_sum_edge(edge_id: i32, reversed: i32, row: OmegaEntryBound, relation: OmegaSumRelation) {
+        transition (self.order_search.offset == 0) && (self.order_search.field == -1) {
+            true -> variable_sum_pick(edge_id, reversed, row,
+                self.order_search.active.strict || (omega_sum_entails(relation, OmegaSumRelation::Strict) == 1))
+            _ -> scan(self.order_search.links[edge_id])
+        }
+    }
+    machine variable_sum_pick(edge_id: i32, reversed: i32, row: OmegaEntryBound, ev: i32) {
+        transition reversed {
+            0 -> extent_single(edge_id, 0, row.root, 0, ev)
+            _ -> extent_single(edge_id, 0, row.right, 0, ev)
         }
     }
     machine extent_edge(edge_id: i32, reversed: i32, row: OmegaEntryBound, term: i32, order: OmegaSumRelation) {

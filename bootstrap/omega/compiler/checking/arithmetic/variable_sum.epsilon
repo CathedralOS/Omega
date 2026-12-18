@@ -100,9 +100,76 @@ machine OmegaScalarCompiler::same_variable_addends(@mutable self, state: i32, a:
 
 machine OmegaScalarCompiler::prove_variable_sum(@mutable self, state: i32, before: i32, a: i32, b: i32,
     limit: i32, relation: OmegaSumRelation, guard: i32, truth: i32) -> i32 {
+    return self.prove_variable_sum_bounded(state, before, a, b, limit, relation, guard, truth, 4);
+}
+
+machine OmegaScalarCompiler::prove_variable_sum_bounded(@mutable self, state: i32, before: i32, a: i32, b: i32,
+    limit: i32, relation: OmegaSumRelation, guard: i32, truth: i32, depth: i32) -> i32 {
     transition self.prove_variable_sum_direct(state, before, a, b, limit, relation, guard, truth) {
         1 -> 1
-        _ -> self.prove_variable_sum_cancel(state, before, a, b, limit, relation, guard, truth)
+        _ -> cancel()
+    }
+    machine cancel() {
+        transition self.prove_variable_sum_cancel(state, before, a, b, limit, relation, guard, truth) {
+            1 -> 1
+            _ -> split_a()
+        }
+    }
+    machine split_a() {
+        transition depth > 0 {
+            true -> check_match_a(self.immutable_value_source(a))
+            _ -> 0
+        }
+    }
+    machine check_match_a(ua: i32) {
+        transition self.value_kinds[ua] {
+            OmegaCheckedValueKind::MatchExpr -> match_a_fb(self.parser.expressions[ua])
+            _ -> check_match_b(self.immutable_value_source(b))
+        }
+    }
+    machine match_a_fb(row: OmegaExpressionSyntax) {
+        transition (row.payload1 >= 0) &&
+            (self.prove_variable_sum_bounded(state, before, row.payload1, b, limit, relation, guard, truth, depth - 1) == 1) {
+            true -> match_a_arms(row.payload0)
+            _ -> check_match_b(self.immutable_value_source(b))
+        }
+    }
+    machine match_a_arms(idx: i32) {
+        transition idx >= 0 {
+            true -> match_a_arm(self.parser.match_arms[idx])
+            _ -> 1
+        }
+    }
+    machine match_a_arm(choice: OmegaValueMatchArm) {
+        transition self.prove_variable_sum_bounded(state, before, choice.value, b, limit, relation, guard, truth, depth - 1) {
+            1 -> match_a_arms(choice.next_arm)
+            _ -> 0
+        }
+    }
+    machine check_match_b(ub: i32) {
+        transition self.value_kinds[ub] {
+            OmegaCheckedValueKind::MatchExpr -> match_b_fb(self.parser.expressions[ub])
+            _ -> 0
+        }
+    }
+    machine match_b_fb(row: OmegaExpressionSyntax) {
+        transition (row.payload1 >= 0) &&
+            (self.prove_variable_sum_bounded(state, before, a, row.payload1, limit, relation, guard, truth, depth - 1) == 1) {
+            true -> match_b_arms(row.payload0)
+            _ -> 0
+        }
+    }
+    machine match_b_arms(idx: i32) {
+        transition idx >= 0 {
+            true -> match_b_arm(self.parser.match_arms[idx])
+            _ -> 1
+        }
+    }
+    machine match_b_arm(choice: OmegaValueMatchArm) {
+        transition self.prove_variable_sum_bounded(state, before, a, choice.value, limit, relation, guard, truth, depth - 1) {
+            1 -> match_b_arms(choice.next_arm)
+            _ -> 0
+        }
     }
 }
 
