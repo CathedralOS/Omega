@@ -39,3 +39,14 @@ public machine pkg_sel_contract_bit(
 ) -> u16 {
     |sel|::contract_bit(contract)
 }
+
+public machine pkg_sel_finalize_captured_entries_last_wins_with_scratch(
+    entries: @mutable [|sel|::CapturedEntryKeyed],
+    len: u64,
+    scratch: @mutable [|sel|::CapturedEntryKeyed]
+) -> u64
+    requires len <= entries.length && len <= scratch.length
+    ensures result <= len
+{
+    |sel|::finalize_captured_entries_last_wins_with_scratch(entries, len, scratch)
+}

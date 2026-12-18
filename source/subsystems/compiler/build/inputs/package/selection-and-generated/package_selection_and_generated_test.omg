@@ -459,3 +459,65 @@ public machine test_wired_all_selection_and_generated_entrypoints()
     require_true(|sge|::pkg_sel_contract_bit(0u8) == 1u16);
     require_true(|sge|::pkg_sel_contract_bit(255u8) == 0u16);
 }
+
+machine fill_reverse_captured_entries(
+    entries: @mutable [|sel|::CapturedEntryKeyed],
+    idx: u64,
+    pairs: u64
+)
+    requires pairs <= 256u64 && idx <= pairs && pairs <= entries.length
+    terminates by pairs - idx
+{
+    transition idx < pairs {
+        false -> {},
+        true -> {
+            let k: u64 = pairs - 1u64 - idx;
+            entries[idx] = |sel|::CapturedEntryKeyed { key: k, node_kind: 1u8, payload_id: 1000u64 + k };
+            let second: u64 = pairs + idx;
+            match second < entries.length {
+                true -> {
+                    entries[second] = |sel|::CapturedEntryKeyed { key: k, node_kind: 2u8, payload_id: 2000u64 + k };
+                },
+                false -> {}
+            };
+            fill_reverse_captured_entries(entries, idx + 1u64, pairs)
+        }
+    }
+}
+
+machine verify_captured_entries_last_wins(
+    entries: @[|sel|::CapturedEntryKeyed],
+    idx: u64,
+    pairs: u64
+)
+    requires pairs <= 256u64 && idx <= pairs && pairs <= entries.length
+    crashes? Trap
+    terminates by pairs - idx
+{
+    transition idx < pairs {
+        false -> {},
+        true -> {
+            require_true(entries[idx].key == idx);
+            require_true(entries[idx].node_kind == 2u8);
+            require_true(entries[idx].payload_id == 2000u64 + idx);
+            verify_captured_entries_last_wins(entries, idx + 1u64, pairs)
+        }
+    }
+}
+
+public machine test_finalize_captured_entries_last_wins_with_scratch_nlogn()
+    satisfies PackageSelectionAndGeneratedTests::run
+    crashes? Trap
+{
+    mutable entries: [|sel|::CapturedEntryKeyed; 200];
+    mutable scratch: [|sel|::CapturedEntryKeyed; 200];
+    fill_reverse_captured_entries(@mutable entries[..], 0u64, 100u64);
+    let kept: u64 = |sge|::pkg_sel_finalize_captured_entries_last_wins_with_scratch(@mutable entries[..], 200u64, @mutable scratch[..]);
+    require_true(kept == 100u64);
+    verify_captured_entries_last_wins(@entries[..], 0u64, 100u64);
+
+    // Re-running on already-sorted unique entries takes the O(N) fast path cleanly.
+    let kept_again: u64 = |sge|::pkg_sel_finalize_captured_entries_last_wins_with_scratch(@mutable entries[..], kept, @mutable scratch[..]);
+    require_true(kept_again == 100u64);
+    verify_captured_entries_last_wins(@entries[..], 0u64, 100u64);
+}
