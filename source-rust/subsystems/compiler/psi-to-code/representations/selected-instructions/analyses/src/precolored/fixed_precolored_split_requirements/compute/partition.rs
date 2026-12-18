@@ -118,7 +118,6 @@ impl BlockClosingTable {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn register(
     function: usize,
     range: &VirtualLiveRange,
@@ -206,7 +205,6 @@ pub(super) fn register(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn fragment(
     function: usize,
     register: u32,
@@ -304,7 +302,6 @@ fn point_domain(
     Ok(views)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_segment(
     function: usize,
     register: u32,

@@ -43,7 +43,6 @@ pub struct CompiledFunctionMeta {
 
 /// Lowers all functions in `AbstractOperationPlan` into Wasm `DefinedFunction`s plus
 /// indirect-dispatch table slot assignments.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_plan_functions(
     plan: &AbstractOperationPlan,
     module: &TerminalModule,
@@ -887,7 +886,6 @@ impl<'a> FnLowerCtx<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_single_function(
     func: &AbstractFunction,
     meta: &CompiledFunctionMeta,

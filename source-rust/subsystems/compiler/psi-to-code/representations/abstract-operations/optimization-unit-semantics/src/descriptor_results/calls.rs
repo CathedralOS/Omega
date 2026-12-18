@@ -209,7 +209,6 @@ where
         Some(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn adapt_boundary_call(
         &mut self,
         position: (BlockId, u32),

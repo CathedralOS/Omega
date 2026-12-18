@@ -748,7 +748,6 @@ fn derive_edge_transfers_from_flow(
     Ok(rows)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn register_fragments_from_flow(
     function: usize,
     selected: &SelectedFunction,

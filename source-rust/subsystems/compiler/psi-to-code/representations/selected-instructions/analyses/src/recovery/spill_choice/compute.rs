@@ -24,7 +24,6 @@ struct ActiveHome {
     view: RegisterViewId,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_terminal_spill_choices(
     legality: &ValidatedAllocationLegality,
     ranges: &ValidatedLiveRanges,
@@ -91,7 +90,6 @@ fn reject_constraint_topologies(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_roots(
     legality: &ValidatedAllocationLegality,
     ranges: &ValidatedLiveRanges,
@@ -438,7 +436,6 @@ fn checked_view<'a>(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn first_free(
     function: usize,
     register: &register_homes::VirtualRegisterAllocationLegality,

@@ -37,7 +37,6 @@ use crate::wasm::memory::{MemoryArena, WasmLayouts, WasmTypeLayoutKind, align_up
 
 use super::function::{CompiledFunctionMeta, CoroCtx, FnLowerCtx, try_lower_terminator_op};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_worker_coroutine(
     func: &AbstractFunction,
     meta: &CompiledFunctionMeta,
@@ -1569,7 +1568,6 @@ fn wasm_sum_case_info(
     Some((case_layout.id, fields))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_step_outcome_store(
     rc_loc: u32,
     ctrl_ptr: u32,

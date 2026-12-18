@@ -892,7 +892,6 @@ enum ReachingWrite {
     Unknown,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn reaching_writes(
     blocks: &[(BlockId, &[&AbstractOperation])],
     predecessors: &[(BlockId, std::borrow::Cow<'_, [BlockId]>)],
@@ -1070,7 +1069,6 @@ fn carrier_paths_may_overlap(left: &[PathSegment], right: &[PathSegment]) -> boo
     true
 }
 
-#[allow(clippy::too_many_arguments)]
 fn residency_edge_violation(
     event: &AbstractAtomicEvent,
     edge: &AtomicResidencyEdge,

@@ -7,7 +7,6 @@ use crate::AllocationLegalityError;
 use register_homes::VirtualEarlyClobberPointLegality;
 use selected_instructions::{EarlyClobberConstraint, VirtualLiveRange};
 
-#[allow(clippy::too_many_arguments)]
 pub fn compute(
     function_index: usize,
     early_clobbers: &[&EarlyClobberConstraint],

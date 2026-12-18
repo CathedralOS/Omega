@@ -736,7 +736,6 @@ fn resolve_sum_field(
     Err(format!("unknown Alpha sum field in {sum_type:?}"))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn register_local_structural_metadata(
     place: PlaceId,
     structural_type: StructuralTypeId,
@@ -3277,7 +3276,6 @@ impl<'a> Selector<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn emit_accessor_access(
         &mut self,
         location: &terminal_psi::StructuralArgument,
@@ -4402,7 +4400,6 @@ impl<'a> Selector<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn case_membership_projected(
         &mut self,
         place: PlaceId,
@@ -4733,7 +4730,6 @@ impl<'a> Selector<'a> {
         self.load_le_bytes(destination, width, scalar_type)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn store_projected_field(
         &mut self,
         place: PlaceId,
@@ -4800,7 +4796,6 @@ impl<'a> Selector<'a> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn store_projected_structural_field(
         &mut self,
         destination: PlaceId,
@@ -5885,7 +5880,6 @@ impl<'a> Selector<'a> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn establish_element_view(
         &mut self,
         result_place: PlaceId,
@@ -7232,7 +7226,6 @@ impl<'a> Selector<'a> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn initialize_byte_run(
         &mut self,
         destination: PlaceId,
@@ -7406,7 +7399,6 @@ impl<'a> Selector<'a> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn establish_activation_claim(
         &mut self,
         destination: PlaceId,

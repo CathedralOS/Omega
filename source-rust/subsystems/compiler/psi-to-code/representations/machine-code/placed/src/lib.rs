@@ -39,7 +39,6 @@ pub struct PlacedFunctionText<Contracts> {
 }
 
 impl<Contracts> PlacedFunctionText<Contracts> {
-    #[allow(clippy::too_many_arguments)]
     pub fn from_placement(
         _issuer: PlacementIssuer,
         contracts: Arc<Contracts>,

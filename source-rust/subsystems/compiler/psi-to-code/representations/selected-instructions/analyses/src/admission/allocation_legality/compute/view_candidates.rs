@@ -212,7 +212,6 @@ impl<'a> CandidateViews<'a> {
             .map_or(&[], |&(start, end)| &self.boundaries[start..end])
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn candidates_at(
         &mut self,
         function_index: usize,
@@ -240,7 +239,6 @@ impl<'a> CandidateViews<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn candidates_at_cell(
         &mut self,
         function_index: usize,
@@ -450,7 +448,6 @@ fn unit_active_in_block_at_point(
         .any(|action| action.block == block)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn unconstrained(
     class: &RegisterClass,
     available: &[RegisterViewId],
@@ -487,7 +484,6 @@ fn unconstrained(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn fixed_candidate(
     function_index: usize,
     register: &VirtualLiveRange,

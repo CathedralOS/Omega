@@ -111,7 +111,6 @@ fn validate_ordinary(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn validate_function(
     architecture: Architecture,
     selected: &EncodedLayoutFunction,
@@ -473,7 +472,6 @@ fn fallthrough(block: &EncodedLayoutBlock) -> Option<SelectedBlockId> {
     conditional_branch_descriptor(block).map(|descriptor| descriptor.when_fallthrough.block)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn validate_row(
     architecture: Architecture,
     block: &EncodedLayoutBlock,
@@ -606,7 +604,6 @@ pub fn validate_row(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_branch(
     architecture: Architecture,
     block: &EncodedLayoutBlock,

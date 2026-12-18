@@ -30,7 +30,6 @@ use register_model::{
     ValidatedRegisterReservationProfile,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub fn assign_fixed_precolored_segment_homes(
     ranges: &crate::ValidatedLiveRanges,
     legality: &crate::ValidatedAllocationLegality,

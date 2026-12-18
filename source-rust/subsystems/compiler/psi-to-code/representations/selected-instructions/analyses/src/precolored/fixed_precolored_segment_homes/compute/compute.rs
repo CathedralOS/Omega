@@ -19,7 +19,6 @@ use crate::{
 };
 use register_homes::{FixedPrecoloredSegmentHomePlan, FixedPrecoloredSegmentHomePolicy};
 
-#[allow(clippy::too_many_arguments)]
 pub fn compute(
     ranges: &ValidatedLiveRanges,
     legality: &ValidatedAllocationLegality,

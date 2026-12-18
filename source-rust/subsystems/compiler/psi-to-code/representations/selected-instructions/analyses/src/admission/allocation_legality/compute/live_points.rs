@@ -8,7 +8,6 @@ use crate::AllocationLegalityError;
 use register_homes::VirtualLegalitySpan;
 use selected_instructions::{LiveRangePoint, VirtualFixedConstraintSite, VirtualLiveRange};
 
-#[allow(clippy::too_many_arguments)]
 pub fn compute(
     function_index: usize,
     register: &VirtualLiveRange,

@@ -196,7 +196,6 @@ impl SelectedProgramEntrySignature {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn from_checked_declaration_with_result(
         target_slot: target::ProgramEntrySlotDeclaration,
         declaration: String,

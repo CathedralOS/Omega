@@ -97,7 +97,6 @@ impl PostAllocationMachineProgram {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn recompute_program_identity_bytes(
     psi_fingerprint: &[u8; 32],
     psi_vocabulary_marker: u16,

@@ -17,7 +17,6 @@ use selected_instructions::{
     PreAllocationMachineEffectPlan,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgramView>(
     selected: &S,
     register_environment: TargetRegisterEnvironmentIdentity,
@@ -316,7 +315,6 @@ impl<'a> ForeignCallIndex<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compute_instruction(
     function: &SelectedFunction,
     instruction: &SelectedInstruction,
