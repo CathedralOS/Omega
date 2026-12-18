@@ -276,6 +276,74 @@ public machine test_capture_overlap_after_prefix_stack_fills()
     }
 }
 
+public machine test_capture_overlap_unbounded_with_scratch()
+    satisfies SourceSelectionTests::run
+    crashes? Trap
+{
+    // 40 sorted prefixes ending below '/' (lengths 1..40) exceed the legacy 32-slot fixed stack.
+    let pool: @[u8] = "a---------------------------------------a---------------------------------------/d";
+    mutable entries: [|sel|::CaptureEntry; 41];
+    fill_deep_prefixes(@mutable entries[..], 0u64, 40u64);
+    let child: |sel|::PathSpan = |sel|::PathSpan { start: 40u64, len: 42u64 };
+    entries[40u64] = |sel|::CaptureEntry { path: child, obligation: |sel|::OBLIGATION_OPTIONAL };
+
+    mutable wide_stack: [u64; 40];
+    fill_dirty_stack(@mutable wide_stack[..], 0u64, 40u64);
+    require_true(|sel|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 40u64, @mutable wide_stack[..]) in |sel|::CaptureOverlap::Disjoint);
+    check_overlap(|sel|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable wide_stack[..]), child, entries[39u64].path);
+
+    // Undersized (4-slot and 0-slot) caller stacks fall back cleanly and still report exact nesting.
+    mutable small_stack: [u64; 4];
+    fill_dirty_stack(@mutable small_stack[..], 0u64, 4u64);
+    require_true(|sel|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 40u64, @mutable small_stack[..]) in |sel|::CaptureOverlap::Disjoint);
+    check_overlap(|sel|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable small_stack[..]), child, entries[39u64].path);
+    check_overlap(
+        |sel|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable small_stack[0u64..0u64]),
+        child,
+        entries[39u64].path
+    );
+
+    // Invalid span still fails closed.
+    require_true(|sel|::validate_no_nested_capture_entries_with_scratch("", @entries[..], 1u64, @mutable wide_stack[..]) in |sel|::CaptureOverlap::Invalid);
+
+    machine fill_deep_prefixes(
+        rows: @mutable [|sel|::CaptureEntry],
+        entry_cursor: u64,
+        prefix_count: u64
+    )
+        requires prefix_count <= rows.length && entry_cursor <= prefix_count
+        terminates by prefix_count - entry_cursor
+    {
+        transition entry_cursor < prefix_count {
+            false -> {},
+            true -> {
+                rows[entry_cursor] = |sel|::CaptureEntry {
+                    path: |sel|::PathSpan { start: 0u64, len: entry_cursor + 1u64 },
+                    obligation: |sel|::OBLIGATION_REQUIRED
+                };
+                fill_deep_prefixes(rows, entry_cursor + 1u64, prefix_count)
+            }
+        }
+    }
+
+    machine fill_dirty_stack(
+        stack_slots: @mutable [u64],
+        slot_cursor: u64,
+        slot_count: u64
+    )
+        requires slot_count <= stack_slots.length && slot_cursor <= slot_count
+        terminates by slot_count - slot_cursor
+    {
+        transition slot_cursor < slot_count {
+            false -> {},
+            true -> {
+                stack_slots[slot_cursor] = 999u64;
+                fill_dirty_stack(stack_slots, slot_cursor + 1u64, slot_count)
+            }
+        }
+    }
+}
+
 public machine test_fail_closed_selection_hardening()
     satisfies SourceSelectionTests::run
     crashes? Trap

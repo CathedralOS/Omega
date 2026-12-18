@@ -553,12 +553,12 @@ machine unwind_prefix_stack(
     pool: @[u8],
     entries: @[CaptureEntry],
     candidate: PathSpan,
-    prefix_stack: @[u64; 32],
+    prefix_stack: @[u64],
     stack_len: u64
 ) -> PrefixPopOutcome
     requires candidate.start <= pool.length
     requires candidate.len <= pool.length - candidate.start
-    requires stack_len <= 32u64
+    requires stack_len <= prefix_stack.length
     terminates by stack_len
 {
     match stack_len == 0u64 {
@@ -629,23 +629,24 @@ machine declared_ancestor_from(
 }
 
 // Mirrors `selection.rs::SourceCaptureRequest::new` O(N) monotonic prefix stack
-// over canonically sorted entries (falling back to binary search only if stack
-// nesting exceeds 32 `< '/'`-extended prefixes).
+// over canonically sorted entries using caller-owned `prefix_stack` scratch
+// (falling back to binary search only if `< '/'`-extended prefix depth exceeds
+// `prefix_stack.length`).
 machine check_no_nested_monotonic_loop(
     pool: @[u8],
     entries: @[CaptureEntry],
-    entry_index: u64,
-    prefix_stack: @mutable [u64; 32],
+    entry_cursor: u64,
+    prefix_stack: @mutable [u64],
     stack_len: u64
 ) -> CaptureOverlap
-    requires entry_index <= entries.length
-    requires stack_len <= 32u64
-    terminates by entries.length - entry_index
+    requires entry_cursor <= entries.length
+    requires stack_len <= prefix_stack.length
+    terminates by entries.length - entry_cursor
 {
-    transition entry_index < entries.length {
+    transition entry_cursor < entries.length {
         false -> CaptureOverlap::Disjoint,
         true -> {
-            let candidate: PathSpan = entries[entry_index].path;
+            let candidate: PathSpan = entries[entry_cursor].path;
             transition candidate.start <= pool.length && candidate.len <= pool.length - candidate.start {
                 false -> CaptureOverlap::Invalid,
                 true -> {
@@ -654,13 +655,13 @@ machine check_no_nested_monotonic_loop(
                         PrefixPopOutcome::Remaining { count } -> {
                             transition {
                                 count < prefix_stack.length -> {
-                                    prefix_stack[count] = entry_index;
-                                    check_no_nested_monotonic_loop(pool, entries, entry_index + 1, prefix_stack, count + 1)
+                                    prefix_stack[count] = entry_cursor;
+                                    check_no_nested_monotonic_loop(pool, entries, entry_cursor + 1u64, prefix_stack, count + 1u64)
                                 },
                                 count == prefix_stack.length -> {
-                                    let overlap: CaptureOverlap = declared_ancestor_from(pool, entries, candidate, 0);
+                                    let overlap: CaptureOverlap = declared_ancestor_from(pool, entries, candidate, 0u64);
                                     transition overlap in CaptureOverlap::Disjoint {
-                                        true -> check_no_nested_monotonic_loop(pool, entries, entry_index + 1, prefix_stack, count),
+                                        true -> check_no_nested_monotonic_loop(pool, entries, entry_cursor + 1u64, prefix_stack, count),
                                         false -> overlap
                                     }
                                 },
@@ -674,6 +675,24 @@ machine check_no_nested_monotonic_loop(
     }
 }
 
+public machine validate_no_nested_capture_entries_with_scratch(
+    pool: @[u8],
+    entries: @[CaptureEntry],
+    entry_count: u64,
+    prefix_stack_scratch: @mutable [u64]
+) -> CaptureOverlap
+    requires entry_count <= entries.length
+{
+    match capture_entries_strictly_sorted_and_valid(pool, entries, entry_count, 0u64) {
+        false -> CaptureOverlap::Invalid,
+        true ->
+            match entry_count == 0u64 {
+                true -> CaptureOverlap::Disjoint,
+                false -> check_no_nested_monotonic_loop(pool, @entries[0u64..entry_count], 0u64, prefix_stack_scratch, 0u64)
+            }
+    }
+}
+
 public machine validate_no_nested_capture_entries(
     pool: @[u8],
     entries: @[CaptureEntry],
@@ -681,17 +700,8 @@ public machine validate_no_nested_capture_entries(
 ) -> CaptureOverlap
     requires len <= entries.length
 {
-    match capture_entries_strictly_sorted_and_valid(pool, entries, len, 0u64) {
-        false -> CaptureOverlap::Invalid,
-        true ->
-            match len == 0 {
-                true -> CaptureOverlap::Disjoint,
-                false -> {
-                    mutable prefix_stack: [u64; 32];
-                    check_no_nested_monotonic_loop(pool, @entries[0u64..len], 0u64, @mutable prefix_stack, 0u64)
-                }
-            }
-    }
+    mutable prefix_stack: [u64; 32];
+    validate_no_nested_capture_entries_with_scratch(pool, entries, len, @mutable prefix_stack[..])
 }
 
 machine fnv1a_64_step(
