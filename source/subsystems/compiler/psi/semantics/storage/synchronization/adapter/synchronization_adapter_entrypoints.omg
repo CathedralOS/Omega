@@ -36,3 +36,54 @@ public machine sync_adapter_pred_eq(
 ) -> |pr|::ValuePredicate {
     |pr|::pred_eq(k)
 }
+
+public machine sync_adapter_masked_subgraph_is_acyclic_with_scratch(
+    block_count: u64,
+    reachable: @[bool],
+    edges: @[|mc|::MaskedCfgEdge],
+    succ_offsets: @mutable [u64],
+    succ_targets: @mutable [u64],
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64]
+) -> bool {
+    |mc|::masked_subgraph_is_acyclic_with_scratch(block_count, reachable, edges, succ_offsets, succ_targets, color, stack_node, stack_cursor)
+}
+
+public machine sync_adapter_check_lock_order_acyclic_csr_with_scratch(
+    node_count: u64,
+    conflict_offsets: @[u64],
+    conflict_nodes: @[u64],
+    edges: @[|kr|::LockEdge],
+    wait_offsets: @mutable [u64],
+    wait_targets: @mutable [u64],
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    active_scratch: @mutable [bool]
+) -> u32 {
+    |kr|::check_lock_order_acyclic_csr_with_scratch(
+        node_count,
+        conflict_offsets,
+        conflict_nodes,
+        edges,
+        wait_offsets,
+        wait_targets,
+        color,
+        stack_node,
+        stack_cursor,
+        active_scratch
+    )
+}
+
+public machine sync_adapter_check_wait_discharge_with_scratch(
+    participant_count: u64,
+    flags: @[|kr|::ParticipantFlags],
+    exact_resources: @[bool],
+    initial_writes: @[|kr|::WriteItem],
+    part_writes: @[|kr|::WriteItem],
+    waits: @[|kr|::WaitItem],
+    unblocked_scratch: @mutable [bool]
+) -> u32 {
+    |kr|::check_wait_discharge_with_scratch(participant_count, flags, exact_resources, initial_writes, part_writes, waits, unblocked_scratch)
+}

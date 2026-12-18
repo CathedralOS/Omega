@@ -115,3 +115,426 @@ public machine masked_subgraph_is_acyclic(
         }
     }
 }
+
+data DfsOutcome [copy] {
+    acyclic: bool;
+    budget: u64;
+}
+
+/// Unbounded iterative 3-color DFS acyclicity check over a flat CSR directed graph
+/// restricted to `active` nodes (`color`: 0 = unvisited, 1 = on-stack, 2 = done).
+/// Mirrors Rust's arbitrary-size iterative DFS walk and fails closed (`false`) on
+/// undersized slices, non-monotone/OOB CSR spans, out-of-range targets, or cycles.
+public machine csr_graph_is_acyclic_with_scratch(
+    node_count: u64,
+    active: @[bool],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64]
+) -> bool {
+    match node_count > 1000000u64 || succ_targets.length > 10000000u64 || node_count > active.length || node_count + 1u64 > succ_offsets.length
+            || node_count > color.length || node_count > stack_node.length || node_count > stack_cursor.length {
+        true -> false,
+        false ->
+            match !validate_csr(node_count, succ_offsets, succ_targets, 0u64) {
+                true -> false,
+                false -> {
+                    clear_colors(color, node_count, 0u64);
+                    match node_count == 0u64 {
+                        true -> true,
+                        false -> {
+                            let total_budget: u64 = 2u64 * node_count + succ_targets.length + 1u64;
+                            visit_roots(node_count, active, succ_offsets, succ_targets, color, stack_node, stack_cursor, 0u64, total_budget)
+                        }
+                    }
+                }
+            }
+    }
+
+    machine validate_span(
+        node_count: u64,
+        succ_targets: @[u64],
+        cursor: u64,
+        end_pos: u64
+    ) -> bool
+        requires cursor <= end_pos && end_pos <= succ_targets.length
+        terminates by end_pos - cursor
+    {
+        transition cursor < end_pos {
+            false -> true,
+            true ->
+                match succ_targets[cursor] < node_count {
+                    false -> false,
+                    true -> validate_span(node_count, succ_targets, cursor + 1u64, end_pos)
+                }
+        }
+    }
+
+    machine validate_csr(
+        node_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        node: u64
+    ) -> bool
+        requires node_count <= 1000000u64 && node_count + 1u64 <= succ_offsets.length && node <= node_count
+        terminates by node_count - node
+    {
+        transition node < node_count {
+            false -> true,
+            true -> {
+                let start: u64 = succ_offsets[node];
+                let end_pos: u64 = succ_offsets[node + 1u64];
+                match start <= end_pos && end_pos <= succ_targets.length {
+                    false -> false,
+                    true ->
+                        match validate_span(node_count, succ_targets, start, end_pos) {
+                            false -> false,
+                            true -> validate_csr(node_count, succ_offsets, succ_targets, node + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine clear_colors(
+        color: @mutable [u8],
+        node_count: u64,
+        idx: u64
+    )
+        requires node_count <= color.length && idx <= node_count
+        terminates by node_count - idx
+    {
+        transition idx < node_count {
+            false -> {},
+            true -> {
+                color[idx] = 0u8;
+                clear_colors(color, node_count, idx + 1u64)
+            }
+        }
+    }
+
+    machine dfs_from_stack(
+        node_count: u64,
+        active: @[bool],
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        color: @mutable [u8],
+        stack_node: @mutable [u64],
+        stack_cursor: @mutable [u64],
+        sp: u64,
+        budget: u64
+    ) -> DfsOutcome
+        requires node_count <= 1000000u64
+            && node_count <= active.length
+            && node_count + 1u64 <= succ_offsets.length
+            && node_count <= color.length
+            && node_count <= stack_node.length
+            && node_count <= stack_cursor.length
+            && sp <= node_count
+        terminates by budget
+    {
+        transition sp == 0u64 {
+            true -> DfsOutcome { acyclic: true, budget: budget },
+            false ->
+                match budget == 0u64 {
+                    true -> DfsOutcome { acyclic: false, budget: 0u64 },
+                    false -> {
+                        let top: u64 = sp - 1u64;
+                        let u: u64 = stack_node[top];
+                        let cursor: u64 = stack_cursor[top];
+                        match u < node_count {
+                            false -> DfsOutcome { acyclic: false, budget: 0u64 },
+                            true -> {
+                                let end_pos: u64 = succ_offsets[u + 1u64];
+                                match cursor < end_pos && cursor < succ_targets.length {
+                                    false -> {
+                                        color[u] = 2u8;
+                                        dfs_from_stack(node_count, active, succ_offsets, succ_targets, color, stack_node, stack_cursor, top, budget - 1u64)
+                                    },
+                                    true -> {
+                                        let v: u64 = succ_targets[cursor];
+                                        stack_cursor[top] = cursor + 1u64;
+                                        match v < node_count {
+                                            false -> DfsOutcome { acyclic: false, budget: 0u64 },
+                                            true ->
+                                                match !active[v] {
+                                                    true ->
+                                                        dfs_from_stack(
+                                                            node_count,
+                                                            active,
+                                                            succ_offsets,
+                                                            succ_targets,
+                                                            color,
+                                                            stack_node,
+                                                            stack_cursor,
+                                                            sp,
+                                                            budget - 1u64
+                                                        ),
+                                                    false -> {
+                                                        let c: u8 = color[v];
+                                                        match c == 1u8 {
+                                                            true -> DfsOutcome { acyclic: false, budget: 0u64 },
+                                                            false ->
+                                                                match c == 2u8 {
+                                                                    true ->
+                                                                        dfs_from_stack(
+                                                                            node_count,
+                                                                            active,
+                                                                            succ_offsets,
+                                                                            succ_targets,
+                                                                            color,
+                                                                            stack_node,
+                                                                            stack_cursor,
+                                                                            sp,
+                                                                            budget - 1u64
+                                                                        ),
+                                                                    false ->
+                                                                        match sp < node_count {
+                                                                            false -> DfsOutcome { acyclic: false, budget: 0u64 },
+                                                                            true -> {
+                                                                                color[v] = 1u8;
+                                                                                stack_node[sp] = v;
+                                                                                stack_cursor[sp] = succ_offsets[v];
+                                                                                dfs_from_stack(
+                                                                                    node_count,
+                                                                                    active,
+                                                                                    succ_offsets,
+                                                                                    succ_targets,
+                                                                                    color,
+                                                                                    stack_node,
+                                                                                    stack_cursor,
+                                                                                    sp + 1u64,
+                                                                                    budget - 1u64
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine visit_roots(
+        node_count: u64,
+        active: @[bool],
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        color: @mutable [u8],
+        stack_node: @mutable [u64],
+        stack_cursor: @mutable [u64],
+        root: u64,
+        budget: u64
+    ) -> bool
+        requires node_count >= 1u64
+            && node_count <= 1000000u64
+            && node_count <= active.length
+            && node_count + 1u64 <= succ_offsets.length
+            && node_count <= color.length
+            && node_count <= stack_node.length
+            && node_count <= stack_cursor.length
+            && root <= node_count
+        terminates by node_count - root
+    {
+        transition root == node_count {
+            true -> true,
+            false ->
+                match !active[root] || color[root] != 0u8 {
+                    true -> visit_roots(node_count, active, succ_offsets, succ_targets, color, stack_node, stack_cursor, root + 1u64, budget),
+                    false ->
+                        match budget == 0u64 {
+                            true -> false,
+                            false -> {
+                                color[root] = 1u8;
+                                stack_node[0u64] = root;
+                                stack_cursor[0u64] = succ_offsets[root];
+                                let res: DfsOutcome = dfs_from_stack(
+                                    node_count,
+                                    active,
+                                    succ_offsets,
+                                    succ_targets,
+                                    color,
+                                    stack_node,
+                                    stack_cursor,
+                                    1u64,
+                                    budget - 1u64
+                                );
+                                match res.acyclic {
+                                    false -> false,
+                                    true ->
+                                        visit_roots(node_count, active, succ_offsets, succ_targets, color, stack_node, stack_cursor, root + 1u64, res.budget)
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+/// Unbounded masked-subgraph acyclicity over arbitrary `block_count` using caller-owned
+/// CSR + DFS scratch slices. Filters reachable edges that neither unmask interrupts nor
+/// consume a wake claim, builds a flat CSR graph, and runs iterative 3-color DFS.
+/// Fails closed (`false`) if any scratch slice is undersized.
+public machine masked_subgraph_is_acyclic_with_scratch(
+    block_count: u64,
+    reachable: @[bool],
+    edges: @[MaskedCfgEdge],
+    succ_offsets: @mutable [u64],
+    succ_targets: @mutable [u64],
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64]
+) -> bool {
+    match block_count > 1000000u64 || succ_targets.length > 10000000u64 || block_count > reachable.length || block_count + 1u64 > succ_offsets.length
+            || block_count > color.length || block_count > stack_node.length || block_count > stack_cursor.length {
+        true -> false,
+        false -> {
+            zero_u64(succ_offsets, block_count + 1u64, 0u64);
+            let total: u64 = count_active_edges(block_count, reachable, edges, succ_offsets, 0u64, 0u64);
+            match total > succ_targets.length {
+                true -> false,
+                false -> {
+                    prefix_sum(block_count, succ_offsets, stack_cursor, 0u64, 0u64);
+                    let scattered: bool = scatter_active_edges(block_count, reachable, edges, stack_cursor, succ_targets, 0u64);
+                    match scattered {
+                        false -> false,
+                        true ->
+                            csr_graph_is_acyclic_with_scratch(
+                                block_count,
+                                reachable,
+                                @succ_offsets[..],
+                                @succ_targets[0u64..total],
+                                color,
+                                stack_node,
+                                stack_cursor
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine zero_u64(
+        buf: @mutable [u64],
+        limit: u64,
+        idx: u64
+    )
+        requires limit <= buf.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                buf[idx] = 0u64;
+                zero_u64(buf, limit, idx + 1u64)
+            }
+        }
+    }
+
+    machine count_active_edges(
+        block_count: u64,
+        reachable: @[bool],
+        edges: @[MaskedCfgEdge],
+        succ_offsets: @mutable [u64],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires block_count <= 1000000u64 && block_count <= reachable.length && block_count + 1u64 <= succ_offsets.length && idx <= edges.length && acc <= idx
+        ensures result <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> acc,
+            true -> {
+                let edge: MaskedCfgEdge = edges[idx];
+                let keep: bool = edge.from < block_count && edge.to < block_count && reachable[edge.from] && reachable[edge.to] && !edge.must_unmask
+                    && !edge.consumed_wake_edge;
+                let next_acc: u64 = match keep && acc < edges.length {
+                    false -> acc,
+                    true -> {
+                        let cur: u64 = succ_offsets[edge.from + 1u64];
+                        match cur < edges.length {
+                            true -> {
+                                succ_offsets[edge.from + 1u64] = cur + 1u64;
+                            },
+                            false -> {}
+                        };
+                        acc + 1u64
+                    }
+                };
+                count_active_edges(block_count, reachable, edges, succ_offsets, idx + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine prefix_sum(
+        block_count: u64,
+        succ_offsets: @mutable [u64],
+        cursors: @mutable [u64],
+        idx: u64,
+        running: u64
+    )
+        requires block_count <= 1000000u64 && block_count + 1u64 <= succ_offsets.length && block_count <= cursors.length && idx <= block_count
+        terminates by block_count - idx
+    {
+        transition idx == block_count {
+            true -> {
+                succ_offsets[block_count] = running;
+            },
+            false -> {
+                let deg: u64 = succ_offsets[idx + 1u64];
+                succ_offsets[idx] = running;
+                cursors[idx] = running;
+                let next_running: u64 = match deg <= 10000000u64 && running <= 10000000u64 {
+                    true -> running + deg,
+                    false -> 10000000u64
+                };
+                prefix_sum(block_count, succ_offsets, cursors, idx + 1u64, next_running)
+            }
+        }
+    }
+
+    machine scatter_active_edges(
+        block_count: u64,
+        reachable: @[bool],
+        edges: @[MaskedCfgEdge],
+        cursors: @mutable [u64],
+        succ_targets: @mutable [u64],
+        idx: u64
+    ) -> bool
+        requires block_count <= 1000000u64 && block_count <= reachable.length && block_count <= cursors.length && idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx == edges.length {
+            true -> true,
+            false -> {
+                let edge: MaskedCfgEdge = edges[idx];
+                let keep: bool = edge.from < block_count && edge.to < block_count && reachable[edge.from] && reachable[edge.to] && !edge.must_unmask
+                    && !edge.consumed_wake_edge;
+                match !keep {
+                    true -> scatter_active_edges(block_count, reachable, edges, cursors, succ_targets, idx + 1u64),
+                    false -> {
+                        let pos: u64 = cursors[edge.from];
+                        match pos < succ_targets.length {
+                            false -> false,
+                            true -> {
+                                succ_targets[pos] = edge.to;
+                                cursors[edge.from] = pos + 1u64;
+                                scatter_active_edges(block_count, reachable, edges, cursors, succ_targets, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
