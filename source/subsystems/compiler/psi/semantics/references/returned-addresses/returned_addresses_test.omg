@@ -6,6 +6,15 @@ public trait ReturnedAddressesTests {
         reaches none;
 }
 
+public data ReturnedAddressesTestFn = machine() crashes? Trap reaches none;
+
+public machine run_returned_addresses_test<const Test: ReturnedAddressesTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
@@ -547,5 +556,93 @@ public machine test_unbounded_returned_addresses_slices()
             },
             _ -> {}
         }
+    }
+}
+
+public machine test_leaf_and_3_cycle_mutual_recursion_fast_paths()
+    satisfies ReturnedAddressesTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Leaf single-body fast path (`ec == 0u64`).
+    mutable leaf_sources: |ra|::ReturnSources;
+    mutable leaf_catalog: |ra|::BodyCatalog;
+    leaf_catalog.body_count = 1u64;
+    leaf_catalog.bodies[0u64].machine_id = 10u64;
+    leaf_catalog.bodies[0u64].formal_count = 2u64;
+    leaf_catalog.bodies[0u64].formals[0u64] = 1u64;
+    leaf_catalog.bodies[0u64].formals[1u64] = 2u64;
+    leaf_catalog.bodies[0u64].result_count = 1u64;
+    leaf_catalog.bodies[0u64].results[0u64] = 4u64;
+    leaf_catalog.bodies[0u64].def_count = 2u64;
+    leaf_catalog.bodies[0u64].definitions[0u64].value_id = 2u64;
+    leaf_catalog.bodies[0u64].definitions[0u64].kind = |ra|::DEF_PARAMETER;
+    leaf_catalog.bodies[0u64].definitions[1u64].value_id = 4u64;
+    leaf_catalog.bodies[0u64].definitions[1u64].kind = |ra|::DEF_FORWARD;
+    leaf_catalog.bodies[0u64].definitions[1u64].arg0 = 2u64;
+
+    mutable leaf_call: |ra|::AddressCall;
+    leaf_call.callee_id = 10u64;
+    leaf_call.scalar_count = 2u64;
+    leaf_call.scalars[0u64] = 101u64;
+    leaf_call.scalars[1u64] = 202u64;
+    let leaf_out: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable leaf_sources, @leaf_catalog, @leaf_call);
+    require_true(leaf_out.exact && !leaf_out.opaque && leaf_out.value_count == 1u64 && leaf_out.values[0u64] == 202u64);
+
+    // 2. 3-body mutual recursion cycle (30 -> 20 -> 15 -> 30) rotating 3 formals
+    // exercises pre-resolved edge rows and inline u64 `in_work` bitmask.
+    mutable cyc_sources: |ra|::ReturnSources;
+    mutable cyc_catalog: |ra|::BodyCatalog;
+    cyc_catalog.body_count = 3u64;
+    init_cycle_body(@mutable cyc_catalog.bodies[0u64], 30u64, 1u64, 20u64);
+    init_cycle_body(@mutable cyc_catalog.bodies[1u64], 20u64, 2u64, 15u64);
+    init_cycle_body(@mutable cyc_catalog.bodies[2u64], 15u64, 3u64, 30u64);
+
+    mutable cyc_call: |ra|::AddressCall;
+    cyc_call.callee_id = 30u64;
+    cyc_call.scalar_count = 3u64;
+    cyc_call.scalars[0u64] = 11u64;
+    cyc_call.scalars[1u64] = 22u64;
+    cyc_call.scalars[2u64] = 33u64;
+    let cyc_out: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable cyc_sources, @cyc_catalog, @cyc_call);
+    require_true(!cyc_out.exact && cyc_out.value_count == 3u64);
+    require_true(cyc_out.values[0u64] == 11u64 && cyc_out.values[1u64] == 22u64 && cyc_out.values[2u64] == 33u64);
+
+    machine init_cycle_body(
+        b: @mutable |ra|::AddressReturnBody,
+        mid: u64,
+        base_formal: u64,
+        next_mid: u64
+    )
+        reaches none
+    {
+        b.machine_id = mid;
+        b.formal_count = 3u64;
+        b.formals[0u64] = 1u64;
+        b.formals[1u64] = 2u64;
+        b.formals[2u64] = 3u64;
+        b.result_count = 1u64;
+        b.results[0u64] = 4u64;
+        b.def_count = 5u64;
+        b.definitions[0u64].value_id = 1u64;
+        b.definitions[0u64].kind = |ra|::DEF_PARAMETER;
+        b.definitions[1u64].value_id = 2u64;
+        b.definitions[1u64].kind = |ra|::DEF_PARAMETER;
+        b.definitions[2u64].value_id = 3u64;
+        b.definitions[2u64].kind = |ra|::DEF_PARAMETER;
+        b.definitions[3u64].value_id = 4u64;
+        b.definitions[3u64].kind = |ra|::DEF_INCOMING;
+        b.definitions[3u64].incoming_count = 2u64;
+        b.definitions[3u64].incoming_has_value[0u64] = true;
+        b.definitions[3u64].incoming_values[0u64] = base_formal;
+        b.definitions[3u64].incoming_has_value[1u64] = true;
+        b.definitions[3u64].incoming_values[1u64] = 5u64;
+        b.definitions[4u64].value_id = 5u64;
+        b.definitions[4u64].kind = |ra|::DEF_CALL;
+        b.definitions[4u64].call.callee_id = next_mid;
+        b.definitions[4u64].call.scalar_count = 3u64;
+        b.definitions[4u64].call.scalars[0u64] = 2u64;
+        b.definitions[4u64].call.scalars[1u64] = 3u64;
+        b.definitions[4u64].call.scalars[2u64] = 1u64;
     }
 }
