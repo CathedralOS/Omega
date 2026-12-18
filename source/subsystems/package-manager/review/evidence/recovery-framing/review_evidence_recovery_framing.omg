@@ -1706,10 +1706,11 @@ machine emit_le_u128(
             let start: u64 = st.out_len;
             transition start <= cap && 16 <= cap - start {
                 true -> {
-                    let dst: @mutable [u8] = @mutable out[start..cap];
-                    _ = emit_le_u64_slice(@mutable dst[0..8], lo);
-                    _ = emit_le_u64_slice(@mutable dst[8..16], hi);
-                    st.out_len = start + 16;
+                    let end: u64 = start + 16;
+                    let middle: u64 = end - 8;
+                    _ = emit_le_u64_slice(@mutable out[start..middle], lo);
+                    _ = emit_le_u64_slice(@mutable out[middle..end], hi);
+                    st.out_len = end;
                     ERR_OK
                 },
                 false -> ERR_ALLOCATION_FAILED
