@@ -26,36 +26,45 @@ public data ChainDirectionResult [copy] {
     needs_binary_add_laws: bool;
 }
 
-machine select_u64(
-    cond: bool,
-    when_true: u64,
-    when_false: u64
-) -> u64 {
-    transition cond {
-        true -> when_true,
-        false -> when_false
+const MAX_CHAIN_DEFS: u64 = 4611686018427387903u64;
+
+machine count_lits_slice_loop(
+    has_lit: @[bool],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires has_lit.length <= MAX_CHAIN_DEFS
+    requires idx <= has_lit.length
+    requires acc <= idx
+    ensures result <= has_lit.length
+    terminates by has_lit.length - idx
+{
+    transition idx == has_lit.length {
+        true -> acc,
+        false ->
+            match has_lit[idx] {
+                true -> count_lits_slice_loop(has_lit, idx + 1u64, acc + 1u64),
+                false -> count_lits_slice_loop(has_lit, idx + 1u64, acc)
+            }
     }
 }
 
-machine count_lits_loop(
-    has_lit: [bool; 8],
-    count: u64,
-    idx: u64,
-    acc: u64,
-    rem: u64
-) -> u64
-    terminates by rem
-{
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
-        true -> acc,
+// Unbounded 1:1 with `parse_chain_steps` zero-allocation `defs.len() == def_count + lit_count` pre-check.
+public machine check_chain_defs_layout_slice(
+    def_count: u64,
+    has_lit: @[bool],
+    defs_len: u64
+) -> bool {
+    transition def_count != has_lit.length || def_count > MAX_CHAIN_DEFS {
+        true -> false,
         false -> {
-            let add: u64 = select_u64(has_lit[idx], 1u64, 0u64) & 1u64;
-            count_lits_loop(has_lit, count, idx + 1u64, (acc & 15u64) + add, rem - 1u64)
+            let lit_entries: u64 = count_lits_slice_loop(has_lit, 0u64, 0u64);
+            defs_len == def_count + lit_entries
         }
     }
 }
 
-// 1:1 with `parse_chain_steps` zero-allocation `defs.len() == def_count + lit_count` pre-check.
+// Legacy 8-entry compatibility wrapper delegating to `check_chain_defs_layout_slice`.
 public machine check_chain_defs_layout(
     def_count: u64,
     lit_count: u64,
@@ -64,10 +73,7 @@ public machine check_chain_defs_layout(
 ) -> bool {
     transition def_count != lit_count || def_count > 8u64 {
         true -> false,
-        false -> {
-            let lit_entries: u64 = count_lits_loop(has_lit, def_count, 0u64, 0u64, 8u64) & 15u64;
-            defs_len == def_count + lit_entries
-        }
+        false -> check_chain_defs_layout_slice(def_count, @has_lit[0u64..def_count], defs_len)
     }
 }
 

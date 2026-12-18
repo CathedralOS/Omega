@@ -309,3 +309,73 @@ public machine test_math_normalization_matching()
     require_true(!|icc|::propositions_match_under_math_normalization(fixed_le, math_lt));
     require_true(|icc|::propositions_match_under_math_normalization(fixed_eq, math_eq_rev));
 }
+
+machine fill_cast_chain_24(
+    steps: @mutable [|icc|::CastStepAxiom],
+    u8_c: |icc|::CastCarrier,
+    i16_c: |icc|::CastCarrier,
+    idx: u64
+)
+    requires steps.length == 24u64
+    requires idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx == 24u64 {
+        true -> {},
+        false -> {
+            let even: bool = (idx & 1u64) == 0u64;
+            let src_c: |icc|::CastCarrier = match even {
+                true -> u8_c,
+                false -> i16_c
+            };
+            let dst_c: |icc|::CastCarrier = match even {
+                true -> i16_c,
+                false -> u8_c
+            };
+            steps[idx] = |icc|::CastStepAxiom {
+                axiom_idx: (idx + 1u64) as u32,
+                next_val_id: (idx + 2u64) as u32,
+                operand_val_id: (idx + 1u64) as u32,
+                source_carrier: src_c,
+                target_carrier: dst_c,
+                is_exact_cast: !even
+            };
+            fill_cast_chain_24(steps, u8_c, i16_c, idx + 1u64)
+        }
+    }
+}
+
+public machine test_cast_chain_witness_slice_unbounded()
+    satisfies IntegerCastChainsTests::run
+    crashes? Trap
+{
+    let u8_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 8u32,
+        param_id: 0u32
+    };
+    let i16_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 16u32,
+        param_id: 0u32
+    };
+
+    // 24-step alternating u8 -> widen i16 -> exact_cast u8 chain (past legacy 16-step cap)
+    mutable steps: [|icc|::CastStepAxiom; 24];
+    fill_cast_chain_24(@mutable steps[..], u8_c, i16_c, 0u64);
+    mutable seen: [u32; 24];
+
+    let ok_24: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness_slice(1u32, u8_c, 25u32, @steps[..], @mutable seen[..]);
+    require_true(ok_24.ok && ok_24.has_surviving && ok_24.surviving_min == 0i64 && ok_24.surviving_max == 255i64);
+
+    // Negative twin 1: undersized seen slice fails closed with ERR_CHAIN_TOO_LONG
+    let short_seen: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness_slice(1u32, u8_c, 25u32, @steps[..], @mutable seen[0u64..16u64]);
+    require_true(!short_seen.ok && short_seen.err_code == |icc|::ERR_CHAIN_TOO_LONG);
+
+    // Negative twin 2: cycle back to an earlier value at step 23 (past slot 16) fails closed with ERR_CYCLIC_VALUE
+    steps[23u64].next_val_id = 19u32;
+    let cyc_24: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness_slice(1u32, u8_c, 19u32, @steps[..], @mutable seen[..]);
+    require_true(!cyc_24.ok && cyc_24.err_code == |icc|::ERR_CYCLIC_VALUE);
+}

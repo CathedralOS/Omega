@@ -87,3 +87,49 @@ public machine test_float_exact_carrier_and_literal_decomp()
     assert_true(!|boc|::decompose_float_exact_literal(0u64, 99u64).exact);
     assert_true(!|boc|::decompose_float_exact_literal(24u64, 99u64).exact);
 }
+
+machine fill_origins_24(
+    has_ep: @mutable [bool],
+    ep_vals: @mutable [i64],
+    idx: u64
+)
+    requires has_ep.length == 24u64
+    requires ep_vals.length == 24u64
+    requires idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx == 24u64 {
+        true -> {},
+        false -> {
+            has_ep[idx] = true;
+            ep_vals[idx] = (idx as i64) * 10i64;
+            fill_origins_24(has_ep, ep_vals, idx + 1u64)
+        }
+    }
+}
+
+public machine test_select_tightest_cast_origin_slice_unbounded()
+    satisfies BoundedBoundsOrderCastTests::run
+    crashes? Trap
+{
+    // 24 candidate origins (past legacy 8-origin cap) with tightest lower at index 21 and tightest upper at index 19.
+    mutable has_ep: [bool; 24];
+    mutable vals: [i64; 24];
+    fill_origins_24(@mutable has_ep[..], @mutable vals[..], 0u64);
+    vals[21u64] = 9999i64;
+    vals[19u64] = -5000i64;
+    // Disabled entry with even more extreme values must be ignored.
+    has_ep[22u64] = false;
+    vals[22u64] = 999999i64;
+    has_ep[23u64] = false;
+    vals[23u64] = -999999i64;
+
+    let lo_sel: |boc|::CastOriginSelection = |boc|::select_tightest_cast_origin_slice(@has_ep[..], @vals[..], true);
+    let hi_sel: |boc|::CastOriginSelection = |boc|::select_tightest_cast_origin_slice(@has_ep[..], @vals[..], false);
+    assert_true(lo_sel.found && lo_sel.origin_index == 21u64);
+    assert_true(hi_sel.found && hi_sel.origin_index == 19u64);
+
+    // Negative twins: mismatched slice lengths and empty slices fail closed.
+    assert_true(!|boc|::select_tightest_cast_origin_slice(@has_ep[..], @vals[0u64..20u64], true).found);
+    assert_true(!|boc|::select_tightest_cast_origin_slice(@has_ep[0u64..0u64], @vals[0u64..0u64], false).found);
+}
