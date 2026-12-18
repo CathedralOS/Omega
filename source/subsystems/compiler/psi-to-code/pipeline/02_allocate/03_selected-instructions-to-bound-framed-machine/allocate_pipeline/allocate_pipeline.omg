@@ -17,7 +17,10 @@ use {home_assignment}/exact_home_solver.omg as exact;
 use {home_assignment}/production.omg;
 use {preservation_compute}/preservation_compute.omg as preservation;
 
-const MAX_TRACKED_VREGS: u64 = 1025u64;
+// Vreg zero means no operand. Domain zero is the first definition.
+const MAX_TRACKED_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
+const MAX_DOMAINS: u64 = MAX_TRACKED_VREGS - 1u64;
+const DOMAIN_WORDS: u64 = (MAX_DOMAINS + 63u64) >> 6u64;
 const MAX_FLOW_EDGES: u64 = 2u64 * |selected_ir|::MAX_SELECTED_BLOCKS;
 const MAX_PHYS_POOL: u64 = 16u64;
 const FRAME_ALIGN_BYTES: u64 = 16u64;
@@ -27,9 +30,9 @@ const FRAME_ALIGN_BYTES: u64 = 16u64;
 data SelectedDomains {
     domain_count: u64;
     copies_len: u64;
-    domain_masks: [u64; 128];
+    domain_masks: [u64; MAX_DOMAINS];
     views: [|exact|::ViewSpec; 16];
-    copy_peer: [u64; 128];
+    copy_peer: [u64; MAX_DOMAINS];
     copies: [|exact|::SolverEdge; 1024];
 }
 
@@ -37,18 +40,18 @@ data VregAllocationState {
     incoming: |frame_proto|::ScalarInputs;
     outgoing: |frame_proto|::ScalarInputs;
     problem: SelectedDomains;
-    homes: [u64; 128];
+    homes: [u64; MAX_DOMAINS];
     planned: bool;
     spills: |bound_ir|::SpillRegisters;
     has_fixed_registers: bool;
-    domain_of: [u64; 1025];
-    vregs: [u64; 128];
+    domain_of: [u64; MAX_TRACKED_VREGS];
+    vregs: [u64; MAX_DOMAINS];
     graph: ControlFlow;
     return_vreg: u64;
     saved_views: u64;
-    defined: [bool; 1025];
-    assigned_preg: [u8; 1025];
-    assigned_spill: [u16; 1025];
+    defined: [bool; MAX_TRACKED_VREGS];
+    assigned_preg: [u8; MAX_TRACKED_VREGS];
+    assigned_spill: [u16; MAX_TRACKED_VREGS];
     pool_reg_codes: [u8; 16];
     pool_is_callee_saved: [bool; 16];
     pool_in_use_by_vreg: [u64; 16];
@@ -183,8 +186,8 @@ machine init_vreg_state(
     state.problem.copies_len = 0u64;
     state.saved_views = 0u64;
     state.graph.edge_count = 0u64;
-    state.graph.crossing = [0u64, 0u64];
-    state.graph.parameters = [0u64, 0u64];
+    state.graph.crossing = DomainSet { .. };
+    state.graph.parameters = DomainSet { .. };
     state.return_vreg = 0u64;
     state.planned = false;
     state.has_fixed_registers = false;
@@ -306,7 +309,7 @@ machine init_vreg_state(
     {
         transition vreg_index < MAX_TRACKED_VREGS {
             true -> {
-                target.domain_of[vreg_index] = 1024u64;
+                target.domain_of[vreg_index] = MAX_DOMAINS;
                 // Prebinding and allocation write both home fields before
                 // use. Only the validity flag needs resetting between functions.
                 target.defined[vreg_index] = false;
@@ -380,17 +383,16 @@ machine record_definition(
     match vreg > 0u64 && vreg < MAX_TRACKED_VREGS {
         true -> {
             let index: u64 = state.problem.domain_count;
-            match index < 128u64 && state.domain_of[vreg] == 1024u64 {
+            match index < MAX_DOMAINS && state.domain_of[vreg] == MAX_DOMAINS {
                 true -> {
                     state.domain_of[vreg] = index;
                     state.vregs[index] = vreg;
                     state.problem.copy_peer[index] = index;
                     state.problem.domain_masks[index] = 18446744073709551615u64;
-                    state.graph.conflicts[index * 2u64] = 0u64;
-                    state.graph.conflicts[index * 2u64 + 1u64] = 0u64;
+                    state.graph.conflicts[index] = DomainSet { .. };
                     match parameter {
                         true -> {
-                            state.graph.parameters[index >> 6u64] = state.graph.parameters[index >> 6u64] | (1u64 << (index & 63u64));
+                            state.graph.parameters.words[index >> 6u64] = state.graph.parameters.words[index >> 6u64] | (1u64 << (index & 63u64));
                         },
                         false -> {}
                     };
@@ -399,10 +401,10 @@ machine record_definition(
                 },
                 false -> {
                     // Edge moves to a block parameter share one domain.
-                    match state.domain_of[vreg] < 128u64 {
+                    match state.domain_of[vreg] < MAX_DOMAINS {
                         true -> {},
                         false -> {
-                            state.problem.domain_count = 1025u64;
+                            state.problem.domain_count = MAX_TRACKED_VREGS;
                         }
                     };
                 }
@@ -446,7 +448,7 @@ machine connect_previous(
     domain: u64,
     peer: u64
 ) -> bool
-    requires peer <= domain && domain < 128u64
+    requires peer <= domain && domain < MAX_DOMAINS
     terminates by domain - peer
 {
     transition peer < domain {
@@ -470,10 +472,10 @@ machine build_domains(
     state: @mutable VregAllocationState,
     domain: u64
 ) -> bool
-    requires domain <= 128u64
-    terminates by 128u64 - domain
+    requires domain <= MAX_DOMAINS
+    terminates by MAX_DOMAINS - domain
 {
-    transition domain < state.problem.domain_count && domain < 128u64 {
+    transition domain < state.problem.domain_count && domain < MAX_DOMAINS {
         false -> true,
         true -> {
             let vreg: u64 = state.vregs[domain];
@@ -529,10 +531,10 @@ machine exclude_views(
     affected: u64,
     mask: u64
 )
-    requires domain <= 128
-    terminates by 128 - domain
+    requires domain <= MAX_DOMAINS
+    terminates by MAX_DOMAINS - domain
 {
-    transition domain < 128 && affected != 0 {
+    transition domain < MAX_DOMAINS && affected != 0 {
         false -> {},
         true -> {
             match (affected & 1) != 0 {
@@ -551,31 +553,57 @@ machine exclude_views(
 // A new domain must be compatible in both directions, even when a block
 // appears before its predecessor in layout order.
 data ScalarSlots {
-    occupants: [u64; 32];
-    blocked: [u64; 32];
+    occupants: [DomainSet; MAX_PHYS_POOL];
+    blocked: [DomainSet; MAX_PHYS_POOL];
+}
+
+machine compatible(
+    occupants: @DomainSet,
+    conflicts: @DomainSet,
+    word: u64
+) -> bool
+    requires word <= DOMAIN_WORDS
+    terminates by DOMAIN_WORDS - word
+{
+    transition {
+        word == DOMAIN_WORDS -> true,
+        (occupants.words[word] & conflicts.words[word]) != 0 -> false,
+        _ -> compatible(occupants, conflicts, word + 1)
+    }
+}
+
+machine block_conflicts(
+    blocked: @mutable DomainSet,
+    conflicts: @DomainSet,
+    word: u64
+)
+    requires word <= DOMAIN_WORDS
+    terminates by DOMAIN_WORDS - word
+{
+    transition word < DOMAIN_WORDS {
+        false -> {},
+        true -> {
+            blocked.words[word] = blocked.words[word] | conflicts.words[word];
+            block_conflicts(blocked, conflicts, word + 1)
+        }
+    }
 }
 
 machine choose_slot(
     slots: @ScalarSlots,
     choices: u64,
     domain: u64,
-    low: u64,
-    high: u64,
+    conflicts: @DomainSet,
     slot: u64
 ) -> u64
-    requires domain < 128u64 && slot <= MAX_PHYS_POOL
+    requires domain < MAX_DOMAINS && slot <= MAX_PHYS_POOL
     terminates by MAX_PHYS_POOL - slot
 {
-    transition slot < MAX_PHYS_POOL {
-        false -> MAX_PHYS_POOL,
-        true -> {
-            let row: u64 = slot * 2u64;
-            transition (choices & (1u64 << slot)) != 0u64 && (slots.occupants[row] & low) == 0u64 && (slots.occupants[row + 1u64] & high) == 0u64
-                    && (slots.blocked[row + (domain >> 6u64)] & (1u64 << (domain & 63u64))) == 0u64 {
-                true -> slot,
-                false -> choose_slot(slots, choices, domain, low, high, slot + 1u64)
-            }
-        }
+    transition {
+        slot == MAX_PHYS_POOL -> MAX_PHYS_POOL,
+        (choices & (1u64 << slot)) != 0 && (slots.blocked[slot].words[domain >> 6] & (1u64 << (domain & 63))) == 0 && compatible(@slots.occupants[slot], conflicts, 0) ->
+            slot,
+        _ -> choose_slot(slots, choices, domain, conflicts, slot + 1)
     }
 }
 
@@ -584,10 +612,10 @@ machine assign_direct(
     slots: @mutable ScalarSlots,
     domain: u64
 ) -> bool
-    requires domain <= 128u64
-    terminates by 128u64 - domain
+    requires domain <= MAX_DOMAINS
+    terminates by MAX_DOMAINS - domain
 {
-    transition domain < state.problem.domain_count && domain < 128u64 {
+    transition domain < state.problem.domain_count && domain < MAX_DOMAINS {
         false -> true,
         true -> {
             let mask: u64 = state.problem.domain_masks[domain];
@@ -602,17 +630,13 @@ machine assign_direct(
                 true -> available & (1u64 <<% state.homes[peer]),
                 false -> available
             };
-            let low: u64 = state.graph.conflicts[domain * 2u64];
-            let high: u64 = state.graph.conflicts[domain * 2u64 + 1u64];
-            let slot: u64 = choose_slot(slots, choices, domain, low, high, 0u64);
+            let slot: u64 = choose_slot(slots, choices, domain, @state.graph.conflicts[domain], 0);
             transition slot < MAX_PHYS_POOL {
                 false -> false,
                 true -> {
-                    let row: u64 = slot * 2u64;
-                    let word: u64 = row + (domain >> 6u64);
-                    slots.occupants[word] = slots.occupants[word] | (1u64 << (domain & 63u64));
-                    slots.blocked[row] = slots.blocked[row] | low;
-                    slots.blocked[row + 1u64] = slots.blocked[row + 1u64] | high;
+                    let word: u64 = domain >> 6;
+                    slots.occupants[slot].words[word] = slots.occupants[slot].words[word] | (1u64 << (domain & 63));
+                    block_conflicts(@mutable slots.blocked[slot], @state.graph.conflicts[domain], 0);
                     state.homes[domain] = slot;
                     assign_direct(state, slots, domain + 1u64)
                 }
@@ -636,7 +660,7 @@ machine copies_coalesced(
             let edge: |exact|::SolverEdge = state.problem.copies[remaining - 1u64];
             let left: u64 = edge.left_domain;
             let right: u64 = edge.right_domain;
-            transition left < 128u64 && right < 128u64 && left < state.problem.domain_count && right < state.problem.domain_count && state.homes[left] == state.homes[right] {
+            transition left < MAX_DOMAINS && right < MAX_DOMAINS && left < state.problem.domain_count && right < state.problem.domain_count && state.homes[left] == state.homes[right] {
                 false -> false,
                 true -> copies_coalesced(state, remaining - 1u64)
             }
@@ -652,7 +676,7 @@ machine place_with_exchanges(
     mutable edges: ConflictEdges;
     edges.count = 0u64;
     let count: u64 = state.problem.domain_count;
-    transition count <= 128u64 && collect_edges(@state.graph, @mutable edges, count, 0u64) {
+    transition count <= MAX_DOMAINS && collect_edges(@state.graph, @mutable edges, count, 0u64) {
         false -> false,
         true -> {
             let conflicts: u64 = edges.count;
@@ -680,7 +704,7 @@ machine place_with_exchanges(
         count: u64,
         domain: u64
     ) -> bool
-        requires count <= 128u64 && domain <= count
+        requires count <= MAX_DOMAINS && domain <= count
         terminates by count - domain
     {
         transition domain < count {
@@ -704,12 +728,12 @@ machine crossing_clique(
     domain: u64,
     needed: u64
 ) -> bool
-    requires domain <= 128u64
-    terminates by 128u64 - domain
+    requires domain <= MAX_DOMAINS
+    terminates by MAX_DOMAINS - domain
 {
     transition {
         needed == 0u64 -> true,
-        domain >= 128u64 -> false,
+        domain >= MAX_DOMAINS -> false,
         !needs_saved_home(graph, domain) -> crossing_clique(graph, domain + 1u64, needed),
         !conflicts_with_previous(graph, domain, 0u64) -> false,
         _ -> crossing_clique(graph, domain + 1u64, needed - 1u64)
@@ -720,7 +744,7 @@ machine crossing_clique(
         domain: u64,
         peer: u64
     ) -> bool
-        requires peer <= domain && domain < 128u64
+        requires peer <= domain && domain < MAX_DOMAINS
         terminates by domain - peer
     {
         transition {
@@ -731,22 +755,31 @@ machine crossing_clique(
     }
 }
 
+machine crossing_count(
+    crossing: @DomainSet,
+    word: u64,
+    count: u64
+) -> u64
+    requires word <= DOMAIN_WORDS
+    terminates by DOMAIN_WORDS - word
+{
+    transition word < DOMAIN_WORDS {
+        false -> count,
+        true -> crossing_count(crossing, word + 1, count +% |exact|::popcount_u64(crossing.words[word]))
+    }
+}
+
 machine plan_registers(
     state: @mutable VregAllocationState
 ) -> bool {
     let count: u64 = state.problem.domain_count;
-    transition count > 128u64 || count == 0u64 || state.pool_len > MAX_PHYS_POOL {
+    transition count > MAX_DOMAINS || count == 0u64 || state.pool_len > MAX_PHYS_POOL {
         true -> false,
         false -> {
             initialize_views(state, 0u64);
             mutable slots: ScalarSlots;
             let copies: u64 = state.problem.copies_len;
-            let low: u64 = state.graph.crossing[0];
-            let high: u64 = state.graph.crossing[1];
-            let crossings: u64 = match (low | high) == 0u64 {
-                true -> 0u64,
-                false -> |exact|::popcount_u64(low) +% |exact|::popcount_u64(high)
-            };
+            let crossings: u64 = crossing_count(@state.graph.crossing, 0, 0);
             let capacity: u64 = match crossings == 0u64 {
                 true -> 0u64,
                 false -> |exact|::popcount_u64(state.saved_views)
@@ -778,7 +811,7 @@ machine prefer_return_register(
         false -> {},
         true -> {
             let domain: u64 = state.domain_of[result];
-            match domain < state.problem.domain_count && domain < 128u64 {
+            match domain < state.problem.domain_count && domain < MAX_DOMAINS {
                 false -> {},
                 true -> {
                     let slot: u64 = state.homes[domain];
@@ -795,7 +828,12 @@ machine prefer_return_register(
     }
 }
 
-// Solve the two words of the function-local interference graph independently.
+// A row is indexed by dense definition order, independent of the Vreg ID.
+data DomainSet {
+    words: [u64; DOMAIN_WORDS];
+}
+
+// Solve each word of the function-local interference graph independently.
 // Selection has already materialized the edge moves.
 data ControlFlow {
     dense: bool;
@@ -803,9 +841,9 @@ data ControlFlow {
     edge_count: u64;
     transfers: [|flow|::BlockTransferSummary; |selected_ir|::MAX_SELECTED_BLOCKS];
     live: [|flow|::BlockLiveState; |selected_ir|::MAX_SELECTED_BLOCKS];
-    conflicts: [u64; 256];
-    crossing: [u64; 2];
-    parameters: [u64; 2];
+    conflicts: [DomainSet; MAX_DOMAINS];
+    crossing: DomainSet;
+    parameters: DomainSet;
     entry: u64;
 }
 
@@ -969,7 +1007,7 @@ machine scan_reverse(
     kills: u64,
     emit: bool
 )
-    requires word < 2u64
+    requires word < DOMAIN_WORDS
         && block < |selected_ir|::MAX_SELECTED_BLOCKS
         && start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && remaining <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start
@@ -1062,7 +1100,7 @@ machine scan_reverse(
             };
             match emit && call {
                 true -> {
-                    state.graph.crossing[word] = state.graph.crossing[word] | through;
+                    state.graph.crossing.words[word] = state.graph.crossing.words[word] | through;
                 },
                 false -> {}
             };
@@ -1071,10 +1109,9 @@ machine scan_reverse(
             match emit && high > 0 && high < MAX_TRACKED_VREGS {
                 true -> {
                     let other: u64 = state.domain_of[high];
-                    match other < 128 {
+                    match other < MAX_DOMAINS {
                         true -> {
-                            let row: u64 = other * 2 + word;
-                            state.graph.conflicts[row] = state.graph.conflicts[row] | through | reads | low_bit;
+                            state.graph.conflicts[other].words[word] = state.graph.conflicts[other].words[word] | through | reads | low_bit;
                         },
                         false -> {}
                     };
@@ -1084,15 +1121,14 @@ machine scan_reverse(
             match emit && destination > 0u64 && destination < MAX_TRACKED_VREGS {
                 true -> {
                     let domain: u64 = state.domain_of[destination];
-                    match domain < 128u64 {
+                    match domain < MAX_DOMAINS {
                         true -> {
-                            let row: u64 = domain * 2u64 + word;
                             let source: u64 = left_v;
                             match word == 0u64 && op == |selected_ir|::SEL_OP_COPY_I64 && right_v == 0u64 && source > 0u64 && source < MAX_TRACKED_VREGS {
                                 true -> {
                                     let peer: u64 = state.domain_of[source];
                                     let vote: u64 = state.problem.copies_len;
-                                    match peer < 128u64 && peer != domain && vote < 1024u64 {
+                                    match peer < MAX_DOMAINS && peer != domain && vote < 1024u64 {
                                         true -> {
                                             state.problem.copies[vote] = |exact|::SolverEdge { left_domain: peer, right_domain: domain };
                                             state.problem.copies_len = vote + 1u64;
@@ -1114,7 +1150,7 @@ machine scan_reverse(
                                 true -> through,
                                 false -> through | reads
                             };
-                            state.graph.conflicts[row] = state.graph.conflicts[row] | blocked | high_bit;
+                            state.graph.conflicts[domain].words[word] = state.graph.conflicts[domain].words[word] | blocked | high_bit;
                         },
                         false -> {}
                     };
@@ -1135,7 +1171,7 @@ machine scan_blocks(
     block: u64,
     emit: bool
 ) -> bool
-    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && block <= count && word < 2u64
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && block <= count && word < DOMAIN_WORDS
     terminates by count - block
 {
     transition block < count && block < |selected_ir|::MAX_SELECTED_BLOCKS {
@@ -1164,6 +1200,24 @@ machine scan_blocks(
     }
 }
 
+machine solve_words(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    state: @mutable VregAllocationState,
+    start: u64,
+    count: u64,
+    word: u64
+) -> bool
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word <= DOMAIN_WORDS
+    terminates by DOMAIN_WORDS - word
+{
+    // Even a function with no definitions needs its CFG validated once.
+    transition {
+        word == DOMAIN_WORDS || (word != 0 && word * 64 >= state.problem.domain_count) -> true,
+        !solve_word(program, state, start, count, word) -> false,
+        _ -> solve_words(program, state, start, count, word + 1)
+    }
+}
+
 machine solve_word(
     program: @|selected_ir|::SelectedInstructionProgram,
     state: @mutable VregAllocationState,
@@ -1171,7 +1225,7 @@ machine solve_word(
     count: u64,
     word: u64
 ) -> bool
-    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word < 2u64
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word < DOMAIN_WORDS
 {
     let edges: u64 = state.graph.edge_count;
     let entry: u64 = state.graph.entry;
@@ -1196,7 +1250,7 @@ machine solve_word(
                 18446744073709551615u64,
                 @mutable state.graph.live[..]
             );
-            status == |flow|::LIVE_OK && (state.graph.live[entry].virtual_entry & (~state.graph.parameters[word])) == 0u64 && scan_blocks(
+            status == |flow|::LIVE_OK && (state.graph.live[entry].virtual_entry & (~state.graph.parameters.words[word])) == 0u64 && scan_blocks(
                 program,
                 state,
                 start,
@@ -1214,9 +1268,9 @@ machine blocks_home(
     writer: u64,
     other: u64
 ) -> bool {
-    transition writer < 128u64 && other < 128u64 {
+    transition writer < MAX_DOMAINS && other < MAX_DOMAINS {
         false -> true,
-        true -> (graph.conflicts[writer * 2u64 + (other >> 6u64)] & (1u64 << (other & 63u64))) != 0u64
+        true -> (graph.conflicts[writer].words[other >> 6u64] & (1u64 << (other & 63u64))) != 0u64
     }
 }
 
@@ -1232,9 +1286,9 @@ machine needs_saved_home(
     graph: @ControlFlow,
     domain: u64
 ) -> bool {
-    transition domain < 128u64 {
+    transition domain < MAX_DOMAINS {
         false -> true,
-        true -> (graph.crossing[domain >> 6u64] & (1u64 << (domain & 63u64))) != 0u64
+        true -> (graph.crossing.words[domain >> 6u64] & (1u64 << (domain & 63u64))) != 0u64
     }
 }
 
@@ -1326,7 +1380,7 @@ machine allocate_destination_vreg(
                             ;
                             let domain: u64 = state.domain_of[vreg_id];
                             let free_slot: u64 = match
-                            state.planned && domain < 128u64 {
+                            state.planned && domain < MAX_DOMAINS {
                                 true -> state.homes[domain], false -> find_free_pool_slot(state, 0u64, limit, domain)
                             }
                             ;
@@ -1392,7 +1446,7 @@ machine allocate_destination_vreg(
         preg: u8,
         peer: u64
     ) -> bool
-        requires domain < 128u64 && peer <= domain
+        requires domain < MAX_DOMAINS && peer <= domain
         terminates by domain - peer
     {
         transition peer < domain {
@@ -1414,7 +1468,7 @@ machine allocate_destination_vreg(
         domain: u64,
         slot: u64
     ) -> bool {
-        transition slot < MAX_PHYS_POOL && domain < 128 {
+        transition slot < MAX_PHYS_POOL && domain < MAX_DOMAINS {
             false -> false,
             true -> {
                 let reg: u8 = state.pool_reg_codes[slot];
@@ -1455,7 +1509,7 @@ machine unpin_crossing_parameters(
     requires domain <= |bound_ir|::MAX_PARAMETERS
     terminates by |bound_ir|::MAX_PARAMETERS - domain
 {
-    transition domain < |bound_ir|::MAX_PARAMETERS && domain < state.problem.domain_count && (state.graph.parameters[0] & (1u64 << domain)) != 0u64 {
+    transition domain < |bound_ir|::MAX_PARAMETERS && domain < state.problem.domain_count && (state.graph.parameters.words[0] & (1u64 << domain)) != 0u64 {
         false -> {},
         true -> {
             let vreg: u64 = state.vregs[domain];
@@ -1468,8 +1522,8 @@ machine unpin_crossing_parameters(
                 false -> {},
                 true -> {
                     state.defined[vreg] = false;
-                    state.graph.crossing[0] = state.graph.crossing[0] | (1u64 << domain);
-                    state.graph.conflicts[domain * 2u64] = state.graph.conflicts[domain * 2u64] | state.graph.parameters[0];
+                    state.graph.crossing.words[0] = state.graph.crossing.words[0] | (1u64 << domain);
+                    state.graph.conflicts[domain].words[0] = state.graph.conflicts[domain].words[0] | state.graph.parameters.words[0];
                     match state.allocated_vregs > 0u64 {
                         true -> {
                             state.allocated_vregs = state.allocated_vregs - 1u64;
@@ -1494,7 +1548,7 @@ machine publish_parameter_moves(
     requires function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= |bound_ir|::MAX_PARAMETERS
     terminates by |bound_ir|::MAX_PARAMETERS - index
 {
-    transition index < |bound_ir|::MAX_PARAMETERS && (state.graph.parameters[0] & (1u64 << index)) != 0u64 {
+    transition index < |bound_ir|::MAX_PARAMETERS && (state.graph.parameters.words[0] & (1u64 << index)) != 0u64 {
         false -> mask,
         true -> {
             let next: u64 = match needs_saved_home(@state.graph, index) {
@@ -1522,13 +1576,13 @@ machine bind_domains(
     state: @mutable VregAllocationState,
     domain: u64
 ) -> bool
-    requires domain <= 128u64
-    terminates by 128u64 - domain
+    requires domain <= MAX_DOMAINS
+    terminates by MAX_DOMAINS - domain
 {
     transition domain < state.problem.domain_count {
         false -> true,
         true -> {
-            transition domain < 128u64 {
+            transition domain < MAX_DOMAINS {
                 false -> false,
                 true -> {
                     let vreg: u64 = state.vregs[domain];
@@ -1580,7 +1634,7 @@ machine prebind_parameters(
                                 // The prologue must establish the incoming value in a
                                 // preserved home before any block or call can use it.
                                 true -> {
-                                    state.graph.crossing[0] = state.graph.crossing[0] | (1u64 << (param_index & 63));
+                                    state.graph.crossing.words[0] = state.graph.crossing.words[0] | (1u64 << (param_index & 63));
                                 },
                                 false -> mark_pool_reg_used(state, abi_preg, vreg_id)
                             };
@@ -1833,7 +1887,7 @@ public machine allocate_selected_instructions(
                             let args: |selected_ir|::CallArgumentSpan = src_prog.instructions[islot].arguments;
                             match args.count > max_args || !|selected_ir|::contains_arguments(@src_prog.arguments, args) {
                                 true -> {
-                                    vstate.problem.domain_count = 1025u64;
+                                    vstate.problem.domain_count = MAX_TRACKED_VREGS;
                                 },
                                 false -> {}
                             };
@@ -2111,13 +2165,13 @@ public machine allocate_selected_instructions(
                                     true -> live_res,
                                     false -> {
                                         state.graph.entry = block_index(src, func.blocks_start, func.blocks_len, func.entry_block_id, state.graph.dense);
-                                        let valid: bool = state.problem.domain_count <= 128u64 && solve_word(
+                                        let valid: bool = state.problem.domain_count <= MAX_DOMAINS && solve_words(
                                             src,
                                             state,
                                             func.blocks_start,
                                             func.blocks_len,
-                                            0u64
-                                        ) && (state.problem.domain_count <= 64u64 || solve_word(src, state, func.blocks_start, func.blocks_len, 1u64));
+                                            0
+                                        );
                                         unpin_crossing_parameters(state, 0u64);
                                         // The shadow area starts at SP. Keep both the result buffer and
                                         // any live spills above it, even on calls without stack arguments.
