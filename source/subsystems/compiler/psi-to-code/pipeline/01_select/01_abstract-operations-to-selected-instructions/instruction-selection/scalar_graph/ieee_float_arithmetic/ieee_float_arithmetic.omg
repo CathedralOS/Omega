@@ -433,7 +433,8 @@ public machine propagate_barrier_to_block_entries(
 }
 
 // 1:1 port of the greedy ascending-`def_index` interval pressure packer used in
-// `ScalarFloatPlan::analyze` (lines 783-800) and `analyze_float64_values` (lines 1180-1202).
+// `ScalarFloatPlan::analyze` and `analyze_float64_values`.
+// Keeps a 64-interval stack wrapper over `pack_intra_block_float_candidates_with_scratch`.
 public machine pack_intra_block_float_candidates(
     intervals: @[IntraBlockFloatInterval],
     block_inst_count: u64,
@@ -442,17 +443,34 @@ public machine pack_intra_block_float_candidates(
     selected_out: @mutable [u32]
 ) -> u64
     requires intervals.length <= 64u64
-    requires block_inst_count <= 256u64 && block_inst_count <= pressure_scratch.length
+    requires block_inst_count <= 4294967295u64 && block_inst_count <= pressure_scratch.length
+    requires intervals.length <= selected_out.length
+{
+    mutable visited: [bool; 64];
+    pack_intra_block_float_candidates_with_scratch(intervals, block_inst_count, pressure_cap, @mutable visited[..], pressure_scratch, selected_out)
+}
+
+// Unbounded scratch-backed greedy ascending-`def_index` interval pressure packer,
+// lifting the legacy 64-interval and 256-instruction caps.
+public machine pack_intra_block_float_candidates_with_scratch(
+    intervals: @[IntraBlockFloatInterval],
+    block_inst_count: u64,
+    pressure_cap: u64,
+    visited: @mutable [bool],
+    pressure_scratch: @mutable [u64],
+    selected_out: @mutable [u32]
+) -> u64
+    requires intervals.length <= visited.length
+    requires block_inst_count <= 4294967295u64 && block_inst_count <= pressure_scratch.length
     requires intervals.length <= selected_out.length
 {
     match pressure_cap == 0u64 || block_inst_count == 0u64 {
         true -> 0u64,
         false -> {
             zero_pressure(pressure_scratch, block_inst_count, 0u64);
-            mutable visited: [bool; 64];
-            init_visited(@mutable visited[..], 0u64);
+            init_visited(visited, intervals.length, 0u64);
             let max_selected: u64 = selected_out.length;
-            pack_loop(intervals, block_inst_count, pressure_cap, @mutable visited[..], pressure_scratch, selected_out, max_selected, 0u64, intervals.length)
+            pack_loop(intervals, block_inst_count, pressure_cap, visited, pressure_scratch, selected_out, max_selected, 0u64, intervals.length)
         }
     }
 
@@ -475,16 +493,17 @@ public machine pack_intra_block_float_candidates(
 
     machine init_visited(
         visited: @mutable [bool],
+        count: u64,
         slot_index: u64
     )
-        requires slot_index <= visited.length
-        terminates by visited.length - slot_index
+        requires count <= visited.length && slot_index <= count
+        terminates by count - slot_index
     {
-        transition (slot_index < visited.length) {
+        transition (slot_index < count) {
             false -> {},
             true -> {
                 visited[slot_index] = false;
-                init_visited(visited, slot_index + 1u64)
+                init_visited(visited, count, slot_index + 1u64)
             }
         }
     }
@@ -496,7 +515,7 @@ public machine pack_intra_block_float_candidates(
         has_best: bool,
         best_index: u64
     ) -> u64
-        requires intervals.length <= 64u64 && visited.length == 64u64
+        requires intervals.length <= visited.length
         requires scan_index <= intervals.length
         requires !has_best || best_index < intervals.length
         terminates by intervals.length - scan_index
@@ -505,7 +524,7 @@ public machine pack_intra_block_float_candidates(
             false ->
                 match has_best {
                     true -> best_index,
-                    false -> 64u64
+                    false -> intervals.length
                 },
             true -> {
                 let row: IntraBlockFloatInterval = intervals[scan_index];
@@ -578,8 +597,8 @@ public machine pack_intra_block_float_candidates(
         selected_count: u64,
         remaining: u64
     ) -> u64
-        requires intervals.length <= 64u64 && visited.length == 64u64
-        requires block_inst_count >= 1u64 && block_inst_count <= 256u64 && block_inst_count <= pressure.length
+        requires intervals.length <= visited.length
+        requires block_inst_count >= 1u64 && block_inst_count <= 4294967295u64 && block_inst_count <= pressure.length
         requires max_selected == selected_out.length && selected_count <= max_selected
         terminates by remaining
     {
@@ -587,7 +606,7 @@ public machine pack_intra_block_float_candidates(
             true -> selected_count,
             false -> {
                 let best_index: u64 = find_next_earliest(intervals, @visited[..], 0u64, false, 0u64);
-                match best_index < intervals.length && best_index < 64u64 {
+                match best_index < intervals.length {
                     false -> selected_count,
                     true -> {
                         visited[best_index] = true;

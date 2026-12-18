@@ -519,12 +519,16 @@ impl ScalarFloatPlan {
         //    and per-block barrier segments.
         struct Candidate {
             value: ValueId,
-            block_index: usize,
-            def_index: usize,
-            segment: usize,
-            last_use_index: usize,
+            block_index: u32,
+            def_index: u32,
+            segment: u32,
+            last_use_index: u32,
             escapes_to_gpr: bool,
         }
+
+        const BLOCK_HAS_BARRIER: u8 = 1 << 0;
+        const AFTER_BARRIER_AT_ENTRY: u8 = 1 << 1;
+        const BARRIER_QUEUED: u8 = 1 << 2;
 
         let block_count = source.blocks.len();
         let total_instructions: usize = source
@@ -532,19 +536,29 @@ impl ScalarFloatPlan {
             .iter()
             .map(|block| block.instructions.len())
             .sum();
+        if block_count >= u32::MAX as usize || total_instructions >= u32::MAX as usize {
+            return Self {
+                keys: Some(reg_keys),
+                vec_only_values: Vec::new(),
+                entry_vec_only_values: Vec::new(),
+                float64_values: Vec::new(),
+            };
+        }
         let mut candidates: Vec<Candidate> = Vec::new();
-        let mut block_segment_offsets: Vec<usize> = Vec::with_capacity(block_count + 1);
+        let mut block_segment_offsets: Vec<u32> = Vec::with_capacity(block_count + 1);
         block_segment_offsets.push(0);
         // Flat per-instruction segment indices, allocated lazily only when a barrier occurs.
-        let mut instruction_segments: Vec<usize> = Vec::new();
-        let mut last_segments: Vec<usize> = Vec::with_capacity(block_count);
-        let mut block_has_barrier: Vec<bool> = Vec::with_capacity(block_count);
+        let mut instruction_segments: Vec<u32> = Vec::new();
+        let mut last_segments: Vec<u32> = Vec::with_capacity(block_count);
+        let mut block_flags: Vec<u8> = Vec::with_capacity(block_count);
         let mut any_block_barrier = false;
-        let mut flat_instruction_index = 0usize;
+        let mut flat_instruction_index = 0u32;
 
         for (block_index, block) in source.blocks.iter().enumerate() {
-            let mut segment = 0usize;
+            let block_u32 = block_index as u32;
+            let mut segment = 0u32;
             for (index, instruction) in block.instructions.iter().enumerate() {
+                let inst_u32 = index as u32;
                 if is_float_vec_barrier(instruction) {
                     segment += 1;
                     if instruction_segments.is_empty() {
@@ -552,7 +566,7 @@ impl ScalarFloatPlan {
                     }
                 }
                 if segment > 0 {
-                    instruction_segments[flat_instruction_index] = segment;
+                    instruction_segments[flat_instruction_index as usize] = segment;
                 }
                 flat_instruction_index += 1;
                 let is_fp_candidate = matches!(
@@ -576,10 +590,10 @@ impl ScalarFloatPlan {
                 {
                     candidates.push(Candidate {
                         value: result.value,
-                        block_index,
-                        def_index: index,
+                        block_index: block_u32,
+                        def_index: inst_u32,
                         segment,
-                        last_use_index: index,
+                        last_use_index: inst_u32,
                         escapes_to_gpr: false,
                     });
                 }
@@ -591,7 +605,7 @@ impl ScalarFloatPlan {
             );
             let has_barrier = segment > 0 || term_barrier;
             any_block_barrier |= has_barrier;
-            block_has_barrier.push(has_barrier);
+            block_flags.push(if has_barrier { BLOCK_HAS_BARRIER } else { 0 });
             last_segments.push(segment);
             block_segment_offsets.push(flat_instruction_index);
         }
@@ -655,26 +669,24 @@ impl ScalarFloatPlan {
 
         // 3. Propagate whether any path from function entry to each block's entry
         //    crosses a vector-clobbering barrier in O(B + E) using a worklist.
-        let mut after_barrier_at_entry = vec![false; block_count];
         if !entry_candidates.is_empty() && any_block_barrier {
-            let mut queued = vec![false; block_count];
-            let mut worklist = Vec::with_capacity(block_count);
-            for (block_index, &has_barrier) in block_has_barrier.iter().enumerate() {
-                if has_barrier {
-                    queued[block_index] = true;
-                    worklist.push(block_index);
+            let mut worklist: Vec<u32> = Vec::with_capacity(block_count);
+            for (block_index, flags) in block_flags.iter_mut().enumerate() {
+                if (*flags & BLOCK_HAS_BARRIER) != 0 {
+                    *flags |= BARRIER_QUEUED;
+                    worklist.push(block_index as u32);
                 }
             }
             let mut head_index = 0usize;
             while head_index < worklist.len() {
-                let block_index = worklist[head_index];
+                let block_index = worklist[head_index] as usize;
                 head_index += 1;
                 let mut mark_target = |target_id: BlockId| {
                     if let Some(target_block_index) = source.block_index(target_id) {
-                        after_barrier_at_entry[target_block_index] = true;
-                        if !queued[target_block_index] {
-                            queued[target_block_index] = true;
-                            worklist.push(target_block_index);
+                        block_flags[target_block_index] |= AFTER_BARRIER_AT_ENTRY;
+                        if (block_flags[target_block_index] & BARRIER_QUEUED) == 0 {
+                            block_flags[target_block_index] |= BARRIER_QUEUED;
+                            worklist.push(target_block_index as u32);
                         }
                     }
                 };
@@ -719,11 +731,14 @@ impl ScalarFloatPlan {
         // 5. Scan every live instruction and terminator use.
         let has_instruction_barriers = !instruction_segments.is_empty();
         for (block_index, block) in source.blocks.iter().enumerate() {
-            let block_seg_base = block_segment_offsets[block_index];
+            let block_u32 = block_index as u32;
+            let block_seg_base = block_segment_offsets[block_index] as usize;
+            let after_entry_barrier = (block_flags[block_index] & AFTER_BARRIER_AT_ENTRY) != 0;
             for (index, instruction) in block.instructions.iter().enumerate() {
                 if is_dead_elidable_scalar(instruction, required_values) {
                     continue;
                 }
+                let inst_u32 = index as u32;
                 let is_supported_fp_consumer =
                     classify_supported_float_op(instruction, target).is_some();
                 let seg = if has_instruction_barriers {
@@ -739,28 +754,27 @@ impl ScalarFloatPlan {
                     if let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value) {
                         let candidate = &mut candidates[slot];
                         let valid_fp_use = is_supported_fp_consumer
-                            && candidate.block_index == block_index
+                            && candidate.block_index == block_u32
                             && candidate.segment == seg
-                            && index > candidate.def_index;
+                            && inst_u32 > candidate.def_index;
                         let valid_call_arg_use = call_ref.is_some_and(|call| {
-                            candidate.block_index == block_index
+                            candidate.block_index == block_u32
                                 && seg == candidate.segment + 1
-                                && index > candidate.def_index
+                                && inst_u32 > candidate.def_index
                                 && call_uses_value_only_as_register_float_arg(call, value)
                         });
                         if !valid_fp_use && !valid_call_arg_use {
                             candidate.escapes_to_gpr = true;
-                        } else if index > candidate.last_use_index {
-                            candidate.last_use_index = index;
+                        } else if inst_u32 > candidate.last_use_index {
+                            candidate.last_use_index = inst_u32;
                         }
                     }
                     if let Ok(slot) = entry_candidates.binary_search_by_key(&value, |c| c.value) {
                         let candidate = &mut entry_candidates[slot];
-                        let valid_fp_use = !after_barrier_at_entry[block_index]
-                            && seg == 0
-                            && is_supported_fp_consumer;
+                        let valid_fp_use =
+                            !after_entry_barrier && seg == 0 && is_supported_fp_consumer;
                         let valid_call_arg_use = call_ref.is_some_and(|call| {
-                            !after_barrier_at_entry[block_index]
+                            !after_entry_barrier
                                 && seg == 1
                                 && call_uses_value_only_as_register_float_arg(call, value)
                         });
@@ -788,20 +802,19 @@ impl ScalarFloatPlan {
                 if let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value) {
                     let candidate = &mut candidates[slot];
                     let valid_return = return_float_value == Some(value)
-                        && candidate.block_index == block_index
+                        && candidate.block_index == block_u32
                         && candidate.segment == last_seg;
                     if valid_return {
                         if block_len > 0 {
-                            candidate.last_use_index = block_len - 1;
+                            candidate.last_use_index = (block_len - 1) as u32;
                         }
                     } else {
                         candidate.escapes_to_gpr = true;
                     }
                 }
                 if let Ok(slot) = entry_candidates.binary_search_by_key(&value, |c| c.value) {
-                    let valid_return = return_float_value == Some(value)
-                        && !after_barrier_at_entry[block_index]
-                        && last_seg == 0;
+                    let valid_return =
+                        return_float_value == Some(value) && !after_entry_barrier && last_seg == 0;
                     if !valid_return {
                         entry_candidates[slot].escapes_to_gpr = true;
                     }
@@ -827,13 +840,14 @@ impl ScalarFloatPlan {
             _ => MAX_PURE_VEC_LIVE_AARCH64,
         };
         let intra_block_cap = max_pure_vec_live.saturating_sub(entry_vec_only_values.len());
+        let intra_block_cap_u8 = u8::try_from(intra_block_cap).unwrap_or(u8::MAX);
         let mut vec_only_values = Vec::new();
-        if intra_block_cap > 0 {
-            let mut eligible_by_block: Vec<(usize, usize, usize)> = candidates
+        if intra_block_cap_u8 > 0 {
+            let mut eligible_by_block: Vec<(u32, u32, u32)> = candidates
                 .iter()
                 .enumerate()
                 .filter(|(_, candidate)| !candidate.escapes_to_gpr)
-                .map(|(slot, candidate)| (candidate.block_index, candidate.def_index, slot))
+                .map(|(slot, candidate)| (candidate.block_index, candidate.def_index, slot as u32))
                 .collect();
             if !eligible_by_block.is_empty() {
                 if !eligible_by_block
@@ -843,26 +857,26 @@ impl ScalarFloatPlan {
                         (block_index, def_index)
                     });
                 }
-                let mut pressure: Vec<usize> = Vec::new();
+                let mut pressure: Vec<u8> = Vec::new();
                 let mut run_start = 0usize;
                 while run_start < eligible_by_block.len() {
-                    let block_index = eligible_by_block[run_start].0;
+                    let block_u32 = eligible_by_block[run_start].0;
                     let mut run_end = run_start + 1;
                     while run_end < eligible_by_block.len()
-                        && eligible_by_block[run_end].0 == block_index
+                        && eligible_by_block[run_end].0 == block_u32
                     {
                         run_end += 1;
                     }
-                    let block_len = source.blocks[block_index].instructions.len();
+                    let block_len = source.blocks[block_u32 as usize].instructions.len();
                     pressure.clear();
                     pressure.resize(block_len, 0);
                     for &(_, _, slot) in &eligible_by_block[run_start..run_end] {
-                        let candidate = &candidates[slot];
-                        let start = candidate.def_index;
-                        let end = candidate.last_use_index;
+                        let candidate = &candidates[slot as usize];
+                        let start = candidate.def_index as usize;
+                        let end = candidate.last_use_index as usize;
                         let fits = pressure[start..=end]
                             .iter()
-                            .all(|&count| count < intra_block_cap);
+                            .all(|&count| count < intra_block_cap_u8);
                         if fits {
                             for count in &mut pressure[start..=end] {
                                 *count += 1;
@@ -932,14 +946,9 @@ fn function_clobbers_all_xmm(source: &LegalizedScalarFunction) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Float64Origin {
-    BlockParam {
-        block_index: usize,
-    },
+    BlockParam { block_index: u32 },
     EntryParam,
-    IntraBlock {
-        block_index: usize,
-        def_index: usize,
-    },
+    IntraBlock { block_index: u32, def_index: u32 },
 }
 
 fn analyze_float64_values(
@@ -955,10 +964,14 @@ fn analyze_float64_values(
     struct Float64Candidate {
         value: ValueId,
         origin: Float64Origin,
-        last_use_index: usize,
+        last_use_index: u32,
         used_in_other_block: bool,
         has_fp_use: bool,
         unsupported: bool,
+    }
+
+    if source.blocks.len() >= u32::MAX as usize {
+        return Vec::new();
     }
 
     let mut candidates: Vec<Float64Candidate> = Vec::new();
@@ -983,13 +996,19 @@ fn analyze_float64_values(
         }
     }
     for (block_index, block) in source.blocks.iter().enumerate() {
+        let block_u32 = block_index as u32;
+        if block.instructions.len() >= u32::MAX as usize {
+            return Vec::new();
+        }
         for parameter in &block.parameters {
             if required_values.contains(&parameter.value)
                 && is_scalar_ieee_float(parameter.scalar_type)
             {
                 candidates.push(Float64Candidate {
                     value: parameter.value,
-                    origin: Float64Origin::BlockParam { block_index },
+                    origin: Float64Origin::BlockParam {
+                        block_index: block_u32,
+                    },
                     last_use_index: 0,
                     used_in_other_block: false,
                     has_fp_use: false,
@@ -998,6 +1017,7 @@ fn analyze_float64_values(
             }
         }
         for (def_index, instruction) in block.instructions.iter().enumerate() {
+            let def_u32 = def_index as u32;
             let is_fp_candidate = matches!(
                 classify_supported_float_op(instruction, target),
                 Some(SupportedFloatOp::Binary | SupportedFloatOp::Unary)
@@ -1020,10 +1040,10 @@ fn analyze_float64_values(
                 candidates.push(Float64Candidate {
                     value: result.value,
                     origin: Float64Origin::IntraBlock {
-                        block_index,
-                        def_index,
+                        block_index: block_u32,
+                        def_index: def_u32,
                     },
-                    last_use_index: def_index,
+                    last_use_index: def_u32,
                     used_in_other_block: false,
                     has_fp_use: false,
                     unsupported: false,
@@ -1031,7 +1051,7 @@ fn analyze_float64_values(
             }
         }
     }
-    if candidates.is_empty() {
+    if candidates.is_empty() || candidates.len() >= u32::MAX as usize {
         return Vec::new();
     }
     if !candidates.is_sorted_by_key(|candidate| candidate.value) {
@@ -1046,11 +1066,13 @@ fn analyze_float64_values(
 
     let mut binding_edges: Vec<(usize, usize)> = Vec::new();
     for (block_index, block) in source.blocks.iter().enumerate() {
+        let block_u32 = block_index as u32;
         let block_len = block.instructions.len();
         for (index, instruction) in block.instructions.iter().enumerate() {
             if is_dead_elidable_scalar(instruction, required_values) {
                 continue;
             }
+            let inst_u32 = index as u32;
             let is_supported_fp = classify_supported_float_op(instruction, target).is_some();
             let call_ref = match &instruction.kind {
                 LegalizedScalarInstructionKind::Call(call) => Some(call),
@@ -1082,9 +1104,9 @@ fn analyze_float64_values(
                     ..
                 } = candidate.origin
                 {
-                    if def_block == block_index {
-                        if index > candidate.last_use_index {
-                            candidate.last_use_index = index;
+                    if def_block == block_u32 {
+                        if inst_u32 > candidate.last_use_index {
+                            candidate.last_use_index = inst_u32;
                         }
                     } else {
                         candidate.used_in_other_block = true;
@@ -1120,9 +1142,9 @@ fn analyze_float64_values(
                         ..
                     } = candidates[arg_slot].origin
                     {
-                        if def_block == block_index {
+                        if def_block == block_u32 {
                             if block_len > 0 {
-                                candidates[arg_slot].last_use_index = block_len - 1;
+                                candidates[arg_slot].last_use_index = (block_len - 1) as u32;
                             }
                         } else {
                             candidates[arg_slot].used_in_other_block = true;
@@ -1150,9 +1172,9 @@ fn analyze_float64_values(
                         ..
                     } = candidates[slot].origin
                     {
-                        if def_block == block_index {
+                        if def_block == block_u32 {
                             if block_len > 0 {
-                                candidates[slot].last_use_index = block_len - 1;
+                                candidates[slot].last_use_index = (block_len - 1) as u32;
                             }
                         } else {
                             candidates[slot].used_in_other_block = true;
@@ -1220,10 +1242,12 @@ fn analyze_float64_values(
             MAX_FLOAT64_ENTRY_PARAMS_AARCH64,
         ),
     };
+    let max_block_params_u8 = u8::try_from(max_block_params).unwrap_or(u8::MAX);
+    let max_intra_block_u8 = u8::try_from(max_intra_block).unwrap_or(u8::MAX);
     let mut selected = Vec::new();
-    let mut block_param_counts: Vec<usize> = Vec::new();
+    let mut block_param_counts: Vec<u8> = Vec::new();
     let mut entry_count = 0usize;
-    let mut intra_by_block: Vec<(usize, usize, usize)> = Vec::new();
+    let mut intra_by_block: Vec<(u32, u32, u32)> = Vec::new();
 
     for (slot, candidate) in candidates.iter().enumerate() {
         if candidate.unsupported || !candidate.has_fp_use {
@@ -1234,8 +1258,9 @@ fn analyze_float64_values(
                 if block_param_counts.is_empty() {
                     block_param_counts.resize(source.blocks.len(), 0);
                 }
-                if block_param_counts[block_index] < max_block_params {
-                    block_param_counts[block_index] += 1;
+                let block_idx = block_index as usize;
+                if block_param_counts[block_idx] < max_block_params_u8 {
+                    block_param_counts[block_idx] += 1;
                     selected.push(candidate.value);
                 }
             }
@@ -1250,7 +1275,7 @@ fn analyze_float64_values(
                 def_index,
             } => {
                 if !candidate.used_in_other_block {
-                    intra_by_block.push((block_index, def_index, slot));
+                    intra_by_block.push((block_index, def_index, slot as u32));
                 }
             }
         }
@@ -1262,24 +1287,25 @@ fn analyze_float64_values(
             intra_by_block
                 .sort_unstable_by_key(|&(block_index, def_index, _)| (block_index, def_index));
         }
-        let mut pressure: Vec<usize> = Vec::new();
+        let mut pressure: Vec<u8> = Vec::new();
         let mut run_start = 0usize;
         while run_start < intra_by_block.len() {
-            let block_index = intra_by_block[run_start].0;
+            let block_u32 = intra_by_block[run_start].0;
             let mut run_end = run_start + 1;
-            while run_end < intra_by_block.len() && intra_by_block[run_end].0 == block_index {
+            while run_end < intra_by_block.len() && intra_by_block[run_end].0 == block_u32 {
                 run_end += 1;
             }
-            let block_len = source.blocks[block_index].instructions.len();
+            let block_len = source.blocks[block_u32 as usize].instructions.len();
             pressure.clear();
             pressure.resize(block_len, 0);
-            for &(_, def_index, slot) in &intra_by_block[run_start..run_end] {
-                let candidate = &candidates[slot];
-                let end = candidate.last_use_index.min(block_len.saturating_sub(1));
+            for &(_, def_u32, slot) in &intra_by_block[run_start..run_end] {
+                let candidate = &candidates[slot as usize];
+                let def_index = def_u32 as usize;
+                let end = (candidate.last_use_index as usize).min(block_len.saturating_sub(1));
                 if def_index <= end
                     && pressure[def_index..=end]
                         .iter()
-                        .all(|&count| count < max_intra_block)
+                        .all(|&count| count < max_intra_block_u8)
                 {
                     for count in &mut pressure[def_index..=end] {
                         *count += 1;
