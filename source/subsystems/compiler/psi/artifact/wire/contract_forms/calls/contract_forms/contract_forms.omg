@@ -227,8 +227,7 @@ public machine canonicalize_clauses(
         terminates by src.length - idx
     {
         match idx >= src.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 dst[idx] = src[idx];
                 copy_clauses(src, dst, idx + 1u64)
@@ -242,55 +241,109 @@ public machine canonicalize_clauses(
     )
         requires len <= buf.length
     {
-        match len <= 1u64 {
+        transition len > 1u64 && !is_clauses_nondecreasing(@buf[..], len, 1u64) {
+            false -> {},
             true -> {
-            },
-            false -> outer(buf, len, 1u64)
+                heapify_clauses(buf, len, len / 2u64);
+                extract_clauses(buf, len)
+            }
         }
 
-        machine outer(
-            buf: @mutable [ClauseSpec],
-            len: u64,
-            i: u64
-        )
-            requires len <= buf.length
-            requires i <= len
-            terminates by len - i
+        machine is_clauses_nondecreasing(
+            arr: @[ClauseSpec],
+            count: u64,
+            idx: u64
+        ) -> bool
+            requires count <= arr.length && idx >= 1u64 && idx <= count
+            terminates by count - idx
         {
-            match i >= len {
+            transition idx < count {
+                false -> true,
+                true ->
+                    match arr[idx].order_key < arr[idx - 1u64].order_key {
+                        true -> false,
+                        false -> is_clauses_nondecreasing(arr, count, idx + 1u64)
+                    }
+            }
+        }
+
+        machine sift_down_clauses(
+            arr: @mutable [ClauseSpec],
+            heap_len: u64,
+            root: u64,
+            fuel: u64
+        )
+            requires heap_len <= arr.length && root < heap_len
+            terminates by fuel
+        {
+            transition fuel > 0u64 {
+                false -> {},
                 true -> {
-                },
-                false -> {
-                    let key: ClauseSpec = buf[i];
-                    shift_down(buf, key, i);
-                    outer(buf, len, i + 1u64)
+                    let rem_m1: u64 = (heap_len - root) - 1u64;
+                    match root < rem_m1 {
+                        false -> {},
+                        true -> {
+                            let tail: u64 = rem_m1 - root;
+                            let left: u64 = heap_len - tail;
+                            let best: u64 = match tail > 1u64 {
+                                true -> {
+                                    let right: u64 = heap_len - (tail - 1u64);
+                                    match arr[left].order_key < arr[right].order_key {
+                                        true -> right,
+                                        false -> left
+                                    }
+                                },
+                                false -> left
+                            };
+                            match arr[root].order_key < arr[best].order_key {
+                                false -> {},
+                                true -> {
+                                    let tmp: ClauseSpec = arr[root];
+                                    arr[root] = arr[best];
+                                    arr[best] = tmp;
+                                    sift_down_clauses(arr, heap_len, best, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        machine shift_down(
-            buf: @mutable [ClauseSpec],
-            key: ClauseSpec,
-            j: u64
+        machine heapify_clauses(
+            arr: @mutable [ClauseSpec],
+            count: u64,
+            remaining: u64
         )
-            requires j < buf.length
-            terminates by j
+            requires count <= arr.length && remaining <= count
+            terminates by remaining
         {
-            match j == 0u64 {
+            transition remaining > 0u64 {
+                false -> {},
                 true -> {
-                    buf[0u64] = key;
-                },
-                false -> {
-                    let prev: ClauseSpec = buf[j - 1u64];
-                    match prev.order_key > key.order_key {
-                        true -> {
-                            buf[j] = prev;
-                            shift_down(buf, key, j - 1u64)
-                        },
-                        false -> {
-                            buf[j] = key;
-                        }
-                    }
+                    let root: u64 = remaining - 1u64;
+                    sift_down_clauses(arr, count, root, 64u64);
+                    heapify_clauses(arr, count, root)
+                }
+            }
+        }
+
+        machine extract_clauses(
+            arr: @mutable [ClauseSpec],
+            heap_len: u64
+        )
+            requires heap_len <= arr.length
+            terminates by heap_len
+        {
+            transition heap_len > 1u64 {
+                false -> {},
+                true -> {
+                    let last: u64 = heap_len - 1u64;
+                    let tmp: ClauseSpec = arr[0u64];
+                    arr[0u64] = arr[last];
+                    arr[last] = tmp;
+                    sift_down_clauses(arr, last, 0u64, 64u64);
+                    extract_clauses(arr, last)
                 }
             }
         }
@@ -552,8 +605,7 @@ public machine canonicalize_routes(
         terminates by src.length - idx
     {
         match idx >= src.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 dst[idx] = src[idx];
                 copy_alts(src, dst, idx + 1u64)
@@ -567,55 +619,109 @@ public machine canonicalize_routes(
     )
         requires len <= buf.length
     {
-        match len <= 1u64 {
+        transition len > 1u64 && !is_alts_nondecreasing(@buf[..], len, 1u64) {
+            false -> {},
             true -> {
-            },
-            false -> outer(buf, len, 1u64)
+                heapify_alts(buf, len, len / 2u64);
+                extract_alts(buf, len)
+            }
         }
 
-        machine outer(
-            buf: @mutable [RouteAltSpec],
-            len: u64,
-            i: u64
-        )
-            requires len <= buf.length
-            requires i <= len
-            terminates by len - i
+        machine is_alts_nondecreasing(
+            arr: @[RouteAltSpec],
+            count: u64,
+            idx: u64
+        ) -> bool
+            requires count <= arr.length && idx >= 1u64 && idx <= count
+            terminates by count - idx
         {
-            match i >= len {
+            transition idx < count {
+                false -> true,
+                true ->
+                    match route_alt_lt(arr[idx], arr[idx - 1u64]) {
+                        true -> false,
+                        false -> is_alts_nondecreasing(arr, count, idx + 1u64)
+                    }
+            }
+        }
+
+        machine sift_down_alts(
+            arr: @mutable [RouteAltSpec],
+            heap_len: u64,
+            root: u64,
+            fuel: u64
+        )
+            requires heap_len <= arr.length && root < heap_len
+            terminates by fuel
+        {
+            transition fuel > 0u64 {
+                false -> {},
                 true -> {
-                },
-                false -> {
-                    let key: RouteAltSpec = buf[i];
-                    shift_down(buf, key, i);
-                    outer(buf, len, i + 1u64)
+                    let rem_m1: u64 = (heap_len - root) - 1u64;
+                    match root < rem_m1 {
+                        false -> {},
+                        true -> {
+                            let tail: u64 = rem_m1 - root;
+                            let left: u64 = heap_len - tail;
+                            let best: u64 = match tail > 1u64 {
+                                true -> {
+                                    let right: u64 = heap_len - (tail - 1u64);
+                                    match route_alt_lt(arr[left], arr[right]) {
+                                        true -> right,
+                                        false -> left
+                                    }
+                                },
+                                false -> left
+                            };
+                            match route_alt_lt(arr[root], arr[best]) {
+                                false -> {},
+                                true -> {
+                                    let tmp: RouteAltSpec = arr[root];
+                                    arr[root] = arr[best];
+                                    arr[best] = tmp;
+                                    sift_down_alts(arr, heap_len, best, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        machine shift_down(
-            buf: @mutable [RouteAltSpec],
-            key: RouteAltSpec,
-            j: u64
+        machine heapify_alts(
+            arr: @mutable [RouteAltSpec],
+            count: u64,
+            remaining: u64
         )
-            requires j < buf.length
-            terminates by j
+            requires count <= arr.length && remaining <= count
+            terminates by remaining
         {
-            match j == 0u64 {
+            transition remaining > 0u64 {
+                false -> {},
                 true -> {
-                    buf[0u64] = key;
-                },
-                false -> {
-                    let prev: RouteAltSpec = buf[j - 1u64];
-                    match route_alt_lt(key, prev) {
-                        true -> {
-                            buf[j] = prev;
-                            shift_down(buf, key, j - 1u64)
-                        },
-                        false -> {
-                            buf[j] = key;
-                        }
-                    }
+                    let root: u64 = remaining - 1u64;
+                    sift_down_alts(arr, count, root, 64u64);
+                    heapify_alts(arr, count, root)
+                }
+            }
+        }
+
+        machine extract_alts(
+            arr: @mutable [RouteAltSpec],
+            heap_len: u64
+        )
+            requires heap_len <= arr.length
+            terminates by heap_len
+        {
+            transition heap_len > 1u64 {
+                false -> {},
+                true -> {
+                    let last: u64 = heap_len - 1u64;
+                    let tmp: RouteAltSpec = arr[0u64];
+                    arr[0u64] = arr[last];
+                    arr[last] = tmp;
+                    sift_down_alts(arr, last, 0u64, 64u64);
+                    extract_alts(arr, last)
                 }
             }
         }
@@ -871,8 +977,7 @@ public machine restate_formal_read(
         terminates by end - idx
     {
         match idx >= end || dst_idx >= dst.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 dst[dst_idx] = src[idx];
                 copy_steps(src, idx + 1u64, end, dst, dst_idx + 1u64)

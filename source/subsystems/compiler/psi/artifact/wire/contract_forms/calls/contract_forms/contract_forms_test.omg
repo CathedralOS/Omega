@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -311,4 +310,172 @@ public machine test_formal_storage_restatement_and_alignment()
         @prefix_pool[..],
         @mutable out_path[..]
     ).status == |cf|::ERR_NO_CANONICAL_PATH);
+}
+
+public machine test_clauses_and_routes_heapsorts_72()
+    satisfies ContractFormsTests::run
+    crashes? Trap
+{
+    // 1. 72 unsorted clauses (48 unique keys 100..570 step 10 + 24 duplicates).
+    mutable clauses72: [|cf|::ClauseSpec; 72];
+    mutable clauses_out: [|cf|::ClauseSpec; 72];
+    fill_clauses_72(@mutable clauses72[..], 0u64);
+
+    // REPEATED_REFUSE must fail closed with ERR_DUPLICATE_CLAUSE.
+    let ref_res: |cf|::ClauseListResult = |cf|::canonicalize_clauses(@clauses72[..], |cf|::REPEATED_REFUSE, @mutable clauses_out[..]);
+    require_true(ref_res.status == |cf|::ERR_DUPLICATE_CLAUSE);
+
+    // REPEATED_MERGE heapsorts and deduplicates to exact 48 ascending clauses.
+    let mrg_res: |cf|::ClauseListResult = |cf|::canonicalize_clauses(@clauses72[..], |cf|::REPEATED_MERGE, @mutable clauses_out[..]);
+    require_true(mrg_res.status == |cf|::ERR_OK && mrg_res.count == 48u64);
+    verify_clauses_48(@clauses_out[..], 0u64);
+
+    // 48 unique sorted clauses succeed under REPEATED_REFUSE (non-decreasing fast path).
+    mutable unique48: [|cf|::ClauseSpec; 48];
+    fill_unique_48(@mutable unique48[..], 0u64);
+    let fast_res: |cf|::ClauseListResult = |cf|::canonicalize_clauses(@unique48[..], |cf|::REPEATED_REFUSE, @mutable clauses_out[..]);
+    require_true(fast_res.status == |cf|::ERR_OK && fast_res.count == 48u64);
+    verify_clauses_48(@clauses_out[..], 0u64);
+
+    // 2. 72 unsorted route alternatives across 6 causes (causes 1..6):
+    // Causes 1, 2, 3, 5, 6 each have 8 unique predicates + 4 dups = 12 entries.
+    // Cause 4 has 11 predicates + 1 GUARD_TRUTH -> collapses to 1 Truth guard!
+    mutable alts72: [|cf|::RouteAltSpec; 72];
+    mutable r_scratch: [|cf|::RouteAltSpec; 72];
+    mutable r_buckets: [|cf|::RouteBucketSpan; 8];
+    mutable r_guards: [|cf|::RouteAltSpec; 72];
+    fill_alts_72(@mutable alts72[..], 0u64);
+
+    let rr: |cf|::RouteResult = |cf|::canonicalize_routes(@alts72[..], @mutable r_scratch[..], @mutable r_buckets[..], @mutable r_guards[..]);
+    require_true(rr.status == |cf|::ERR_OK && rr.bucket_count == 6u64 && rr.guard_count == 41u64);
+    require_true(r_buckets[0u64].cause_id == 1u32 && r_buckets[0u64].guard_len == 8u64);
+    require_true(r_buckets[1u64].cause_id == 2u32 && r_buckets[1u64].guard_len == 8u64);
+    require_true(r_buckets[2u64].cause_id == 3u32 && r_buckets[2u64].guard_len == 8u64);
+    require_true(r_buckets[3u64].cause_id == 4u32 && r_buckets[3u64].guard_len == 1u64);
+    require_true(r_buckets[4u64].cause_id == 5u32 && r_buckets[4u64].guard_len == 8u64);
+    require_true(r_buckets[5u64].cause_id == 6u32 && r_buckets[5u64].guard_len == 8u64);
+
+    // Verify Cause 4 collapsed to GUARD_TRUTH at guard index 24.
+    require_true(r_buckets[3u64].guard_start == 24u64 && r_guards[24u64].guard_kind == |cf|::GUARD_TRUTH);
+
+    // Verify Cause 1 (indices 0..8) and Cause 6 (indices 33..41) have exact ascending pred_keys.
+    verify_bucket_preds_8(@r_guards[..], 0u64, 0u64);
+    verify_bucket_preds_8(@r_guards[..], 33u64, 0u64);
+
+    machine fill_clauses_72(
+        dst: @mutable [|cf|::ClauseSpec],
+        i: u64
+    )
+        requires dst.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                let k: u64 = match i < 48u64 {
+                    true -> (i * 29u64 + 7u64) % 48u64,
+                    false -> ((i - 48u64) * 19u64 + 3u64) % 48u64
+                };
+                dst[i] = |cf|::ClauseSpec {
+                    kind: |cf|::PROP_EQUAL,
+                    order_key: 100u64 + k * 10u64,
+                    sub_start: 0u64,
+                    sub_len: 0u64
+                };
+                fill_clauses_72(dst, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_unique_48(
+        dst: @mutable [|cf|::ClauseSpec],
+        i: u64
+    )
+        requires dst.length == 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            false -> {},
+            true -> {
+                dst[i] = |cf|::ClauseSpec {
+                    kind: |cf|::PROP_EQUAL,
+                    order_key: 100u64 + i * 10u64,
+                    sub_start: 0u64,
+                    sub_len: 0u64
+                };
+                fill_unique_48(dst, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_clauses_48(
+        arr: @[|cf|::ClauseSpec],
+        i: u64
+    )
+        requires arr.length >= 48u64 && i <= 48u64
+        crashes? Trap
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            false -> {},
+            true -> {
+                require_true(arr[i].order_key == 100u64 + i * 10u64);
+                verify_clauses_48(arr, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_alts_72(
+        dst: @mutable [|cf|::RouteAltSpec],
+        i: u64
+    )
+        requires dst.length == 72u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                let perm: u64 = (i * 29u64 + 11u64) % 72u64;
+                let cause: u64 = (perm / 12u64) + 1u64;
+                let within: u64 = perm % 12u64;
+                match cause == 4u64 && within == 11u64 {
+                    true -> {
+                        dst[i] = |cf|::RouteAltSpec {
+                            cause_id: 4u32,
+                            guard_kind: |cf|::GUARD_TRUTH,
+                            pred_key: 0u64
+                        };
+                    },
+                    false -> {
+                        let pk: u64 = (within % 8u64) * 10u64 + 10u64;
+                        dst[i] = |cf|::RouteAltSpec {
+                            cause_id: cause as u32,
+                            guard_kind: |cf|::GUARD_PREDICATE,
+                            pred_key: pk
+                        };
+                    }
+                };
+                fill_alts_72(dst, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_bucket_preds_8(
+        guards: @[|cf|::RouteAltSpec],
+        base: u64,
+        i: u64
+    )
+        requires base <= 64u64 && base + 8u64 <= guards.length && i <= 8u64
+        crashes? Trap
+        terminates by 8u64 - i
+    {
+        transition i < 8u64 {
+            false -> {},
+            true -> {
+                let g: |cf|::RouteAltSpec = guards[base + i];
+                require_true(g.guard_kind == |cf|::GUARD_PREDICATE && g.pred_key == i * 10u64 + 10u64);
+                verify_bucket_preds_8(guards, base, i + 1u64)
+            }
+        }
+    }
 }
