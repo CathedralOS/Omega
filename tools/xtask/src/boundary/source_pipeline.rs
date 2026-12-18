@@ -727,6 +727,7 @@ const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
             "construction",
             "edge_transfers",
             "inputs",
+            "passes",
             "scalar_graph",
             "structural",
             "transport",
