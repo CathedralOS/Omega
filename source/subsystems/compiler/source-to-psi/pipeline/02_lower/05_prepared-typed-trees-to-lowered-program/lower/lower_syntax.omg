@@ -639,6 +639,99 @@ machine push_stmt_handles_rev(
     }
 }
 
+// Runtime indices follow ordinary arguments on the same call edge.
+// Their order is the declaration order, independent of specialization.
+machine value_binder(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    machine_sym: u32,
+    offset: u64
+) -> u32 {
+    let owner: u64 = machine_sym as u64;
+    transition owner > 0 && owner <= resolved.type_parameters.length {
+        false -> 0,
+        true -> {
+            let span: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            let slot: u64 = ((span.start.arena_index as u64) -| 1) +| offset;
+            match span.start.arena_index != 0 && offset < (span.count as u64) && slot <= 4294967295 {
+                false -> 0,
+                true -> |rside|::find_child_by_decl_and_kind(resolved, machine_sym, slot as u32, |rside|::KIND_GENERIC_PARAM)
+            }
+        }
+    }
+}
+
+machine append_value_arguments(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    call: |pside|::PreparedCall,
+    block: u32,
+    local_start: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> bool {
+    let spec: u64 = |pside|::machine_spec(call) as u64;
+    let base: u64 = call.first_value as u64;
+    let count: u64 = call.value_count as u64;
+    transition {
+        spec == 0 -> count == 0,
+        spec > prepared.specs.template_sym.length -> false,
+        _ -> {
+            let callee: u32 = prepared.specs.template_sym[spec - 1];
+            transition {
+                call.value_count != |pside|::value_formals(prepared, callee) -> false,
+                count == 0 -> true,
+                base > prepared.open_arguments.length || count > prepared.open_arguments.length - base || base + count >(prepared.open_argument_count as u64) ->
+                    false,
+                _ -> emit(resolved, typed, callee, @prepared.open_arguments[base..base + count], block, local_start, program, 0)
+            }
+        }
+    }
+
+    machine emit(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        callee: u32,
+        arguments: @[|pside|::OpenArgument],
+        block: u32,
+        local_start: u32,
+        program: @mutable |lpir|::LoweredProgram,
+        offset: u64
+    ) -> bool
+        requires offset <= arguments.length
+        terminates by arguments.length - offset
+    {
+        transition offset == arguments.length {
+            true -> true,
+            false -> {
+                let carrier: u32 = runtime_carrier(typed, get_sym_type(typed, value_binder(resolved, callee, offset)));
+                let argument: |pside|::OpenArgument = arguments[offset];
+                let operand: u32 = match argument {
+                    |pside|::OpenArgument::Symbol { symbol } -> {
+                        let id: u32 = |lpir|::find_local_by_sym(program, local_start, program.local_count -| local_start, symbol);
+                        match {
+                            id == 0 || (id as u64) > program.locals.length -> 0,
+                            program.locals[(id - 1) as u64].type_id != carrier -> 0,
+                            _ -> |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, carrier, id, 0, 0)
+                        }
+                    },
+                    |pside|::OpenArgument::Constant { value } -> {
+                        let op: u8 = match |tside|::type_data_a(@typed.pool, carrier) == 1 {
+                            true -> |lpir|::OP_CONST_INT,
+                            false -> |lpir|::OP_CONST_UINT
+                        };
+                        |lpir|::append_inst(program, block, op, carrier, 0, 0, value)
+                    },
+                    _ -> 0
+                };
+                transition carrier != |tside|::TYPE_NONE && operand != 0 && |lpir|::append_arg(program, operand) {
+                    false -> false,
+                    true -> emit(resolved, typed, callee, arguments, block, local_start, program, offset + 1)
+                }
+            }
+        }
+    }
+}
+
 machine append_call_args_from_span(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -2883,7 +2976,23 @@ machine finish_lower_expr(
                                                         program
                                                     );
                                                     val_map.expr_policy[slot] = |policies|::numeric_policy_from_type_id(resolved, typed, instance);
-                                                    |lpir|::append_inst(program, block_id, opcode, expr_ty, id, args_start, value.arguments.count as u64)
+                                                    let call: |pside|::PreparedCall = prepared.calls[slot];
+                                                    match append_value_arguments(resolved, typed, prepared, call, block_id, local_start, program) {
+                                                        false -> {
+                                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, id);
+                                                            |lpir|::VALUE_NONE
+                                                        },
+                                                        true ->
+                                                            |lpir|::append_inst(
+                                                                program,
+                                                                block_id,
+                                                                opcode,
+                                                                expr_ty,
+                                                                id,
+                                                                args_start,
+                                                                (value.arguments.count as u64) + (call.value_count as u64)
+                                                            )
+                                                    }
                                                 }
                                             }
                                         }
@@ -4620,7 +4729,7 @@ machine lower_single_machine(
                         };
                         let expected_arity: u32 = match binder_owner != owner && binder_owner > 0u64 && binder_owner <= resolved.type_parameters.length {
                             true -> resolved.type_parameters[binder_owner - 1u64].count,
-                            false -> declaration.generics.type_parameters.count
+                            false -> declaration.generics.type_parameters.count -| |pside|::value_formals(prepared, machine_sym)
                         };
                         match {
                             arity != expected_arity -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
@@ -4686,8 +4795,9 @@ public machine closed_instance(
         false -> false,
         true -> {
             let plain_types: bool = resolved.generic_binders[owner - 1].plain_types;
-            resolved.type_parameters[owner - 1].count == prepared.specs.arg_count[slot] && used <= |pside|::MAX_SPEC_ARGS && start <= used && count <= used - start
-                && closed_arguments(resolved, typed, prepared, owner, start, count, plain_types)
+            let indices: u64 = |pside|::value_formals(prepared, owner as u32) as u64;
+            (resolved.type_parameters[owner - 1].count as u64) == count +| indices && (count == 0 || indices == 0) && used <= |pside|::MAX_SPEC_ARGS
+                && start <= used && count <= used - start && closed_arguments(resolved, typed, prepared, owner, start, count, plain_types)
         }
     }
 
@@ -4967,36 +5077,23 @@ machine lower_instance(
 
                     // Lower parameters into locals + OP_PARAM instructions.
                     let pspan: |rel|::PageHandleSpan = declaration.parameters;
-                    match pspan.count > 0u32 {
-                        true ->
-                            match pspan.start.arena_index == 0u32 {
-                                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, machine_sym),
-                                false -> {
-                                    let pbase: u64 = (pspan.start.arena_index - 1u32) as u64;
-                                    let pcount: u64 = pspan.count as u64;
-                                    match pbase <= parameters.items.length && pcount <= parameters.items.length - pbase {
-                                        true ->
-                                            lower_params(
-                                                source,
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                parameters,
-                                                machine_sym,
-                                                declaration.return_type,
-                                                entry_block,
-                                                pbase,
-                                                0u64,
-                                                pcount,
-                                                @mutable val_map,
-                                                program
-                                            ),
-                                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, machine_sym)
-                                    };
-                                }
-                            },
-                        false -> {}
-                    };
+                    let trailing: u32 = |pside|::value_formals(prepared, machine_sym);
+                    let arity: u32 = pspan.count +| trailing;
+                    lower_params(
+                        source,
+                        tables,
+                        resolved,
+                        typed,
+                        parameters,
+                        machine_sym,
+                        declaration.return_type,
+                        entry_block,
+                        pspan,
+                        0,
+                        arity as u64,
+                        @mutable val_map,
+                        program
+                    );
 
                     // Lower statements into flat SSA instructions.
                     mutable stack: LowerWorkStack;
@@ -5100,7 +5197,7 @@ machine lower_instance(
                             sym_id: machine_sym,
                             spec_id: spec_id,
                             param_start: local_start,
-                            param_count: pspan.count,
+                            param_count: arity,
                             return_type: ret_ty,
                             entry_block: entry_block,
                             block_start: block_start,
@@ -5230,6 +5327,30 @@ machine lower_instance(
         }
     }
 
+    machine value_reference(
+        page: @|decl|::GenericParameterPage,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> |rel|::PageHandle {
+        let slot: u64 = (symbol as u64) -| 1;
+        transition {
+            symbol == 0 || slot >= resolved.symbol_decl_index.length -> |rel|::PageHandle { .. },
+            _ -> {
+                let index: u64 = resolved.symbol_decl_index[slot] as u64;
+                transition index < (page.type_count as u64) && index < page.types.length {
+                    false -> |rel|::PageHandle { .. },
+                    true -> {
+                        let kind: |decl|::TypeParameterKind = page.types[index].kind;
+                        match kind {
+                            |decl|::TypeParameterKind::Value { type_reference } -> type_reference,
+                            _ -> |rel|::PageHandle { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine lower_params(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -5239,31 +5360,40 @@ machine lower_instance(
         machine_sym: u32,
         result_reference: |rel|::PageHandle,
         entry_block: u32,
-        base: u64,
+        span: |rel|::PageHandleSpan,
         offset: u64,
         count: u64,
         val_map: @mutable ExprValueMap,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires offset <= count && base <= parameters.items.length && count <= parameters.items.length - base
+        requires offset <= count
         terminates by count - offset
     {
         transition offset < count && |lpir|::is_ok(program) {
             true -> {
-                let pslot: u64 = base + offset;
-                let param: |machines|::StateParameterNode = parameters.items[pslot];
-                let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, pslot as u32, |rside|::KIND_PARAMETER);
+                let ordinary: u64 = span.count as u64;
+                let pslot: u64 = ((span.start.arena_index as u64) -| 1) +| offset;
+                let param_sym: u32 = match {
+                    offset >= ordinary -> value_binder(resolved, machine_sym, offset - ordinary),
+                    span.start.arena_index == 0 || pslot >= parameters.items.length -> 0,
+                    _ -> |rside|::find_child_by_decl_and_kind(resolved, machine_sym, pslot as u32, |rside|::KIND_PARAMETER)
+                };
+                let reference: |rel|::PageHandle = match {
+                    offset < ordinary && pslot < parameters.items.length -> parameters.items[pslot].type_reference,
+                    _ -> value_reference(@tables.generics, resolved, param_sym)
+                };
+                let mutable_input: bool = offset < ordinary && pslot < parameters.items.length && parameters.items[pslot].is_mutable;
                 let declared: u32 = get_sym_type(typed, param_sym);
                 let instance: u32 = instance_type(@val_map.substitutions, declared, program);
                 let param_ty: u32 = runtime_carrier(typed, instance);
                 match val_map.substitutions.active && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_GENERIC_INSTANCE && declared == |tside|::type_data_c(
                         @typed.pool,
                         get_sym_type(typed, machine_sym)
-                    ) && !preserves_argument_regions(source, @tables.type_references, param.type_reference, result_reference) {
+                    ) && !preserves_argument_regions(source, @tables.type_references, reference, result_reference) {
                     true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, param_sym),
                     false -> {}
                 };
-                let param_pol: u8 = |policies|::numeric_policy_from_type_ref(source, tables, param.type_reference);
+                let param_pol: u8 = |policies|::numeric_policy_from_type_ref(source, tables, reference);
                 set_sym_policy(
                     val_map,
                     param_sym,
@@ -5272,11 +5402,16 @@ machine lower_instance(
                         false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
                     }
                 );
-                transition |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER {
-                    true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, param_sym),
-                    false -> {
-                        let writable_param: bool = param.is_mutable || (|tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_REFERENCE
-                            && !is_shared_reference_type(typed, param_ty));
+                transition {
+                    param_sym == 0 || (offset >= ordinary && (param_ty == |tside|::TYPE_NONE || reference.arena_index == 0)) ->
+                        |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
+                    |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+                        |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, param_sym),
+                    _ -> {
+                        let writable_param: bool = mutable_input || (|tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_REFERENCE && !is_shared_reference_type(
+                            typed,
+                            param_ty
+                        ));
                         let local_id: u32 = |lpir|::append_local(program, param_sym, param_ty, true, writable_param);
                         match local_id > 0 && (local_id as u64) <= program.locals.length {
                             true -> {
@@ -5287,7 +5422,7 @@ machine lower_instance(
                         let binding: u64 = (param_sym as u64) -| 1;
                         let dom_sym: u32 = match param_sym > 0 && binding < typed.binding_domains.length && typed.binding_domains[binding] != 0 {
                             true -> typed.binding_domains[binding],
-                            false -> domain_symbol_from_type_ref(source, tables, resolved, param.type_reference)
+                            false -> domain_symbol_from_type_ref(source, tables, resolved, reference)
                         };
                         match dom_sym > 0u32 && (dom_sym as u64) <= program.domain_bounds.length && local_id > 0u32 && (local_id as u64) <= program.locals.length {
                             true -> {
@@ -5311,7 +5446,7 @@ machine lower_instance(
                             machine_sym,
                             result_reference,
                             entry_block,
-                            base,
+                            span,
                             offset + 1u64,
                             count,
                             val_map,

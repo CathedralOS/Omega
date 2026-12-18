@@ -230,6 +230,10 @@ public data CallTarget [copy] {
 }
 
 public data PreparedCall [copy] {
+    // Trailing runtime operands in open_arguments. These are call inputs,
+    // never entries in a specialization key.
+    first_value: u32;
+    value_count: u32;
     route: u8;
     target: CallTarget;
 }
@@ -314,6 +318,7 @@ public data PreparedSyntaxSideTable {
     const_eval_state: [u8; MAX_PREPARED_SYMS];
     sym_param_count: [u32; MAX_PREPARED_SYMS];
     sym_generic_param_count: [u32; MAX_PREPARED_SYMS];
+    runtime_formals: [u32; MAX_PREPARED_SYMS];
     // The only possible waiting operation in this body is the binder call.
     forwarded_callback: [u32; MAX_PREPARED_SYMS];
     sym_enclosing_generic_param_count: [u32; MAX_PREPARED_SYMS];
@@ -436,6 +441,7 @@ public machine init_prepared_side_table(
     prepared.calls = zero_value::<[PreparedCall; MAX_PREPARED_EXPRS]>();
     prepared.const_eval_state = zero_value::<[u8; MAX_PREPARED_SYMS]>();
     prepared.sym_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    prepared.runtime_formals = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.forwarded_callback = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_enclosing_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
@@ -1217,6 +1223,16 @@ public machine set_sym_param_count(
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
             }
         }
+    }
+}
+
+public machine value_formals(
+    prepared: @PreparedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    transition symbol != 0 && (symbol as u64) <= prepared.runtime_formals.length {
+        true -> prepared.runtime_formals[(symbol - 1) as u64],
+        false -> 0
     }
 }
 

@@ -2548,6 +2548,8 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     let step_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, main_sym, step_name, false, 0u32, 17u64, 21u64);
     let count_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, main_sym, non_fn_name, false, 0u32, 22u64, 27u64);
     let read_at_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, read_at_name, true, 2u32, 28u64, 35u64);
+    let index_name: u32 = |rside|::intern_name(@mutable resolved.names, "Index");
+    let index: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, read_at_sym, index_name, false, 0, 0, 5);
     let take_const_sym: u32 = |rside|::insert_symbol_raw(
         @mutable resolved,
         |rside|::KIND_MACHINE,
@@ -2561,6 +2563,12 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
 
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
+    match index > 0 && (index as u64) <= typed.sym_types.length {
+        true -> {
+            typed.sym_types[(index - 1) as u64] = |tside|::TYPE_U64;
+        },
+        false -> require_ok(false)
+    };
     let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_U64);
     let alias_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, alias_sym, 0u32, 0u32);
     match alias_sym > 0u32 && (alias_sym as u64) <= typed.sym_types.length && step_sym > 0u32 && (step_sym as u64) <= typed.sym_types.length && count_sym > 0u32
@@ -2578,6 +2586,7 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
 
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
     tables.generics.types[0] = |decl|::TypeParameter {
         name: |ids|::ident_missing(),
         kind: |decl|::TypeParameterKind::Value { type_reference: make_handle(0u64) },
@@ -2684,6 +2693,42 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     match prepared.calls[1].target {
         |pside|::CallTarget::Value { symbol, signature } -> require_ok(symbol == step_sym && signature == fn_ty),
         _ -> require_ok(false)
+    };
+
+    let closed: u32 = |pside|::find_monomorphic_spec(@prepared.specs, read_at_sym);
+    require_ok(closed != 0 && |pside|::machine_spec(prepared.calls[4]) == closed);
+    require_ok(prepared.calls[4].value_count == 1 && prepared.calls[4].first_value == 0);
+    match prepared.open_arguments[0] {
+        |pside|::OpenArgument::Symbol { symbol } -> require_ok(symbol == count_sym),
+        _ -> require_ok(false)
+    };
+
+    // A contextual integer literal uses the same monomorphic target.
+    let local_argument: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[0];
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 23,.. }, .. };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, read_at_decl, read_at_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, take_const_decl, take_const_sym, 3u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && |pside|::machine_spec(prepared.calls[4]) == closed);
+    match prepared.open_arguments[0] {
+        |pside|::OpenArgument::Constant { value } -> require_ok(value == 23),
+        _ -> require_ok(false)
+    };
+    tables.expressions.static_arguments[0] = local_argument;
+
+    // A different carrier cannot occupy the same trailing parameter.
+    match index > 0 && (index as u64) <= typed.sym_types.length {
+        true -> {
+            typed.sym_types[(index - 1) as u64] = |tside|::TYPE_U8;
+            |prep|::init_prepared_side_table(@mutable prepared);
+            |prep|::prepare_machine_spec(@tables, @resolved, @typed, read_at_decl, read_at_sym, 2u32, @mutable prepared);
+            |prep|::prepare_machine_spec(@tables, @resolved, @typed, take_const_decl, take_const_sym, 3u32, @mutable prepared);
+            |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+            require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT);
+            typed.sym_types[(index - 1) as u64] = |tside|::TYPE_U64;
+        },
+        false -> require_ok(false)
     };
 
     // Negative twin 1: runtime callable called with wrong arity (0 != 1) fails closed with CALL_ARITY_MISMATCH.

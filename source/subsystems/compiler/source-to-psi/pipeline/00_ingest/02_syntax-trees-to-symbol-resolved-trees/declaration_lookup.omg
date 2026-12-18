@@ -160,6 +160,10 @@ public machine static_argument_symbol(
                         concrete && value_kind == |rside|::KIND_CONSTANT -> |rside|::SYMBOL_NONE,
                         concrete -> type_symbol,
                         value_kind == |rside|::KIND_CONSTANT -> value,
+                        // A value index may reference the caller's storage. The
+                        // selected declaration decides whether it is a value slot.
+                        members.length == 1 && (value_kind == |rside|::KIND_LOCAL || value_kind == |rside|::KIND_PARAMETER || value_kind == |rside|::KIND_PATTERN_BINDING) ->
+                            value,
                         value_kind == |rside|::KIND_MACHINE && !|rside|::overloaded(resolved, value) -> value,
                         type_kind == |rside|::KIND_TRAIT -> type_symbol,
                         _ -> |rside|::SYMBOL_NONE
