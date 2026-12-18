@@ -905,8 +905,9 @@ public machine test_mutable_records_require_matching_access_region_and_exclusive
 
     mutable locals: |homes|::Locals;
     locals.count = 2;
-    locals.shared_parameters = |sets|::single(1);
-    locals.mutable_parameters = |sets|::single(2);
+    locals.readable_parameters = |sets|::single(1);
+    locals.readable_parameters = |sets|::set(locals.readable_parameters, 2, true);
+    locals.writable_parameters = |sets|::single(2);
     locals.slots[0] = |homes|::Place {
         live: true,
         count: 2,
@@ -958,11 +959,11 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
     op.kind = |structural|::OP_STORAGE_ADDRESS;
     require_true(!|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
     op.result.scalar_type = |body|::address_type();
-    locals.shared_parameters = |sets|::single(1);
+    locals.readable_parameters = |sets|::single(1);
     require_true(pos.offset == 0);
     require_true(|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
     require_true(pos.offset == source.length && op.left == 1 && op.constant == 0 && op.kind == |structural|::OP_STORAGE_ADDRESS);
-    locals.shared_parameters = |sets|::PlaceSet { .. };
+    locals.readable_parameters = |sets|::PlaceSet { .. };
     op.kind = |structural|::OP_STORAGE_ALIGNMENT;
     op.result.scalar_type = |body|::unsigned_type(64);
     pos.offset = 0;
@@ -2411,6 +2412,68 @@ public machine test_forwarded_reference_origins_use_checked_argument_order()
     require_true(!|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
 }
 
+public machine test_write_only_loans_allow_replacement_without_read_access()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let write: u8 = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
+    let exclusive: u8 = |tags|::ACCESS_MUTABLE_BORROW;
+    mutable uses: |inputs|::Uses;
+    require_true(|inputs|::record_use(@mutable uses, 1, write));
+    require_true(!|inputs|::record_use(@mutable uses, 1, shared));
+    require_true(!|inputs|::record_use(@mutable uses, 1, write));
+    require_true(|inputs|::record_use(@mutable uses, 2, shared));
+    require_true(!|inputs|::record_use(@mutable uses, 2, write));
+
+    mutable locals: |homes|::Locals;
+    locals.wire_base = 6;
+    locals.count = 2;
+    locals.writable_parameters = |sets|::single(1);
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        primitive: true,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    require_true(|homes|::pass_record(@mutable locals, 1, write));
+    require_true(!|homes|::pass_record(@mutable locals, 1, shared));
+    require_true(!|homes|::pass_record(@mutable locals, 1, exclusive));
+    require_true(!|homes|::readable_record(@locals, 1));
+    require_true(|homes|::mark_write(@mutable locals, 1, 0) && locals.written_parameters == 1);
+
+    // Place 8, one Referent segment, value 9.
+    mutable wire: [u8; 21];
+    wire[0] = 8;
+    wire[8] = 1;
+    wire[12] = 3;
+    wire[13] = 9;
+    locals.open_reference = 2;
+    locals.roots = |sets|::single(2);
+    locals.slots[1] = |homes|::Place { live: true, referent: 1, access: write, count: 1, .. };
+    mutable layout: |body|::FieldLayout;
+    layout.fields[0] = |body|::unsigned_type(32);
+    mutable pos: |cursor|::Cursor;
+    mutable op: |body|::ScalarOperation;
+    op.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    op.result.scalar_type = layout.fields[0];
+    require_true(!|body|::read_scalar_projection(@wire[..13], @mutable pos, @mutable op, @locals, @layout, true));
+    pos.offset = 0;
+    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    locals.slots[1].access = shared;
+    require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    pos.offset = 0;
+    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    locals.slots[1].access = write;
+    require_true(|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    require_true(op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.left == 2 && op.right == 9 && pos.offset == wire.length);
+    require_true(|homes|::finish_reference(@mutable locals, 2, false));
+    pos.offset = 0;
+    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+}
+
 public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
@@ -2420,7 +2483,7 @@ public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
     locals.count = 4;
     locals.roots = |sets|::single(4);
     locals.open_reference = 4;
-    locals.shared_parameters = |sets|::single(2);
+    locals.readable_parameters = |sets|::single(2);
     mutable result: |inputs|::Origins;
     locals.slots[3] = |homes|::Place {
         referent: 1,

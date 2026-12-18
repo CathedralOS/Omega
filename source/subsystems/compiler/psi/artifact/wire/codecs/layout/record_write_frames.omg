@@ -2,7 +2,6 @@
 // at most 64 leaves in total. A missing frame permits writes to any field
 // of a writable parameter. An explicitly empty frame permits none.
 use {wire}/cursor.omg;
-use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/layout/record_inputs.omg as inputs;
@@ -32,7 +31,7 @@ public machine read(
     frame: @mutable Frame
 ) -> bool {
     let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-    frame.writable = !|sets|::empty(locals.mutable_parameters);
+    frame.writable = !|sets|::empty(locals.writable_parameters);
     frame.precise = tag.value == 1;
     frame.fields = 0;
     transition {
@@ -61,7 +60,7 @@ machine read_paths(
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
             let place: u64 = (formal.value as u64) + 1;
             transition {
-                !formal.ok || !count.ok || place > locals.slots.length || !|sets|::contains (locals.mutable_parameters, place) -> false,
+                !formal.ok || !count.ok || place > locals.slots.length || !|sets|::contains (locals.writable_parameters, place) -> false,
                 _ -> {
                     let home: |homes|::Place = locals.slots[place - 1];
                     mutable path: |homes|::FieldPath;
@@ -159,9 +158,9 @@ public machine covers_call(
         let place: u64 = row.place;
         let slot: u64 = (parameters.first as u64) +| (place -| 1);
         transition {
-            row.access != |tags|::ACCESS_MUTABLE_BORROW || place >(parameters.count as u64) -> true,
+            !|inputs|::writable(row.access) || place >(parameters.count as u64) -> true,
             place == 0 || place > starts.length || slot >= table.count || slot >= table.rows.length -> false,
-            table.rows[slot].access != |tags|::ACCESS_MUTABLE_BORROW -> true,
+            !|inputs|::writable(table.rows[slot].access) -> true,
             _ -> covered(caller, callee, first, starts[place - 1] as u64, row.count)
         }
     }

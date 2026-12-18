@@ -77,10 +77,16 @@ public data Table {
     count: u64;
 }
 
+public machine writable(
+    access: u8
+) -> bool {
+    access == |tags|::ACCESS_MUTABLE_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW
+}
+
 public machine borrowed(
     access: u8
 ) -> bool {
-    access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW
+    access == |tags|::ACCESS_SHARED_BORROW || writable(access)
 }
 
 // Whole record arguments have no projection that could prove disjointness.
@@ -98,12 +104,12 @@ public machine record_use(
 ) -> bool {
     transition {
         place == 0 || place > |sets|::CAPACITY || |sets|::contains (uses.exclusive, place) -> false,
-        access == |tags|::ACCESS_MUTABLE_BORROW && |sets|::contains (uses.seen, place) -> false,
+        writable(access) && |sets|::contains (uses.seen, place) -> false,
         access == |tags|::ACCESS_OWNED && |sets|::contains (uses.shared, place) -> false,
         _ -> {
             uses.seen = |sets|::set(uses.seen, place, true);
             match {
-                access == |tags|::ACCESS_MUTABLE_BORROW -> {
+                writable(access) -> {
                     uses.exclusive = |sets|::set(uses.exclusive, place, true);
                 },
                 access == |tags|::ACCESS_SHARED_BORROW -> {

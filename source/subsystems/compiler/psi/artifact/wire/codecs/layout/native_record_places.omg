@@ -275,9 +275,10 @@ public data Member [copy] {
 public data Locals {
     arrivals: [BlockRoot; 512];
     arrival_count: u64;
-    shared_parameters: |sets|::PlaceSet;
-    mutable_parameters: |sets|::PlaceSet;
-    // A mutable parameter or a local lent before the first branch has
+    // Mutable loans have both permissions. Shared and write-only loans have one.
+    readable_parameters: |sets|::PlaceSet;
+    writable_parameters: |sets|::PlaceSet;
+    // A writable parameter or a local lent before the first branch has
     // storage that dominates subsequent field operations.
     addressed: |sets|::PlaceSet;
     written_parameters: u64;
@@ -354,8 +355,8 @@ public machine declarations(
         false -> 0,
         true -> |wire|::read_id(@mutable head, bytes).value -| 1
     };
-    locals.shared_parameters = |sets|::PlaceSet { .. };
-    locals.mutable_parameters = |sets|::PlaceSet { .. };
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+    locals.writable_parameters = |sets|::PlaceSet { .. };
     locals.addressed = |sets|::PlaceSet { .. };
     locals.written_parameters = 0;
     locals.parameter_fields = 0;
@@ -418,6 +419,7 @@ machine read_parameters(
                 decoded.value.tag != |places|::PLACE_PARAMETER || (decoded.value.ordinal_or_pos as u64) != index || row >= records.length -> false,
                 // A borrowed view carries no cleanup even for an affine referent.
                 |inputs|::borrowed(parameter.access) && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+                parameter.access == |tags|::ACCESS_WRITE_ONLY_BORROW && records[row].header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR -> false,
                 parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity != records[row].header.multiplicity -> false,
                 !read_slots(bytes, records, @records[row], locals, true, false) -> false,
                 _ -> {
@@ -436,12 +438,20 @@ machine read_parameters(
                         ..
                     };
                     match {
-                        parameter.access == |tags|::ACCESS_SHARED_BORROW -> {
-                            locals.shared_parameters = |sets|::set(locals.shared_parameters, index + 1, true);
-                        },
-                        parameter.access == |tags|::ACCESS_MUTABLE_BORROW -> {
-                            locals.mutable_parameters = |sets|::set(locals.mutable_parameters, index + 1, true);
-                            locals.addressed = |sets|::set(locals.addressed, index + 1, true);
+                        |inputs|::borrowed(parameter.access) -> {
+                            match parameter.access != |tags|::ACCESS_WRITE_ONLY_BORROW {
+                                true -> {
+                                    locals.readable_parameters = |sets|::set(locals.readable_parameters, index + 1, true);
+                                },
+                                false -> {}
+                            };
+                            match |inputs|::writable(parameter.access) {
+                                true -> {
+                                    locals.writable_parameters = |sets|::set(locals.writable_parameters, index + 1, true);
+                                    locals.addressed = |sets|::set(locals.addressed, index + 1, true);
+                                },
+                                false -> {}
+                            };
                         },
                         parameter.multiplicity == |tags|::MULTIPLICITY_AFFINE -> {
                             locals.roots = |sets|::set(locals.roots, index + 1, true);
@@ -466,7 +476,7 @@ public machine mark_write(
 ) -> bool {
     transition {
         place == 0 || place > locals.slots.length -> false,
-        !|sets|::contains (locals.mutable_parameters, place) -> true,
+        !|sets|::contains (locals.writable_parameters, place) -> true,
         _ -> {
             let home: Place = locals.slots[place - 1];
             let bit: u64 = home.first +| index;
@@ -485,14 +495,30 @@ public machine is_shared(
     locals: @Locals,
     place: u64
 ) -> bool {
-    |sets|::contains (locals.shared_parameters, place)
+    |sets|::contains (locals.readable_parameters, place) && !|sets|::contains (locals.writable_parameters, place)
+}
+
+public machine is_write_only(
+    locals: @Locals,
+    place: u64
+) -> bool {
+    |sets|::contains (locals.writable_parameters, place) && !|sets|::contains (locals.readable_parameters, place)
+}
+
+public machine permits_loan(
+    locals: @Locals,
+    place: u64,
+    access: u8
+) -> bool {
+    |inputs|::borrowed(access) && (!|inputs|::writable(access) || |sets|::contains (locals.writable_parameters, place)) && (access == |tags|::ACCESS_WRITE_ONLY_BORROW
+        || |sets|::contains (locals.readable_parameters, place))
 }
 
 machine borrowed_parameter(
     locals: @Locals,
     place: u64
 ) -> bool {
-    is_shared(locals, place) || |sets|::contains (locals.mutable_parameters, place)
+    |sets|::contains (locals.readable_parameters, place) || |sets|::contains (locals.writable_parameters, place)
 }
 
 // Reuse only the declaration span. Producers and lifetimes belong to
@@ -1345,8 +1371,8 @@ public machine stable_record(
         false -> false,
         true -> {
             let row: Place = locals.slots[place - 1];
-            row.live && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.case_count == 0 && row.count > 0 && row.extent == 0 && (!locals.closed
-                || |sets|::contains (locals.copies, place))
+            !is_write_only(locals, place) && row.live && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.case_count == 0 && row.count > 0
+                && row.extent == 0 && (!locals.closed || |sets|::contains (locals.copies, place))
         }
     }
 }
@@ -1432,7 +1458,7 @@ public machine readable_record(
     locals: @Locals,
     place: u64
 ) -> bool {
-    stable_record(locals, place) || borrowed_parameter(locals, place) || (locals.ordered && owns_root(locals, place))
+    stable_record(locals, place) || |sets|::contains (locals.readable_parameters, place) || (locals.ordered && owns_root(locals, place))
 }
 
 machine owns_root(
@@ -1488,8 +1514,7 @@ public machine pass_record(
             let home: Place = locals.slots[place - 1];
             transition {
                 !home.live || home.referent != 0 || home.case_count != 0 || home.count == 0 || home.extent != 0 -> false,
-                is_shared(locals, place) -> access == |tags|::ACCESS_SHARED_BORROW,
-                |sets|::contains (locals.mutable_parameters, place) -> loan,
+                borrowed_parameter(locals, place) -> permits_loan(locals, place, access),
                 stable_record(locals, place) -> {
                     match !loan {
                         true -> {
