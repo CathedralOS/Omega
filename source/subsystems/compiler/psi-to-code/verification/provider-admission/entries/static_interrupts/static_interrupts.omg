@@ -535,33 +535,94 @@ machine ops_is_sorted(
     }
 }
 
-machine insert_op_step(
+machine op_site_lt(
+    left: ModuleOperation,
+    right: ModuleOperation
+) -> bool {
+    site_lt(
+        OperationSite { machine_id: left.machine_id, operation_id: left.operation_id },
+        OperationSite { machine_id: right.machine_id, operation_id: right.operation_id }
+    )
+}
+
+machine ops_sift_down(
     arr: @mutable [ModuleOperation],
-    j: u64,
-    key: ModuleOperation
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    requires j < arr.length
-    terminates by j
+    requires heap_len <= arr.length && root < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let ks: OperationSite = OperationSite { machine_id: key.machine_id, operation_id: key.operation_id };
-            let ps: OperationSite = OperationSite {
-                machine_id: arr[j - 1].machine_id,
-                operation_id: arr[j - 1].operation_id
-            };
-            match site_lt(ks, ps) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < arr.length {
+                false -> {},
                 true -> {
-                    arr[j] = arr[j - 1];
-                    insert_op_step(arr, j - 1, key)
-                },
-                _ -> {
-                    arr[j] = key;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match op_site_lt(arr[root], arr[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < arr.length {
+                        true ->
+                            match op_site_lt(arr[best_left], arr[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: ModuleOperation = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = saved;
+                            ops_sift_down(arr, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            arr[j] = key;
+        }
+    }
+}
+
+machine ops_heapify_loop(
+    arr: @mutable [ModuleOperation],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= arr.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            ops_sift_down(arr, heap_len, root, 64u64);
+            ops_heapify_loop(arr, heap_len, root)
+        }
+    }
+}
+
+machine ops_extract_loop(
+    arr: @mutable [ModuleOperation],
+    heap_len: u64
+)
+    requires heap_len <= arr.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: ModuleOperation = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            ops_sift_down(arr, last, 0u64, 64u64);
+            ops_extract_loop(arr, last)
         }
     }
 }
@@ -572,15 +633,17 @@ machine sort_ops_loop(
     n: u64
 )
     requires i <= n && n <= arr.length
-    terminates by n - i
 {
-    transition i < n {
-        true -> {
-            let key: ModuleOperation = arr[i];
-            insert_op_step(arr, i, key);
-            sort_ops_loop(arr, i + 1, n)
-        },
-        _ -> {}
+    match n <= 1u64 {
+        true -> {},
+        false ->
+            match ops_is_sorted(@arr[..], 0u64, n) {
+                true -> {},
+                false -> {
+                    ops_heapify_loop(arr, n, n / 2u64);
+                    ops_extract_loop(arr, n);
+                }
+            }
     }
 }
 
@@ -668,33 +731,94 @@ machine regs_is_sorted(
     }
 }
 
-machine insert_reg_step(
+machine reg_site_lt(
+    left: CheckedRegistration,
+    right: CheckedRegistration
+) -> bool {
+    site_lt(
+        OperationSite { machine_id: left.machine_id, operation_id: left.operation_id },
+        OperationSite { machine_id: right.machine_id, operation_id: right.operation_id }
+    )
+}
+
+machine regs_sift_down(
     arr: @mutable [CheckedRegistration],
-    j: u64,
-    key: CheckedRegistration
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    requires j < arr.length
-    terminates by j
+    requires heap_len <= arr.length && root < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let ks: OperationSite = OperationSite { machine_id: key.machine_id, operation_id: key.operation_id };
-            let ps: OperationSite = OperationSite {
-                machine_id: arr[j - 1].machine_id,
-                operation_id: arr[j - 1].operation_id
-            };
-            match site_lt(ks, ps) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < arr.length {
+                false -> {},
                 true -> {
-                    arr[j] = arr[j - 1];
-                    insert_reg_step(arr, j - 1, key)
-                },
-                _ -> {
-                    arr[j] = key;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match reg_site_lt(arr[root], arr[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < arr.length {
+                        true ->
+                            match reg_site_lt(arr[best_left], arr[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: CheckedRegistration = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = saved;
+                            regs_sift_down(arr, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            arr[j] = key;
+        }
+    }
+}
+
+machine regs_heapify_loop(
+    arr: @mutable [CheckedRegistration],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= arr.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            regs_sift_down(arr, heap_len, root, 64u64);
+            regs_heapify_loop(arr, heap_len, root)
+        }
+    }
+}
+
+machine regs_extract_loop(
+    arr: @mutable [CheckedRegistration],
+    heap_len: u64
+)
+    requires heap_len <= arr.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: CheckedRegistration = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            regs_sift_down(arr, last, 0u64, 64u64);
+            regs_extract_loop(arr, last)
         }
     }
 }
@@ -705,15 +829,17 @@ machine sort_regs_loop(
     n: u64
 )
     requires i <= n && n <= arr.length
-    terminates by n - i
 {
-    transition i < n {
-        true -> {
-            let key: CheckedRegistration = arr[i];
-            insert_reg_step(arr, i, key);
-            sort_regs_loop(arr, i + 1, n)
-        },
-        _ -> {}
+    match n <= 1u64 {
+        true -> {},
+        false ->
+            match regs_is_sorted(@arr[..], 0u64, n) {
+                true -> {},
+                false -> {
+                    regs_heapify_loop(arr, n, n / 2u64);
+                    regs_extract_loop(arr, n);
+                }
+            }
     }
 }
 
@@ -788,21 +914,84 @@ machine cbs_is_sorted(
     }
 }
 
-machine insert_cb_step(
+machine cbs_sift_down(
     arr: @mutable [CheckedCallback],
-    j: u64,
-    key: CheckedCallback
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    requires j < arr.length
-    terminates by j
+    requires heap_len <= arr.length && root < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 && cb_key_lt(key, arr[j - 1]) {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            arr[j] = arr[j - 1];
-            insert_cb_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < arr.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match cb_key_lt(arr[root], arr[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < arr.length {
+                        true ->
+                            match cb_key_lt(arr[best_left], arr[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: CheckedCallback = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = saved;
+                            cbs_sift_down(arr, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cbs_heapify_loop(
+    arr: @mutable [CheckedCallback],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= arr.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            cbs_sift_down(arr, heap_len, root, 64u64);
+            cbs_heapify_loop(arr, heap_len, root)
+        }
+    }
+}
+
+machine cbs_extract_loop(
+    arr: @mutable [CheckedCallback],
+    heap_len: u64
+)
+    requires heap_len <= arr.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: CheckedCallback = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            cbs_sift_down(arr, last, 0u64, 64u64);
+            cbs_extract_loop(arr, last)
         }
     }
 }
@@ -813,15 +1002,17 @@ machine sort_cbs_loop(
     n: u64
 )
     requires i <= n && n <= arr.length
-    terminates by n - i
 {
-    transition i < n {
-        true -> {
-            let key: CheckedCallback = arr[i];
-            insert_cb_step(arr, i, key);
-            sort_cbs_loop(arr, i + 1, n)
-        },
-        _ -> {}
+    match n <= 1u64 {
+        true -> {},
+        false ->
+            match cbs_is_sorted(@arr[..], 0u64, n) {
+                true -> {},
+                false -> {
+                    cbs_heapify_loop(arr, n, n / 2u64);
+                    cbs_extract_loop(arr, n);
+                }
+            }
     }
 }
 
@@ -1593,33 +1784,94 @@ machine scopes_is_sorted(
     }
 }
 
-machine insert_scope_step(
+machine scope_site_lt(
+    left: AdmittedScopeRow,
+    right: AdmittedScopeRow
+) -> bool {
+    site_lt(
+        OperationSite { machine_id: left.machine_id, operation_id: left.operation_id },
+        OperationSite { machine_id: right.machine_id, operation_id: right.operation_id }
+    )
+}
+
+machine scopes_sift_down(
     arr: @mutable [AdmittedScopeRow],
-    j: u64,
-    key: AdmittedScopeRow
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    requires j < arr.length
-    terminates by j
+    requires heap_len <= arr.length && root < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let ks: OperationSite = OperationSite { machine_id: key.machine_id, operation_id: key.operation_id };
-            let ps: OperationSite = OperationSite {
-                machine_id: arr[j - 1].machine_id,
-                operation_id: arr[j - 1].operation_id
-            };
-            match site_lt(ks, ps) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < arr.length {
+                false -> {},
                 true -> {
-                    arr[j] = arr[j - 1];
-                    insert_scope_step(arr, j - 1, key)
-                },
-                _ -> {
-                    arr[j] = key;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match scope_site_lt(arr[root], arr[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < arr.length {
+                        true ->
+                            match scope_site_lt(arr[best_left], arr[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: AdmittedScopeRow = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = saved;
+                            scopes_sift_down(arr, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            arr[j] = key;
+        }
+    }
+}
+
+machine scopes_heapify_loop(
+    arr: @mutable [AdmittedScopeRow],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= arr.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            scopes_sift_down(arr, heap_len, root, 64u64);
+            scopes_heapify_loop(arr, heap_len, root)
+        }
+    }
+}
+
+machine scopes_extract_loop(
+    arr: @mutable [AdmittedScopeRow],
+    heap_len: u64
+)
+    requires heap_len <= arr.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: AdmittedScopeRow = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            scopes_sift_down(arr, last, 0u64, 64u64);
+            scopes_extract_loop(arr, last)
         }
     }
 }
@@ -1630,15 +1882,17 @@ machine sort_scopes_loop(
     n: u64
 )
     requires i <= n && n <= arr.length
-    terminates by n - i
 {
-    transition i < n {
-        true -> {
-            let key: AdmittedScopeRow = arr[i];
-            insert_scope_step(arr, i, key);
-            sort_scopes_loop(arr, i + 1, n)
-        },
-        _ -> {}
+    match n <= 1u64 {
+        true -> {},
+        false ->
+            match scopes_is_sorted(@arr[..], 0u64, n) {
+                true -> {},
+                false -> {
+                    scopes_heapify_loop(arr, n, n / 2u64);
+                    scopes_extract_loop(arr, n);
+                }
+            }
     }
 }
 
@@ -1807,21 +2061,84 @@ machine bounds_is_sorted(
     }
 }
 
-machine insert_bound_step(
+machine bounds_sift_down(
     arr: @mutable [BoundaryDecl],
-    j: u64,
-    key: BoundaryDecl
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    requires j < arr.length
-    terminates by j
+    requires heap_len <= arr.length && root < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            arr[j] = arr[j - 1];
-            insert_bound_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < arr.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match arr[root].boundary_id < arr[left].boundary_id {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < arr.length {
+                        true ->
+                            match arr[best_left].boundary_id < arr[right].boundary_id {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: BoundaryDecl = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = saved;
+                            bounds_sift_down(arr, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bounds_heapify_loop(
+    arr: @mutable [BoundaryDecl],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= arr.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            bounds_sift_down(arr, heap_len, root, 64u64);
+            bounds_heapify_loop(arr, heap_len, root)
+        }
+    }
+}
+
+machine bounds_extract_loop(
+    arr: @mutable [BoundaryDecl],
+    heap_len: u64
+)
+    requires heap_len <= arr.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: BoundaryDecl = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            bounds_sift_down(arr, last, 0u64, 64u64);
+            bounds_extract_loop(arr, last)
         }
     }
 }
@@ -1832,15 +2149,17 @@ machine sort_bounds_loop(
     n: u64
 )
     requires i <= n && n <= arr.length
-    terminates by n - i
 {
-    transition i < n {
-        true -> {
-            let key: BoundaryDecl = arr[i];
-            insert_bound_step(arr, i, key);
-            sort_bounds_loop(arr, i + 1, n)
-        },
-        _ -> {}
+    match n <= 1u64 {
+        true -> {},
+        false ->
+            match bounds_is_sorted(@arr[..], 0u64, n) {
+                true -> {},
+                false -> {
+                    bounds_heapify_loop(arr, n, n / 2u64);
+                    bounds_extract_loop(arr, n);
+                }
+            }
     }
 }
 
