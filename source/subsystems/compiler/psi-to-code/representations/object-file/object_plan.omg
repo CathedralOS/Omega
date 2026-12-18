@@ -2,6 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/object-file/src/object_plan.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
+use {backend_calling_conventions}/layout/frame_unwind.omg as fu;
 use names.omg as nm;
 use target_matrix.omg as tm;
 
@@ -55,10 +56,43 @@ public data SectionPlan [copy] {
     alignment: u64;
 }
 
+public data FunctionFrameUnwindView [copy] {
+    prologue_start: u64;
+    prologue_len: u64;
+    epilogue_start: u64;
+    epilogue_len: u64;
+    epilogue_offsets_start: u64;
+    epilogue_offsets_len: u64;
+}
+
 public data FunctionUnwindPlan [copy] {
     symbol: u32;
-    frame_size: u64;
-    has_frame_pointer: bool;
+    frame: FunctionFrameUnwindView;
+}
+
+public machine function_unwind_plan_ranges_valid(
+    plan: FunctionUnwindPlan,
+    prologue_step_count: u64,
+    epilogue_step_count: u64,
+    epilogue_offset_count: u64
+) -> bool {
+    let prologue_ok: bool = plan.frame.prologue_start <= prologue_step_count && plan.frame.prologue_len <= prologue_step_count - plan.frame.prologue_start;
+    let epilogue_ok: bool = plan.frame.epilogue_start <= epilogue_step_count && plan.frame.epilogue_len <= epilogue_step_count - plan.frame.epilogue_start;
+    let offsets_ok: bool = plan.frame.epilogue_offsets_start <= epilogue_offset_count && plan.frame.epilogue_offsets_len <= epilogue_offset_count - plan.frame.epilogue_offsets_start;
+    prologue_ok && epilogue_ok && offsets_ok
+}
+
+public machine function_unwind_plan_is_frameless(
+    plan: FunctionUnwindPlan,
+    prologue_steps: @[|fu|::FrameProtocolStep]
+) -> bool {
+    transition plan.frame.prologue_start <= prologue_steps.length && plan.frame.prologue_len <= prologue_steps.length - plan.frame.prologue_start {
+        true -> {
+            let end_index: u64 = plan.frame.prologue_start + plan.frame.prologue_len;
+            |fu|::unwind_is_frameless(@prologue_steps[plan.frame.prologue_start..end_index])
+        },
+        _ -> false
+    }
 }
 
 public data ObjectContainerOutputHeader [copy] {

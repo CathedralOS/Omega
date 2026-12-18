@@ -53,6 +53,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/published" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/published/facts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/selection" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural-storage" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural-storage/queries" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "target-bound-program" }));

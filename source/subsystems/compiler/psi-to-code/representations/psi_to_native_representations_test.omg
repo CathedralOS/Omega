@@ -25,7 +25,7 @@ public machine test_psi_to_native_representations_envelope()
     let ok_res: |repr_mod|::PsiToNativeRepresentationsEnvelopeResult = |repr_mod|::validate_psi_to_native_representations_envelope(8u16);
     require_ok(ok_res.status == |repr_mod|::REPR_OK);
     require_ok(ok_res.alignment_valid);
-    require_ok(ok_res.checked_subpackages == 57u64);
+    require_ok(ok_res.checked_subpackages == 58u64);
     require_ok(|repr_mod|::psi_to_native_representations_ready());
 
     // Newly wired machine-code/encoding-admission and machine-code/frame-admission checks.
@@ -47,7 +47,7 @@ public machine test_psi_to_native_representations_closure_phases()
 {
     let base: |repr_mod|::PsiToNativeRepresentationsClosureSpec = |repr_mod|::default_representations_closure_spec(8u16);
     let ok_res: |repr_mod|::PsiToNativeRepresentationsEnvelopeResult = |repr_mod|::admit_psi_to_native_representations_closure(base);
-    require_ok(ok_res.status == |repr_mod|::REPR_OK && ok_res.checked_subpackages == 57u64);
+    require_ok(ok_res.status == |repr_mod|::REPR_OK && ok_res.checked_subpackages == 58u64);
 
     // Phase 1 negative twin: non-exclusive access kind (0) fails abstract/core phase.
     mutable p1_spec: |repr_mod|::PsiToNativeRepresentationsClosureSpec = base;
@@ -77,7 +77,7 @@ public machine test_psi_to_native_representations_closure_phases()
     mutable p5_spec: |repr_mod|::PsiToNativeRepresentationsClosureSpec = base;
     p5_spec.saturating_carrier = 99u8;
     let p5_res: |repr_mod|::PsiToNativeRepresentationsEnvelopeResult = |repr_mod|::admit_psi_to_native_representations_closure(p5_spec);
-    require_ok(p5_res.status == |repr_mod|::REPR_ERR_PHASE_STORAGE_AND_TARGETS && p5_res.checked_subpackages == 46u64);
+    require_ok(p5_res.status == |repr_mod|::REPR_ERR_PHASE_STORAGE_AND_TARGETS && p5_res.checked_subpackages == 47u64);
 }
 
 public machine test_wired_tbp_entry_contracts_and_queries_facades()

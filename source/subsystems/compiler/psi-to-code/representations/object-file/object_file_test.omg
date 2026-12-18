@@ -1,4 +1,5 @@
 use {wire}/codec_bytes.omg as cb;
+use {backend_calling_conventions}/layout/frame_unwind.omg as fu;
 use {published_object}/publication.omg as pub_obj;
 use {published_object}/sections.omg as pub_sec;
 use target_matrix.omg as tm;
@@ -593,4 +594,49 @@ public machine test_wired_object_file_direct_modules_entrypoints()
         @empty_pool[..],
         @mutable used_sc[..]
     ) == |rfo|::ERR_EMPTY_SYMBOL_TABLE);
+
+    // FunctionUnwindPlan mirrors Rust `FunctionFrameUnwind` (prologue/epilogue steps + epilogue offsets).
+    let unwind_steps: [|fu|::FrameProtocolStep; 2] = [
+        |fu|::FrameProtocolStep { end_offset: 4u32, effect: |fu|::effect_unchanged() },
+        |fu|::FrameProtocolStep { end_offset: 8u32, effect: |fu|::effect_adjust_stack(16u32) }
+    ];
+    let frameless_plan: |op|::FunctionUnwindPlan = |op|::FunctionUnwindPlan {
+        symbol: 0u32,
+        frame: |op|::FunctionFrameUnwindView {
+            prologue_start: 0u64,
+            prologue_len: 1u64,
+            epilogue_start: 0u64,
+            epilogue_len: 0u64,
+            epilogue_offsets_start: 0u64,
+            epilogue_offsets_len: 0u64
+        }
+    };
+    let framed_plan: |op|::FunctionUnwindPlan = |op|::FunctionUnwindPlan {
+        symbol: 1u32,
+        frame: |op|::FunctionFrameUnwindView {
+            prologue_start: 0u64,
+            prologue_len: 2u64,
+            epilogue_start: 0u64,
+            epilogue_len: 1u64,
+            epilogue_offsets_start: 0u64,
+            epilogue_offsets_len: 1u64
+        }
+    };
+    let oob_plan: |op|::FunctionUnwindPlan = |op|::FunctionUnwindPlan {
+        symbol: 2u32,
+        frame: |op|::FunctionFrameUnwindView {
+            prologue_start: 1u64,
+            prologue_len: 3u64,
+            epilogue_start: 0u64,
+            epilogue_len: 0u64,
+            epilogue_offsets_start: 0u64,
+            epilogue_offsets_len: 0u64
+        }
+    };
+    require_true(|ofe|::check_function_unwind_plan_ranges(frameless_plan, 2u64, 1u64, 1u64));
+    require_true(|ofe|::check_function_unwind_plan_frameless(frameless_plan, @unwind_steps[..]));
+    require_true(|ofe|::check_function_unwind_plan_ranges(framed_plan, 2u64, 1u64, 1u64));
+    require_true(!|ofe|::check_function_unwind_plan_frameless(framed_plan, @unwind_steps[..]));
+    require_true(!|ofe|::check_function_unwind_plan_ranges(oob_plan, 2u64, 1u64, 1u64));
+    require_true(!|ofe|::check_function_unwind_plan_frameless(oob_plan, @unwind_steps[..]));
 }

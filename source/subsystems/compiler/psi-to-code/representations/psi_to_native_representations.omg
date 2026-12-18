@@ -44,6 +44,7 @@ use {physical_recipes}/bridges_and_entry.omg as rep_42;
 use {selected_instruction_program}/program_contracts.omg as rep_43;
 use {backend_selected_body}/published.omg as rep_44;
 use {backend_selected_analysis_facts}/history.omg as rep_45;
+use {backend_selected_instruction_body}/selection.omg as rep_46;
 use {structural_storage}/structural_type_catalog.omg as rep_47;
 use {structural_storage_queries}/storage_projection.omg as rep_48;
 use {structural_storage_queries}/queries_entrypoints.omg as rep_ssq_entry;
@@ -263,6 +264,23 @@ machine check_rep44_selected_body(
     body.body_facts_digest == 7u64
 }
 
+machine check_rep46_selected_instruction_body(
+) -> bool {
+    let body: |rep_46|::SelectedInstructionBody = |rep_46|::selected_instruction_body_new(
+        |rep_46|::INSTRUCTION_SELECTION_ISSUER,
+        |rep_46|::SelectedInstructionParts {
+            body_facts_digest: 11u64,
+            selected_program_digest: 12u64,
+            instruction_count: 13u64,
+            custody_digest: 14u64,
+            register_environment_digest: 15u64,
+            selections_mask: 1u64,
+            budget_per_pass: 100u64
+        }
+    );
+    |rep_46|::selected_instruction_body_facts(body) == 11u64 && |rep_46|::selected_instruction_body_instruction_count(body) == 13u64
+}
+
 machine check_rep47_structural_catalog(
 ) -> bool {
     let empty_decls: [|rep_47|::StructuralTypeDeclaration; 0] = [];
@@ -374,7 +392,8 @@ machine verify_phase4_selected_instructions(
     let ok43: bool = |rep_43|::is_valid_scalar_storage_codec_word(scalar_codec_word);
     let ok44: bool = check_rep44_selected_body();
     let ok45: bool = !|rep_45|::empty_optimization_record().has_selected_lowering_output;
-    ok34 && ok35 && ok36 && ok37 && ok38 && ok39 && ok40 && ok41 && ok42 && ok43 && ok44 && ok45
+    let ok46: bool = check_rep46_selected_instruction_body();
+    ok34 && ok35 && ok36 && ok37 && ok38 && ok39 && ok40 && ok41 && ok42 && ok43 && ok44 && ok45 && ok46
 }
 
 machine verify_phase5_storage_and_targets(
@@ -442,13 +461,13 @@ public machine admit_psi_to_native_representations_closure(
                                                     PsiToNativeRepresentationsEnvelopeResult {
                                                         status: REPR_ERR_PHASE_STORAGE_AND_TARGETS,
                                                         alignment_valid: true,
-                                                        checked_subpackages: 46u64
+                                                        checked_subpackages: 47u64
                                                     },
                                                 false ->
                                                     PsiToNativeRepresentationsEnvelopeResult {
                                                         status: REPR_OK,
                                                         alignment_valid: true,
-                                                        checked_subpackages: 57u64
+                                                        checked_subpackages: 58u64
                                                     }
                                             }
                                         }
@@ -486,7 +505,7 @@ public machine frame_admission_is_power_of_two(
 public machine psi_to_native_representations_ready(
 ) -> bool {
     let res: PsiToNativeRepresentationsEnvelopeResult = validate_psi_to_native_representations_envelope(8u16);
-    res.status == REPR_OK && res.alignment_valid && res.checked_subpackages == 57u64
+    res.status == REPR_OK && res.alignment_valid && res.checked_subpackages == 58u64
 }
 
 public machine repr_tbp_validate_comparison_scope(

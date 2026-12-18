@@ -123,6 +123,21 @@ public machine test_unique_lookup_and_layout_facts(
     bufs.catalog.layout_facts.package_witnesses[0u64] = 50u64;
     require_true(!|stc|::is_package_witness(@bufs.catalog.layout_facts, 50u64));
     require_true(!|stc|::catalog_insert_package_witness(@mutable bufs.catalog, 15u64));
+
+    // `disable_x86_64_internal_vector128` flag breaks declarations-only equality and layout_facts emptiness.
+    |stc|::catalog_init(@mutable bufs.catalog);
+    require_true(|stc|::catalog_push_decl(@mutable bufs.catalog, d0));
+    require_true(|stc|::catalog_push_decl(@mutable bufs.catalog, d1));
+    require_true(!|stc|::catalog_disable_x86_64_internal_vector128(@bufs.catalog));
+    require_true(|stc|::layout_facts_is_empty(@bufs.catalog.layout_facts));
+    require_true(|stc|::catalog_eq_declarations_only(@bufs.catalog, @expected[..]));
+    |stc|::catalog_set_disable_x86_64_internal_vector128(@mutable bufs.catalog, true);
+    require_true(|stc|::catalog_disable_x86_64_internal_vector128(@bufs.catalog));
+    require_true(!|stc|::layout_facts_is_empty(@bufs.catalog.layout_facts));
+    require_true(!|stc|::catalog_eq_declarations_only(@bufs.catalog, @expected[..]));
+    |stc|::catalog_set_disable_x86_64_internal_vector128(@mutable bufs.catalog, false);
+    require_true(|stc|::layout_facts_is_empty(@bufs.catalog.layout_facts));
+    require_true(|stc|::catalog_eq_declarations_only(@bufs.catalog, @expected[..]));
 }
 
 public machine test_access_parameter_demand_fail_closed(
