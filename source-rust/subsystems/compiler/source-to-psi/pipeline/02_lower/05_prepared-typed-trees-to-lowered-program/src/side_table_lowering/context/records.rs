@@ -1122,6 +1122,29 @@ impl<'a> SideTableContext<'a> {
         field_type: TypeId,
         lowered: ValueType,
     ) -> Checked<ValueType> {
+        // A foreign mutable loan can replace the stored value. Keep the
+        // scalar predicate on the leaf so a fresh read has the same contract
+        // even when the original construction no longer reaches it.
+        if let ValueType::Scalar(scalar, Qualification::NONE) = lowered
+            && reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                *self.syntax.type_references.type_reference(reference)
+            && !constraints.is_empty()
+            && (0..constraints.len()).all(|ordinal| {
+                self.constraint_definition(reference, ordinal)
+                    .is_some_and(|definition| {
+                        !definition.facts.is_empty()
+                            && definition.type_parameters.is_empty()
+                            && definition.access_policy.is_none()
+                            && definition.alias.is_none()
+                            && definition.cleanup_selection.is_none()
+                    })
+            })
+        {
+            return self
+                .resident_qualification(machine, scalar, reference, &[])
+                .map(|qualification| ValueType::Scalar(scalar, qualification));
+        }
         let Some(access) = self.reference_access(field_type) else {
             return Ok(lowered);
         };

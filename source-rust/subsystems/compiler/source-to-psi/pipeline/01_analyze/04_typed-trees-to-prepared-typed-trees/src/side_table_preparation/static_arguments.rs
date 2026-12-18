@@ -647,6 +647,13 @@ pub(super) fn infer_generic_argument_from_call(
             0,
         ) && inferred != NONE_SENTINEL
         {
+            // Peeling a reference can expose an interned concrete slice even
+            // when the enclosing reference has no concrete pool row.
+            if inferred & 0xC000_0000 == 0
+                && let Some(ty) = TypeId::new(inferred)
+            {
+                return Some(substitute_type_id(ty, typed, active_spec_args));
+            }
             return Some(inferred);
         }
     }
@@ -961,15 +968,47 @@ pub(super) fn unify_type_param_from_reference(
 // Only omit calls when the same closed type comparison that lowering folds
 // selects another arm. A dynamic guard still demands all possible targets.
 pub(super) fn specialized_type_guard(
-    syntax: &SyntaxTrees,
+    inputs: PreparationInputs<'_>,
     guard: ExpressionHandle,
     parameters: &[TypeParameter],
     arguments: &[u32],
 ) -> Option<bool> {
+    let PreparationInputs {
+        syntax,
+        dense_index,
+        typed,
+        resolved,
+    } = inputs;
     let ExpressionNode::Binary(binary) = syntax.expressions.expression(guard) else {
         return None;
     };
     let resolve = |operand| {
+        if let ExpressionNode::TypeExpression(reference) = syntax.expressions.expression(operand) {
+            let ty = typed.type_reference_type(dense_index.type_reference_slot(*reference)?)?;
+            let row = typed.type_pool.row(ty)?;
+            if row.kind != TypeKind::GenericInstance
+                || !typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                    .iter()
+                    .all(|&argument| {
+                        TypeId::new(argument).is_some_and(|argument| {
+                            matches!(
+                                typed.type_pool.kind(argument),
+                                Some(
+                                    TypeKind::Int
+                                        | TypeKind::Float
+                                        | TypeKind::Bool
+                                        | TypeKind::Data
+                                )
+                            ) || typed.type_pool.const_u64_value(argument).is_some()
+                        })
+                    })
+            {
+                return None;
+            }
+            return Some((ty, false));
+        }
         let ExpressionNode::Name {
             members,
             application: None,
@@ -991,7 +1030,13 @@ pub(super) fn specialized_type_guard(
             }
             return Some((TypeId::new(argument)?, true));
         }
-        Some((builtin_type_id_from_name(name)?, false))
+        if let Some(primitive) = builtin_type_id_from_name(name) {
+            return Some((primitive, false));
+        }
+        let symbol = resolved.expression_symbol(dense_index, operand)?;
+        let ty = typed.expression_type(dense_index.expression_slot(operand)?)?;
+        let row = typed.type_pool.row(ty)?;
+        (row.kind == TypeKind::Data && row.data_first == symbol.raw()).then_some((ty, false))
     };
     let (left, left_parameter) = resolve(binary.left)?;
     let (right, right_parameter) = resolve(binary.right)?;

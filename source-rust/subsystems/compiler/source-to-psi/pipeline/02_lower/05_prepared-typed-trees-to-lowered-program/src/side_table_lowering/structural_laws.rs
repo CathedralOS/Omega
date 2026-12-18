@@ -1522,7 +1522,17 @@ impl<'syntax> Reader<'_, 'syntax> {
             return None;
         };
         let target_state = entry(syntax, target)?;
-        if proof_facts(syntax, target, target_state)?.is_empty() {
+        let facts = proof_facts(syntax, target, target_state)?;
+        // Public functions are not internal law declarations. A discarded
+        // pure result can be checked as a value without importing any of its
+        // postconditions. Calls with premises still need citation evidence.
+        let public_value = target.is_public
+            && !target.boundary
+            && has_proof_signature(target)
+            && facts
+                .iter()
+                .all(|(kind, _)| *kind == CapabilityContractKind::Ensures);
+        if facts.is_empty() || public_value {
             if !discards_result {
                 return None;
             }
