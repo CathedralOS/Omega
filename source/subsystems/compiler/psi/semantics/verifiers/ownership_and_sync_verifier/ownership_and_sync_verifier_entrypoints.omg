@@ -1,12 +1,43 @@
 // Unified package entrypoints for the Psi ownership, lock-order, and
-// synchronization semantic verifier.
+// synchronization semantic verifier (fixed-envelope and unbounded caller-slice APIs).
 
+use {lock_order_checks}/lock_order_checks.omg;
+use {lock_order_orchestration}/lock_order_orchestration.omg as lock_orchestration;
+use {lock_order_transfer}/lock_order_transfer.omg;
+use {lock_order_types}/lock_order_types.omg;
+use {native_borrows}/native_borrows.omg;
+use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
+use {partial_affine}/partial_affine.omg as partial_core;
+use {plain_affine_fences_permissions}/plain_affine_fences_permissions.omg as fence_permissions;
+use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as transferred_moves;
+use {plain_affine}/permissions.omg as affine_permissions;
+use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
+use {psi_semantics_owned_structure_claims}/claim_transfer_and_catalog.omg as claim_catalog;
+use {psi_semantics_owned_structure_claims}/flat_claim_catalogue.omg as flat_claims;
 use {psi_semantics_returned_addresses}/returned_addresses.omg;
+use {psi_semantics_shared_mutation}/inline_carriers.omg;
+use {psi_semantics_shared_mutation}/shared_mutation.omg;
+use {psi_semantics_sync_component_and_owned_steps}/selected_forwarding_and_owned_steps.omg as sync_forwarding;
+use {psi_semantics_sync_facts_and_async_workers}/async_worker_mutations.omg as async_mutations;
+use {psi_semantics_sync_progress_and_reachability}/spin_reachability_and_boundaries.omg as sync_reach;
+use {suspension_loans}/suspension_loans.omg;
+use {sync_model}/sync_model.omg;
+use {synchronization}/kernel.omg as sync_kernel;
+use {synchronization}/masked_cycles.omg as sync_masked;
 use affine_verifier.omg as affine_v;
 use lock_order_verifier.omg as lock_v;
 use sync_and_borrows_verifier.omg as sync_v;
 use refusals.omg;
 use ownership_and_sync_verifier.omg as verifier;
+
+public machine verifier_init_module_ownership_and_sync_bundle(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool,
+    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+) {
+    |verifier|::init_module_ownership_and_sync_bundle(entry_machine_id, machine_count, has_publication, bundle);
+}
 
 public machine verifier_verify_ownership_lock_order_and_sync(
     bundle: @mutable |verifier|::OwnershipAndSyncBundle
@@ -20,10 +51,150 @@ public machine verifier_verify_affine_ownership_and_cleanup(
     |affine_v|::verify_affine_ownership_and_cleanup(input)
 }
 
+public machine verifier_verify_affine_fences_and_permissions_slices(
+    config: @|affine_v|::AffineFencesAndPermissionsScalarConfig,
+    perm_types: @[|affine_permissions|::TypePermDesc],
+    perm_children: @[u64],
+    perm_nodes: @[|fence_permissions|::TypePermNodeRow],
+    perm_fields: @[|fence_permissions|::TypePermFieldRow]
+) -> |refusals|::PillarVerifyOutcome {
+    |affine_v|::verify_affine_fences_and_permissions_slices(config, perm_types, perm_children, perm_nodes, perm_fields)
+}
+
+public machine verifier_verify_affine_moves_and_access_slices(
+    config: @|affine_v|::AffineMovesAndAccessScalarConfig,
+    dom_matrix: @[bool],
+    op_events: @[|transferred_moves|::OpEventRow],
+    moves: @[|transferred_moves|::MoveRow],
+    move_paths: @[u64]
+) -> |refusals|::PillarVerifyOutcome {
+    |affine_v|::verify_affine_moves_and_access_slices(config, dom_matrix, op_events, moves, move_paths)
+}
+
+public machine verifier_verify_affine_partial_and_shapes_slices(
+    config: @|affine_v|::AffinePartialAndShapeScalarConfig,
+    partial_segments: @[|partial_core|::PathSeg],
+    partial_missing_paths: @[|partial_core|::PathSlice],
+    shape_types: @[|shape_transfers|::ShapeType],
+    shape_fields: @[|shape_transfers|::ShapeField],
+    shape_state_scratch: @mutable [u8],
+    shape_stack_idx_scratch: @mutable [u64],
+    shape_stack_cur_scratch: @mutable [u64],
+    domains: @[|shape_transfers|::DomainInfo],
+    domain_edges: @[|shape_transfers|::DomainReqEdge],
+    claimed_domains: @[u64],
+    supplied_domains: @[u64],
+    supplied_closure_scratch: @mutable [u64],
+    claim_closure_scratch: @mutable [u64],
+    out_routed_domains: @mutable [u64]
+) -> |refusals|::PillarVerifyOutcome {
+    |affine_v|::verify_affine_partial_and_shapes_slices(
+        config,
+        partial_segments,
+        partial_missing_paths,
+        shape_types,
+        shape_fields,
+        shape_state_scratch,
+        shape_stack_idx_scratch,
+        shape_stack_cur_scratch,
+        domains,
+        domain_edges,
+        claimed_domains,
+        supplied_domains,
+        supplied_closure_scratch,
+        claim_closure_scratch,
+        out_routed_domains
+    )
+}
+
+public machine verifier_verify_affine_claim_catalog_slices(
+    config: @|affine_v|::AffineClaimCatalogScalarConfig,
+    claim_path_pool: @[u64],
+    claim_path_spans: @mutable [|flat_claims|::ClaimPathSpan],
+    claim_catalog_entries: @[|claim_catalog|::CatalogEntry],
+    return_bindings: @[|claim_catalog|::ReturnBinding],
+    catalog_seen_scratch: @mutable [u8]
+) -> |refusals|::PillarVerifyOutcome {
+    |affine_v|::verify_affine_claim_catalog_slices(config, claim_path_pool, claim_path_spans, claim_catalog_entries, return_bindings, catalog_seen_scratch)
+}
+
+public machine verifier_verify_affine_cleanup_and_schedule_slices(
+    config: @|affine_v|::AffineCleanupAndScheduleScalarConfig,
+    schedule_actions: @[|affine_schedule|::CleanupActionRow],
+    schedule_expected: @[|affine_schedule|::CleanupActionRow]
+) -> |refusals|::PillarVerifyOutcome {
+    |affine_v|::verify_affine_cleanup_and_schedule_slices(config, schedule_actions, schedule_expected)
+}
+
 public machine verifier_verify_lock_order_deadlock_freedom(
     input: @|lock_v|::LockOrderVerificationInput
 ) -> |refusals|::PillarVerifyOutcome {
     |lock_v|::verify_lock_order_deadlock_freedom(input)
+}
+
+public machine verifier_verify_lock_resources_slices(
+    config: @|lock_v|::LockResourceScalarConfig,
+    base_path: @[|lock_order_types|::PathSeg],
+    suffix_path: @[|lock_order_types|::PathSeg],
+    extended_buffer: @mutable [|lock_order_types|::PathSeg],
+    resource_regions: @[|lock_order_types|::LockResourceSpec],
+    resource_segs: @[|lock_order_types|::PathSeg]
+) -> |refusals|::PillarVerifyOutcome {
+    |lock_v|::verify_lock_resources_slices(config, base_path, suffix_path, extended_buffer, resource_regions, resource_segs)
+}
+
+public machine verifier_verify_lock_acquisition_and_transfer_slices(
+    config: @|lock_v|::LockAcquisitionAndTransferScalarConfig,
+    protocol_events: @[|lock_order_checks|::ProtocolEventRow],
+    initial_stores: @[|lock_order_checks|::InitialStoreRow],
+    signals_scratch: @mutable [|lock_order_checks|::ResourceEntry],
+    locks_scratch: @mutable [|lock_order_checks|::ResourceEntry],
+    signal_flags_scratch: @mutable [u8],
+    lock_owner_scratch: @mutable [u64],
+    held_locks_scratch: @mutable [bool],
+    cursors_scratch: @mutable [u64],
+    owned_types: @[|lock_order_transfer|::OwnedType],
+    owned_fields: @[|lock_order_transfer|::OwnedField],
+    owned_seen_scratch: @mutable [bool],
+    owned_work_stack_scratch: @mutable [u64],
+    existing_held_locks: @[|lock_order_transfer|::HeldLock],
+    incoming_held_locks: @[|lock_order_transfer|::HeldLock],
+    merged_held_locks_out: @mutable [|lock_order_transfer|::HeldLock]
+) -> |refusals|::PillarVerifyOutcome {
+    |lock_v|::verify_lock_acquisition_and_transfer_slices(
+        config,
+        protocol_events,
+        initial_stores,
+        signals_scratch,
+        locks_scratch,
+        signal_flags_scratch,
+        lock_owner_scratch,
+        held_locks_scratch,
+        cursors_scratch,
+        owned_types,
+        owned_fields,
+        owned_seen_scratch,
+        owned_work_stack_scratch,
+        existing_held_locks,
+        incoming_held_locks,
+        merged_held_locks_out
+    )
+}
+
+public machine verifier_verify_lock_analyzer_and_preemption(
+    config: @|lock_v|::LockAnalyzerAndPreemptionScalarConfig
+) -> |refusals|::PillarVerifyOutcome {
+    |lock_v|::verify_lock_analyzer_and_preemption(config)
+}
+
+public machine verifier_verify_global_lock_order_slices(
+    config: @|lock_v|::LockOrchestrationScalarConfig,
+    order_edges: @[|lock_orchestration|::OrderEdge],
+    reached_edges_scratch: @mutable [bool],
+    waiter_events: @[|lock_orchestration|::ProtoEvent],
+    writer_events: @[|lock_orchestration|::ProtoEvent]
+) -> |refusals|::PillarVerifyOutcome {
+    |lock_v|::verify_global_lock_order_slices(config, order_edges, reached_edges_scratch, waiter_events, writer_events)
 }
 
 public machine verifier_verify_sync_suspension_and_borrows(
@@ -32,6 +203,157 @@ public machine verifier_verify_sync_suspension_and_borrows(
     returned_catalog: @|returned_addresses|::BodyCatalog
 ) -> |refusals|::PillarVerifyOutcome {
     |sync_v|::verify_sync_suspension_and_borrows(input, returned_sources, returned_catalog)
+}
+
+public machine verifier_verify_sync_kernel_slices(
+    config: @|sync_v|::SyncKernelScalarConfig,
+    kernel_conflict_offsets: @[u64],
+    kernel_conflict_nodes: @[u64],
+    kernel_edges: @[|sync_kernel|::LockEdge],
+    masked_reachable: @[bool],
+    masked_edges: @[|sync_masked|::MaskedCfgEdge],
+    protocol_pool_caps: @mutable [u64],
+    protocol_steps: @[|sync_kernel|::ProtocolStep],
+    protocol_participants: @[|sync_kernel|::ParticipantSlice],
+    graph_offsets_scratch: @mutable [u64],
+    graph_targets_scratch: @mutable [u64],
+    graph_color_scratch: @mutable [u8],
+    graph_stack_node_scratch: @mutable [u64],
+    graph_stack_cursor_scratch: @mutable [u64],
+    graph_active_scratch: @mutable [bool],
+    proto_rows_scratch: @mutable [|sync_model|::ProtocolStepRow],
+    proto_slices_scratch: @mutable [|sync_model|::ParticipantProtocolRow],
+    proto_pc_scratch: @mutable [u64],
+    proto_enabled_scratch: @mutable [bool],
+    proto_caps_scratch: @mutable [u64]
+) -> |refusals|::PillarVerifyOutcome {
+    |sync_v|::verify_sync_kernel_slices(
+        config,
+        kernel_conflict_offsets,
+        kernel_conflict_nodes,
+        kernel_edges,
+        masked_reachable,
+        masked_edges,
+        protocol_pool_caps,
+        protocol_steps,
+        protocol_participants,
+        graph_offsets_scratch,
+        graph_targets_scratch,
+        graph_color_scratch,
+        graph_stack_node_scratch,
+        graph_stack_cursor_scratch,
+        graph_active_scratch,
+        proto_rows_scratch,
+        proto_slices_scratch,
+        proto_pc_scratch,
+        proto_enabled_scratch,
+        proto_caps_scratch
+    )
+}
+
+public machine verifier_verify_wait_discharge_and_boundaries_slices(
+    config: @|sync_v|::SyncWaitAndBoundaryScalarConfig,
+    initial_writes: @[|sync_model|::MustWriteRow],
+    wait_participants: @[|sync_model|::WaitParticipantRow],
+    wait_obligations: @[|sync_model|::WaitObligationRow],
+    participant_writes: @[|sync_model|::MustWriteRow],
+    unblocked_participants_scratch: @mutable [bool],
+    sync_types: @[|sync_reach|::TypeNode],
+    sync_boundaries: @[|sync_reach|::BoundarySliceDecl],
+    sync_param_types_pool: @[u64],
+    reach_seen_scratch: @mutable [bool],
+    reach_queue_scratch: @mutable [u64]
+) -> |refusals|::PillarVerifyOutcome {
+    |sync_v|::verify_wait_discharge_and_boundaries_slices(
+        config,
+        initial_writes,
+        wait_participants,
+        wait_obligations,
+        participant_writes,
+        unblocked_participants_scratch,
+        sync_types,
+        sync_boundaries,
+        sync_param_types_pool,
+        reach_seen_scratch,
+        reach_queue_scratch
+    )
+}
+
+public machine verifier_verify_async_and_forwarding_slices(
+    config: @|sync_v|::SyncAsyncAndForwardingScalarConfig,
+    async_path_segs: @[|async_mutations|::PathSeg],
+    async_blocks: @[|async_mutations|::BlockDesc],
+    async_reach_states_scratch: @mutable [u8],
+    async_stack_scratch: @mutable [u64],
+    forward_nodes: @[|sync_forwarding|::ForwardNode]
+) -> |refusals|::PillarVerifyOutcome {
+    |sync_v|::verify_async_and_forwarding_slices(config, async_path_segs, async_blocks, async_reach_states_scratch, async_stack_scratch, forward_nodes)
+}
+
+public machine verifier_verify_suspension_loans_and_frontier_slices(
+    config: @|sync_v|::SyncSuspensionScalarConfig,
+    loan_arg_path: @[|suspension_loans|::ArgPathSeg],
+    loan_births: @[|suspension_loans|::BirthNode],
+    loan_surviving: @mutable [|suspension_loans|::SurvivingEntry],
+    materialized_loans_scratch: @mutable [|suspension_loans|::LoanRecord],
+    birth_handles_scratch: @mutable [u64],
+    birth_emitted_scratch: @mutable [bool],
+    parent_handles_scratch: @mutable [u64],
+    frontier_op_defs: @[u64],
+    frontier_op_uses: @[u64]
+) -> |refusals|::PillarVerifyOutcome {
+    |sync_v|::verify_suspension_loans_and_frontier_slices(
+        config,
+        loan_arg_path,
+        loan_births,
+        loan_surviving,
+        materialized_loans_scratch,
+        birth_handles_scratch,
+        birth_emitted_scratch,
+        parent_handles_scratch,
+        frontier_op_defs,
+        frontier_op_uses
+    )
+}
+
+public machine verifier_verify_native_borrows_escape_and_shared_mutation_slices(
+    config: @|sync_v|::SyncBorrowsAndSharedMutScalarConfig,
+    native_homes: @[|native_borrows|::HomeRow],
+    native_segments: @[|native_borrows|::SegmentRow],
+    returned_sources: @mutable |returned_addresses|::ReturnSources,
+    returned_catalog: @|returned_addresses|::BodyCatalog,
+    shared_types: @[|shared_mutation|::SharedMutTypeRow],
+    shared_fields: @[|shared_mutation|::SharedMutFieldRow],
+    shared_mut_frames_scratch: @mutable [|shared_mutation|::MutFrame],
+    shared_mut_marks_scratch: @mutable [u8],
+    inline_carrier_types: @[|inline_carriers|::InlineCarrierTypeRow],
+    inline_carrier_fields: @[|inline_carriers|::InlineCarrierFieldRow]
+) -> |refusals|::PillarVerifyOutcome {
+    |sync_v|::verify_native_borrows_escape_and_shared_mutation_slices(
+        config,
+        native_homes,
+        native_segments,
+        returned_sources,
+        returned_catalog,
+        shared_types,
+        shared_fields,
+        shared_mut_frames_scratch,
+        shared_mut_marks_scratch,
+        inline_carrier_types,
+        inline_carrier_fields
+    )
+}
+
+public machine verifier_refusal_code(
+    reason: |refusals|::SemanticVerifyRefusal
+) -> u8 {
+    |refusals|::refusal_code(reason)
+}
+
+public machine verifier_pillar_refusal_code(
+    outcome: |refusals|::PillarVerifyOutcome
+) -> u8 {
+    |refusals|::pillar_refusal_code(outcome)
 }
 
 public machine verifier_semantic_refusal_code(
