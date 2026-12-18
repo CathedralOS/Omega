@@ -191,8 +191,7 @@ machine service_set_insert_sorted_unique(
         _ -> false
     };
     transition dup {
-        true -> {
-        },
+        true -> {},
         _ -> {
             transition len < SRR_MAX_SERVICES && pos <= len {
                 true -> {
@@ -200,8 +199,7 @@ machine service_set_insert_sorted_unique(
                     dst.ids[pos] = id;
                     dst.len = len + 1u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -240,8 +238,7 @@ machine service_set_insert_sorted_unique(
                 s.ids[cur] = s.ids[cur - 1u64];
                 shift(s, p, cur - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -271,8 +268,7 @@ public machine service_set_normalize(
                 service_set_insert_sorted_unique(dst, src.ids[i]);
                 step(src, i + 1u64, n, dst)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -325,8 +321,7 @@ machine srr_ensure_empty_row(
             tbl.rows[0u64].abstract_bound = 0u32;
             tbl.len = 1u64;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -906,40 +901,37 @@ machine u32_span_eq(
 }
 
 machine heapsort_u32_sift_down(
-    buf: @mutable [u32],
-    root: u64,
-    end: u64,
-    steps_remaining: u64
+    values: @mutable [u32],
+    root_index: u64,
+    heap_size: u64
 )
-    requires end <= buf.length
-    requires root <= end
-    terminates by steps_remaining
+    requires heap_size <= values.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end && root < end {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[right_child] > values[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let largest_child: u64 = match right < end {
-                        true ->
-                            match buf[right] > buf[left] {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match buf[largest_child] > buf[root] {
-                        false -> {},
-                        true -> {
-                            let tmp: u32 = buf[root];
-                            buf[root] = buf[largest_child];
-                            buf[largest_child] = tmp;
-                            heapsort_u32_sift_down(buf, largest_child, end, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_value: u32 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = saved_value;
+                    heapsort_u32_sift_down(values, largest_child, heap_size)
                 }
             }
         }
@@ -947,39 +939,39 @@ machine heapsort_u32_sift_down(
 }
 
 machine heapsort_u32_build(
-    buf: @mutable [u32],
-    len: u64,
-    next_i: u64
+    values: @mutable [u32],
+    value_count: u64,
+    remaining_roots: u64
 )
-    requires len <= buf.length && next_i <= len
-    terminates by next_i
+    requires value_count <= values.length && remaining_roots <= value_count
+    terminates by remaining_roots
 {
-    transition next_i > 0u64 {
+    transition remaining_roots > 0u64 {
         false -> {},
         true -> {
-            let i: u64 = next_i - 1u64;
-            heapsort_u32_sift_down(buf, i, len, 64u64);
-            heapsort_u32_build(buf, len, i)
+            let root_index: u64 = remaining_roots - 1u64;
+            heapsort_u32_sift_down(values, root_index, value_count);
+            heapsort_u32_build(values, value_count, root_index)
         }
     }
 }
 
 machine heapsort_u32_extract(
-    buf: @mutable [u32],
-    end: u64
+    values: @mutable [u32],
+    heap_size: u64
 )
-    requires end <= buf.length
-    terminates by end
+    requires heap_size <= values.length
+    terminates by heap_size
 {
-    transition end > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last: u64 = end - 1u64;
-            let tmp: u32 = buf[0u64];
-            buf[0u64] = buf[last];
-            buf[last] = tmp;
-            heapsort_u32_sift_down(buf, 0u64, last, 64u64);
-            heapsort_u32_extract(buf, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_value: u32 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            heapsort_u32_sift_down(values, 0u64, last_index);
+            heapsort_u32_extract(values, last_index)
         }
     }
 }
@@ -1065,9 +1057,8 @@ machine srr_slice_find_concrete(
         false -> 0u32,
         true -> {
             let r: ServiceReachRowSpan = rows[i];
-            let matched: bool = match r.kind == SRR_KIND_CONCRETE && r.service_len == norm_len && r.service_start <= service_len
-                    && r.service_len <= service_len - r.service_start && r.service_start <= service_pool.length
-                    && norm_len <= service_pool.length - r.service_start {
+            let matched: bool = match r.kind == SRR_KIND_CONCRETE && r.service_len == norm_len && r.service_start <= service_len && r.service_len <= service_len - r.service_start
+                    && r.service_start <= service_pool.length && norm_len <= service_pool.length - r.service_start {
                 true -> u32_span_eq(service_pool, r.service_start, norm, 0u64, norm_len, 0u64),
                 false -> false
             };
@@ -1313,9 +1304,8 @@ public machine srr_slice_resolve_services(
                                 let row: ServiceReachRowSpan = rs[idx];
                                 match row.kind == SRR_KIND_CONCRETE {
                                     true ->
-                                        match row.service_start <= plim && row.service_len <= plim - row.service_start
-                                                && row.service_start <= pool.length && row.service_len <= pool.length - row.service_start
-                                                && row.service_len <= dst.length {
+                                        match row.service_start <= plim && row.service_len <= plim - row.service_start && row.service_start <= pool.length
+                                                && row.service_len <= pool.length - row.service_start && row.service_len <= dst.length {
                                             false -> SrrSliceResolveResult { ok: false, count: 0u64 },
                                             true -> {
                                                 copy_u32_into(pool, row.service_start, row.service_len, dst, 0u64, 0u64);
