@@ -119,6 +119,61 @@ public machine cpp_build_native_call_projection(
     |bs|::build_native_call_projection(native_parameters, semantic_parameter_count, has_dispatch_only, dispatch_only_formal)
 }
 
+public machine cpp_boundary_shape_path_into(
+    shapes: @[|bs|::BoundaryShapeNode],
+    fields: @[|bs|::BoundaryFieldEdge],
+    root: u16,
+    target: u16,
+    stack: @mutable [|bs|::ShapeDfsFrame],
+    current_path: @mutable [|bs|::OpaquePathElement],
+    out_path: @mutable [|bs|::OpaquePathElement],
+    node_state: @mutable [u8]
+) -> |bs|::BoundaryShapePathSummary
+    ensures result.path_len <= out_path.length
+{
+    |bs|::boundary_shape_path_into(shapes, fields, root, target, stack, current_path, out_path, node_state)
+}
+
+public machine cpp_resolve_opaque_representation_movement_into(
+    shapes: @[|bs|::BoundaryShapeNode],
+    fields: @[|bs|::BoundaryFieldEdge],
+    parameters: @[u16],
+    has_result_root: bool,
+    result_root: u16,
+    native_parameters: @[|bs|::NativeParamGeometryRow],
+    shape_root: u16,
+    placements: |bs|::ValidatedCallPlacements,
+    has_dispatch_only_formal: bool,
+    dispatch_only_formal: u32,
+    stack: @mutable [|bs|::ShapeDfsFrame],
+    current_path: @mutable [|bs|::OpaquePathElement],
+    scratch_path: @mutable [|bs|::OpaquePathElement],
+    out_path: @mutable [|bs|::OpaquePathElement],
+    node_state: @mutable [u8],
+    seen_formals_scratch: @mutable [bool]
+) -> |bs|::OpaqueMovementSummary
+    ensures result.path_len <= out_path.length
+{
+    |bs|::resolve_opaque_representation_movement_into(
+        shapes,
+        fields,
+        parameters,
+        has_result_root,
+        result_root,
+        native_parameters,
+        shape_root,
+        placements,
+        has_dispatch_only_formal,
+        dispatch_only_formal,
+        stack,
+        current_path,
+        scratch_path,
+        out_path,
+        node_state,
+        seen_formals_scratch
+    )
+}
+
 public machine cpp_build_native_call_projection_into(
     native_parameters: @[|bs|::NativeParamGeometryRow],
     semantic_parameter_count: u64,
