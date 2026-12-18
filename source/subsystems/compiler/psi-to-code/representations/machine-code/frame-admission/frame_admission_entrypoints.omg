@@ -99,3 +99,20 @@ public machine fa_empty_address_operand(
 ) -> |llau|::AddressOperandFootprint {
     |llau|::empty_address_operand()
 }
+
+public machine fa_analyze_confined_address_reads_csr(
+    blocks: @[|llau|::CsrAddressBlock],
+    insts: @[|llau|::CsrAddressInstruction],
+    operands: @[|llau|::CsrAddressOperand],
+    edges: @[|llau|::CsrAddressEdge],
+    origin_block: u64,
+    origin_point: u64,
+    step_budget: u64,
+    out_reads: @mutable [u64],
+    visited: @mutable [u8],
+    pending: @mutable [u64]
+) -> |llau|::CsrConfinedReadsResult
+    ensures result.read_count <= out_reads.length
+{
+    |llau|::analyze_confined_address_reads_csr(blocks, insts, operands, edges, origin_block, origin_point, step_budget, out_reads, visited, pending)
+}

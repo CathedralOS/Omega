@@ -3,6 +3,7 @@
 
 use local_lifetimes.omg as ll;
 use local_lifetimes_address_uses.omg as au;
+use frame_admission_entrypoints.omg as faep;
 
 public data LocalLifetimesTestBufs {
     graph: |ll|::PredecessorGraph;
@@ -924,6 +925,387 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
                     true -> check_21_overlaid(backing, idx + 1u64),
                     false -> false
                 }
+        }
+    }
+}
+
+public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
+    bufs: @mutable LocalLifetimesTestBufs
+)
+    satisfies LocalLifetimesTests::run
+    crashes? Trap
+{
+    let ptr_mask: u64 = 1u64 << 3u64;
+    let other_mask: u64 = 1u64 << 5u64;
+    let view_id: u32 = 7u32;
+    let ptr_vreg: u32 = 42u32;
+
+    // 72 blocks (> MAX_ADDR_BLOCKS = 16 and > 64 inline bitmask limit),
+    // 41 origin insts (> MAX_ADDR_INSTS_PER_BLOCK = 16), 40 direct reads (> MAX_ADDR_READS = 32),
+    // 6-operand load (> MAX_ADDR_OPERANDS_PER_INST = 4), 6 successors (> MAX_ADDR_SUCCS_PER_BLOCK = 4).
+    mutable blocks: [|au|::CsrAddressBlock; 72];
+    mutable insts: [|au|::CsrAddressInstruction; 114];
+    mutable operands: [|au|::CsrAddressOperand; 10];
+    mutable edges: [|au|::CsrAddressEdge; 78];
+
+    // Operand 0: pointer definition in origin inst 0.
+    operands[0u64] = |au|::CsrAddressOperand {
+        storage_units_mask: ptr_mask,
+        read_units_mask: 0u64,
+        write_units_mask: ptr_mask,
+        view_id: view_id,
+        virtual_register: ptr_vreg,
+        operand_id: 0u32,
+        write_semantics: |au|::WRITE_SEMANTICS_EXACT_VIEW as u32
+    };
+    // Operands 1..=6: 6-operand direct load (non-base operands 1..=5 use other_mask; base is operand_id 5 at slot 6).
+    init_other_operands(@mutable operands[..], 1u64, other_mask);
+    operands[6u64] = |au|::CsrAddressOperand {
+        storage_units_mask: ptr_mask,
+        read_units_mask: ptr_mask,
+        write_units_mask: 0u64,
+        view_id: view_id,
+        virtual_register: ptr_vreg,
+        operand_id: 5u32,
+        write_semantics: |au|::WRITE_SEMANTICS_NONE as u32
+    };
+    // Operand 7: exact-view overwrite of pointer for kill block.
+    operands[7u64] = |au|::CsrAddressOperand {
+        storage_units_mask: ptr_mask,
+        read_units_mask: 0u64,
+        write_units_mask: ptr_mask,
+        view_id: view_id,
+        virtual_register: 99u32,
+        operand_id: 0u32,
+        write_semantics: |au|::WRITE_SEMANTICS_EXACT_VIEW as u32
+    };
+    // Operand 8: unrelated no-op operand for successor blocks.
+    operands[8u64] = |au|::CsrAddressOperand {
+        storage_units_mask: other_mask,
+        read_units_mask: other_mask,
+        write_units_mask: other_mask,
+        view_id: 1u32,
+        virtual_register: 1u32,
+        operand_id: 0u32,
+        write_semantics: |au|::WRITE_SEMANTICS_EXACT_VIEW as u32
+    };
+
+    // Origin block 0: inst 0 = pointer def, inst 1 = 6-operand direct load, insts 2..=40 = 39 direct loads.
+    insts[0u64] = |au|::CsrAddressInstruction {
+        implicit_unit_uses_mask: 0u64,
+        unit_uses_mask: 0u64,
+        unit_defs_mask: ptr_mask,
+        unit_clobbers_mask: 0u64,
+        operand_start: 0u64,
+        operand_count: 1u64,
+        address_op_kind: |au|::ADDR_OP_NONE as u32,
+        load_base_operand_id: 0u32
+    };
+    insts[1u64] = |au|::CsrAddressInstruction {
+        implicit_unit_uses_mask: 0u64,
+        unit_uses_mask: ptr_mask | other_mask,
+        unit_defs_mask: other_mask,
+        unit_clobbers_mask: 0u64,
+        operand_start: 1u64,
+        operand_count: 6u64,
+        address_op_kind: |au|::ADDR_OP_LOAD_DIRECT as u32,
+        load_base_operand_id: 5u32
+    };
+    init_origin_reads(@mutable insts[..], 2u64, ptr_mask, other_mask);
+
+    // Origin block 0 has 6 successors (blocks 1..=6).
+    init_origin_edges(@mutable edges[..], 0u64);
+    blocks[0u64] = |au|::CsrAddressBlock {
+        inst_start: 0u64,
+        inst_count: 41u64,
+        edge_start: 0u64,
+        edge_count: 6u64,
+        terminator_kind: |au|::TERM_BRANCH_OR_JUMP as u64
+    };
+    // Blocks 1..=71 each have 1 unrelated inst; blocks 1..=70 jump to blk+1 (with block 40 overwriting pointer); block 71 returns.
+    init_succ_blocks(@mutable blocks[..], @mutable insts[..], @mutable edges[..], 1u64, ptr_mask, other_mask);
+
+    mutable out_reads: [u64; 40];
+    mutable visited: [u8; 72];
+    mutable pending: [u64; 72];
+
+    // 1. Positive 72-block CFG (> 64 visited slice path) with 40 direct reads.
+    let res72: |au|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @edges[..],
+        0u64,
+        0u64,
+        4096u64,
+        @mutable out_reads[..],
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(res72.status == |au|::CSR_ADDR_CONFINED && res72.read_count == 40u64);
+    require_true(out_reads[0u64] == 1u64 && out_reads[39u64] == 40u64);
+
+    // 2. Positive 24-block sub-CFG (<= 64 inline u64 visited bitmask path, empty visited slice!).
+    blocks[23u64].terminator_kind = |au|::TERM_RETURN_UNIT_OR_SCALAR as u64;
+    blocks[23u64].edge_count = 0u64;
+    let res24: |au|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+        @blocks[0u64..24u64],
+        @insts[..],
+        @operands[..],
+        @edges[..],
+        0u64,
+        0u64,
+        4096u64,
+        @mutable out_reads[..],
+        @mutable visited[0u64..0u64],
+        @mutable pending[..]
+    );
+    require_true(res24.status == |au|::CSR_ADDR_CONFINED && res24.read_count == 40u64);
+    blocks[23u64].terminator_kind = |au|::TERM_BRANCH_OR_JUMP as u64;
+    blocks[23u64].edge_count = 1u64;
+
+    // 3. Fail-closed: undersized out_reads (32 < 40) returns CSR_ADDR_CAPACITY.
+    let small_reads: |au|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @edges[..],
+        0u64,
+        0u64,
+        4096u64,
+        @mutable out_reads[0u64..32u64],
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(small_reads.status == |au|::CSR_ADDR_CAPACITY);
+
+    // 4. Fail-closed: empty visited slice on 72-block (> 64) CFG returns CSR_ADDR_CAPACITY.
+    let small_vis: |au|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @edges[..],
+        0u64,
+        0u64,
+        4096u64,
+        @mutable out_reads[..],
+        @mutable visited[0u64..0u64],
+        @mutable pending[..]
+    );
+    require_true(small_vis.status == |au|::CSR_ADDR_CAPACITY);
+
+    // 5. Fail-closed: non-base operand in 6-operand load reads pointer unit -> CSR_ADDR_ESCAPED.
+    operands[3u64].read_units_mask = ptr_mask;
+    let bad_op: |au|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @edges[..],
+        0u64,
+        0u64,
+        4096u64,
+        @mutable out_reads[..],
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(bad_op.status == |au|::CSR_ADDR_ESCAPED);
+    operands[3u64].read_units_mask = other_mask;
+
+    // 6. Fail-closed: edge transports pointer virtual register -> CSR_ADDR_ESCAPED.
+    edges[4u64].transports_vreg = 1u32;
+    edges[4u64].transported_vreg = ptr_vreg;
+    let bad_edge: |au|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @edges[..],
+        0u64,
+        0u64,
+        4096u64,
+        @mutable out_reads[..],
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(bad_edge.status == |au|::CSR_ADDR_ESCAPED);
+    edges[4u64].transports_vreg = 0u32;
+
+    // 7. Fail-closed: successor block reads pointer unit -> CSR_ADDR_ESCAPED.
+    insts[41u64 + 10u64].unit_uses_mask = ptr_mask;
+    let bad_succ: |au|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @edges[..],
+        0u64,
+        0u64,
+        4096u64,
+        @mutable out_reads[..],
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(bad_succ.status == |au|::CSR_ADDR_ESCAPED);
+    insts[41u64 + 10u64].unit_uses_mask = other_mask;
+
+    // 8. Fail-closed: tight step budget exhaustion -> CSR_ADDR_ESCAPED.
+    let low_budget: |au|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @edges[..],
+        0u64,
+        0u64,
+        10u64,
+        @mutable out_reads[..],
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(low_budget.status == |au|::CSR_ADDR_ESCAPED);
+
+    let _touch_ll: u64 = bufs.slots.length;
+    require_true(_touch_ll > 0u64);
+
+    machine init_other_operands(
+        operands: @mutable [|au|::CsrAddressOperand],
+        idx: u64,
+        other_mask: u64
+    )
+        requires operands.length == 10u64 && idx >= 1u64 && idx <= 6u64
+        terminates by 6u64 - idx
+    {
+        transition idx < 6u64 {
+            false -> {},
+            true -> {
+                operands[idx] = |au|::CsrAddressOperand {
+                    storage_units_mask: other_mask,
+                    read_units_mask: other_mask,
+                    write_units_mask: 0u64,
+                    view_id: 1u32,
+                    virtual_register: idx as u32,
+                    operand_id: (idx - 1u64) as u32,
+                    write_semantics: |au|::WRITE_SEMANTICS_NONE as u32
+                };
+                init_other_operands(operands, idx + 1u64, other_mask)
+            }
+        }
+    }
+
+    machine init_origin_reads(
+        insts: @mutable [|au|::CsrAddressInstruction],
+        idx: u64,
+        ptr_mask: u64,
+        other_mask: u64
+    )
+        requires insts.length == 114u64 && idx >= 2u64 && idx <= 41u64
+        terminates by 41u64 - idx
+    {
+        transition idx < 41u64 {
+            false -> {},
+            true -> {
+                insts[idx] = |au|::CsrAddressInstruction {
+                    implicit_unit_uses_mask: 0u64,
+                    unit_uses_mask: ptr_mask,
+                    unit_defs_mask: other_mask,
+                    unit_clobbers_mask: 0u64,
+                    operand_start: 5u64,
+                    operand_count: 2u64,
+                    address_op_kind: |au|::ADDR_OP_LOAD_DIRECT as u32,
+                    load_base_operand_id: 5u32
+                };
+                init_origin_reads(insts, idx + 1u64, ptr_mask, other_mask)
+            }
+        }
+    }
+
+    machine init_origin_edges(
+        edges: @mutable [|au|::CsrAddressEdge],
+        idx: u64
+    )
+        requires edges.length == 78u64 && idx <= 6u64
+        terminates by 6u64 - idx
+    {
+        transition idx < 6u64 {
+            false -> {},
+            true -> {
+                edges[idx] = |au|::CsrAddressEdge {
+                    target_block: idx + 1u64,
+                    transports_vreg: 0u32,
+                    transported_vreg: 0u32
+                };
+                init_origin_edges(edges, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_succ_blocks(
+        blocks: @mutable [|au|::CsrAddressBlock],
+        insts: @mutable [|au|::CsrAddressInstruction],
+        edges: @mutable [|au|::CsrAddressEdge],
+        blk: u64,
+        ptr_mask: u64,
+        other_mask: u64
+    )
+        requires
+        blocks.length == 72u64 && insts.length == 114u64 && edges.length == 78u64 && blk >= 1u64 && blk <= 72u64
+        terminates by 72u64 - blk
+    {
+        transition blk < 72u64 {
+            false -> {},
+            true -> {
+                let inst_pos: u64 = 40u64 + blk;
+                let edge_pos: u64 = 5u64 + blk;
+                match blk == 40u64 {
+                    true -> {
+                        insts[inst_pos] = |au|::CsrAddressInstruction {
+                            implicit_unit_uses_mask: 0u64,
+                            unit_uses_mask: 0u64,
+                            unit_defs_mask: ptr_mask,
+                            unit_clobbers_mask: 0u64,
+                            operand_start: 7u64,
+                            operand_count: 1u64,
+                            address_op_kind: |au|::ADDR_OP_NONE as u32,
+                            load_base_operand_id: 0u32
+                        };
+                    },
+                    false -> {
+                        insts[inst_pos] = |au|::CsrAddressInstruction {
+                            implicit_unit_uses_mask: 0u64,
+                            unit_uses_mask: other_mask,
+                            unit_defs_mask: other_mask,
+                            unit_clobbers_mask: 0u64,
+                            operand_start: 8u64,
+                            operand_count: 1u64,
+                            address_op_kind: |au|::ADDR_OP_NONE as u32,
+                            load_base_operand_id: 0u32
+                        };
+                    }
+                };
+                match blk < 71u64 {
+                    true -> {
+                        edges[edge_pos] = |au|::CsrAddressEdge {
+                            target_block: blk + 1u64,
+                            transports_vreg: 0u32,
+                            transported_vreg: 0u32
+                        };
+                        blocks[blk] = |au|::CsrAddressBlock {
+                            inst_start: inst_pos,
+                            inst_count: 1u64,
+                            edge_start: edge_pos,
+                            edge_count: 1u64,
+                            terminator_kind: |au|::TERM_BRANCH_OR_JUMP as u64
+                        };
+                    },
+                    false -> {
+                        blocks[blk] = |au|::CsrAddressBlock {
+                            inst_start: inst_pos,
+                            inst_count: 1u64,
+                            edge_start: 0u64,
+                            edge_count: 0u64,
+                            terminator_kind: |au|::TERM_RETURN_UNIT_OR_SCALAR as u64
+                        };
+                    }
+                };
+                init_succ_blocks(blocks, insts, edges, blk + 1u64, ptr_mask, other_mask)
+            }
         }
     }
 }
