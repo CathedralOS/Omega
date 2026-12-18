@@ -2535,3 +2535,747 @@ public machine match_transfer_claims_intrusive(
         }
     }
 }
+
+// =========================================================================
+// Unbounded slice claim table, entry-claim binding, structural result
+// rebinding, completion receipt, and window-store staging operations
+// (removing the legacy `MAX_CLAIMS = 16` fixed table cap).
+// =========================================================================
+
+public data ClaimSliceInsertOutcome [copy] {
+    ok: bool;
+    existed: bool;
+    count: u64;
+}
+
+public data ClaimSliceRemoveOutcome [copy] {
+    found: bool;
+    removed: LiveClaimRow;
+    count: u64;
+}
+
+public data ClaimSliceOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+public machine claim_slice_find(
+    entries: @[LiveClaimRow],
+    entry_count: u64,
+    claim_id: u64
+) -> ClaimLookup
+    requires entry_count <= entries.length
+    reaches none
+{
+    find_claim_in_sorted_slice(entries, entry_count, claim_id)
+}
+
+public machine claim_slice_insert(
+    entries: @mutable [LiveClaimRow],
+    entry_count: u64,
+    row: LiveClaimRow
+) -> ClaimSliceInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    let lookup: ClaimLookup = find_claim_in_sorted_slice(@entries[..], entry_count, row.claim_id);
+    match lookup.found && lookup.index < entry_count {
+        true -> {
+            entries[lookup.index] = row;
+            ClaimSliceInsertOutcome { ok: true, existed: true, count: entry_count }
+        },
+        false ->
+            match entry_count >= entries.length || lookup.index > entry_count {
+                true -> ClaimSliceInsertOutcome { ok: false, existed: false, count: entry_count },
+                false -> {
+                    shift_claims_right_loop(entries, lookup.index, entry_count);
+                    entries[lookup.index] = row;
+                    ClaimSliceInsertOutcome { ok: true, existed: false, count: entry_count + 1u64 }
+                }
+            }
+    }
+}
+
+public machine claim_slice_or_insert(
+    entries: @mutable [LiveClaimRow],
+    entry_count: u64,
+    row: LiveClaimRow
+) -> ClaimSliceInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    let lookup: ClaimLookup = find_claim_in_sorted_slice(@entries[..], entry_count, row.claim_id);
+    match lookup.found {
+        true -> ClaimSliceInsertOutcome { ok: true, existed: true, count: entry_count },
+        false -> claim_slice_insert(entries, entry_count, row)
+    }
+}
+
+public machine claim_slice_remove(
+    entries: @mutable [LiveClaimRow],
+    entry_count: u64,
+    claim_id: u64
+) -> ClaimSliceRemoveOutcome
+    requires entry_count <= entries.length
+    ensures result.count <= entry_count
+    reaches none
+{
+    match entry_count == 0u64 {
+        true -> ClaimSliceRemoveOutcome {
+                found: false,
+                removed: empty_live_claim_row(),
+                count: entry_count
+            },
+        false -> {
+            let lookup: ClaimLookup = find_claim_in_sorted_slice(@entries[..], entry_count, claim_id);
+            match !lookup.found || lookup.index >= entry_count {
+                true -> ClaimSliceRemoveOutcome {
+                        found: false,
+                        removed: empty_live_claim_row(),
+                        count: entry_count
+                    },
+                false -> {
+                    let removed: LiveClaimRow = entries[lookup.index];
+                    shift_claims_left_loop(entries, entry_count, lookup.index + 1u64);
+                    let next_count: u64 = entry_count - 1u64;
+                    entries[next_count] = empty_live_claim_row();
+                    ClaimSliceRemoveOutcome { found: true, removed: removed, count: next_count }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `custody.rs::bind_result_claim` over an arbitrary-length claim slice.
+public machine bind_result_claim_slice(
+    entries: @mutable [LiveClaimRow],
+    entry_count: u64,
+    claim_id: u64,
+    result_place: u64,
+    binding_path: |af|::PathKey,
+    result_multiplicity: u8
+) -> ClaimSliceOutcome
+    requires entry_count <= entries.length
+    ensures result.count <= entries.length
+    reaches none
+{
+    let row: LiveClaimRow = live_claim_at(claim_id, result_place, binding_path, result_multiplicity);
+    let inserted: ClaimSliceInsertOutcome = claim_slice_insert(entries, entry_count, row);
+    match !inserted.ok {
+        true -> ClaimSliceOutcome { status: CUSTODY_ERR_CAPACITY, count: entry_count },
+        false ->
+            match inserted.existed {
+                true -> ClaimSliceOutcome { status: CUSTODY_ERR_MALFORMED, count: entry_count },
+                false -> ClaimSliceOutcome { status: CUSTODY_OK, count: inserted.count }
+            }
+    }
+}
+
+// Mirrors `custody.rs::place_is_claimed` over an arbitrary-length claim slice.
+public machine place_is_claimed_slice(
+    entries: @[LiveClaimRow],
+    entry_count: u64,
+    place: u64
+) -> bool
+    requires entry_count <= entries.length
+    reaches none
+{
+    place_is_claimed_loop(entries, entry_count, place, 0u64)
+}
+
+machine bind_entry_claims_slice_loop(
+    entry_claims: @[EntryClaimSpec],
+    entry_count: u64,
+    params: @[StructuralParamSpec],
+    param_count: u64,
+    spec_index: u64,
+    out_entries: @mutable [LiveClaimRow],
+    out_count: u64
+) -> ClaimSliceOutcome
+    requires entry_count <= entry_claims.length
+    requires param_count <= params.length
+    requires spec_index <= entry_count
+    requires out_count <= out_entries.length
+    ensures result.count <= out_entries.length
+    terminates by entry_count - spec_index
+    reaches none
+{
+    match spec_index < entry_count {
+        false -> ClaimSliceOutcome { status: CUSTODY_OK, count: out_count },
+        true -> {
+            let entry_spec: EntryClaimSpec = entry_claims[spec_index];
+            let param_lookup: ParamLookup = find_param_by_place_loop(params, param_count, entry_spec.input_place, 0u64);
+            match !param_lookup.found || param_lookup.index >= param_count {
+                true -> ClaimSliceOutcome { status: CUSTODY_ERR_MALFORMED, count: out_count },
+                false -> {
+                    let param: StructuralParamSpec = params[param_lookup.index];
+                    match param.multiplicity == |af|::MULT_UNRESTRICTED || !param.has_value {
+                        true -> ClaimSliceOutcome { status: CUSTODY_ERR_MALFORMED, count: out_count },
+                        false -> {
+                            let row: LiveClaimRow = live_claim_at(entry_spec.claim_id, param.place, entry_spec.path, param.multiplicity);
+                            let inserted: ClaimSliceInsertOutcome = claim_slice_insert(out_entries, out_count, row);
+                            match !inserted.ok {
+                                true -> ClaimSliceOutcome { status: CUSTODY_ERR_CAPACITY, count: out_count },
+                                false ->
+                                    match inserted.existed {
+                                        true -> ClaimSliceOutcome { status: CUSTODY_ERR_MALFORMED, count: out_count },
+                                        false ->
+                                            bind_entry_claims_slice_loop(
+                                                entry_claims,
+                                                entry_count,
+                                                params,
+                                                param_count,
+                                                spec_index + 1u64,
+                                                out_entries,
+                                                inserted.count
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bind_content_entry_claims_slice_loop(
+    content_claims: @[ContentEntryClaimSpec],
+    content_count: u64,
+    params: @[StructuralParamSpec],
+    param_count: u64,
+    spec_index: u64,
+    out_entries: @mutable [LiveClaimRow],
+    out_count: u64
+) -> ClaimSliceOutcome
+    requires content_count <= content_claims.length
+    requires param_count <= params.length
+    requires spec_index <= content_count
+    requires out_count <= out_entries.length
+    ensures result.count <= out_entries.length
+    terminates by content_count - spec_index
+    reaches none
+{
+    match spec_index < content_count {
+        false -> ClaimSliceOutcome { status: CUSTODY_OK, count: out_count },
+        true -> {
+            let content_spec: ContentEntryClaimSpec = content_claims[spec_index];
+            let param_lookup: ParamLookup = find_param_by_place_loop(params, param_count, content_spec.input_root_place, 0u64);
+            let row: LiveClaimRow = match param_lookup.found && param_lookup.index < param_count {
+                true ->
+                    LiveClaimRow {
+                        claim_id: content_spec.claim_id,
+                        has_place: true,
+                        place: content_spec.input_root_place,
+                        path: |af|::empty_path(),
+                        has_multiplicity: true,
+                        multiplicity: params[param_lookup.index].multiplicity
+                    },
+                false ->
+                    LiveClaimRow {
+                        claim_id: content_spec.claim_id,
+                        has_place: false,
+                        place: 0u64,
+                        path: |af|::empty_path(),
+                        has_multiplicity: false,
+                        multiplicity: |af|::MULT_UNRESTRICTED
+                    }
+            };
+            let inserted: ClaimSliceInsertOutcome = claim_slice_or_insert(out_entries, out_count, row);
+            match !inserted.ok {
+                true -> ClaimSliceOutcome { status: CUSTODY_ERR_CAPACITY, count: out_count },
+                false ->
+                    bind_content_entry_claims_slice_loop(content_claims, content_count, params, param_count, spec_index + 1u64, out_entries, inserted.count)
+            }
+        }
+    }
+}
+
+// Mirrors `custody.rs::bind_entry_claims` writing into an unbounded caller-owned claim slice.
+public machine bind_entry_claims_slice(
+    entry_claims: @[EntryClaimSpec],
+    entry_count: u64,
+    content_claims: @[ContentEntryClaimSpec],
+    content_count: u64,
+    params: @[StructuralParamSpec],
+    param_count: u64,
+    out_entries: @mutable [LiveClaimRow]
+) -> ClaimSliceOutcome
+    requires entry_count <= entry_claims.length
+    requires content_count <= content_claims.length
+    requires param_count <= params.length
+    ensures result.count <= out_entries.length
+    reaches none
+{
+    let first_stage: ClaimSliceOutcome = bind_entry_claims_slice_loop(entry_claims, entry_count, params, param_count, 0u64, out_entries, 0u64);
+    match first_stage.status != CUSTODY_OK {
+        true -> first_stage,
+        false -> bind_content_entry_claims_slice_loop(content_claims, content_count, params, param_count, 0u64, out_entries, first_stage.count)
+    }
+}
+
+machine find_unique_returned_claim_slice_loop(
+    returned_claims: @[ResultClaimBindingSpec],
+    returned_count: u64,
+    callee_entries: @[LiveClaimRow],
+    callee_count: u64,
+    source_place: u64,
+    target_path: |af|::PathKey,
+    returned_index: u64,
+    match_count: u8,
+    matched_index: u64,
+    matched_claim: u64
+) -> UniqueReturnedMatch
+    requires returned_count <= returned_claims.length
+    requires callee_count <= callee_entries.length
+    requires returned_index <= returned_count
+    terminates by returned_count - returned_index
+    reaches none
+{
+    match returned_index < returned_count {
+        false -> UniqueReturnedMatch {
+                match_count: match_count,
+                returned_index: matched_index,
+                claim_id: matched_claim
+            },
+        true -> {
+            let returned: ResultClaimBindingSpec = returned_claims[returned_index];
+            let held: ClaimLookup = find_claim_in_sorted_slice(callee_entries, callee_count, returned.claim_id);
+            let is_hit: bool = |af|::path_eq(returned.path, target_path) && held.found && held.index < callee_count && callee_entries[held.index].has_place
+                && callee_entries[held.index].place == source_place && |af|::path_eq(callee_entries[held.index].path, returned.path);
+            match !is_hit {
+                true ->
+                    find_unique_returned_claim_slice_loop(
+                        returned_claims,
+                        returned_count,
+                        callee_entries,
+                        callee_count,
+                        source_place,
+                        target_path,
+                        returned_index + 1u64,
+                        match_count,
+                        matched_index,
+                        matched_claim
+                    ),
+                false ->
+                    match match_count == 0u8 {
+                        true ->
+                            find_unique_returned_claim_slice_loop(
+                                returned_claims,
+                                returned_count,
+                                callee_entries,
+                                callee_count,
+                                source_place,
+                                target_path,
+                                returned_index + 1u64,
+                                1u8,
+                                returned_index,
+                                returned.claim_id
+                            ),
+                        false -> UniqueReturnedMatch { match_count: 2u8, returned_index: 0u64, claim_id: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+machine rebind_result_claims_slice_loop(
+    callee_entries: @[LiveClaimRow],
+    callee_count: u64,
+    source_place: u64,
+    result_place: u64,
+    result_multiplicity: u8,
+    result_bindings: @[ResultClaimBindingSpec],
+    binding_count: u64,
+    returned_claims: @[ResultClaimBindingSpec],
+    returned_count: u64,
+    consumed_flags: @mutable [bool],
+    binding_index: u64,
+    caller_entries: @mutable [LiveClaimRow],
+    caller_count: u64
+) -> ClaimSliceOutcome
+    requires callee_count <= callee_entries.length
+    requires binding_count <= result_bindings.length
+    requires returned_count <= returned_claims.length
+    requires returned_count <= consumed_flags.length
+    requires binding_index <= binding_count
+    requires caller_count <= caller_entries.length
+    ensures result.count <= caller_entries.length
+    terminates by binding_count - binding_index
+    reaches none
+{
+    match binding_index < binding_count {
+        false -> ClaimSliceOutcome { status: CUSTODY_OK, count: caller_count },
+        true -> {
+            let binding: ResultClaimBindingSpec = result_bindings[binding_index];
+            let expected_multiplicity: u8 = live_claim_path_multiplicity(binding.path, result_multiplicity);
+            let found: UniqueReturnedMatch = find_unique_returned_claim_slice_loop(
+                returned_claims,
+                returned_count,
+                callee_entries,
+                callee_count,
+                source_place,
+                binding.path,
+                0u64,
+                0u8,
+                0u64,
+                0u64
+            );
+            match found.match_count != 1u8 || found.returned_index >= returned_count || consumed_flags[found.returned_index] {
+                true -> ClaimSliceOutcome {
+                        status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                        count: caller_count
+                    },
+                false -> {
+                    let held: ClaimLookup = find_claim_in_sorted_slice(callee_entries, callee_count, found.claim_id);
+                    match !held.found || held.index >= callee_count || !callee_entries[held.index].has_multiplicity || callee_entries[held.index].multiplicity != expected_multiplicity {
+                        true -> ClaimSliceOutcome {
+                                status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                                count: caller_count
+                            },
+                        false -> {
+                            consumed_flags[found.returned_index] = true;
+                            let row: LiveClaimRow = live_claim_at(binding.claim_id, result_place, binding.path, result_multiplicity);
+                            let inserted: ClaimSliceInsertOutcome = claim_slice_insert(caller_entries, caller_count, row);
+                            match !inserted.ok || inserted.existed {
+                                true -> ClaimSliceOutcome {
+                                        status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                                        count: caller_count
+                                    },
+                                false ->
+                                    rebind_result_claims_slice_loop(
+                                        callee_entries,
+                                        callee_count,
+                                        source_place,
+                                        result_place,
+                                        result_multiplicity,
+                                        result_bindings,
+                                        binding_count,
+                                        returned_claims,
+                                        returned_count,
+                                        consumed_flags,
+                                        binding_index + 1u64,
+                                        caller_entries,
+                                        inserted.count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `custody.rs::rebind_structural_result_claims` over unbounded claim and scratch slices.
+public machine rebind_structural_result_claims_slice(
+    caller_entries: @mutable [LiveClaimRow],
+    caller_count: u64,
+    callee_entries: @[LiveClaimRow],
+    callee_count: u64,
+    source_place: u64,
+    result_place: u64,
+    result_multiplicity: u8,
+    result_bindings: @[ResultClaimBindingSpec],
+    binding_count: u64,
+    returned_claims: @[ResultClaimBindingSpec],
+    returned_count: u64,
+    consumed_flags: @mutable [bool]
+) -> ClaimSliceOutcome
+    requires caller_count <= caller_entries.length
+    requires callee_count <= callee_entries.length
+    requires binding_count <= result_bindings.length
+    requires returned_count <= returned_claims.length
+    ensures result.count <= caller_entries.length
+    reaches none
+{
+    match returned_count != binding_count || returned_count > consumed_flags.length || returned_claims_have_dup_outer(returned_claims, returned_count, 0u64) {
+        true -> ClaimSliceOutcome {
+                status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                count: caller_count
+            },
+        false -> {
+            fill_bool_custody_loop(consumed_flags, returned_count, false, 0u64);
+            rebind_result_claims_slice_loop(
+                callee_entries,
+                callee_count,
+                source_place,
+                result_place,
+                result_multiplicity,
+                result_bindings,
+                binding_count,
+                returned_claims,
+                returned_count,
+                consumed_flags,
+                0u64,
+                caller_entries,
+                caller_count
+            )
+        }
+    }
+}
+
+machine remaining_overlaps_any_owned_arg_slice_loop(
+    remaining_entries: @[LiveClaimRow],
+    remaining_count: u64,
+    caller_args: @[StructuralArgSpec],
+    arg_count: u64,
+    arg_index: u64
+) -> bool
+    requires remaining_count <= remaining_entries.length
+    requires arg_count <= caller_args.length
+    requires arg_index <= arg_count
+    terminates by arg_count - arg_index
+    reaches none
+{
+    match arg_index < arg_count {
+        false -> false,
+        true -> {
+            let arg: StructuralArgSpec = caller_args[arg_index];
+            match arg.access == |af|::ACCESS_OWNED && remaining_overlaps_owned_arg_inner(remaining_entries, remaining_count, arg.place, arg.path, 0u64) {
+                true -> true,
+                false -> remaining_overlaps_any_owned_arg_slice_loop(remaining_entries, remaining_count, caller_args, arg_count, arg_index + 1u64)
+            }
+        }
+    }
+}
+
+machine apply_completion_receipts_slice_loop(
+    caller_args: @[StructuralArgSpec],
+    arg_count: u64,
+    receipts: @[CompletionReceiptSpec],
+    receipt_count: u64,
+    receipt_index: u64,
+    remaining_entries: @mutable [LiveClaimRow],
+    remaining_count: u64
+) -> ClaimSliceOutcome
+    requires arg_count <= caller_args.length
+    requires receipt_count <= receipts.length
+    requires receipt_index <= receipt_count
+    requires remaining_count <= remaining_entries.length
+    ensures result.count <= remaining_entries.length
+    terminates by receipt_count - receipt_index
+    reaches none
+{
+    match receipt_index < receipt_count {
+        false -> ClaimSliceOutcome { status: CUSTODY_OK, count: remaining_count },
+        true -> {
+            let receipt: CompletionReceiptSpec = receipts[receipt_index];
+            match receipt.argument_index >= arg_count {
+                true -> ClaimSliceOutcome {
+                        status: CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH,
+                        count: remaining_count
+                    },
+                false -> {
+                    let arg: StructuralArgSpec = caller_args[receipt.argument_index];
+                    let removed: ClaimSliceRemoveOutcome = claim_slice_remove(remaining_entries, remaining_count, receipt.claim_id);
+                    match !removed.found || !removed.removed.has_place || removed.removed.place != arg.place {
+                        true -> ClaimSliceOutcome {
+                                status: CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH,
+                                count: remaining_count
+                            },
+                        false -> {
+                            let stripped: PathStripResult = path_strip_prefix(removed.removed.path, arg.path);
+                            match !stripped.matched || !|af|::path_eq(stripped.suffix, receipt.path) {
+                                true -> ClaimSliceOutcome {
+                                        status: CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH,
+                                        count: remaining_count
+                                    },
+                                false ->
+                                    apply_completion_receipts_slice_loop(
+                                        caller_args,
+                                        arg_count,
+                                        receipts,
+                                        receipt_count,
+                                        receipt_index + 1u64,
+                                        remaining_entries,
+                                        removed.count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `custody.rs::complete_claims` over an unbounded claim slice.
+public machine complete_claims_slice(
+    caller_entries: @mutable [LiveClaimRow],
+    caller_count: u64,
+    caller_args: @[StructuralArgSpec],
+    arg_count: u64,
+    receipts: @[CompletionReceiptSpec],
+    receipt_count: u64
+) -> ClaimSliceOutcome
+    requires caller_count <= caller_entries.length
+    requires arg_count <= caller_args.length
+    requires receipt_count <= receipts.length
+    ensures result.count <= caller_entries.length
+    reaches none
+{
+    let applied: ClaimSliceOutcome = apply_completion_receipts_slice_loop(caller_args, arg_count, receipts, receipt_count, 0u64, caller_entries, caller_count);
+    match applied.status != CUSTODY_OK {
+        true -> applied,
+        false ->
+            match remaining_overlaps_any_owned_arg_slice_loop(@caller_entries[..], applied.count, caller_args, arg_count, 0u64) {
+                true -> ClaimSliceOutcome {
+                        status: CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH,
+                        count: applied.count
+                    },
+                false -> applied
+            }
+    }
+}
+
+machine stage_window_store_claims_slice_loop(
+    snapshot_entries: @[LiveClaimRow],
+    snapshot_count: u64,
+    dest_is_owned: bool,
+    dest_place: u64,
+    dest_path: |af|::PathKey,
+    value_place: u64,
+    value_path: |af|::PathKey,
+    snapshot_index: u64,
+    claim_entries: @mutable [LiveClaimRow],
+    claim_count: u64
+) -> ClaimSliceOutcome
+    requires snapshot_count <= snapshot_entries.length
+    requires snapshot_index <= snapshot_count
+    requires claim_count <= claim_entries.length
+    ensures result.count <= claim_entries.length
+    terminates by snapshot_count - snapshot_index
+    reaches none
+{
+    match snapshot_index < snapshot_count {
+        false -> ClaimSliceOutcome { status: CUSTODY_OK, count: claim_count },
+        true -> {
+            let row: LiveClaimRow = snapshot_entries[snapshot_index];
+            match !row.has_place || row.place != value_place {
+                true ->
+                    stage_window_store_claims_slice_loop(
+                        snapshot_entries,
+                        snapshot_count,
+                        dest_is_owned,
+                        dest_place,
+                        dest_path,
+                        value_place,
+                        value_path,
+                        snapshot_index + 1u64,
+                        claim_entries,
+                        claim_count
+                    ),
+                false -> {
+                    let stripped: PathStripResult = path_strip_prefix(row.path, value_path);
+                    match !stripped.matched {
+                        true ->
+                            stage_window_store_claims_slice_loop(
+                                snapshot_entries,
+                                snapshot_count,
+                                dest_is_owned,
+                                dest_place,
+                                dest_path,
+                                value_place,
+                                value_path,
+                                snapshot_index + 1u64,
+                                claim_entries,
+                                claim_count
+                            ),
+                        false -> {
+                            let removed: ClaimSliceRemoveOutcome = claim_slice_remove(claim_entries, claim_count, row.claim_id);
+                            match !dest_is_owned {
+                                true ->
+                                    stage_window_store_claims_slice_loop(
+                                        snapshot_entries,
+                                        snapshot_count,
+                                        dest_is_owned,
+                                        dest_place,
+                                        dest_path,
+                                        value_place,
+                                        value_path,
+                                        snapshot_index + 1u64,
+                                        claim_entries,
+                                        removed.count
+                                    ),
+                                false -> {
+                                    let joined: PathConcatResult = path_concat(dest_path, stripped.suffix);
+                                    match !joined.ok {
+                                        true -> ClaimSliceOutcome { status: CUSTODY_ERR_CAPACITY, count: removed.count },
+                                        false ->
+                                            match remaining_overlaps_owned_arg_inner(@claim_entries[..], removed.count, dest_place, joined.combined, 0u64) {
+                                                true -> ClaimSliceOutcome {
+                                                        status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
+                                                        count: removed.count
+                                                    },
+                                                false -> {
+                                                    let restored: LiveClaimRow = LiveClaimRow {
+                                                        claim_id: row.claim_id,
+                                                        has_place: true,
+                                                        place: dest_place,
+                                                        path: joined.combined,
+                                                        has_multiplicity: row.has_multiplicity,
+                                                        multiplicity: row.multiplicity
+                                                    };
+                                                    let inserted: ClaimSliceInsertOutcome = claim_slice_insert(claim_entries, removed.count, restored);
+                                                    match !inserted.ok {
+                                                        true -> ClaimSliceOutcome { status: CUSTODY_ERR_CAPACITY, count: removed.count },
+                                                        false ->
+                                                            stage_window_store_claims_slice_loop(
+                                                                snapshot_entries,
+                                                                snapshot_count,
+                                                                dest_is_owned,
+                                                                dest_place,
+                                                                dest_path,
+                                                                value_place,
+                                                                value_path,
+                                                                snapshot_index + 1u64,
+                                                                claim_entries,
+                                                                inserted.count
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `custody.rs::windows::stage_window_store_claims` over unbounded snapshot and working claim slices.
+public machine stage_window_store_claims_slice(
+    snapshot_entries: @[LiveClaimRow],
+    snapshot_count: u64,
+    claim_entries: @mutable [LiveClaimRow],
+    claim_count: u64,
+    dest_is_owned: bool,
+    dest_place: u64,
+    dest_path: |af|::PathKey,
+    value_place: u64,
+    value_path: |af|::PathKey
+) -> ClaimSliceOutcome
+    requires snapshot_count <= snapshot_entries.length
+    requires claim_count <= claim_entries.length
+    ensures result.count <= claim_entries.length
+    reaches none
+{
+    stage_window_store_claims_slice_loop(
+        snapshot_entries,
+        snapshot_count,
+        dest_is_owned,
+        dest_place,
+        dest_path,
+        value_place,
+        value_path,
+        0u64,
+        claim_entries,
+        claim_count
+    )
+}

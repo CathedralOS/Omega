@@ -1613,3 +1613,185 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     );
     assert_true(complement_ok.status == |af|::FRONTIER_OK && complement_ok.consumed && complement_ok.count == 8u64);
 }
+
+machine fill_entry_claim_specs_20(
+    entry_specs: @mutable [|cu|::EntryClaimSpec],
+    params: @mutable [|cu|::StructuralParamSpec],
+    spec_index: u64,
+    total_specs: u64
+)
+    requires total_specs <= entry_specs.length
+    requires total_specs <= params.length
+    requires spec_index <= total_specs
+    requires total_specs <= 1024u64
+    terminates by total_specs - spec_index
+{
+    transition (spec_index == total_specs) {
+        true -> {},
+        false -> {
+            let place_id: u64 = 300u64 + spec_index;
+            params[spec_index] = |cu|::StructuralParamSpec {
+                place: place_id,
+                multiplicity: |af|::MULT_LINEAR,
+                has_value: true
+            };
+            entry_specs[spec_index] = |cu|::EntryClaimSpec {
+                claim_id: 2000u64 + (total_specs - 1u64 - spec_index),
+                input_place: place_id,
+                path: |af|::PathKey { len: 1u64, seg0: spec_index, seg1: 0u64 },
+                is_active: true
+            };
+            fill_entry_claim_specs_20(entry_specs, params, spec_index + 1u64, total_specs)
+        }
+    }
+}
+
+machine fill_result_and_completion_specs_20(
+    callee_entries: @mutable [|cu|::LiveClaimRow],
+    returned_claims: @mutable [|cu|::ResultClaimBindingSpec],
+    result_bindings: @mutable [|cu|::ResultClaimBindingSpec],
+    receipts: @mutable [|cu|::CompletionReceiptSpec],
+    spec_index: u64,
+    total_specs: u64
+)
+    requires total_specs <= callee_entries.length
+    requires total_specs <= returned_claims.length
+    requires total_specs <= result_bindings.length
+    requires total_specs <= receipts.length
+    requires spec_index <= total_specs
+    requires total_specs <= 1024u64
+    terminates by total_specs - spec_index
+{
+    transition (spec_index == total_specs) {
+        true -> {},
+        false -> {
+            let path: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: spec_index, seg1: 0u64 };
+            let callee_claim_id: u64 = 4000u64 + spec_index;
+            let caller_claim_id: u64 = 5000u64 + spec_index;
+            callee_entries[spec_index] = |cu|::live_claim_at(callee_claim_id, 88u64, path, |af|::MULT_LINEAR);
+            returned_claims[spec_index] = |cu|::ResultClaimBindingSpec { claim_id: callee_claim_id, path: path };
+            result_bindings[spec_index] = |cu|::ResultClaimBindingSpec { claim_id: caller_claim_id, path: path };
+            receipts[spec_index] = |cu|::CompletionReceiptSpec { argument_index: 0u64, claim_id: caller_claim_id, path: path };
+            fill_result_and_completion_specs_20(callee_entries, returned_claims, result_bindings, receipts, spec_index + 1u64, total_specs)
+        }
+    }
+}
+
+machine copy_live_claim_rows_loop(
+    source_rows: @[|cu|::LiveClaimRow],
+    destination_rows: @mutable [|cu|::LiveClaimRow],
+    row_count: u64,
+    row_index: u64
+)
+    requires row_count <= source_rows.length
+    requires row_count <= destination_rows.length
+    requires row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition (row_index == row_count) {
+        true -> {},
+        false -> {
+            destination_rows[row_index] = source_rows[row_index];
+            copy_live_claim_rows_loop(source_rows, destination_rows, row_count, row_index + 1u64)
+        }
+    }
+}
+
+public machine test_custody_claim_tables_and_lifecycle_unbounded_slices()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+{
+    // 1. Bind 20 entry claims (> legacy MAX_CLAIMS = 16) + 1 result claim = 21 live claims.
+    mutable entry_specs: [|cu|::EntryClaimSpec; 20];
+    mutable params: [|cu|::StructuralParamSpec; 20];
+    fill_entry_claim_specs_20(@mutable entry_specs[..], @mutable params[..], 0u64, 20u64);
+    let empty_content: [|cu|::ContentEntryClaimSpec; 0] = [];
+    mutable bound_claims: [|cu|::LiveClaimRow; 24];
+
+    let bound_outcome: |cu|::ClaimSliceOutcome = |mce|::custody_bind_entry_claims_slice(
+        @entry_specs[..],
+        20u64,
+        @empty_content[..],
+        0u64,
+        @params[..],
+        20u64,
+        @mutable bound_claims[..]
+    );
+    assert_true(bound_outcome.status == |cu|::CUSTODY_OK && bound_outcome.count == 20u64);
+    assert_true(|mce|::custody_place_is_claimed_slice(@bound_claims[..], bound_outcome.count, 319u64));
+    assert_true(!|mce|::custody_place_is_claimed_slice(@bound_claims[..], bound_outcome.count, 999u64));
+
+    let result_bound: |cu|::ClaimSliceOutcome = |mce|::custody_bind_result_claim_slice(
+        @mutable bound_claims[..],
+        bound_outcome.count,
+        3001u64,
+        700u64,
+        |af|::empty_path(),
+        |af|::MULT_LINEAR
+    );
+    assert_true(result_bound.status == |cu|::CUSTODY_OK && result_bound.count == 21u64);
+    let found_result: |cu|::ClaimLookup = |mce|::custody_claim_slice_find(@bound_claims[..], result_bound.count, 3001u64);
+    assert_true(found_result.found);
+
+    // 2. Rebind 20 structural result claims (> legacy MAX_CLAIMS = 16) into caller_claims.
+    mutable callee_entries: [|cu|::LiveClaimRow; 20];
+    mutable returned_claims: [|cu|::ResultClaimBindingSpec; 20];
+    mutable result_bindings: [|cu|::ResultClaimBindingSpec; 20];
+    mutable receipts: [|cu|::CompletionReceiptSpec; 20];
+    fill_result_and_completion_specs_20(
+        @mutable callee_entries[..],
+        @mutable returned_claims[..],
+        @mutable result_bindings[..],
+        @mutable receipts[..],
+        0u64,
+        20u64
+    );
+    mutable caller_claims: [|cu|::LiveClaimRow; 24];
+    mutable consumed_flags: [bool; 20];
+    let rebind_outcome: |cu|::ClaimSliceOutcome = |mce|::custody_rebind_structural_result_claims_slice(
+        @mutable caller_claims[..],
+        0u64,
+        @callee_entries[..],
+        20u64,
+        88u64,
+        99u64,
+        |af|::MULT_LINEAR,
+        @result_bindings[..],
+        20u64,
+        @returned_claims[..],
+        20u64,
+        @mutable consumed_flags[..]
+    );
+    assert_true(rebind_outcome.status == |cu|::CUSTODY_OK && rebind_outcome.count == 20u64);
+    assert_true(|mce|::custody_place_is_claimed_slice(@caller_claims[..], rebind_outcome.count, 99u64));
+
+    // 3. Stage window store relocating all 20 claims (> 16) from place 99 to place 199.
+    mutable snapshot_claims: [|cu|::LiveClaimRow; 24];
+    copy_live_claim_rows_loop(@caller_claims[..], @mutable snapshot_claims[..], rebind_outcome.count, 0u64);
+    let staged_outcome: |cu|::ClaimSliceOutcome = |mce|::custody_stage_window_store_claims_slice(
+        @snapshot_claims[..],
+        rebind_outcome.count,
+        @mutable caller_claims[..],
+        rebind_outcome.count,
+        true,
+        199u64,
+        |af|::empty_path(),
+        99u64,
+        |af|::empty_path()
+    );
+    assert_true(staged_outcome.status == |cu|::CUSTODY_OK && staged_outcome.count == 20u64);
+    assert_true(!|mce|::custody_place_is_claimed_slice(@caller_claims[..], staged_outcome.count, 99u64));
+    assert_true(|mce|::custody_place_is_claimed_slice(@caller_claims[..], staged_outcome.count, 199u64));
+
+    // 4. Complete all 20 claims (> 16) on place 199 via completion receipts.
+    let caller_args: [|cu|::StructuralArgSpec; 1] = [|cu|::StructuralArgSpec { place: 199u64, path: |af|::empty_path(), access: |af|::ACCESS_OWNED }];
+    let completed_outcome: |cu|::ClaimSliceOutcome = |mce|::custody_complete_claims_slice(
+        @mutable caller_claims[..],
+        staged_outcome.count,
+        @caller_args[..],
+        1u64,
+        @receipts[..],
+        20u64
+    );
+    assert_true(completed_outcome.status == |cu|::CUSTODY_OK && completed_outcome.count == 0u64);
+}
