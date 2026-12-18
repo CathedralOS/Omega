@@ -171,6 +171,14 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
+        // A mathematical definition reached only through another definition
+        // has no direct machine call to establish its const parameter types.
+        for &(symbol, handle) in &self.resolved.mathematical_definitions {
+            let definition = self.ast.root_mathematical_definition(handle);
+            let saved = self.push_generic_parameters(symbol.raw(), definition.type_parameters);
+            self.active_generic_params.truncate(saved);
+        }
+
         // Second pass: lower full signatures for data fields/variants, traits,
         // capabilities, domains, propositions, measures, constants, and machines.
         for &item_handle in &self.ast.roots.items {

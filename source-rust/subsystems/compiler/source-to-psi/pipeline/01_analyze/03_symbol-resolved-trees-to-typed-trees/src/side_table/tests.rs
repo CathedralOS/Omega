@@ -4288,6 +4288,75 @@ fn instantiates_generic_and_projects_inherited_and_refined_conformance_trait_arg
 }
 
 #[test]
+fn mathematical_definition_const_carriers_are_typed_without_direct_calls() {
+    let program = parse_resolve_and_type(
+        "
+        let matches<const Limit: u32>(value: u32): bool = value == Limit;
+        let alias<const Bound: u32>(value: u32): bool = matches::<Bound>(value);
+        machine use_alias(value: u32) requires alias::<7>(value) {}
+    ",
+    );
+    assert!(program.is_ok(), "{:?}", program.refusals());
+    let definitions = program.ast.root_mathematical_definition_handles();
+    assert_eq!(definitions.len(), 2);
+    for &handle in definitions {
+        let definition = program.ast.root_mathematical_definition(handle);
+        let parameters = program
+            .ast
+            .items
+            .type_parameters(definition.type_parameters);
+        let syntax_trees::item::TypeParameterKind::Const { type_reference } = parameters[0].kind
+        else {
+            panic!("expected const parameter");
+        };
+        assert_eq!(
+            program.type_reference_type(type_reference),
+            Some(TypeId::U32)
+        );
+    }
+}
+
+#[test]
+fn quotient_operations_distinguish_observations_from_class_results() {
+    let source = "
+        data Record [copy] { value: i32; }
+        let same(left: Record, right: Record): bool = left.value == right.value;
+        data Class [copy] = Record % same;
+        machine read(record: Record) -> i32 { record.value }
+        machine keep(record: Record) -> Record { record }
+        machine respects(left: Record, right: Record) {}
+        machine observe(input: Class) -> i32 {
+            Quotient::define::<read, respects>(input)
+        }
+        machine preserve(input: Class) -> Class {
+            Quotient::lift::<keep, respects>(input)
+        }
+    ";
+    let positive = parse_resolve_and_type(source);
+    assert!(positive.is_ok(), "{:?}", positive.refusals());
+    for (original, wrong) in [
+        (
+            "observe(input: Class) -> i32",
+            "observe(input: Class) -> Class",
+        ),
+        (
+            "preserve(input: Class) -> Class",
+            "preserve(input: Class) -> i32",
+        ),
+    ] {
+        let negative = parse_resolve_and_type(&source.replace(original, wrong));
+        assert!(
+            negative
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+            "{:?}",
+            negative.refusals()
+        );
+    }
+}
+
+#[test]
 fn mathematical_partial_application_and_quotient_define_type_strongly() {
     let valid_source = "
         data Pair { left: u64; right: u64; }

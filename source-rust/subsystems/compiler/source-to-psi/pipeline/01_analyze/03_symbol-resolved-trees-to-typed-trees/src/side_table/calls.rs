@@ -775,6 +775,30 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    // Both lift and define may return ordinary observations or a class
+    // whose declared carrier is exactly the operation's result.
+    fn quotient_operation_result(&self, result: TypeId, expected: Option<TypeId>) -> TypeId {
+        if let Some(class) = expected
+            && let Some(row) = self.typed.type_pool.row(class)
+            && row.kind == TypeKind::Data
+            && let Some(carrier) = self.ast.roots.items.iter().find_map(|&item| {
+                let symbol = self.resolved.item_symbol(self.dense_index, item)?;
+                if symbol.raw() != row.data_first {
+                    return None;
+                }
+                let Item::Data(data) = self.ast.items.item(item) else {
+                    return None;
+                };
+                Some(data.quotient.as_ref()?.carrier)
+            })
+            && let Some(slot) = self.dense_index.type_reference_slot(carrier)
+            && self.typed.type_reference_type(slot) == Some(result)
+        {
+            return class;
+        }
+        result
+    }
+
     pub(super) fn type_call_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -1199,42 +1223,24 @@ impl<'input> SideTableTyper<'input> {
         }
 
         let target_spelling = call.target.as_str(self.ast);
-        let quotient_op = match target_spelling {
-            "Quotient::lift" => Some("lift"),
-            "Quotient::define" => Some("define"),
-            _ if call.callee.is_valid() => {
-                if let ExpressionNode::Name { members, .. } =
-                    self.ast.expressions.expression(call.callee)
-                {
-                    let idents = self.ast.expressions.identifier_path_members(*members);
-                    if idents.len() >= 2 && idents[idents.len() - 2].as_str(self.ast) == "Quotient"
-                    {
-                        match idents[idents.len() - 1].as_str(self.ast) {
-                            "lift" => Some("lift"),
-                            "define" => Some("define"),
-                            _ => None,
-                        }
-                    } else {
-                        None
+        let quotient_call = matches!(target_spelling, "Quotient::lift" | "Quotient::define")
+            || (call.callee.is_valid()
+                && matches!(
+                    self.ast.expressions.expression(call.callee),
+                    ExpressionNode::Name { members, .. } if match self.ast.expressions.identifier_path_members(*members) {
+                        [.., owner, member] => owner.as_str(self.ast) == "Quotient" && matches!(member.as_str(self.ast), "lift" | "define"),
+                        [joined] => matches!(joined.as_str(self.ast), "Quotient::lift" | "Quotient::define"),
+                        _ => false,
                     }
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        if let Some(op_name) = quotient_op {
-            let mut first_arg_ty = None;
-            for &arg in argument_handles {
-                let arg_ty = self.type_expression(arg, None);
-                if first_arg_ty.is_none() {
-                    first_arg_ty = arg_ty;
-                }
-            }
-            if op_name == "define"
-                && let Some(quotient_ty) = first_arg_ty
-            {
-                return Some(quotient_ty);
+                ))
+            || (call.target_is_static
+                && call.receiver.is_valid()
+                && matches!(target_spelling, "lift" | "define")
+                && matches!(self.ast.expressions.expression(call.receiver), ExpressionNode::Name { members, .. }
+                    if matches!(self.ast.expressions.identifier_path_members(*members), [owner] if owner.as_str(self.ast) == "Quotient")));
+        if quotient_call {
+            for &argument in argument_handles {
+                self.type_expression(argument, None);
             }
             let static_args: &[syntax_trees::expression::StaticMachineArgument] =
                 if !call.machine_arguments.is_empty() {
@@ -1249,32 +1255,19 @@ impl<'input> SideTableTyper<'input> {
                 } else {
                     &[]
                 };
-            if let Some(op_arg) = static_args.first()
-                && let Some(op_ident) = op_arg.selected_members(self.ast).last()
-            {
-                let op_symbol = self
+            if let Some(operation) = static_args.first()
+                && let Some(symbol) = self
                     .resolved
-                    .static_machine_argument(op_ident.source_span())
-                    .or_else(|| {
-                        let op_name = op_ident.as_str(self.ast);
-                        self.ast.roots.items.iter().find_map(|&item_handle| {
-                            let Item::Machine(machine) = self.ast.items.item(item_handle) else {
-                                return None;
-                            };
-                            (machine.name.as_str(self.ast) == op_name)
-                                .then(|| self.resolved.item_symbol(self.dense_index, item_handle))
-                                .flatten()
-                        })
-                    });
-                if let Some(op_sym) = op_symbol
-                    && let Some(op_sig_ty) = self.symbol_type(op_sym)
-                    && let Some(row) = self.typed.type_pool.row(op_sig_ty)
-                    && row.kind == TypeKind::Machine
-                {
-                    return Some(TypeId::new(row.data_third).unwrap_or(TypeId::UNIT));
-                }
+                    .static_argument_symbol(self.dense_index, operation)
+                && let Some(signature) = self.symbol_type(symbol)
+                && let Some(row) = self.typed.type_pool.row(signature)
+                && row.kind == TypeKind::Machine
+            {
+                let result = TypeId::new(row.data_third).unwrap_or(TypeId::UNIT);
+                return Some(self.quotient_operation_result(result, expected));
             }
-            return Some(TypeId::UNIT);
+            self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);
+            return None;
         }
 
         let description = match (call.target_is_static
@@ -1735,74 +1728,7 @@ impl<'input> SideTableTyper<'input> {
                         self.active_generic_params.truncate(saved_generics);
                         Some(final_ty)
                     }
-                    _ => {
-                        let quotient_op = if call.callee.is_valid()
-                            && let ExpressionNode::Name { members, .. } =
-                                self.ast.expressions.expression(call.callee)
-                        {
-                            let path = self.ast.expressions.identifier_path_members(*members);
-                            match path {
-                                [owner, member]
-                                    if owner.as_str(self.ast) == "Quotient"
-                                        && matches!(member.as_str(self.ast), "lift" | "define") =>
-                                {
-                                    Some(member.as_str(self.ast))
-                                }
-                                [joined] if joined.as_str(self.ast) == "Quotient::lift" => {
-                                    Some("lift")
-                                }
-                                [joined] if joined.as_str(self.ast) == "Quotient::define" => {
-                                    Some("define")
-                                }
-                                _ => None,
-                            }
-                        } else if call.target_is_static
-                            && call.receiver.is_valid()
-                            && matches!(call.target.as_str(self.ast), "lift" | "define")
-                            && let ExpressionNode::Name { members, .. } =
-                                self.ast.expressions.expression(call.receiver)
-                            && let [owner] = self.ast.expressions.identifier_path_members(*members)
-                            && owner.as_str(self.ast) == "Quotient"
-                        {
-                            Some(call.target.as_str(self.ast))
-                        } else {
-                            None
-                        };
-                        if let Some(op_name) = quotient_op {
-                            if op_name == "define"
-                                && let Some(expected_ty) = expected
-                            {
-                                Some(expected_ty)
-                            } else {
-                                let static_args = if !call.machine_arguments.is_empty() {
-                                    &call.machine_arguments[..]
-                                } else if call.callee.is_valid()
-                                    && let ExpressionNode::Name {
-                                        application: Some(app),
-                                        ..
-                                    } = self.ast.expressions.expression(call.callee)
-                                {
-                                    &app.arguments[..]
-                                } else {
-                                    &[]
-                                };
-                                let lifted_return = static_args
-                                    .first()
-                                    .and_then(|arg| {
-                                        self.resolved.static_argument_symbol(self.dense_index, arg)
-                                    })
-                                    .and_then(|sym| {
-                                        self.typed.symbol_type(sym.zero_based_index() as u32)
-                                    })
-                                    .and_then(|sig_ty| self.typed.type_pool.row(sig_ty))
-                                    .filter(|row| row.kind == TypeKind::Machine)
-                                    .and_then(|row| TypeId::new(row.data_third));
-                                lifted_return.or(expected).or(Some(TypeId::UNIT))
-                            }
-                        } else {
-                            Some(TypeId::UNIT)
-                        }
-                    }
+                    _ => Some(TypeId::UNIT),
                 };
             }
             self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);

@@ -60,8 +60,11 @@ pub(super) fn try_lower_inline_call_struct_member(
     let ExpressionNode::Call(call) = context.syntax.expressions.expression(receiver_expr) else {
         return Ok(None);
     };
-    let Some((params, body_expr)) =
-        resolve_inline_callable_body(context, scope, receiver_expr, call)
+    let Some(InlineBody {
+        parameters: params,
+        expression: body_expr,
+        generics,
+    }) = resolve_inline_callable_body(context, scope, receiver_expr, call)
     else {
         return Ok(None);
     };
@@ -90,9 +93,10 @@ pub(super) fn try_lower_inline_call_struct_member(
     }
     let bindings: Vec<(String, ExpressionHandle)> =
         params.into_iter().zip(args.iter().copied()).collect();
-    let Some(inlined_scope) = scope.push_arg_substitutions(bindings) else {
+    let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
         return Ok(None);
     };
+    bind_definition_constants(context, scope, &mut inlined_scope, generics, call)?;
     lower_scalar_term(context, &inlined_scope, field_expr, expected_scalar).map(Some)
 }
 
@@ -485,12 +489,18 @@ pub(super) fn lower_inlined_result(
     }
 }
 
+pub(super) struct InlineBody {
+    pub(super) parameters: Vec<String>,
+    pub(super) expression: ExpressionHandle,
+    pub(super) generics: arena::HandleSpan<syntax_trees::item::TypeParameter>,
+}
+
 pub(super) fn resolve_inline_callable_body(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     call_expr: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
-) -> Option<(Vec<String>, ExpressionHandle)> {
+) -> Option<InlineBody> {
     // Build and product scopes can each contain the same mathematical source.
     // Only expand the definition selected for this occurrence by Stage 02.
     if let Some(symbol) = context
@@ -524,7 +534,11 @@ pub(super) fn resolve_inline_callable_body(
                     .to_owned()
             })
             .collect();
-        return Some((parameters, body));
+        return Some(InlineBody {
+            parameters,
+            expression: body,
+            generics: definition.type_parameters,
+        });
     }
     // Check pure single-expression helpers (root, conformance member, or nested).
     let machine = resolved_inline_machine(
@@ -540,7 +554,11 @@ pub(super) fn resolve_inline_callable_body(
     }
     let state = context.syntax.items.state(state_handles[0]);
     let expression = inline_state_expression(context, state, None)?;
-    Some((inline_parameter_names(context, state), expression))
+    Some(InlineBody {
+        parameters: inline_parameter_names(context, state),
+        expression,
+        generics: arena::HandleSpan::empty(),
+    })
 }
 
 pub(super) fn inline_parameter_names(context: &SideTableContext<'_>, state: &State) -> Vec<String> {
@@ -748,13 +766,76 @@ pub(super) fn check_inlined_machine_argument_domains(
     Ok(())
 }
 
+pub(super) fn bind_definition_constants(
+    context: &SideTableContext<'_>,
+    caller: &ClauseScope<'_>,
+    callee: &mut ClauseScope<'_>,
+    generics: arena::HandleSpan<syntax_trees::item::TypeParameter>,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Checked<()> {
+    let parameters = context.syntax.items.type_parameters(generics);
+    let arguments = if call.machine_arguments.is_empty()
+        && call.callee.is_valid()
+        && let ExpressionNode::Name {
+            application: Some(application),
+            ..
+        } = context.syntax.expressions.expression(call.callee)
+    {
+        &application.arguments
+    } else {
+        &call.machine_arguments
+    };
+    let invalid = || {
+        refuse(
+            caller.machine_id,
+            Construct::Machine,
+            Unserved::Expression("invalid mathematical definition const argument"),
+        )
+    };
+    for (index, parameter) in parameters.iter().enumerate() {
+        let TypeParameterKind::Const { type_reference } = parameter.kind else {
+            continue;
+        };
+        let argument = arguments.get(index).ok_or_else(invalid)?;
+        let integer = context
+            .type_reference_type(type_reference)
+            .and_then(|ty| context.integer_type(ty))
+            .ok_or_else(invalid)?;
+        let scalar = ScalarType::Integer(integer);
+        // Evaluate all arguments in the caller, even when the alias reuses a binder name.
+        let term = if let Some(literal) = &argument.const_literal {
+            ScalarTerm::integer_literal(integer, literal.value_bignum().ok_or_else(invalid)?)
+                .map_err(|_| invalid())?
+        } else if let [name] = argument.path.as_ref() {
+            caller
+                .const_bindings
+                .iter()
+                .find(|(binding, _, ty)| binding == name.as_str(context.syntax) && *ty == scalar)
+                .map(|(_, term, _)| term.clone())
+                .ok_or_else(invalid)?
+        } else {
+            return Err(invalid());
+        };
+        let name = parameter.name.as_str(context.syntax);
+        callee
+            .const_bindings
+            .retain(|(binding, _, _)| binding != name);
+        callee.const_bindings.push((name.to_owned(), term, scalar));
+    }
+    Ok(())
+}
+
 pub(super) fn try_inline_proposition_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     call_expr: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Checked<Option<Proposition>> {
-    if let Some((params, body_expr)) = resolve_inline_callable_body(context, scope, call_expr, call)
+    if let Some(InlineBody {
+        parameters: params,
+        expression: body_expr,
+        generics,
+    }) = resolve_inline_callable_body(context, scope, call_expr, call)
     {
         let args = context
             .syntax
@@ -772,7 +853,8 @@ pub(super) fn try_inline_proposition_call(
             }
             let bindings: Vec<(String, ExpressionHandle)> =
                 params.into_iter().zip(args.iter().copied()).collect();
-            if let Some(inlined_scope) = scope.push_arg_substitutions(bindings) {
+            if let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) {
+                bind_definition_constants(context, scope, &mut inlined_scope, generics, call)?;
                 return lower_proposition(context, &inlined_scope, body_expr).map(Some);
             }
         }
@@ -807,7 +889,10 @@ pub(super) fn try_inline_scalar_call(
         .expression_handles(call.arguments);
     enum ScalarBody<'a> {
         Machine(&'a Machine, &'a State),
-        Definition(ExpressionHandle),
+        Definition(
+            ExpressionHandle,
+            arena::HandleSpan<syntax_trees::item::TypeParameter>,
+        ),
     }
     let (params, body) = if let Some(machine) = resolved_inline_machine(
         context,
@@ -824,10 +909,13 @@ pub(super) fn try_inline_scalar_call(
             inline_parameter_names(context, state),
             ScalarBody::Machine(machine, state),
         )
-    } else if let Some((params, expression)) =
-        resolve_inline_callable_body(context, scope, call_expr, call)
+    } else if let Some(InlineBody {
+        parameters: params,
+        expression,
+        generics,
+    }) = resolve_inline_callable_body(context, scope, call_expr, call)
     {
-        (params, ScalarBody::Definition(expression))
+        (params, ScalarBody::Definition(expression, generics))
     } else {
         return Ok(None);
     };
@@ -835,11 +923,14 @@ pub(super) fn try_inline_scalar_call(
         return Ok(None);
     }
     let bindings = params.into_iter().zip(args.iter().copied()).collect();
-    let Some(inlined_scope) = scope.push_arg_substitutions(bindings) else {
+    let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
         return Ok(None);
     };
     let expression = match body {
-        ScalarBody::Definition(expression) => expression,
+        ScalarBody::Definition(expression, generics) => {
+            bind_definition_constants(context, scope, &mut inlined_scope, generics, call)?;
+            expression
+        }
         ScalarBody::Machine(machine, state) => {
             check_inlined_machine_argument_domains(context, scope, machine, args)?;
             // Admission precedes branch selection. Each route is a conjunction,
