@@ -147,3 +147,52 @@ public machine test_primary_git_launchability_and_windows_git_exe()
     let unk_proj: |geb|::ProjectedError = |geb|::project_deadline_error(dl, 99u64, 123u64);
     assert_true(unk_proj.err == |geb|::ERR_GIT_OTHER);
 }
+
+machine fill_long_unix_basename_24_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition (idx >= 24u64) {
+        true -> {},
+        false -> {
+            buf[idx] = 103u8; // 'g'
+            fill_long_unix_basename_24_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_executable_selection_24()
+    satisfies GitExecutableAndBudgetTests::run
+    crashes? Trap
+{
+    // 24-byte Unix executable basename (>16-byte fixed array cap) succeeds via slice entrypoint.
+    mutable unix_name: [u8; 24];
+    fill_long_unix_basename_24_loop(@mutable unix_name[..], 0u64);
+    let unix_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, false, 493u64, @unix_name[..]);
+    assert_true(unix_ok.err == |geb|::EXEC_OK && unix_ok.stat_calls == 1u64);
+
+    // Empty basename on Unix fails closed with EXEC_NOT_EXECUTABLE.
+    let unix_empty: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        493u64,
+        @unix_name[0u64..0u64]
+    );
+    assert_true(unix_empty.err == |geb|::EXEC_NOT_EXECUTABLE);
+
+    // Windows direct check accepts case-insensitive "GIT.EXE" and rejects 24-byte non-git.exe.
+    let win_git: [u8; 7] = [71u8, 73u8, 84u8, 46u8, 69u8, 88u8, 69u8];
+    assert_true(|geb|::is_direct_windows_git_executable_slice(@win_git[..]));
+    assert_true(!|geb|::is_direct_windows_git_executable_slice(@unix_name[..]));
+    let win_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, true, 0u64, @win_git[..]);
+    assert_true(win_ok.err == |geb|::EXEC_OK);
+    let win_bad: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, true, 0u64, @unix_name[..]);
+    assert_true(win_bad.err == |geb|::EXEC_NOT_DIRECT_WINDOWS_EXE);
+}

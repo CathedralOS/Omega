@@ -261,3 +261,58 @@ public machine test_unknown_alg_and_invalid_transport_fail_closed()
     let high_transport: |grip|::PinMatchResult = |grip|::acquisition_pin_matches_request(4u64, 4u64, true, true, true, true);
     assert_true(!high_transport.matched && high_transport.string_compares == 0u64);
 }
+
+machine fill_padded_rev_parse_96_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 96u64 && idx <= 96u64
+    terminates by 96u64 - idx
+{
+    transition (idx >= 96u64) {
+        true -> {},
+        false -> {
+            // 16 bytes leading whitespace + 64-byte SHA-256 hex + 16 bytes trailing whitespace
+            buf[idx] = match idx < 16u64 {
+                true -> 32u8,
+                false ->
+                    match idx < 80u64 {
+                        true -> 97u8,
+                        false -> 10u8
+                    }
+            };
+            fill_padded_rev_parse_96_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine fill_spaces_96_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 96u64 && idx <= 96u64
+    terminates by 96u64 - idx
+{
+    transition (idx >= 96u64) {
+        true -> {},
+        false -> {
+            buf[idx] = 9u8;
+            fill_spaces_96_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_trim_rev_parse_96()
+    satisfies GitResolutionIssuanceAndPinsTests::run
+    crashes? Trap
+{
+    mutable padded: [u8; 96];
+    fill_padded_rev_parse_96_loop(@mutable padded[..], 0u64);
+    let trimmed: |grip|::TrimResult = |grip|::trim_rev_parse_in_place_slice(@padded[..]);
+    assert_true(trimmed.start == 16u64 && trimmed.len == 64u64 && trimmed.extra_heap_allocs == 0u64);
+
+    mutable ws_only: [u8; 96];
+    fill_spaces_96_loop(@mutable ws_only[..], 0u64);
+    let empty_trim: |grip|::TrimResult = |grip|::trim_rev_parse_in_place_slice(@ws_only[..]);
+    assert_true(empty_trim.start == 0u64 && empty_trim.len == 0u64);
+}

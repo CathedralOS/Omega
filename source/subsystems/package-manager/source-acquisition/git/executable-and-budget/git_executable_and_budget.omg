@@ -150,11 +150,10 @@ machine ascii_lower(
     }
 }
 
-public machine is_direct_windows_git_executable(
-    basename: @[u8; 16],
-    len: u64
+public machine is_direct_windows_git_executable_slice(
+    basename: @[u8]
 ) -> bool {
-    transition (len == 7u64) {
+    transition (basename.length == 7u64) {
         false -> false,
         true -> {
             // "git.exe" case-insensitive ASCII
@@ -164,7 +163,17 @@ public machine is_direct_windows_git_executable(
     }
 }
 
-public machine verify_explicit_git_selection(
+public machine is_direct_windows_git_executable(
+    basename: @[u8; 16],
+    len: u64
+) -> bool {
+    transition (len <= 16u64) {
+        true -> is_direct_windows_git_executable_slice(@basename[0u64..len]),
+        false -> false
+    }
+}
+
+public machine verify_explicit_git_selection_slice(
     is_absolute: bool,
     raw_in_excluded: bool,
     canonical_in_excluded: bool,
@@ -172,8 +181,7 @@ public machine verify_explicit_git_selection(
     is_regular_file: bool,
     is_windows: bool,
     unix_mode: u64,
-    basename: @[u8; 16],
-    basename_len: u64
+    basename: @[u8]
 ) -> ExplicitSelectionOutcome {
     transition (!is_absolute) {
         true -> ExplicitSelectionOutcome {
@@ -199,7 +207,7 @@ public machine verify_explicit_git_selection(
                         false -> {
                             transition (is_windows) {
                                 true -> {
-                                    transition (is_direct_windows_git_executable(basename, basename_len)) {
+                                    transition (is_direct_windows_git_executable_slice(basename)) {
                                         true -> ExplicitSelectionOutcome {
                                                 err: EXEC_OK,
                                                 stat_calls: 1u64,
@@ -214,8 +222,8 @@ public machine verify_explicit_git_selection(
                                     }
                                 },
                                 false -> {
-                                    // 0o111 = 73; require non-empty bounded basename as well as executable bit.
-                                    transition (basename_len == 0u64 || basename_len > 16u64 || (unix_mode & 73u64) == 0u64) {
+                                    // 0o111 = 73; require non-empty basename as well as executable bit.
+                                    transition (basename.length == 0u64 || (unix_mode & 73u64) == 0u64) {
                                         true ->
                                             ExplicitSelectionOutcome {
                                                 err: EXEC_NOT_EXECUTABLE,
@@ -236,4 +244,31 @@ public machine verify_explicit_git_selection(
             }
         }
     }
+}
+
+public machine verify_explicit_git_selection(
+    is_absolute: bool,
+    raw_in_excluded: bool,
+    canonical_in_excluded: bool,
+    root_canonical_equals_raw: bool,
+    is_regular_file: bool,
+    is_windows: bool,
+    unix_mode: u64,
+    basename: @[u8; 16],
+    basename_len: u64
+) -> ExplicitSelectionOutcome {
+    let eff_len: u64 = match basename_len <= 16u64 {
+        true -> basename_len,
+        false -> 0u64
+    };
+    verify_explicit_git_selection_slice(
+        is_absolute,
+        raw_in_excluded,
+        canonical_in_excluded,
+        root_canonical_equals_raw,
+        is_regular_file,
+        is_windows,
+        unix_mode,
+        @basename[0u64..eff_len]
+    )
 }

@@ -113,32 +113,31 @@ machine is_revision_byte(
     (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 47u8 || b == 46u8 || b == 95u8 || b == 45u8
 }
 
-machine ends_with_dot_lock(
-    buf: @[u8; 64],
+machine ends_with_dot_lock_slice(
+    buf: @[u8],
     end: u64
 ) -> bool {
-    transition (end >= 5u64 && end <= 64u64) {
+    transition (end >= 5u64 && end <= buf.length) {
         false -> false,
         true -> {
-            let base: u64 = end - 5u64;
+            let tail: @[u8] = @buf[end - 5u64..end];
             // ".lock" = [46, 108, 111, 99, 107]
-            buf[base] == 46u8 && buf[base + 1u64] == 108u8 && buf[base + 2u64] == 111u8 && buf[base + 3u64] == 99u8 && buf[base + 4u64] == 107u8
+            tail[0u64] == 46u8 && tail[1u64] == 108u8 && tail[2u64] == 111u8 && tail[3u64] == 99u8 && tail[4u64] == 107u8
         }
     }
 }
 
-machine validate_revision_loop(
-    buf: @[u8; 64],
+machine validate_revision_slice_loop(
+    buf: @[u8],
     pos: u64,
-    len: u64,
     prev: u8
 ) -> u64
-    requires pos <= len, len <= 64u64
-    terminates by len - pos
+    requires pos <= buf.length
+    terminates by buf.length - pos
 {
-    transition (pos >= len) {
+    transition (pos >= buf.length) {
         true -> {
-            transition (ends_with_dot_lock(buf, len)) {
+            transition (ends_with_dot_lock_slice(buf, buf.length)) {
                 true -> REV_INVALID,
                 false -> REV_OK
             }
@@ -150,16 +149,43 @@ machine validate_revision_loop(
                 true -> {
                     transition (b == 47u8) {
                         true -> {
-                            transition (prev == 47u8 || ends_with_dot_lock(buf, pos)) {
+                            transition (prev == 47u8 || ends_with_dot_lock_slice(buf, pos)) {
                                 true -> REV_INVALID,
-                                false -> validate_revision_loop(buf, pos + 1u64, len, b)
+                                false -> validate_revision_slice_loop(buf, pos + 1u64, b)
                             }
                         },
                         false -> {
                             transition (b == 46u8 && (prev == 46u8 || prev == 47u8)) {
                                 true -> REV_INVALID,
-                                false -> validate_revision_loop(buf, pos + 1u64, len, b)
+                                false -> validate_revision_slice_loop(buf, pos + 1u64, b)
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_git_revision_slice(
+    buf: @[u8],
+    max_len: u64
+) -> RevisionCheckResult {
+    transition (buf.length == 0u64) {
+        true -> RevisionCheckResult { err: REV_EMPTY, passes: 0u64 },
+        false -> {
+            transition (buf.length > max_len) {
+                true -> RevisionCheckResult { err: REV_TOO_LONG, passes: 0u64 },
+                false -> {
+                    let first: u8 = buf[0u64];
+                    let last_idx: u64 = buf.length - 1u64;
+                    let last: u8 = buf[last_idx];
+                    let bad_edge: bool = first == 45u8 || first == 47u8 || first == 46u8 || last == 47u8 || last == 46u8;
+                    transition (bad_edge) {
+                        true -> RevisionCheckResult { err: REV_INVALID, passes: 1u64 },
+                        false -> {
+                            let err: u64 = validate_revision_slice_loop(buf, 0u64, 0u8);
+                            RevisionCheckResult { err: err, passes: 1u64 }
                         }
                     }
                 }
@@ -181,19 +207,7 @@ public machine validate_git_revision(
                 false -> {
                     transition (len > 64u64) {
                         true -> RevisionCheckResult { err: REV_INVALID, passes: 0u64 },
-                        false -> {
-                            let first: u8 = buf[0u64];
-                            let last_idx: u64 = len - 1u64;
-                            let last: u8 = buf[last_idx];
-                            let bad_edge: bool = first == 45u8 || first == 47u8 || first == 46u8 || last == 47u8 || last == 46u8;
-                            transition (bad_edge) {
-                                true -> RevisionCheckResult { err: REV_INVALID, passes: 1u64 },
-                                false -> {
-                                    let err: u64 = validate_revision_loop(buf, 0u64, len, 0u8);
-                                    RevisionCheckResult { err: err, passes: 1u64 }
-                                }
-                            }
-                        }
+                        false -> validate_git_revision_slice(@buf[0u64..len], max_len)
                     }
                 }
             }

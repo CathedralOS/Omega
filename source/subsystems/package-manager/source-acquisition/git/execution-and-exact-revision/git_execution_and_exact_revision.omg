@@ -41,20 +41,18 @@ public data ExactFetchDecision [copy] {
     cloned_tree_string: bool;
 }
 
-machine scan_unix_canonical_loop(
-    buf: @[u8; 64],
+machine scan_unix_canonical_slice_loop(
+    buf: @[u8],
     pos: u64,
-    len: u64,
     seg_len: u64,
     dot_count: u64
 ) -> bool
-    requires len <= 64u64
-    requires pos <= len
+    requires pos <= buf.length
     requires seg_len <= pos
     requires dot_count <= seg_len
-    terminates by len - pos
+    terminates by buf.length - pos
 {
-    transition (pos >= len) {
+    transition (pos >= buf.length) {
         true -> {
             // Final segment must be non-empty and neither "." nor ".."
             seg_len > 0u64 && !((seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64))
@@ -69,14 +67,39 @@ machine scan_unix_canonical_loop(
                             let bad_seg: bool = seg_len == 0u64 || (seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64);
                             transition (bad_seg) {
                                 true -> false,
-                                false -> scan_unix_canonical_loop(buf, pos + 1u64, len, 0u64, 0u64)
+                                false -> scan_unix_canonical_slice_loop(buf, pos + 1u64, 0u64, 0u64)
                             }
                         },
                         false -> {
                             let next_seg: u64 = seg_len + 1u64;
                             transition (b == 46u8) {
-                                true -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, dot_count + 1u64),
-                                false -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, dot_count)
+                                true -> scan_unix_canonical_slice_loop(buf, pos + 1u64, next_seg, dot_count + 1u64),
+                                false -> scan_unix_canonical_slice_loop(buf, pos + 1u64, next_seg, dot_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_lexically_canonical_unix_bytes_slice(
+    buf: @[u8]
+) -> bool {
+    transition (buf.length == 0u64) {
+        true -> true,
+        false -> {
+            transition (buf.length == 1u64 && buf[0u64] == 47u8) {
+                true -> true,
+                false -> {
+                    let last_idx: u64 = buf.length - 1u64;
+                    transition (buf[last_idx] == 47u8) {
+                        true -> false,
+                        false -> {
+                            transition (buf[0u64] == 47u8) {
+                                true -> scan_unix_canonical_slice_loop(buf, 1u64, 0u64, 0u64),
+                                false -> scan_unix_canonical_slice_loop(buf, 0u64, 0u64, 0u64)
                             }
                         }
                     }
@@ -90,30 +113,9 @@ public machine is_lexically_canonical_unix_bytes(
     buf: @[u8; 64],
     len: u64
 ) -> bool {
-    transition (len == 0u64) {
-        true -> true,
-        false -> {
-            transition (len > 64u64) {
-                true -> false,
-                false -> {
-                    transition (len == 1u64 && buf[0u64] == 47u8) {
-                        true -> true,
-                        false -> {
-                            let last_idx: u64 = len - 1u64;
-                            transition (buf[last_idx] == 47u8) {
-                                true -> false,
-                                false -> {
-                                    transition (buf[0u64] == 47u8) {
-                                        true -> scan_unix_canonical_loop(buf, 1u64, len, 0u64, 0u64),
-                                        false -> scan_unix_canonical_loop(buf, 0u64, len, 0u64, 0u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition (len > 64u64) {
+        true -> false,
+        false -> is_lexically_canonical_unix_bytes_slice(@buf[0u64..len])
     }
 }
 

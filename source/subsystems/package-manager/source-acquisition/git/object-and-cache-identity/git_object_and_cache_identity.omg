@@ -178,40 +178,38 @@ machine hex_val(
     }
 }
 
-machine check_hex_loop(
-    hex: @[u8; 64],
-    idx: u64,
-    end: u64
+machine check_hex_slice_loop(
+    hex: @[u8],
+    idx: u64
 ) -> bool
-    requires idx <= end, end <= 64u64
-    terminates by end - idx
+    requires idx <= hex.length
+    terminates by hex.length - idx
 {
-    transition (idx >= end) {
+    transition (idx >= hex.length) {
         true -> true,
         false -> {
             transition (hex_val(hex[idx]) < 16u8) {
-                true -> check_hex_loop(hex, idx + 1u64, end),
+                true -> check_hex_slice_loop(hex, idx + 1u64),
                 false -> false
             }
         }
     }
 }
 
-public machine git_object_algorithm(
-    oid: @[u8; 64],
-    len: u64
+public machine git_object_algorithm_slice(
+    oid: @[u8]
 ) -> AlgResult {
-    transition (len == 40u64) {
+    transition (oid.length == 40u64) {
         true -> {
-            transition (check_hex_loop(oid, 0u64, 40u64)) {
+            transition (check_hex_slice_loop(oid, 0u64)) {
                 true -> AlgResult { err: OID_OK, algorithm: ALG_SHA1 },
                 false -> AlgResult { err: ERR_INVALID_SPELLING, algorithm: 0u64 }
             }
         },
         false -> {
-            transition (len == 64u64) {
+            transition (oid.length == 64u64) {
                 true -> {
-                    transition (check_hex_loop(oid, 0u64, 64u64)) {
+                    transition (check_hex_slice_loop(oid, 0u64)) {
                         true -> AlgResult { err: OID_OK, algorithm: ALG_SHA256 },
                         false -> AlgResult { err: ERR_INVALID_SPELLING, algorithm: 0u64 }
                     }
@@ -222,13 +220,24 @@ public machine git_object_algorithm(
     }
 }
 
-machine decode_pairs_loop(
+public machine git_object_algorithm(
     oid: @[u8; 64],
+    len: u64
+) -> AlgResult {
+    transition (len > 64u64) {
+        true -> AlgResult { err: ERR_INVALID_SPELLING, algorithm: 0u64 },
+        false -> git_object_algorithm_slice(@oid[0u64..len])
+    }
+}
+
+machine decode_pairs_slice_loop(
+    oid: @[u8],
     out: @mutable [u8; 32],
     pair_idx: u64,
     end_pairs: u64
 ) -> bool
-    requires pair_idx <= end_pairs, end_pairs <= 32u64
+    requires end_pairs <= 32u64
+    requires pair_idx <= end_pairs
     terminates by end_pairs - pair_idx
 {
     transition (pair_idx >= end_pairs) {
@@ -236,14 +245,19 @@ machine decode_pairs_loop(
         false -> {
             let hi_pos: u64 = pair_idx * 2u64;
             let lo_pos: u64 = hi_pos + 1u64;
-            let hi: u8 = hex_val(oid[hi_pos]);
-            let lo: u8 = hex_val(oid[lo_pos]);
-            transition (hi < 16u8 && lo < 16u8) {
+            transition (hi_pos < oid.length && lo_pos < oid.length) {
+                false -> false,
                 true -> {
-                    out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
-                    decode_pairs_loop(oid, out, pair_idx + 1u64, end_pairs)
-                },
-                false -> false
+                    let hi: u8 = hex_val(oid[hi_pos]);
+                    let lo: u8 = hex_val(oid[lo_pos]);
+                    transition (hi < 16u8 && lo < 16u8) {
+                        true -> {
+                            out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
+                            decode_pairs_slice_loop(oid, out, pair_idx + 1u64, end_pairs)
+                        },
+                        false -> false
+                    }
+                }
             }
         }
     }
@@ -271,14 +285,13 @@ machine expected_byte_len(
     }
 }
 
-public machine decode_git_object_id(
-    oid: @[u8; 64],
-    oid_len: u64,
+public machine decode_git_object_id_slice(
+    oid: @[u8],
     algorithm: u64
 ) -> DecodeOidResult {
     transition (algorithm != ALG_SHA1 && algorithm != ALG_SHA256) {
         true -> {
-            let alg_check: AlgResult = git_object_algorithm(oid, oid_len);
+            let alg_check: AlgResult = git_object_algorithm_slice(oid);
             transition (alg_check.err != OID_OK) {
                 true -> DecodeOidResult {
                         err: ERR_INVALID_SPELLING,
@@ -297,9 +310,9 @@ public machine decode_git_object_id(
         false -> {
             let want_hex: u64 = expected_hex_len(algorithm);
             let want_bytes: u64 = expected_byte_len(algorithm);
-            transition (oid_len != want_hex) {
+            transition (oid.length != want_hex || want_bytes * 2u64 != oid.length) {
                 true -> {
-                    let alg_check: AlgResult = git_object_algorithm(oid, oid_len);
+                    let alg_check: AlgResult = git_object_algorithm_slice(oid);
                     transition (alg_check.err != OID_OK) {
                         true -> DecodeOidResult {
                                 err: ERR_INVALID_SPELLING,
@@ -317,7 +330,7 @@ public machine decode_git_object_id(
                 },
                 false -> {
                     mutable out: [u8; 32] = zero32();
-                    transition (decode_pairs_loop(oid, @mutable out, 0u64, want_bytes)) {
+                    transition (decode_pairs_slice_loop(oid, @mutable out, 0u64, want_bytes)) {
                         true -> DecodeOidResult { err: OID_OK, bytes: out, byte_len: want_bytes, passes: 1u64 },
                         false -> DecodeOidResult {
                                 err: ERR_INVALID_SPELLING,
@@ -332,35 +345,49 @@ public machine decode_git_object_id(
     }
 }
 
-machine bytes_eq_loop(
-    a: @[u8; 64],
-    b: @[u8; 64],
-    idx: u64,
-    len: u64
+public machine decode_git_object_id(
+    oid: @[u8; 64],
+    oid_len: u64,
+    algorithm: u64
+) -> DecodeOidResult {
+    transition (oid_len > 64u64) {
+        true -> DecodeOidResult {
+                err: ERR_INVALID_SPELLING,
+                bytes: zero32(),
+                byte_len: 0u64,
+                passes: 1u64
+            },
+        false -> decode_git_object_id_slice(@oid[0u64..oid_len], algorithm)
+    }
+}
+
+machine bytes_eq_slice_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
 ) -> bool
-    requires idx <= len, len <= 64u64
-    terminates by len - idx
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
 {
-    transition (idx >= len) {
+    transition (idx >= a.length) {
         true -> true,
         false -> {
             transition (a[idx] == b[idx]) {
-                true -> bytes_eq_loop(a, b, idx + 1u64, len),
+                true -> bytes_eq_slice_loop(a, b, idx + 1u64),
                 false -> false
             }
         }
     }
 }
 
-public machine verify_git_object_identity(
-    expected_oid: @[u8; 64],
-    expected_len: u64,
-    computed_oid: @[u8; 64],
+public machine verify_git_object_identity_slice(
+    expected_oid: @[u8],
+    computed_oid: @[u8],
     payload_len: u64,
     algorithm: u64,
     sha1_collision: bool
 ) -> VerifyObjectResult {
-    let alg_check: AlgResult = git_object_algorithm(expected_oid, expected_len);
+    let alg_check: AlgResult = git_object_algorithm_slice(expected_oid);
     transition (alg_check.err != OID_OK) {
         true -> VerifyObjectResult {
                 err: ERR_INVALID_SPELLING,
@@ -383,8 +410,7 @@ public machine verify_git_object_identity(
                                 heap_allocs: 0u64
                             },
                         false -> {
-                            let cmp_len: u64 = expected_hex_len(algorithm);
-                            transition (bytes_eq_loop(expected_oid, computed_oid, 0u64, cmp_len)) {
+                            transition (expected_oid.length == computed_oid.length && bytes_eq_slice_loop(expected_oid, computed_oid, 0u64)) {
                                 true -> VerifyObjectResult { err: OID_OK, header_len_digits: dec.len, heap_allocs: 0u64 },
                                 false -> VerifyObjectResult {
                                         err: ERR_DIGEST_MISMATCH,
@@ -396,6 +422,27 @@ public machine verify_git_object_identity(
                     }
                 }
             }
+        }
+    }
+}
+
+public machine verify_git_object_identity(
+    expected_oid: @[u8; 64],
+    expected_len: u64,
+    computed_oid: @[u8; 64],
+    payload_len: u64,
+    algorithm: u64,
+    sha1_collision: bool
+) -> VerifyObjectResult {
+    transition (expected_len > 64u64) {
+        true -> VerifyObjectResult {
+                err: ERR_INVALID_SPELLING,
+                header_len_digits: 0u64,
+                heap_allocs: 0u64
+            },
+        false -> {
+            let cmp_len: u64 = expected_hex_len(algorithm);
+            verify_git_object_identity_slice(@expected_oid[0u64..expected_len], @computed_oid[0u64..cmp_len], payload_len, algorithm, sha1_collision)
         }
     }
 }

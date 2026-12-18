@@ -216,3 +216,55 @@ public machine test_fail_closed_nul_path_unknown_phase_and_mode()
     let bad_cached: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, true, true, true, true, true, 0u64);
     assert_true(bad_cached.outcome == |ger|::FETCH_INVALID_MODE && !bad_cached.cloned_tree_string);
 }
+
+machine fill_canonical_unix_96_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length == 96u64 && idx <= 96u64
+    terminates by 96u64 - idx
+{
+    transition (idx >= 96u64) {
+        true -> {},
+        false -> {
+            // "/aaaaaaa/aaaaaaa/..." (8-byte groups, leading slash, no trailing slash)
+            buf[idx] = match idx % 8u64 == 0u64 {
+                true -> 47u8,
+                false -> 97u8
+            };
+            fill_canonical_unix_96_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_canonical_unix_path_96()
+    satisfies GitExecutionAndExactRevisionTests::run
+    crashes? Trap
+{
+    mutable p: [u8; 96];
+    fill_canonical_unix_96_loop(@mutable p[..], 0u64);
+    assert_true(|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
+
+    // Trailing slash at byte 95 fails closed.
+    p[95u64] = 47u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
+    p[95u64] = 97u8;
+
+    // Double slash past byte 64 (bytes 72..73) fails closed.
+    p[73u64] = 47u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
+    p[73u64] = 97u8;
+
+    // Parent traversal ".." segment past byte 64 (bytes 89..91) fails closed.
+    p[89u64] = 46u8;
+    p[90u64] = 46u8;
+    p[91u64] = 47u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
+    p[89u64] = 97u8;
+    p[90u64] = 97u8;
+    p[91u64] = 97u8;
+
+    // Embedded NUL byte at byte 90 fails closed.
+    p[90u64] = 0u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
+}
