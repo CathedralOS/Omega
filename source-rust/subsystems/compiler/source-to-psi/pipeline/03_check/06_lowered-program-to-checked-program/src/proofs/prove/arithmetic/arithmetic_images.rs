@@ -386,7 +386,7 @@ impl<'a> Prover<'a> {
         if target_values.is_empty()
             || target_values
                 .iter()
-                .any(|&value| !self.bound_facts.tracks_value(value))
+                .any(|&value| !self.bound_facts().tracks_value(value))
         {
             return all_scalar_orders();
         }
@@ -408,7 +408,7 @@ impl<'a> Prover<'a> {
                                 .and_then(|slot| *slot)
                                 .is_some_and(|definition| self.equations[definition] == fact_index)
                         {
-                            if !self.bound_facts.tracks_value(*id) {
+                            if !self.bound_facts().tracks_value(*id) {
                                 return false;
                             }
                             related_defined.push(*id);
@@ -419,20 +419,20 @@ impl<'a> Prover<'a> {
             }
             true
         };
-        for &fact_index in &self.bound_facts.fallback {
+        for &fact_index in &self.bound_facts().fallback {
             if !inspect_fact(fact_index) {
                 return all_scalar_orders();
             }
         }
         for &value in target_values {
-            for &fact_index in self.bound_facts.value_facts(value) {
+            for &fact_index in self.bound_facts().value_facts(value) {
                 if !inspect_fact(fact_index) {
                     return all_scalar_orders();
                 }
             }
         }
         for def_id in related_defined {
-            for &fact_index in self.bound_facts.value_facts(def_id) {
+            for &fact_index in self.bound_facts().value_facts(def_id) {
                 if matches!(
                     self.facts[fact_index].proposition(),
                     Proposition::LessOrEqual(..) | Proposition::LessThan(..)
@@ -475,7 +475,7 @@ impl<'a> Prover<'a> {
                 .or(direct);
         };
         let mut fallback = None;
-        if self.bound_facts.has_scalar_order() {
+        if self.bound_facts().has_scalar_order() {
             let mut target_values = Vec::new();
             collect_term_values(target, &mut target_values);
             let order_fact_indices = self.related_order_candidates(&target_values);

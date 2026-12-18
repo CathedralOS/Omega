@@ -189,7 +189,7 @@ impl Prover<'_> {
         let mut guards = Vec::new();
         for id in &inputs {
             let mut candidates = BoundFactCursor::default();
-            while let Some(index) = self.bound_facts.next(*id, &mut candidates) {
+            while let Some(index) = self.bound_facts().next(*id, &mut candidates) {
                 let relation = self.facts[index].proposition();
                 let (Proposition::LessThan(a, b)
                 | Proposition::LessOrEqual(a, b)
@@ -1032,7 +1032,7 @@ impl Prover<'_> {
                 continue;
             };
             let mut cursor = super::super::BoundFactCursor::default();
-            while let Some(index) = self.bound_facts.next(*id, &mut cursor) {
+            while let Some(index) = self.bound_facts().next(*id, &mut cursor) {
                 let (Proposition::Equal(_, gap)
                 | Proposition::LessThan(_, gap)
                 | Proposition::LessOrEqual(_, gap)) = self.facts[index].proposition()

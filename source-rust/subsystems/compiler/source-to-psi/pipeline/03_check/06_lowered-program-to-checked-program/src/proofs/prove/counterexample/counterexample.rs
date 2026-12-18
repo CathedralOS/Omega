@@ -430,7 +430,7 @@ impl Prover<'_> {
         }
         let mut boolean_choice_offsets = vec![0u32];
         let mut boolean_choice_values = Vec::new();
-        for &fact_index in self.bound_facts.all_disjunctions() {
+        for &fact_index in self.bound_facts().all_disjunctions() {
             let Proposition::Disjunction(parts) = self.facts[fact_index].proposition() else {
                 continue;
             };

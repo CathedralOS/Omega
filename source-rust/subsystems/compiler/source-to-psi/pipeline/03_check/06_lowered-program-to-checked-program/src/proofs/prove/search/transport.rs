@@ -251,6 +251,9 @@ impl<'a> Prover<'a> {
         if !arrivals && self.equations.is_empty() {
             return None;
         }
+        if arrivals && self.arrival_equations.len() == self.equations.len() {
+            return None;
+        }
         self.select_denotation_inputs(goal, arrivals);
         if self.transport.selected.is_empty() {
             return None;
@@ -265,60 +268,87 @@ impl<'a> Prover<'a> {
         {
             return None;
         }
-        let (target, selected) = self.selected_denotation(goal, arrivals)?;
-        let premise = if target == Proposition::Truth {
-            Arc::new(primitive(Proposition::Truth, PrimitiveJudgment::Truth))
+        let target = self.selected_denotation_only(goal, arrivals)?;
+        let fast_premise = if target == Proposition::Truth {
+            Some(Arc::new(primitive(
+                Proposition::Truth,
+                PrimitiveJudgment::Truth,
+            )))
         } else if let Some(index) = self.exact_fact(&target) {
-            self.facts[index].proof_arc(&self.facts)
+            Some(self.facts[index].proof_arc(&self.facts))
         } else {
-            // Result equations and qualification aliases can expose identical
-            // open expressions. The kernel checks reflexivity without changing
-            // the selected operation, including wrapping or saturating terms;
-            // transport still checks every equation and the original goal.
-            // The denotation leaves mathematical arithmetic as written
-            // (fact_validity.md: "Open integer relations, mathematical
-            // arithmetic, IEEE relations, and storage observations remain
-            // unchanged"), so a mathematical comparison whose values are
-            // all fixed to literals arrives here closed and not yet
-            // decided. The kernel evaluates it.
-            Arc::new(
-                self.reflexive_ref(&target)
-                    .or_else(|| self.closed_ref(&target))
-                    .or_else(|| self.equivalent_integer_equality(&target))
-                    .or_else(|| {
-                        (!self.floor_only())
-                            .then(|| {
-                                self.translated_fact_order(&target)
-                                    .or_else(|| self.unfolded_arithmetic_order(&target))
-                            })
-                            .flatten()
-                    })
-                    .or_else(|| {
-                        (!self.floor_only())
-                            .then(|| self.multiple_remainder(&target))
-                            .flatten()
-                    })
-                    // An exact copied value may expose an open relation. Reuse
-                    // ordinary proof rules only when its denotation has changed
-                    // and is not still a compound connective whose parts already
-                    // tried transport individually in `prove_structural`.
-                    .or_else(|| {
-                        if target == *goal
-                            || matches!(
-                                target,
-                                Proposition::Conjunction(_) | Proposition::Disjunction(_)
-                            )
-                        {
-                            return None;
-                        }
-                        let saved = self.in_transport_at;
-                        self.in_transport_at = Some((self.active_goals.len() + 1, mode_bit));
-                        let res = self.prove_direct_subgoal(&target).ok();
-                        self.in_transport_at = saved;
-                        res
-                    })?,
-            )
+            self.reflexive_ref(&target)
+                .or_else(|| self.closed_ref(&target))
+                .map(Arc::new)
         };
+        if let Some(premise) = fast_premise {
+            let equations = if arrivals {
+                &self.arrival_equations
+            } else {
+                &self.equations
+            };
+            let equalities: Vec<Arc<ProofNode>> = self
+                .transport
+                .selected
+                .iter()
+                .map(|&index| self.facts[equations[index]].proof_arc(&self.facts))
+                .collect();
+            return Some(node(
+                goal.clone(),
+                ProofRule::ValueEqualityTransport {
+                    premise,
+                    equalities,
+                },
+            ));
+        }
+        // Snapshot the selected equations before recursive fallbacks can reuse
+        // `self.transport.selected`.
+        let equations = if arrivals {
+            &self.arrival_equations
+        } else {
+            &self.equations
+        };
+        let selected: Vec<usize> = self
+            .transport
+            .selected
+            .iter()
+            .map(|&index| equations[index])
+            .collect();
+        let premise = Arc::new(
+            self.equivalent_integer_equality(&target)
+                .or_else(|| {
+                    (!self.floor_only())
+                        .then(|| {
+                            self.translated_fact_order(&target)
+                                .or_else(|| self.unfolded_arithmetic_order(&target))
+                        })
+                        .flatten()
+                })
+                .or_else(|| {
+                    (!self.floor_only())
+                        .then(|| self.multiple_remainder(&target))
+                        .flatten()
+                })
+                // An exact copied value may expose an open relation. Reuse
+                // ordinary proof rules only when its denotation has changed
+                // and is not still a compound connective whose parts already
+                // tried transport individually in `prove_structural`.
+                .or_else(|| {
+                    if target == *goal
+                        || matches!(
+                            target,
+                            Proposition::Conjunction(_) | Proposition::Disjunction(_)
+                        )
+                    {
+                        return None;
+                    }
+                    let saved = self.in_transport_at;
+                    self.in_transport_at = Some((self.active_goals.len() + 1, mode_bit));
+                    let res = self.prove_direct_subgoal(&target).ok();
+                    self.in_transport_at = saved;
+                    res
+                })?,
+        );
         let equalities: Vec<Arc<ProofNode>> = selected
             .into_iter()
             .map(|index| self.facts[index].proof_arc(&self.facts))
@@ -347,13 +377,13 @@ impl<'a> Prover<'a> {
         );
     }
 
-    /// Save just the equations needed to replay this denotation after the
-    /// next comparison reuses the selection scratch.
-    pub(super) fn selected_denotation(
+    /// Compute the denotation of `goal` under the already-selected equations
+    /// without allocating a snapshot of the selected equation indices.
+    pub(super) fn selected_denotation_only(
         &self,
         goal: &Proposition,
         arrivals: bool,
-    ) -> Option<(Proposition, Vec<usize>)> {
+    ) -> Option<Proposition> {
         if self.transport.selected.is_empty() {
             return None;
         }
@@ -362,7 +392,7 @@ impl<'a> Prover<'a> {
         } else {
             &self.equations
         };
-        let denoted = check_value_equality_denotation(
+        check_value_equality_denotation(
             self.context,
             goal,
             self.transport
@@ -370,7 +400,22 @@ impl<'a> Prover<'a> {
                 .iter()
                 .map(|&index| self.facts[equations[index]].proposition()),
         )
-        .ok()?;
+        .ok()
+    }
+
+    /// Save just the equations needed to replay this denotation after the
+    /// next comparison reuses the selection scratch.
+    pub(super) fn selected_denotation(
+        &self,
+        goal: &Proposition,
+        arrivals: bool,
+    ) -> Option<(Proposition, Vec<usize>)> {
+        let denoted = self.selected_denotation_only(goal, arrivals)?;
+        let equations = if arrivals {
+            &self.arrival_equations
+        } else {
+            &self.equations
+        };
         let inputs: Vec<_> = self
             .transport
             .selected
@@ -417,8 +462,8 @@ impl<'a> Prover<'a> {
             ScalarTerm::Boolean(!wanted),
         );
         self.exact_fact(&opposite).is_some()
-            || self.implications.candidates(&opposite).any(|position| {
-                let index = self.implications.positions[position].1;
+            || self.implications().candidates(&opposite).any(|position| {
+                let index = self.implications().positions[position].1;
                 let Proposition::Implication {
                     premise,
                     conclusion,

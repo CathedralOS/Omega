@@ -354,12 +354,12 @@ impl Prover<'_> {
     fn best_bound_value(&self, term: &IntegerMathTerm) -> Option<ValueId> {
         match term {
             IntegerMathTerm::MathValue { value, .. } => {
-                return self.bound_facts.tracks_value(*value).then_some(*value);
+                return self.bound_facts().tracks_value(*value).then_some(*value);
             }
             IntegerMathTerm::Add(left, right) => match (left.as_ref(), right.as_ref()) {
                 (IntegerMathTerm::MathValue { value, .. }, IntegerMathTerm::IntegerLiteral(_))
                 | (IntegerMathTerm::IntegerLiteral(_), IntegerMathTerm::MathValue { value, .. }) => {
-                    return self.bound_facts.tracks_value(*value).then_some(*value);
+                    return self.bound_facts().tracks_value(*value).then_some(*value);
                 }
                 (
                     IntegerMathTerm::MathValue { value: v1, .. },
@@ -367,8 +367,8 @@ impl Prover<'_> {
                 ) => {
                     let mut best: Option<(ValueId, usize)> = None;
                     for &v in [v1, v2] {
-                        if self.bound_facts.tracks_value(v) {
-                            let len = self.bound_facts.value_facts(v).len();
+                        if self.bound_facts().tracks_value(v) {
+                            let len = self.bound_facts().value_facts(v).len();
                             if best.is_none_or(|(_, best_len)| len < best_len) {
                                 best = Some((v, len));
                             }
@@ -381,7 +381,7 @@ impl Prover<'_> {
             IntegerMathTerm::Subtract(left, right) => match (left.as_ref(), right.as_ref()) {
                 (IntegerMathTerm::MathValue { value, .. }, IntegerMathTerm::IntegerLiteral(_))
                 | (IntegerMathTerm::IntegerLiteral(_), IntegerMathTerm::MathValue { value, .. }) => {
-                    return self.bound_facts.tracks_value(*value).then_some(*value);
+                    return self.bound_facts().tracks_value(*value).then_some(*value);
                 }
                 (
                     IntegerMathTerm::MathValue { value: v1, .. },
@@ -389,8 +389,8 @@ impl Prover<'_> {
                 ) if v1 != v2 => {
                     let mut best: Option<(ValueId, usize)> = None;
                     for &v in [v1, v2] {
-                        if self.bound_facts.tracks_value(v) {
-                            let len = self.bound_facts.value_facts(v).len();
+                        if self.bound_facts().tracks_value(v) {
+                            let len = self.bound_facts().value_facts(v).len();
                             if best.is_none_or(|(_, best_len)| len < best_len) {
                                 best = Some((v, len));
                             }
@@ -409,10 +409,10 @@ impl Prover<'_> {
         }
         let mut best: Option<(ValueId, usize)> = None;
         for (value, _, coeff) in counts[..len].iter().flatten().copied() {
-            if coeff == 0 || !self.bound_facts.tracks_value(value) {
+            if coeff == 0 || !self.bound_facts().tracks_value(value) {
                 continue;
             }
-            let count = self.bound_facts.value_facts(value).len();
+            let count = self.bound_facts().value_facts(value).len();
             if best.is_none_or(|(_, best_len)| count < best_len) {
                 best = Some((value, count));
             }
@@ -441,13 +441,13 @@ impl Prover<'_> {
         term: &IntegerMathTerm,
         direction: Direction,
     ) -> Option<Arc<[usize]>> {
-        if !self.bound_facts.has_integer_relation() {
+        if !self.bound_facts().has_integer_relation() {
             return None;
         }
         let best_value = self.best_bound_value(term);
         if let Some(value) = best_value
-            && self.bound_facts.value_facts(value).is_empty()
-            && self.bound_facts.fallback.is_empty()
+            && self.bound_facts().value_facts(value).is_empty()
+            && self.bound_facts().fallback.is_empty()
         {
             return None;
         }
@@ -458,7 +458,7 @@ impl Prover<'_> {
         let mut matches: Vec<usize> = Vec::new();
         if let Some(value) = best_value {
             let mut cursor = BoundFactCursor::default();
-            while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+            while let Some(index) = self.bound_facts().next(value, &mut cursor) {
                 let proposition = self.facts[index].proposition();
                 if !search::fact_tables::is_integer_relation_proposition(proposition) {
                     continue;
@@ -620,7 +620,7 @@ impl Prover<'_> {
         direction: Direction,
         preferred: Option<&IntegerMathTerm>,
     ) -> Option<ProofNode> {
-        if !self.bound_facts.has_math_composed_order(direction) {
+        if !self.bound_facts().has_math_composed_order(direction) {
             return None;
         }
         let mut fallback = None;

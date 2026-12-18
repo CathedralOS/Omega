@@ -339,11 +339,11 @@ impl Prover<'_> {
             value: *id,
         };
         bounds.extend(self.carrier_endpoint(&value, integer, direction));
-        let tracked = self.bound_facts.tracks_value(*id);
+        let tracked = self.bound_facts().tracks_value(*id);
         let mut cursor = BoundFactCursor::default();
         let mut linear_index = 0usize;
         while let Some(index) = if tracked {
-            self.bound_facts.next(*id, &mut cursor)
+            self.bound_facts().next(*id, &mut cursor)
         } else if linear_index < self.facts.len() {
             let next_index = linear_index;
             linear_index += 1;
@@ -599,7 +599,7 @@ impl Prover<'_> {
         target_type: IntegerType,
         literal: &ScalarTerm,
     ) -> Option<(ScalarTerm, ValueId, Vec<Arc<ProofNode>>)> {
-        for &index in self.bound_facts.exact_cast_definitions() {
+        for &index in self.bound_facts().exact_cast_definitions() {
             let Proposition::Equal(
                 cast_val @ ScalarTerm::Value { id: cast_id, .. },
                 ScalarTerm::IntegerExactCast {
@@ -624,11 +624,11 @@ impl Prover<'_> {
             let ScalarTerm::Value { id: operand_id, .. } = operand.as_ref() else {
                 continue;
             };
-            let tracked = self.bound_facts.tracks_value(*operand_id);
+            let tracked = self.bound_facts().tracks_value(*operand_id);
             let mut cursor = BoundFactCursor::default();
             let mut linear_index = 0usize;
             while let Some(lit_index) = if tracked {
-                self.bound_facts.next(*operand_id, &mut cursor)
+                self.bound_facts().next(*operand_id, &mut cursor)
             } else if linear_index < self.facts.len() {
                 let next_index = linear_index;
                 linear_index += 1;

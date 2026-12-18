@@ -420,10 +420,10 @@ mod bound_fact_index {
                 )
             );
         }
-        assert_eq!(prover.bound_facts.fallback, [4, 5, 7, 8]);
+        assert_eq!(prover.bound_facts().fallback, [4, 5, 7, 8]);
         let candidates = |id| {
             let mut cursor = BoundFactCursor::default();
-            std::iter::from_fn(|| prover.bound_facts.next(id, &mut cursor)).collect::<Vec<_>>()
+            std::iter::from_fn(|| prover.bound_facts().next(id, &mut cursor)).collect::<Vec<_>>()
         };
         assert_eq!(candidates(subject), [1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(candidates(other), [0, 4, 5, 7, 8]);

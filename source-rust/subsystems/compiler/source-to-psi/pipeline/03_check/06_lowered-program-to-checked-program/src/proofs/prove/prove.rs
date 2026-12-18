@@ -756,8 +756,8 @@ pub(crate) struct Prover<'a> {
     values: &'a dyn ProofValues,
     facts: Vec<Fact<'a>>,
     exact_facts: ExactFacts,
-    /// Actual implication facts, prepared once for goal-directed elimination.
-    implications: ImplicationConclusions,
+    /// Actual implication facts, built lazily on first goal-directed elimination.
+    implications: std::cell::OnceCell<ImplicationConclusions>,
     /// Earliest axiom index equating a scalar term to an integer literal,
     /// built lazily once per `Prover` so `ranges::landing` runs in O(1).
     literal_landings: std::cell::OnceCell<CandidateMap<&'a ScalarTerm, usize>>,
@@ -782,8 +782,8 @@ pub(crate) struct Prover<'a> {
     /// refutation stays memoized without mixing assumption indices with
     /// `scoped_depth == 0`.
     scoped_bounds: CandidateMap<(ValueId, u8, u32), Slot>,
-    /// Each branch indexes its own facts, including the assumption added on entry.
-    bound_facts: BoundFacts,
+    /// Each branch indexes its own facts lazily on first bound/order/disjunction query.
+    bound_facts: std::cell::OnceCell<BoundFacts>,
     /// Active recursive depth inside `settle_bound_slot`, used to defer
     /// iterative chain prewarming until bound recursion actually gets deep.
     bound_search_depth: u16,
@@ -1441,7 +1441,6 @@ impl<'a> Prover<'a> {
             values,
             Some(&mut branch),
         );
-        let implications = ImplicationConclusions::new(&facts);
         let transport = crate::known::TransportInputs::new(equations.len());
         let exact_facts = ExactFacts::new(&facts);
         #[cfg(test)]
@@ -1460,7 +1459,6 @@ impl<'a> Prover<'a> {
                         .partition_point(|(key, _)| key.is_fallback()),
                 );
         }
-        let bound_facts = BoundFacts::new(&facts, &definitions);
         let mode = activity.mode();
         Self {
             mode,
@@ -1472,7 +1470,7 @@ impl<'a> Prover<'a> {
             values,
             facts,
             exact_facts,
-            implications,
+            implications: std::cell::OnceCell::new(),
             float_integer_equalities: std::cell::OnceCell::new(),
             literal_landings: std::cell::OnceCell::new(),
             float_meaning_index: std::cell::OnceCell::new(),
@@ -1483,7 +1481,7 @@ impl<'a> Prover<'a> {
             transport,
             bounds: None,
             scoped_bounds: CandidateMap::default(),
-            bound_facts,
+            bound_facts: std::cell::OnceCell::new(),
             bound_search_depth: 0,
             prewarming_bounds: false,
             order_contradiction: std::cell::OnceCell::new(),
@@ -1536,6 +1534,18 @@ impl<'a> Prover<'a> {
     /// Cap search effort for a speculative weakenable join arrival that falls
     /// back to weakening on failure. Declared invariants and mandatory
     /// obligations always run with the full budget.
+    #[inline]
+    pub(in crate::proofs::prove) fn implications(&self) -> &ImplicationConclusions {
+        self.implications
+            .get_or_init(|| ImplicationConclusions::new(&self.facts))
+    }
+
+    #[inline]
+    pub(in crate::proofs::prove) fn bound_facts(&self) -> &BoundFacts {
+        self.bound_facts
+            .get_or_init(|| BoundFacts::new(&self.facts, &self.definitions))
+    }
+
     pub(crate) fn with_speculative_join_budget(mut self) -> Self {
         self.speculative_step_limit = Some(SPECULATIVE_BOUND_STEP_BUDGET);
         self.remaining_case_combinations = self
@@ -1578,13 +1588,13 @@ impl<'a> Prover<'a> {
         // the value already has a bound on is left as it is: the search is
         // for what nothing else says, and each try costs a proof search.
         let (mut try_lower, mut try_upper) = (lower.is_none(), upper.is_none());
-        let has_disjunction_bounds = !self.bound_facts.disjunctions(value).is_empty();
+        let has_disjunction_bounds = !self.bound_facts().disjunctions(value).is_empty();
         try_lower |= has_disjunction_bounds;
         try_upper |= has_disjunction_bounds;
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
         let mut compared = Vec::new();
         if try_lower || try_upper {
-            for &fact_index in self.bound_facts.all_disjunctions() {
+            for &fact_index in self.bound_facts().all_disjunctions() {
                 compared_literals(
                     self.facts[fact_index].proposition(),
                     &subject,
@@ -2067,7 +2077,7 @@ impl<'a> Prover<'a> {
                 });
         }
         if (!self.branch || self.remaining_case_combinations > 0)
-            && (!self.bound_facts.all_disjunctions().is_empty()
+            && (!self.bound_facts().all_disjunctions().is_empty()
                 || (matches!(goal, Proposition::Falsehood)
                     && self.active_cuts.is_empty()
                     && self.facts.len() >= 6))

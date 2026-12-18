@@ -107,10 +107,10 @@ impl<'a> Prover<'a> {
     ) -> Option<Bound> {
         let mut best: Option<Bound> = None;
         if let ScalarTerm::Value { id, .. } = term
-            && self.bound_facts.tracks_value(*id)
+            && self.bound_facts().tracks_value(*id)
         {
             let mut cursor = BoundFactCursor::default();
-            while let Some(index) = self.bound_facts.next(*id, &mut cursor) {
+            while let Some(index) = self.bound_facts().next(*id, &mut cursor) {
                 let current = best.as_ref().map(|bound| &bound.literal);
                 if let Some(next) =
                     self.literal_bound_from_fact(index, term, integer, direction, current)
@@ -335,7 +335,7 @@ impl<'a> Prover<'a> {
             (Slot::Unknown, Slot::Unknown)
                 if integer.minimum_value().is_some()
                     && integer.maximum_value().is_some()
-                    && !self.bound_facts.has_any_for(value) =>
+                    && !self.bound_facts().has_any_for(value) =>
             {
                 // Fixed-width values with no bound facts can only settle to
                 // their distinct carrier endpoints (`min < max`).
@@ -471,7 +471,7 @@ impl<'a> Prover<'a> {
 
         // Direct literal equality returns before any recursive search.
         let mut cursor = BoundFactCursor::default();
-        while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+        while let Some(index) = self.bound_facts().next(value, &mut cursor) {
             match self.facts[index].proposition() {
                 Proposition::Equal(left, right)
                     if (left == &subject && right.integer_value().is_some())
@@ -517,7 +517,7 @@ impl<'a> Prover<'a> {
         }
 
         let mut cursor = BoundFactCursor::default();
-        while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+        while let Some(index) = self.bound_facts().next(value, &mut cursor) {
             let axiom = self.facts[index].axiom;
             match self.facts[index].proposition() {
                 Proposition::Equal(output, expression)
@@ -579,7 +579,7 @@ impl<'a> Prover<'a> {
         }
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
         let mut best = self.carrier(&subject, integer, direction);
-        if !self.bound_facts.has_any_for(value)
+        if !self.bound_facts().has_any_for(value)
             && best.is_some()
             && integer.maximum_value().is_some()
         {
@@ -589,7 +589,7 @@ impl<'a> Prover<'a> {
         // available before following relations or arithmetic definitions:
         // a wrapping step may need precisely this value's headroom.
         let mut candidates = BoundFactCursor::default();
-        while let Some(index) = self.bound_facts.next(value, &mut candidates) {
+        while let Some(index) = self.bound_facts().next(value, &mut candidates) {
             #[cfg(test)]
             {
                 self.activity.bound_fact_visits += 1;
@@ -616,7 +616,7 @@ impl<'a> Prover<'a> {
         }
         // Neighboring arm endpoints can refer back to this value. Let them
         // reuse its established direct bounds while this search is in progress.
-        let disjunction_count = self.bound_facts.disjunctions(value).len();
+        let disjunction_count = self.bound_facts().disjunctions(value).len();
         if disjunction_count != 0 {
             self.set_bound_slot(
                 value,
@@ -625,7 +625,7 @@ impl<'a> Prover<'a> {
             )?;
         }
         for index in 0..disjunction_count {
-            let fact_index = self.bound_facts.disjunctions(value)[index];
+            let fact_index = self.bound_facts().disjunctions(value)[index];
             if let Some(next) = self.disjunction_bound_from_fact(
                 fact_index,
                 &subject,
@@ -655,7 +655,7 @@ impl<'a> Prover<'a> {
         let mut best = best.map(Arc::new);
         self.set_bound_slot(value, direction, Slot::InProgress(best.clone()))?;
         let mut candidates = BoundFactCursor::default();
-        while let Some(index) = self.bound_facts.next(value, &mut candidates) {
+        while let Some(index) = self.bound_facts().next(value, &mut candidates) {
             #[cfg(test)]
             {
                 self.activity.bound_fact_visits += 1;
@@ -682,7 +682,7 @@ impl<'a> Prover<'a> {
     ) -> bool {
         let mut cursor = BoundFactCursor::default();
         let mut has_bound = false;
-        while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+        while let Some(index) = self.bound_facts().next(value, &mut cursor) {
             let (Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right)) =
                 self.facts[index].proposition()
             else {

@@ -271,7 +271,7 @@ impl Prover<'_> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        let ieee_indices = self.bound_facts.ieee_float_facts();
+        let ieee_indices = self.bound_facts().ieee_float_facts();
         if ieee_indices.is_empty() {
             return None;
         }
@@ -457,7 +457,7 @@ impl Prover<'_> {
         for &term in extra_literals {
             record_literal(term);
         }
-        for &index in self.bound_facts.ieee_float_facts() {
+        for &index in self.bound_facts().ieee_float_facts() {
             for edge in order_edges(self.facts[index].proposition(), format)
                 .into_iter()
                 .flatten()
@@ -558,7 +558,7 @@ impl Prover<'_> {
             .into_iter()
             .filter(|term| matches!(term, ScalarTerm::IeeeFloatLiteral(_)))
             .collect();
-        for &index in self.bound_facts.ieee_float_facts() {
+        for &index in self.bound_facts().ieee_float_facts() {
             if let Proposition::ScalarIeeeFloatComparison {
                 kind: IeeeFloatComparisonKind::Equal,
                 format: actual,
