@@ -32,7 +32,22 @@ impl KnownBits {
         }
     }
 
+    fn is_consistent(self) -> bool {
+        self.known_zeros & self.known_ones == 0
+    }
+
+    fn sanitize(self) -> Self {
+        if self.is_consistent() {
+            self
+        } else {
+            Self::default()
+        }
+    }
+
     fn add(self, rhs: Self) -> Self {
+        if !self.is_consistent() || !rhs.is_consistent() {
+            return Self::default();
+        }
         // Carry-in at every position is monotone in all lower operand bits.
         // Setting unknown bits to zero/one bounds the incoming carry bitwise.
         let (lo_a, lo_b) = (self.known_ones, rhs.known_ones);
@@ -86,6 +101,7 @@ impl KnownBits {
     }
 
     fn transfer(node: ENode, get: impl Fn(EClassId) -> Self) -> Self {
+        let get = |id| get(id).sanitize();
         match node {
             ENode::Const(value) => Self::constant(value),
             ENode::Add(a, b) => get(a).add(get(b)),
@@ -242,10 +258,8 @@ pub(super) fn collect_with_scratch(
             result.known_ones |= bits.known_ones;
             collect_identities(node, class, get, equivs, unions);
         }
-        if result.known_zeros | result.known_ones == u64::MAX
-            && result.known_zeros & result.known_ones == 0
-            && eg.const_val(class).is_none()
-        {
+        result = result.sanitize();
+        if result.known_zeros | result.known_ones == u64::MAX && eg.const_val(class).is_none() {
             equivs.push((class, ENode::Const(result.known_ones)));
         }
         facts[class.0 as usize] = result;
@@ -260,7 +274,7 @@ fn collect_identities(
     unions: &mut Vec<(EClassId, EClassId)>,
 ) {
     if let ENode::And(a, b) | ENode::Or(a, b) | ENode::Xor(a, b) | ENode::Add(a, b) = node {
-        let (left, right) = (get(a), get(b));
+        let (left, right) = (get(a).sanitize(), get(b).sanitize());
         for (operand, x, y) in [(a, left, right), (b, right, left)] {
             let identity = if matches!(node, ENode::And(..)) {
                 !x.known_zeros & !y.known_ones == 0
@@ -282,7 +296,7 @@ fn collect_identities(
     } else if let ENode::AndMask(a, w) | ENode::Zext(a, w) = node
         && node.valid_projection_width()
         && w < 64
-        && !get(a).known_zeros >> w == 0
+        && !get(a).sanitize().known_zeros >> w == 0
     {
         unions.push((class, a))
     }
@@ -573,5 +587,56 @@ mod tests {
         assert!(equivs.contains(&(shifted, ENode::Const(0))));
         assert!(equivs.contains(&(parity, ENode::Const(1))));
         assert!(!equivs.iter().any(|&(c, _)| c == vec_zero));
+    }
+
+    #[test]
+    fn contradictory_class_facts_sanitize_to_unknown_and_do_not_trigger_identities() {
+        let broken = KnownBits {
+            known_zeros: u64::MAX,
+            known_ones: 1,
+        };
+        assert!(!broken.is_consistent());
+        assert_eq!(broken.sanitize(), KnownBits::default());
+        assert_eq!(broken.add(KnownBits::constant(1)), KnownBits::default());
+        assert_eq!(KnownBits::constant(1).add(broken), KnownBits::default());
+
+        let mut eg = AeGraph::with_capacity(16);
+        let x = eg.add(ENode::External(VirtualRegisterId(0)));
+        let y = eg.add(ENode::External(VirtualRegisterId(1)));
+        let z = eg.add(ENode::External(VirtualRegisterId(2)));
+        let one = eg.add(ENode::Const(1));
+
+        // Positive twin: (z << 1) & 1 has all bits known zero, so Add(y, clean_zero) == y.
+        let clean_even = eg.add(ENode::ShlImm(z, 1));
+        let clean_zero = eg.add(ENode::AndMask(clean_even, 1));
+        let clean_add = eg.add(ENode::Add(y, clean_zero));
+
+        // Negative twin: (x << 1) & 1 says all bits are 0 while equivalent Or(x, 1) says bit 0 is 1.
+        let even = eg.add(ENode::ShlImm(x, 1));
+        let contradiction = eg.add(ENode::AndMask(even, 1));
+        assert!(eg.add_equivalent(contradiction, ENode::Or(x, one)));
+        let bad_add = eg.add(ENode::Add(y, contradiction));
+        let bad_xor = eg.add(ENode::Xor(y, contradiction));
+        let bad_and = eg.add(ENode::And(contradiction, y));
+        let bad_or = eg.add(ENode::Or(y, contradiction));
+        let bad_mask = eg.add(ENode::AndMask(contradiction, 8));
+
+        let mut equivs = Vec::new();
+        let mut unions = Vec::new();
+        collect(&eg, &mut equivs, &mut unions);
+
+        assert!(equivs.contains(&(clean_zero, ENode::Const(0))));
+        assert!(unions.contains(&(clean_add, y)));
+
+        for class in [contradiction, bad_add, bad_xor, bad_and, bad_or, bad_mask] {
+            assert!(
+                !equivs.iter().any(|&(c, _)| c == class),
+                "unexpected equiv for contradictory class {class:?}: {equivs:?}"
+            );
+            assert!(
+                !unions.iter().any(|&(c, _)| c == class),
+                "unexpected union for contradictory class {class:?}: {unions:?}"
+            );
+        }
     }
 }
