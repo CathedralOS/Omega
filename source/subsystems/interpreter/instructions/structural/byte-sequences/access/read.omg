@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/read.rs`
 // and `source-rust/subsystems/interpreter/memory/component_byte_loans.rs`.
 
-use storage.omg as st;
+use access/storage.omg as st;
 
 public data ScalarByteCell [copy] {
     is_unsigned_u8: bool;
