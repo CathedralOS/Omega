@@ -4,6 +4,7 @@
 // `symbol_table` representation package so numbered pipeline stages never
 // import each other (`check-boundary`).
 
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source_selection.omg as sources;
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
@@ -166,6 +167,13 @@ public data MembershipDomain [copy] {
     byte_slice: bool;
 }
 
+// A logical filename is unique only within its declaring package.
+public data ModuleFile [copy] {
+    scope: u32;
+    filename: u32;
+    package: |provenance|::PackageKeyIdentity;
+}
+
 public data FileAlias [copy] {
     importer: u64;
     // A source batch records the exact use that supplied this alias.
@@ -266,6 +274,9 @@ public data ResolvedSyntaxSideTable {
     file_aliases: [FileAlias; MAX_FILE_ALIASES];
     file_alias_count: u64;
     has_file_selection: bool;
+    // Owner of the selected Product entry and its same-instance paths.
+    // Anonymous and Build batches have no Product package.
+    product_package: |provenance|::PackageKeyIdentity;
     // Shared declarations are indexed directly after the entry. Named
     // prelude modules inherit these symbols, never entry-local definitions.
     entry_end: u32;
@@ -306,6 +317,10 @@ public data ResolvedSyntaxSideTable {
     // NamePool index of the declaring file. Anonymous scopes stay unnamed
     // for lookup even when their publication has a logical filename.
     module_filename: [u32; MAX_SYMBOLS];
+    // Imported packages do not participate in local Product filename
+    // lookup. Each foreign scope requires at least one import.
+    imported_files: [ModuleFile; MAX_FILE_ALIASES];
+    imported_file_count: u64;
     // SourceOrigin::ToolchainContract keeps the catalog path without an
     // ISA prefix. Only the installed entry owner sets this on a file scope.
     module_contract: [bool; MAX_SYMBOLS];
@@ -1917,6 +1932,8 @@ public machine init_side_table(
     resolved.outstanding_bodies = 0;
     resolved.operator_heads = zero_value::<[u32; |semantics|::OP_COUNT]>();
     resolved.has_file_selection = false;
+    resolved.product_package = |provenance|::package_key_zero();
+    resolved.imported_file_count = 0;
     resolved.entry_end = 0;
     resolved.shared_end = 0;
     resolved.atomic_outcomes = zero_value::<[u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT]>();
@@ -2113,5 +2130,39 @@ public machine build_call_selection_operation(
                 op: |build_ops|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST
             },
         _ -> |build_ops|::BuildOperationResult { found: false, op: 0u8 }
+    }
+}
+
+// Resolve against the defining scope even when a use renamed the module.
+public machine declaration_file(
+    resolved: @ResolvedSyntaxSideTable,
+    scope: u32
+) -> ModuleFile {
+    let slot: u64 = (scope as u64) -| 1;
+    let count: u64 = resolved.imported_file_count;
+    transition {
+        scope == 0 || scope > resolved.symbol_count || slot >= resolved.module_filename.length -> ModuleFile { .. },
+        resolved.module_filename[slot] != 0 -> ModuleFile {
+                scope: scope,
+                filename: resolved.module_filename[slot],
+                package: resolved.product_package
+            },
+        count > resolved.imported_files.length -> ModuleFile { .. },
+        _ -> find_file(@resolved.imported_files[..count], scope, 0)
+    }
+
+    machine find_file(
+        files: @[ModuleFile],
+        scope: u32,
+        index: u64
+    ) -> ModuleFile
+        requires index <= files.length
+        terminates by files.length - index
+    {
+        transition {
+            index == files.length -> ModuleFile { .. },
+            files[index].scope == scope -> files[index],
+            _ -> find_file(files, scope, index + 1)
+        }
     }
 }

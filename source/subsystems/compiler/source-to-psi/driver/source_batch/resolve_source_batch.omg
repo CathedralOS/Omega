@@ -1212,12 +1212,20 @@ machine resolve_imports(
                     // Retain file identity for both standalone and package
                     // Products. A local import can refer back to either entry.
                     let product_entry: bool = selection.shared_count == 0 && selection.namespace_count == 0 && entry_file.origin == |custody|::SOURCE_ORIGIN_USER
-                        && entry_file.resolution_stratum == |custody|::STRATUM_BASE && entry_file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT
-                        && (!entry_file.has_package_identity || |provenance|::package_key_is_valid(entry_file.package_identity));
-                    let configured: ModuleResult = register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, product_entry, 0);
+                        && entry_file.resolution_stratum == |custody|::STRATUM_BASE && entry_file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT;
+                    let configured: ModuleResult = match product_entry && entry_file.has_package_identity && !|provenance|::package_key_is_valid(entry_file.package_identity) {
+                        true -> ModuleResult::InvalidPage { index: 0 },
+                        false -> register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, product_entry, 0)
+                    };
                     transition configured in ModuleResult::Complete {
                         false -> configured,
                         true -> {
+                            match product_entry && entry_file.has_package_identity {
+                                true -> {
+                                    resolved.product_package = entry_file.package_identity;
+                                },
+                                false -> {}
+                            };
                             let indexed: ModuleResult = pass(
                                 entry,
                                 entry_id,
@@ -1564,11 +1572,17 @@ machine resolve_imports(
         terminates by pages.length - index
     {
         transition {
-            index == pages.length -> retain_filename(bytes, entry_file, |rside|::ROOT_SYMBOL, resolved, seen, 0),
-            bindings[index].module_scope == |rside|::SYMBOL_NONE || !|file_inputs|::file_visibility(entry_file, pages[index].file, bytes).same_instance ->
-                retain_filenames(bytes, entry_file, pages, bindings, resolved, seen, index + 1),
+            index == pages.length -> retain_filename(bytes, entry_file, |rside|::ROOT_SYMBOL, true, resolved, seen, 0),
+            bindings[index].module_scope == |rside|::SYMBOL_NONE -> retain_filenames(bytes, entry_file, pages, bindings, resolved, seen, index + 1),
             _ -> {
-                let saved: ModuleResult = retain_filename(bytes, pages[index].file, bindings[index].module_scope, resolved, seen, index);
+                let file: |custody|::SourceFile = pages[index].file;
+                let local: bool = |file_inputs|::file_visibility(entry_file, file, bytes).same_instance;
+                let saved: ModuleResult = match {
+                    !local && (!file.has_package_identity || file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT) ->
+                        ModuleResult::Complete,
+                    file.has_package_identity && !|provenance|::package_key_is_valid(file.package_identity) -> ModuleResult::InvalidPage { index: index },
+                    _ -> retain_filename(bytes, file, bindings[index].module_scope, local, resolved, seen, index)
+                };
                 transition saved in ModuleResult::Complete {
                     true -> retain_filenames(bytes, entry_file, pages, bindings, resolved, seen, index + 1),
                     false -> saved
@@ -1581,6 +1595,7 @@ machine resolve_imports(
         bytes: @[u8],
         file: |custody|::SourceFile,
         owner: u32,
+        local: bool,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         seen: @mutable [bool],
         index: u64
@@ -1598,6 +1613,7 @@ machine resolve_imports(
                 let slot: u64 = (id as u64) -| 1;
                 transition {
                     id == 0 || slot >= seen.length -> ModuleResult::Capacity,
+                    !local -> retain_import(resolved, |rside|::ModuleFile { scope: owner, filename: id, package: file.package_identity }, index),
                     seen[slot] -> ModuleResult::InvalidPage { index: index },
                     _ -> {
                         seen[slot] = true;
@@ -1605,6 +1621,38 @@ machine resolve_imports(
                         ModuleResult::Complete
                     }
                 }
+            }
+        }
+    }
+
+    machine retain_import(
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        file: |rside|::ModuleFile,
+        index: u64
+    ) -> ModuleResult {
+        let count: u64 = resolved.imported_file_count;
+        transition {
+            count >= resolved.imported_files.length -> ModuleResult::Capacity,
+            duplicate_file(@resolved.imported_files[..count], file, 0) -> ModuleResult::InvalidPage { index: index },
+            _ -> {
+                resolved.imported_files[count] = file;
+                resolved.imported_file_count = count + 1;
+                ModuleResult::Complete
+            }
+        }
+
+        machine duplicate_file(
+            files: @[|rside|::ModuleFile],
+            file: |rside|::ModuleFile,
+            at: u64
+        ) -> bool
+            requires at <= files.length
+            terminates by files.length - at
+        {
+            transition {
+                at == files.length -> false,
+                files[at].filename == file.filename && |provenance|::package_key_eq(files[at].package, file.package) -> true,
+                _ -> duplicate_file(files, file, at + 1)
             }
         }
     }
