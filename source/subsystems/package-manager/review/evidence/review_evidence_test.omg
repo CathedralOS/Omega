@@ -2036,3 +2036,142 @@ public machine test_intrinsic_execution_recovery_vocabulary(
     mutable r5: |rri|::PolicyRecoveryReader = |rri|::reader_init(1u64, lim).reader;
     assert_true(|rri|::decode_intrinsic_execution(@mutable r5, @b_unk[..], 10u16).status == |rri|::REC_ERR_INVALID_TAG);
 }
+
+machine copy_bytes_at_loop(
+    dst: @mutable [u8],
+    dst_start: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires idx <= src.length
+    requires dst_start <= dst.length && src.length <= dst.length - dst_start
+    terminates by src.length - idx
+{
+    transition (idx >= src.length) {
+        true -> {},
+        false -> {
+            dst[dst_start + idx] = src[idx];
+            copy_bytes_at_loop(dst, dst_start, src, idx + 1u64)
+        }
+    }
+}
+
+machine prepend_decimal_loop(
+    buf: @mutable [u8],
+    pos: u64,
+    value: u64
+) -> u64
+    requires pos <= buf.length
+    ensures result <= pos
+    terminates by pos
+{
+    transition (pos == 0u64) {
+        true -> 0u64,
+        false -> {
+            let next_pos: u64 = pos - 1u64;
+            let digit: u8 = ((value % 10u64) as u8) + 48u8;
+            buf[next_pos] = digit;
+            let rem: u64 = value / 10u64;
+            transition (rem == 0u64) {
+                true -> next_pos,
+                false -> prepend_decimal_loop(buf, next_pos, rem)
+            }
+        }
+    }
+}
+
+machine wrap_generic_levels_loop(
+    buf: @mutable [u8],
+    start: u64,
+    levels_left: u64
+) -> u64
+    requires start <= buf.length
+    ensures result <= buf.length
+    terminates by levels_left
+{
+    transition (levels_left == 0u64) {
+        true -> start,
+        false -> {
+            let cur_len: u64 = buf.length - start;
+            transition (start < 16u64) {
+                true -> start,
+                false -> {
+                    let colon_pos: u64 = start - 1u64;
+                    buf[colon_pos] = 58u8;
+                    let after_digits: u64 = prepend_decimal_loop(buf, colon_pos, cur_len);
+                    let hdr: @[u8] = "7:generic";
+                    transition (after_digits < hdr.length) {
+                        true -> after_digits,
+                        false -> {
+                            let new_start: u64 = after_digits - hdr.length;
+                            transition (new_start <= buf.length && hdr.length <= buf.length - new_start) {
+                                false -> after_digits,
+                                true -> {
+                                    copy_bytes_at_loop(buf, new_start, hdr, 0u64);
+                                    wrap_generic_levels_loop(buf, new_start, levels_left - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_membership_worklist_with_scratch_exceeds_128_frames(
+    _bufs: @mutable ReviewEvidenceTestBufs
+)
+    satisfies ReviewEvidenceTests::run
+    crashes? Trap
+{
+    let pkg_lbl: @[u8] = "package:1111111111111111111111111111111111111111111111111111111111111111";
+    let pkg_res: |tem|::OwnerLabelResult = |tem|::parse_owner_label(pkg_lbl);
+    assert_true(pkg_res.kind == |tem|::LABEL_OWNER_PACKAGE);
+    let allowed: [[u8; 32]; 1] = [pkg_res.digest];
+    let lim: |tem|::MembershipLimits = |tem|::membership_limits_bounded(|tem|::MembershipLimits {
+        maximum_owned_bytes: 100000000u64,
+        maximum_identity_nodes: 2048u64,
+        maximum_depth: 128u64
+    });
+
+    // Build a depth-127 topology (< MAX_MEMBERSHIP_DEPTH = 128) whose worklist stack
+    // reaches 129 frames (> legacy 128-frame stack): 125 nested `generic` wrappers around
+    // a `constrained` leaf with a `declared-domain` constraint.
+    let inner: @[u8] = "11:constrained5:named109:99:15:declared-domain72:package:11111111111111111111111111111111111111111111111111111111111111114:Item5:named";
+    mutable buf: [u8; 2560];
+    assert_true(inner.length <= buf.length);
+    let inner_start: u64 = buf.length - inner.length;
+    copy_bytes_at_loop(@mutable buf[..], inner_start, inner, 0u64);
+    let topo_start: u64 = wrap_generic_levels_loop(@mutable buf[..], inner_start, 125u64);
+    assert_true(topo_start < inner_start);
+
+    mutable st_ok: |tem|::MembershipState = |tem|::MembershipState {
+        limits: lim,
+        owned_bytes: 0u64,
+        identity_nodes: 0u64,
+        depth: 0u64
+    };
+    mutable big_stack: [|tem|::WorkFrame; 136];
+    assert_true(|tem|::validate_topology_with_scratch(@mutable st_ok, @allowed[..], @buf[topo_start..2560], @mutable big_stack[..]) == |tem|::MEM_OK);
+
+    // Legacy 128-frame wrapper and empty scratch fail closed with MEM_ERR_NESTING_LIMIT.
+    mutable st_legacy: |tem|::MembershipState = |tem|::MembershipState {
+        limits: lim,
+        owned_bytes: 0u64,
+        identity_nodes: 0u64,
+        depth: 0u64
+    };
+    assert_true(|tem|::validate_topology(@mutable st_legacy, @allowed[..], @buf[topo_start..2560]) == |tem|::MEM_ERR_NESTING_LIMIT);
+
+    mutable st_empty: |tem|::MembershipState = |tem|::MembershipState {
+        limits: lim,
+        owned_bytes: 0u64,
+        identity_nodes: 0u64,
+        depth: 0u64
+    };
+    mutable empty_stack: [|tem|::WorkFrame; 0];
+    assert_true(|tem|::validate_topology_with_scratch(@mutable st_empty, @allowed[..], "named", @mutable empty_stack[..]) == |tem|::MEM_ERR_NESTING_LIMIT);
+    assert_true(|tem|::validate_framed_name_with_scratch(@mutable st_empty, @allowed[..], "25:callback-static-parameter4:Host1:0", @mutable empty_stack[..]) == |tem|::MEM_ERR_NESTING_LIMIT);
+    assert_true(|tem|::validate_framed_name_with_scratch(@mutable st_empty, @allowed[..], "25:callback-static-parameter4:Host1:0", @mutable big_stack[..]) == |tem|::MEM_OK);
+}

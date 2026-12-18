@@ -1020,7 +1020,7 @@ const FRAME_TOPO_LIST: u8 = 2u8;
 const FRAME_CONSTRAINT_LIST: u8 = 3u8;
 const FRAME_CONSTRAINT: u8 = 4u8;
 
-data WorkFrame [copy] {
+public data WorkFrame [copy] {
     kind: u8;
     start: u64;
     end: u64;
@@ -1164,38 +1164,44 @@ machine check_callable_clauses(
     }
 }
 
-// Unified iterative stack machine for framed names, topologies, and domain constraints.
-machine run_membership_worklist(
+// Unified iterative stack machine for framed names, topologies, and domain constraints
+// using caller-supplied `WorkFrame` scratch.
+machine run_membership_worklist_with_scratch(
     st: @mutable MembershipState,
     allowed: @[[u8; 32]],
     input: @[u8],
-    initial_kind: u8
+    initial_kind: u8,
+    stack: @mutable [WorkFrame]
 ) -> u8
     reaches none
 {
-    mutable stack: [WorkFrame; 128];
-    stack[0] = WorkFrame {
-        kind: initial_kind,
-        start: 0u64,
-        end: input.length,
-        pos: 0u64,
-        depth: st.depth
-    };
-    let max_steps: u64 = match st.limits.maximum_identity_nodes <= 1048576u64 {
-        true -> st.limits.maximum_identity_nodes * 4u64 + 64u64,
-        false -> 4194368u64
-    };
-    step(st, allowed, input, @mutable stack, 1u64, max_steps)
+    match stack.length == 0u64 {
+        true -> MEM_ERR_NESTING_LIMIT,
+        false -> {
+            stack[0] = WorkFrame {
+                kind: initial_kind,
+                start: 0u64,
+                end: input.length,
+                pos: 0u64,
+                depth: st.depth
+            };
+            let max_steps: u64 = match st.limits.maximum_identity_nodes <= 1048576u64 {
+                true -> st.limits.maximum_identity_nodes * 4u64 + 64u64,
+                false -> 4194368u64
+            };
+            step(st, allowed, input, stack, 1u64, max_steps)
+        }
+    }
 
     machine step(
         st: @mutable MembershipState,
         allowed: @[[u8; 32]],
         input: @[u8],
-        stack: @mutable [WorkFrame; 128],
+        stack: @mutable [WorkFrame],
         sp: u64,
         fuel: u64
     ) -> u8
-        requires sp <= 128u64
+        requires sp <= stack.length
         terminates by fuel
     {
         transition sp > 0u64 && fuel > 0u64 {
@@ -1374,7 +1380,7 @@ machine run_membership_worklist(
                                                                                                 || f2.next_pos != s.length {
                                                                                             true -> MEM_ERR_MALFORMED_IDENTITY,
                                                                                             false ->
-                                                                                                match sp >= 128u64 {
+                                                                                                match sp >= stack.length {
                                                                                                     true -> MEM_ERR_NESTING_LIMIT,
                                                                                                     false -> {
                                                                                                         stack[top_idx] = WorkFrame {
@@ -1437,7 +1443,7 @@ machine run_membership_worklist(
                                                                                                                 || f1.next_pos > s.length {
                                                                                                             true -> MEM_ERR_MALFORMED_IDENTITY,
                                                                                                             false ->
-                                                                                                                match sp >= 128u64 {
+                                                                                                                match sp >= stack.length {
                                                                                                                     true -> MEM_ERR_NESTING_LIMIT,
                                                                                                                     false -> {
                                                                                                                         stack[top_idx] = WorkFrame {
@@ -1488,7 +1494,7 @@ machine run_membership_worklist(
                                                         match !f.ok || f.end > s.length || f.start > f.end || f.next_pos <= fr.pos || f.next_pos > s.length {
                                                             true -> MEM_ERR_MALFORMED_IDENTITY,
                                                             false ->
-                                                                match sp >= 128u64 {
+                                                                match sp >= stack.length {
                                                                     true -> MEM_ERR_NESTING_LIMIT,
                                                                     false -> {
                                                                         let child_kind: u8 = match fr.kind == FRAME_TOPO_LIST {
@@ -1556,44 +1562,51 @@ machine run_membership_worklist(
                                                                                                         match r1 != MEM_OK {
                                                                                                             true -> r1,
                                                                                                             false ->
-                                                                                                                match sp >= 127u64 {
+                                                                                                                match sp >= stack.length {
                                                                                                                     true -> MEM_ERR_NESTING_LIMIT,
-                                                                                                                    false ->
-                                                                                                                        match lbl_abs_start <= MAX_IDENTITY_BYTES
-                                                                                                                                && l2.end <= MAX_IDENTITY_BYTES {
-                                                                                                                            false -> MEM_ERR_MALFORMED_IDENTITY,
-                                                                                                                            true -> {
-                                                                                                                                stack[top_idx] = WorkFrame {
-                                                                                                                                    kind: FRAME_TOPO_LIST,
-                                                                                                                                    start: fr.start,
-                                                                                                                                    end: fr.end,
-                                                                                                                                    pos: a0.next_pos,
-                                                                                                                                    depth: next_depth
-                                                                                                                                };
-                                                                                                                                stack[sp] = WorkFrame {
-                                                                                                                                    kind: FRAME_TOPO,
-                                                                                                                                    start: fr.start + a0.start,
-                                                                                                                                    end: fr.start + a0.end,
-                                                                                                                                    pos: 0u64,
-                                                                                                                                    depth: next_depth
-                                                                                                                                };
-                                                                                                                                stack[sp + 1u64] = WorkFrame {
-                                                                                                                                    kind: FRAME_NAME,
-                                                                                                                                    start: lbl_abs_start + l2.start,
-                                                                                                                                    end: lbl_abs_start + l2.end,
-                                                                                                                                    pos: 0u64,
-                                                                                                                                    depth: next_depth
-                                                                                                                                };
-                                                                                                                                step(
-                                                                                                                                    st,
-                                                                                                                                    allowed,
-                                                                                                                                    input,
-                                                                                                                                    stack,
-                                                                                                                                    sp + 2u64,
-                                                                                                                                    fuel - 1u64
-                                                                                                                                )
-                                                                                                                            }
+                                                                                                                    false -> {
+                                                                                                                        let sp1: u64 = sp + 1u64;
+                                                                                                                        match sp1 >= stack.length {
+                                                                                                                            true -> MEM_ERR_NESTING_LIMIT,
+                                                                                                                            false ->
+                                                                                                                                match lbl_abs_start <= MAX_IDENTITY_BYTES
+                                                                                                                                        && l2.end <= MAX_IDENTITY_BYTES {
+                                                                                                                                    false ->
+                                                                                                                                        MEM_ERR_MALFORMED_IDENTITY,
+                                                                                                                                    true -> {
+                                                                                                                                        stack[top_idx] = WorkFrame {
+                                                                                                                                            kind: FRAME_TOPO_LIST,
+                                                                                                                                            start: fr.start,
+                                                                                                                                            end: fr.end,
+                                                                                                                                            pos: a0.next_pos,
+                                                                                                                                            depth: next_depth
+                                                                                                                                        };
+                                                                                                                                        stack[sp] = WorkFrame {
+                                                                                                                                            kind: FRAME_TOPO,
+                                                                                                                                            start: fr.start + a0.start,
+                                                                                                                                            end: fr.start + a0.end,
+                                                                                                                                            pos: 0u64,
+                                                                                                                                            depth: next_depth
+                                                                                                                                        };
+                                                                                                                                        stack[sp1] = WorkFrame {
+                                                                                                                                            kind: FRAME_NAME,
+                                                                                                                                            start: lbl_abs_start + l2.start,
+                                                                                                                                            end: lbl_abs_start + l2.end,
+                                                                                                                                            pos: 0u64,
+                                                                                                                                            depth: next_depth
+                                                                                                                                        };
+                                                                                                                                        step(
+                                                                                                                                            st,
+                                                                                                                                            allowed,
+                                                                                                                                            input,
+                                                                                                                                            stack,
+                                                                                                                                            sp1 + 1u64,
+                                                                                                                                            fuel - 1u64
+                                                                                                                                        )
+                                                                                                                                    }
+                                                                                                                                }
                                                                                                                         }
+                                                                                                                    }
                                                                                                                 }
                                                                                                         }
                                                                                                     }
@@ -1612,7 +1625,7 @@ machine run_membership_worklist(
                                                                                                         match !l2.ok || l2.start == l2.end || l2.next_pos != lbl.length {
                                                                                                             true -> MEM_ERR_MALFORMED_IDENTITY,
                                                                                                             false ->
-                                                                                                                match sp >= 128u64 {
+                                                                                                                match sp >= stack.length {
                                                                                                                     true -> MEM_ERR_NESTING_LIMIT,
                                                                                                                     false -> {
                                                                                                                         stack[top_idx] = WorkFrame {
@@ -1664,6 +1677,33 @@ machine run_membership_worklist(
     }
 }
 
+machine run_membership_worklist(
+    st: @mutable MembershipState,
+    allowed: @[[u8; 32]],
+    input: @[u8],
+    initial_kind: u8
+) -> u8
+    reaches none
+{
+    mutable stack: [WorkFrame; 128];
+    run_membership_worklist_with_scratch(st, allowed, input, initial_kind, @mutable stack[..])
+}
+
+// Mirrors `membership.rs::Visitor::visit_name` with caller-supplied worklist scratch.
+public machine validate_framed_name_with_scratch(
+    st: @mutable MembershipState,
+    allowed: @[[u8; 32]],
+    name: @[u8],
+    stack: @mutable [WorkFrame]
+) -> u8
+    reaches none
+{
+    match name.length > MAX_IDENTITY_BYTES {
+        true -> MEM_ERR_INVALID_POLICY,
+        false -> run_membership_worklist_with_scratch(st, allowed, name, FRAME_NAME, stack)
+    }
+}
+
 // Mirrors `membership.rs::Visitor::visit_name`.
 public machine validate_framed_name(
     st: @mutable MembershipState,
@@ -1675,6 +1715,21 @@ public machine validate_framed_name(
     match name.length > MAX_IDENTITY_BYTES {
         true -> MEM_ERR_INVALID_POLICY,
         false -> run_membership_worklist(st, allowed, name, FRAME_NAME)
+    }
+}
+
+// Mirrors `membership.rs::Visitor::topology` and `constraint` with caller-supplied worklist scratch.
+public machine validate_topology_with_scratch(
+    st: @mutable MembershipState,
+    allowed: @[[u8; 32]],
+    topology: @[u8],
+    stack: @mutable [WorkFrame]
+) -> u8
+    reaches none
+{
+    match topology.length > MAX_IDENTITY_BYTES {
+        true -> MEM_ERR_INVALID_POLICY,
+        false -> run_membership_worklist_with_scratch(st, allowed, topology, FRAME_TOPO, stack)
     }
 }
 
