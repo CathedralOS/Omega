@@ -8,6 +8,7 @@ use binary/leb128.omg as leb;
 use binary/memory_arena_and_validator.omg as mav;
 use binary/module_codec.omg as mc;
 use binary/validator_binary.omg as vb;
+use binary/validator_sections.omg as vs;
 use components/cabi_realloc.omg as cabi;
 use components/component_model.omg as cm;
 use components/component_validator.omg as cv;
@@ -1485,4 +1486,60 @@ public machine wasm_emit_merge_activation_claim_op(
     ensures result.count <= out_ops.length
 {
     |occ|::emit_merge_activation_claim_op(out_ops, start_cursor, spec)
+}
+
+public machine wasm_decode_type_section(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    state: |vs|::ModuleSectionState,
+    out_types: @mutable [|vs|::FuncTypeSpan],
+    out_val_types: @mutable [u8]
+) -> |vs|::SectionDecodeResult
+    requires end <= bytes.length && cursor <= end
+    ensures result.next_cursor <= end
+{
+    |vs|::decode_type_section(bytes, cursor, end, state, out_types, out_val_types)
+}
+
+public machine wasm_validate_const_expr(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    expected_val_type: u8,
+    globals: @[|vs|::DecodedGlobal],
+    global_bound: u64,
+    total_funcs: u64
+) -> |vs|::SectionDecodeResult
+    requires end <= bytes.length && cursor <= end
+    ensures result.next_cursor <= end
+{
+    |vs|::validate_const_expr(bytes, cursor, end, expected_val_type, globals, global_bound, total_funcs)
+}
+
+public machine wasm_decode_export_section(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    state: |vs|::ModuleSectionState,
+    seen_spans: @mutable [|vs|::ExportNameSpan]
+) -> |vs|::SectionDecodeResult
+    requires end <= bytes.length && cursor <= end
+    ensures result.next_cursor <= end
+{
+    |vs|::decode_export_section(bytes, cursor, end, state, seen_spans)
+}
+
+public machine wasm_decode_data_section(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    state: |vs|::ModuleSectionState,
+    expect_memory64: bool,
+    globals: @[|vs|::DecodedGlobal]
+) -> |vs|::SectionDecodeResult
+    requires end <= bytes.length && cursor <= end
+    ensures result.next_cursor <= end
+{
+    |vs|::decode_data_section(bytes, cursor, end, state, expect_memory64, globals)
 }

@@ -1,0 +1,201 @@
+use binary/validator_sections.omg as vs;
+use wasm_entrypoints.omg as entry;
+
+public data ValidatorSectionsTestBufs {
+    types: [|vs|::FuncTypeSpan; 8];
+    val_types: [u8; 16];
+    imp_funcs: [u32; 8];
+    def_funcs: [u32; 8];
+    globals: [|vs|::DecodedGlobal; 8];
+    exports: [|vs|::ExportNameSpan; 8];
+}
+
+public data ValidatorSectionsTestFn = machine(bufs: @mutable ValidatorSectionsTestBufs) crashes? Trap;
+
+public machine with_validator_sections_bufs<const Test: ValidatorSectionsTestFn>()
+    crashes? Trap
+{
+    mutable bufs: ValidatorSectionsTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait WasmValidatorSectionsTests {
+    machine run(
+        bufs: @mutable ValidatorSectionsTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wasm_validator_type_import_func_table_mem_sections(
+    bufs: @mutable ValidatorSectionsTestBufs
+)
+    satisfies WasmValidatorSectionsTests::run
+    crashes? Trap
+{
+    let st0: |vs|::ModuleSectionState = |vs|::empty_module_section_state();
+
+    // 1. Type section: 2 types: `() -> ()` and `(i32) -> (i64)`.
+    let type_sec: [u8; 9] = [2u8, 0x60u8, 0u8, 0u8, 0x60u8, 1u8, 0x7Fu8, 1u8, 0x7Eu8];
+    let r_type: |vs|::SectionDecodeResult = |entry|::wasm_decode_type_section(
+        @type_sec[..],
+        0u64,
+        9u64,
+        st0,
+        @mutable bufs.types[..],
+        @mutable bufs.val_types[..]
+    );
+    require_true(r_type.status == |vs|::SEC_OK && r_type.next_cursor == 9u64 && r_type.state.type_count == 2u64 && r_type.state.val_type_pool_len == 2u64);
+    require_true(bufs.types[1u64].param_count == 1u64 && bufs.types[1u64].result_count == 1u64 && bufs.val_types[0u64] == 0x7Fu8 && bufs.val_types[1u64] == 0x7Eu8);
+
+    // Malformed huge param count fails cleanly without OOM/buffer overflow.
+    let bad_type_sec: [u8; 7] = [1u8, 0x60u8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0x0Fu8];
+    let r_bad_type: |vs|::SectionDecodeResult = |entry|::wasm_decode_type_section(
+        @bad_type_sec[..],
+        0u64,
+        7u64,
+        st0,
+        @mutable bufs.types[..],
+        @mutable bufs.val_types[..]
+    );
+    require_true(r_bad_type.status == |vs|::SEC_ERR_COUNT_EXCEEDS_REMAINING);
+
+    // 2. Import section: 1 func import ("m"."f" -> type 1) + 1 immutable i32 global import ("m"."g").
+    let imp_sec: [u8; 14] = [
+        2u8,
+        1u8,
+        109u8,
+        1u8,
+        102u8,
+        0u8,
+        1u8,
+        1u8,
+        109u8,
+        1u8,
+        103u8,
+        3u8,
+        0x7Fu8,
+        0u8
+    ];
+    let r_imp: |vs|::SectionDecodeResult = |vs|::decode_import_section(
+        @imp_sec[..],
+        0u64,
+        14u64,
+        r_type.state,
+        @mutable bufs.imp_funcs[..],
+        @mutable bufs.globals[..]
+    );
+    require_true(r_imp.status == |vs|::SEC_OK && r_imp.state.imported_func_count == 1u64 && r_imp.state.imported_global_count == 1u64 && bufs.imp_funcs[0u64] == 1u32);
+
+    // 3. Function section: 1 defined func with type 0 (`() -> ()`).
+    let fn_sec: [u8; 2] = [1u8, 0u8];
+    let r_fn: |vs|::SectionDecodeResult = |vs|::decode_function_section(@fn_sec[..], 0u64, 2u64, r_imp.state, @mutable bufs.def_funcs[..]);
+    require_true(r_fn.status == |vs|::SEC_OK && r_fn.state.defined_func_count == 1u64 && bufs.def_funcs[0u64] == 0u32);
+
+    // 4. Table section (1 funcref table [1..4]) and Memory section (1 memory64 [1..16]).
+    let tbl_sec: [u8; 5] = [1u8, 0x70u8, 1u8, 1u8, 4u8];
+    let r_tbl: |vs|::SectionDecodeResult = |vs|::decode_table_section(@tbl_sec[..], 0u64, 5u64, r_fn.state);
+    require_true(r_tbl.status == |vs|::SEC_OK && r_tbl.state.table_count == 1u64);
+
+    let mem_sec: [u8; 4] = [1u8, 5u8, 1u8, 16u8];
+    let r_mem: |vs|::SectionDecodeResult = |vs|::decode_memory_section(@mem_sec[..], 0u64, 4u64, r_tbl.state);
+    require_true(r_mem.status == |vs|::SEC_OK && r_mem.state.memory_count == 1u64 && r_mem.state.memory0_is_memory64);
+
+    // Shared memory without max fails.
+    let bad_shared: [u8; 3] = [1u8, 2u8, 1u8];
+    require_true(|vs|::decode_memory_section(@bad_shared[..], 0u64, 3u64, st0).status == |vs|::SEC_ERR_SHARED_NO_MAX);
+
+    // Multiple linear memories fail.
+    let two_mems: [u8; 5] = [2u8, 0u8, 1u8, 0u8, 1u8];
+    require_true(|vs|::decode_memory_section(@two_mems[..], 0u64, 5u64, st0).status == |vs|::SEC_ERR_MULTI_MEMORY);
+}
+
+public machine test_wasm_validator_const_global_export_start_elem_data(
+    bufs: @mutable ValidatorSectionsTestBufs
+)
+    satisfies WasmValidatorSectionsTests::run
+    crashes? Trap
+{
+    let st0: |vs|::ModuleSectionState = |vs|::empty_module_section_state();
+    let type_sec: [u8; 9] = [2u8, 0x60u8, 0u8, 0u8, 0x60u8, 1u8, 0x7Fu8, 1u8, 0x7Eu8];
+    let r_type: |vs|::SectionDecodeResult = |entry|::wasm_decode_type_section(
+        @type_sec[..],
+        0u64,
+        9u64,
+        st0,
+        @mutable bufs.types[..],
+        @mutable bufs.val_types[..]
+    );
+    let imp_sec_eof: [u8; 7] = [1u8, 1u8, 109u8, 1u8, 103u8, 3u8, 0x7Fu8];
+    require_true(|vs|::decode_import_section(@imp_sec_eof[..], 0u64, 7u64, r_type.state, @mutable bufs.imp_funcs[..], @mutable bufs.globals[..]).status == |vs|::SEC_ERR_EOF);
+    let imp_sec_valid: [u8; 8] = [1u8, 1u8, 109u8, 1u8, 103u8, 3u8, 0x7Fu8, 0u8];
+    let r_imp: |vs|::SectionDecodeResult = |vs|::decode_import_section(
+        @imp_sec_valid[..],
+        0u64,
+        8u64,
+        r_type.state,
+        @mutable bufs.imp_funcs[..],
+        @mutable bufs.globals[..]
+    );
+    let fn_sec: [u8; 3] = [2u8, 0u8, 1u8];
+    let r_fn: |vs|::SectionDecodeResult = |vs|::decode_function_section(@fn_sec[..], 0u64, 3u64, r_imp.state, @mutable bufs.def_funcs[..]);
+    let tbl_sec: [u8; 4] = [1u8, 0x70u8, 0u8, 2u8];
+    let r_tbl: |vs|::SectionDecodeResult = |vs|::decode_table_section(@tbl_sec[..], 0u64, 4u64, r_fn.state);
+    let mem_sec: [u8; 3] = [1u8, 0u8, 1u8];
+    let r_mem: |vs|::SectionDecodeResult = |vs|::decode_memory_section(@mem_sec[..], 0u64, 3u64, r_tbl.state);
+
+    // 1. Global section: valid global initialized from imported global 0 (`global.get 0; end`).
+    let g_sec: [u8; 6] = [1u8, 0x7Fu8, 1u8, 0x23u8, 0u8, 0x0Bu8];
+    let r_glob: |vs|::SectionDecodeResult = |vs|::decode_global_section(@g_sec[..], 0u64, 6u64, r_mem.state, @mutable bufs.globals[..]);
+    require_true(r_glob.status == |vs|::SEC_OK && r_glob.state.global_count == 2u64);
+
+    // Hardened multi-value const_expr (`i32.const 1; f32.const 0.0; end`) must fail with SEC_ERR_CONST_EXTRA_VALUE.
+    let bad_const: [u8; 8] = [0x41u8, 1u8, 0x43u8, 0u8, 0u8, 0u8, 0u8, 0x0Bu8];
+    require_true(|entry|::wasm_validate_const_expr(@bad_const[..], 0u64, 8u64, |vs|::VALTYPE_F32, @bufs.globals[..], 1u64, 2u64).status == |vs|::SEC_ERR_CONST_EXTRA_VALUE);
+
+    // 2. Export section: 2 unique exports succeed; duplicate export name fails.
+    let exp_ok: [u8; 9] = [2u8, 1u8, 97u8, 0u8, 0u8, 1u8, 98u8, 2u8, 0u8];
+    require_true(|entry|::wasm_decode_export_section(@exp_ok[..], 0u64, 9u64, r_glob.state, @mutable bufs.exports[..]).status == |vs|::SEC_OK);
+    let exp_dup: [u8; 9] = [2u8, 1u8, 97u8, 0u8, 0u8, 1u8, 97u8, 2u8, 0u8];
+    require_true(|entry|::wasm_decode_export_section(@exp_dup[..], 0u64, 9u64, r_glob.state, @mutable bufs.exports[..]).status == |vs|::SEC_ERR_DUPLICATE_EXPORT);
+
+    // 3. Start section: func 0 `() -> ()` succeeds; func 1 `(i32) -> (i64)` fails.
+    let start_ok: [u8; 1] = [0u8];
+    require_true(|vs|::decode_start_section(@start_ok[..], 0u64, 1u64, r_glob.state, @bufs.types[..], @bufs.imp_funcs[..], @bufs.def_funcs[..]).status == |vs|::SEC_OK);
+    let start_bad: [u8; 1] = [1u8];
+    require_true(|vs|::decode_start_section(@start_bad[..], 0u64, 1u64, r_glob.state, @bufs.types[..], @bufs.imp_funcs[..], @bufs.def_funcs[..]).status == |vs|::SEC_ERR_BAD_START_SIG);
+
+    // 4. Element section (mode 0, offset i32.const 0, 2 funcs [0, 1]) and Data section (active mode 0 + passive mode 1).
+    let elem_sec: [u8; 8] = [1u8, 0u8, 0x41u8, 0u8, 0x0Bu8, 2u8, 0u8, 1u8];
+    let r_elem: |vs|::SectionDecodeResult = |vs|::decode_element_section(@elem_sec[..], 0u64, 8u64, r_glob.state, @bufs.globals[..]);
+    require_true(r_elem.status == |vs|::SEC_OK && r_elem.next_cursor == 8u64);
+
+    let data_sec: [u8; 12] = [
+        2u8,
+        0u8,
+        0x41u8,
+        0u8,
+        0x0Bu8,
+        2u8,
+        65u8,
+        66u8,
+        1u8,
+        2u8,
+        67u8,
+        68u8
+    ];
+    let r_data: |vs|::SectionDecodeResult = |entry|::wasm_decode_data_section(@data_sec[..], 0u64, 12u64, r_elem.state, false, @bufs.globals[..]);
+    require_true(r_data.status == |vs|::SEC_OK && r_data.next_cursor == 12u64 && r_data.state.data_segments_seen == 2u32);
+}
