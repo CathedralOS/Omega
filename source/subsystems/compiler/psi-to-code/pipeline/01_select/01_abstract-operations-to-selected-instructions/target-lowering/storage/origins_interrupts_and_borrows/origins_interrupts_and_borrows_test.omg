@@ -225,3 +225,70 @@ public machine test_aggregate_borrows_concat_and_selected_calls()
     require_true(|oib|::validate_retain_selected_origin(1u64, true, true, |oib|::ORIGIN_AUTHORED) == |oib|::ERR_OK);
     require_true(|oib|::validate_retain_selected_origin(1u64, true, true, |oib|::ORIGIN_INSTALLED_PROVIDER) == |oib|::ERR_ORIGIN_RETAIN_MISMATCH);
 }
+
+public machine test_presorted_bsearch_and_fail_closed()
+    satisfies OriginsInterruptsAndBorrowsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Sorted boundary decls (positive) + duplicate boundary refusal + unsorted refusal.
+    mutable decls: [|oib|::BoundaryDeclRow; 3] = [
+        |oib|::BoundaryDeclRow { boundary_id: 10u64, is_qualified_scalar: true, expected_exec_op: 7u64 },
+        |oib|::BoundaryDeclRow { boundary_id: 20u64, is_qualified_scalar: false, expected_exec_op: 0u64 },
+        |oib|::BoundaryDeclRow { boundary_id: 30u64, is_qualified_scalar: true, expected_exec_op: 9u64 }
+    ];
+    let ops: [|oib|::FloatOpRow; 2] = [
+        |oib|::FloatOpRow { boundary_id: 30u64, realization_op: 9u64, execution_op: 9u64 },
+        |oib|::FloatOpRow { boundary_id: 10u64, realization_op: 7u64, execution_op: 7u64 }
+    ];
+    require_true(|oib|::validate_qualified_numeric_ops_presorted(@ops[..], @decls[..]) == |oib|::ERR_OK);
+    require_true(|oib|::validate_qualified_numeric_ops(@ops[..], @decls[..]) == |oib|::ERR_OK);
+
+    // Duplicate matched boundary_id in sorted slice must refuse uniqueness.
+    decls[1u64] = |oib|::BoundaryDeclRow { boundary_id: 10u64, is_qualified_scalar: true, expected_exec_op: 7u64 };
+    require_true(|oib|::validate_qualified_numeric_ops_presorted(@ops[..], @decls[..]) == |oib|::ERR_CUSTODY);
+    require_true(|oib|::validate_qualified_numeric_ops(@ops[..], @decls[..]) == |oib|::ERR_CUSTODY);
+
+    // Unsorted decls: presorted entry point fails closed; general entry point falls back to linear scan.
+    decls[0u64] = |oib|::BoundaryDeclRow { boundary_id: 30u64, is_qualified_scalar: true, expected_exec_op: 9u64 };
+    decls[1u64] = |oib|::BoundaryDeclRow { boundary_id: 10u64, is_qualified_scalar: true, expected_exec_op: 7u64 };
+    decls[2u64] = |oib|::BoundaryDeclRow { boundary_id: 20u64, is_qualified_scalar: false, expected_exec_op: 0u64 };
+    require_true(|oib|::validate_qualified_numeric_ops_presorted(@ops[..], @decls[..]) == |oib|::ERR_CUSTODY);
+    require_true(|oib|::validate_qualified_numeric_ops(@ops[..], @decls[..]) == |oib|::ERR_OK);
+
+    // Sorted interrupt scopes (positive) + duplicate scope refusal + unsorted refusal.
+    mutable scopes: [|oib|::AdmittedScopeRow; 3] = [
+        |oib|::AdmittedScopeRow { machine: 1u64, operation: 2u64, boundary_id: 50u64, validator_callee: 100u64, work_callee: 200u64 },
+        |oib|::AdmittedScopeRow { machine: 1u64, operation: 5u64, boundary_id: 51u64, validator_callee: 101u64, work_callee: 201u64 },
+        |oib|::AdmittedScopeRow { machine: 2u64, operation: 1u64, boundary_id: 52u64, validator_callee: 102u64, work_callee: 202u64 }
+    ];
+    let iops: [|oib|::InterruptOpRow; 1] = [
+        |oib|::InterruptOpRow {
+            op_kind: |oib|::OP_INSTALL_STATIC_INTERRUPT,
+            machine: 1u64,
+            psi_operation: 5u64,
+            boundary_id: 51u64,
+            helper_valid: true,
+            call0_role: |oib|::ROLE_VALIDATE,
+            call0_callee: 101u64,
+            call1_role: |oib|::ROLE_WORK,
+            call1_callee: 201u64,
+            args_match_scope: true,
+            decl_is_install: true
+        }
+    ];
+    require_true(|oib|::authorize_interrupt_target_presorted(99u64, 99u64, @iops[..], @scopes[..]) == |oib|::ERR_OK);
+    require_true(|oib|::authorize_interrupt_target(99u64, 99u64, @iops[..], @scopes[..]) == |oib|::ERR_OK);
+
+    // Duplicate matched (machine, operation) refuses uniqueness.
+    scopes[0u64] = |oib|::AdmittedScopeRow { machine: 1u64, operation: 5u64, boundary_id: 51u64, validator_callee: 101u64, work_callee: 201u64 };
+    require_true(|oib|::authorize_interrupt_target_presorted(99u64, 99u64, @iops[..], @scopes[..]) == |oib|::ERR_INTERRUPT_SCOPE_NON_UNIQUE);
+    require_true(|oib|::authorize_interrupt_target(99u64, 99u64, @iops[..], @scopes[..]) == |oib|::ERR_INTERRUPT_SCOPE_NON_UNIQUE);
+
+    // Unsorted scopes: presorted fails closed; general falls back to linear scan.
+    scopes[0u64] = |oib|::AdmittedScopeRow { machine: 2u64, operation: 1u64, boundary_id: 52u64, validator_callee: 102u64, work_callee: 202u64 };
+    scopes[1u64] = |oib|::AdmittedScopeRow { machine: 1u64, operation: 5u64, boundary_id: 51u64, validator_callee: 101u64, work_callee: 201u64 };
+    scopes[2u64] = |oib|::AdmittedScopeRow { machine: 1u64, operation: 2u64, boundary_id: 50u64, validator_callee: 100u64, work_callee: 200u64 };
+    require_true(|oib|::authorize_interrupt_target_presorted(99u64, 99u64, @iops[..], @scopes[..]) == |oib|::ERR_INTERRUPT_SCOPE_NON_UNIQUE);
+    require_true(|oib|::authorize_interrupt_target(99u64, 99u64, @iops[..], @scopes[..]) == |oib|::ERR_OK);
+}

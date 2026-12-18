@@ -148,15 +148,139 @@ machine validate_float_ops_loop(
     }
 }
 
+machine decls_nondecreasing_loop(
+    decls: @[BoundaryDeclRow],
+    idx: u64
+) -> bool
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    transition idx < decls.length {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> decls_nondecreasing_loop(decls, idx + 1u64),
+                false ->
+                    match decls[idx].boundary_id < decls[idx - 1u64].boundary_id {
+                        true -> false,
+                        false -> decls_nondecreasing_loop(decls, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine bsearch_decl_lower_bound(
+    decls: @[BoundaryDeclRow],
+    id: u64,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= decls.length && len <= decls.length - lo
+    terminates by len
+{
+    transition len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= decls.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match decls[mid].boundary_id < id {
+                        true -> bsearch_decl_lower_bound(decls, id, mid + 1u64, len - half - 1u64),
+                        false -> bsearch_decl_lower_bound(decls, id, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_unique_decl(
+    decls: @[BoundaryDeclRow],
+    id: u64
+) -> UniqueDeclLookup {
+    let pos: u64 = bsearch_decl_lower_bound(decls, id, 0u64, decls.length);
+    match pos < decls.length {
+        false -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
+        true ->
+            match decls[pos].boundary_id == id {
+                false -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
+                true -> {
+                    let has_dup: bool = match pos < decls.length - 1u64 {
+                        true -> decls[pos + 1u64].boundary_id == id,
+                        false -> false
+                    };
+                    match has_dup {
+                        true -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
+                        false -> UniqueDeclLookup { found_unique: true, idx: pos }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_float_ops_presorted_loop(
+    ops: @[FloatOpRow],
+    decls: @[BoundaryDeclRow],
+    idx: u64
+) -> u8
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    transition idx < ops.length {
+        false -> ERR_OK,
+        true -> {
+            let op: FloatOpRow = ops[idx];
+            let lk: UniqueDeclLookup = bsearch_unique_decl(decls, op.boundary_id);
+            match !lk.found_unique || lk.idx >= decls.length {
+                true -> ERR_CUSTODY,
+                _ -> {
+                    let d: BoundaryDeclRow = decls[lk.idx];
+                    match d.is_qualified_scalar {
+                        true ->
+                            match op.realization_op == d.expected_exec_op && op.execution_op == d.expected_exec_op {
+                                true -> validate_float_ops_presorted_loop(ops, decls, idx + 1u64),
+                                _ -> ERR_CUSTODY
+                            },
+                        _ -> validate_float_ops_presorted_loop(ops, decls, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `call_origin.rs::validate_qualified_numeric_executions` with O(1)
-// empty fast path when no float ops are consumed.
+// empty fast path when no float ops are consumed and O(D + O log D) binary
+// search when `decls` is already sorted by `boundary_id`.
 public machine validate_qualified_numeric_ops(
     ops: @[FloatOpRow],
     decls: @[BoundaryDeclRow]
 ) -> u8 {
     match ops.length == 0u64 {
         true -> ERR_OK,
-        _ -> validate_float_ops_loop(ops, decls, 0u64)
+        _ ->
+            match decls.length <= 1u64 || decls_nondecreasing_loop(decls, 1u64) {
+                true -> validate_float_ops_presorted_loop(ops, decls, 0u64),
+                false -> validate_float_ops_loop(ops, decls, 0u64)
+            }
+    }
+}
+
+// Fail-closed O(D + O log D) entry point requiring `sorted_decls` in
+// non-decreasing `boundary_id` order.
+public machine validate_qualified_numeric_ops_presorted(
+    ops: @[FloatOpRow],
+    sorted_decls: @[BoundaryDeclRow]
+) -> u8 {
+    match sorted_decls.length > 1u64 && !decls_nondecreasing_loop(sorted_decls, 1u64) {
+        true -> ERR_CUSTODY,
+        false ->
+            match ops.length == 0u64 {
+                true -> ERR_OK,
+                _ -> validate_float_ops_presorted_loop(ops, sorted_decls, 0u64)
+            }
     }
 }
 
@@ -293,6 +417,124 @@ machine authorize_interrupt_ops_loop(
     }
 }
 
+machine scope_key_lt(
+    a_machine: u64,
+    a_op: u64,
+    b_machine: u64,
+    b_op: u64
+) -> bool {
+    a_machine < b_machine || (a_machine == b_machine && a_op < b_op)
+}
+
+machine scopes_nondecreasing_loop(
+    scopes: @[AdmittedScopeRow],
+    idx: u64
+) -> bool
+    requires idx <= scopes.length
+    terminates by scopes.length - idx
+{
+    transition idx < scopes.length {
+        false -> true,
+        true ->
+            match idx > 0u64 && scope_key_lt(scopes[idx].machine, scopes[idx].operation, scopes[idx - 1u64].machine, scopes[idx - 1u64].operation) {
+                true -> false,
+                false -> scopes_nondecreasing_loop(scopes, idx + 1u64)
+            }
+    }
+}
+
+machine bsearch_scope_lower_bound(
+    scopes: @[AdmittedScopeRow],
+    machine_id: u64,
+    op_id: u64,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= scopes.length && len <= scopes.length - lo
+    terminates by len
+{
+    transition len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half <= scopes.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match scope_key_lt(scopes[mid].machine, scopes[mid].operation, machine_id, op_id) {
+                        true -> bsearch_scope_lower_bound(scopes, machine_id, op_id, mid + 1u64, len - half - 1u64),
+                        false -> bsearch_scope_lower_bound(scopes, machine_id, op_id, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_unique_scope(
+    scopes: @[AdmittedScopeRow],
+    machine_id: u64,
+    op_id: u64
+) -> UniqueDeclLookup {
+    let pos: u64 = bsearch_scope_lower_bound(scopes, machine_id, op_id, 0u64, scopes.length);
+    match pos < scopes.length {
+        false -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
+        true ->
+            match scopes[pos].machine == machine_id && scopes[pos].operation == op_id {
+                false -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
+                true -> {
+                    let has_dup: bool = match pos < scopes.length - 1u64 {
+                        true -> scopes[pos + 1u64].machine == machine_id && scopes[pos + 1u64].operation == op_id,
+                        false -> false
+                    };
+                    match has_dup {
+                        true -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
+                        false -> UniqueDeclLookup { found_unique: true, idx: pos }
+                    }
+                }
+            }
+    }
+}
+
+machine authorize_interrupt_ops_presorted_loop(
+    ops: @[InterruptOpRow],
+    scopes: @[AdmittedScopeRow],
+    idx: u64
+) -> u8
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    transition idx < ops.length {
+        false -> ERR_OK,
+        true -> {
+            let row: InterruptOpRow = ops[idx];
+            match row.op_kind {
+                0u8 -> authorize_interrupt_ops_presorted_loop(ops, scopes, idx + 1u64),
+                1u8 ->
+                    match row.helper_valid {
+                        true -> authorize_interrupt_ops_presorted_loop(ops, scopes, idx + 1u64),
+                        _ -> ERR_INTERRUPT_HELPER_INVALID
+                    },
+                2u8 -> {
+                    let lk: UniqueDeclLookup = bsearch_unique_scope(scopes, row.machine, row.psi_operation);
+                    match !lk.found_unique || lk.idx >= scopes.length {
+                        true -> ERR_INTERRUPT_SCOPE_NON_UNIQUE,
+                        _ -> {
+                            let s: AdmittedScopeRow = scopes[lk.idx];
+                            match (s.boundary_id == row.boundary_id && row.args_match_scope && row.call0_role == ROLE_VALIDATE && row.call0_callee == s.validator_callee
+                                    && row.call1_role == ROLE_WORK && row.call1_callee == s.work_callee && row.decl_is_install) {
+                                true -> authorize_interrupt_ops_presorted_loop(ops, scopes, idx + 1u64),
+                                _ -> ERR_INTERRUPT_ROLES_MISMATCH
+                            }
+                        }
+                    }
+                },
+                _ -> ERR_INTERRUPT_HELPER_INVALID
+            }
+        }
+    }
+}
+
 public machine authorize_interrupt_target(
     cohort_psi: u64,
     target_psi: u64,
@@ -301,7 +543,29 @@ public machine authorize_interrupt_target(
 ) -> u8 {
     match cohort_psi != target_psi {
         true -> ERR_INTERRUPT_PSI_MISMATCH,
-        _ -> authorize_interrupt_ops_loop(ops, scopes, 0u64)
+        _ ->
+            match scopes.length <= 1u64 || scopes_nondecreasing_loop(scopes, 1u64) {
+                true -> authorize_interrupt_ops_presorted_loop(ops, scopes, 0u64),
+                false -> authorize_interrupt_ops_loop(ops, scopes, 0u64)
+            }
+    }
+}
+
+// Fail-closed O(S + O log S) entry point requiring `sorted_scopes` in
+// non-decreasing `(machine, operation)` order.
+public machine authorize_interrupt_target_presorted(
+    cohort_psi: u64,
+    target_psi: u64,
+    ops: @[InterruptOpRow],
+    sorted_scopes: @[AdmittedScopeRow]
+) -> u8 {
+    match sorted_scopes.length > 1u64 && !scopes_nondecreasing_loop(sorted_scopes, 1u64) {
+        true -> ERR_INTERRUPT_SCOPE_NON_UNIQUE,
+        false ->
+            match cohort_psi != target_psi {
+                true -> ERR_INTERRUPT_PSI_MISMATCH,
+                _ -> authorize_interrupt_ops_presorted_loop(ops, sorted_scopes, 0u64)
+            }
     }
 }
 
