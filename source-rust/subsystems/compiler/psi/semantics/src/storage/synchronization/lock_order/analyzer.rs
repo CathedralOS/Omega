@@ -114,6 +114,97 @@ impl transfer::BlockHeldStore for BlockHeldBuckets {
     }
 }
 
+/// Flat 2-allocation storage replacing `Vec<Option<Vec<T>>>` for monotone
+/// shrinking (intersection) per-block lattices.
+///
+/// Uninitialized blocks carry sentinel range `(BUCKET_EMPTY, BUCKET_EMPTY)`.
+/// Initialized empty blocks carry `(0, 0)` with zero pool entries. Subsequent
+/// intersections compact `&mut pool[start..end]` in-place while preserving order.
+struct BlockOptSliceTable<T> {
+    ranges: Vec<(u32, u32)>,
+    pool: Vec<T>,
+}
+
+impl<T: Clone> BlockOptSliceTable<T> {
+    const UNSET: (u32, u32) = (BUCKET_EMPTY, BUCKET_EMPTY);
+
+    fn new(block_count: usize) -> Self {
+        Self {
+            ranges: vec![Self::UNSET; block_count],
+            pool: Vec::new(),
+        }
+    }
+
+    fn init_empty(&mut self, block: usize) {
+        self.ranges[block] = (0, 0);
+    }
+
+    fn clone_into(&self, block: usize, out: &mut Vec<T>) {
+        out.clear();
+        let (start, end) = self.ranges[block];
+        if start < end && start != BUCKET_EMPTY {
+            out.extend_from_slice(&self.pool[start as usize..end as usize]);
+        }
+    }
+
+    fn set_or_retain<F>(&mut self, block: usize, incoming: &[T], mut retain_fn: F) -> bool
+    where
+        F: FnMut(&mut T, &mut bool) -> bool,
+    {
+        let (start, end) = self.ranges[block];
+        if start == BUCKET_EMPTY {
+            if incoming.is_empty() {
+                self.ranges[block] = (0, 0);
+            } else {
+                let pool_start =
+                    u32::try_from(self.pool.len()).expect("block lattice pool fits in u32");
+                self.pool.extend_from_slice(incoming);
+                let pool_end =
+                    u32::try_from(self.pool.len()).expect("block lattice pool fits in u32");
+                self.ranges[block] = (pool_start, pool_end);
+            }
+            return true;
+        }
+        let s = start as usize;
+        let e = end as usize;
+        let mut write = s;
+        let mut mutated = false;
+        for read in s..e {
+            if retain_fn(&mut self.pool[read], &mut mutated) {
+                if write != read {
+                    self.pool.swap(write, read);
+                }
+                write += 1;
+            }
+        }
+        self.ranges[block] = (start, write as u32);
+        mutated || write != e
+    }
+}
+
+impl transfer::BlockStoresTable for BlockOptSliceTable<(LockResource, Scalar)> {
+    fn intersect_store_entries(
+        &mut self,
+        block: usize,
+        incoming: &[(LockResource, Scalar)],
+    ) -> bool {
+        if incoming.is_empty() && self.ranges[block].0 != BUCKET_EMPTY {
+            let (start, end) = self.ranges[block];
+            self.ranges[block] = (0, 0);
+            return start < end;
+        }
+        let mut src_cursor = 0usize;
+        self.set_or_retain(block, incoming, |entry, _| {
+            while src_cursor < incoming.len() && incoming[src_cursor].0 < entry.0 {
+                src_cursor += 1;
+            }
+            incoming
+                .get(src_cursor)
+                .is_some_and(|(r, val)| *r == entry.0 && *val == entry.1)
+        })
+    }
+}
+
 pub(super) struct ObservedSpinState {
     observed_atomics: Option<Vec<LockSubject>>,
     cycle_wait_atomics: Option<Vec<LockSubject>>,
@@ -602,18 +693,21 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         }
 
         let mut block_held = BlockHeldBuckets::new(block_count);
-        let mut block_stores: Vec<Option<Vec<(LockResource, Scalar)>>> = vec![None; block_count];
+        let mut block_stores: BlockOptSliceTable<(LockResource, Scalar)> =
+            BlockOptSliceTable::new(block_count);
         let mut block_mask: Vec<Option<MaskState>> = vec![None; block_count];
         let mut block_places: Vec<Facts<PlaceId, LockBinding>> =
             vec![Facts::default(); block_count];
         let mut block_event_ranges: Vec<(u32, u32)> = vec![(0u32, 0u32); block_count];
         let mut block_event_pool: Vec<Option<ProtocolEvent<LockResource>>> = Vec::new();
-        let mut block_async_backed: Vec<Option<Vec<AsyncBackedField<LockResource>>>> =
-            vec![None; block_count];
-        let mut block_guaranteed_writes: Vec<Option<Vec<LockResource>>> = vec![None; block_count];
-        let mut block_path_writes: Vec<Option<Vec<LockResource>>> = vec![None; block_count];
-        let mut block_guaranteed_write_effects: Vec<Option<Vec<(LockResource, WriteEffect)>>> =
-            vec![None; block_count];
+        let mut block_async_backed: BlockOptSliceTable<AsyncBackedField<LockResource>> =
+            BlockOptSliceTable::new(block_count);
+        let mut block_guaranteed_writes: BlockOptSliceTable<LockResource> =
+            BlockOptSliceTable::new(block_count);
+        let mut block_path_writes: BlockOptSliceTable<LockResource> =
+            BlockOptSliceTable::new(block_count);
+        let mut block_guaranteed_write_effects: BlockOptSliceTable<(LockResource, WriteEffect)> =
+            BlockOptSliceTable::new(block_count);
         let mut block_incoming_predicate: Vec<
             Option<Option<(LockResource, ValuePredicate, bool)>>,
         > = vec![None; block_count];
@@ -624,13 +718,13 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         // its own enable effect on every returning path, so entry starts with
         // `saw_must_unmasked = Some(false)` (`BLOCK_SAW_UNMASKED_SET` without `VAL`).
         block_flags[entry_idx] |= BLOCK_REACHABLE | BLOCK_SAW_UNMASKED_SET | BLOCK_IN_QUEUE;
-        block_stores[entry_idx] = Some(Vec::new());
+        block_stores.init_empty(entry_idx);
         block_mask[entry_idx] = Some(entry_mask);
         block_places[entry_idx] = entry_places;
-        block_async_backed[entry_idx] = Some(Vec::new());
-        block_guaranteed_writes[entry_idx] = Some(Vec::new());
-        block_path_writes[entry_idx] = Some(Vec::new());
-        block_guaranteed_write_effects[entry_idx] = Some(Vec::new());
+        block_async_backed.init_empty(entry_idx);
+        block_guaranteed_writes.init_empty(entry_idx);
+        block_path_writes.init_empty(entry_idx);
+        block_guaranteed_write_effects.init_empty(entry_idx);
         block_incoming_predicate[entry_idx] = Some(None);
 
         let mut worklist: Vec<u32> = vec![entry_idx as u32];
@@ -721,6 +815,11 @@ impl<'m, 'b> Analyzer<'m, 'b> {
         let mut block_worker_pool: Vec<Option<PreparedWorker>> = Vec::new();
         let mut prepared_workers_scratch: Vec<PreparedWorker> = Vec::new();
         let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
+        let mut def_stores: Vec<(LockResource, Scalar)> = Vec::new();
+        let mut async_backed: Vec<AsyncBackedField<LockResource>> = Vec::new();
+        let mut guaranteed_writes: Vec<LockResource> = Vec::new();
+        let mut path_writes: Vec<LockResource> = Vec::new();
+        let mut guaranteed_write_effects: Vec<(LockResource, WriteEffect)> = Vec::new();
 
         while let Some(b_idx) = worklist.pop() {
             let b_idx = b_idx as usize;
@@ -729,15 +828,13 @@ impl<'m, 'b> Analyzer<'m, 'b> {
             let prepared_workers = &mut prepared_workers_scratch;
             prepared_workers.clear();
             let mut held = block_held.sorted_entries(b_idx);
-            let mut def_stores = block_stores[b_idx].clone().unwrap_or_default();
+            block_stores.clone_into(b_idx, &mut def_stores);
             let mut mask = block_mask[b_idx].unwrap_or(entry_mask);
             let mut places = block_places[b_idx].clone();
-            let mut async_backed = block_async_backed[b_idx].clone().unwrap_or_default();
-            let mut guaranteed_writes = block_guaranteed_writes[b_idx].clone().unwrap_or_default();
-            let mut path_writes = block_path_writes[b_idx].clone().unwrap_or_default();
-            let mut guaranteed_write_effects = block_guaranteed_write_effects[b_idx]
-                .clone()
-                .unwrap_or_default();
+            block_async_backed.clone_into(b_idx, &mut async_backed);
+            block_guaranteed_writes.clone_into(b_idx, &mut guaranteed_writes);
+            block_path_writes.clone_into(b_idx, &mut path_writes);
+            block_guaranteed_write_effects.clone_into(b_idx, &mut guaranteed_write_effects);
             let mut saw_must_unmasked = mask == MaskState::Unmasked;
             let mut saw_must_unmasked_path = (block_flags[b_idx]
                 & (BLOCK_SAW_UNMASKED_SET | BLOCK_SAW_UNMASKED_VAL))
@@ -1776,19 +1873,58 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                                 }
                             }
                         }
-                        let async_changed = intersect_async_backed(
-                            &mut block_async_backed[successor],
+                        let async_changed = block_async_backed.set_or_retain(
+                            successor,
                             &async_backed,
+                            |entry, mutated| {
+                                let Some(inc) =
+                                    async_backed.iter().find(|e| e.mutated == entry.mutated)
+                                else {
+                                    return false;
+                                };
+                                match (&mut entry.blocked_on, &inc.blocked_on) {
+                                    (None, None) | (Some(_), None) => {}
+                                    (None, Some(w)) => {
+                                        entry.blocked_on = Some(w.clone());
+                                        *mutated = true;
+                                    }
+                                    (Some(a), Some(b)) => {
+                                        let before = a.len();
+                                        a.retain(|w| b.contains(w));
+                                        if a.len() != before {
+                                            *mutated = true;
+                                        }
+                                    }
+                                }
+                                true
+                            },
                         );
-                        let written_changed = intersect_resources(
-                            &mut block_guaranteed_writes[successor],
+                        let written_changed = block_guaranteed_writes.set_or_retain(
+                            successor,
                             &guaranteed_writes,
+                            |r, _| guaranteed_writes.contains(r),
                         );
                         let path_written_changed =
-                            intersect_resources(&mut block_path_writes[successor], &path_writes);
-                        let enabling_changed = intersect_write_effects(
-                            &mut block_guaranteed_write_effects[successor],
+                            block_path_writes.set_or_retain(successor, &path_writes, |r, _| {
+                                path_writes.contains(r)
+                            });
+                        let enabling_changed = block_guaranteed_write_effects.set_or_retain(
+                            successor,
                             &guaranteed_write_effects,
+                            |(res, eff), mutated| {
+                                if let Some((_, inc_eff)) =
+                                    guaranteed_write_effects.iter().find(|(r, _)| r == res)
+                                {
+                                    let next = eff.meet(*inc_eff);
+                                    if next != *eff {
+                                        *eff = next;
+                                        *mutated = true;
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
                         );
                         let edge_incoming_pred: Option<(LockResource, ValuePredicate, bool)> =
                             match &block.terminator {
@@ -2656,5 +2792,39 @@ mod bucket_tests {
 
         assert_eq!(buckets.sorted_entries(1), vec![(r0, cond), (r2, cond)]);
         assert!(buckets.sorted_entries(2).is_empty());
+    }
+
+    #[test]
+    fn block_opt_slice_table_initializes_shrinks_in_place_and_preserves_order() {
+        let mut table: BlockOptSliceTable<u32> = BlockOptSliceTable::new(3);
+        let mut scratch = Vec::new();
+        table.clone_into(0, &mut scratch);
+        assert!(scratch.is_empty());
+
+        table.init_empty(0);
+        assert!(!table.set_or_retain(0, &[10, 20], |_, _| false));
+
+        assert!(table.set_or_retain(1, &[10, 20, 30, 40], |_, _| true));
+        table.clone_into(1, &mut scratch);
+        assert_eq!(scratch, vec![10, 20, 30, 40]);
+
+        // Retain only 10, 30, 40 in-place: order preserved, changed == true.
+        assert!(table.set_or_retain(1, &[10, 30, 40], |x, _| *x != 20));
+        table.clone_into(1, &mut scratch);
+        assert_eq!(scratch, vec![10, 30, 40]);
+
+        // Retaining same set again: changed == false.
+        assert!(!table.set_or_retain(1, &[10, 30, 40], |x, _| *x != 20));
+
+        // Mutating an element in-place without dropping reports changed == true.
+        assert!(table.set_or_retain(1, &[], |x, mutated| {
+            if *x == 30 {
+                *x = 35;
+                *mutated = true;
+            }
+            true
+        }));
+        table.clone_into(1, &mut scratch);
+        assert_eq!(scratch, vec![10, 35, 40]);
     }
 }

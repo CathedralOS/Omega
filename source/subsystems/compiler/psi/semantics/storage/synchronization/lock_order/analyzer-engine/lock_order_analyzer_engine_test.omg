@@ -145,3 +145,62 @@ public machine test_flat_u32_incoming_edges_block_held_and_worker_ranges()
     let bad_r: |loae|::BlockWorkerRange = |loae|::commit_block_worker_range(15u64, 3u64, 16u64);
     assert_true(!|loae|::block_worker_range_has_entries(bad_r));
 }
+
+public machine test_block_opt_slice_table_intersect_and_fail_closed()
+    satisfies LockOrderAnalyzerEngineTests::run
+    crashes? Trap
+{
+    mutable ranges: [|loae|::BlockOptSliceRange; 3] = [
+        |loae|::opt_slice_unset(),
+        |loae|::opt_slice_unset(),
+        |loae|::opt_slice_unset()
+    ];
+    mutable pool: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    assert_true(|loae|::opt_slice_init_empty(@mutable ranges[..], 0u64));
+    assert_true(!|loae|::opt_slice_init_empty(@mutable ranges[..], 9u64));
+
+    let inc0: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
+    let r0: |loae|::OptSliceIntersectOutcome = |loae|::opt_slice_intersect_u32(@mutable ranges[..], @mutable pool[..], 0u64, 0u64, @inc0[..], 4u64);
+    assert_true(r0.ok && !r0.changed && r0.next_pool_len == 0u64);
+
+    // Block 1 unset -> copies [10, 20, 30, 40] into pool[0..4].
+    let r1: |loae|::OptSliceIntersectOutcome = |loae|::opt_slice_intersect_u32(@mutable ranges[..], @mutable pool[..], r0.next_pool_len, 1u64, @inc0[..], 4u64);
+    assert_true(r1.ok && r1.changed && r1.next_pool_len == 4u64);
+    assert_true(ranges[1].start == 0u32 && ranges[1].end == 4u32);
+
+    // Intersect with [10, 30, 40] compacts in-place preserving order without growing pool.
+    let inc1: [u32; 3] = [10u32, 30u32, 40u32];
+    let r2: |loae|::OptSliceIntersectOutcome = |loae|::opt_slice_intersect_u32(@mutable ranges[..], @mutable pool[..], r1.next_pool_len, 1u64, @inc1[..], 3u64);
+    assert_true(r2.ok && r2.changed && r2.next_pool_len == 4u64);
+    assert_true(ranges[1].start == 0u32 && ranges[1].end == 3u32);
+    assert_true(pool[0] == 10u32 && pool[1] == 30u32 && pool[2] == 40u32);
+
+    // Re-intersecting same set is a fixed point (changed == false).
+    let r3: |loae|::OptSliceIntersectOutcome = |loae|::opt_slice_intersect_u32(@mutable ranges[..], @mutable pool[..], r2.next_pool_len, 1u64, @inc1[..], 3u64);
+    assert_true(r3.ok && !r3.changed && r3.next_pool_len == 4u64);
+
+    // Intersecting with empty clears range in O(1) and reports changed == true.
+    let r4: |loae|::OptSliceIntersectOutcome = |loae|::opt_slice_intersect_u32(@mutable ranges[..], @mutable pool[..], r3.next_pool_len, 1u64, @inc1[..], 0u64);
+    assert_true(r4.ok && r4.changed && ranges[1].start == 0u32 && ranges[1].end == 0u32);
+
+    // Fail-closed twins: pool overflow on unset block 2 and out-of-range block index.
+    let bad_cap: |loae|::OptSliceIntersectOutcome = |loae|::opt_slice_intersect_u32(
+        @mutable ranges[..],
+        @mutable pool[..],
+        r4.next_pool_len,
+        2u64,
+        @inc0[..],
+        4u64
+    );
+    assert_true(!bad_cap.ok && bad_cap.next_pool_len == 4u64);
+    let bad_blk: |loae|::OptSliceIntersectOutcome = |loae|::opt_slice_intersect_u32(
+        @mutable ranges[..],
+        @mutable pool[..],
+        r4.next_pool_len,
+        8u64,
+        @inc1[..],
+        1u64
+    );
+    assert_true(!bad_blk.ok);
+}

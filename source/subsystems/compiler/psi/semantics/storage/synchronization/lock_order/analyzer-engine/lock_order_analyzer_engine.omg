@@ -334,3 +334,167 @@ public machine block_worker_range_has_entries(
 ) -> bool {
     range.start < range.end
 }
+
+// ---------------------------------------------------------------------------
+// Flat 2-allocation monotone-shrinking block slice table
+// (1:1 with `analyzer.rs::BlockOptSliceTable`)
+// ---------------------------------------------------------------------------
+
+public data BlockOptSliceRange [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data OptSliceIntersectOutcome [copy] {
+    ok: bool;
+    changed: bool;
+    next_pool_len: u64;
+}
+
+public machine opt_slice_unset(
+) -> BlockOptSliceRange {
+    BlockOptSliceRange { start: BUCKET_EMPTY, end: BUCKET_EMPTY }
+}
+
+public machine opt_slice_init_empty(
+    ranges: @mutable [BlockOptSliceRange],
+    block: u64
+) -> bool {
+    transition block < ranges.length {
+        false -> false,
+        true -> {
+            ranges[block] = BlockOptSliceRange { start: 0u32, end: 0u32 };
+            true
+        }
+    }
+}
+
+public machine opt_slice_intersect_u32(
+    ranges: @mutable [BlockOptSliceRange],
+    pool: @mutable [u32],
+    pool_len: u64,
+    block: u64,
+    incoming: @[u32],
+    incoming_len: u64
+) -> OptSliceIntersectOutcome
+    requires pool_len <= pool.length
+    requires incoming_len <= incoming.length
+    ensures result.next_pool_len <= pool.length
+{
+    transition block < ranges.length {
+        false -> OptSliceIntersectOutcome { ok: false, changed: false, next_pool_len: pool_len },
+        true -> {
+            let cur: BlockOptSliceRange = ranges[block];
+            transition cur.start == BUCKET_EMPTY {
+                true -> {
+                    transition incoming_len == 0u64 {
+                        true -> {
+                            ranges[block] = BlockOptSliceRange { start: 0u32, end: 0u32 };
+                            OptSliceIntersectOutcome { ok: true, changed: true, next_pool_len: pool_len }
+                        },
+                        false -> {
+                            transition incoming_len > pool.length - pool_len || pool_len + incoming_len > 4294967295u64 {
+                                true -> OptSliceIntersectOutcome { ok: false, changed: false, next_pool_len: pool_len },
+                                false -> {
+                                    copy_into_pool(pool, pool_len, incoming, incoming_len, 0u64);
+                                    let end_pos: u64 = pool_len + incoming_len;
+                                    ranges[block] = BlockOptSliceRange { start: pool_len as u32, end: end_pos as u32 };
+                                    OptSliceIntersectOutcome { ok: true, changed: true, next_pool_len: end_pos }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let s: u64 = cur.start as u64;
+                    let e: u64 = cur.end as u64;
+                    transition s <= e && e <= pool_len {
+                        false -> OptSliceIntersectOutcome { ok: false, changed: false, next_pool_len: pool_len },
+                        true -> {
+                            transition incoming_len == 0u64 {
+                                true -> {
+                                    ranges[block] = BlockOptSliceRange { start: 0u32, end: 0u32 };
+                                    OptSliceIntersectOutcome { ok: true, changed: s < e, next_pool_len: pool_len }
+                                },
+                                false -> {
+                                    let new_end: u64 = compact_intersect(pool, s, e, incoming, incoming_len, s, s);
+                                    ranges[block] = BlockOptSliceRange { start: cur.start, end: new_end as u32 };
+                                    OptSliceIntersectOutcome { ok: true, changed: new_end != e, next_pool_len: pool_len }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_into_pool(
+        pool: @mutable [u32],
+        base: u64,
+        incoming: @[u32],
+        incoming_len: u64,
+        i: u64
+    )
+        requires base <= pool.length && incoming_len <= pool.length - base
+        requires incoming_len <= incoming.length && i <= incoming_len
+        terminates by incoming_len - i
+    {
+        transition i < incoming_len {
+            true -> {
+                pool[base + i] = incoming[i];
+                copy_into_pool(pool, base, incoming, incoming_len, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine slice_contains_u32(
+        items: @[u32],
+        count: u64,
+        target: u32,
+        i: u64
+    ) -> bool
+        requires count <= items.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            false -> false,
+            true -> {
+                transition items[i] == target {
+                    true -> true,
+                    false -> slice_contains_u32(items, count, target, i + 1u64)
+                }
+            }
+        }
+    }
+
+    machine compact_intersect(
+        pool: @mutable [u32],
+        start: u64,
+        end: u64,
+        incoming: @[u32],
+        incoming_len: u64,
+        read: u64,
+        write: u64
+    ) -> u64
+        requires start <= write && write <= read && read <= end && end <= pool.length && end <= 4294967295u64
+        requires incoming_len <= incoming.length
+        ensures result <= end
+        terminates by end - read
+    {
+        transition read < end {
+            false -> write,
+            true -> {
+                let v: u32 = pool[read];
+                transition slice_contains_u32(incoming, incoming_len, v, 0u64) {
+                    false -> compact_intersect(pool, start, end, incoming, incoming_len, read + 1u64, write),
+                    true -> {
+                        pool[write] = v;
+                        compact_intersect(pool, start, end, incoming, incoming_len, read + 1u64, write + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
