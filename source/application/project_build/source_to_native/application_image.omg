@@ -4,6 +4,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // results, so it cannot stand in for entry-contract admission here.
 use installed_application.omg as installed;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_psi_to_code}/driver/psi_to_native.omg as native_driver;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -272,7 +273,7 @@ machine emit_verified_input(
                 _ -> Outcome::PublicationFailed
             },
         |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
-            let emitted: |canonical_native|::CanonicalNativeResult = |psiart_bridge|::compile_program(
+            let emitted: |canonical_native|::CanonicalNativeResult = |native_driver|::compile_verified_psi_program(
                 target,
                 @mutable verification.inspection.summary,
                 @mutable verification.scalar_parameters[..],
@@ -296,7 +297,7 @@ machine emit_image(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     image: @mutable [u8]
 ) -> Outcome {
-    let emitted: |canonical_native|::CanonicalNativeResult = |psiart_bridge|::compile_with_inspection(
+    let emitted: |canonical_native|::CanonicalNativeResult = |native_driver|::compile_saved_psi_with_inspection(
         artifact,
         |closed|::default_load_limits(),
         target,

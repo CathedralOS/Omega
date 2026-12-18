@@ -4,6 +4,7 @@
 // executable images.
 
 use {backend_target}/target_profile.omg as target_profile_mod;
+use {compiler_psi_to_code}/driver/psi_to_native.omg as native_driver;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use application_image.omg as application;
@@ -82,7 +83,7 @@ machine compile_target(
     crashes? Trap
 {
     require_ok(artifact.ok && artifact.written > 0 && artifact.written <= buffers.application_workspace.artifact.length);
-    let emitted: |native|::CanonicalNativeResult = |psiart_bridge|::compile_with_inspection(
+    let emitted: |native|::CanonicalNativeResult = |native_driver|::compile_saved_psi_with_inspection(
         @buffers.application_workspace.artifact[..artifact.written],
         |closed|::default_load_limits(),
         target,
