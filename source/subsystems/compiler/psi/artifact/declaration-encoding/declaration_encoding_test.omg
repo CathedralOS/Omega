@@ -623,4 +623,50 @@ public machine test_wired_all_declaration_encoding_direct_modules()
     require_true(|de_ep|::decl_read_integer_value(@mutable r_iv, @empty[..], @mutable iv_out) != |err|::CODEC_OK);
     mutable r_ttf: |w|::WireReader = |w|::reader_new();
     require_true(|de_ep|::decl_validate_capacity_scalar_wire(@mutable r_ttf, @empty[..]) != |err|::CODEC_OK);
+
+    // 7. Unbounded UTF-8 slice validator + capacity scalar slice encode/decode roundtrip (positive + fail-closed).
+    let utf8_ok: [u8; 2] = [0xC3u8, 0xA9u8];
+    let utf8_bad: [u8; 1] = [0xFFu8];
+    let utf8_trunc: [u8; 1] = [0xC3u8];
+    require_true(|de_ep|::decl_is_valid_utf8_slice("hello"));
+    require_true(|de_ep|::decl_is_valid_utf8_slice(@utf8_ok[..]));
+    require_true(!|de_ep|::decl_is_valid_utf8_slice(@utf8_bad[..]));
+    require_true(!|de_ep|::decl_is_valid_utf8_slice(@utf8_trunc[..]));
+
+    mutable enc_tbl: |de_cp|::CapacityTableWire;
+    let nat_str_idx: u64 = |de_ep|::decl_cp_table_push_string(@mutable enc_tbl, "42");
+    require_true(nat_str_idx == 0u64);
+    enc_tbl.rows[0u64] = |de_cp|::CapacityRowWire {
+        tag: |de_cp|::CP_SCALAR_NATURAL,
+        str_start: 0u64,
+        str_len: 1u64,
+        left: 0u32,
+        right: 0u32
+    };
+    enc_tbl.rows[1u64] = |de_cp|::CapacityRowWire {
+        tag: |de_cp|::CP_SCALAR_SUCCESSOR,
+        str_start: 0u64,
+        str_len: 0u64,
+        left: 0u32,
+        right: 0u32
+    };
+    enc_tbl.row_len = 2u64;
+
+    mutable wire_buf: [u8; 64];
+    mutable cp_writer: |w|::WireWriter = |w|::writer_new();
+    require_true(|de_ep|::decl_encode_capacity_scalar_slice(@mutable cp_writer, @mutable wire_buf[..], @enc_tbl, 0u64, 0u64) == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    require_true(|de_ep|::decl_encode_capacity_scalar_slice(@mutable cp_writer, @mutable wire_buf[..], @enc_tbl, 0u64, 2u64) == |err|::CODEC_OK);
+    require_true(cp_writer.offset > 0u64 && cp_writer.offset <= 64u64);
+
+    mutable dec_tbl: |de_cp|::CapacityTableWire;
+    |de_cp|::cp_table_reset(@mutable dec_tbl);
+    mutable cp_reader: |w|::WireReader = |w|::reader_new();
+    let dec_ok: |w|::ReadSpanResult = |de_ep|::decl_decode_capacity_scalar_into(@mutable cp_reader, @wire_buf[0u64..cp_writer.offset], @mutable dec_tbl);
+    require_true(dec_ok.status == |err|::CODEC_OK && dec_ok.start == 0u64 && dec_ok.len == 2u64 && dec_tbl.row_len == 2u64);
+    require_true(dec_tbl.rows[0u64].tag == |de_cp|::CP_SCALAR_NATURAL && dec_tbl.rows[1u64].tag == |de_cp|::CP_SCALAR_SUCCESSOR && dec_tbl.rows[1u64].left == 0u32);
+
+    let zero_rows_wire: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable bad_reader: |w|::WireReader = |w|::reader_new();
+    let dec_bad: |w|::ReadSpanResult = |de_ep|::decl_decode_capacity_scalar_into(@mutable bad_reader, @zero_rows_wire[..], @mutable dec_tbl);
+    require_true(dec_bad.status == |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
 }

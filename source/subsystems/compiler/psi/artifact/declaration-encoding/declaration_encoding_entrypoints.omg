@@ -56,6 +56,12 @@ public machine decl_writer_is_checking_identity(
     |de_wire|::writer_is_checking_identity(@w)
 }
 
+public machine decl_is_valid_utf8_slice(
+    bytes: @[u8]
+) -> bool {
+    |de_wire|::is_valid_utf8_slice(bytes)
+}
+
 public machine decl_crash_routes_are_canonical(
     tbl: @|de_cr|::CrashRouteTable
 ) -> bool {
@@ -112,6 +118,24 @@ public machine decl_cp_table_push_string(
 ) -> u64 {
     |de_cp|::cp_table_reset(tbl);
     |de_cp|::cp_table_push_string(tbl, src)
+}
+
+public machine decl_encode_capacity_scalar_slice(
+    writer: @mutable |de_wire|::WireWriter,
+    buf: @mutable [u8],
+    tbl: @|de_cp|::CapacityTableWire,
+    row_offset: u64,
+    row_len: u64
+) -> u8 {
+    |de_cp|::encode_capacity_scalar_slice(writer, buf, tbl, row_offset, row_len)
+}
+
+public machine decl_decode_capacity_scalar_into(
+    reader: @mutable |de_wire|::WireReader,
+    bytes: @[u8],
+    tbl: @mutable |de_cp|::CapacityTableWire
+) -> |de_wire|::ReadSpanResult {
+    |de_cp|::decode_capacity_scalar_into(reader, bytes, tbl)
 }
 
 public machine decl_read_leaf_tag(
