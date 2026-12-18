@@ -621,26 +621,26 @@ public machine test_disjoint_call_crossings_share_one_saved_register(
     }
 }
 
-public machine test_second_liveness_word_and_call_result(
+public machine test_third_liveness_word_and_call_result(
     bufs: @mutable AllocateTestBuffers
 )
     satisfies AllocatePipelineTests::run
     crashes? Trap
 {
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
-    bufs.selected.blocks[0].instructions_len = 64u64;
-    bufs.selected.instruction_count = 64u64;
-    bufs.selected.vreg_count = 66u64;
-    bufs.selected.instructions[63] = bufs.selected.instructions[1];
-    bufs.selected.instructions[63].destination_vreg = 66u64;
-    bufs.selected.instructions[63].source_left_vreg = 65u64;
-    bufs.selected.arguments.vregs[0] = 65u64;
+    bufs.selected.blocks[0].instructions_len = 128u64;
+    bufs.selected.instruction_count = 128u64;
+    bufs.selected.vreg_count = 130u64;
+    bufs.selected.instructions[127] = bufs.selected.instructions[1];
+    bufs.selected.instructions[127].destination_vreg = 130u64;
+    bufs.selected.instructions[127].source_left_vreg = 129u64;
+    bufs.selected.arguments.vregs[0] = 129u64;
     fill(@mutable bufs.selected, 0u64);
-    bufs.selected.terminators[0].condition_vreg = 65u64;
+    bufs.selected.terminators[0].condition_vreg = 129u64;
     let through: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(through == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].callee_saved_count == 1u64);
-    require_ok(bufs.bound.instructions[62].destination_preg == bufs.bound.terminators[0].condition_preg);
-    bufs.selected.terminators[0].condition_vreg = 66u64;
+    require_ok(bufs.bound.instructions[126].destination_preg == bufs.bound.terminators[0].condition_preg);
+    bufs.selected.terminators[0].condition_vreg = 130u64;
     let result: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(result == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].callee_saved_count == 0u64);
 
@@ -648,10 +648,10 @@ public machine test_second_liveness_word_and_call_result(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
         index: u64
     )
-        requires index <= 63u64
-        terminates by 63u64 - index
+        requires index <= 127u64
+        terminates by 127u64 - index
     {
-        transition index < 63u64 {
+        transition index < 127u64 {
             false -> {},
             true -> {
                 program.instructions[index] = |selected_ir|::SelectedInstructionEntry {
