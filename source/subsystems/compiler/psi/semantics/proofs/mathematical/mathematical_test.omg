@@ -2610,6 +2610,45 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     let bad_bind: [|ba|::AbsBinding; 1] = [|ba|::AbsBinding { kind: 99u8, value: 0u32, level_arity: 0u32 }];
     let rw_bad_kind: |ba|::RewriteResult = |ba|::rewrite_abstracted_term(@mutable arena[..], len, @bad_bind[..], r_c0_lv.handle, sc0, |tw|::budget_default());
     require_true(rw_bad_kind.status == |ba|::ABS_ERR_DUMMY_TERM);
+    mutable rw_wk: [u8; 8];
+    mutable rw_wh: [u32; 8];
+    mutable rw_wa: [u32; 8];
+    mutable rw_wc: [u32; 8];
+    mutable rw_wd: [u32; 8];
+    mutable rw_wf: [u64; 8];
+    mutable rw_vals: [u32; 8];
+    let rw_into_ok: |ba|::RewriteResult = |math_ep|::math_rewrite_abstracted_term_into(
+        @mutable arena[..],
+        len,
+        @global_bind[..],
+        r_c0_lv.handle,
+        sc0,
+        |tw|::budget_default(),
+        @mutable rw_wk[..],
+        @mutable rw_wh[..],
+        @mutable rw_wa[..],
+        @mutable rw_wc[..],
+        @mutable rw_wd[..],
+        @mutable rw_wf[..],
+        @mutable rw_vals[..]
+    );
+    require_true(rw_into_ok.status == |ba|::ABS_OK);
+    let rw_into_oom: |ba|::RewriteResult = |math_ep|::math_rewrite_abstracted_term_into(
+        @mutable arena[..],
+        len,
+        @global_bind[..],
+        r_c0_lv.handle,
+        sc0,
+        |tw|::budget_default(),
+        @mutable rw_wk[0u64..0u64],
+        @mutable rw_wh[..],
+        @mutable rw_wa[..],
+        @mutable rw_wc[..],
+        @mutable rw_wd[..],
+        @mutable rw_wf[..],
+        @mutable rw_vals[..]
+    );
+    require_true(rw_into_oom.status == |ba|::ABS_ERR_STACK_OVERFLOW);
 
     // 5. `context_independent` and `replace_head_focus` reject dummy/unknown tags and OOB `head`.
     let ci_dummy: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_dummy.handle, |tw|::budget_default());
@@ -3734,10 +3773,10 @@ public machine test_levels_unbounded_slices()
     // 1. level_parameter_arity_into beyond 64 stack frames:
     require_true(|lv|::level_parameter_arity(@nodes[..], len, fwd_root) == |lv|::U32_MAX);
     mutable arity_pend: [u32; 128] = zero_value::<[u32; 128]>();
-    let a_ok: |lv|::LevelArityResult = |lv|::level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable arity_pend[..], 4096u64);
+    let a_ok: |lv|::LevelArityResult = |math_ep|::math_level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable arity_pend[..], 4096u64);
     require_true(a_ok.ok && a_ok.arity == 72u32);
     mutable tiny_pend: [u32; 16] = zero_value::<[u32; 16]>();
-    let a_oom: |lv|::LevelArityResult = |lv|::level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable tiny_pend[..], 4096u64);
+    let a_oom: |lv|::LevelArityResult = |math_ep|::math_level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable tiny_pend[..], 4096u64);
     require_true(!a_oom.ok && a_oom.arity == |lv|::U32_MAX);
 
     // 2. level_normalize_into beyond 16 params and 64 stack frames:
@@ -3751,7 +3790,7 @@ public machine test_levels_unbounded_slices()
     mutable pend_h: [u32; 128] = zero_value::<[u32; 128]>();
     mutable pend_off: [u64; 128] = zero_value::<[u64; 128]>();
 
-    let n_ok: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
+    let n_ok: |lv|::NormalLevelHeader = |math_ep|::math_level_normalize_into(
         @nodes[..],
         len,
         rev_root,
@@ -3767,7 +3806,7 @@ public machine test_levels_unbounded_slices()
     // Fail-closed on undersized param slice (16 < 72):
     mutable tiny_p: [u32; 16] = zero_value::<[u32; 16]>();
     mutable tiny_o: [u64; 16] = zero_value::<[u64; 16]>();
-    let n_oom: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
+    let n_oom: |lv|::NormalLevelHeader = |math_ep|::math_level_normalize_into(
         @nodes[..],
         len,
         rev_root,
@@ -3787,7 +3826,7 @@ public machine test_levels_unbounded_slices()
     let dup_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, rev_root, succ_fwd.handle);
     require_true(dup_built.status == |lv|::LEVEL_OK);
     len = dup_built.next_len;
-    let n_dup: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
+    let n_dup: |lv|::NormalLevelHeader = |math_ep|::math_level_normalize_into(
         @nodes[..],
         len,
         dup_built.handle,
@@ -3807,7 +3846,7 @@ public machine test_levels_unbounded_slices()
     let over_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, dup_built.handle, p72.handle);
     require_true(over_built.status == |lv|::LEVEL_OK);
     len = over_built.next_len;
-    let n_over: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
+    let n_over: |lv|::NormalLevelHeader = |math_ep|::math_level_normalize_into(
         @nodes[..],
         len,
         over_built.handle,
@@ -3820,7 +3859,7 @@ public machine test_levels_unbounded_slices()
     require_true(!n_over.ok);
 
     // 3. levels_equal_into, sorts_equal_into, and level_leq_into on 72-param levels:
-    let eq_res: |lv|::LevelCompareResult = |lv|::levels_equal_into(
+    let eq_res: |lv|::LevelCompareResult = |math_ep|::math_levels_equal_into(
         @nodes[..],
         len,
         fwd_root,
@@ -3835,7 +3874,7 @@ public machine test_levels_unbounded_slices()
     );
     require_true(eq_res.ok && eq_res.holds);
 
-    let sort_eq: |lv|::LevelCompareResult = |lv|::sorts_equal_into(
+    let sort_eq: |lv|::LevelCompareResult = |math_ep|::math_sorts_equal_into(
         @nodes[..],
         len,
         |lv|::Sort { kind: |lv|::SORT_TYPE, level: fwd_root },
@@ -3850,7 +3889,7 @@ public machine test_levels_unbounded_slices()
     );
     require_true(sort_eq.ok && sort_eq.holds);
 
-    let leq_yes: |lv|::LevelCompareResult = |lv|::level_leq_into(
+    let leq_yes: |lv|::LevelCompareResult = |math_ep|::math_level_leq_into(
         @nodes[..],
         len,
         sub_root,
@@ -3865,7 +3904,7 @@ public machine test_levels_unbounded_slices()
     );
     require_true(leq_yes.ok && leq_yes.holds);
 
-    let leq_no: |lv|::LevelCompareResult = |lv|::level_leq_into(
+    let leq_no: |lv|::LevelCompareResult = |math_ep|::math_level_leq_into(
         @nodes[..],
         len,
         rev_root,
@@ -3894,7 +3933,7 @@ public machine test_levels_unbounded_slices()
     mutable wk: [u8; 256] = zero_value::<[u8; 256]>();
     mutable wh: [u32; 256] = zero_value::<[u32; 256]>();
     mutable vals: [u32; 256] = zero_value::<[u32; 256]>();
-    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate_into(
+    let inst_ok: |lv|::LevelAllocResult = |math_ep|::math_level_instantiate_into(
         @mutable nodes[..],
         len,
         fwd_root,
@@ -3910,7 +3949,7 @@ public machine test_levels_unbounded_slices()
 
     // Fail-closed on undersized work_kind slice (16):
     mutable tiny_wk: [u8; 16] = zero_value::<[u8; 16]>();
-    let inst_oom: |lv|::LevelAllocResult = |lv|::level_instantiate_into(
+    let inst_oom: |lv|::LevelAllocResult = |math_ep|::math_level_instantiate_into(
         @mutable nodes[..],
         inst_ok.next_len,
         fwd_root,
@@ -4130,7 +4169,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     fill_dirty_u32(@mutable seen_l[..], 9999u32, 0u64);
     fill_dirty_u32(@mutable seen_r[..], 6666u32, 0u64);
 
-    require_true(|tc|::terms_structurally_equal_slice(
+    require_true(|math_ep|::math_terms_structurally_equal_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4142,7 +4181,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable seen_l[..],
         @mutable seen_r[..]
     ));
-    require_true(!|tc|::terms_structurally_equal_slice(
+    require_true(!|math_ep|::math_terms_structurally_equal_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4155,7 +4194,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable seen_r[..]
     ));
     // Fail-closed twins for undersized stack and seen slices.
-    require_true(!|tc|::terms_structurally_equal_slice(
+    require_true(!|math_ep|::math_terms_structurally_equal_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4167,7 +4206,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable seen_l[..],
         @mutable seen_r[..]
     ));
-    require_true(!|tc|::terms_structurally_equal_slice(
+    require_true(!|math_ep|::math_terms_structurally_equal_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4202,7 +4241,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     fill_dirty_u32(@mutable eq_seen_l[..], 3333u32, 0u64);
     fill_dirty_u32(@mutable eq_seen_r[..], 2222u32, 0u64);
 
-    let dc_slice: |tc|::JudgmentResult = |tc|::try_delta_congruent_slice(
+    let dc_slice: |tc|::JudgmentResult = |math_ep|::math_try_delta_congruent_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4222,7 +4261,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(dc_slice.status == |tc|::TYPE_OK && dc_slice.converted);
 
-    let dc_short: |tc|::JudgmentResult = |tc|::try_delta_congruent_slice(
+    let dc_short: |tc|::JudgmentResult = |math_ep|::math_try_delta_congruent_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4278,7 +4317,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     mutable big_ctx: [u32; 96];
     mutable big_frames: [|tc|::JudgmentFrame; 96];
     fill_dirty_u32(@mutable big_ctx[..], 1234u32, 0u64);
-    let slice_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+    let slice_pi: |tc|::JudgmentResult = |math_ep|::math_drive_judgment_slice(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4299,7 +4338,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     require_true(res_idx < (slice_pi.next_term_len as u64) && res_idx < pi_terms.length && pi_terms[res_idx].tag == |tw|::TERM_SORT);
 
     // Fail-closed twins for undersized ctx, undersized frames, and init_ctx > ctx.length.
-    let short_ctx_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+    let short_ctx_pi: |tc|::JudgmentResult = |math_ep|::math_drive_judgment_slice(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4316,7 +4355,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable big_frames[..]
     );
     require_true(short_ctx_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
-    let short_frames_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+    let short_frames_pi: |tc|::JudgmentResult = |math_ep|::math_drive_judgment_slice(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4334,7 +4373,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(short_frames_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let two_init_ctx: [u32; 2] = [0u32, 0u32];
-    let init_overflow_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
+    let init_overflow_pi: |tc|::JudgmentResult = |math_ep|::math_drive_judgment_slice(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],

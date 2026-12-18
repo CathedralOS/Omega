@@ -696,3 +696,285 @@ public machine math_proof_evidence_type_signature_prefix_slice(
 {
     |spe|::proof_evidence_type_signature_prefix_slice(terms, term_len, decls, ind_meta, ctx, expected, pending, visited)
 }
+
+public machine math_term_shift_cached_slice(
+    nodes: @mutable [|tw|::TermNode],
+    summaries: @[|dsc|::TermSummary],
+    len: u32,
+    root: u32,
+    cutoff: u32,
+    amount: u32,
+    cache: @mutable |dsc|::DagSubstCache,
+    spill: @mutable [|dsc|::DagCacheEntry],
+    work_kind: @mutable [u8],
+    work_handle: @mutable [u32],
+    work_scope: @mutable [u32],
+    values: @mutable [u32],
+    step_budget: u64
+) -> |tw|::TermOpResult {
+    |dsc|::term_shift_cached_slice(nodes, summaries, len, root, cutoff, amount, cache, spill, work_kind, work_handle, work_scope, values, step_budget)
+}
+
+public machine math_term_relocate_constants_summary_slice(
+    nodes: @mutable [|tw|::TermNode],
+    summaries: @[|dsc|::TermSummary],
+    len: u32,
+    root: u32,
+    offset: u32,
+    table: @mutable |dsc|::DagSubstCache,
+    spill: @mutable [|dsc|::DagCacheEntry],
+    work_kind: @mutable [u8],
+    work_handle: @mutable [u32],
+    values: @mutable [u32],
+    step_budget: u64
+) -> |tw|::TermOpResult {
+    |dsc|::term_relocate_constants_summary_slice(nodes, summaries, len, root, offset, table, spill, work_kind, work_handle, values, step_budget)
+}
+
+public machine math_rewrite_abstracted_term_into(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    bindings: @[|batch_abs|::AbsBinding],
+    root: u32,
+    scope: |batch_abs|::AbsScope,
+    budget: |tw|::Budget,
+    w_kind: @mutable [u8],
+    w_handle: @mutable [u32],
+    w_avail: @mutable [u32],
+    w_ctx: @mutable [u32],
+    w_depth: @mutable [u32],
+    w_first: @mutable [u64],
+    values: @mutable [u32]
+) -> |batch_abs|::RewriteResult {
+    |batch_abs|::rewrite_abstracted_term_into(nodes, len, bindings, root, scope, budget, w_kind, w_handle, w_avail, w_ctx, w_depth, w_first, values)
+}
+
+public machine math_level_parameter_arity_into(
+    nodes: @[|lv|::LevelNode],
+    len: u32,
+    root: u32,
+    pending: @mutable [u32],
+    step_budget: u64
+) -> |lv|::LevelArityResult {
+    |lv|::level_parameter_arity_into(nodes, len, root, pending, step_budget)
+}
+
+public machine math_level_normalize_into(
+    nodes: @[|lv|::LevelNode],
+    len: u32,
+    root: u32,
+    out_params: @mutable [u32],
+    out_offsets: @mutable [u64],
+    pend_h: @mutable [u32],
+    pend_off: @mutable [u64],
+    step_budget: u64
+) -> |lv|::NormalLevelHeader {
+    |lv|::level_normalize_into(nodes, len, root, out_params, out_offsets, pend_h, pend_off, step_budget)
+}
+
+public machine math_levels_equal_into(
+    nodes: @[|lv|::LevelNode],
+    len: u32,
+    left: u32,
+    right: u32,
+    left_params: @mutable [u32],
+    left_offsets: @mutable [u64],
+    right_params: @mutable [u32],
+    right_offsets: @mutable [u64],
+    pend_h: @mutable [u32],
+    pend_off: @mutable [u64],
+    step_budget: u64
+) -> |lv|::LevelCompareResult {
+    |lv|::levels_equal_into(nodes, len, left, right, left_params, left_offsets, right_params, right_offsets, pend_h, pend_off, step_budget)
+}
+
+public machine math_level_leq_into(
+    nodes: @[|lv|::LevelNode],
+    len: u32,
+    left: u32,
+    right: u32,
+    left_params: @mutable [u32],
+    left_offsets: @mutable [u64],
+    right_params: @mutable [u32],
+    right_offsets: @mutable [u64],
+    pend_h: @mutable [u32],
+    pend_off: @mutable [u64],
+    step_budget: u64
+) -> |lv|::LevelCompareResult {
+    |lv|::level_leq_into(nodes, len, left, right, left_params, left_offsets, right_params, right_offsets, pend_h, pend_off, step_budget)
+}
+
+public machine math_sorts_equal_into(
+    nodes: @[|lv|::LevelNode],
+    len: u32,
+    left: |lv|::Sort,
+    right: |lv|::Sort,
+    left_params: @mutable [u32],
+    left_offsets: @mutable [u64],
+    right_params: @mutable [u32],
+    right_offsets: @mutable [u64],
+    pend_h: @mutable [u32],
+    pend_off: @mutable [u64],
+    step_budget: u64
+) -> |lv|::LevelCompareResult {
+    |lv|::sorts_equal_into(nodes, len, left, right, left_params, left_offsets, right_params, right_offsets, pend_h, pend_off, step_budget)
+}
+
+public machine math_level_instantiate_into(
+    nodes: @mutable [|lv|::LevelNode],
+    len: u32,
+    root: u32,
+    arguments: @[u32],
+    work_kind: @mutable [u8],
+    work_handle: @mutable [u32],
+    values: @mutable [u32],
+    step_budget: u64
+) -> |lv|::LevelAllocResult {
+    |lv|::level_instantiate_into(nodes, len, root, arguments, work_kind, work_handle, values, step_budget)
+}
+
+public machine math_term_shift_slice(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    root: u32,
+    cutoff: u32,
+    amount: u32,
+    w_kind: @mutable [u8],
+    w_handle: @mutable [u32],
+    w_scope: @mutable [u32],
+    vals: @mutable [u32],
+    max_steps: u64
+) -> |tw|::TermOpResult {
+    |tw|::term_shift_slice(nodes, len, root, cutoff, amount, w_kind, w_handle, w_scope, vals, max_steps)
+}
+
+public machine math_term_substitute_slice(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    body: u32,
+    argument: u32,
+    w_kind: @mutable [u8],
+    w_handle: @mutable [u32],
+    w_scope: @mutable [u32],
+    vals: @mutable [u32],
+    max_steps: u64
+) -> |tw|::TermOpResult {
+    |tw|::term_substitute_slice(nodes, len, body, argument, w_kind, w_handle, w_scope, vals, max_steps)
+}
+
+public machine math_term_relocate_constants_slice(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    root: u32,
+    offset: u32,
+    w_kind: @mutable [u8],
+    w_handle: @mutable [u32],
+    w_scope: @mutable [u32],
+    vals: @mutable [u32],
+    max_steps: u64
+) -> |tw|::TermOpResult {
+    |tw|::term_relocate_constants_slice(nodes, len, root, offset, w_kind, w_handle, w_scope, vals, max_steps)
+}
+
+public machine math_weak_head_normalize_slice(
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    decls: @[|tw|::Declaration],
+    root: u32,
+    budget: |tw|::Budget,
+    f_parent: @mutable [u32],
+    f_slot: @mutable [u64],
+    subst_w_kind: @mutable [u8],
+    subst_w_handle: @mutable [u32],
+    subst_w_scope: @mutable [u32],
+    subst_vals: @mutable [u32],
+    max_subst_steps: u64
+) -> |tw|::TermOpResult {
+    |tw|::weak_head_normalize_slice(nodes, len, decls, root, budget, f_parent, f_slot, subst_w_kind, subst_w_handle, subst_w_scope, subst_vals, max_subst_steps)
+}
+
+public machine math_assumption_closure_count_slice(
+    nodes: @[|tw|::TermNode],
+    len: u32,
+    decls: @[|tw|::Declaration],
+    root_terms: @[u32],
+    seen_terms: @mutable [u64],
+    seen_decls: @mutable [u64],
+    t_stack: @mutable [u32],
+    d_stack: @mutable [u32],
+    max_steps: u64
+) -> u64 {
+    |tw|::assumption_closure_count_slice(nodes, len, decls, root_terms, seen_terms, seen_decls, t_stack, d_stack, max_steps)
+}
+
+public machine math_terms_structurally_equal_slice(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    left: u32,
+    right: u32,
+    stack_l: @mutable [u32],
+    stack_r: @mutable [u32],
+    seen_l: @mutable [u32],
+    seen_r: @mutable [u32]
+) -> bool {
+    |tc|::terms_structurally_equal_slice(terms, term_len, levels, level_len, left, right, stack_l, stack_r, seen_l, seen_r)
+}
+
+public machine math_try_delta_congruent_slice(
+    terms: @[|tw|::TermNode],
+    term_len: u32,
+    levels: @[|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    left: u32,
+    right: u32,
+    budget: |tw|::Budget,
+    stack_l: @mutable [u32],
+    stack_r: @mutable [u32],
+    seen_l: @mutable [u32],
+    seen_r: @mutable [u32],
+    eq_stack_l: @mutable [u32],
+    eq_stack_r: @mutable [u32],
+    eq_seen_l: @mutable [u32],
+    eq_seen_r: @mutable [u32]
+) -> |tc|::JudgmentResult {
+    |tc|::try_delta_congruent_slice(
+        terms,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        left,
+        right,
+        budget,
+        stack_l,
+        stack_r,
+        seen_l,
+        seen_r,
+        eq_stack_l,
+        eq_stack_r,
+        eq_seen_l,
+        eq_seen_r
+    )
+}
+
+public machine math_drive_judgment_slice(
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration],
+    init_ctx: @[u32],
+    level_arity: u32,
+    op_kind: u8,
+    arg_a: u32,
+    arg_b: u32,
+    arg_c: u32,
+    budget: |tw|::Budget,
+    ctx: @mutable [u32],
+    frames: @mutable [|tc|::JudgmentFrame]
+) -> |tc|::JudgmentResult {
+    |tc|::drive_judgment_slice(terms, term_len, levels, level_len, decls, init_ctx, level_arity, op_kind, arg_a, arg_b, arg_c, budget, ctx, frames)
+}
