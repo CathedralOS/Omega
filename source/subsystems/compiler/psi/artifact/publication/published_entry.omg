@@ -348,18 +348,18 @@ public machine pub_canonicalize(
 ) {
     let ec: u64 = m.entry_custody_count;
     match ec > 1u64 && ec <= PUB_MAX_OWNERS {
-        true -> sort_entry_owners(m, ec, 1u64),
+        true -> sort_owner_rows(@mutable m.entry_custody[..], ec),
         _ -> {}
     };
     let cc: u64 = m.calling_custody_count;
     match m.calling_custody_ok && cc > 1u64 && cc <= PUB_MAX_OWNERS {
-        true -> sort_calling_owners(m, cc, 1u64),
+        true -> sort_owner_rows(@mutable m.calling_custody[..], cc),
         _ -> {}
     };
     let lc: u64 = m.calling_location_count;
     match lc > 1u64 && lc <= PUB_MAX_LOCATIONS {
         true -> {
-            sort_locations(m, lc, 1u64);
+            sort_locations_stable(@mutable m.calling_locations[..], lc);
             m.calling_location_count = dedup_locations(m, lc, 1u64, 1u64);
         },
         _ -> {}
@@ -369,120 +369,296 @@ public machine pub_canonicalize(
         true -> {
             sort_all_export_relocs(m, xc, 0u64);
             match xc > 1u64 {
-                true -> sort_exports(m, xc, 1u64),
+                true -> sort_exports(@mutable m.exported_data[..], @m.pool[..], m.pool_len, xc),
                 _ -> {}
             };
         },
         _ -> {}
     };
 
-    machine sort_entry_owners(
-        m: @mutable PublishedEntryMetadata,
-        row_count: u64,
-        row_index: u64
+    machine sort_owner_rows(
+        rows: @mutable [DeclarationOwnerRow],
+        row_count: u64
     )
-        requires row_index <= row_count && row_count <= PUB_MAX_OWNERS
-        terminates by row_count - row_index
+        requires row_count <= rows.length
     {
-        transition row_index < row_count {
+        transition row_count > 1u64 {
             true -> {
-                let key: DeclarationOwnerRow = m.entry_custody[row_index];
-                insert_entry(m, row_index, key);
-                sort_entry_owners(m, row_count, row_index + 1u64)
+                let last_parent: u64 = (row_count - 2u64) / 2u64;
+                build_owner_heap(rows, row_count, last_parent);
+                drain_owner_heap(rows, row_count);
             },
             _ -> {}
         }
-    }
 
-    machine insert_entry(
-        m: @mutable PublishedEntryMetadata,
-        slot_index: u64,
-        key: DeclarationOwnerRow
-    )
-        requires slot_index < PUB_MAX_OWNERS
-        terminates by slot_index
-    {
-        transition slot_index > 0u64 && m.entry_custody[slot_index - 1u64].declaration > key.declaration {
-            true -> {
-                m.entry_custody[slot_index] = m.entry_custody[slot_index - 1u64];
-                insert_entry(m, slot_index - 1u64, key)
-            },
-            _ -> {
-                m.entry_custody[slot_index] = key;
+        machine build_owner_heap(
+            heap: @mutable [DeclarationOwnerRow],
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
+        {
+            sift_owner_down(heap, heap_size, parent_index);
+            transition parent_index == 0u64 {
+                true -> {},
+                _ -> build_owner_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_owner_heap(
+            heap: @mutable [DeclarationOwnerRow],
+            remaining_size: u64
+        )
+            requires remaining_size <= heap.length
+            terminates by remaining_size
+        {
+            transition remaining_size <= 1u64 {
+                true -> {},
+                _ -> {
+                    let swap_index: u64 = remaining_size - 1u64;
+                    let largest_row: DeclarationOwnerRow = heap[0u64];
+                    heap[0u64] = heap[swap_index];
+                    heap[swap_index] = largest_row;
+                    sift_owner_down(heap, swap_index, 0u64);
+                    drain_owner_heap(heap, swap_index)
+                }
+            }
+        }
+
+        machine sift_owner_down(
+            heap: @mutable [DeclarationOwnerRow],
+            heap_size: u64,
+            root_index: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by heap_size - root_index
+        {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match heap[left_child].declaration < heap[right_child].declaration {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        },
+                        false -> left_child
+                    };
+                    transition heap_size - largest_child < heap_size - root_index && heap[root_index].declaration < heap[largest_child].declaration {
+                        false -> {},
+                        true -> {
+                            let root_row: DeclarationOwnerRow = heap[root_index];
+                            heap[root_index] = heap[largest_child];
+                            heap[largest_child] = root_row;
+                            sift_owner_down(heap, heap_size, largest_child)
+                        }
+                    }
+                }
             }
         }
     }
 
-    machine sort_calling_owners(
-        m: @mutable PublishedEntryMetadata,
-        row_count: u64,
-        row_index: u64
+    machine sort_locations_stable(
+        locations: @mutable [CallingLocationRow],
+        row_count: u64
     )
-        requires row_index <= row_count && row_count <= PUB_MAX_OWNERS
-        terminates by row_count - row_index
+        requires row_count <= locations.length && row_count <= PUB_MAX_LOCATIONS
     {
-        transition row_index < row_count {
+        transition row_count > 1u64 {
+            false -> {},
             true -> {
-                let key: DeclarationOwnerRow = m.calling_custody[row_index];
-                insert_calling(m, row_index, key);
-                sort_calling_owners(m, row_count, row_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine insert_calling(
-        m: @mutable PublishedEntryMetadata,
-        slot_index: u64,
-        key: DeclarationOwnerRow
-    )
-        requires slot_index < PUB_MAX_OWNERS
-        terminates by slot_index
-    {
-        transition slot_index > 0u64 && m.calling_custody[slot_index - 1u64].declaration > key.declaration {
-            true -> {
-                m.calling_custody[slot_index] = m.calling_custody[slot_index - 1u64];
-                insert_calling(m, slot_index - 1u64, key)
-            },
-            _ -> {
-                m.calling_custody[slot_index] = key;
+                mutable order: [u64; 256];
+                init_location_order(@mutable order[..], row_count, 0u64);
+                let last_parent: u64 = (row_count - 2u64) / 2u64;
+                build_location_order_heap(@locations[..], @mutable order[..], row_count, last_parent);
+                drain_location_order_heap(@locations[..], @mutable order[..], row_count);
+                apply_location_permutation(locations, @mutable order[..], row_count, 0u64, row_count);
             }
         }
-    }
 
-    machine sort_locations(
-        m: @mutable PublishedEntryMetadata,
-        row_count: u64,
-        row_index: u64
-    )
-        requires row_index <= row_count && row_count <= PUB_MAX_LOCATIONS
-        terminates by row_count - row_index
-    {
-        transition row_index < row_count {
-            true -> {
-                let key: CallingLocationRow = m.calling_locations[row_index];
-                insert_loc(m, row_index, key);
-                sort_locations(m, row_count, row_index + 1u64)
-            },
-            _ -> {}
+        machine location_index_less(
+            rows: @[CallingLocationRow],
+            left_index: u64,
+            right_index: u64
+        ) -> bool
+            requires left_index < rows.length && right_index < rows.length
+        {
+            let left_decl: u32 = rows[left_index].declaration;
+            let right_decl: u32 = rows[right_index].declaration;
+            left_decl < right_decl || (left_decl == right_decl && left_index < right_index)
         }
-    }
 
-    machine insert_loc(
-        m: @mutable PublishedEntryMetadata,
-        slot_index: u64,
-        key: CallingLocationRow
-    )
-        requires slot_index < PUB_MAX_LOCATIONS
-        terminates by slot_index
-    {
-        transition slot_index > 0u64 && m.calling_locations[slot_index - 1u64].declaration > key.declaration {
-            true -> {
-                m.calling_locations[slot_index] = m.calling_locations[slot_index - 1u64];
-                insert_loc(m, slot_index - 1u64, key)
-            },
-            _ -> {
-                m.calling_locations[slot_index] = key;
+        machine init_location_order(
+            order: @mutable [u64],
+            count: u64,
+            index: u64
+        )
+            requires count <= order.length && index <= count
+            terminates by count - index
+        {
+            transition index < count {
+                false -> {},
+                true -> {
+                    order[index] = index;
+                    init_location_order(order, count, index + 1u64)
+                }
+            }
+        }
+
+        machine build_location_order_heap(
+            rows: @[CallingLocationRow],
+            order: @mutable [u64],
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= rows.length && heap_size <= order.length && parent_index < heap_size
+            terminates by parent_index
+        {
+            sift_location_order_down(rows, order, heap_size, parent_index);
+            transition parent_index == 0u64 {
+                true -> {},
+                _ -> build_location_order_heap(rows, order, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_location_order_heap(
+            rows: @[CallingLocationRow],
+            order: @mutable [u64],
+            remaining_size: u64
+        )
+            requires remaining_size <= rows.length && remaining_size <= order.length
+            terminates by remaining_size
+        {
+            transition remaining_size <= 1u64 {
+                true -> {},
+                _ -> {
+                    let swap_index: u64 = remaining_size - 1u64;
+                    let largest_slot: u64 = order[0u64];
+                    order[0u64] = order[swap_index];
+                    order[swap_index] = largest_slot;
+                    sift_location_order_down(rows, order, swap_index, 0u64);
+                    drain_location_order_heap(rows, order, swap_index)
+                }
+            }
+        }
+
+        machine sift_location_order_down(
+            rows: @[CallingLocationRow],
+            order: @mutable [u64],
+            heap_size: u64,
+            root_index: u64
+        )
+            requires heap_size <= rows.length && heap_size <= order.length && root_index < heap_size
+            terminates by heap_size - root_index
+        {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            let left_slot: u64 = order[left_child];
+                            let right_slot: u64 = order[right_child];
+                            match left_slot < rows.length && right_slot < rows.length && location_index_less(rows, left_slot, right_slot) {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        },
+                        false -> left_child
+                    };
+                    let root_slot: u64 = order[root_index];
+                    let child_slot: u64 = order[largest_child];
+                    transition heap_size - largest_child < heap_size - root_index && root_slot < rows.length && child_slot < rows.length && location_index_less(
+                            rows,
+                            root_slot,
+                            child_slot
+                        ) {
+                        false -> {},
+                        true -> {
+                            order[root_index] = child_slot;
+                            order[largest_child] = root_slot;
+                            sift_location_order_down(rows, order, heap_size, largest_child)
+                        }
+                    }
+                }
+            }
+        }
+
+        machine chase_location_cycle(
+            rows: @mutable [CallingLocationRow],
+            order: @mutable [u64],
+            count: u64,
+            start_slot: u64,
+            current_slot: u64,
+            saved_row: CallingLocationRow,
+            unplaced_count: u64
+        ) -> u64
+            requires count <= rows.length && count <= order.length && start_slot < count && current_slot < count
+            ensures result <= unplaced_count
+            terminates by unplaced_count
+        {
+            transition unplaced_count == 0u64 {
+                true -> 0u64,
+                false -> {
+                    let next_slot: u64 = order[current_slot];
+                    order[current_slot] = count;
+                    transition next_slot == start_slot || next_slot >= count {
+                        true -> {
+                            rows[current_slot] = saved_row;
+                            unplaced_count - 1u64
+                        },
+                        false -> {
+                            rows[current_slot] = rows[next_slot];
+                            chase_location_cycle(rows, order, count, start_slot, next_slot, saved_row, unplaced_count - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+
+        machine apply_location_permutation(
+            rows: @mutable [CallingLocationRow],
+            order: @mutable [u64],
+            count: u64,
+            scan_index: u64,
+            unplaced_count: u64
+        )
+            requires count <= rows.length && count <= order.length && scan_index <= count
+            terminates by count - scan_index
+        {
+            transition scan_index < count {
+                false -> {},
+                true -> {
+                    let source_slot: u64 = order[scan_index];
+                    transition source_slot >= count {
+                        true -> apply_location_permutation(rows, order, count, scan_index + 1u64, unplaced_count),
+                        false ->
+                            match source_slot == scan_index {
+                                true -> {
+                                    order[scan_index] = count;
+                                    let next_unplaced: u64 = match unplaced_count > 0u64 {
+                                        true -> unplaced_count - 1u64,
+                                        false -> 0u64
+                                    };
+                                    apply_location_permutation(rows, order, count, scan_index + 1u64, next_unplaced)
+                                },
+                                false -> {
+                                    let saved_row: CallingLocationRow = rows[scan_index];
+                                    let next_unplaced: u64 = chase_location_cycle(rows, order, count, scan_index, scan_index, saved_row, unplaced_count);
+                                    apply_location_permutation(rows, order, count, scan_index + 1u64, next_unplaced)
+                                }
+                            }
+                    }
+                }
             }
         }
     }
@@ -524,7 +700,7 @@ public machine pub_canonicalize(
                 let relocation_start: u64 = m.exported_data[export_index].reloc_start as u64;
                 let relocation_count: u64 = m.exported_data[export_index].reloc_len as u64;
                 match relocation_count > 1u64 && relocation_start <= PUB_MAX_RELOCS && relocation_count <= PUB_MAX_RELOCS - relocation_start {
-                    true -> sort_reloc_slice(m, relocation_start, relocation_count, 1u64),
+                    true -> sort_reloc_slice(@mutable m.relocs[relocation_start..relocation_start + relocation_count], relocation_count),
                     _ -> {}
                 };
                 sort_all_export_relocs(m, export_count, export_index + 1u64)
@@ -534,85 +710,200 @@ public machine pub_canonicalize(
     }
 
     machine sort_reloc_slice(
-        m: @mutable PublishedEntryMetadata,
-        base: u64,
-        relocation_count: u64,
-        relocation_index: u64
+        relocs: @mutable [ExportedDataRelocation],
+        relocation_count: u64
     )
-        requires relocation_index <= relocation_count && base <= PUB_MAX_RELOCS && relocation_count <= PUB_MAX_RELOCS - base
-        terminates by relocation_count - relocation_index
+        requires relocation_count <= relocs.length
     {
-        transition relocation_index < relocation_count {
+        transition relocation_count > 1u64 {
             true -> {
-                let key: ExportedDataRelocation = m.relocs[base + relocation_index];
-                insert_reloc(m, base, base + relocation_index, key);
-                sort_reloc_slice(m, base, relocation_count, relocation_index + 1u64)
+                let last_parent: u64 = (relocation_count - 2u64) / 2u64;
+                build_reloc_heap(relocs, relocation_count, last_parent);
+                drain_reloc_heap(relocs, relocation_count);
             },
             _ -> {}
         }
-    }
 
-    machine insert_reloc(
-        m: @mutable PublishedEntryMetadata,
-        base: u64,
-        slot_index: u64,
-        key: ExportedDataRelocation
-    )
-        requires base <= slot_index && slot_index < PUB_MAX_RELOCS
-        terminates by slot_index - base
-    {
-        transition slot_index > base && reloc_lt(key, m.relocs[slot_index - 1u64]) {
-            true -> {
-                m.relocs[slot_index] = m.relocs[slot_index - 1u64];
-                insert_reloc(m, base, slot_index - 1u64, key)
-            },
-            _ -> {
-                m.relocs[slot_index] = key;
+        machine build_reloc_heap(
+            heap: @mutable [ExportedDataRelocation],
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
+        {
+            sift_reloc_down(heap, heap_size, parent_index);
+            transition parent_index == 0u64 {
+                true -> {},
+                _ -> build_reloc_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_reloc_heap(
+            heap: @mutable [ExportedDataRelocation],
+            remaining_size: u64
+        )
+            requires remaining_size <= heap.length
+            terminates by remaining_size
+        {
+            transition remaining_size <= 1u64 {
+                true -> {},
+                _ -> {
+                    let swap_index: u64 = remaining_size - 1u64;
+                    let largest_reloc: ExportedDataRelocation = heap[0u64];
+                    heap[0u64] = heap[swap_index];
+                    heap[swap_index] = largest_reloc;
+                    sift_reloc_down(heap, swap_index, 0u64);
+                    drain_reloc_heap(heap, swap_index)
+                }
+            }
+        }
+
+        machine sift_reloc_down(
+            heap: @mutable [ExportedDataRelocation],
+            heap_size: u64,
+            root_index: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by heap_size - root_index
+        {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match reloc_lt(heap[left_child], heap[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        },
+                        false -> left_child
+                    };
+                    transition heap_size - largest_child < heap_size - root_index && reloc_lt(heap[root_index], heap[largest_child]) {
+                        false -> {},
+                        true -> {
+                            let root_reloc: ExportedDataRelocation = heap[root_index];
+                            heap[root_index] = heap[largest_child];
+                            heap[largest_child] = root_reloc;
+                            sift_reloc_down(heap, heap_size, largest_child)
+                        }
+                    }
+                }
             }
         }
     }
 
     machine sort_exports(
-        m: @mutable PublishedEntryMetadata,
-        export_count: u64,
-        export_index: u64
+        exports: @mutable [ExportedDataObject],
+        pool: @[u8],
+        pool_len: u64,
+        export_count: u64
     )
-        requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS
-        terminates by export_count - export_index
+        requires export_count <= exports.length
     {
-        transition export_index < export_count {
+        transition export_count > 1u64 {
             true -> {
-                let key: ExportedDataObject = m.exported_data[export_index];
-                insert_export(m, export_index, key);
-                sort_exports(m, export_count, export_index + 1u64)
+                let last_parent: u64 = (export_count - 2u64) / 2u64;
+                build_export_heap(exports, pool, pool_len, export_count, last_parent);
+                drain_export_heap(exports, pool, pool_len, export_count);
             },
             _ -> {}
         }
-    }
 
-    machine insert_export(
-        m: @mutable PublishedEntryMetadata,
-        slot_index: u64,
-        key: ExportedDataObject
-    )
-        requires slot_index < PUB_MAX_EXPORTS
-        terminates by slot_index
-    {
-        transition slot_index > 0u64 {
-            true -> {
-                let cmp: PoolSpanCmp = cmp_export_key(@m.pool[..], m.pool_len, m.exported_data[slot_index - 1u64], key);
-                transition cmp.valid && cmp.ord > 0i8 {
-                    true -> {
-                        m.exported_data[slot_index] = m.exported_data[slot_index - 1u64];
-                        insert_export(m, slot_index - 1u64, key)
-                    },
-                    _ -> {
-                        m.exported_data[slot_index] = key;
+        machine export_key_less(
+            pool_bytes: @[u8],
+            pool_limit: u64,
+            left: ExportedDataObject,
+            right: ExportedDataObject
+        ) -> bool {
+            let cmp: PoolSpanCmp = cmp_export_key(pool_bytes, pool_limit, left, right);
+            cmp.valid && cmp.ord < 0i8
+        }
+
+        machine build_export_heap(
+            heap: @mutable [ExportedDataObject],
+            pool_bytes: @[u8],
+            pool_limit: u64,
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
+        {
+            sift_export_down(heap, pool_bytes, pool_limit, heap_size, parent_index);
+            transition parent_index == 0u64 {
+                true -> {},
+                _ -> build_export_heap(heap, pool_bytes, pool_limit, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_export_heap(
+            heap: @mutable [ExportedDataObject],
+            pool_bytes: @[u8],
+            pool_limit: u64,
+            remaining_size: u64
+        )
+            requires remaining_size <= heap.length
+            terminates by remaining_size
+        {
+            transition remaining_size <= 1u64 {
+                true -> {},
+                _ -> {
+                    let swap_index: u64 = remaining_size - 1u64;
+                    let largest_export: ExportedDataObject = heap[0u64];
+                    heap[0u64] = heap[swap_index];
+                    heap[swap_index] = largest_export;
+                    sift_export_down(heap, pool_bytes, pool_limit, swap_index, 0u64);
+                    drain_export_heap(heap, pool_bytes, pool_limit, swap_index)
+                }
+            }
+        }
+
+        machine sift_export_down(
+            heap: @mutable [ExportedDataObject],
+            pool_bytes: @[u8],
+            pool_limit: u64,
+            heap_size: u64,
+            root_index: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by heap_size - root_index
+        {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match export_key_less(pool_bytes, pool_limit, heap[left_child], heap[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        },
+                        false -> left_child
+                    };
+                    transition heap_size - largest_child < heap_size - root_index && export_key_less(
+                            pool_bytes,
+                            pool_limit,
+                            heap[root_index],
+                            heap[largest_child]
+                        ) {
+                        false -> {},
+                        true -> {
+                            let root_export: ExportedDataObject = heap[root_index];
+                            heap[root_index] = heap[largest_child];
+                            heap[largest_child] = root_export;
+                            sift_export_down(heap, pool_bytes, pool_limit, heap_size, largest_child)
+                        }
                     }
                 }
-            },
-            _ -> {
-                m.exported_data[slot_index] = key;
             }
         }
     }
