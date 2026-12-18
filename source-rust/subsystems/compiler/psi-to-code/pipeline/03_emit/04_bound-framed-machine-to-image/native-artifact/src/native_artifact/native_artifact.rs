@@ -1332,30 +1332,47 @@ impl NativeSelectedProviderPlan {
                     }
                     requirement_identities.dedup();
                 }
-                let closed_requirement_rows = selection
-                    .specialized_requirement_rows()
-                    .iter()
-                    .filter(|row| row.provider_plan_report_identity == report_identity)
-                    .map(|row| {
-                        let text = |identity| {
-                            selection
-                                .identities()
-                                .text(identity)
-                                .unwrap_or_default()
-                                .to_owned()
-                        };
-                        (
-                            text(row.requirement_identity),
-                            text(row.selected_requirement_identity),
-                        )
-                    })
-                    .collect();
-                let external_requirement_applications = selection
-                    .external_requirement_applications()
-                    .iter()
-                    .filter(|row| row.provider_plan_report_identity == report_identity)
-                    .cloned()
-                    .collect();
+                let mut closed_requirement_rows: Vec<(String, String)> =
+                    if selection.specialized_requirement_rows().is_empty() {
+                        Vec::new()
+                    } else {
+                        selection
+                            .specialized_requirement_rows()
+                            .iter()
+                            .filter(|row| row.provider_plan_report_identity == report_identity)
+                            .map(|row| {
+                                let text = |identity| {
+                                    selection
+                                        .identities()
+                                        .text(identity)
+                                        .unwrap_or_default()
+                                        .to_owned()
+                                };
+                                (
+                                    text(row.requirement_identity),
+                                    text(row.selected_requirement_identity),
+                                )
+                            })
+                            .collect()
+                    };
+                if closed_requirement_rows.len() > 1
+                    && !closed_requirement_rows
+                        .windows(2)
+                        .all(|pair| pair[0].0 <= pair[1].0)
+                {
+                    closed_requirement_rows.sort_by(|left, right| left.0.cmp(&right.0));
+                }
+                let external_requirement_applications =
+                    if selection.external_requirement_applications().is_empty() {
+                        Vec::new()
+                    } else {
+                        selection
+                            .external_requirement_applications()
+                            .iter()
+                            .filter(|row| row.provider_plan_report_identity == report_identity)
+                            .cloned()
+                            .collect()
+                    };
                 Self {
                     report_identity,
                     plan_digest: NativeSelectedProviderPlanDigest::from_digest(
@@ -1412,6 +1429,11 @@ impl NativeSelectedProviderPlan {
     }
 
     pub(crate) fn validate_external_requirement_applications(&self) -> Result<(), &'static str> {
+        let closed_sorted = self.closed_requirement_rows.len() <= 1
+            || self
+                .closed_requirement_rows
+                .windows(2)
+                .all(|pair| pair[0].0 <= pair[1].0);
         let mut previous = None;
         for row in &self.external_requirement_applications {
             let requirement = self
@@ -1424,6 +1446,21 @@ impl NativeSelectedProviderPlan {
                 .text(row.selected_requirement_identity)
                 .filter(|identity| !identity.is_empty())
                 .ok_or("native external coordinate lost its selected requirement")?;
+            let conflicts_with_closed = if closed_sorted {
+                let start = self
+                    .closed_requirement_rows
+                    .partition_point(|(closed, _)| closed.as_str() < requirement);
+                self.closed_requirement_rows[start..]
+                    .iter()
+                    .take_while(|(closed, _)| closed.as_str() == requirement)
+                    .any(|(_, closed_selected)| closed_selected.as_str() != selected)
+            } else {
+                self.closed_requirement_rows
+                    .iter()
+                    .any(|(closed, closed_selected)| {
+                        closed == requirement && closed_selected.as_str() != selected
+                    })
+            };
             if previous.is_some_and(|previous| previous >= requirement)
                 || requirement == selected
                 || row.provider_plan_report_identity != self.report_identity
@@ -1432,12 +1469,7 @@ impl NativeSelectedProviderPlan {
                     .requirement_identities
                     .binary_search_by(|identity| identity.as_str().cmp(requirement))
                     .is_err()
-                || self
-                    .closed_requirement_rows
-                    .iter()
-                    .any(|(closed, closed_selected)| {
-                        closed == requirement && closed_selected.as_str() != selected
-                    })
+                || conflicts_with_closed
             {
                 return Err(
                     "native external coordinate changed its exact selected plan or requirement roster",
@@ -1463,9 +1495,19 @@ impl NativeSelectedProviderPlan {
                 .text(row.selected_requirement_identity)
                 .unwrap_or(requirement);
         }
+        if self.closed_requirement_rows.len() <= 4 {
+            return self
+                .closed_requirement_rows
+                .iter()
+                .find(|(closed, _)| closed == requirement)
+                .map_or(requirement, |(_, selected)| selected.as_str());
+        }
+        let start = self
+            .closed_requirement_rows
+            .partition_point(|(closed, _)| closed.as_str() < requirement);
         self.closed_requirement_rows
-            .iter()
-            .find(|(closed, _)| closed == requirement)
+            .get(start)
+            .filter(|(closed, _)| closed.as_str() == requirement)
             .map_or(requirement, |(_, selected)| selected.as_str())
     }
 }

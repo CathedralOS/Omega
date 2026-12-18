@@ -5,6 +5,14 @@ public trait AbiAndArtifactValidationTests {
         crashes? Trap;
 }
 
+public data AbiAndArtifactValidationTestFn = machine() crashes? Trap;
+
+public machine run_abi_and_artifact_validation_test<const Test: AbiAndArtifactValidationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

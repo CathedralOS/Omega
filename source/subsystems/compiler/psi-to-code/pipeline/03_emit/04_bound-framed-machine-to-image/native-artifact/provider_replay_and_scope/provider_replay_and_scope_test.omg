@@ -5,14 +5,21 @@ public trait ProviderReplayAndScopeTests {
         crashes? Trap;
 }
 
+public data ProviderReplayAndScopeTestFn = machine() crashes? Trap;
+
+public machine run_provider_replay_and_scope_test<const Test: ProviderReplayAndScopeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
