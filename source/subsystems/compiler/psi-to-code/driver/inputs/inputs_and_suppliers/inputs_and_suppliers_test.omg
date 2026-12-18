@@ -363,3 +363,208 @@ public machine test_side_table_provider_demand_and_review_twins()
     |inputs_mod|::review_side_table_providers_plan(no_description_spec, @provider_rows[..], @mutable review_result);
     require_true(review_result.ok && !review_result.emits_portable_description);
 }
+
+machine fill_unbounded_assumptions(
+    idx: u64,
+    count: u64,
+    installations: @mutable [u64],
+    rows: @mutable [|inputs_mod|::InstallationAssumptionRow]
+)
+    requires idx <= count && count <= installations.length && count <= rows.length && count <= 1000u64
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            let op_id: u64 = 500u64 + idx;
+            installations[idx] = op_id;
+            rows[idx] = |inputs_mod|::InstallationAssumptionRow {
+                description_valid: true,
+                psi_id: 11u64,
+                profile_id: 5u64,
+                entry_machine_id: 10u64,
+                installation_operation_id: op_id,
+                assumption_kind: |inputs_mod|::ASSUMPTION_KIND_BOOTSTRAP
+            };
+            fill_unbounded_assumptions(idx + 1u64, count, installations, rows)
+        }
+    }
+}
+
+machine fill_csr_supplier_chain(
+    idx: u64,
+    count: u64,
+    catalog: @mutable [|inputs_mod|::SupplierCsrNode],
+    dep_targets: @mutable [u64]
+)
+    requires idx <= count && count <= catalog.length && count <= dep_targets.length && count >= 1u64 && count <= 1000u64
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            let pkg_id: u64 = 1000u64 + idx;
+            match idx == 0u64 {
+                true -> {
+                    catalog[0u64] = |inputs_mod|::SupplierCsrNode {
+                        package_id: pkg_id,
+                        published_owner_id: pkg_id,
+                        dep_start: 0u64,
+                        dep_count: 0u64
+                    };
+                },
+                false -> {
+                    dep_targets[idx - 1u64] = 1000u64 + (idx - 1u64);
+                    catalog[idx] = |inputs_mod|::SupplierCsrNode {
+                        package_id: pkg_id,
+                        published_owner_id: pkg_id,
+                        dep_start: idx - 1u64,
+                        dep_count: 1u64
+                    };
+                }
+            };
+            fill_csr_supplier_chain(idx + 1u64, count, catalog, dep_targets)
+        }
+    }
+}
+
+machine fill_side_table_providers(
+    idx: u64,
+    count: u64,
+    rows: @mutable [|inputs_mod|::SideTableProviderChoiceRow]
+)
+    requires idx <= count && count <= rows.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            // Descending package IDs with duplicates to exercise heapsort + dedup above 16 entries.
+            let pkg_id: u64 = 200u64 + ((count - 1u64 - idx) / 2u64);
+            rows[idx] = |inputs_mod|::SideTableProviderChoiceRow {
+                is_independent_composition: true,
+                has_provider_package: true,
+                provider_package_id: pkg_id
+            };
+            fill_side_table_providers(idx + 1u64, count, rows)
+        }
+    }
+}
+
+public machine test_unbounded_assumptions_csr_supplier_dag_and_side_table_demand()
+    satisfies NativeDriverInputsAndSuppliersTests::run
+    crashes? Trap
+{
+    // 1. 24 distinct bootstrap assumptions (> legacy 16-entry cap).
+    let callbacks: [u64; 1] = [20u64];
+    mutable installations: [u64; 24];
+    mutable rows: [|inputs_mod|::InstallationAssumptionRow; 24];
+    mutable boot_scratch: [|inputs_mod|::AssumptionKey; 24];
+    mutable deliv_scratch: [|inputs_mod|::AssumptionKey; 24];
+    fill_unbounded_assumptions(0u64, 24u64, @mutable installations[..], @mutable rows[..]);
+
+    require_true(|inputs_mod|::validate_installation_assumptions_with_scratch(
+        11u64,
+        5u64,
+        10u64,
+        @callbacks[..],
+        @installations[..],
+        @rows[..],
+        @mutable boot_scratch[..],
+        @mutable deliv_scratch[..]
+    ) == |inputs_mod|::ASSUMPTION_OK);
+    // Negative twin: undersized bootstrap scratch fails closed.
+    require_true(|inputs_mod|::validate_installation_assumptions_with_scratch(
+        11u64,
+        5u64,
+        10u64,
+        @callbacks[..],
+        @installations[..],
+        @rows[..],
+        @mutable boot_scratch[0u64..16u64],
+        @mutable deliv_scratch[..]
+    ) == |inputs_mod|::ASSUMPTION_ERR_CAPACITY);
+
+    // 2. 72-node CSR supplier dependency chain (> legacy 16-supplier / 64-stack / 128-step caps).
+    mutable catalog: [|inputs_mod|::SupplierCsrNode; 72];
+    mutable dep_targets: [u64; 72];
+    mutable colors: [u8; 72];
+    mutable frame_nodes: [u64; 72];
+    mutable frame_cursors: [u64; 72];
+    mutable verified_out: [u64; 72];
+    fill_csr_supplier_chain(0u64, 72u64, @mutable catalog[..], @mutable dep_targets[..]);
+    let roots: [u64; 1] = [1071u64];
+
+    let ok_dag: |inputs_mod|::SupplierCsrVerificationOutcome = |inputs_mod|::verify_supplier_dag_closure_csr(
+        @roots[..],
+        @catalog[..],
+        @dep_targets[..],
+        @mutable colors[..],
+        @mutable frame_nodes[..],
+        @mutable frame_cursors[..],
+        @mutable verified_out[..]
+    );
+    require_true(ok_dag.status == |inputs_mod|::SUPPLIER_VERIFY_OK && ok_dag.verified_count == 72u64);
+    require_true(verified_out[0u64] == 1000u64 && verified_out[71u64] == 1071u64);
+
+    // Negative twin: closing a cycle from node 0 back to root 71 fails closed with CYCLE.
+    dep_targets[71u64] = 1071u64;
+    catalog[0u64].dep_start = 71u64;
+    catalog[0u64].dep_count = 1u64;
+    let cyc_dag: |inputs_mod|::SupplierCsrVerificationOutcome = |inputs_mod|::verify_supplier_dag_closure_csr(
+        @roots[..],
+        @catalog[..],
+        @dep_targets[..],
+        @mutable colors[..],
+        @mutable frame_nodes[..],
+        @mutable frame_cursors[..],
+        @mutable verified_out[..]
+    );
+    require_true(cyc_dag.status == |inputs_mod|::SUPPLIER_VERIFY_ERR_CYCLE);
+    catalog[0u64].dep_start = 0u64;
+    catalog[0u64].dep_count = 0u64;
+
+    // Negative twin: undersized verified_out fails closed with CAPACITY.
+    let small_dag: |inputs_mod|::SupplierCsrVerificationOutcome = |inputs_mod|::verify_supplier_dag_closure_csr(
+        @roots[..],
+        @catalog[..],
+        @dep_targets[..],
+        @mutable colors[..],
+        @mutable frame_nodes[..],
+        @mutable frame_cursors[..],
+        @mutable verified_out[0u64..32u64]
+    );
+    require_true(small_dag.status == |inputs_mod|::SUPPLIER_VERIFY_ERR_CAPACITY);
+
+    // 3. 48 provider rows (24 distinct package IDs > legacy 16-supplier cap) sorted & deduplicated.
+    mutable prov_rows: [|inputs_mod|::SideTableProviderChoiceRow; 48];
+    mutable pkg_out: [u64; 48];
+    fill_side_table_providers(0u64, 48u64, @mutable prov_rows[..]);
+    let spec: |inputs_mod|::SideTableProviderReviewSpec = |inputs_mod|::SideTableProviderReviewSpec {
+        reach_succeeded: true,
+        has_target_entry_contract: true,
+        target_entry_machine_id: 900u64,
+        has_module_entry_machine: false,
+        module_entry_machine_id: 0u64,
+        has_bound_applications: true,
+        binding_succeeded: true,
+        provider_export_count: 1u64,
+        has_package_candidate: false,
+        portable_description_succeeded: true
+    };
+    let rev_ok: |inputs_mod|::SideTableProviderReviewSummary = |inputs_mod|::review_side_table_providers_plan_with_scratch(
+        spec,
+        @prov_rows[..],
+        @mutable pkg_out[..]
+    );
+    require_true(rev_ok.ok && rev_ok.independent_package_count == 24u64);
+    require_true(pkg_out[0u64] == 200u64 && pkg_out[23u64] == 223u64);
+
+    // Negative twin: undersized independent_packages_out fails closed with CAPACITY.
+    let rev_small: |inputs_mod|::SideTableProviderReviewSummary = |inputs_mod|::review_side_table_providers_plan_with_scratch(
+        spec,
+        @prov_rows[..],
+        @mutable pkg_out[0u64..16u64]
+    );
+    require_true(!rev_small.ok && rev_small.status == |inputs_mod|::SIDE_TABLE_REVIEW_ERR_DEMAND && rev_small.detail_code == |inputs_mod|::SIDE_TABLE_DEMAND_ERR_CAPACITY);
+}

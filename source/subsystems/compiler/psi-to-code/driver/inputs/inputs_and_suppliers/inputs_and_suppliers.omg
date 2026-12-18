@@ -89,12 +89,40 @@ public machine validate_installation_assumptions(
 ) -> u64
     reaches none
 {
+    mutable bootstrap_keys: [AssumptionKey; 16];
+    mutable delivery_keys: [AssumptionKey; 16];
+    validate_installation_assumptions_with_scratch(
+        artifact_psi_id,
+        target_profile_id,
+        root_entry_id,
+        callback_entries,
+        installed_operations,
+        assumptions,
+        @mutable bootstrap_keys[..],
+        @mutable delivery_keys[..]
+    )
+}
+
+// Validates installation assumptions using caller-provided scratch slices
+// for deduplicating bootstrap and interrupt-delivery assumption keys without
+// a fixed 16-entry stack cap. Fails closed with ASSUMPTION_ERR_CAPACITY when
+// either scratch slice is too small.
+public machine validate_installation_assumptions_with_scratch(
+    artifact_psi_id: u64,
+    target_profile_id: u64,
+    root_entry_id: u64,
+    callback_entries: @[u64],
+    installed_operations: @[u64],
+    assumptions: @[InstallationAssumptionRow],
+    bootstrap_keys: @mutable [AssumptionKey],
+    delivery_keys: @mutable [AssumptionKey]
+) -> u64
+    reaches none
+{
     match assumptions.length == 0u64 {
         true -> ASSUMPTION_OK,
         false -> {
-            mutable bootstrap_keys: [AssumptionKey; 16];
             mutable bootstrap_count: u64 = 0u64;
-            mutable delivery_keys: [AssumptionKey; 16];
             mutable delivery_count: u64 = 0u64;
             walk_assumptions(
                 artifact_psi_id,
@@ -104,9 +132,9 @@ public machine validate_installation_assumptions(
                 installed_operations,
                 assumptions,
                 0u64,
-                @mutable bootstrap_keys[..],
+                bootstrap_keys,
                 @mutable bootstrap_count,
-                @mutable delivery_keys[..],
+                delivery_keys,
                 @mutable delivery_count
             )
         }
@@ -563,6 +591,473 @@ public machine verify_supplier_dag_closure(
     }
 }
 
+public data SupplierCsrNode [copy] {
+    package_id: u64;
+    published_owner_id: u64;
+    dep_start: u64;
+    dep_count: u64;
+}
+
+public data SupplierCsrVerificationOutcome [copy] {
+    status: u64;
+    verified_count: u64;
+}
+
+// Verifies an arbitrary-sized supplier dependency DAG stored in CSR layout
+// (`catalog` + `dep_targets`) using iterative 3-color DFS with caller-provided
+// scratch slices (`colors_scratch`, `frame_node_scratch`, `frame_cursor_scratch`,
+// each of length >= catalog.length) and `verified_out`.
+// Removes the 16-supplier, 4-dependency, 64-stack, and 128-step legacy caps,
+// uses O(log V) binary search when `catalog` is sorted by `package_id`, and
+// fails closed on cycles, owner mismatches, missing nodes, malformed CSR spans,
+// or undersized scratch.
+public machine verify_supplier_dag_closure_csr(
+    roots: @[u64],
+    catalog: @[SupplierCsrNode],
+    dep_targets: @[u64],
+    colors_scratch: @mutable [u8],
+    frame_node_scratch: @mutable [u64],
+    frame_cursor_scratch: @mutable [u64],
+    verified_out: @mutable [u64]
+) -> SupplierCsrVerificationOutcome
+    reaches none
+    ensures result.verified_count <= verified_out.length
+{
+    let color_white: u8 = 0u8;
+    let color_gray: u8 = 1u8;
+    let color_black: u8 = 2u8;
+    let node_count: u64 = catalog.length;
+
+    match node_count > colors_scratch.length || node_count > frame_node_scratch.length || node_count > frame_cursor_scratch.length {
+        true -> SupplierCsrVerificationOutcome { status: SUPPLIER_VERIFY_ERR_CAPACITY, verified_count: 0u64 },
+        false -> {
+            mutable csr_valid: bool = true;
+            mutable total_edges: u64 = 0u64;
+            validate_csr_spans(catalog, dep_targets.length, 0u64, @mutable csr_valid, @mutable total_edges);
+            match !csr_valid {
+                true -> SupplierCsrVerificationOutcome { status: SUPPLIER_VERIFY_ERR_CAPACITY, verified_count: 0u64 },
+                false -> {
+                    clear_colors(colors_scratch, node_count, 0u64, color_white);
+                    let sorted_catalog: bool = match node_count <= 1u64 {
+                        true -> true,
+                        false -> catalog_strictly_sorted(catalog, 1u64)
+                    };
+                    // Each node enters GRAY at most once (push), advances across its dep_count
+                    // edges once, and finishes BLACK once (pop), so total steps <= node_count + total_edges.
+                    let step_budget: u64 = match node_count <= 4611686018427387903u64 && total_edges <= 4611686018427387903u64 {
+                        true -> node_count + total_edges + 1u64,
+                        false -> 9223372036854775807u64
+                    };
+                    mutable verified_count: u64 = 0u64;
+                    let status: u64 = walk_roots(
+                        roots,
+                        0u64,
+                        catalog,
+                        sorted_catalog,
+                        dep_targets,
+                        colors_scratch,
+                        frame_node_scratch,
+                        frame_cursor_scratch,
+                        verified_out,
+                        @mutable verified_count,
+                        step_budget,
+                        color_white,
+                        color_gray,
+                        color_black
+                    );
+                    let out_count: u64 = match verified_count <= verified_out.length {
+                        true -> verified_count,
+                        false -> verified_out.length
+                    };
+                    SupplierCsrVerificationOutcome { status: status, verified_count: out_count }
+                }
+            }
+        }
+    }
+
+    machine validate_csr_spans(
+        nodes: @[SupplierCsrNode],
+        target_len: u64,
+        idx: u64,
+        valid_ref: @mutable bool,
+        edges_ref: @mutable u64
+    )
+        reaches none
+        requires idx <= nodes.length
+        terminates by nodes.length - idx
+    {
+        match idx < nodes.length {
+            false -> {},
+            true -> {
+                let n: SupplierCsrNode = nodes[idx];
+                match n.dep_start > target_len || n.dep_count > target_len - n.dep_start {
+                    true -> {
+                        $valid_ref = false;
+                    },
+                    false -> {
+                        let cur_edges: u64 = $edges_ref;
+                        match cur_edges > 4611686018427387903u64 || n.dep_count > 4611686018427387903u64 - cur_edges {
+                            true -> {
+                                $valid_ref = false;
+                            },
+                            false -> {
+                                $edges_ref = cur_edges + n.dep_count;
+                                validate_csr_spans(nodes, target_len, idx + 1u64, valid_ref, edges_ref)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_colors(
+        colors: @mutable [u8],
+        count: u64,
+        idx: u64,
+        white: u8
+    )
+        reaches none
+        requires count <= colors.length && idx <= count
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> {},
+            true -> {
+                colors[idx] = white;
+                clear_colors(colors, count, idx + 1u64, white)
+            }
+        }
+    }
+
+    machine catalog_strictly_sorted(
+        nodes: @[SupplierCsrNode],
+        idx: u64
+    ) -> bool
+        reaches none
+        requires idx >= 1u64 && idx <= nodes.length
+        terminates by nodes.length - idx
+    {
+        match idx >= nodes.length {
+            true -> true,
+            false ->
+                match nodes[idx - 1u64].package_id < nodes[idx].package_id {
+                    false -> false,
+                    true -> catalog_strictly_sorted(nodes, idx + 1u64)
+                }
+        }
+    }
+
+    machine binary_search_catalog(
+        nodes: @[SupplierCsrNode],
+        target_id: u64,
+        low: u64,
+        span: u64
+    ) -> u64
+        reaches none
+        requires low <= nodes.length && span <= nodes.length - low
+        ensures result <= nodes.length
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> nodes.length,
+            false -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= nodes.length - low {
+                    false -> nodes.length,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let mid_id: u64 = nodes[mid].package_id;
+                        match mid_id == target_id {
+                            true -> mid,
+                            false ->
+                                match mid_id < target_id {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let step: u64 = half + 1u64;
+                                        let rem: u64 = span - step;
+                                        match next_low <= nodes.length && rem <= nodes.length - next_low {
+                                            true -> binary_search_catalog(nodes, target_id, next_low, rem),
+                                            false -> nodes.length
+                                        }
+                                    },
+                                    false -> binary_search_catalog(nodes, target_id, low, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine linear_search_catalog(
+        nodes: @[SupplierCsrNode],
+        target_id: u64,
+        idx: u64
+    ) -> u64
+        reaches none
+        requires idx <= nodes.length
+        ensures result <= nodes.length
+        terminates by nodes.length - idx
+    {
+        match idx < nodes.length {
+            false -> nodes.length,
+            true ->
+                match nodes[idx].package_id == target_id {
+                    true -> idx,
+                    false -> linear_search_catalog(nodes, target_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine lookup_catalog_node(
+        nodes: @[SupplierCsrNode],
+        sorted: bool,
+        target_id: u64
+    ) -> u64
+        reaches none
+        ensures result <= nodes.length
+    {
+        match sorted {
+            true -> binary_search_catalog(nodes, target_id, 0u64, nodes.length),
+            false -> linear_search_catalog(nodes, target_id, 0u64)
+        }
+    }
+
+    machine run_dfs(
+        nodes: @[SupplierCsrNode],
+        sorted: bool,
+        targets: @[u64],
+        colors: @mutable [u8],
+        frame_nodes: @mutable [u64],
+        frame_cursors: @mutable [u64],
+        verified_buf: @mutable [u64],
+        verified_count_ref: @mutable u64,
+        sp: u64,
+        remaining_steps: u64,
+        white: u8,
+        gray: u8,
+        black: u8
+    ) -> u64
+        reaches none
+        requires nodes.length <= colors.length
+            && nodes.length <= frame_nodes.length
+            && nodes.length <= frame_cursors.length
+            && sp <= frame_nodes.length
+            && sp <= frame_cursors.length
+        terminates by remaining_steps
+    {
+        match sp == 0u64 {
+            true -> SUPPLIER_VERIFY_OK,
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> SUPPLIER_VERIFY_ERR_CAPACITY,
+                    false -> {
+                        let top: u64 = sp - 1u64;
+                        let cur_node: u64 = frame_nodes[top];
+                        let cur_dep: u64 = frame_cursors[top];
+                        match cur_node >= nodes.length {
+                            true -> SUPPLIER_VERIFY_ERR_MISSING_NODE,
+                            false -> {
+                                let node: SupplierCsrNode = nodes[cur_node];
+                                match cur_dep >= node.dep_count {
+                                    true -> {
+                                        colors[cur_node] = black;
+                                        let vcount: u64 = $verified_count_ref;
+                                        match vcount >= verified_buf.length {
+                                            true -> SUPPLIER_VERIFY_ERR_CAPACITY,
+                                            false -> {
+                                                verified_buf[vcount] = node.package_id;
+                                                $verified_count_ref = vcount + 1u64;
+                                                run_dfs(
+                                                    nodes,
+                                                    sorted,
+                                                    targets,
+                                                    colors,
+                                                    frame_nodes,
+                                                    frame_cursors,
+                                                    verified_buf,
+                                                    verified_count_ref,
+                                                    top,
+                                                    remaining_steps - 1u64,
+                                                    white,
+                                                    gray,
+                                                    black
+                                                )
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        frame_cursors[top] = cur_dep + 1u64;
+                                        match node.dep_start > targets.length || cur_dep >= targets.length - node.dep_start {
+                                            true -> SUPPLIER_VERIFY_ERR_CAPACITY,
+                                            false -> {
+                                                let dep_pkg_id: u64 = targets[node.dep_start + cur_dep];
+                                                let dep_idx: u64 = lookup_catalog_node(nodes, sorted, dep_pkg_id);
+                                                match dep_idx >= nodes.length {
+                                                    true -> SUPPLIER_VERIFY_ERR_MISSING_NODE,
+                                                    false -> {
+                                                        let dep_color: u8 = colors[dep_idx];
+                                                        match dep_color == black {
+                                                            true ->
+                                                                run_dfs(
+                                                                    nodes,
+                                                                    sorted,
+                                                                    targets,
+                                                                    colors,
+                                                                    frame_nodes,
+                                                                    frame_cursors,
+                                                                    verified_buf,
+                                                                    verified_count_ref,
+                                                                    sp,
+                                                                    remaining_steps - 1u64,
+                                                                    white,
+                                                                    gray,
+                                                                    black
+                                                                ),
+                                                            false ->
+                                                                match dep_color == gray {
+                                                                    true -> SUPPLIER_VERIFY_ERR_CYCLE,
+                                                                    false ->
+                                                                        match nodes[dep_idx].published_owner_id != dep_pkg_id {
+                                                                            true -> SUPPLIER_VERIFY_ERR_OWNER_MISMATCH,
+                                                                            false ->
+                                                                                match sp >= frame_nodes.length || sp >= frame_cursors.length {
+                                                                                    true -> SUPPLIER_VERIFY_ERR_CAPACITY,
+                                                                                    false -> {
+                                                                                        colors[dep_idx] = gray;
+                                                                                        frame_nodes[sp] = dep_idx;
+                                                                                        frame_cursors[sp] = 0u64;
+                                                                                        run_dfs(
+                                                                                            nodes,
+                                                                                            sorted,
+                                                                                            targets,
+                                                                                            colors,
+                                                                                            frame_nodes,
+                                                                                            frame_cursors,
+                                                                                            verified_buf,
+                                                                                            verified_count_ref,
+                                                                                            sp + 1u64,
+                                                                                            remaining_steps - 1u64,
+                                                                                            white,
+                                                                                            gray,
+                                                                                            black
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine walk_roots(
+        root_ids: @[u64],
+        root_idx: u64,
+        nodes: @[SupplierCsrNode],
+        sorted: bool,
+        targets: @[u64],
+        colors: @mutable [u8],
+        frame_nodes: @mutable [u64],
+        frame_cursors: @mutable [u64],
+        verified_buf: @mutable [u64],
+        verified_count_ref: @mutable u64,
+        step_budget: u64,
+        white: u8,
+        gray: u8,
+        black: u8
+    ) -> u64
+        reaches none
+        requires root_idx <= root_ids.length && nodes.length <= colors.length && nodes.length <= frame_nodes.length && nodes.length <= frame_cursors.length
+        terminates by root_ids.length - root_idx
+    {
+        match root_idx < root_ids.length {
+            false -> SUPPLIER_VERIFY_OK,
+            true -> {
+                let root_pkg_id: u64 = root_ids[root_idx];
+                let node_idx: u64 = lookup_catalog_node(nodes, sorted, root_pkg_id);
+                match node_idx >= nodes.length {
+                    true -> SUPPLIER_VERIFY_ERR_MISSING_NODE,
+                    false ->
+                        match colors[node_idx] == black {
+                            true ->
+                                walk_roots(
+                                    root_ids,
+                                    root_idx + 1u64,
+                                    nodes,
+                                    sorted,
+                                    targets,
+                                    colors,
+                                    frame_nodes,
+                                    frame_cursors,
+                                    verified_buf,
+                                    verified_count_ref,
+                                    step_budget,
+                                    white,
+                                    gray,
+                                    black
+                                ),
+                            false ->
+                                match nodes[node_idx].published_owner_id != root_pkg_id {
+                                    true -> SUPPLIER_VERIFY_ERR_OWNER_MISMATCH,
+                                    false -> {
+                                        colors[node_idx] = gray;
+                                        frame_nodes[0u64] = node_idx;
+                                        frame_cursors[0u64] = 0u64;
+                                        let dfs_status: u64 = run_dfs(
+                                            nodes,
+                                            sorted,
+                                            targets,
+                                            colors,
+                                            frame_nodes,
+                                            frame_cursors,
+                                            verified_buf,
+                                            verified_count_ref,
+                                            1u64,
+                                            step_budget,
+                                            white,
+                                            gray,
+                                            black
+                                        );
+                                        match dfs_status != SUPPLIER_VERIFY_OK {
+                                            true -> dfs_status,
+                                            false ->
+                                                walk_roots(
+                                                    root_ids,
+                                                    root_idx + 1u64,
+                                                    nodes,
+                                                    sorted,
+                                                    targets,
+                                                    colors,
+                                                    frame_nodes,
+                                                    frame_cursors,
+                                                    verified_buf,
+                                                    verified_count_ref,
+                                                    step_budget,
+                                                    white,
+                                                    gray,
+                                                    black
+                                                )
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
 public machine should_complete_scalars(
     demand_count: u64,
     condition_count: u64
@@ -774,6 +1269,253 @@ public machine select_side_table_entry_root(
     }
 }
 
+public data SideTableDemandSummary [copy] {
+    ok: bool;
+    status: u64;
+    entry_root: SideTableEntryRootSummary;
+    has_bound_applications: bool;
+    independent_package_count: u64;
+}
+
+public data SideTableProviderReviewSummary [copy] {
+    ok: bool;
+    status: u64;
+    detail_code: u64;
+    entry_root: SideTableEntryRootSummary;
+    portable_description_mode: u64;
+    emits_portable_description: bool;
+    independent_package_count: u64;
+}
+
+// Unbounded slice port of `published_application.rs::side_table_demand`:
+// collects independent-composition supplier package IDs into caller-provided
+// `independent_packages_out`, sorts in O(N log N) via heapsort, and deduplicates
+// in-place. Fails closed with SIDE_TABLE_DEMAND_ERR_CAPACITY when undersized.
+public machine evaluate_side_table_provider_demand_with_scratch(
+    reach_succeeded: bool,
+    has_target_entry_contract: bool,
+    target_entry_machine_id: u64,
+    has_module_entry_machine: bool,
+    module_entry_machine_id: u64,
+    has_bound_applications: bool,
+    closed_providers: @[SideTableProviderChoiceRow],
+    independent_packages_out: @mutable [u64]
+) -> SideTableDemandSummary
+    reaches none
+    ensures result.independent_package_count <= independent_packages_out.length
+{
+    let entry_root: SideTableEntryRootSummary = select_side_table_entry_root(
+        has_target_entry_contract,
+        target_entry_machine_id,
+        has_module_entry_machine,
+        module_entry_machine_id
+    );
+    match reach_succeeded {
+        false ->
+            SideTableDemandSummary {
+                ok: false,
+                status: SIDE_TABLE_DEMAND_ERR_REACH_FAILED,
+                entry_root: entry_root,
+                has_bound_applications: has_bound_applications,
+                independent_package_count: 0u64
+            },
+        true -> {
+            mutable collected_count: u64 = 0u64;
+            let collect_status: u64 = collect_independent_packages_slice(closed_providers, 0u64, independent_packages_out, @mutable collected_count);
+            match collect_status != SIDE_TABLE_DEMAND_OK {
+                true ->
+                    SideTableDemandSummary {
+                        ok: false,
+                        status: collect_status,
+                        entry_root: entry_root,
+                        has_bound_applications: has_bound_applications,
+                        independent_package_count: 0u64
+                    },
+                false -> {
+                    let count: u64 = match collected_count <= independent_packages_out.length {
+                        true -> collected_count,
+                        false -> independent_packages_out.length
+                    };
+                    let unique_count: u64 = match count <= 1u64 {
+                        true -> count,
+                        false -> {
+                            sort_packages_heapsort(independent_packages_out, count);
+                            dedup_sorted_packages_slice(independent_packages_out, 1u64, 1u64, count)
+                        }
+                    };
+                    SideTableDemandSummary {
+                        ok: true,
+                        status: SIDE_TABLE_DEMAND_OK,
+                        entry_root: entry_root,
+                        has_bound_applications: has_bound_applications,
+                        independent_package_count: unique_count
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_independent_packages_slice(
+        provider_rows: @[SideTableProviderChoiceRow],
+        provider_index: u64,
+        out_packages: @mutable [u64],
+        count_ref: @mutable u64
+    ) -> u64
+        reaches none
+        requires provider_index <= provider_rows.length
+        terminates by provider_rows.length - provider_index
+    {
+        match provider_index < provider_rows.length {
+            false -> SIDE_TABLE_DEMAND_OK,
+            true -> {
+                let row: SideTableProviderChoiceRow = provider_rows[provider_index];
+                match row.is_independent_composition {
+                    false -> collect_independent_packages_slice(provider_rows, provider_index + 1u64, out_packages, count_ref),
+                    true ->
+                        match row.has_provider_package {
+                            false -> SIDE_TABLE_DEMAND_ERR_MISSING_PACKAGE_OWNER,
+                            true -> {
+                                let write_slot: u64 = $count_ref;
+                                match write_slot < out_packages.length && write_slot < 1073741824u64 {
+                                    false -> SIDE_TABLE_DEMAND_ERR_CAPACITY,
+                                    true -> {
+                                        out_packages[write_slot] = row.provider_package_id;
+                                        $count_ref = write_slot + 1u64;
+                                        collect_independent_packages_slice(provider_rows, provider_index + 1u64, out_packages, count_ref)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine sift_down_pkg(
+        values: @mutable [u64],
+        root_index: u64,
+        heap_count: u64,
+        steps_remaining: u64
+    )
+        reaches none
+        requires heap_count <= values.length && root_index < heap_count
+        terminates by steps_remaining
+    {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < values.length {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                            true ->
+                                match values[left_child] < values[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match values[root_index] < values[best_child] {
+                            false -> {},
+                            true -> {
+                                let saved: u64 = values[root_index];
+                                values[root_index] = values[best_child];
+                                values[best_child] = saved;
+                                sift_down_pkg(values, best_child, heap_count, steps_remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_pkg_heap(
+        values: @mutable [u64],
+        remaining_roots: u64,
+        count: u64
+    )
+        reaches none
+        requires count <= values.length && remaining_roots <= count
+        terminates by remaining_roots
+    {
+        match remaining_roots == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down_pkg(values, root_index, count, 64u64);
+                build_pkg_heap(values, root_index, count)
+            }
+        }
+    }
+
+    machine drain_pkg_heap(
+        values: @mutable [u64],
+        heap_count: u64
+    )
+        reaches none
+        requires heap_count <= values.length
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let top: u64 = values[0u64];
+                values[0u64] = values[last_index];
+                values[last_index] = top;
+                sift_down_pkg(values, 0u64, last_index, 64u64);
+                drain_pkg_heap(values, last_index)
+            }
+        }
+    }
+
+    machine sort_packages_heapsort(
+        values: @mutable [u64],
+        count: u64
+    )
+        reaches none
+        requires count <= values.length
+    {
+        match count <= 1u64 {
+            true -> {},
+            false -> {
+                build_pkg_heap(values, count / 2u64, count);
+                drain_pkg_heap(values, count)
+            }
+        }
+    }
+
+    machine dedup_sorted_packages_slice(
+        values: @mutable [u64],
+        read_index: u64,
+        write_index: u64,
+        total_count: u64
+    ) -> u64
+        reaches none
+        requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= values.length
+        ensures result <= values.length
+        terminates by total_count - read_index
+    {
+        match read_index < total_count {
+            false -> write_index,
+            true -> {
+                let previous_written: u64 = values[write_index - 1u64];
+                let candidate_id: u64 = values[read_index];
+                match previous_written == candidate_id {
+                    true -> dedup_sorted_packages_slice(values, read_index + 1u64, write_index, total_count),
+                    false -> {
+                        values[write_index] = candidate_id;
+                        dedup_sorted_packages_slice(values, read_index + 1u64, write_index + 1u64, total_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // 1:1 port of `published_application.rs::side_table_demand`:
 // selects the entry root, filters independent-composition providers, fails
 // closed when an independent supplier lacks a package owner, and returns the
@@ -790,144 +1532,92 @@ public machine evaluate_side_table_provider_demand(
 )
     reaches none
 {
-    output.ok = false;
-    output.status = SIDE_TABLE_DEMAND_OK;
-    output.entry_root = select_side_table_entry_root(has_target_entry_contract, target_entry_machine_id, has_module_entry_machine, module_entry_machine_id);
-    output.has_bound_applications = has_bound_applications;
-    output.independent_package_count = 0u64;
+    let summary: SideTableDemandSummary = evaluate_side_table_provider_demand_with_scratch(
+        reach_succeeded,
+        has_target_entry_contract,
+        target_entry_machine_id,
+        has_module_entry_machine,
+        module_entry_machine_id,
+        has_bound_applications,
+        closed_providers,
+        @mutable output.independent_packages[..]
+    );
+    output.ok = summary.ok;
+    output.status = summary.status;
+    output.entry_root = summary.entry_root;
+    output.has_bound_applications = summary.has_bound_applications;
+    output.independent_package_count = summary.independent_package_count;
+}
 
-    match reach_succeeded {
-        false -> {
-            output.status = SIDE_TABLE_DEMAND_ERR_REACH_FAILED;
-        },
-        true -> {
-            let collect_status: u64 = collect_independent_packages(closed_providers, 0u64, output);
-            match collect_status != SIDE_TABLE_DEMAND_OK {
-                true -> {
-                    output.status = collect_status;
-                    output.independent_package_count = 0u64;
-                },
-                false -> {
-                    let package_count: u64 = output.independent_package_count;
-                    match package_count > 1u64 && package_count <= MAX_SUPPLIERS {
-                        true -> {
-                            sort_packages_ascending(output, 1u64, package_count);
-                            dedup_sorted_packages(output, 1u64, 1u64, package_count);
-                        },
-                        false -> {}
-                    };
-                    output.ok = true;
-                    output.status = SIDE_TABLE_DEMAND_OK;
-                }
-            }
-        }
-    }
-
-    machine collect_independent_packages(
-        provider_rows: @[SideTableProviderChoiceRow],
-        provider_index: u64,
-        destination: @mutable SideTableDemandResult
-    ) -> u64
-        reaches none
-        requires provider_index <= provider_rows.length
-        terminates by provider_rows.length - provider_index
-    {
-        match provider_index < provider_rows.length {
-            false -> SIDE_TABLE_DEMAND_OK,
-            true -> {
-                let row: SideTableProviderChoiceRow = provider_rows[provider_index];
-                match row.is_independent_composition {
-                    false -> collect_independent_packages(provider_rows, provider_index + 1u64, destination),
-                    true ->
-                        match row.has_provider_package {
-                            false -> SIDE_TABLE_DEMAND_ERR_MISSING_PACKAGE_OWNER,
-                            true -> {
-                                let write_slot: u64 = destination.independent_package_count;
-                                match write_slot < MAX_SUPPLIERS {
-                                    false -> SIDE_TABLE_DEMAND_ERR_CAPACITY,
-                                    true -> {
-                                        destination.independent_packages[write_slot] = row.provider_package_id;
-                                        destination.independent_package_count = write_slot + 1u64;
-                                        collect_independent_packages(provider_rows, provider_index + 1u64, destination)
-                                    }
-                                }
-                            }
-                        }
-                }
-            }
-        }
-    }
-
-    machine sort_packages_ascending(
-        destination: @mutable SideTableDemandResult,
-        sorted_count: u64,
-        total_count: u64
-    )
-        reaches none
-        requires sorted_count <= total_count && total_count <= MAX_SUPPLIERS
-        terminates by total_count - sorted_count
-    {
-        match sorted_count < total_count {
-            false -> {},
-            true -> {
-                sift_package_ascending(destination, sorted_count);
-                sort_packages_ascending(destination, sorted_count + 1u64, total_count)
-            }
-        }
-    }
-
-    machine sift_package_ascending(
-        destination: @mutable SideTableDemandResult,
-        cursor: u64
-    )
-        reaches none
-        requires cursor < MAX_SUPPLIERS
-        terminates by cursor
-    {
-        match cursor > 0u64 {
-            false -> {},
-            true -> {
-                let previous_index: u64 = cursor - 1u64;
-                let previous_id: u64 = destination.independent_packages[previous_index];
-                let current_id: u64 = destination.independent_packages[cursor];
-                match previous_id > current_id {
-                    false -> {},
-                    true -> {
-                        destination.independent_packages[previous_index] = current_id;
-                        destination.independent_packages[cursor] = previous_id;
-                        sift_package_ascending(destination, previous_index)
-                    }
-                }
-            }
-        }
-    }
-
-    machine dedup_sorted_packages(
-        destination: @mutable SideTableDemandResult,
-        read_index: u64,
-        write_index: u64,
-        total_count: u64
-    )
-        reaches none
-        requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= MAX_SUPPLIERS
-        terminates by total_count - read_index
-    {
-        match read_index < total_count {
-            false -> {
-                destination.independent_package_count = write_index;
+// Unbounded slice port of `published_application.rs::review_side_table_providers`.
+public machine review_side_table_providers_plan_with_scratch(
+    spec: SideTableProviderReviewSpec,
+    closed_providers: @[SideTableProviderChoiceRow],
+    independent_packages_out: @mutable [u64]
+) -> SideTableProviderReviewSummary
+    reaches none
+    ensures result.independent_package_count <= independent_packages_out.length
+{
+    let demand: SideTableDemandSummary = evaluate_side_table_provider_demand_with_scratch(
+        spec.reach_succeeded,
+        spec.has_target_entry_contract,
+        spec.target_entry_machine_id,
+        spec.has_module_entry_machine,
+        spec.module_entry_machine_id,
+        spec.has_bound_applications,
+        closed_providers,
+        independent_packages_out
+    );
+    match !demand.ok {
+        true ->
+            SideTableProviderReviewSummary {
+                ok: false,
+                status: SIDE_TABLE_REVIEW_ERR_DEMAND,
+                detail_code: demand.status,
+                entry_root: demand.entry_root,
+                portable_description_mode: DESCRIPTION_MODE_NONE,
+                emits_portable_description: false,
+                independent_package_count: 0u64
             },
-            true -> {
-                let previous_written: u64 = destination.independent_packages[write_index - 1u64];
-                let candidate_id: u64 = destination.independent_packages[read_index];
-                match previous_written == candidate_id {
-                    true -> dedup_sorted_packages(destination, read_index + 1u64, write_index, total_count),
-                    false -> {
-                        destination.independent_packages[write_index] = candidate_id;
-                        dedup_sorted_packages(destination, read_index + 1u64, write_index + 1u64, total_count)
+        false ->
+            match !spec.binding_succeeded {
+                true ->
+                    SideTableProviderReviewSummary {
+                        ok: false,
+                        status: SIDE_TABLE_REVIEW_ERR_BINDING,
+                        detail_code: 1u64,
+                        entry_root: demand.entry_root,
+                        portable_description_mode: DESCRIPTION_MODE_NONE,
+                        emits_portable_description: false,
+                        independent_package_count: 0u64
+                    },
+                false -> {
+                    let description_mode: u64 = decide_portable_description_mode(spec.provider_export_count, spec.has_package_candidate);
+                    let needs_description: bool = description_mode == DESCRIPTION_MODE_REQUIRED;
+                    match needs_description && !spec.portable_description_succeeded {
+                        true ->
+                            SideTableProviderReviewSummary {
+                                ok: false,
+                                status: SIDE_TABLE_REVIEW_ERR_PORTABLE_DESCRIPTION,
+                                detail_code: description_mode,
+                                entry_root: demand.entry_root,
+                                portable_description_mode: description_mode,
+                                emits_portable_description: false,
+                                independent_package_count: 0u64
+                            },
+                        false ->
+                            SideTableProviderReviewSummary {
+                                ok: true,
+                                status: SIDE_TABLE_REVIEW_OK,
+                                detail_code: 0u64,
+                                entry_root: demand.entry_root,
+                                portable_description_mode: description_mode,
+                                emits_portable_description: needs_description,
+                                independent_package_count: demand.independent_package_count
+                            }
                     }
                 }
             }
-        }
     }
 }
 
@@ -939,58 +1629,16 @@ public machine review_side_table_providers_plan(
 )
     reaches none
 {
-    output.ok = false;
-    output.status = SIDE_TABLE_REVIEW_OK;
-    output.detail_code = 0u64;
-    output.entry_root = SideTableEntryRootSummary { has_root: false, entry_machine_id: 0u64 };
-    output.portable_description_mode = DESCRIPTION_MODE_NONE;
-    output.emits_portable_description = false;
-    output.independent_package_count = 0u64;
-
-    mutable demand: SideTableDemandResult;
-    evaluate_side_table_provider_demand(
-        spec.reach_succeeded,
-        spec.has_target_entry_contract,
-        spec.target_entry_machine_id,
-        spec.has_module_entry_machine,
-        spec.module_entry_machine_id,
-        spec.has_bound_applications,
+    let summary: SideTableProviderReviewSummary = review_side_table_providers_plan_with_scratch(
+        spec,
         closed_providers,
-        @mutable demand
+        @mutable output.independent_packages[..]
     );
-    output.entry_root = demand.entry_root;
-
-    match !demand.ok {
-        true -> {
-            output.status = SIDE_TABLE_REVIEW_ERR_DEMAND;
-            output.detail_code = demand.status;
-        },
-        false ->
-            match !spec.binding_succeeded {
-                true -> {
-                    output.status = SIDE_TABLE_REVIEW_ERR_BINDING;
-                    output.detail_code = 1u64;
-                },
-                false -> {
-                    let description_mode: u64 = decide_portable_description_mode(spec.provider_export_count, spec.has_package_candidate);
-                    let needs_description: bool = description_mode == DESCRIPTION_MODE_REQUIRED;
-                    match needs_description && !spec.portable_description_succeeded {
-                        true -> {
-                            output.status = SIDE_TABLE_REVIEW_ERR_PORTABLE_DESCRIPTION;
-                            output.detail_code = description_mode;
-                            output.portable_description_mode = description_mode;
-                        },
-                        false -> {
-                            output.ok = true;
-                            output.status = SIDE_TABLE_REVIEW_OK;
-                            output.detail_code = 0u64;
-                            output.portable_description_mode = description_mode;
-                            output.emits_portable_description = needs_description;
-                            output.independent_package_count = demand.independent_package_count;
-                            output.independent_packages = demand.independent_packages;
-                        }
-                    }
-                }
-            }
-    }
+    output.ok = summary.ok;
+    output.status = summary.status;
+    output.detail_code = summary.detail_code;
+    output.entry_root = summary.entry_root;
+    output.portable_description_mode = summary.portable_description_mode;
+    output.emits_portable_description = summary.emits_portable_description;
+    output.independent_package_count = summary.independent_package_count;
 }
