@@ -206,3 +206,90 @@ public machine test_unsorted_and_zero_ids_fail_closed()
     let u_reach: |tg|::ReachResult = |tg|::storage_reachable_from(@unsorted_ids[..], 2u64, @unsorted_off[..], @empty_children[..0u64], @root10[..]);
     require_true(u_reach.status == |tg|::GRAPH_ERR_DUPLICATE && u_reach.offending_id == 10u64 && u_reach.mask == 0u64);
 }
+
+machine fill_sparse_chain_graph(
+    ids: @mutable [u64],
+    offsets: @mutable [u64],
+    children: @mutable [u64],
+    idx: u64
+)
+    requires ids.length == 80u64 && offsets.length == 81u64 && children.length >= 79u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {
+            offsets[80u64] = 79u64;
+        },
+        true -> {
+            ids[idx] = (idx + 1u64) * 10u64;
+            match idx < 79u64 {
+                true -> {
+                    offsets[idx] = idx;
+                    children[idx] = (idx + 2u64) * 10u64;
+                },
+                false -> {
+                    offsets[idx] = 79u64;
+                }
+            };
+            fill_sparse_chain_graph(ids, offsets, children, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_type_graph_past_64_types()
+    satisfies TypeGraphTests::run
+    crashes? Trap
+{
+    require_true(|tg|::bitset_words_needed(80u64) == 2u64);
+
+    // 80 sparse type declarations (past MAX_TYPES = 64): ids = [10, 20, ..., 800],
+    // linear owned chain 10 -> 20 -> ... -> 800.
+    mutable ids: [u64; 80];
+    mutable offsets: [u64; 81];
+    mutable children: [u64; 80];
+    fill_sparse_chain_graph(@mutable ids[..], @mutable offsets[..], @mutable children[..], 0u64);
+
+    require_true(|tg|::validate_sorted_unique_ids(@ids[..], 80u64).status == |tg|::GRAPH_OK);
+    require_true(|tg|::find_row_unbounded(@ids[..], 80u64, 800u64) == 79u64);
+    require_true(|tg|::find_row_unbounded(@ids[..], 80u64, 9999u64) == 80u64);
+
+    mutable visits80: [|tg|::TypeVisit; 80];
+    let acyc_ok: |tg|::GraphCheckResult = |tg|::validate_acyclic_with_scratch(@ids[..], 80u64, @offsets[..], @children[..79u64], @mutable visits80[..]);
+    require_true(acyc_ok.status == |tg|::GRAPH_OK);
+
+    // Reachability from row 64 (id 650) reaches rows 64..79 (all in word 1) and none in word 0.
+    let root650: [u64; 1] = [650u64];
+    mutable reached_bits: [u64; 2];
+    let reach_ok: |tg|::GraphCheckResult = |tg|::storage_reachable_from_with_scratch(
+        @ids[..],
+        80u64,
+        @offsets[..],
+        @children[..79u64],
+        @root650[..],
+        @mutable visits80[..],
+        @mutable reached_bits[..]
+    );
+    require_true(reach_ok.status == |tg|::GRAPH_OK);
+    require_true(reached_bits[0u64] == 0u64);
+    require_true(reached_bits[1u64] == 65535u64);
+
+    // Adding backedge 800 -> 660 (row 79 -> row 65) triggers GRAPH_ERR_CYCLE on 660.
+    offsets[80u64] = 80u64;
+    children[79u64] = 660u64;
+    let cyc: |tg|::GraphCheckResult = |tg|::validate_acyclic_with_scratch(@ids[..], 80u64, @offsets[..], @children[..], @mutable visits80[..]);
+    require_true(cyc.status == |tg|::GRAPH_ERR_CYCLE && cyc.offending_id == 660u64);
+
+    // Fail-closed negative twins: undersized visits scratch or undersized bitset slice.
+    mutable short_visits: [|tg|::TypeVisit; 79];
+    require_true(|tg|::validate_acyclic_with_scratch(@ids[..], 80u64, @offsets[..], @children[..], @mutable short_visits[..]).status == |tg|::GRAPH_ERR_INVALID_SPAN);
+    mutable short_bits: [u64; 1];
+    require_true(|tg|::storage_reachable_from_with_scratch(
+        @ids[..],
+        80u64,
+        @offsets[..],
+        @children[..79u64],
+        @root650[..],
+        @mutable visits80[..],
+        @mutable short_bits[..]
+    ).status == |tg|::GRAPH_ERR_INVALID_SPAN);
+}
