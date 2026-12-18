@@ -3242,6 +3242,36 @@ machine unwrap_identity_cast(
     }
 }
 
+// Resolve a count back to its immutable source only through a lossless
+// unsigned conversion. The checked read still names the widened SSA value.
+machine count_local(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    index: u32
+) -> u32 {
+    let id: u64 = index as u64;
+    transition {
+        id == 0 || id > program.insts.length || id >(program.inst_count as u64) -> |lpir|::LOCAL_NONE,
+        _ -> {
+            let op: |lpir|::LoweredInst = program.insts[id - 1];
+            let source: u64 = op.arg_a as u64;
+            transition {
+                op.op != |lpir|::OP_CAST -> |branch_bounds|::stable_local(program, index),
+                op.type_id != |tside|::TYPE_U64 || op.imm_u64 != 0 || op.arg_b != 0 || op.selection != 0 || source == 0 || source >= id -> |lpir|::LOCAL_NONE,
+                _ -> {
+                    let ty: u32 = program.insts[source - 1].type_id;
+                    let width: u32 = |tside|::type_data_b(@typed.pool, ty);
+                    transition |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, ty) == 0 && width > 0
+                            && width <= 64 {
+                        true -> |branch_bounds|::stable_local(program, op.arg_a),
+                        false -> |lpir|::LOCAL_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine param_index_below_length(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3249,7 +3279,7 @@ machine param_index_below_length(
     collection_val: u32,
     index_val: u32
 ) -> bool {
-    let idx_local: u32 = |branch_bounds|::stable_local(program, index_val);
+    let idx_local: u32 = count_local(program, typed, index_val);
     let coll_local: u32 = |branch_bounds|::stable_local(program, collection_val);
     let local: u64 = idx_local as u64;
     let carrier: u32 = match local > 0 && local <= program.locals.length && local <= (program.local_count as u64) {
@@ -5067,7 +5097,7 @@ machine guarded_read(
             let ty: u32 = program.insts[a - 1].type_id;
             let slice: u32 = |tside|::type_data_a(@typed.pool, ty);
             let receiver: u32 = |branch_bounds|::stable_local(program, collection);
-            let selector: u32 = |branch_bounds|::stable_local(program, index);
+            let selector: u32 = count_local(program, typed, index);
             transition {
                 receiver == 0 || selector == 0 || receiver == selector -> false,
                 |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, ty) != |tside|::REF_ACCESS_SHARED ->
@@ -5119,24 +5149,11 @@ machine check_index_bounds(
                         false -> |branch_bounds|::operand(program, typed, verdict, index_val).range
                     };
                     let bounded: bool = representable && |integer_bounds|::within_extent(index, length.minimum as u64);
-                    // Retain the exact operands when arithmetic proves a
+                    // Retain the exact operands when the contract or arithmetic proves a
                     // relation to the live length beyond its static minimum.
-                    let relative: bool = representable && !bounded && length.minimum >= 1i128 && index_proved_below_length(
-                        program,
-                        typed,
-                        block_idx,
-                        workspace,
-                        verdict,
-                        collection_val,
-                        index_val
-                    );
-                    let in_bounds: bool = bounded || relative || (representable && param_index_below_length(
-                        program,
-                        typed,
-                        machine_idx,
-                        collection_val,
-                        index_val
-                    ));
+                    let relative: bool = representable && !bounded && (param_index_below_length(program, typed, machine_idx, collection_val, index_val)
+                        || (length.minimum >= 1i128 && index_proved_below_length(program, typed, block_idx, workspace, verdict, collection_val, index_val)));
+                    let in_bounds: bool = bounded || relative;
                     let site: u64 = inst_id as u64;
                     let guarded: bool = !in_bounds && length.minimum >= 0 && length.minimum <= 18446744073709551615i128 && site > 0 && site <= program.insts.length
                         && program.insts[site - 1].op == |lpir|::OP_INDEX_READ && guarded_read(
