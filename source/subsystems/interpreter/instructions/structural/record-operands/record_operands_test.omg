@@ -211,3 +211,110 @@ public machine test_unified_record_operands_entrypoints()
     assert_true(|entry|::stage_constructor_operand_check(fr, 0u64, 1u64, true, false, false).status == |ofr|::OP_STAGE_OK);
     assert_true(|entry|::stage_constructor_operand_check(fr, 9u64, 1u64, true, false, false).status == |ofr|::OP_STAGE_AFFINE_MISMATCH);
 }
+
+machine populate_claims_12(
+    bindings: @mutable [|cc|::ClaimBindingSpec],
+    transported: @mutable [|cc|::TransportedClaim],
+    claim_index: u64,
+    claim_count: u64
+)
+    requires claim_index <= claim_count
+    requires claim_count == 12u64
+    requires bindings.length >= 13u64
+    requires transported.length >= 12u64
+    terminates by claim_count - claim_index
+{
+    transition claim_index < claim_count {
+        false -> {},
+        true -> {
+            bindings[claim_index] = |cc|::ClaimBindingSpec {
+                claim_id: 100u64 + claim_index,
+                path_tag: 1000u64 + claim_index,
+                is_active: true,
+                already_live: false
+            };
+            transported[claim_index] = |cc|::TransportedClaim {
+                claim_id: 100u64 + claim_index,
+                path_tag: 1000u64 + claim_index,
+                consumed: false
+            };
+            populate_claims_12(bindings, transported, claim_index + 1u64, claim_count)
+        }
+    }
+}
+
+machine populate_op_frontier_16(
+    rows: @mutable [|ofr|::OperandFrontierRow],
+    row_index: u64,
+    row_count: u64
+)
+    requires row_index <= row_count
+    requires row_count == 16u64
+    requires rows.length >= 16u64
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> {},
+        true -> {
+            rows[row_index] = |ofr|::OperandFrontierRow {
+                place_id: 10u64 + (row_index / 2u64) * 5u64,
+                overlaps_arg: (row_index % 2u64) == 1u64
+            };
+            populate_op_frontier_16(rows, row_index + 1u64, row_count)
+        }
+    }
+}
+
+public machine test_record_operands_unbounded_slices()
+    satisfies RecordOperandsTests::run
+    crashes? Trap
+{
+    // 1. Constructor claims: 12 transported claims + 1 fresh nominal root (13 bindings > legacy MAX_OP_CLAIMS = 8).
+    mutable bindings_13: [|cc|::ClaimBindingSpec; 13];
+    mutable transported_12: [|cc|::TransportedClaim; 12];
+    populate_claims_12(@mutable bindings_13[..], @mutable transported_12[..], 0u64, 12u64);
+    bindings_13[12u64] = |cc|::ClaimBindingSpec {
+        claim_id: 999u64,
+        path_tag: 0u64,
+        is_active: true,
+        already_live: false
+    };
+    mutable bound_ids_13: [u64; 13];
+    let ok_bind: |cc|::BoundClaimSliceOutcome = |entry|::bind_constructor_claims_slices(
+        |cc|::ORIGIN_CONSTRUCTION,
+        true,
+        999u64,
+        @bindings_13[..],
+        13u64,
+        @mutable transported_12[..],
+        12u64,
+        @mutable bound_ids_13[..]
+    );
+    assert_true(ok_bind.status == |cc|::CLAIM_OK && ok_bind.bound_count == 13u64);
+    assert_true(bound_ids_13[0u64] == 100u64 && bound_ids_13[11u64] == 111u64 && bound_ids_13[12u64] == 999u64);
+    assert_true(transported_12[11u64].consumed);
+
+    // Negative twin: undersized out_bound_ids slice fails closed.
+    populate_claims_12(@mutable bindings_13[..], @mutable transported_12[..], 0u64, 12u64);
+    let short_bind: |cc|::BoundClaimSliceOutcome = |entry|::bind_constructor_claims_slices(
+        |cc|::ORIGIN_CONSTRUCTION,
+        true,
+        999u64,
+        @bindings_13[..],
+        13u64,
+        @mutable transported_12[..],
+        12u64,
+        @mutable bound_ids_13[0u64..8u64]
+    );
+    assert_true(short_bind.status == |cc|::CLAIM_MISMATCH);
+
+    // 2. Operand frontier over 16 sorted rows (> legacy MAX_OP_FRONTIER = 8):
+    //    Place 45 sits at indices 14 & 15; binary search inspects exactly 2 rows.
+    mutable frontier_16: [|ofr|::OperandFrontierRow; 16];
+    populate_op_frontier_16(@mutable frontier_16[..], 0u64, 16u64);
+    let op_hit: |ofr|::OperandStageResult = |entry|::stage_constructor_operand_check_slice(@frontier_16[..], 16u64, 45u64, false, false, false);
+    assert_true(op_hit.status == |ofr|::OP_STAGE_OK && op_hit.transfers_custody && op_hit.rows_inspected == 2u64);
+    // Out-of-range place 99 inspects 0 rows; non-empty path without affine or claim fails closed.
+    let op_miss: |ofr|::OperandStageResult = |entry|::stage_constructor_operand_check_slice(@frontier_16[..], 16u64, 99u64, false, false, false);
+    assert_true(op_miss.status == |ofr|::OP_STAGE_AFFINE_MISMATCH && op_miss.rows_inspected == 0u64);
+}
