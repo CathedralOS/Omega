@@ -4253,3 +4253,106 @@ public machine test_aarch64_control_and_bounds_folding()
     let su_clobber_in: [u32; 2] = [0x9100_0400u32, 0xd2a0_0029u32];
     require_true(!|el_ep|::el_aarch64_collect_single_use_registers(@su_clobber_in[..], 0u32).valid);
 }
+
+machine init_1100_liveness_chain(
+    rows: @mutable [|pdl|::BlockLivenessRow],
+    succ_targets: @mutable [u64],
+    blk: u64
+)
+    requires rows.length == 1100u64
+    requires succ_targets.length == 1099u64
+    requires blk <= 1100u64
+    terminates by 1100u64 - blk
+{
+    match blk >= 1100u64 {
+        true -> {},
+        false -> {
+            let pass_mask: u32 = match blk == 500u64 {
+                true -> 0xfffffffdu32,
+                false -> 0xffffffffu32
+            };
+            let gen_mask: u32 = match blk == 500u64 {
+                true -> 4u32,
+                false -> 0u32
+            };
+            let exit_live: u32 = match blk == 1099u64 {
+                true -> 3u32,
+                false -> 0u32
+            };
+            let edge_count: u64 = match blk < 1099u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let edge_start: u64 = match blk < 1099u64 {
+                true -> blk,
+                false -> 1099u64
+            };
+            rows[blk] = |pdl|::BlockLivenessRow {
+                edge_start: edge_start,
+                edge_count: edge_count,
+                exit_live: exit_live,
+                pass_mask: pass_mask,
+                gen_mask: gen_mask
+            };
+            match blk < 1099u64 {
+                true -> {
+                    succ_targets[blk] = blk + 1u64;
+                },
+                false -> {}
+            };
+            init_1100_liveness_chain(rows, succ_targets, blk + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_post_alloc_liveness_worklist()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1100-block chain (> 1024 legacy cap):
+    // Block 1099 exits with live bits {0, 1} (mask 3).
+    // Block 500 kills bit 1 (pass_mask = ~2) and generates bit 2 (gen_mask = 4).
+    // Therefore blocks 501..1099 have live_in == 3, block 500 has live_out == 3 and live_in == 5,
+    // and blocks 0..499 have live_in == live_out == 5.
+    mutable rows: [|pdl|::BlockLivenessRow; 1100];
+    mutable succ_targets: [u64; 1099];
+    init_1100_liveness_chain(@mutable rows[..], @mutable succ_targets[..], 0u64);
+    mutable live_in: [u32; 1100];
+    mutable live_out: [u32; 1100];
+    mutable pred_counts: [u64; 1100];
+    mutable pred_offsets: [u64; 1101];
+    mutable pred_targets: [u64; 1099];
+    mutable worklist: [u64; 1100];
+    mutable in_worklist: [bool; 1100];
+    let pops: u64 = |el_ep|::el_solve_block_liveness_worklist(
+        @rows[..],
+        @succ_targets[..],
+        @mutable live_in[..],
+        @mutable live_out[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(pops >= 1100u64);
+    require_true(live_out[1099u64] == 3u32 && live_in[1099u64] == 3u32 && live_in[501u64] == 3u32);
+    require_true(live_out[500u64] == 3u32 && live_in[500u64] == 5u32);
+    require_true(live_out[0u64] == 5u32 && live_in[0u64] == 5u32);
+
+    // Negative twin: out-of-range successor target fails closed to LIVE_ALL_MASK on block 500..1098.
+    succ_targets[1098u64] = 9999u64;
+    let _pops_oob: u64 = |el_ep|::el_solve_block_liveness_worklist(
+        @rows[..],
+        @succ_targets[..],
+        @mutable live_in[..],
+        @mutable live_out[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(live_out[1098u64] == |pdl|::LIVE_ALL_MASK && live_in[501u64] == |pdl|::LIVE_ALL_MASK);
+    require_true(live_in[0u64] == (|pdl|::LIVE_ALL_MASK & 0xfffffffdu32));
+}
