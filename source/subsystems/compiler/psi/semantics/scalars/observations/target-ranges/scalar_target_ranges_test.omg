@@ -987,3 +987,59 @@ public machine test_storage_trace_heapsort_compaction_and_capacity()
         }
     }
 }
+
+public machine test_canonicalize_capture_table_heapsort_48_reverse()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+{
+    mutable rows: [|fc|::FlatCaptureRow; 48];
+    fill_rev_rows(@mutable rows[..], 0u64);
+
+    let slow: |fc|::CanonicalCaptureResult = |fc|::canonicalize_capture_table(@mutable rows[..], 48u64);
+    assert_true(!slow.fast_path);
+    verify_asc_rows(@rows[..], 0u64);
+
+    // Second pass hits the O(N) already-sorted fast path.
+    let fast: |fc|::CanonicalCaptureResult = |fc|::canonicalize_capture_table(@mutable rows[..], 48u64);
+    assert_true(fast.fast_path);
+
+    machine fill_rev_rows(
+        buf: @mutable [|fc|::FlatCaptureRow],
+        idx: u64
+    )
+        requires buf.length >= 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        transition idx < 48u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 47u64 - idx;
+                buf[idx] = |fc|::FlatCaptureRow {
+                    position: |fc|::CapturePosition { block_id: rev / 6u64, ordinal: (rev % 6u64) as u32 },
+                    status: |fc|::CAPTURE_COMPLETE,
+                    payload_id: 100u64 + rev
+                };
+                fill_rev_rows(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_asc_rows(
+        buf: @[|fc|::FlatCaptureRow],
+        idx: u64
+    )
+        requires buf.length >= 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        transition idx < 48u64 {
+            false -> {},
+            true -> {
+                let pos: |fc|::CapturePosition = |fc|::CapturePosition { block_id: idx / 6u64, ordinal: (idx % 6u64) as u32 };
+                let hit: |fc|::CaptureLookupResult = |fc|::lookup_capture_at(buf, 48u64, pos);
+                assert_true(hit.found && hit.index == idx && hit.payload_id == 100u64 + idx);
+                verify_asc_rows(buf, idx + 1u64)
+            }
+        }
+    }
+}

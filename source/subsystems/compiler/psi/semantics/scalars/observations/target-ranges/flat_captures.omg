@@ -71,57 +71,88 @@ machine is_strictly_sorted(
     }
 }
 
-machine sift_row_left(
+machine sift_down_rows(
     rows: @mutable [FlatCaptureRow],
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    reaches none
+    requires heap_count <= rows.length
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match compare_capture_positions(rows[left_child].position, rows[right_child].position) < 0i8 {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match best_child < rows.length && compare_capture_positions(rows[root_index].position, rows[best_child].position) < 0i8 {
+                        true -> {
+                            let tmp: FlatCaptureRow = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = tmp;
+                            sift_down_rows(rows, heap_count, best_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_rows_heap(
+    rows: @mutable [FlatCaptureRow],
+    heap_count: u64,
     cursor: u64
 )
     reaches none
-    requires cursor < rows.length
+    requires heap_count <= rows.length
     terminates by cursor
 {
-    match cursor > 0u64 {
+    transition cursor > 0u64 {
         true -> {
-            let prev: u64 = cursor - 1u64;
-            match compare_capture_positions(rows[prev].position, rows[cursor].position) > 0i8 {
-                true -> {
-                    let tmp: FlatCaptureRow = rows[prev];
-                    rows[prev] = rows[cursor];
-                    rows[cursor] = tmp;
-                    sift_row_left(rows, prev)
-                },
-                false -> done()
-            }
+            let next_root: u64 = cursor - 1u64;
+            sift_down_rows(rows, heap_count, next_root, 64u64);
+            build_rows_heap(rows, heap_count, next_root)
         },
-        false -> done()
-    }
-
-    machine done() {
+        false -> {}
     }
 }
 
-machine sort_rows_from(
+machine drain_rows_heap(
     rows: @mutable [FlatCaptureRow],
-    len: u64,
-    idx: u64
+    remaining: u64
 )
     reaches none
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx
+    requires remaining <= rows.length
+    terminates by remaining
 {
-    match idx < len {
+    transition remaining > 1u64 {
         true -> {
-            sift_row_left(rows, idx);
-            sort_rows_from(rows, len, idx + 1u64)
+            let last_index: u64 = remaining - 1u64;
+            let max_row: FlatCaptureRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = max_row;
+            sift_down_rows(rows, last_index, 0u64, 64u64);
+            drain_rows_heap(rows, last_index)
         },
-        false -> done()
-    }
-
-    machine done() {
+        false -> {}
     }
 }
 
-// Mirrors O(N) sorted fast path + sort fallback in `TerminalScalarCaptures::new_indexed`
+// Mirrors O(N) sorted fast path + O(N log N) sort fallback in `TerminalScalarCaptures::new_indexed`
 // and `terminal_resident_value_transfers`.
 public machine canonicalize_capture_table(
     rows: @mutable [FlatCaptureRow],
@@ -135,7 +166,8 @@ public machine canonicalize_capture_table(
             match is_strictly_sorted(rows, len, 0u64) {
                 true -> CanonicalCaptureResult { fast_path: true },
                 false -> {
-                    sort_rows_from(rows, len, 1u64);
+                    build_rows_heap(rows, len, len / 2u64);
+                    drain_rows_heap(rows, len);
                     CanonicalCaptureResult { fast_path: false }
                 }
             }

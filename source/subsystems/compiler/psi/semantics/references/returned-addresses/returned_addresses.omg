@@ -433,7 +433,7 @@ public machine normalize_body(
     let dc: u64 = clamp_u64(body.def_count, MAX_VALUES);
     body.def_count = dc;
     match dc > 1 && !defs_sorted(@body.definitions[..], dc) {
-        true -> sort_defs(@mutable body.definitions[..], dc, 1),
+        true -> sort_defs(@mutable body.definitions[..], dc),
         _ -> {}
     }
 
@@ -472,45 +472,93 @@ public machine normalize_body(
 
     machine sort_defs(
         defs: @mutable [AddressDefinition],
-        n: u64,
-        i: u64
+        n: u64
     )
-        requires n <= defs.length, i >= 1, i <= n
-        terminates by n - i
+        requires n <= defs.length
     {
-        transition i < n {
+        match n > 1u64 {
             true -> {
-                let key: AddressDefinition = defs[i];
-                shift(defs, i, key);
-                sort_defs(defs, n, i + 1)
+                build_heap(defs, n, n / 2u64);
+                drain_heap(defs, n)
             },
             _ -> {}
         }
 
-        machine shift(
+        machine sift_down(
             defs: @mutable [AddressDefinition],
-            j: u64,
-            key: AddressDefinition
+            heap_count: u64,
+            root_index: u64,
+            steps: u64
         )
-            requires j < defs.length
-            terminates by j
+            requires heap_count <= defs.length
+            terminates by steps
         {
-            transition j > 0 {
+            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
                 true -> {
-                    let prev_def: AddressDefinition = defs[j - 1];
-                    match key.value_id < prev_def.value_id {
+                    let left: u64 = root_index * 2u64 + 1u64;
+                    match left < heap_count && left < defs.length {
                         true -> {
-                            defs[j] = prev_def;
-                            shift(defs, j - 1, key)
+                            let right: u64 = left + 1u64;
+                            let best: u64 = match right < heap_count && right < defs.length {
+                                true ->
+                                    match defs[left].value_id < defs[right].value_id {
+                                        true -> right,
+                                        _ -> left
+                                    },
+                                _ -> left
+                            };
+                            match best < defs.length && defs[root_index].value_id < defs[best].value_id {
+                                true -> {
+                                    let tmp: AddressDefinition = defs[root_index];
+                                    defs[root_index] = defs[best];
+                                    defs[best] = tmp;
+                                    sift_down(defs, heap_count, best, steps - 1u64)
+                                },
+                                _ -> {}
+                            }
                         },
-                        _ -> {
-                            defs[j] = key;
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                    defs[0] = key;
-                }
+                _ -> {}
+            }
+        }
+
+        machine build_heap(
+            defs: @mutable [AddressDefinition],
+            heap_count: u64,
+            cursor: u64
+        )
+            requires heap_count <= defs.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                true -> {
+                    let next_root: u64 = cursor - 1u64;
+                    sift_down(defs, heap_count, next_root, 64u64);
+                    build_heap(defs, heap_count, next_root)
+                },
+                _ -> {}
+            }
+        }
+
+        machine drain_heap(
+            defs: @mutable [AddressDefinition],
+            remaining: u64
+        )
+            requires remaining <= defs.length
+            terminates by remaining
+        {
+            transition remaining > 1u64 {
+                true -> {
+                    let last: u64 = remaining - 1u64;
+                    let top: AddressDefinition = defs[0u64];
+                    defs[0u64] = defs[last];
+                    defs[last] = top;
+                    sift_down(defs, last, 0u64, 64u64);
+                    drain_heap(defs, last)
+                },
+                _ -> {}
             }
         }
     }
