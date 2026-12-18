@@ -94,37 +94,129 @@ public machine complementary_single_diff(
     }
 }
 
-machine swap_remove_at(
-    s: ActiveCondSet,
-    idx: u64
-) -> ActiveCondSet
-    requires s.len <= 16u64
-    requires idx < s.len
-    ensures result.len == s.len - 1u64
-{
-    let last: u64 = s.len - 1u64;
-    mutable np: [u64; 16] = s.pos;
-    mutable nn: [u64; 16] = s.neg;
-    np[idx] = s.pos[last];
-    nn[idx] = s.neg[last];
-    ActiveCondSet { pos: np, neg: nn, len: last }
+public const MAX_UNBOUNDED_ACTIVE_CONDS: u64 = 65536u64;
+
+public data ActiveCondSliceResult [copy] {
+    len: u64;
+    overflow: bool;
 }
 
-machine push_conj(
-    s: ActiveCondSet,
-    c: GuardConj
-) -> ActiveCondSet
-    requires s.len <= 16u64
-    ensures result.len <= 16u64
+machine copy_cond_masks_loop(
+    source_pos: @[u64],
+    source_neg: @[u64],
+    dest_pos: @mutable [u64],
+    dest_neg: @mutable [u64],
+    row_cursor: u64,
+    row_count: u64
+)
+    requires row_cursor <= row_count
+    requires row_count <= source_pos.length && row_count <= source_neg.length
+    requires row_count <= dest_pos.length && row_count <= dest_neg.length
+    terminates by row_count - row_cursor
 {
-    transition (s.len < 16u64) {
-        false -> s,
+    transition (row_cursor == row_count) {
+        true -> {},
+        false -> {
+            dest_pos[row_cursor] = source_pos[row_cursor];
+            dest_neg[row_cursor] = source_neg[row_cursor];
+            copy_cond_masks_loop(source_pos, source_neg, dest_pos, dest_neg, row_cursor + 1u64, row_count)
+        }
+    }
+}
+
+machine push_conj_in_place(
+    pos_masks: @mutable [u64],
+    neg_masks: @mutable [u64],
+    current_len: u64,
+    conj: GuardConj
+) -> ActiveCondSliceResult
+    requires current_len <= pos_masks.length && pos_masks.length == neg_masks.length
+    ensures result.len <= pos_masks.length
+{
+    transition (current_len < pos_masks.length) {
+        false -> ActiveCondSliceResult { len: current_len, overflow: true },
         true -> {
-            mutable np: [u64; 16] = s.pos;
-            mutable nn: [u64; 16] = s.neg;
-            np[s.len] = c.pos_mask;
-            nn[s.len] = c.neg_mask;
-            ActiveCondSet { pos: np, neg: nn, len: s.len + 1u64 }
+            pos_masks[current_len] = conj.pos_mask;
+            neg_masks[current_len] = conj.neg_mask;
+            ActiveCondSliceResult { len: current_len + 1u64, overflow: false }
+        }
+    }
+}
+
+machine witness_include_slice_loop(
+    pos_masks: @mutable [u64],
+    neg_masks: @mutable [u64],
+    current_len: u64,
+    when: GuardConj,
+    row_cursor: u64
+) -> ActiveCondSliceResult
+    requires pos_masks.length <= MAX_UNBOUNDED_ACTIVE_CONDS && pos_masks.length == neg_masks.length
+    requires current_len <= pos_masks.length
+    requires row_cursor <= current_len
+    ensures result.len <= pos_masks.length
+    terminates by 65537u64 * current_len + (current_len - row_cursor)
+{
+    transition (row_cursor == current_len) {
+        true -> push_conj_in_place(pos_masks, neg_masks, current_len, when),
+        false -> {
+            let row: GuardConj = GuardConj {
+                pos_mask: pos_masks[row_cursor],
+                neg_mask: neg_masks[row_cursor]
+            };
+            transition (subsumes(row, when)) {
+                true -> ActiveCondSliceResult { len: current_len, overflow: false },
+                false -> {
+                    transition (subsumes(when, row)) {
+                        true -> {
+                            let last_slot: u64 = current_len - 1u64;
+                            pos_masks[row_cursor] = pos_masks[last_slot];
+                            neg_masks[row_cursor] = neg_masks[last_slot];
+                            witness_include_slice_loop(pos_masks, neg_masks, last_slot, when, row_cursor)
+                        },
+                        false -> {
+                            let diff_bit: u64 = complementary_single_diff(row, when);
+                            transition (diff_bit != 0u64) {
+                                true -> {
+                                    let resolved: GuardConj = GuardConj {
+                                        pos_mask: when.pos_mask & (when.pos_mask ^ diff_bit),
+                                        neg_mask: when.neg_mask & (when.neg_mask ^ diff_bit)
+                                    };
+                                    let last_slot: u64 = current_len - 1u64;
+                                    pos_masks[row_cursor] = pos_masks[last_slot];
+                                    neg_masks[row_cursor] = neg_masks[last_slot];
+                                    transition (65537u64 * last_slot + (last_slot - 0u64) < 65537u64 * current_len + (current_len - row_cursor)) {
+                                        true -> witness_include_slice_loop(pos_masks, neg_masks, last_slot, resolved, 0u64),
+                                        false -> push_conj_in_place(pos_masks, neg_masks, last_slot, resolved)
+                                    }
+                                },
+                                false -> witness_include_slice_loop(pos_masks, neg_masks, current_len, when, row_cursor + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded in-place slice version of `Witness::include` with subsumption,
+/// swap-remove, and complementary resolution. Sets `overflow = true` on capacity exhaustion.
+public machine witness_include_in_place(
+    pos_masks: @mutable [u64],
+    neg_masks: @mutable [u64],
+    current_len: u64,
+    when: GuardConj
+) -> ActiveCondSliceResult
+    requires current_len <= pos_masks.length && pos_masks.length == neg_masks.length
+    ensures result.len <= pos_masks.length
+{
+    transition (pos_masks.length > MAX_UNBOUNDED_ACTIVE_CONDS) {
+        true -> ActiveCondSliceResult { len: current_len, overflow: true },
+        false -> {
+            transition (is_empty_conj(when)) {
+                true -> push_conj_in_place(pos_masks, neg_masks, 0u64, when),
+                false -> witness_include_slice_loop(pos_masks, neg_masks, current_len, when, 0u64)
+            }
         }
     }
 }
@@ -137,58 +229,50 @@ public machine witness_include(
     requires s.len <= 16u64
     ensures result.len <= 16u64
 {
-    transition (is_empty_conj(when)) {
-        true -> push_conj(unrestricted_conds(), when),
-        false -> witness_include_loop(s, when, s.len, 0u64)
+    mutable pos_buf: [u64; 16] = s.pos;
+    mutable neg_buf: [u64; 16] = s.neg;
+    let updated: ActiveCondSliceResult = witness_include_in_place(@mutable pos_buf[..], @mutable neg_buf[..], s.len, when);
+    ActiveCondSet { pos: pos_buf, neg: neg_buf, len: updated.len }
+}
+
+machine active_permits_slice_loop(
+    pos_masks: @[u64],
+    neg_masks: @[u64],
+    cond_len: u64,
+    guards: GuardConj,
+    row_cursor: u64
+) -> bool
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
+    requires row_cursor <= cond_len
+    terminates by cond_len - row_cursor
+{
+    transition (row_cursor < cond_len) {
+        false -> false,
+        true -> {
+            let row: GuardConj = GuardConj {
+                pos_mask: pos_masks[row_cursor],
+                neg_mask: neg_masks[row_cursor]
+            };
+            transition (compatible(row, guards)) {
+                true -> true,
+                false -> active_permits_slice_loop(pos_masks, neg_masks, cond_len, guards, row_cursor + 1u64)
+            }
+        }
     }
 }
 
-machine witness_include_loop(
-    s: ActiveCondSet,
-    when: GuardConj,
-    cur_len: u64,
-    idx: u64
-) -> ActiveCondSet
-    requires s.len == cur_len && cur_len <= 16u64
-    requires idx <= cur_len
-    ensures result.len <= 16u64
-    terminates by 17u64 * cur_len + (cur_len - idx)
+/// Unbounded slice version of `ActiveConditions::permits`.
+public machine active_permits_slice(
+    pos_masks: @[u64],
+    neg_masks: @[u64],
+    cond_len: u64,
+    guards: GuardConj
+) -> bool
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
 {
-    transition (idx == cur_len) {
-        true -> push_conj(s, when),
-        false -> {
-            let row: GuardConj = GuardConj { pos_mask: s.pos[idx], neg_mask: s.neg[idx] };
-            transition (subsumes(row, when)) {
-                true -> s,
-                false -> {
-                    transition (subsumes(when, row)) {
-                        true -> {
-                            let shrunk: ActiveCondSet = swap_remove_at(s, idx);
-                            let next_len: u64 = cur_len - 1u64;
-                            witness_include_loop(shrunk, when, next_len, idx)
-                        },
-                        false -> {
-                            let diff_bit: u64 = complementary_single_diff(row, when);
-                            transition (diff_bit != 0u64) {
-                                true -> {
-                                    let resolved: GuardConj = GuardConj {
-                                        pos_mask: when.pos_mask & (when.pos_mask ^ diff_bit),
-                                        neg_mask: when.neg_mask & (when.neg_mask ^ diff_bit)
-                                    };
-                                    let shrunk: ActiveCondSet = swap_remove_at(s, idx);
-                                    let next_len: u64 = cur_len - 1u64;
-                                    transition (17u64 * next_len + (next_len - 0u64) < 17u64 * cur_len + (cur_len - idx)) {
-                                        true -> witness_include_loop(shrunk, resolved, next_len, 0u64),
-                                        false -> push_conj(shrunk, resolved)
-                                    }
-                                },
-                                false -> witness_include_loop(s, when, cur_len, idx + 1u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition (cond_len == 0u64) {
+        true -> true,
+        false -> active_permits_slice_loop(pos_masks, neg_masks, cond_len, guards, 0u64)
     }
 }
 
@@ -199,30 +283,38 @@ public machine active_permits(
 ) -> bool
     requires s.len <= 16u64
 {
-    transition (s.len == 0u64) {
-        true -> true,
-        false -> active_permits_loop(s, guards, 0u64)
+    active_permits_slice(@s.pos[..], @s.neg[..], s.len, guards)
+}
+
+machine active_common_slice_loop(
+    pos_masks: @[u64],
+    neg_masks: @[u64],
+    cond_len: u64,
+    row_cursor: u64,
+    acc_pos: u64,
+    acc_neg: u64
+) -> GuardConj
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
+    requires row_cursor <= cond_len
+    terminates by cond_len - row_cursor
+{
+    transition (row_cursor < cond_len) {
+        false -> GuardConj { pos_mask: acc_pos, neg_mask: acc_neg },
+        true -> active_common_slice_loop(pos_masks, neg_masks, cond_len, row_cursor + 1u64, acc_pos & pos_masks[row_cursor], acc_neg & neg_masks[row_cursor])
     }
 }
 
-machine active_permits_loop(
-    s: ActiveCondSet,
-    guards: GuardConj,
-    idx: u64
-) -> bool
-    requires s.len <= 16u64
-    requires idx <= s.len
-    terminates by s.len - idx
+/// Unbounded slice version of `ActiveConditions::common`.
+public machine active_common_slice(
+    pos_masks: @[u64],
+    neg_masks: @[u64],
+    cond_len: u64
+) -> GuardConj
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
 {
-    transition (idx < s.len) {
-        false -> false,
-        true -> {
-            let row: GuardConj = GuardConj { pos_mask: s.pos[idx], neg_mask: s.neg[idx] };
-            transition (compatible(row, guards)) {
-                true -> true,
-                false -> active_permits_loop(s, guards, idx + 1u64)
-            }
-        }
+    transition (cond_len == 0u64) {
+        true -> GuardConj { pos_mask: 0u64, neg_mask: 0u64 },
+        false -> active_common_slice_loop(pos_masks, neg_masks, cond_len, 1u64, pos_masks[0u64], neg_masks[0u64])
     }
 }
 
@@ -232,54 +324,95 @@ public machine active_common(
 ) -> GuardConj
     requires s.len <= 16u64
 {
-    transition (s.len == 0u64) {
-        true -> GuardConj { pos_mask: 0u64, neg_mask: 0u64 },
-        false -> active_common_loop(s, 1u64, s.pos[0u64], s.neg[0u64])
-    }
+    active_common_slice(@s.pos[..], @s.neg[..], s.len)
 }
 
-machine active_common_loop(
-    s: ActiveCondSet,
-    idx: u64,
-    acc_pos: u64,
-    acc_neg: u64
-) -> GuardConj
-    requires s.len <= 16u64
-    requires idx <= s.len
-    terminates by s.len - idx
-{
-    transition (idx < s.len) {
-        false -> GuardConj { pos_mask: acc_pos, neg_mask: acc_neg },
-        true -> active_common_loop(s, idx + 1u64, acc_pos & s.pos[idx], acc_neg & s.neg[idx])
-    }
-}
-
-machine collapse_if_tautology(
-    s: ActiveCondSet
-) -> ActiveCondSet
-    requires s.len <= 16u64
-    ensures result.len <= 16u64
-{
-    transition (has_empty_row(s, 0u64)) {
-        true -> unrestricted_conds(),
-        false -> s
-    }
-}
-
-machine has_empty_row(
-    s: ActiveCondSet,
-    idx: u64
+machine has_empty_row_slice(
+    pos_masks: @[u64],
+    neg_masks: @[u64],
+    cond_len: u64,
+    row_cursor: u64
 ) -> bool
-    requires s.len <= 16u64
-    requires idx <= s.len
-    terminates by s.len - idx
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
+    requires row_cursor <= cond_len
+    terminates by cond_len - row_cursor
 {
-    transition (idx < s.len) {
+    transition (row_cursor < cond_len) {
         false -> false,
         true -> {
-            transition (s.pos[idx] == 0u64 && s.neg[idx] == 0u64) {
+            transition (pos_masks[row_cursor] == 0u64 && neg_masks[row_cursor] == 0u64) {
                 true -> true,
-                false -> has_empty_row(s, idx + 1u64)
+                false -> has_empty_row_slice(pos_masks, neg_masks, cond_len, row_cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine active_join_slice_loop(
+    out_pos: @mutable [u64],
+    out_neg: @mutable [u64],
+    current_len: u64,
+    right_pos: @[u64],
+    right_neg: @[u64],
+    right_len: u64,
+    row_cursor: u64
+) -> ActiveCondSliceResult
+    requires current_len <= out_pos.length && out_pos.length == out_neg.length
+    requires right_len <= right_pos.length && right_len <= right_neg.length
+    requires row_cursor <= right_len
+    ensures result.len <= out_pos.length
+    terminates by right_len - row_cursor
+{
+    transition (row_cursor < right_len) {
+        false -> ActiveCondSliceResult { len: current_len, overflow: false },
+        true -> {
+            let row: GuardConj = GuardConj {
+                pos_mask: right_pos[row_cursor],
+                neg_mask: right_neg[row_cursor]
+            };
+            let next_state: ActiveCondSliceResult = witness_include_in_place(out_pos, out_neg, current_len, row);
+            transition (next_state.overflow) {
+                true -> next_state,
+                false -> active_join_slice_loop(out_pos, out_neg, next_state.len, right_pos, right_neg, right_len, row_cursor + 1u64)
+            }
+        }
+    }
+}
+
+/// Unbounded scratch-backed version of `ActiveConditions::join`.
+public machine active_join_with_scratch(
+    left_pos: @[u64],
+    left_neg: @[u64],
+    left_len: u64,
+    right_pos: @[u64],
+    right_neg: @[u64],
+    right_len: u64,
+    out_pos: @mutable [u64],
+    out_neg: @mutable [u64]
+) -> ActiveCondSliceResult
+    requires left_len <= left_pos.length && left_len <= left_neg.length
+    requires right_len <= right_pos.length && right_len <= right_neg.length
+    requires out_pos.length == out_neg.length
+    ensures result.len <= out_pos.length
+{
+    transition (left_len == 0u64 || right_len == 0u64) {
+        true -> ActiveCondSliceResult { len: 0u64, overflow: false },
+        false -> {
+            transition (left_len <= out_pos.length && out_pos.length <= MAX_UNBOUNDED_ACTIVE_CONDS) {
+                false -> ActiveCondSliceResult { len: 0u64, overflow: true },
+                true -> {
+                    copy_cond_masks_loop(left_pos, left_neg, out_pos, out_neg, 0u64, left_len);
+                    let combined: ActiveCondSliceResult = active_join_slice_loop(out_pos, out_neg, left_len, right_pos, right_neg, right_len, 0u64);
+                    transition (combined.overflow) {
+                        true -> combined,
+                        false -> {
+                            transition (has_empty_row_slice(@out_pos[..], @out_neg[..], combined.len, 0u64)) {
+                                true -> ActiveCondSliceResult { len: 0u64, overflow: false },
+                                false -> combined
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -294,31 +427,133 @@ public machine active_join(
     requires right.len <= 16u64
     ensures result.len <= 16u64
 {
-    transition (left.len == 0u64 || right.len == 0u64) {
-        true -> unrestricted_conds(),
-        false -> {
-            let combined: ActiveCondSet = active_join_loop(left, right, 0u64);
-            collapse_if_tautology(combined)
+    mutable out_pos: [u64; 16] = zero_u64s16();
+    mutable out_neg: [u64; 16] = zero_u64s16();
+    let joined: ActiveCondSliceResult = active_join_with_scratch(
+        @left.pos[..],
+        @left.neg[..],
+        left.len,
+        @right.pos[..],
+        @right.neg[..],
+        right.len,
+        @mutable out_pos[..],
+        @mutable out_neg[..]
+    );
+    ActiveCondSet { pos: out_pos, neg: out_neg, len: joined.len }
+}
+
+machine select_inner_slice_loop(
+    prior_pos: @[u64],
+    prior_neg: @[u64],
+    prior_len: u64,
+    guards: GuardConj,
+    prior_cursor: u64,
+    out_pos: @mutable [u64],
+    out_neg: @mutable [u64],
+    allowed_len: u64
+) -> ActiveCondSliceResult
+    requires prior_len <= prior_pos.length && prior_len <= prior_neg.length
+    requires prior_cursor <= prior_len
+    requires allowed_len <= out_pos.length && out_pos.length == out_neg.length
+    ensures result.len <= out_pos.length
+    terminates by prior_len - prior_cursor
+{
+    transition (prior_cursor < prior_len) {
+        false -> ActiveCondSliceResult { len: allowed_len, overflow: false },
+        true -> {
+            let prior: GuardConj = GuardConj {
+                pos_mask: prior_pos[prior_cursor],
+                neg_mask: prior_neg[prior_cursor]
+            };
+            transition (compatible(prior, guards)) {
+                true -> {
+                    let merged: GuardConj = GuardConj {
+                        pos_mask: prior.pos_mask | guards.pos_mask,
+                        neg_mask: prior.neg_mask | guards.neg_mask
+                    };
+                    let next_allowed: ActiveCondSliceResult = witness_include_in_place(out_pos, out_neg, allowed_len, merged);
+                    transition (next_allowed.overflow) {
+                        true -> next_allowed,
+                        false -> select_inner_slice_loop(prior_pos, prior_neg, prior_len, guards, prior_cursor + 1u64, out_pos, out_neg, next_allowed.len)
+                    }
+                },
+                false -> select_inner_slice_loop(prior_pos, prior_neg, prior_len, guards, prior_cursor + 1u64, out_pos, out_neg, allowed_len)
+            }
         }
     }
 }
 
-machine active_join_loop(
-    acc: ActiveCondSet,
-    right: ActiveCondSet,
-    idx: u64
-) -> ActiveCondSet
-    requires acc.len <= 16u64
-    requires right.len <= 16u64
-    requires idx <= right.len
-    ensures result.len <= 16u64
-    terminates by right.len - idx
+machine select_outer_slice_loop(
+    prior_pos: @[u64],
+    prior_neg: @[u64],
+    prior_len: u64,
+    explanations: @[GuardConj],
+    explanation_cursor: u64,
+    out_pos: @mutable [u64],
+    out_neg: @mutable [u64],
+    allowed_len: u64
+) -> ActiveCondSliceResult
+    requires prior_len <= prior_pos.length && prior_len <= prior_neg.length
+    requires explanation_cursor <= explanations.length
+    requires allowed_len <= out_pos.length && out_pos.length == out_neg.length
+    ensures result.len <= out_pos.length
+    terminates by explanations.length - explanation_cursor
 {
-    transition (idx < right.len) {
-        false -> acc,
+    transition (explanation_cursor < explanations.length) {
+        false -> ActiveCondSliceResult { len: allowed_len, overflow: false },
         true -> {
-            let row: GuardConj = GuardConj { pos_mask: right.pos[idx], neg_mask: right.neg[idx] };
-            active_join_loop(witness_include(acc, row), right, idx + 1u64)
+            let explanation: GuardConj = explanations[explanation_cursor];
+            let next_allowed: ActiveCondSliceResult = match prior_len == 0u64 {
+                true -> witness_include_in_place(out_pos, out_neg, allowed_len, explanation),
+                false -> select_inner_slice_loop(prior_pos, prior_neg, prior_len, explanation, 0u64, out_pos, out_neg, allowed_len)
+            };
+            transition (next_allowed.overflow) {
+                true -> next_allowed,
+                false -> select_outer_slice_loop(prior_pos, prior_neg, prior_len, explanations, explanation_cursor + 1u64, out_pos, out_neg, next_allowed.len)
+            }
+        }
+    }
+}
+
+/// Unbounded scratch-backed version of `ActiveConditions::select`.
+public machine active_select_with_scratch(
+    prior_pos: @[u64],
+    prior_neg: @[u64],
+    prior_len: u64,
+    explanations: @[GuardConj],
+    out_pos: @mutable [u64],
+    out_neg: @mutable [u64]
+) -> ActiveCondSliceResult
+    requires prior_len <= prior_pos.length && prior_len <= prior_neg.length
+    requires out_pos.length == out_neg.length
+    ensures result.len <= out_pos.length
+{
+    transition (out_pos.length > MAX_UNBOUNDED_ACTIVE_CONDS) {
+        true -> ActiveCondSliceResult { len: 0u64, overflow: true },
+        false -> {
+            let allowed: ActiveCondSliceResult = select_outer_slice_loop(prior_pos, prior_neg, prior_len, explanations, 0u64, out_pos, out_neg, 0u64);
+            transition (allowed.overflow) {
+                true -> allowed,
+                false -> {
+                    transition (allowed.len == 0u64) {
+                        true -> {
+                            transition (prior_len <= out_pos.length) {
+                                false -> ActiveCondSliceResult { len: 0u64, overflow: true },
+                                true -> {
+                                    copy_cond_masks_loop(prior_pos, prior_neg, out_pos, out_neg, 0u64, prior_len);
+                                    ActiveCondSliceResult { len: prior_len, overflow: false }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (has_empty_row_slice(@out_pos[..], @out_neg[..], allowed.len, 0u64)) {
+                                true -> ActiveCondSliceResult { len: 0u64, overflow: false },
+                                false -> allowed
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -331,66 +566,8 @@ public machine active_select(
     requires s.len <= 16u64
     ensures result.len <= 16u64
 {
-    let allowed: ActiveCondSet = select_outer_loop(s, explanations, 0u64, unrestricted_conds());
-    transition (allowed.len == 0u64) {
-        true -> s,
-        false -> collapse_if_tautology(allowed)
-    }
-}
-
-machine select_outer_loop(
-    s: ActiveCondSet,
-    explanations: @[GuardConj],
-    eidx: u64,
-    allowed: ActiveCondSet
-) -> ActiveCondSet
-    requires s.len <= 16u64
-    requires allowed.len <= 16u64
-    requires eidx <= explanations.length
-    ensures result.len <= 16u64
-    terminates by explanations.length - eidx
-{
-    transition (eidx < explanations.length) {
-        false -> allowed,
-        true -> {
-            let g: GuardConj = explanations[eidx];
-            transition (s.len == 0u64) {
-                true -> select_outer_loop(s, explanations, eidx + 1u64, witness_include(allowed, g)),
-                false -> {
-                    let next_allowed: ActiveCondSet = select_inner_loop(s, g, 0u64, allowed);
-                    select_outer_loop(s, explanations, eidx + 1u64, next_allowed)
-                }
-            }
-        }
-    }
-}
-
-machine select_inner_loop(
-    s: ActiveCondSet,
-    guards: GuardConj,
-    pidx: u64,
-    allowed: ActiveCondSet
-) -> ActiveCondSet
-    requires s.len <= 16u64
-    requires allowed.len <= 16u64
-    requires pidx <= s.len
-    ensures result.len <= 16u64
-    terminates by s.len - pidx
-{
-    transition (pidx < s.len) {
-        false -> allowed,
-        true -> {
-            let prior: GuardConj = GuardConj { pos_mask: s.pos[pidx], neg_mask: s.neg[pidx] };
-            transition (compatible(prior, guards)) {
-                true -> {
-                    let merged: GuardConj = GuardConj {
-                        pos_mask: prior.pos_mask | guards.pos_mask,
-                        neg_mask: prior.neg_mask | guards.neg_mask
-                    };
-                    select_inner_loop(s, guards, pidx + 1u64, witness_include(allowed, merged))
-                },
-                false -> select_inner_loop(s, guards, pidx + 1u64, allowed)
-            }
-        }
-    }
+    mutable out_pos: [u64; 16] = zero_u64s16();
+    mutable out_neg: [u64; 16] = zero_u64s16();
+    let selected: ActiveCondSliceResult = active_select_with_scratch(@s.pos[..], @s.neg[..], s.len, explanations, @mutable out_pos[..], @mutable out_neg[..]);
+    ActiveCondSet { pos: out_pos, neg: out_neg, len: selected.len }
 }

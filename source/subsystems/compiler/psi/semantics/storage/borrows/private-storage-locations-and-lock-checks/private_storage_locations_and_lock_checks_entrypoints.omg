@@ -18,6 +18,72 @@ public machine private_storage_guards_compatible(
     |branch_conds|::compatible(a, b)
 }
 
+public machine private_storage_witness_include_in_place(
+    pos_masks: @mutable [u64],
+    neg_masks: @mutable [u64],
+    current_len: u64,
+    when: |branch_conds|::GuardConj
+) -> |branch_conds|::ActiveCondSliceResult
+    requires current_len <= pos_masks.length && pos_masks.length == neg_masks.length
+    ensures result.len <= pos_masks.length
+{
+    |branch_conds|::witness_include_in_place(pos_masks, neg_masks, current_len, when)
+}
+
+public machine private_storage_active_permits_slice(
+    pos_masks: @[u64],
+    neg_masks: @[u64],
+    cond_len: u64,
+    guards: |branch_conds|::GuardConj
+) -> bool
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
+{
+    |branch_conds|::active_permits_slice(pos_masks, neg_masks, cond_len, guards)
+}
+
+public machine private_storage_active_common_slice(
+    pos_masks: @[u64],
+    neg_masks: @[u64],
+    cond_len: u64
+) -> |branch_conds|::GuardConj
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
+{
+    |branch_conds|::active_common_slice(pos_masks, neg_masks, cond_len)
+}
+
+public machine private_storage_active_join_with_scratch(
+    left_pos: @[u64],
+    left_neg: @[u64],
+    left_len: u64,
+    right_pos: @[u64],
+    right_neg: @[u64],
+    right_len: u64,
+    out_pos: @mutable [u64],
+    out_neg: @mutable [u64]
+) -> |branch_conds|::ActiveCondSliceResult
+    requires left_len <= left_pos.length && left_len <= left_neg.length
+    requires right_len <= right_pos.length && right_len <= right_neg.length
+    requires out_pos.length == out_neg.length
+    ensures result.len <= out_pos.length
+{
+    |branch_conds|::active_join_with_scratch(left_pos, left_neg, left_len, right_pos, right_neg, right_len, out_pos, out_neg)
+}
+
+public machine private_storage_active_select_with_scratch(
+    prior_pos: @[u64],
+    prior_neg: @[u64],
+    prior_len: u64,
+    explanations: @[|branch_conds|::GuardConj],
+    out_pos: @mutable [u64],
+    out_neg: @mutable [u64]
+) -> |branch_conds|::ActiveCondSliceResult
+    requires prior_len <= prior_pos.length && prior_len <= prior_neg.length
+    requires out_pos.length == out_neg.length
+    ensures result.len <= out_pos.length
+{
+    |branch_conds|::active_select_with_scratch(prior_pos, prior_neg, prior_len, explanations, out_pos, out_neg)
+}
+
 public machine private_storage_empty_home(
 ) -> |locations|::HomeSpec {
     |locations|::empty_home()
