@@ -842,6 +842,15 @@ pub(super) fn application(
     let Some(definition) = selected else {
         return Ok(crate::body::DomainSet::EMPTY);
     };
+    application_for_definition(context, machine, definition, carrier)
+}
+
+pub(super) fn application_for_definition(
+    context: &mut SideTableContext<'_>,
+    machine: MachineId,
+    definition: &DomainDefinition,
+    carrier: Option<ValueType>,
+) -> Checked<crate::body::DomainSet> {
     let mut set = declared_domains(context, machine, definition)?;
     if set.is_empty() {
         return Ok(set);
@@ -983,12 +992,7 @@ pub(super) fn qualify(
         {
             return Err(unsupported(machine));
         }
-        let set = application(
-            context,
-            machine,
-            definition.name.as_str(context.syntax),
-            Some(ty),
-        )?;
+        let set = application_for_definition(context, machine, definition, Some(ty))?;
         for domain in set.members() {
             if !qualification.domains.contains(domain) {
                 qualification.domains = qualification

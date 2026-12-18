@@ -2765,6 +2765,85 @@ impl<'a> SideTableContext<'a> {
             })
     }
 
+    pub(crate) fn format_domain_set(
+        &self,
+        domains: crate::body::DomainSet,
+        carrier_fallback: &str,
+    ) -> String {
+        domains
+            .members()
+            .map(|domain| {
+                if let Some(position) = self.nominal.iter().position(|row| row.instance == domain) {
+                    let name = self
+                        .domain_name_for_symbol(domain.declaration.arena_index())
+                        .unwrap_or("<unknown>");
+                    let qualified = if name.contains("::") {
+                        name.to_owned()
+                    } else {
+                        format!("{carrier_fallback}::{name}")
+                    };
+                    let labels: Vec<String> = self
+                        .nominal_indices
+                        .get(position)
+                        .iter()
+                        .filter_map(|index| self.nominal_index_label(index))
+                        .collect();
+                    if labels.is_empty() {
+                        format!("`{qualified}`")
+                    } else {
+                        format!("`{qualified}` at ({})", labels.join(", "))
+                    }
+                } else {
+                    let name = self
+                        .domain_name_for_symbol(domain.identity.0)
+                        .or_else(|| self.domain_name_for_symbol(domain.declaration.arena_index()))
+                        .unwrap_or("<unknown>");
+                    if name.contains("::") {
+                        format!("`{name}`")
+                    } else {
+                        format!("`{carrier_fallback}::{name}`")
+                    }
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" & ")
+    }
+
+    pub(super) fn is_boundary_conformer_machine(&self, machine_id: MachineId) -> bool {
+        let Some(plan) = self
+            .machine_plans
+            .iter()
+            .find(|plan| plan.machine_id == machine_id)
+        else {
+            return false;
+        };
+        let conformance_item = match plan.source {
+            MachineSource::ConformanceMember {
+                conformance_item, ..
+            }
+            | MachineSource::TraitDefault {
+                conformance_item, ..
+            } => conformance_item,
+            _ => return false,
+        };
+        let Some(conformance_symbol) = self
+            .resolved
+            .item_symbol(self.dense_index, conformance_item)
+        else {
+            return false;
+        };
+        let Some(trait_symbol) = self.resolved.conformance_trait(conformance_symbol) else {
+            return false;
+        };
+        let Some(trait_item) = self.item_for_symbol(trait_symbol.raw()) else {
+            return false;
+        };
+        matches!(
+            self.syntax.items.item(trait_item),
+            Item::Trait(trait_def) if trait_def.is_boundary
+        )
+    }
+
     pub(super) fn constraint_definition(
         &self,
         mut reference: TypeReferenceHandle,

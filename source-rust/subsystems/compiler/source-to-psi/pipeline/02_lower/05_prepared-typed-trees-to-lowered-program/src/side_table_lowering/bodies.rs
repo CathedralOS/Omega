@@ -2402,6 +2402,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     matches!(initializer, ExpressionNode::Borrow(_))
                 };
+                let declared_referent_type = value_type;
                 let is_stored_ref_local = is_ref
                     && (local.is_mutable
                         || (!is_slice_view_local && (is_recast_init || borrows_place)));
@@ -2500,15 +2501,56 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         value_type = actual;
                         self.scope.slots[slot] = actual;
                     }
-                    if let ValueType::Record(_, expected, _) = value_type
-                        && let Some(ValueType::Record(_, actual, _)) = init_expr.result
+                    let init_is_ref_descriptor_early = matches!(
+                        init_expr.result,
+                        Some(ValueType::Record(rec_id, _, _))
+                            if matches!(
+                                self.context.records.get(rec_id).map(|rec| &rec.shape),
+                                Some(StorageShape::Reference { .. })
+                            )
+                    );
+                    let expected_local_type =
+                        if is_stored_ref_local && !init_is_ref_descriptor_early {
+                            declared_referent_type
+                        } else {
+                            value_type
+                        };
+                    let direct_boundary_conformer_call = matches!(
+                        init_expr.kind,
+                        ExpressionKind::Call {
+                            callee: CallTarget::Machine(callee),
+                            ..
+                        } if self.context.is_boundary_conformer_machine(callee)
+                    );
+                    if !direct_boundary_conformer_call
+                        && let ValueType::Record(expected_record, expected, _) = expected_local_type
+                        && let Some(ValueType::Record(actual_record, actual, _)) = init_expr.result
+                        && expected_record == actual_record
                         && expected.domains != actual.domains
                     {
-                        return Err(crate::reject(
-                            self.machine_id,
-                            init_expr.source,
-                            "domain indices must match the local declaration",
-                        ));
+                        let carrier = super::contracts::carrier_name_for_type_reference(
+                            self.context,
+                            local.type_reference,
+                        )
+                        .unwrap_or_else(|| "value".to_owned());
+                        let body_owner = &self.names.machine;
+                        let detail = match (actual.domains.is_empty(), expected.domains.is_empty())
+                        {
+                            (true, false) => format!(
+                                "this value's type carries no domain and the local it initializes declares {} while reading the body of `{body_owner}`",
+                                self.context.format_domain_set(expected.domains, &carrier),
+                            ),
+                            (false, true) => format!(
+                                "this value's type carries {} and the local it initializes declares no domain while reading the body of `{body_owner}`",
+                                self.context.format_domain_set(actual.domains, &carrier),
+                            ),
+                            _ => format!(
+                                "this value's type carries {} and the local it initializes declares {} while reading the body of `{body_owner}`",
+                                self.context.format_domain_set(actual.domains, &carrier),
+                                self.context.format_domain_set(expected.domains, &carrier),
+                            ),
+                        };
+                        return Err(crate::reject(self.machine_id, init_expr.source, detail));
                     }
                     if let ValueType::Record(record, ..) = value_type
                         && self.context.records.get(record).is_some_and(|ty| {
@@ -5004,18 +5046,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .collect::<Vec<_>>()
                             .join("::");
                         let raw = raw.as_str();
-                        let definition = operand
-                            .result
-                            .and_then(|ty| super::access::carrier_domain(self.context, ty, raw));
+                        let definition = self
+                            .context
+                            .resolved
+                            .expression_symbol(self.context.dense_index, handle)
+                            .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+                            .and_then(|item| match self.context.syntax.items.item(item) {
+                                syntax_trees::item::Item::Domain(domain) => Some(domain),
+                                _ => None,
+                            })
+                            .or_else(|| {
+                                operand.result.and_then(|ty| {
+                                    super::access::carrier_domain(self.context, ty, raw)
+                                })
+                            });
                         let name = definition.map_or(raw, |definition| {
                             definition.name.as_str(self.context.syntax)
                         });
-                        let routed = super::access::application(
-                            self.context,
-                            self.machine_id,
-                            name,
-                            operand.result,
-                        )?;
+                        let routed = match definition {
+                            Some(definition) => super::access::application_for_definition(
+                                self.context,
+                                self.machine_id,
+                                definition,
+                                operand.result,
+                            )?,
+                            None => super::access::application(
+                                self.context,
+                                self.machine_id,
+                                raw,
+                                operand.result,
+                            )?,
+                        };
                         if !routed.is_empty() {
                             if !cast.semantic_domain_arguments.is_empty()
                                 && !definition.is_some_and(|definition| {
