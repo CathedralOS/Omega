@@ -119,35 +119,143 @@ pub(super) fn mask_to_units(mut mask: u128) -> Vec<RegisterUnitId> {
     out
 }
 
-fn sorted_unit_union_diff(
-    exit: &[RegisterUnitId],
-    kills: &[RegisterUnitId],
-    uses: &[RegisterUnitId],
-    out: &mut Vec<RegisterUnitId>,
-) {
-    out.clear();
-    let (mut ei, mut ki, mut ui) = (0usize, 0usize, 0usize);
-    while ei < exit.len() {
-        let ev = exit[ei];
-        while ki < kills.len() && kills[ki] < ev {
-            ki += 1;
+/// Coordinate-compressed dense flat `u64` bitset storage for the >128-unit
+/// fallback liveness path, replacing `vec![Vec::new(); num_blocks]` entry/exit
+/// sets and per-iteration sorting/deduping.
+struct FallbackUnitBitsets {
+    catalog: Vec<RegisterUnitId>,
+    word_count: usize,
+    use_bits: Vec<u64>,
+    kill_bits: Vec<u64>,
+    entry_bits: Vec<u64>,
+    scratch_exit: Vec<u64>,
+}
+
+impl FallbackUnitBitsets {
+    fn from_transfers(
+        num_blocks: usize,
+        use_offsets: &[u32],
+        uses: &[RegisterUnitId],
+        kill_offsets: &[u32],
+        kills: &[RegisterUnitId],
+    ) -> Self {
+        if uses.is_empty() {
+            return Self {
+                catalog: Vec::new(),
+                word_count: 0,
+                use_bits: Vec::new(),
+                kill_bits: Vec::new(),
+                entry_bits: Vec::new(),
+                scratch_exit: Vec::new(),
+            };
         }
-        if ki < kills.len() && kills[ki] == ev {
-            ei += 1;
-            ki += 1;
-            continue;
+        let mut catalog = uses.to_vec();
+        catalog.sort_unstable();
+        catalog.dedup();
+        let word_count = catalog.len().div_ceil(64);
+        let mut use_bits = vec![0u64; num_blocks * word_count];
+        let mut kill_bits = vec![0u64; num_blocks * word_count];
+        for block in 0..num_blocks {
+            let base = block * word_count;
+            let u_start = use_offsets[block] as usize;
+            let u_end = use_offsets[block + 1] as usize;
+            for &unit in &uses[u_start..u_end] {
+                let idx = catalog
+                    .binary_search(&unit)
+                    .expect("every upward-used unit is present in the catalog");
+                use_bits[base + (idx >> 6)] |= 1u64 << (idx & 63);
+            }
+            let k_start = kill_offsets[block] as usize;
+            let k_end = kill_offsets[block + 1] as usize;
+            for &unit in &kills[k_start..k_end] {
+                if let Ok(idx) = catalog.binary_search(&unit) {
+                    kill_bits[base + (idx >> 6)] |= 1u64 << (idx & 63);
+                }
+            }
         }
-        while ui < uses.len() && uses[ui] < ev {
-            out.push(uses[ui]);
-            ui += 1;
+        Self {
+            catalog,
+            word_count,
+            use_bits,
+            kill_bits,
+            entry_bits: vec![0u64; num_blocks * word_count],
+            scratch_exit: vec![0u64; word_count],
         }
-        if ui < uses.len() && uses[ui] == ev {
-            ui += 1;
-        }
-        out.push(ev);
-        ei += 1;
     }
-    out.extend_from_slice(&uses[ui..]);
+
+    fn update_block(&mut self, block_index: usize, targets: &[u32]) -> bool {
+        let wc = self.word_count;
+        if wc == 0 {
+            return false;
+        }
+        self.scratch_exit.fill(0);
+        for &target in targets {
+            let t_base = target as usize * wc;
+            for (dst, &src) in self
+                .scratch_exit
+                .iter_mut()
+                .zip(&self.entry_bits[t_base..t_base + wc])
+            {
+                *dst |= src;
+            }
+        }
+        let b_base = block_index * wc;
+        let mut diff = 0u64;
+        for w in 0..wc {
+            let next =
+                (self.scratch_exit[w] & !self.kill_bits[b_base + w]) | self.use_bits[b_base + w];
+            let slot = &mut self.entry_bits[b_base + w];
+            diff |= *slot ^ next;
+            *slot = next;
+        }
+        diff != 0
+    }
+
+    fn materialize_entry(&self, block_index: usize) -> Vec<RegisterUnitId> {
+        let wc = self.word_count;
+        if wc == 0 {
+            return Vec::new();
+        }
+        let b_base = block_index * wc;
+        bits_to_catalog_units(&self.entry_bits[b_base..b_base + wc], &self.catalog)
+    }
+
+    fn materialize_exit(&mut self, targets: &[u32]) -> Vec<RegisterUnitId> {
+        let wc = self.word_count;
+        if wc == 0 || targets.is_empty() {
+            return Vec::new();
+        }
+        self.scratch_exit.fill(0);
+        for &target in targets {
+            let t_base = target as usize * wc;
+            for (dst, &src) in self
+                .scratch_exit
+                .iter_mut()
+                .zip(&self.entry_bits[t_base..t_base + wc])
+            {
+                *dst |= src;
+            }
+        }
+        bits_to_catalog_units(&self.scratch_exit, &self.catalog)
+    }
+}
+
+fn bits_to_catalog_units(words: &[u64], catalog: &[RegisterUnitId]) -> Vec<RegisterUnitId> {
+    let count: usize = words.iter().map(|w| w.count_ones() as usize).sum();
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(count);
+    for (offset, &word) in words.iter().enumerate() {
+        let mut bits = word;
+        let base = offset << 6;
+        while bits != 0 {
+            let bit = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            out.push(catalog[base + bit]);
+        }
+    }
+    out
 }
 
 fn bits_to_vregs_range(words: &[u64], start_word: usize) -> Vec<VirtualRegisterId> {
@@ -535,18 +643,17 @@ impl FunctionFlow {
         };
         let mut next_exit_bits = vec![0u64; word_count];
         let mut scratch_param_bits = vec![0u64; word_count];
-        let mut unit_entry_sets: Vec<Vec<RegisterUnitId>> = if can_use_unit_masks {
-            Vec::new()
+        let mut fallback_units = if can_use_unit_masks {
+            None
         } else {
-            vec![Vec::new(); num_blocks]
+            Some(FallbackUnitBitsets::from_transfers(
+                num_blocks,
+                &fallback_use_offsets,
+                &fallback_uses,
+                &fallback_kill_offsets,
+                &fallback_kills,
+            ))
         };
-        let mut unit_exit_sets: Vec<Vec<RegisterUnitId>> = if can_use_unit_masks {
-            Vec::new()
-        } else {
-            vec![Vec::new(); num_blocks]
-        };
-        let mut scratch_unit_exit: Vec<RegisterUnitId> = Vec::new();
-        let mut scratch_unit_entry: Vec<RegisterUnitId> = Vec::new();
         let mut pending = vec![true; num_blocks];
         let mut work: VecDeque<u32> = (0..num_blocks as u32).rev().collect();
         while let Some(block_raw) = work.pop_front() {
@@ -569,7 +676,6 @@ impl FunctionFlow {
             let e_end = flow.edge_offsets[block_index + 1] as usize;
             if include_virtual {
                 let mut unit_exit_mask = 0u128;
-                scratch_unit_exit.clear();
                 let transfer = &transfers[block_index];
                 let old_lo = entry_lo[block_index] as usize;
                 let old_hi = entry_hi[block_index] as usize;
@@ -624,8 +730,6 @@ impl FunctionFlow {
                 } else if let Some(target) = single_plain_target {
                     if can_use_unit_masks {
                         unit_exit_mask = flow.blocks[target].unit_entry_mask;
-                    } else {
-                        scratch_unit_exit.extend_from_slice(&unit_entry_sets[target]);
                     }
                     let t_lo = entry_lo[target] as usize;
                     let t_hi = entry_hi[target] as usize;
@@ -704,13 +808,7 @@ impl FunctionFlow {
                         }
                         if can_use_unit_masks {
                             unit_exit_mask |= flow.blocks[target].unit_entry_mask;
-                        } else {
-                            scratch_unit_exit.extend_from_slice(&unit_entry_sets[target]);
                         }
-                    }
-                    if !can_use_unit_masks && e_end - e_start > 1 && scratch_unit_exit.len() > 1 {
-                        scratch_unit_exit.sort_unstable();
-                        scratch_unit_exit.dedup();
                     }
                     let lo = exit_lo.min(transfer.use_lo).min(old_lo);
                     let hi = exit_hi.max(transfer.use_hi).max(old_hi);
@@ -744,19 +842,10 @@ impl FunctionFlow {
                     state.unit_exit_mask = unit_exit_mask;
                     changed
                 } else {
-                    sorted_unit_union_diff(
-                        &scratch_unit_exit,
-                        &fallback_kills[fallback_kill_offsets[block_index] as usize
-                            ..fallback_kill_offsets[block_index + 1] as usize],
-                        &fallback_uses[fallback_use_offsets[block_index] as usize
-                            ..fallback_use_offsets[block_index + 1] as usize],
-                        &mut scratch_unit_entry,
-                    );
-                    let unit_changed = unit_entry_sets[block_index] != scratch_unit_entry;
-                    if unit_changed {
-                        unit_entry_sets[block_index].clone_from(&scratch_unit_entry);
-                    }
-                    unit_exit_sets[block_index].clone_from(&scratch_unit_exit);
+                    let unit_changed = fallback_units
+                        .as_mut()
+                        .expect("fallback unit bitsets initialized when !can_use_unit_masks")
+                        .update_block(block_index, &flow.edge_targets[e_start..e_end]);
                     virtual_changed || unit_changed
                 };
                 schedule_predecessors(entry_changed);
@@ -774,27 +863,10 @@ impl FunctionFlow {
                 state.unit_exit_mask = unit_exit_mask;
                 schedule_predecessors(entry_changed);
             } else {
-                scratch_unit_exit.clear();
-                for &target in &flow.edge_targets[e_start..e_end] {
-                    scratch_unit_exit.extend_from_slice(&unit_entry_sets[target as usize]);
-                }
-                if e_end - e_start > 1 && scratch_unit_exit.len() > 1 {
-                    scratch_unit_exit.sort_unstable();
-                    scratch_unit_exit.dedup();
-                }
-                sorted_unit_union_diff(
-                    &scratch_unit_exit,
-                    &fallback_kills[fallback_kill_offsets[block_index] as usize
-                        ..fallback_kill_offsets[block_index + 1] as usize],
-                    &fallback_uses[fallback_use_offsets[block_index] as usize
-                        ..fallback_use_offsets[block_index + 1] as usize],
-                    &mut scratch_unit_entry,
-                );
-                let entry_changed = unit_entry_sets[block_index] != scratch_unit_entry;
-                if entry_changed {
-                    unit_entry_sets[block_index].clone_from(&scratch_unit_entry);
-                }
-                unit_exit_sets[block_index].clone_from(&scratch_unit_exit);
+                let entry_changed = fallback_units
+                    .as_mut()
+                    .expect("fallback unit bitsets initialized when !can_use_unit_masks")
+                    .update_block(block_index, &flow.edge_targets[e_start..e_end]);
                 schedule_predecessors(entry_changed);
             }
         }
@@ -902,9 +974,11 @@ impl FunctionFlow {
             if can_use_unit_masks {
                 state.unit_entry = mask_to_units(state.unit_entry_mask);
                 state.unit_exit = mask_to_units(state.unit_exit_mask);
-            } else {
-                state.unit_entry = std::mem::take(&mut unit_entry_sets[block_index]);
-                state.unit_exit = std::mem::take(&mut unit_exit_sets[block_index]);
+            } else if let Some(units) = fallback_units.as_mut() {
+                let e_start = flow.edge_offsets[block_index] as usize;
+                let e_end = flow.edge_offsets[block_index + 1] as usize;
+                state.unit_entry = units.materialize_entry(block_index);
+                state.unit_exit = units.materialize_exit(&flow.edge_targets[e_start..e_end]);
             }
         }
         if include_virtual && !materialize_virtual {
@@ -1097,5 +1171,49 @@ impl FunctionFlow {
         Ok(substitutions
             .binary_search_by_key(&destination, |(parameter, _)| *parameter)
             .map_or(destination, |binding_index| substitutions[binding_index].1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FallbackUnitBitsets, RegisterUnitId};
+
+    #[test]
+    fn fallback_unit_bitsets_propagate_sparse_high_units_across_diamond_loop() {
+        // 4-block CFG: 0 -> [1, 2], 1 -> [3], 2 -> [3], 3 -> [1] (loop).
+        // Sparse units past the 128-unit inline mask limit, including u16::MAX.
+        let u0 = RegisterUnitId(0);
+        let u130 = RegisterUnitId(130);
+        let u500 = RegisterUnitId(500);
+        let umax = RegisterUnitId(u16::MAX);
+        let uses = [u0, u130, u500, umax];
+        let use_offsets = [0u32, 1, 2, 3, 4];
+        // Block 1 kills umax; block 2 kills u500 (unused kill 999 ignored cleanly).
+        let kills = [umax, u500, RegisterUnitId(999)];
+        let kill_offsets = [0u32, 0, 1, 3, 3];
+
+        let mut units =
+            FallbackUnitBitsets::from_transfers(4, &use_offsets, &uses, &kill_offsets, &kills);
+        let targets: [&[u32]; 4] = [&[1, 2], &[3], &[3], &[1]];
+        loop {
+            let mut changed = false;
+            for b in (0..4).rev() {
+                changed |= units.update_block(b, targets[b]);
+            }
+            if !changed {
+                break;
+            }
+        }
+        // Block 3 uses umax and flows to 1 (which uses u130, kills umax) -> entry[3] = {u130, umax}.
+        assert_eq!(units.materialize_entry(3), vec![u130, umax]);
+        assert_eq!(units.materialize_exit(targets[3]), vec![u130]);
+        // Block 1 kills umax, uses u130, exit={u130, umax} -> entry[1] = {u130}.
+        assert_eq!(units.materialize_entry(1), vec![u130]);
+        assert_eq!(units.materialize_exit(targets[1]), vec![u130, umax]);
+        // Block 2 kills u500, uses u500, exit={u130, umax} -> entry[2] = {u130, u500, umax}.
+        assert_eq!(units.materialize_entry(2), vec![u130, u500, umax]);
+        // Block 0 uses u0, exit = entry[1] U entry[2] = {u130, u500, umax} -> entry[0] = {u0, u130, u500, umax}.
+        assert_eq!(units.materialize_entry(0), vec![u0, u130, u500, umax]);
+        assert_eq!(units.materialize_exit(targets[0]), vec![u130, u500, umax]);
     }
 }
