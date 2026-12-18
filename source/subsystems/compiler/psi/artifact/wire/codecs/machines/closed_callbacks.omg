@@ -1,0 +1,500 @@
+// A closed callback application binds the invocations of a specialized
+// machine to its retained template parameters. Keep the selected public
+// declaration on each call until the callee's body has been read.
+use codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_callable_encoding}/machine_declarations.omg as decl;
+use {psi_callable_encoding_reach_and_proof_declarations}/reach_wire_codec.omg as reach;
+use {psi_effect_contracts}/commitment.omg as effect;
+use {closed_reach}/closed_reach.omg as closed;
+use {wire}/cursor.omg;
+use {wire}/codec_bytes.omg as bytes;
+use {wire}/hashes/digest_encoder.omg as digest;
+
+public data Selection [copy] {
+    identity: u32;
+    contract: [u8; 32];
+    terminates: bool;
+    crashes: u8;
+}
+
+data Parameter [copy] {
+    callee: u64;
+    selected: Selection;
+    used: bool;
+}
+
+// The five Boolean dependencies are suspension, blocking, Trap,
+// Abort and divergence, in the order of the template commitment.
+const LIMIT: u64 = 32;
+data Application {
+    axes: [|effect|::BoolDepSlice; 5];
+    pool: [u32; 5 * LIMIT];
+    invoked: [|effect|::PortableWriteFrameMapping; LIMIT];
+    write_count: u64;
+    count: u64;
+    parameters: [Parameter; LIMIT];
+    template: [u8; 32];
+    base: [u8; 32];
+}
+
+public machine matches(
+    selected: @Selection,
+    callee: @|scalar|::ScalarBodyResult
+) -> bool {
+    selected.identity != 0 && !|decl|::is_zero_digest(@selected.contract) && selected.identity == callee.semantic_declaration && equal(
+        @selected.contract,
+        @callee.contract,
+        32
+    ) && callee.termination_guaranteed == selected.terminates && callee.crash_mask == selected.crashes && callee.has_empty_write_frame && !callee.has_services
+}
+
+machine equal(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    n: u64
+) -> bool
+    terminates by n
+{
+    transition {
+        n == 0 -> true,
+        n > 32 || left[n - 1] != right[n - 1] -> false,
+        _ -> equal(left, right, n - 1)
+    }
+}
+
+machine commitment(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    out: @mutable [u8; 32]
+) -> bool {
+    let span: |cursor|::TakeRangeResult = |cursor|::cursor_take(input, pos, 32);
+    span.ok && span.start <= span.end && span.end <= input.length && |bytes|::write_bytes(@mutable out[..], 0, @input[span.start..span.end]).ok
+        && !|decl|::is_zero_digest(out)
+}
+
+machine byte(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    expected: u8
+) -> bool {
+    let v: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
+    v.ok && v.value == expected
+}
+
+machine count(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    expected: u64
+) -> bool {
+    let v: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+    v.ok && (v.value as u64) == expected
+}
+
+// Direct, closed machine binders. The scalar profile does not publish
+// services, captured binders, forwarded calls or nested schemas here.
+public machine read(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    header: @|decl|::CheckedMachineDeclaration,
+    ops: @mutable [|scalar|::ScalarOperation],
+    body: @|scalar|::ScalarBodyResult,
+    expected: @mutable Effects
+) -> bool {
+    transition {
+        body.operation_count > ops.length -> false,
+        !header.has_specialization -> byte(input, pos, 0) && complete(@ops[..body.operation_count], 0, false),
+        header.specialization.has_capture || body.has_services || body.has_installed_call || body.crash_exit_count != 0 || body.has_trapping_integer -> false,
+        !byte(input, pos, 1) || !count(input, pos, header.specialization.template_semantic_declaration as u64) -> false,
+        _ -> {
+            mutable app: Application;
+            mutable declared: [u8; 32];
+            transition {
+                !commitment(input, pos, @mutable app.template) || !commitment(input, pos, @mutable app.base) -> false,
+                !dependencies(input, pos, @mutable app, 0) || !writes(input, pos, @mutable app) -> false,
+                !commitment(input, pos, @mutable declared) || !equal(@declared, @header.specialization.commitment, 32) -> false,
+                !parameters(input, pos, @mutable app) || !byte(input, pos, 0) -> false,
+                !count(input, pos, 0) || !count(input, pos, app.count) || !ordered(input, pos, 0, app.count) -> false,
+                _ -> {
+                    let calls: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+                    calls.ok && (calls.value as u64) == body.site_count && calls.value != 0 && bind(
+                        input,
+                        pos,
+                        @mutable ops[..body.operation_count],
+                        @mutable app,
+                        0,
+                        calls.value as u64
+                    ) && count(input, pos, 0) && complete(@ops[..body.operation_count], 0, true) && validate(@app, expected)
+                }
+            }
+        }
+    }
+}
+
+// Check the bijection in both directions. An unmarked invocation cannot
+// supply a listed occurrence. A marker cannot outlive the application.
+machine complete(
+    ops: @[|scalar|::ScalarOperation],
+    index: u64,
+    specialized: bool
+) -> bool
+    requires index <= ops.length
+    terminates by ops.length - index
+{
+    transition {
+        index == ops.length -> true,
+        _ -> {
+            let op: |scalar|::ScalarOperation = ops[index];
+            let expected: bool = specialized && |scalar|::direct_call(op.kind);
+            transition {
+                op.has_binding != expected || (op.selection.identity != 0) != expected -> false,
+                _ -> complete(ops, index + 1, specialized)
+            }
+        }
+    }
+}
+
+machine dependencies(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    app: @mutable Application,
+    axis: u64
+) -> bool
+    requires axis <= 5
+    terminates by 5 - axis
+{
+    let start: u64 = axis * LIMIT;
+    transition {
+        axis == 5 -> true,
+        start > app.pool.length || LIMIT > app.pool.length - start -> false,
+        _ -> {
+            let dep: |reach|::DependencyDecodeResult = |reach|::decode_contract_dependency(input, pos.offset, @mutable app.pool[start..start + LIMIT]);
+            pos.offset = dep.next_offset;
+            app.axes[axis] = |effect|::BoolDepSlice { concrete: dep.concrete, start: start, len: dep.param_count };
+            transition dep.ok {
+                true -> dependencies(input, pos, app, axis + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine writes(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    app: @mutable Application
+) -> bool {
+    transition {
+        !byte(input, pos, 1) || !count(input, pos, 0) -> false,
+        _ -> {
+            let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+            app.write_count = n.value as u64;
+            n.ok && app.write_count != 0 && app.write_count <= app.invoked.length && projections(input, pos, @mutable app.invoked[..app.write_count], 0)
+        }
+    }
+
+    machine projections(
+        input: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        out: @mutable [|effect|::PortableWriteFrameMapping],
+        i: u64
+    ) -> bool
+        requires i <= out.length
+        terminates by out.length - i
+    {
+        transition {
+            i == out.length -> true,
+            _ -> {
+                let row: |reach|::WriteFrameMapping = |reach|::decode_write_frame_mapping(input, pos.offset);
+                pos.offset = row.next_offset;
+                out[i] = |effect|::PortableWriteFrameMapping { kind: |effect|::PWM_INVOKED, binder: row.binder, .. };
+                transition row.ok && row.kind == |effect|::PWM_INVOKED && (row.binder as u64) == i {
+                    true -> projections(input, pos, out, i + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine parameters(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    app: @mutable Application
+) -> bool {
+    mutable kinds: [u8; LIMIT];
+    mutable telescope: [|closed|::TelescopeParam; LIMIT];
+    let n: |reach|::KindsDecodeResult = |reach|::decode_reach_parameter_kinds(input, pos.offset, @mutable kinds[..]);
+    pos.offset = n.next_offset;
+    app.count = n.count;
+    transition {
+        !n.ok || n.count != app.write_count || n.count > kinds.length || n.count > telescope.length || !count(input, pos, n.count) -> false,
+        _ -> {
+            mutable encoder: |digest|::DomainDigestEncoder;
+            |digest|::dde_init(@mutable encoder, "omega.machine-template-binder-bounds.v2\0");
+            |digest|::dde_raw(@mutable encoder, @app.base[..]);
+            bindings(input, pos, @mutable encoder, @mutable app.parameters[..], @mutable telescope[..n.count], 0) && |closed|::validate_telescope(
+                @kinds[..n.count],
+                @telescope[..n.count]
+            ) == |closed|::CR_OK && committed(@mutable encoder, app)
+        }
+    }
+}
+
+machine bindings(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    rows: @mutable [Parameter],
+    telescope: @mutable [|closed|::TelescopeParam],
+    index: u64
+) -> bool
+    requires index <= telescope.length
+    terminates by telescope.length - index
+{
+    transition {
+        index == telescope.length -> true,
+        index >= rows.length -> false,
+        _ -> {
+            let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
+            let bounded: bool = kind.value == 3;
+            telescope[index] = |closed|::TelescopeParam { kind: |closed|::PARAM_MACHINE, .. };
+            |digest|::dde_len(encoder, index);
+            transition {
+                !kind.ok || (!bounded && kind.value != 4) -> false,
+                !byte(input, pos, 0) || !count(input, pos, 0) || !count(input, pos, 0) -> false,
+                bounded && !count(input, pos, 0) -> false,
+                !selection(input, pos, encoder, bounded, @mutable rows[index]) -> false,
+                _ -> bindings(input, pos, encoder, rows, telescope, index + 1)
+            }
+        }
+    }
+}
+
+machine selection(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    bounded: bool,
+    parameter: @mutable Parameter
+) -> bool {
+    let span: |cursor|::TakeRangeResult = |cursor|::cursor_take(input, pos, 10);
+    transition {
+        !span.ok || span.start > span.end || span.end > input.length -> false,
+        _ -> {
+            let bits: @[u8] = @input[span.start..span.end];
+            transition bits.length != 10 {
+                true -> false,
+                false -> {
+                    let b: |closed|::CallbackBinding = |closed|::CallbackBinding {
+                        has_upper_bound: bounded,
+                        upper_bound_may_suspend: bits[0] == 1,
+                        upper_bound_may_block: bits[1] == 1,
+                        upper_bound_trap: bits[2] == 1,
+                        upper_bound_abort: bits[3] == 1,
+                        upper_bound_terminates: bits[4] == 1,
+                        selected_may_suspend: bits[5] == 1,
+                        selected_may_block: bits[6] == 1,
+                        selected_trap: bits[7] == 1,
+                        selected_abort: bits[8] == 1,
+                        selected_terminates: bits[9] == 1,
+                        ..
+                    };
+                    |digest|::dde_raw(encoder, @bits[..5]);
+                    match bounded {
+                        true -> {
+                            |digest|::dde_byte(encoder, 1);
+                            |digest|::dde_len(encoder, 0);
+                        },
+                        false -> {
+                            |digest|::dde_byte(encoder, 0);
+                        }
+                    };
+                    let id: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+                    transition {
+                        !flags(bits) || |closed|::validate_callback_binding(b) != |closed|::CR_OK -> false,
+                        b.selected_may_suspend || b.selected_may_block || !id.ok || id.value == 0 -> false,
+                        !commitment(input, pos, @mutable parameter.selected.contract) || !count(input, pos, 0) -> false,
+                        !byte(input, pos, 1) || !count(input, pos, 0) || !byte(input, pos, 1) -> false,
+                        _ -> {
+                            let callee: |cursor|::ReadU64Result = |cursor|::cursor_u64(input, pos);
+                            parameter.callee = callee.value;
+                            parameter.selected.identity = id.value;
+                            parameter.selected.crashes = bits[7] | (bits[8] <<% 1);
+                            parameter.selected.terminates = b.selected_terminates;
+                            callee.ok && callee.value != 0 && byte(input, pos, 0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine flags(
+        input: @[u8]
+    ) -> bool
+        terminates by input.length
+    {
+        transition {
+            input.length == 0 -> true,
+            input[0] > 1 -> false,
+            _ -> flags(@input[1..])
+        }
+    }
+}
+
+machine committed(
+    encoder: @mutable |digest|::DomainDigestEncoder,
+    app: @Application
+) -> bool {
+    let base: [u8; 32] = |digest|::dde_finish(encoder);
+    mutable entries: [|effect|::PortableWriteEntry; 0];
+    mutable steps: [|effect|::PortableFieldStep; 0];
+    transition app.count <= app.invoked.length {
+        false -> false,
+        true -> {
+            let result: |effect|::CommitmentResult = |effect|::template_contract_commitment(
+                encoder,
+                base,
+                app.count,
+                app.axes[0],
+                app.axes[1],
+                app.axes[2],
+                app.axes[3],
+                app.axes[4],
+                @app.pool[..],
+                true,
+                @entries[..],
+                0,
+                @app.invoked[..],
+                app.count,
+                @steps[..],
+                ""
+            );
+            result.status == |effect|::COMMIT_OK && equal(@app.template, @result.digest, 32)
+        }
+    }
+}
+
+machine ordered(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    index: u64,
+    n: u64
+) -> bool
+    requires index <= n
+    terminates by n - index
+{
+    transition {
+        index == n -> true,
+        !count(input, pos, index) -> false,
+        _ -> ordered(input, pos, index + 1, n)
+    }
+}
+
+machine bind(
+    input: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    ops: @mutable [|scalar|::ScalarOperation],
+    app: @mutable Application,
+    previous: u64,
+    n: u64
+) -> bool
+    terminates by n
+{
+    transition n == 0 {
+        true -> true,
+        false -> {
+            let site: |reach|::CallSite = |reach|::decode_call_site(input, pos.offset);
+            pos.offset = site.next_offset;
+            let binder: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
+            let index: u64 = binder.value as u64;
+            let slot: u64 = operation(@ops[..], site.id, ops.length);
+            transition {
+                !site.ok || site.tag != 0 || site.id <= previous || !binder.ok || !byte(input, pos, 0) -> false,
+                index >= app.count || index >= app.parameters.length || slot >= ops.length -> false,
+                ops[slot].selection.identity != 0 || !ops[slot].has_binding || ops[slot].binder != binder.value || ops[slot].callee != app.parameters[index].callee ->
+                    false,
+                _ -> {
+                    app.parameters[index].used = true;
+                    ops[slot].selection = app.parameters[index].selected;
+                    bind(input, pos, ops, app, site.id, n - 1)
+                }
+            }
+        }
+    }
+    machine operation(
+        ops: @[|scalar|::ScalarOperation],
+        id: u64,
+        n: u64
+    ) -> u64
+        terminates by n
+    {
+        transition {
+            n == 0 || n > ops.length -> ops.length,
+            ops[n - 1].id == id -> n - 1,
+            _ -> operation(ops, id, n - 1)
+        }
+    }
+}
+
+public data Effects [copy] {
+    terminates: bool;
+    crashes: u8;
+}
+
+// The direct profile has no forwarded applications. The service,
+// write and operational dependencies must name the invoked parameters
+// in telescope order, once per parameter regardless of call count.
+machine validate(
+    app: @Application,
+    out: @mutable Effects
+) -> bool {
+    let effects: u8 = fold(app, 0, 0);
+    out.crashes = effects & 3;
+    out.terminates = (effects & 4) == 0;
+    effects != 255 && dependencies_match(app, 0, 0)
+}
+
+machine fold(
+    app: @Application,
+    i: u64,
+    mask: u8
+) -> u8
+    requires i <= LIMIT
+    terminates by LIMIT - i
+{
+    transition {
+        i == app.count -> mask,
+        i >= LIMIT || !app.parameters[i].used -> 255,
+        _ -> {
+            let row: Selection = app.parameters[i].selected;
+            let divergence: u8 = match row.terminates {
+                true -> 0,
+                false -> 4
+            };
+            fold(app, i + 1, mask | row.crashes | divergence)
+        }
+    }
+}
+
+machine dependencies_match(
+    app: @Application,
+    axis: u64,
+    index: u64
+) -> bool
+    requires axis <= 5, index <= LIMIT
+    terminates by ((5 - axis) * (LIMIT + 1) + (LIMIT - index))
+{
+    transition {
+        axis == 5 -> true,
+        app.axes[axis].concrete || app.axes[axis].len != app.count -> false,
+        index == app.count -> dependencies_match(app, axis + 1, 0),
+        index >= LIMIT -> false,
+        _ -> {
+            let k: u64 = app.axes[axis].start +| index;
+            transition {
+                k >= app.pool.length || (app.pool[k] as u64) != index -> false,
+                _ -> dependencies_match(app, axis, index + 1)
+            }
+        }
+    }
+}

@@ -57,7 +57,7 @@ machine locate(
 machine checked_row(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    identities: u64,
+    identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [u32],
     row: @mutable CheckedScalar
 ) -> bool {
@@ -68,10 +68,10 @@ machine checked_row(
             let decl: |declaration|::DecodeMachineDeclResult = |declaration|::decode_machine_declaration(bytes, start, parameters);
             let header: @|declaration|::CheckedMachineDeclaration = @decl.declaration;
             transition {
-                decl.status != |declaration|::CALLABLE_OK || header.has_specialization || header.published_may_suspend || header.published_may_block -> false,
-                !known(header.machine, identities) || !known(header.state, identities) || !known(header.semantic_declaration, identities) || !known(header.callable, identities) || !known(header.result_type, identities) ->
+                decl.status != |declaration|::CALLABLE_OK || !|body|::supports_declaration(bytes, identities, header) -> false,
+                !known(header.machine, identities.length) || !known(header.state, identities.length) || !known(header.semantic_declaration, identities.length) || !known(header.callable, identities.length) || !known(header.result_type, identities.length) ->
                     false,
-                header.parameter_count > parameters.length || !known_parameters(parameters, identities, header.parameter_count, 0) -> false,
+                header.parameter_count > parameters.length || !known_parameters(parameters, identities.length, header.parameter_count, 0) -> false,
                 _ -> {
                     pos.offset = decl.next_offset;
                     row.start = start;
@@ -899,7 +899,7 @@ public machine decode_declaration_graph(
             transition {
                 !count.ok || total < boundaries.length || boundaries.length > scratch.length || graph.count > graph.rows.length || total > declared.length ->
                     false,
-                !declarations(bytes, p, identities.length, parameters, graph, @mutable declared[..total], 0) || !count_is(bytes, p, count.value) -> false,
+                !declarations(bytes, p, identities, parameters, graph, @mutable declared[..total], 0) || !count_is(bytes, p, count.value) -> false,
                 |foundation|::require_unique_nonempty_identities(@declared[..total], @mutable scratch[..]) != |foundation|::ERR_OK -> false,
                 !headers(bytes, p, graph, identities, @declared[..total], 0) || !count_is(bytes, p, count.value) -> false,
                 !associations(bytes, p, graph, boundaries, @mutable declared[..total], @mutable scratch[..boundaries.length], 0) || !proof_plan(bytes, p, machines, graph) ->
@@ -1020,7 +1020,7 @@ machine progress_scope(
 machine declarations(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
-    identities: u64,
+    identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [u32],
     graph: @mutable ScalarGraph,
     declared: @mutable [u64],
