@@ -2969,3 +2969,27 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
         err.detail
     );
 }
+
+#[test]
+fn identity_forwarding_requires_both_parameters_in_order() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let left = make_name_expr(&mut syntax, "left", 20);
+    let right = make_name_expr(&mut syntax, "right", 30);
+    for (arguments, expected) in [
+        (vec![left, right], true),
+        (vec![right, left], false),
+        (vec![left, left], false),
+        (vec![left], false),
+    ] {
+        let expression = make_call_expr(&mut syntax, "Identity", &arguments, 5);
+        let body = super::inlining::InlineBody {
+            parameters: vec!["left".into(), "right".into()],
+            expression,
+            generics: HandleSpan::empty(),
+        };
+        let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
+            panic!("expected a call");
+        };
+        assert_eq!(body.forwards_identity_arguments(&syntax, call), expected);
+    }
+}

@@ -1221,24 +1221,35 @@ fn forwards_identity(
     {
         return false;
     }
-    let Some((parameters, body)) = resolve_inline_callable_body(context, scope, expression, call)
-    else {
+    let Some(body) = resolve_inline_callable_body(context, scope, expression, call) else {
         return false;
     };
-    let expressions = &context.syntax.expressions;
-    let ExpressionNode::Call(inner) = expressions.expression(body) else {
+    let ExpressionNode::Call(inner) = context.syntax.expressions.expression(body.expression) else {
         return false;
     };
-    let arguments = expressions.expression_handles(inner.arguments);
-    if !is_identity(context, body, inner) || parameters.len() != 2 || arguments.len() != 2 {
-        return false;
-    }
-    parameters.iter().zip(arguments).all(|(parameter,&argument)| {
-        let ExpressionNode::Name {members,application:None,..}=expressions.expression(argument) else {
+    is_identity(context, body.expression, inner)
+        && body.forwards_identity_arguments(context.syntax, inner)
+}
+
+impl InlineBody {
+    pub(super) fn forwards_identity_arguments(
+        &self,
+        syntax: &syntax_trees::SyntaxTrees,
+        inner: &syntax_trees::expression::TableCallExpression,
+    ) -> bool {
+        let arguments = syntax.expressions.expression_handles(inner.arguments);
+        if self.parameters.len() != 2 || arguments.len() != 2 {
             return false;
-        };
-        matches!(expressions.identifier_path_members(*members), [name] if name.as_str(context.syntax)==parameter)
-    })
+        }
+        self.parameters.iter().zip(arguments).all(|(parameter, &argument)| {
+            let ExpressionNode::Name { members, application: None } =
+                syntax.expressions.expression(argument)
+            else {
+                return false;
+            };
+            matches!(syntax.expressions.identifier_path_members(*members), [name] if name.as_str(syntax) == parameter)
+        })
+    }
 }
 
 pub(super) fn try_lower_identity_call(
