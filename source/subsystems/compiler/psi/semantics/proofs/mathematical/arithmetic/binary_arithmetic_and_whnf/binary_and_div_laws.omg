@@ -23,6 +23,7 @@ public const MAX_PROOF_SCOPE_DEPTH: u32 = 100000u32;
 public const MAX_BIN_POS_NODE_INDEX: u64 = 1000000u64;
 public const MAX_BIN_POS_BITS: u64 = 128u64;
 public const MAX_SHIFT_STACK_DEPTH: u64 = 128u64;
+public const MAX_SHIFT_STACK_LIMIT: u64 = 1048576u64;
 public const MAX_SHIFT_WORK_STEPS: u64 = 4096u64;
 
 // Three-way comparison tags (`Cmp3`).
@@ -126,7 +127,7 @@ public data ProofArenaState [copy] {
     decl_count: u64;
 }
 
-data ShiftWorkFrame [copy] {
+public data ShiftWorkFrame [copy] {
     handle: u32;
     cutoff: u32;
     expanded: bool;
@@ -937,6 +938,28 @@ machine trim_leading_zero_bits(
     }
 }
 
+// Mirrors `arith_ops.rs::pos_succ` (`x + 1`) using caller-owned bit buffers.
+public machine pos_succ_into(
+    nodes: @mutable [|binary_numerals|::BinPosNode],
+    input_root: u32,
+    next_slot: u64,
+    input_bits: @mutable [u8],
+    output_bits: @mutable [u8]
+) -> BinPosOpResult {
+    let extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], input_root, input_bits, 0u64, input_bits.length);
+    match extracted.valid && extracted.bit_count >= 1u64 && extracted.bit_count <= input_bits.length && extracted.bit_count < output_bits.length {
+        false -> failed_bin_pos_op(next_slot),
+        true -> {
+            let zero_rhs: [u8; 1] = [0u8];
+            let summed: BitExtractResult = add_bits_step(input_bits, extracted.bit_count, @zero_rhs[..], 0u64, output_bits, 0u64, extracted.bit_count, 1u8);
+            match summed.valid {
+                false -> failed_bin_pos_op(next_slot),
+                true -> rebuild_bin_pos_from_bits(output_bits, summed.bit_count, nodes, next_slot)
+            }
+        }
+    }
+}
+
 // Mirrors `arith_ops.rs::pos_succ` (`x + 1`).
 public machine pos_succ(
     nodes: @mutable [|binary_numerals|::BinPosNode],
@@ -945,27 +968,76 @@ public machine pos_succ(
 ) -> BinPosOpResult {
     mutable input_bits: [u8; 128];
     mutable output_bits: [u8; 128];
-    let extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], input_root, @mutable input_bits[..], 0u64, MAX_BIN_POS_BITS);
-    match extracted.valid && extracted.bit_count >= 1u64 && extracted.bit_count < MAX_BIN_POS_BITS {
+    pos_succ_into(nodes, input_root, next_slot, @mutable input_bits[..], @mutable output_bits[..])
+}
+
+// Mirrors `arith_ops.rs::pos_add` (carry_in = 0) and `pos_add_carry` (carry_in = 1)
+// using caller-owned bit scratch buffers.
+machine pos_add_with_carry_into(
+    nodes: @mutable [|binary_numerals|::BinPosNode],
+    left_root: u32,
+    right_root: u32,
+    carry_in: u8,
+    next_slot: u64,
+    left_bits: @mutable [u8],
+    right_bits: @mutable [u8],
+    output_bits: @mutable [u8]
+) -> BinPosOpResult {
+    let left_extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], left_root, left_bits, 0u64, left_bits.length);
+    let right_extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], right_root, right_bits, 0u64, right_bits.length);
+    match left_extracted.valid && right_extracted.valid && left_extracted.bit_count >= 1u64 && right_extracted.bit_count >= 1u64 && left_extracted.bit_count <= left_bits.length
+            && right_extracted.bit_count <= right_bits.length {
         false -> failed_bin_pos_op(next_slot),
         true -> {
-            let zero_rhs: [u8; 1] = [0u8];
-            let summed: BitExtractResult = add_bits_step(
-                @input_bits[..],
-                extracted.bit_count,
-                @zero_rhs[..],
-                0u64,
-                @mutable output_bits[..],
-                0u64,
-                extracted.bit_count,
-                1u8
-            );
-            match summed.valid {
+            let max_bits: u64 = match left_extracted.bit_count >= right_extracted.bit_count {
+                true -> left_extracted.bit_count,
+                false -> right_extracted.bit_count
+            };
+            match max_bits < output_bits.length {
                 false -> failed_bin_pos_op(next_slot),
-                true -> rebuild_bin_pos_from_bits(@output_bits[..], summed.bit_count, nodes, next_slot)
+                true -> {
+                    let summed: BitExtractResult = add_bits_step(
+                        left_bits,
+                        left_extracted.bit_count,
+                        right_bits,
+                        right_extracted.bit_count,
+                        output_bits,
+                        0u64,
+                        max_bits,
+                        carry_in
+                    );
+                    match summed.valid {
+                        false -> failed_bin_pos_op(next_slot),
+                        true -> rebuild_bin_pos_from_bits(output_bits, summed.bit_count, nodes, next_slot)
+                    }
+                }
             }
         }
     }
+}
+
+public machine pos_add_into(
+    nodes: @mutable [|binary_numerals|::BinPosNode],
+    left_root: u32,
+    right_root: u32,
+    next_slot: u64,
+    left_bits: @mutable [u8],
+    right_bits: @mutable [u8],
+    output_bits: @mutable [u8]
+) -> BinPosOpResult {
+    pos_add_with_carry_into(nodes, left_root, right_root, 0u8, next_slot, left_bits, right_bits, output_bits)
+}
+
+public machine pos_add_carry_into(
+    nodes: @mutable [|binary_numerals|::BinPosNode],
+    left_root: u32,
+    right_root: u32,
+    next_slot: u64,
+    left_bits: @mutable [u8],
+    right_bits: @mutable [u8],
+    output_bits: @mutable [u8]
+) -> BinPosOpResult {
+    pos_add_with_carry_into(nodes, left_root, right_root, 1u8, next_slot, left_bits, right_bits, output_bits)
 }
 
 // Mirrors `arith_ops.rs::pos_add` (carry_in = 0) and `pos_add_carry` (carry_in = 1).
@@ -979,36 +1051,7 @@ machine pos_add_with_carry(
     mutable left_bits: [u8; 128];
     mutable right_bits: [u8; 128];
     mutable output_bits: [u8; 128];
-    let left_extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], left_root, @mutable left_bits[..], 0u64, MAX_BIN_POS_BITS);
-    let right_extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], right_root, @mutable right_bits[..], 0u64, MAX_BIN_POS_BITS);
-    match left_extracted.valid && right_extracted.valid && left_extracted.bit_count >= 1u64 && right_extracted.bit_count >= 1u64 {
-        false -> failed_bin_pos_op(next_slot),
-        true -> {
-            let max_bits: u64 = match left_extracted.bit_count >= right_extracted.bit_count {
-                true -> left_extracted.bit_count,
-                false -> right_extracted.bit_count
-            };
-            match max_bits < MAX_BIN_POS_BITS {
-                false -> failed_bin_pos_op(next_slot),
-                true -> {
-                    let summed: BitExtractResult = add_bits_step(
-                        @left_bits[..],
-                        left_extracted.bit_count,
-                        @right_bits[..],
-                        right_extracted.bit_count,
-                        @mutable output_bits[..],
-                        0u64,
-                        max_bits,
-                        carry_in
-                    );
-                    match summed.valid {
-                        false -> failed_bin_pos_op(next_slot),
-                        true -> rebuild_bin_pos_from_bits(@output_bits[..], summed.bit_count, nodes, next_slot)
-                    }
-                }
-            }
-        }
-    }
+    pos_add_with_carry_into(nodes, left_root, right_root, carry_in, next_slot, @mutable left_bits[..], @mutable right_bits[..], @mutable output_bits[..])
 }
 
 public machine pos_add(
@@ -1029,36 +1072,37 @@ public machine pos_add_carry(
     pos_add_with_carry(nodes, left_root, right_root, 1u8, next_slot)
 }
 
-// Subtracts `greater_root - lesser_root - borrow_in` assuming the result is >= 0.
-machine pos_sub_nonneg_bits(
+// Subtracts `greater_root - lesser_root - borrow_in` assuming the result is >= 0,
+// using caller-owned bit scratch buffers.
+public machine pos_sub_nonneg_into(
     nodes: @mutable [|binary_numerals|::BinPosNode],
     greater_root: u32,
     lesser_root: u32,
     borrow_in: u8,
-    next_slot: u64
+    next_slot: u64,
+    greater_bits: @mutable [u8],
+    lesser_bits: @mutable [u8],
+    output_bits: @mutable [u8]
 ) -> BinIntOpResult {
-    mutable greater_bits: [u8; 128];
-    mutable lesser_bits: [u8; 128];
-    mutable output_bits: [u8; 128];
-    let greater_extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], greater_root, @mutable greater_bits[..], 0u64, MAX_BIN_POS_BITS);
-    let lesser_extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], lesser_root, @mutable lesser_bits[..], 0u64, MAX_BIN_POS_BITS);
-    match greater_extracted.valid && lesser_extracted.valid && greater_extracted.bit_count >= 1u64 && lesser_extracted.bit_count >= 1u64 && greater_extracted.bit_count <= MAX_BIN_POS_BITS
-            && lesser_extracted.bit_count <= MAX_BIN_POS_BITS {
+    let greater_extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], greater_root, greater_bits, 0u64, greater_bits.length);
+    let lesser_extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], lesser_root, lesser_bits, 0u64, lesser_bits.length);
+    match greater_extracted.valid && lesser_extracted.valid && greater_extracted.bit_count >= 1u64 && lesser_extracted.bit_count >= 1u64 && greater_extracted.bit_count <= greater_bits.length
+            && lesser_extracted.bit_count <= lesser_bits.length && greater_extracted.bit_count <= output_bits.length {
         false -> failed_bin_int_op(next_slot),
         true -> {
             let subtracted: BitExtractResult = sub_bits_step(
-                @greater_bits[..],
+                greater_bits,
                 greater_extracted.bit_count,
-                @lesser_bits[..],
+                lesser_bits,
                 lesser_extracted.bit_count,
-                @mutable output_bits[..],
+                output_bits,
                 0u64,
                 borrow_in
             );
-            match subtracted.valid && subtracted.bit_count <= MAX_BIN_POS_BITS {
+            match subtracted.valid && subtracted.bit_count <= output_bits.length {
                 false -> failed_bin_int_op(next_slot),
                 true -> {
-                    let trimmed_len: u64 = trim_leading_zero_bits(@output_bits[..], subtracted.bit_count);
+                    let trimmed_len: u64 = trim_leading_zero_bits(output_bits, subtracted.bit_count);
                     match trimmed_len == 0u64 {
                         true ->
                             BinIntOpResult {
@@ -1067,7 +1111,7 @@ machine pos_sub_nonneg_bits(
                                 next_slot: next_slot
                             },
                         false -> {
-                            let built: BinPosOpResult = rebuild_bin_pos_from_bits(@output_bits[..], trimmed_len, nodes, next_slot);
+                            let built: BinPosOpResult = rebuild_bin_pos_from_bits(output_bits, trimmed_len, nodes, next_slot);
                             match built.succeeded {
                                 false -> failed_bin_int_op(next_slot),
                                 true ->
@@ -1083,6 +1127,20 @@ machine pos_sub_nonneg_bits(
             }
         }
     }
+}
+
+// Subtracts `greater_root - lesser_root - borrow_in` assuming the result is >= 0.
+machine pos_sub_nonneg_bits(
+    nodes: @mutable [|binary_numerals|::BinPosNode],
+    greater_root: u32,
+    lesser_root: u32,
+    borrow_in: u8,
+    next_slot: u64
+) -> BinIntOpResult {
+    mutable greater_bits: [u8; 128];
+    mutable lesser_bits: [u8; 128];
+    mutable output_bits: [u8; 128];
+    pos_sub_nonneg_into(nodes, greater_root, lesser_root, borrow_in, next_slot, @mutable greater_bits[..], @mutable lesser_bits[..], @mutable output_bits[..])
 }
 
 // Mirrors `arith_ops.rs::pos_pred_double` (`2 * x - 1`).
@@ -1296,7 +1354,10 @@ machine pos_mul_step(
     right_root: u32,
     nodes: @mutable [|binary_numerals|::BinPosNode],
     accumulator_root: u32,
-    next_slot: u64
+    next_slot: u64,
+    add_left_bits: @mutable [u8],
+    add_right_bits: @mutable [u8],
+    add_output_bits: @mutable [u8]
 ) -> BinPosOpResult
     requires remaining_lower_bits <= left_bits.length
     requires next_slot <= nodes.length
@@ -1317,18 +1378,56 @@ machine pos_mul_step(
                     let doubled_root: u32 = next_slot as u32;
                     let after_double: u64 = next_slot + 1u64;
                     transition left_bits[bit_index] == 0u8 {
-                        true -> pos_mul_step(left_bits, bit_index, right_root, nodes, doubled_root, after_double),
+                        true ->
+                            pos_mul_step(left_bits, bit_index, right_root, nodes, doubled_root, after_double, add_left_bits, add_right_bits, add_output_bits),
                         false -> {
-                            let added: BinPosOpResult = pos_add(nodes, right_root, doubled_root, after_double);
+                            let added: BinPosOpResult = pos_add_into(
+                                nodes,
+                                right_root,
+                                doubled_root,
+                                after_double,
+                                add_left_bits,
+                                add_right_bits,
+                                add_output_bits
+                            );
                             transition (added.succeeded && added.next_slot <= nodes.length) {
                                 false -> failed_bin_pos_op(next_slot),
-                                true -> pos_mul_step(left_bits, bit_index, right_root, nodes, added.root, added.next_slot)
+                                true ->
+                                    pos_mul_step(
+                                        left_bits,
+                                        bit_index,
+                                        right_root,
+                                        nodes,
+                                        added.root,
+                                        added.next_slot,
+                                        add_left_bits,
+                                        add_right_bits,
+                                        add_output_bits
+                                    )
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+// Mirrors `arith_ops.rs::pos_mul` using caller-owned bit scratch buffers.
+public machine pos_mul_into(
+    nodes: @mutable [|binary_numerals|::BinPosNode],
+    left_root: u32,
+    right_root: u32,
+    next_slot: u64,
+    left_bits: @mutable [u8],
+    add_left_bits: @mutable [u8],
+    add_right_bits: @mutable [u8],
+    add_output_bits: @mutable [u8]
+) -> BinPosOpResult {
+    let extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], left_root, left_bits, 0u64, left_bits.length);
+    match extracted.valid && extracted.bit_count >= 1u64 && extracted.bit_count <= left_bits.length && next_slot <= nodes.length {
+        false -> failed_bin_pos_op(next_slot),
+        true -> pos_mul_step(left_bits, extracted.bit_count - 1u64, right_root, nodes, right_root, next_slot, add_left_bits, add_right_bits, add_output_bits)
     }
 }
 
@@ -1340,11 +1439,19 @@ public machine pos_mul(
     next_slot: u64
 ) -> BinPosOpResult {
     mutable left_bits: [u8; 128];
-    let extracted: BitExtractResult = extract_bin_pos_bits_step(@nodes[..], left_root, @mutable left_bits[..], 0u64, MAX_BIN_POS_BITS);
-    match extracted.valid && extracted.bit_count >= 1u64 && extracted.bit_count <= MAX_BIN_POS_BITS && next_slot <= nodes.length {
-        false -> failed_bin_pos_op(next_slot),
-        true -> pos_mul_step(@left_bits[..], extracted.bit_count - 1u64, right_root, nodes, right_root, next_slot)
-    }
+    mutable add_left_bits: [u8; 128];
+    mutable add_right_bits: [u8; 128];
+    mutable add_output_bits: [u8; 128];
+    pos_mul_into(
+        nodes,
+        left_root,
+        right_root,
+        next_slot,
+        @mutable left_bits[..],
+        @mutable add_left_bits[..],
+        @mutable add_right_bits[..],
+        @mutable add_output_bits[..]
+    )
 }
 
 // Mirrors `arith_ops.rs::bin_double` (`2 * x`).
@@ -2302,7 +2409,7 @@ machine expand_shift_frame(
     arity: u64
 ) -> u64 {
     let frame_cutoff: u32 = frame.cutoff;
-    match popped_work_len <= MAX_SHIFT_STACK_DEPTH {
+    match popped_work_len <= MAX_SHIFT_STACK_LIMIT {
         false -> 0u64,
         true ->
             match frame_cutoff <= MAX_PROOF_SCOPE_DEPTH {
@@ -2429,8 +2536,8 @@ machine proof_shift_step(
     result_len: u64,
     remaining_steps: u64
 ) -> u32
-    requires work_stack.length <= MAX_SHIFT_STACK_DEPTH
-    requires result_stack.length <= MAX_SHIFT_STACK_DEPTH
+    requires work_stack.length <= MAX_SHIFT_STACK_LIMIT
+    requires result_stack.length <= MAX_SHIFT_STACK_LIMIT
     requires work_len <= work_stack.length
     requires result_len <= result_stack.length
     terminates by remaining_steps
@@ -2605,6 +2712,32 @@ machine proof_shift_step(
     }
 }
 
+public machine proof_shift_into(
+    terms: @mutable [ProofTermNode],
+    state: @mutable ProofArenaState,
+    root_handle: u32,
+    cutoff: u32,
+    shift_amount: u32,
+    work_stack: @mutable [ShiftWorkFrame],
+    result_stack: @mutable [u32],
+    step_budget: u64
+) -> u32 {
+    match shift_amount == 0u32 || !state.succeeded {
+        true -> root_handle,
+        false ->
+            match work_stack.length == 0u64 || result_stack.length == 0u64 || work_stack.length > MAX_SHIFT_STACK_LIMIT || result_stack.length > MAX_SHIFT_STACK_LIMIT {
+                true -> {
+                    state.succeeded = false;
+                    0u32
+                },
+                false -> {
+                    work_stack[0u64] = ShiftWorkFrame { handle: root_handle, cutoff: cutoff, expanded: false };
+                    proof_shift_step(terms, state, shift_amount, work_stack, 1u64, result_stack, 0u64, step_budget)
+                }
+            }
+    }
+}
+
 public machine proof_shift(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
@@ -2612,15 +2745,9 @@ public machine proof_shift(
     cutoff: u32,
     shift_amount: u32
 ) -> u32 {
-    match shift_amount == 0u32 || !state.succeeded {
-        true -> root_handle,
-        false -> {
-            mutable work_stack: [ShiftWorkFrame; 128];
-            mutable result_stack: [u32; 128];
-            work_stack[0u64] = ShiftWorkFrame { handle: root_handle, cutoff: cutoff, expanded: false };
-            proof_shift_step(terms, state, shift_amount, @mutable work_stack[..], 1u64, @mutable result_stack[..], 0u64, MAX_SHIFT_WORK_STEPS)
-        }
-    }
+    mutable work_stack: [ShiftWorkFrame; 128];
+    mutable result_stack: [u32; 128];
+    proof_shift_into(terms, state, root_handle, cutoff, shift_amount, @mutable work_stack[..], @mutable result_stack[..], MAX_SHIFT_WORK_STEPS)
 }
 
 // Derived builder combinators mirroring `arithmetic.rs::Builder`.
