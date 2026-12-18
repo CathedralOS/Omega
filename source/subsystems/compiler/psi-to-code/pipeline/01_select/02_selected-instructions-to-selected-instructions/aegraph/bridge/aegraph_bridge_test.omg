@@ -7412,10 +7412,11 @@ public machine test_byte_sites_and_invocations(
             single_value_id: 0u64
         }
     ];
-    let entry_hit: |bsi|::EntryUseAnchor = |bsi|::match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 201u64);
+    let entry_hit: |bsi|::EntryUseAnchor = |abe|::ab_match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 201u64);
     require_true(entry_hit.matched && entry_hit.copy_prefix_count == 2u64 && entry_hit.copy_ordinal == 1u64 && entry_hit.compare_opcode_class == |bsi|::OPCODE_COMPARE_I64_IMMEDIATE);
-    require_true(!|bsi|::match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 200u64).matched);
-    require_true(!|bsi|::match_entry_use_prefix_slice(@entry_rows[..], 3u64, 2u64, 300u64).matched);
+    require_true(!|abe|::ab_match_entry_use_prefix_slice(@entry_rows[..], 0u64, 3u64, 200u64).matched);
+    require_true(!|abe|::ab_match_entry_use_prefix_slice(@entry_rows[..], 3u64, 2u64, 300u64).matched);
+    require_true(!|abe|::ab_match_entry_use_prefix_slice(@entry_rows[..], 4u64, 3u64, 201u64).matched);
 
     let all_scalar_args: [u64; 5] = [100u64, 101u64, 100u64, 100u64, 999u64];
     let all_params: [|bsi|::ParameterAbiEntry; 7] = [
@@ -7433,6 +7434,10 @@ public machine test_byte_sites_and_invocations(
         |bsi|::ParameterAbiEntry { value_id: 500u64, scalar_type_tag: 9u8 }
     ];
     let sorted_callers: [u64; 3] = [10u64, 20u64, 30u64];
+    let dup_callers: [u64; 2] = [10u64, 10u64];
+    require_true(|abe|::ab_is_strictly_ascending_u64_slice(@sorted_callers[..], 0u64, 3u64));
+    require_true(!|abe|::ab_is_strictly_ascending_u64_slice(@dup_callers[..], 0u64, 2u64));
+    require_true(!|abe|::ab_is_strictly_ascending_u64_slice(@sorted_callers[..], 2u64, 2u64));
     let invocations: [|bsi|::CallableInvocationInput; 4] = [
         |bsi|::CallableInvocationInput {
             caller_machine_id: 10u64,

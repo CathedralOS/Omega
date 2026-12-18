@@ -945,3 +945,20 @@ public machine ab_verify_packed_region_slice(
         gen_forms
     )
 }
+
+public machine ab_match_entry_use_prefix_slice(
+    instructions: @[|bsi|::EntryInstructionRecord],
+    start_offset: u64,
+    entry_length: u64,
+    formal_value_id: u64
+) -> |bsi|::EntryUseAnchor {
+    |bsi|::match_entry_use_prefix_slice(instructions, start_offset, entry_length, formal_value_id)
+}
+
+public machine ab_is_strictly_ascending_u64_slice(
+    values: @[u64],
+    range_start: u64,
+    range_count: u64
+) -> bool {
+    |sa|::is_strictly_ascending_u64_slice(values, range_start, range_count)
+}
