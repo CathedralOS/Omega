@@ -19,19 +19,27 @@
 
 use std::sync::OnceLock;
 
-use semantic_vocabulary::{
-    PortableFilesystemAuthorityFacet as Facet, TerminalAuthorityClass as Class,
-    TerminalAuthorityDisposition,
-};
+#[cfg(test)]
+use semantic_vocabulary::PortableFilesystemAuthorityFacet as Facet;
+use semantic_vocabulary::{TerminalAuthorityClass as Class, TerminalAuthorityDisposition};
 use terminal_authority_receipts::{
     NormalizedForeignArgumentContract, NormalizedForeignTerminalMechanismIdentity,
 };
 
 use super::TerminalAuthorityPolicyRow;
 
+const FILESYSTEM_ALL: &[Class] = &[
+    Class::FilesystemContentRead,
+    Class::FilesystemContentWrite,
+    Class::FilesystemMetadataQuery,
+    Class::DirectoryEnumeration,
+    Class::FilesystemNamespaceMutation,
+    Class::FilesystemMetadataMutation,
+];
+
 struct ReviewedImport {
     locator: target::ForeignLocatorIdentityDigest,
-    disposition: TerminalAuthorityDisposition,
+    classes: &'static [Class],
 }
 
 /// Fixed native API meanings, not grants derived from source effects. The
@@ -40,7 +48,6 @@ struct ReviewedImport {
 fn reviewed_imports() -> &'static [ReviewedImport] {
     static IMPORTS: OnceLock<Vec<ReviewedImport>> = OnceLock::new();
     IMPORTS.get_or_init(|| {
-        let filesystem = Facet::ALL.map(Class::from);
         let imports: &[(&[u8], &[u8], &[Class])] = &[
             (b"kernel32.dll", b"GetLastError", &[]),
             (b"kernel32.dll", b"SetLastError", &[]),
@@ -72,8 +79,8 @@ fn reviewed_imports() -> &'static [ReviewedImport] {
                 b"ExitProcess",
                 &[Class::ProcessTermination],
             ),
-            (b"kernel32.dll", b"CreateFileW", &filesystem),
-            (b"ntdll.dll", b"NtOpenFile", &filesystem),
+            (b"kernel32.dll", b"CreateFileW", FILESYSTEM_ALL),
+            (b"ntdll.dll", b"NtOpenFile", FILESYSTEM_ALL),
             (
                 b"kernel32.dll",
                 b"ReadFile",
@@ -119,11 +126,16 @@ fn reviewed_imports() -> &'static [ReviewedImport] {
         ];
         // The same exports mean the same operation on every Windows target;
         // each target's locator is a distinct reviewed key.
-        let mut entries: Vec<ReviewedImport> = target::TargetProfile::ALL
+        let pe_targets = target::TargetProfile::ALL
+            .into_iter()
+            .filter(|profile| profile.imports_through_pe());
+        let pe_target_count = target::TargetProfile::ALL
             .into_iter()
             .filter(|profile| profile.imports_through_pe())
-            .flat_map(|profile| imports.iter().map(move |row| (profile, row)))
-            .map(|(profile, &(library, export, classes))| {
+            .count();
+        let mut entries = Vec::with_capacity(imports.len() * pe_target_count);
+        for profile in pe_targets {
+            for &(library, export, classes) in imports {
                 let locator = target::normalize_foreign_locator(
                     target::ForeignLocatorCandidate::PeByName {
                         library: library.to_vec(),
@@ -132,15 +144,19 @@ fn reviewed_imports() -> &'static [ReviewedImport] {
                     profile,
                 )
                 .expect("reviewed Windows API locator");
-                ReviewedImport {
+                entries.push(ReviewedImport {
                     locator: locator.identity_digest(),
-                    disposition: TerminalAuthorityDisposition::from_classes(
-                        classes.iter().copied(),
-                    ),
-                }
-            })
-            .collect();
+                    classes,
+                });
+            }
+        }
         entries.sort_unstable_by_key(|entry| entry.locator.as_bytes());
+        debug_assert!(
+            entries
+                .windows(2)
+                .all(|pair| pair[0].locator.as_bytes() < pair[1].locator.as_bytes()),
+            "reviewed Windows import table must have unique sorted locators"
+        );
         entries
     })
 }
@@ -162,7 +178,7 @@ pub(super) fn mechanism_row(
         .ok()?;
     Some(TerminalAuthorityPolicyRow::new(
         foreign.into(),
-        imports[index].disposition.clone(),
+        TerminalAuthorityDisposition::from_classes(imports[index].classes.iter().copied()),
     ))
 }
 

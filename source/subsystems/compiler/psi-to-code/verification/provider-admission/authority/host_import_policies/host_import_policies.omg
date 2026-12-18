@@ -26,6 +26,11 @@ public const LINUX_FS_OPENAT: u64 = 7u64;
 public const LINUX_FS_CLOSE: u64 = 8u64;
 public const LINUX_FS_PREAD64: u64 = 9u64;
 public const LINUX_FS_PWRITE64: u64 = 10u64;
+public const LINUX_FS_UNKNOWN: u64 = 11u64;
+
+public const IMPORT_TABLE_OK: u8 = 0u8;
+public const IMPORT_TABLE_DUP_LOCATOR: u8 = 1u8;
+public const IMPORT_TABLE_SCRATCH_TOO_SMALL: u8 = 2u8;
 
 public const WIN_OP_HELPER: u64 = 0u64;
 public const WIN_OP_EXIT_PROCESS: u64 = 1u64;
@@ -50,6 +55,13 @@ public data ArgConstant [copy] {
     ival: i64;
 }
 
+public data ReviewedImportRow [copy] {
+    target: u64;
+    locator_hi: u64;
+    locator_lo: u64;
+    classes: u64;
+}
+
 public machine classify_linux_direct_syscall(
     is_arm64: bool,
     number: u32
@@ -71,6 +83,105 @@ public machine classify_linux_direct_syscall(
                     match number == 98u32 {
                         true -> AuthorityLookup { known: true, classes: CLASS_NONE },
                         false -> AuthorityLookup { known: false, classes: 0u64 }
+                    }
+            }
+    }
+}
+
+// 1:1 with `target::LinuxFilesystemOperation::from_syscall` across all 24 syscalls on x86_64 and arm64.
+public machine linux_fs_operation_from_syscall(
+    is_arm64: bool,
+    number: u32
+) -> u64 {
+    match is_arm64 {
+        false ->
+            match number == 5u32 || number == 262u32 || number == 267u32 {
+                true -> LINUX_FS_META_QUERY,
+                false ->
+                    match number == 91u32 || number == 268u32 || number == 93u32 || number == 260u32 || number == 280u32 {
+                        true -> LINUX_FS_SET_META,
+                        false ->
+                            match number == 265u32 || number == 264u32 || number == 266u32 || number == 263u32 {
+                                true -> LINUX_FS_NAMESPACE,
+                                false ->
+                                    match number == 217u32 {
+                                        true -> LINUX_FS_GETDENTS,
+                                        false ->
+                                            match number == 258u32 {
+                                                true -> LINUX_FS_MKDIRAT,
+                                                false ->
+                                                    match number == 77u32 {
+                                                        true -> LINUX_FS_FTRUNCATE,
+                                                        false ->
+                                                            match number == 32u32 || number == 74u32 || number == 75u32 || number == 8u32 || number == 73u32 {
+                                                                true -> LINUX_FS_SYNC_SEEK_DUP,
+                                                                false ->
+                                                                    match number == 257u32 {
+                                                                        true -> LINUX_FS_OPENAT,
+                                                                        false ->
+                                                                            match number == 3u32 {
+                                                                                true -> LINUX_FS_CLOSE,
+                                                                                false ->
+                                                                                    match number == 17u32 {
+                                                                                        true -> LINUX_FS_PREAD64,
+                                                                                        false ->
+                                                                                            match number == 18u32 {
+                                                                                                true -> LINUX_FS_PWRITE64,
+                                                                                                false -> LINUX_FS_UNKNOWN
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            },
+        true ->
+            match number == 80u32 || number == 79u32 || number == 78u32 {
+                true -> LINUX_FS_META_QUERY,
+                false ->
+                    match number == 52u32 || number == 53u32 || number == 55u32 || number == 54u32 || number == 88u32 {
+                        true -> LINUX_FS_SET_META,
+                        false ->
+                            match number == 37u32 || number == 38u32 || number == 36u32 || number == 35u32 {
+                                true -> LINUX_FS_NAMESPACE,
+                                false ->
+                                    match number == 61u32 {
+                                        true -> LINUX_FS_GETDENTS,
+                                        false ->
+                                            match number == 34u32 {
+                                                true -> LINUX_FS_MKDIRAT,
+                                                false ->
+                                                    match number == 46u32 {
+                                                        true -> LINUX_FS_FTRUNCATE,
+                                                        false ->
+                                                            match number == 23u32 || number == 82u32 || number == 83u32 || number == 62u32 || number == 32u32 {
+                                                                true -> LINUX_FS_SYNC_SEEK_DUP,
+                                                                false ->
+                                                                    match number == 56u32 {
+                                                                        true -> LINUX_FS_OPENAT,
+                                                                        false ->
+                                                                            match number == 57u32 {
+                                                                                true -> LINUX_FS_CLOSE,
+                                                                                false ->
+                                                                                    match number == 67u32 {
+                                                                                        true -> LINUX_FS_PREAD64,
+                                                                                        false ->
+                                                                                            match number == 68u32 {
+                                                                                                true -> LINUX_FS_PWRITE64,
+                                                                                                false -> LINUX_FS_UNKNOWN
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
                     }
             }
     }
@@ -145,6 +256,60 @@ public machine classify_linux_fs_operation(
     }
 }
 
+// 1:1 with `posix_operations.rs::mechanism_row` for Linux `Syscall` mechanisms.
+public machine classify_linux_syscall_operation(
+    is_arm64: bool,
+    number: u32,
+    checked_arg_contract_nonzero: bool
+) -> AuthorityLookup {
+    match checked_arg_contract_nonzero {
+        false -> AuthorityLookup { known: false, classes: 0u64 },
+        true -> {
+            let direct: AuthorityLookup = classify_linux_direct_syscall(is_arm64, number);
+            match direct.known {
+                true -> direct,
+                false -> classify_linux_fs_operation(linux_fs_operation_from_syscall(is_arm64, number), false)
+            }
+        }
+    }
+}
+
+// 1:1 with `posix_operations.rs::private_linux_syscall_authority`.
+public machine classify_private_linux_syscall(
+    is_arm64: bool,
+    number: u32,
+    checked_arg_contract_nonzero: bool
+) -> AuthorityLookup {
+    match checked_arg_contract_nonzero {
+        false -> AuthorityLookup { known: false, classes: 0u64 },
+        true -> {
+            let is_read: bool = match is_arm64 {
+                false -> number == 0u32,
+                true -> number == 63u32
+            };
+            match is_read {
+                true -> AuthorityLookup {
+                        known: true,
+                        classes: CLASS_FS_CONTENT_READ | CLASS_PROCESS_INPUT
+                    },
+                false -> {
+                    let is_write: bool = match is_arm64 {
+                        false -> number == 1u32,
+                        true -> number == 64u32
+                    };
+                    match is_write {
+                        true -> AuthorityLookup {
+                                known: true,
+                                classes: CLASS_FS_CONTENT_WRITE | CLASS_PROCESS_OUTPUT
+                            },
+                        false -> classify_linux_fs_operation(linux_fs_operation_from_syscall(is_arm64, number), true)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine classify_windows_import(
     imports_through_pe: bool,
     impl_contract_nonzero: bool,
@@ -196,6 +361,323 @@ public machine classify_windows_import(
                             }
                     }
             }
+    }
+}
+
+machine compare_reviewed_import_key(
+    a_target: u64,
+    a_hi: u64,
+    a_lo: u64,
+    b_target: u64,
+    b_hi: u64,
+    b_lo: u64
+) -> i8 {
+    match a_target < b_target {
+        true -> -1i8,
+        false ->
+            match a_target > b_target {
+                true -> 1i8,
+                false ->
+                    match a_hi < b_hi {
+                        true -> -1i8,
+                        false ->
+                            match a_hi > b_hi {
+                                true -> 1i8,
+                                false ->
+                                    match a_lo < b_lo {
+                                        true -> -1i8,
+                                        false ->
+                                            match a_lo > b_lo {
+                                                true -> 1i8,
+                                                false -> 0i8
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine is_strictly_sorted_reviewed_imports(
+    rows: @[ReviewedImportRow],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> true,
+        true ->
+            match idx > 0u64 && compare_reviewed_import_key(
+                    rows[idx - 1u64].target,
+                    rows[idx - 1u64].locator_hi,
+                    rows[idx - 1u64].locator_lo,
+                    rows[idx].target,
+                    rows[idx].locator_hi,
+                    rows[idx].locator_lo
+                ) >= 0i8 {
+                true -> false,
+                false -> is_strictly_sorted_reviewed_imports(rows, idx + 1u64)
+            }
+    }
+}
+
+machine copy_reviewed_imports(
+    src: @[ReviewedImportRow],
+    dst: @mutable [ReviewedImportRow],
+    idx: u64
+)
+    requires src.length <= dst.length && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> done(),
+        true -> {
+            dst[idx] = src[idx];
+            copy_reviewed_imports(src, dst, idx + 1u64)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine sift_down_reviewed_imports(
+    rows: @mutable [ReviewedImportRow],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= rows.length
+    terminates by end - start
+{
+    transition start < end {
+        false -> done(),
+        true ->
+            match start <= 4611686018427387903u64 {
+                false -> done(),
+                true -> {
+                    let rem: u64 = end - 1u64;
+                    let dbl: u64 = start + start;
+                    let left: u64 = dbl + 1u64;
+                    match left < end {
+                        false -> done(),
+                        true -> {
+                            let best_left: u64 = match compare_reviewed_import_key(
+                                    rows[left].target,
+                                    rows[left].locator_hi,
+                                    rows[left].locator_lo,
+                                    rows[start].target,
+                                    rows[start].locator_hi,
+                                    rows[start].locator_lo
+                                ) > 0i8 {
+                                true -> left,
+                                false -> start
+                            };
+                            let largest: u64 = match left < rem && best_left < end {
+                                false -> best_left,
+                                true -> {
+                                    let right: u64 = left + 1u64;
+                                    match right < end && compare_reviewed_import_key(
+                                            rows[right].target,
+                                            rows[right].locator_hi,
+                                            rows[right].locator_lo,
+                                            rows[best_left].target,
+                                            rows[best_left].locator_hi,
+                                            rows[best_left].locator_lo
+                                        ) > 0i8 {
+                                        true -> right,
+                                        false -> best_left
+                                    }
+                                }
+                            };
+                            match largest > start && largest < end && end - largest < end - start {
+                                false -> done(),
+                                true -> {
+                                    let tmp: ReviewedImportRow = rows[start];
+                                    rows[start] = rows[largest];
+                                    rows[largest] = tmp;
+                                    sift_down_reviewed_imports(rows, largest, end)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine done() {
+    }
+}
+
+machine build_heap_reviewed_imports(
+    rows: @mutable [ReviewedImportRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= rows.length && idx <= count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        false -> done(),
+        true -> {
+            let next: u64 = idx - 1u64;
+            sift_down_reviewed_imports(rows, next, count);
+            build_heap_reviewed_imports(rows, count, next)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine drain_heap_reviewed_imports(
+    rows: @mutable [ReviewedImportRow],
+    end: u64
+)
+    requires end <= rows.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> done(),
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: ReviewedImportRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = tmp;
+            sift_down_reviewed_imports(rows, 0u64, last);
+            drain_heap_reviewed_imports(rows, last)
+        }
+    }
+
+    machine done() {
+    }
+}
+
+machine has_dup_reviewed_imports(
+    rows: @[ReviewedImportRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> false,
+        true ->
+            match idx > 0u64 && rows[idx - 1u64].target == rows[idx].target && rows[idx - 1u64].locator_hi == rows[idx].locator_hi && rows[idx - 1u64].locator_lo == rows[idx].locator_lo {
+                true -> true,
+                false -> has_dup_reviewed_imports(rows, count, idx + 1u64)
+            }
+    }
+}
+
+// Prepares a sorted, duplicate-free reviewed import locator table in O(N log N)
+// (O(N) zero-sort fast path when `rows` is already strictly ascending).
+public machine prepare_reviewed_import_table_into(
+    rows: @[ReviewedImportRow],
+    out: @mutable [ReviewedImportRow]
+) -> u8 {
+    match out.length < rows.length {
+        true -> IMPORT_TABLE_SCRATCH_TOO_SMALL,
+        false -> {
+            copy_reviewed_imports(rows, out, 0u64);
+            match is_strictly_sorted_reviewed_imports(rows, 0u64) {
+                true -> IMPORT_TABLE_OK,
+                false -> {
+                    match rows.length > 1u64 {
+                        true -> {
+                            build_heap_reviewed_imports(out, rows.length, rows.length / 2u64);
+                            drain_heap_reviewed_imports(out, rows.length)
+                        },
+                        false -> {}
+                    };
+                    match has_dup_reviewed_imports(@out[..], rows.length, 0u64) {
+                        true -> IMPORT_TABLE_DUP_LOCATOR,
+                        false -> IMPORT_TABLE_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binary_search_reviewed_import(
+    rows: @[ReviewedImportRow],
+    target: u64,
+    locator_hi: u64,
+    locator_lo: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= rows.length && span <= rows.length - lo
+    ensures result <= rows.length
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> rows.length,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= rows.length - lo {
+                false -> rows.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let row: ReviewedImportRow = rows[mid];
+                    let cmp: i8 = compare_reviewed_import_key(row.target, row.locator_hi, row.locator_lo, target, locator_hi, locator_lo);
+                    match cmp == 0i8 {
+                        true -> mid,
+                        false ->
+                            match cmp < 0i8 {
+                                true -> {
+                                    let next_lo: u64 = mid + 1u64;
+                                    let step: u64 = half + 1u64;
+                                    let rem_span: u64 = span - step;
+                                    match next_lo <= rows.length && rem_span <= rows.length - next_lo {
+                                        true -> binary_search_reviewed_import(rows, target, locator_hi, locator_lo, next_lo, rem_span),
+                                        false -> rows.length
+                                    }
+                                },
+                                false -> binary_search_reviewed_import(rows, target, locator_hi, locator_lo, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(log N) lookup on a caller-prepared strictly sorted reviewed-import table.
+public machine lookup_reviewed_import_verified_sorted(
+    rows: @[ReviewedImportRow],
+    target: u64,
+    locator_hi: u64,
+    locator_lo: u64,
+    impl_contract_nonzero: bool,
+    admitted_plan_contract: bool
+) -> AuthorityLookup {
+    match impl_contract_nonzero && admitted_plan_contract {
+        false -> AuthorityLookup { known: false, classes: 0u64 },
+        true -> {
+            let idx: u64 = binary_search_reviewed_import(rows, target, locator_hi, locator_lo, 0u64, rows.length);
+            match idx < rows.length {
+                false -> AuthorityLookup { known: false, classes: 0u64 },
+                true -> AuthorityLookup { known: true, classes: rows[idx].classes }
+            }
+        }
+    }
+}
+
+// Fail-closed lookup that verifies strict sortedness before binary search.
+public machine lookup_reviewed_import_sorted(
+    rows: @[ReviewedImportRow],
+    target: u64,
+    locator_hi: u64,
+    locator_lo: u64,
+    impl_contract_nonzero: bool,
+    admitted_plan_contract: bool
+) -> AuthorityLookup {
+    match impl_contract_nonzero && admitted_plan_contract && is_strictly_sorted_reviewed_imports(rows, 0u64) {
+        false -> AuthorityLookup { known: false, classes: 0u64 },
+        true -> lookup_reviewed_import_verified_sorted(rows, target, locator_hi, locator_lo, true, true)
     }
 }
 

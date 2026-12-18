@@ -108,3 +108,158 @@ public machine test_posix_checked_contract_arguments()
     assert_true(!|hip|::admits_open_internet_datagram_args(false, @args[..], @args[..], af_inet6_darwin, sock_dgram, proto_udp));
     assert_true(|hip|::admits_open_internet_datagram_args(false, @args[..], @args[..], af_inet6_linux, sock_dgram, proto_udp));
 }
+
+public machine test_linux_all_24_fs_and_private_syscalls()
+    satisfies HostImportPoliciesTests::run
+    crashes? Trap
+{
+    // Syscall 93 means fchown (SET_META) on x86_64 and exit (PROCESS_TERMINATION) on arm64.
+    let x64_93: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(false, 93u32, true);
+    assert_true(x64_93.known && x64_93.classes == |hip|::CLASS_FS_META_MUTATE);
+    let arm_93: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(true, 93u32, true);
+    assert_true(arm_93.known && arm_93.classes == |hip|::CLASS_PROCESS_TERMINATION);
+
+    // Zero checked argument contract fails closed for both ordinary and private Linux syscalls.
+    assert_true(!|hip|::classify_linux_syscall_operation(false, 267u32, false).known);
+    assert_true(!|hip|::classify_private_linux_syscall(false, 0u32, false).known);
+
+    // Ordinary policy admits readlinkat/openat/mkdirat/unlinkat/ftruncate/getdents64/fsync on both arches.
+    let x64_readlink: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(false, 267u32, true);
+    let arm_readlink: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(true, 78u32, true);
+    assert_true(x64_readlink.known && x64_readlink.classes == |hip|::CLASS_FS_META_QUERY);
+    assert_true(arm_readlink.known && arm_readlink.classes == |hip|::CLASS_FS_META_QUERY);
+    assert_true(!|hip|::classify_linux_syscall_operation(true, 267u32, true).known);
+
+    let x64_openat: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(false, 257u32, true);
+    let arm_openat: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(true, 56u32, true);
+    assert_true(x64_openat.known && x64_openat.classes == |hip|::CLASS_ALL_FS);
+    assert_true(arm_openat.known && arm_openat.classes == |hip|::CLASS_ALL_FS);
+
+    let x64_mkdir: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(false, 258u32, true);
+    let arm_mkdir: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(true, 34u32, true);
+    assert_true(x64_mkdir.known && x64_mkdir.classes == (|hip|::CLASS_FS_NAMESPACE_MUTATE | |hip|::CLASS_FS_META_MUTATE));
+    assert_true(arm_mkdir.known && arm_mkdir.classes == (|hip|::CLASS_FS_NAMESPACE_MUTATE | |hip|::CLASS_FS_META_MUTATE));
+
+    let x64_getdents: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(false, 217u32, true);
+    let arm_getdents: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(true, 61u32, true);
+    assert_true(x64_getdents.known && x64_getdents.classes == |hip|::CLASS_FS_DIR_ENUM);
+    assert_true(arm_getdents.known && arm_getdents.classes == |hip|::CLASS_FS_DIR_ENUM);
+
+    let x64_ftrunc: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(false, 77u32, true);
+    let arm_ftrunc: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(true, 46u32, true);
+    assert_true(x64_ftrunc.known && x64_ftrunc.classes == |hip|::CLASS_FS_CONTENT_WRITE);
+    assert_true(arm_ftrunc.known && arm_ftrunc.classes == |hip|::CLASS_FS_CONTENT_WRITE);
+
+    let x64_fsync: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(false, 74u32, true);
+    let arm_fsync: |hip|::AuthorityLookup = |hip|::classify_linux_syscall_operation(true, 82u32, true);
+    assert_true(x64_fsync.known && x64_fsync.classes == |hip|::CLASS_NONE);
+    assert_true(arm_fsync.known && arm_fsync.classes == |hip|::CLASS_NONE);
+
+    // Ordinary policy refuses arbitrary descriptor read/write/close/pread64/pwrite64.
+    assert_true(!|hip|::classify_linux_syscall_operation(false, 0u32, true).known);
+    assert_true(!|hip|::classify_linux_syscall_operation(false, 1u32, true).known);
+    assert_true(!|hip|::classify_linux_syscall_operation(false, 3u32, true).known);
+    assert_true(!|hip|::classify_linux_syscall_operation(false, 17u32, true).known);
+    assert_true(!|hip|::classify_linux_syscall_operation(true, 57u32, true).known);
+    assert_true(!|hip|::classify_linux_syscall_operation(true, 68u32, true).known);
+
+    // Private namespace classifies descriptor read/write, narrowed openat, close, pread64, pwrite64, and metadata ops.
+    let p_read_x64: |hip|::AuthorityLookup = |hip|::classify_private_linux_syscall(false, 0u32, true);
+    let p_read_arm: |hip|::AuthorityLookup = |hip|::classify_private_linux_syscall(true, 63u32, true);
+    assert_true(p_read_x64.known && p_read_x64.classes == (|hip|::CLASS_FS_CONTENT_READ | |hip|::CLASS_PROCESS_INPUT));
+    assert_true(p_read_arm.known && p_read_arm.classes == (|hip|::CLASS_FS_CONTENT_READ | |hip|::CLASS_PROCESS_INPUT));
+
+    let p_write_x64: |hip|::AuthorityLookup = |hip|::classify_private_linux_syscall(false, 1u32, true);
+    let p_write_arm: |hip|::AuthorityLookup = |hip|::classify_private_linux_syscall(true, 64u32, true);
+    assert_true(p_write_x64.known && p_write_x64.classes == (|hip|::CLASS_FS_CONTENT_WRITE | |hip|::CLASS_PROCESS_OUTPUT));
+    assert_true(p_write_arm.known && p_write_arm.classes == (|hip|::CLASS_FS_CONTENT_WRITE | |hip|::CLASS_PROCESS_OUTPUT));
+
+    let p_open_x64: |hip|::AuthorityLookup = |hip|::classify_private_linux_syscall(false, 257u32, true);
+    let expected_priv_open: u64 = |hip|::CLASS_FS_CONTENT_READ | |hip|::CLASS_FS_CONTENT_WRITE | |hip|::CLASS_FS_NAMESPACE_MUTATE | |hip|::CLASS_FS_META_MUTATE;
+    assert_true(p_open_x64.known && p_open_x64.classes == expected_priv_open);
+
+    let p_close_arm: |hip|::AuthorityLookup = |hip|::classify_private_linux_syscall(true, 57u32, true);
+    assert_true(p_close_arm.known && p_close_arm.classes == |hip|::CLASS_NONE);
+    let p_pread_arm: |hip|::AuthorityLookup = |hip|::classify_private_linux_syscall(true, 67u32, true);
+    assert_true(p_pread_arm.known && p_pread_arm.classes == |hip|::CLASS_FS_CONTENT_READ);
+    let p_pwrite_x64: |hip|::AuthorityLookup = |hip|::classify_private_linux_syscall(false, 18u32, true);
+    assert_true(p_pwrite_x64.known && p_pwrite_x64.classes == |hip|::CLASS_FS_CONTENT_WRITE);
+    let p_fstat_arm: |hip|::AuthorityLookup = |hip|::classify_private_linux_syscall(true, 80u32, true);
+    assert_true(p_fstat_arm.known && p_fstat_arm.classes == |hip|::CLASS_FS_META_QUERY);
+    assert_true(!|hip|::classify_private_linux_syscall(false, 999u32, true).known);
+}
+
+public machine test_reviewed_import_table_prepare_and_lookup_48()
+    satisfies HostImportPoliciesTests::run
+    crashes? Trap
+{
+    mutable unsorted: [|hip|::ReviewedImportRow; 48];
+    mutable prepared: [|hip|::ReviewedImportRow; 48];
+    fill_imports_48(@mutable unsorted[..], 0u64);
+
+    // Undersized scratch fails closed.
+    assert_true(|hip|::prepare_reviewed_import_table_into(@unsorted[..], @mutable prepared[0u64..47u64]) == |hip|::IMPORT_TABLE_SCRATCH_TOO_SMALL);
+    // Unsorted table rejected by fail-closed lookup_reviewed_import_sorted.
+    assert_true(!|hip|::lookup_reviewed_import_sorted(@unsorted[..], 1u64, 10u64, 100u64, true, true).known);
+
+    // Prepare via O(N log N) heapsort, then verify fast-path re-prepare on strictly sorted input.
+    assert_true(|hip|::prepare_reviewed_import_table_into(@unsorted[..], @mutable prepared[..]) == |hip|::IMPORT_TABLE_OK);
+    assert_true(|hip|::is_strictly_sorted_reviewed_imports(@prepared[..], 0u64));
+    mutable fast_out: [|hip|::ReviewedImportRow; 48];
+    assert_true(|hip|::prepare_reviewed_import_table_into(@prepared[..], @mutable fast_out[..]) == |hip|::IMPORT_TABLE_OK);
+
+    // Hit checks across low, mid, and high targets + left-branch and right-branch misses.
+    let hit0: |hip|::AuthorityLookup = |hip|::lookup_reviewed_import_sorted(@prepared[..], 1u64, 10u64, 100u64, true, true);
+    assert_true(hit0.known && hit0.classes == |hip|::CLASS_NONE);
+    let hit25: |hip|::AuthorityLookup = |hip|::lookup_reviewed_import_verified_sorted(@prepared[..], 2u64, 260u64, 2600u64, true, true);
+    assert_true(hit25.known && hit25.classes == |hip|::CLASS_FS_CONTENT_READ);
+    let hit47: |hip|::AuthorityLookup = |hip|::lookup_reviewed_import_sorted(@prepared[..], 3u64, 480u64, 4800u64, true, true);
+    assert_true(hit47.known && hit47.classes == |hip|::CLASS_FS_META_QUERY);
+
+    // Left-branch misses (smaller than min and between elements) and right-branch miss.
+    assert_true(!|hip|::lookup_reviewed_import_verified_sorted(@prepared[..], 0u64, 1u64, 1u64, true, true).known);
+    assert_true(!|hip|::lookup_reviewed_import_verified_sorted(@prepared[..], 1u64, 15u64, 150u64, true, true).known);
+    assert_true(!|hip|::lookup_reviewed_import_verified_sorted(@prepared[..], 9u64, 999u64, 999u64, true, true).known);
+
+    // Missing implementation contract or non-AdmittedPlan argument contract fails closed.
+    assert_true(!|hip|::lookup_reviewed_import_verified_sorted(@prepared[..], 1u64, 10u64, 100u64, false, true).known);
+    assert_true(!|hip|::lookup_reviewed_import_verified_sorted(@prepared[..], 1u64, 10u64, 100u64, true, false).known);
+
+    // Duplicate locator fails closed during prepare.
+    mutable dup_in: [|hip|::ReviewedImportRow; 48] = unsorted;
+    dup_in[31u64] = unsorted[7u64];
+    assert_true(|hip|::prepare_reviewed_import_table_into(@dup_in[..], @mutable prepared[..]) == |hip|::IMPORT_TABLE_DUP_LOCATOR);
+
+    machine fill_imports_48(
+        dst: @mutable [|hip|::ReviewedImportRow],
+        idx: u64
+    )
+        requires dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        transition idx < 48u64 {
+            false -> done(),
+            true -> {
+                let rev: u64 = 47u64 - idx;
+                let cls: u64 = match rev % 3u64 == 0u64 {
+                    true -> |hip|::CLASS_NONE,
+                    false ->
+                        match rev % 3u64 == 1u64 {
+                            true -> |hip|::CLASS_FS_CONTENT_READ,
+                            false -> |hip|::CLASS_FS_META_QUERY
+                        }
+                };
+                dst[idx] = |hip|::ReviewedImportRow {
+                    target: rev / 16u64 + 1u64,
+                    locator_hi: (rev + 1u64) * 10u64,
+                    locator_lo: (rev + 1u64) * 100u64,
+                    classes: cls
+                };
+                fill_imports_48(dst, idx + 1u64)
+            }
+        }
+
+        machine done() {
+        }
+    }
+}
