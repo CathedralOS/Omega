@@ -85,6 +85,12 @@ public data PrepareInput [copy] {
     same_stack_admission_ok: bool;
 }
 
+public data PrepareHeader [copy] {
+    status: u64;
+    settlement_count: u64;
+    used_supplied: bool;
+}
+
 public data PrepareResult [copy] {
     status: u64;
     settlement_count: u64;
@@ -92,7 +98,7 @@ public data PrepareResult [copy] {
     used_supplied: bool;
 }
 
-data ExactPlanEntry [copy] {
+public data ExactPlanEntry [copy] {
     requirement_id: u64;
     plan_report_fingerprint: u64;
     row_idx: u64;
@@ -144,7 +150,7 @@ public machine nonzero_u64(
     }
 }
 
-machine u64_16_is_sorted(
+machine u64_slice_is_sorted(
     arr: @[u64],
     i: u64,
     n: u64
@@ -156,13 +162,13 @@ machine u64_16_is_sorted(
         true ->
             match i > 0 && arr[i] < arr[i - 1] {
                 true -> false,
-                _ -> u64_16_is_sorted(arr, i + 1, n)
+                _ -> u64_slice_is_sorted(arr, i + 1, n)
             },
         _ -> true
     }
 }
 
-machine bsearch_u64_16(
+machine bsearch_u64_slice(
     arr: @[u64],
     lo: u64,
     hi: u64,
@@ -180,8 +186,8 @@ machine bsearch_u64_16(
                         true -> true,
                         _ ->
                             match arr[mid] < target {
-                                true -> bsearch_u64_16(arr, mid + 1, hi, target),
-                                _ -> bsearch_u64_16(arr, lo, mid, target)
+                                true -> bsearch_u64_slice(arr, mid + 1, hi, target),
+                                _ -> bsearch_u64_slice(arr, lo, mid, target)
                             }
                     },
                 _ -> false
@@ -191,7 +197,7 @@ machine bsearch_u64_16(
     }
 }
 
-machine linear_u64_16(
+machine linear_u64_slice(
     arr: @[u64],
     i: u64,
     n: u64,
@@ -204,7 +210,7 @@ machine linear_u64_16(
         true ->
             match arr[i] == target {
                 true -> true,
-                _ -> linear_u64_16(arr, i + 1, n, target)
+                _ -> linear_u64_slice(arr, i + 1, n, target)
             },
         _ -> false
     }
@@ -219,8 +225,25 @@ public machine demanded_contains(
     requires n <= demanded.length
 {
     transition is_sorted {
-        true -> bsearch_u64_16(demanded, 0, n, target),
-        _ -> linear_u64_16(demanded, 0, n, target)
+        true -> bsearch_u64_slice(demanded, 0, n, target),
+        _ -> linear_u64_slice(demanded, 0, n, target)
+    }
+}
+
+machine clear_bool_slice(
+    arr: @mutable [bool],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            arr[i] = false;
+            clear_bool_slice(arr, i + 1, n)
+        },
+        _ -> {}
     }
 }
 
@@ -388,7 +411,8 @@ machine bsearch_exact(
 // =========================================================================
 
 machine collect_demanded_imports(
-    input: @PrepareInput,
+    plan_rows: @[PlanRow],
+    demanded: @[u64],
     i: u64,
     rows_n: u64,
     dem_n: u64,
@@ -396,14 +420,14 @@ machine collect_demanded_imports(
     exact: @mutable [ExactPlanEntry],
     exact_len: @mutable u64
 ) -> u64
-    requires i <= rows_n && rows_n <= 16 && dem_n <= 16
+    requires i <= rows_n && rows_n <= plan_rows.length && dem_n <= demanded.length
     terminates by rows_n - i
 {
     transition i < rows_n {
         true -> {
-            let row: PlanRow = input.plan_rows[i];
-            match !demanded_contains(@input.demanded[..], dem_n, dem_sorted, row.requirement_id) {
-                true -> collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len),
+            let row: PlanRow = plan_rows[i];
+            match !demanded_contains(demanded, dem_n, dem_sorted, row.requirement_id) {
+                true -> collect_demanded_imports(plan_rows, demanded, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len),
                 _ ->
                     match row.binding_kind == BIND_IMPORT {
                         true ->
@@ -417,10 +441,10 @@ machine collect_demanded_imports(
                                         row_idx: i
                                     };
                                     $exact_len = cur + 1;
-                                    collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
+                                    collect_demanded_imports(plan_rows, demanded, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
                                 }
                             },
-                        _ -> collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
+                        _ -> collect_demanded_imports(plan_rows, demanded, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
                     }
             }
         },
@@ -429,32 +453,36 @@ machine collect_demanded_imports(
 }
 
 machine mint_imports_loop(
-    input: @PrepareInput,
+    plan_rows: @[PlanRow],
+    identities: @[u64],
+    id_sorted: bool,
+    same_stack_admission_ok: bool,
     exact: @[ExactPlanEntry],
     i: u64,
     exact_n: u64,
     rows_n: u64,
     id_n: u64,
-    out: @mutable PrepareResult
+    out_settlements: @mutable [PreparedSettlement],
+    out_count: @mutable u64
 ) -> u64
-    requires i <= exact_n && exact_n <= exact.length && rows_n <= 16 && id_n <= 16
+    requires i <= exact_n && exact_n <= exact.length && rows_n <= plan_rows.length && id_n <= identities.length
     terminates by exact_n - i
 {
     transition i < exact_n {
         true -> {
             let entry: ExactPlanEntry = exact[i];
-            match !linear_u64_16(@input.identities[..], 0, id_n, entry.requirement_id) {
+            match !demanded_contains(identities, id_n, id_sorted, entry.requirement_id) {
                 true -> SEB_ERR_ABSENT_IDENTITY,
                 _ ->
-                    match !input.same_stack_admission_ok || entry.row_idx >= rows_n {
+                    match !same_stack_admission_ok || entry.row_idx >= rows_n {
                         true -> SEB_ERR_SAME_STACK_REFUSED,
                         _ ->
-                            match out.settlement_count >= MAX_PLAN_ROWS {
+                            match $out_count >= out_settlements.length {
                                 true -> SEB_ERR_CAPACITY,
                                 _ -> {
-                                    let row: PlanRow = input.plan_rows[entry.row_idx];
-                                    let s_n: u64 = out.settlement_count;
-                                    out.settlements[s_n] = PreparedSettlement {
+                                    let row: PlanRow = plan_rows[entry.row_idx];
+                                    let s_n: u64 = $out_count;
+                                    out_settlements[s_n] = PreparedSettlement {
                                         requirement_id: row.requirement_id,
                                         plan_report_fingerprint: row.plan_report_fingerprint,
                                         realization_kind: REAL_FOREIGN,
@@ -462,8 +490,20 @@ machine mint_imports_loop(
                                         same_stack_alignment: SAME_STACK_ALIGNMENT,
                                         execution_identity: nonzero_u64(row.requirement_id ^ row.plan_report_fingerprint)
                                     };
-                                    out.settlement_count = s_n + 1;
-                                    mint_imports_loop(input, exact, i + 1, exact_n, rows_n, id_n, out)
+                                    $out_count = s_n + 1;
+                                    mint_imports_loop(
+                                        plan_rows,
+                                        identities,
+                                        id_sorted,
+                                        same_stack_admission_ok,
+                                        exact,
+                                        i + 1,
+                                        exact_n,
+                                        rows_n,
+                                        id_n,
+                                        out_settlements,
+                                        out_count
+                                    )
                                 }
                             }
                     }
@@ -481,7 +521,8 @@ machine rejoin_supplied_loop(
     exact_n: u64,
     seen: @mutable [bool],
     remaining: @mutable u64,
-    out: @mutable PrepareResult
+    out_settlements: @mutable [PreparedSettlement],
+    out_count: @mutable u64
 ) -> u64
     requires i <= sup_n && sup_n <= supplied.length && exact_n <= exact.length && exact_n <= seen.length
     terminates by sup_n - i
@@ -499,7 +540,7 @@ machine rejoin_supplied_loop(
                             match exact[idx].plan_report_fingerprint != sup.provider_plan_report_identity {
                                 true -> SEB_ERR_SUPPLIED_REPORT_MISMATCH,
                                 _ ->
-                                    match out.settlement_count >= MAX_PLAN_ROWS {
+                                    match $out_count >= out_settlements.length {
                                         true -> SEB_ERR_CAPACITY,
                                         _ -> {
                                             seen[idx] = true;
@@ -510,8 +551,8 @@ machine rejoin_supplied_loop(
                                                 },
                                                 _ -> {}
                                             };
-                                            let s_n: u64 = out.settlement_count;
-                                            out.settlements[s_n] = PreparedSettlement {
+                                            let s_n: u64 = $out_count;
+                                            out_settlements[s_n] = PreparedSettlement {
                                                 requirement_id: sup.requirement_id,
                                                 plan_report_fingerprint: exact[idx].plan_report_fingerprint,
                                                 realization_kind: REAL_FOREIGN,
@@ -519,8 +560,8 @@ machine rejoin_supplied_loop(
                                                 same_stack_alignment: SAME_STACK_ALIGNMENT,
                                                 execution_identity: nonzero_u64(sup.requirement_id ^ sup.provider_plan_report_identity)
                                             };
-                                            out.settlement_count = s_n + 1;
-                                            rejoin_supplied_loop(supplied, i + 1, sup_n, exact, exact_n, seen, remaining, out)
+                                            $out_count = s_n + 1;
+                                            rejoin_supplied_loop(supplied, i + 1, sup_n, exact, exact_n, seen, remaining, out_settlements, out_count)
                                         }
                                     }
                             }
@@ -556,31 +597,33 @@ machine count_rows_for_req(
 }
 
 machine prepare_syscalls_loop(
-    input: @PrepareInput,
+    plan_rows: @[PlanRow],
+    demanded: @[u64],
     i: u64,
     rows_n: u64,
     dem_n: u64,
     dem_sorted: bool,
-    out: @mutable PrepareResult
+    out_settlements: @mutable [PreparedSettlement],
+    out_count: @mutable u64
 ) -> u64
-    requires i <= rows_n && rows_n <= 16 && dem_n <= 16
+    requires i <= rows_n && rows_n <= plan_rows.length && dem_n <= demanded.length
     terminates by rows_n - i
 {
     transition i < rows_n {
         true -> {
-            let row: PlanRow = input.plan_rows[i];
-            match row.binding_kind != BIND_SYSCALL || !demanded_contains(@input.demanded[..], dem_n, dem_sorted, row.requirement_id) {
-                true -> prepare_syscalls_loop(input, i + 1, rows_n, dem_n, dem_sorted, out),
+            let row: PlanRow = plan_rows[i];
+            match row.binding_kind != BIND_SYSCALL || !demanded_contains(demanded, dem_n, dem_sorted, row.requirement_id) {
+                true -> prepare_syscalls_loop(plan_rows, demanded, i + 1, rows_n, dem_n, dem_sorted, out_settlements, out_count),
                 _ -> {
-                    let cnt: u64 = count_rows_for_req(@input.plan_rows[..], 0, rows_n, row.requirement_id, 0);
+                    let cnt: u64 = count_rows_for_req(plan_rows, 0, rows_n, row.requirement_id, 0);
                     match cnt != 1 {
                         true -> SEB_ERR_SYSCALL_AMBIGUOUS,
                         _ ->
-                            match out.settlement_count >= MAX_PLAN_ROWS {
+                            match $out_count >= out_settlements.length {
                                 true -> SEB_ERR_CAPACITY,
                                 _ -> {
-                                    let s_n: u64 = out.settlement_count;
-                                    out.settlements[s_n] = PreparedSettlement {
+                                    let s_n: u64 = $out_count;
+                                    out_settlements[s_n] = PreparedSettlement {
                                         requirement_id: row.requirement_id,
                                         plan_report_fingerprint: row.plan_report_fingerprint,
                                         realization_kind: REAL_SYSCALL,
@@ -588,8 +631,8 @@ machine prepare_syscalls_loop(
                                         same_stack_alignment: 0,
                                         execution_identity: nonzero_u64(row.requirement_id ^ row.plan_commitment ^ row.syscall_number)
                                     };
-                                    out.settlement_count = s_n + 1;
-                                    prepare_syscalls_loop(input, i + 1, rows_n, dem_n, dem_sorted, out)
+                                    $out_count = s_n + 1;
+                                    prepare_syscalls_loop(plan_rows, demanded, i + 1, rows_n, dem_n, dem_sorted, out_settlements, out_count)
                                 }
                             }
                     }
@@ -600,104 +643,147 @@ machine prepare_syscalls_loop(
     }
 }
 
-public machine prepare_source_evaluated_bindings(
-    input: @PrepareInput
-) -> PrepareResult {
-    mutable out: PrepareResult;
-    match input.demanded_count > MAX_DEMANDED || input.plan_row_count > MAX_PLAN_ROWS || input.supplied_count > MAX_SUPPLIED || input.identity_count > MAX_IDENTITIES {
+public machine prepare_source_evaluated_bindings_into(
+    demanded: @[u64],
+    demanded_count: u64,
+    plan_rows: @[PlanRow],
+    plan_row_count: u64,
+    supplied: @[SuppliedSettlement],
+    supplied_count: u64,
+    identities: @[u64],
+    identity_count: u64,
+    same_stack_admission_ok: bool,
+    exact_scratch: @mutable [ExactPlanEntry],
+    seen_scratch: @mutable [bool],
+    out_settlements: @mutable [PreparedSettlement]
+) -> PrepareHeader {
+    mutable header: PrepareHeader;
+    match demanded_count > demanded.length || plan_row_count > plan_rows.length || supplied_count > supplied.length || identity_count > identities.length {
         true -> {
-            out.status = SEB_ERR_CAPACITY;
-            out
+            header.status = SEB_ERR_CAPACITY;
+            header
         },
         _ -> {
-            let dem_n: u64 = input.demanded_count;
-            let rows_n: u64 = input.plan_row_count;
-            let sup_n: u64 = input.supplied_count;
-            let id_n: u64 = input.identity_count;
-            match !validate_plan_rows(@input.plan_rows[..], 0, rows_n) {
+            let dem_n: u64 = demanded_count;
+            let rows_n: u64 = plan_row_count;
+            let sup_n: u64 = supplied_count;
+            let id_n: u64 = identity_count;
+            match !validate_plan_rows(plan_rows, 0, rows_n) {
                 true -> {
-                    out.status = SEB_ERR_INVALID_BINDING_KIND;
-                    out
+                    header.status = SEB_ERR_INVALID_BINDING_KIND;
+                    header
                 },
                 _ -> {
-                    let dem_sorted: bool = dem_n > 8 && u64_16_is_sorted(@input.demanded[..], 1, dem_n);
-                    mutable exact: [ExactPlanEntry; 16];
+                    let dem_sorted: bool = dem_n > 8 && u64_slice_is_sorted(demanded, 1, dem_n);
                     mutable exact_len: u64 = 0;
                     let imp_st: u64 = match dem_n == 0 || rows_n == 0 {
                         true -> SEB_OK,
-                        _ -> collect_demanded_imports(input, 0, rows_n, dem_n, dem_sorted, @mutable exact[..], @mutable exact_len)
+                        _ -> collect_demanded_imports(plan_rows, demanded, 0, rows_n, dem_n, dem_sorted, exact_scratch, @mutable exact_len)
                     };
                     match imp_st != SEB_OK {
                         true -> {
-                            out.status = imp_st;
-                            out
+                            header.status = imp_st;
+                            header
                         },
                         _ -> {
                             let exact_n: u64 = exact_len;
-                            match exact_n > MAX_PLAN_ROWS {
+                            match exact_n > exact_scratch.length {
                                 true -> {
-                                    out.status = SEB_ERR_CAPACITY;
-                                    out
+                                    header.status = SEB_ERR_CAPACITY;
+                                    header
                                 },
                                 _ -> {
                                     mutable dup_imp: bool = false;
                                     match exact_n > 1 {
                                         true -> {
-                                            match exact_is_sorted(@exact[..], 1, exact_n) {
+                                            match exact_is_sorted(@exact_scratch[..], 1, exact_n) {
                                                 true -> {},
-                                                _ -> sort_exact_heapsort(@mutable exact[..], exact_n)
+                                                _ -> sort_exact_heapsort(exact_scratch, exact_n)
                                             };
-                                            dup_imp = exact_has_dup(@exact[..], 1, exact_n);
+                                            dup_imp = exact_has_dup(@exact_scratch[..], 1, exact_n);
                                         },
                                         _ -> {}
                                     };
                                     match dup_imp {
                                         true -> {
-                                            out.status = SEB_ERR_DUPLICATE_IMPORT_PLAN;
-                                            out
+                                            header.status = SEB_ERR_DUPLICATE_IMPORT_PLAN;
+                                            header
                                         },
                                         _ -> {
+                                            mutable out_count: u64 = 0;
                                             let ev_st: u64 = match exact_n == 0 && sup_n == 0 {
                                                 true -> SEB_OK,
                                                 _ ->
                                                     match sup_n == 0 {
-                                                        true -> mint_imports_loop(input, @exact[..], 0, exact_n, rows_n, id_n, @mutable out),
-                                                        _ -> {
-                                                            out.used_supplied = true;
-                                                            mutable seen: [bool; 16];
-                                                            mutable remaining: u64 = exact_n;
-                                                            rejoin_supplied_loop(
-                                                                @input.supplied[..],
+                                                        true -> {
+                                                            let id_sorted: bool = id_n > 8 && u64_slice_is_sorted(identities, 1, id_n);
+                                                            mint_imports_loop(
+                                                                plan_rows,
+                                                                identities,
+                                                                id_sorted,
+                                                                same_stack_admission_ok,
+                                                                @exact_scratch[..],
                                                                 0,
-                                                                sup_n,
-                                                                @exact[..],
                                                                 exact_n,
-                                                                @mutable seen[..],
-                                                                @mutable remaining,
-                                                                @mutable out
+                                                                rows_n,
+                                                                id_n,
+                                                                out_settlements,
+                                                                @mutable out_count
                                                             )
-                                                        }
+                                                        },
+                                                        _ ->
+                                                            match exact_n > seen_scratch.length {
+                                                                true -> SEB_ERR_CAPACITY,
+                                                                _ -> {
+                                                                    header.used_supplied = true;
+                                                                    clear_bool_slice(seen_scratch, 0, exact_n);
+                                                                    mutable remaining: u64 = exact_n;
+                                                                    rejoin_supplied_loop(
+                                                                        supplied,
+                                                                        0,
+                                                                        sup_n,
+                                                                        @exact_scratch[..],
+                                                                        exact_n,
+                                                                        seen_scratch,
+                                                                        @mutable remaining,
+                                                                        out_settlements,
+                                                                        @mutable out_count
+                                                                    )
+                                                                }
+                                                            }
                                                     }
                                             };
                                             match ev_st != SEB_OK {
                                                 true -> {
-                                                    out.status = ev_st;
-                                                    out.settlement_count = 0;
-                                                    out
+                                                    header.status = ev_st;
+                                                    header.settlement_count = 0;
+                                                    header
                                                 },
                                                 _ -> {
                                                     let sys_st: u64 = match dem_n == 0 || rows_n == 0 {
                                                         true -> SEB_OK,
-                                                        _ -> prepare_syscalls_loop(input, 0, rows_n, dem_n, dem_sorted, @mutable out)
+                                                        _ ->
+                                                            prepare_syscalls_loop(
+                                                                plan_rows,
+                                                                demanded,
+                                                                0,
+                                                                rows_n,
+                                                                dem_n,
+                                                                dem_sorted,
+                                                                out_settlements,
+                                                                @mutable out_count
+                                                            )
                                                     };
-                                                    out.status = sys_st;
+                                                    header.status = sys_st;
                                                     match sys_st != SEB_OK {
                                                         true -> {
-                                                            out.settlement_count = 0;
+                                                            header.settlement_count = 0;
                                                         },
-                                                        _ -> {}
+                                                        _ -> {
+                                                            header.settlement_count = out_count;
+                                                        }
                                                     };
-                                                    out
+                                                    header
                                                 }
                                             }
                                         }
@@ -710,4 +796,30 @@ public machine prepare_source_evaluated_bindings(
             }
         }
     }
+}
+
+public machine prepare_source_evaluated_bindings(
+    input: @PrepareInput
+) -> PrepareResult {
+    mutable out: PrepareResult;
+    mutable exact_scratch: [ExactPlanEntry; 16];
+    mutable seen_scratch: [bool; 16];
+    let header: PrepareHeader = prepare_source_evaluated_bindings_into(
+        @input.demanded[..],
+        input.demanded_count,
+        @input.plan_rows[..],
+        input.plan_row_count,
+        @input.supplied[..],
+        input.supplied_count,
+        @input.identities[..],
+        input.identity_count,
+        input.same_stack_admission_ok,
+        @mutable exact_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable out.settlements[..]
+    );
+    out.status = header.status;
+    out.settlement_count = header.settlement_count;
+    out.used_supplied = header.used_supplied;
+    out
 }

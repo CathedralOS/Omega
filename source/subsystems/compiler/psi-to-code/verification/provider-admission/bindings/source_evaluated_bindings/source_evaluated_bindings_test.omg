@@ -216,3 +216,249 @@ public machine test_supplied_rejoin()
     bad_undemanded_kind.plan_rows[3].binding_kind = 3;
     require_true(|seb|::prepare_source_evaluated_bindings(@bad_undemanded_kind).status == |seb|::SEB_ERR_INVALID_BINDING_KIND);
 }
+
+machine fill_unbounded_fixture(
+    demanded: @mutable [u64],
+    plan_rows: @mutable [|seb|::PlanRow],
+    identities: @mutable [u64],
+    supplied: @mutable [|seb|::SuppliedSettlement],
+    seen_dirty: @mutable [bool],
+    i: u64
+)
+    requires i <= 20 && demanded.length >= 24 && plan_rows.length >= 26 && identities.length >= 20 && supplied.length >= 20 && seen_dirty.length >= 20
+    terminates by 20 - i
+{
+    transition i < 20 {
+        true -> {
+            let req_id: u64 = (i + 1) * 10;
+            demanded[i] = req_id;
+            identities[i] = req_id;
+            seen_dirty[i] = true;
+            // Insert plan rows in reverse order so heapsort is exercised past 16 entries.
+            let rev_idx: u64 = 19 - i;
+            plan_rows[rev_idx] = |seb|::PlanRow {
+                plan_report_fingerprint: req_id * 100,
+                plan_commitment: req_id * 100 + 1,
+                requirement_id: req_id,
+                binding_kind: |seb|::BIND_IMPORT,
+                locator_digest: req_id * 100 + 2,
+                syscall_number: 0,
+                admitted_same_stack_bytes: match i == 0 {
+                    true -> 8192,
+                    _ -> 0
+                }
+            };
+            supplied[rev_idx] = |seb|::SuppliedSettlement {
+                requirement_id: req_id,
+                provider_plan_report_identity: req_id * 100,
+                same_stack_bytes: 4096 + i * 64
+            };
+            fill_unbounded_fixture(demanded, plan_rows, identities, supplied, seen_dirty, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_slice_preparation()
+    satisfies SourceEvaluatedBindingsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable demanded: [u64; 24];
+    mutable plan_rows: [|seb|::PlanRow; 26];
+    mutable identities: [u64; 20];
+    mutable supplied: [|seb|::SuppliedSettlement; 20];
+    mutable exact_scratch: [|seb|::ExactPlanEntry; 24];
+    mutable seen_scratch: [bool; 20];
+    mutable out_settlements: [|seb|::PreparedSettlement; 26];
+
+    fill_unbounded_fixture(@mutable demanded[..], @mutable plan_rows[..], @mutable identities[..], @mutable supplied[..], @mutable seen_scratch[..], 0);
+
+    // 4 demanded syscalls at indices 20..23
+    demanded[20] = 500;
+    demanded[21] = 510;
+    demanded[22] = 520;
+    demanded[23] = 530;
+
+    plan_rows[20] = |seb|::PlanRow {
+        plan_report_fingerprint: 50000,
+        plan_commitment: 50001,
+        requirement_id: 500,
+        binding_kind: |seb|::BIND_SYSCALL,
+        locator_digest: 0,
+        syscall_number: 1,
+        admitted_same_stack_bytes: 0
+    };
+    plan_rows[21] = |seb|::PlanRow {
+        plan_report_fingerprint: 51000,
+        plan_commitment: 51001,
+        requirement_id: 510,
+        binding_kind: |seb|::BIND_SYSCALL,
+        locator_digest: 0,
+        syscall_number: 2,
+        admitted_same_stack_bytes: 0
+    };
+    plan_rows[22] = |seb|::PlanRow {
+        plan_report_fingerprint: 52000,
+        plan_commitment: 52001,
+        requirement_id: 520,
+        binding_kind: |seb|::BIND_SYSCALL,
+        locator_digest: 0,
+        syscall_number: 3,
+        admitted_same_stack_bytes: 0
+    };
+    plan_rows[23] = |seb|::PlanRow {
+        plan_report_fingerprint: 53000,
+        plan_commitment: 53001,
+        requirement_id: 530,
+        binding_kind: |seb|::BIND_SYSCALL,
+        locator_digest: 0,
+        syscall_number: 4,
+        admitted_same_stack_bytes: 0
+    };
+    // 2 undemanded rows ignored cleanly
+    plan_rows[24] = |seb|::PlanRow {
+        plan_report_fingerprint: 99000,
+        plan_commitment: 99001,
+        requirement_id: 999,
+        binding_kind: |seb|::BIND_IMPORT,
+        locator_digest: 99002,
+        syscall_number: 0,
+        admitted_same_stack_bytes: 0
+    };
+    plan_rows[25] = |seb|::PlanRow {
+        plan_report_fingerprint: 99100,
+        plan_commitment: 99101,
+        requirement_id: 998,
+        binding_kind: |seb|::BIND_OTHER,
+        locator_digest: 0,
+        syscall_number: 0,
+        admitted_same_stack_bytes: 0
+    };
+
+    // 1. Derived unbounded run (20 imports + 4 syscalls = 24 settlements, all > 16)
+    let hdr_derived: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_into(
+        @demanded[..],
+        24,
+        @plan_rows[..],
+        26,
+        @supplied[..],
+        0,
+        @identities[..],
+        20,
+        true,
+        @mutable exact_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_derived.status == |seb|::SEB_OK && !hdr_derived.used_supplied && hdr_derived.settlement_count == 24);
+    require_true(out_settlements[0].requirement_id == 10 && out_settlements[0].same_stack_bytes == 8192);
+    require_true(out_settlements[19].requirement_id == 200 && out_settlements[19].same_stack_bytes == |seb|::SAME_STACK_BYTES);
+    require_true(out_settlements[23].requirement_id == 530 && out_settlements[23].realization_kind == |seb|::REAL_SYSCALL);
+
+    // 2. Supplied unbounded rejoin with pre-dirtied seen_scratch (verifies scratch reset)
+    let hdr_sup: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_into(
+        @demanded[..],
+        24,
+        @plan_rows[..],
+        26,
+        @supplied[..],
+        20,
+        @identities[..],
+        0,
+        false,
+        @mutable exact_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_sup.status == |seb|::SEB_OK && hdr_sup.used_supplied && hdr_sup.settlement_count == 24);
+    require_true(out_settlements[0].requirement_id == 200 && out_settlements[0].same_stack_bytes == 4096 + 19 * 64);
+    require_true(out_settlements[19].requirement_id == 10 && out_settlements[19].same_stack_bytes == 4096);
+    require_true(out_settlements[23].requirement_id == 530 && out_settlements[23].realization_kind == |seb|::REAL_SYSCALL);
+
+    // 3. Fail-closed negative twins beyond 16
+    mutable small_exact: [|seb|::ExactPlanEntry; 19];
+    let hdr_small_exact: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_into(
+        @demanded[..],
+        24,
+        @plan_rows[..],
+        26,
+        @supplied[..],
+        0,
+        @identities[..],
+        20,
+        true,
+        @mutable small_exact[..],
+        @mutable seen_scratch[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_small_exact.status == |seb|::SEB_ERR_CAPACITY && hdr_small_exact.settlement_count == 0);
+
+    mutable small_seen: [bool; 19];
+    let hdr_small_seen: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_into(
+        @demanded[..],
+        24,
+        @plan_rows[..],
+        26,
+        @supplied[..],
+        20,
+        @identities[..],
+        0,
+        false,
+        @mutable exact_scratch[..],
+        @mutable small_seen[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_small_seen.status == |seb|::SEB_ERR_CAPACITY && hdr_small_seen.settlement_count == 0);
+
+    mutable small_out: [|seb|::PreparedSettlement; 23];
+    let hdr_small_out: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_into(
+        @demanded[..],
+        24,
+        @plan_rows[..],
+        26,
+        @supplied[..],
+        0,
+        @identities[..],
+        20,
+        true,
+        @mutable exact_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable small_out[..]
+    );
+    require_true(hdr_small_out.status == |seb|::SEB_ERR_CAPACITY && hdr_small_out.settlement_count == 0);
+
+    let hdr_missing_id: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_into(
+        @demanded[..],
+        24,
+        @plan_rows[..],
+        26,
+        @supplied[..],
+        0,
+        @identities[..],
+        19,
+        true,
+        @mutable exact_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_missing_id.status == |seb|::SEB_ERR_ABSENT_IDENTITY && hdr_missing_id.settlement_count == 0);
+
+    mutable bad_supplied: [|seb|::SuppliedSettlement; 20] = supplied;
+    bad_supplied[0].provider_plan_report_identity = 12345;
+    let hdr_bad_sup: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_into(
+        @demanded[..],
+        24,
+        @plan_rows[..],
+        26,
+        @bad_supplied[..],
+        20,
+        @identities[..],
+        0,
+        false,
+        @mutable exact_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_bad_sup.status == |seb|::SEB_ERR_SUPPLIED_REPORT_MISMATCH && hdr_bad_sup.settlement_count == 0);
+}
