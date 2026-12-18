@@ -1,6 +1,7 @@
 // Unit & parity tests for `materialization_records.omg`.
 
 use layouts/geometry/materialization_records.omg as materialization;
+use psi_entrypoints.omg as pep;
 
 public data MaterializationTestBufs {
     supplied: [|materialization|::LayoutMemberSpec; 8];
@@ -307,7 +308,7 @@ public machine test_materialization_records_unbounded_slices(
 
     // 1. Legacy 32-field cap rejects 44 fields fail-closed; slice API handles 44 > 32.
     assert_ok(|materialization|::mr_index_supplied_fields(@bufs.supplied[0u64..44u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_OVERFLOW);
-    let idx_res: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
+    let idx_res: |materialization|::SuppliedIndexResult = |pep|::psi_mr_index_supplied_fields_slice(
         @bufs.supplied[0u64..44u64],
         @mutable bufs.by_key[0u64..44u64],
         @mutable bufs.by_name_id[0u64..44u64],
@@ -321,7 +322,7 @@ public machine test_materialization_records_unbounded_slices(
     assert_ok(!bufs.by_key[43u64].key.is_numbered && bufs.by_key[43u64].key.name_id == 143u32);
 
     // Undersized slice capacity fails closed with MR_ERR_OVERFLOW.
-    let idx_short: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
+    let idx_short: |materialization|::SuppliedIndexResult = |pep|::psi_mr_index_supplied_fields_slice(
         @bufs.supplied[0u64..44u64],
         @mutable bufs.by_key[0u64..43u64],
         @mutable bufs.by_name_id[0u64..44u64],
@@ -330,7 +331,7 @@ public machine test_materialization_records_unbounded_slices(
     assert_ok(idx_short.status == |materialization|::MR_ERR_OVERFLOW && idx_short.len == 43u64);
 
     // Re-index cleanly for coverage check.
-    let idx_ok: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
+    let idx_ok: |materialization|::SuppliedIndexResult = |pep|::psi_mr_index_supplied_fields_slice(
         @bufs.supplied[0u64..44u64],
         @mutable bufs.by_key[0u64..44u64],
         @mutable bufs.by_name_id[0u64..44u64],
@@ -340,16 +341,16 @@ public machine test_materialization_records_unbounded_slices(
 
     // 2. Coverage validation over 44 supplied / 52 fragmented layout entries with dirty buffer.
     dirty_covered(@mutable bufs.covered[..], 0u64);
-    assert_ok(|materialization|::mr_validate_supplied_coverage_slice(@bufs.layout[0u64..52u64], @bufs.by_key[0u64..44u64], @mutable bufs.covered[0u64..44u64]) == |materialization|::MR_OK);
+    assert_ok(|pep|::psi_mr_validate_supplied_coverage_slice(@bufs.layout[0u64..52u64], @bufs.by_key[0u64..44u64], @mutable bufs.covered[0u64..44u64]) == |materialization|::MR_OK);
     // Omitting the last supplied field from layout -> MR_ERR_EXTRA_FIELD (even with dirty buffer).
     dirty_covered(@mutable bufs.covered[..], 0u64);
-    assert_ok(|materialization|::mr_validate_supplied_coverage_slice(@bufs.layout[0u64..43u64], @bufs.by_key[0u64..44u64], @mutable bufs.covered[0u64..44u64]) == |materialization|::MR_ERR_EXTRA_FIELD);
+    assert_ok(|pep|::psi_mr_validate_supplied_coverage_slice(@bufs.layout[0u64..43u64], @bufs.by_key[0u64..44u64], @mutable bufs.covered[0u64..44u64]) == |materialization|::MR_ERR_EXTRA_FIELD);
     // Undersized covered buffer -> MR_ERR_OVERFLOW.
-    assert_ok(|materialization|::mr_validate_supplied_coverage_slice(@bufs.layout[0u64..52u64], @bufs.by_key[0u64..44u64], @mutable bufs.covered[0u64..43u64]) == |materialization|::MR_ERR_OVERFLOW);
+    assert_ok(|pep|::psi_mr_validate_supplied_coverage_slice(@bufs.layout[0u64..52u64], @bufs.by_key[0u64..44u64], @mutable bufs.covered[0u64..43u64]) == |materialization|::MR_ERR_OVERFLOW);
 
     // 3. Member identity validation across 52 entries / 44 distinct fields (> 32).
     assert_ok(|materialization|::mr_validate_member_identities(@bufs.layout[0u64..52u64], @mutable workspace.member_identities) == |materialization|::MR_ERR_OVERFLOW);
-    let id_ok: |materialization|::MemberIdentityCounts = |materialization|::mr_validate_member_identities_slice(
+    let id_ok: |materialization|::MemberIdentityCounts = |pep|::psi_mr_validate_member_identities_slice(
         @bufs.layout[0u64..52u64],
         @mutable bufs.keys[0u64..44u64],
         @mutable bufs.key_names[0u64..44u64],
@@ -358,7 +359,7 @@ public machine test_materialization_records_unbounded_slices(
     );
     assert_ok(id_ok.status == |materialization|::MR_OK && id_ok.keys_len == 44u64 && id_ok.names_len == 44u64);
     // Undersized scratch -> MR_ERR_OVERFLOW.
-    let id_short: |materialization|::MemberIdentityCounts = |materialization|::mr_validate_member_identities_slice(
+    let id_short: |materialization|::MemberIdentityCounts = |pep|::psi_mr_validate_member_identities_slice(
         @bufs.layout[0u64..52u64],
         @mutable bufs.keys[0u64..43u64],
         @mutable bufs.key_names[0u64..44u64],
@@ -369,11 +370,11 @@ public machine test_materialization_records_unbounded_slices(
 
     // 4. Planned entries O(N log N) stable grouping & range lookup over 52 entries (> 32).
     assert_ok(|materialization|::mr_planned_entries_by_key(@bufs.layout[0u64..52u64], @mutable workspace.planned_table) == |materialization|::MR_ERR_OVERFLOW);
-    assert_ok(|materialization|::mr_planned_entries_by_key_slice(@bufs.layout[0u64..52u64], @mutable bufs.rows[0u64..51u64]) == |materialization|::MR_ERR_OVERFLOW);
-    assert_ok(|materialization|::mr_planned_entries_by_key_slice(@bufs.layout[0u64..52u64], @mutable bufs.rows[0u64..52u64]) == |materialization|::MR_OK);
+    assert_ok(|pep|::psi_mr_planned_entries_by_key_slice(@bufs.layout[0u64..52u64], @mutable bufs.rows[0u64..51u64]) == |materialization|::MR_ERR_OVERFLOW);
+    assert_ok(|pep|::psi_mr_planned_entries_by_key_slice(@bufs.layout[0u64..52u64], @mutable bufs.rows[0u64..52u64]) == |materialization|::MR_OK);
 
     // Repeated numbered fragment supplied[1] (number=1042) appears at layout indices 1 and 45 (stable order).
-    let r_num_dup: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+    let r_num_dup: |materialization|::PlannedEntryRange = |pep|::psi_mr_planned_entries_range_slice(
         @bufs.rows[0u64..52u64],
         |materialization|::mr_field_key(142u32, true, 1042u64)
     );
@@ -381,7 +382,7 @@ public machine test_materialization_records_unbounded_slices(
     assert_ok(bufs.rows[r_num_dup.start].entry_index == 1u32 && bufs.rows[r_num_dup.start + 1u64].entry_index == 45u32);
 
     // Repeated positional fragment supplied[0] (name_id=143) appears at layout indices 0 and 44 (stable order, last key).
-    let r_pos_dup: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+    let r_pos_dup: |materialization|::PlannedEntryRange = |pep|::psi_mr_planned_entries_range_slice(
         @bufs.rows[0u64..52u64],
         |materialization|::mr_field_key(143u32, false, 0u64)
     );
@@ -389,12 +390,12 @@ public machine test_materialization_records_unbounded_slices(
     assert_ok(bufs.rows[50u64].entry_index == 0u32 && bufs.rows[51u64].entry_index == 44u32);
 
     // First numbered key (1000) is a single entry from supplied[43] -> layout index 43.
-    let r_first: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+    let r_first: |materialization|::PlannedEntryRange = |pep|::psi_mr_planned_entries_range_slice(
         @bufs.rows[0u64..52u64],
         |materialization|::mr_field_key(100u32, true, 1000u64)
     );
     assert_ok(r_first.found && r_first.start == 0u64 && r_first.end == 1u64 && bufs.rows[0u64].entry_index == 43u32);
 
     // Miss check.
-    assert_ok(!|materialization|::mr_planned_entries_range_slice(@bufs.rows[0u64..52u64], |materialization|::mr_field_key(999u32, false, 0u64)).found);
+    assert_ok(!|pep|::psi_mr_planned_entries_range_slice(@bufs.rows[0u64..52u64], |materialization|::mr_field_key(999u32, false, 0u64)).found);
 }
