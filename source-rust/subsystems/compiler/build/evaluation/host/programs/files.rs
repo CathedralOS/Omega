@@ -1,7 +1,8 @@
 //! Forward only a program's original input bytes and its live output staging area.
 use super::super::filesystem::TerminalBuildFilesystemHost;
 use package_compilation::{
-    ForwardedProgramFiles, ProgramOutputBacking, ProgramOutputSink, RestrictedProgramLaunch,
+    ForwardedProgramFiles, ProgramOutputBacking, ProgramOutputSink, ProgramPathPool,
+    RestrictedProgramLaunch,
 };
 use std::sync::Arc;
 
@@ -46,7 +47,7 @@ impl TerminalBuildFilesystemHost {
             self.require_live()?;
             Some(ProgramOutputBacking::new(
                 Arc::clone(self) as Arc<dyn ProgramOutputSink>,
-                grant.writable.clone(),
+                ProgramPathPool::from_slices(&grant.writable),
             ))
         };
         Ok(Arc::new(ForwardedProgramFiles {
@@ -64,7 +65,7 @@ impl ProgramOutputSink for TerminalBuildFilesystemHost {
         })
     }
 
-    fn write(&self, paths: &[Vec<u8>], files: Vec<Option<Vec<u8>>>) -> Result<(), String> {
+    fn write(&self, paths: &ProgramPathPool, files: Vec<Option<Vec<u8>>>) -> Result<(), String> {
         if files.len() != paths.len() {
             return Err("lost program output grant coordinates".into());
         }

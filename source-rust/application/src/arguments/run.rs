@@ -536,8 +536,14 @@ mod tests {
         assert!(parsed.run_programs.allow);
         assert_eq!(parsed.run_programs.bindings.len(), 1);
         assert_eq!(parsed.run_programs.bindings[0].logical_path, "/tools/probe");
-        assert_eq!(parsed.run_programs.bindings[0].read, [b"in.txt".to_vec()]);
-        assert_eq!(parsed.run_programs.bindings[0].write, [b"out.txt".to_vec()]);
+        assert_eq!(
+            parsed.run_programs.bindings[0].read.to_vecs(),
+            [b"in.txt".to_vec()]
+        );
+        assert_eq!(
+            parsed.run_programs.bindings[0].write.to_vecs(),
+            [b"out.txt".to_vec()]
+        );
         assert_eq!(
             parsed.run_programs.bindings[0].timeout,
             Some(std::time::Duration::from_millis(5000))

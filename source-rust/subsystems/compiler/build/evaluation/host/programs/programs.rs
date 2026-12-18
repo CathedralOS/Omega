@@ -296,7 +296,10 @@ impl ProgramInstallation {
                     .as_ref()
                     .ok_or("program returned outputs without a staging grant")?
                     .write(output.outputs)?,
-                None => filesystem.write(&grant.meaning.writable, output.outputs)?,
+                None => filesystem.write(
+                    &package_compilation::ProgramPathPool::from_slices(&grant.meaning.writable),
+                    output.outputs,
+                )?,
             }
         }
         shape.finish(output.status)
