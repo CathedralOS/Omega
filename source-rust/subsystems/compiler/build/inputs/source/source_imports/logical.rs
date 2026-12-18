@@ -1,13 +1,6 @@
-//! Inventories operator families across a package's captured source units.
-//!
-//! Discovery parses each unit standalone without admitting it into the checked
-//! source set; selected paths go through scope, owner, and stratum checks
-//! afterward.
-//!
-//! Each parsed unit is cached beside its record. When admission later selects
-//! the same bytes, it reuses the cached syntax (`retained_unit`) under the
-//! admitted source ID instead of re-lexing and re-parsing. Owner, scope,
-//! stratum, and bindings are still decided by admission.
+// Inventories a package's captured `.omg` units to discover unimported
+// operator-family homes and caches each standalone parse so first admission can
+// relocate its syntax in place under the admitted `SourceId` without re-parsing.
 
 use super::frontier::RegisteredPackageRoot;
 use build_consent::source_acquisition::capture::SourceFileSystem;
@@ -23,21 +16,17 @@ use worker_budget::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct LogicalSourceInventory {
-    filesystem: SourceFileSystem,
-    excluded_paths: Vec<PathBuf>,
-    units: Vec<LogicalSourceUnit>,
-    /// Indices into `units`, sorted by path, for lookup of cached parses.
-    /// `units` keeps capture order for deterministic selection.
-    by_path: Vec<u32>,
+    filesystem: SourceFileSystem, // Capture snapshot this inventory was parsed from; triggers refresh if it changes.
+    excluded_paths: Vec<PathBuf>, // Sorted unique nested package roots and Build-selected files omitted from Product discovery.
+    units: Vec<LogicalSourceUnit>, // Capture-ordered units for deterministic operator-home selection.
+    by_path: Vec<u32>, // Indices into `units`, sorted by path, for O(log n) cached-parse lookup.
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 struct LogicalSourceUnit {
     path: PathBuf,
     declares_operator_family: bool,
-    /// Parsed syntax under discovery's private source coordinates, moved out
-    /// on first admission so `ParsedUnit::into_coordinates` relocates in place.
-    syntax: Option<Arc<RetainedSourceParse>>,
+    syntax: Option<Arc<RetainedSourceParse>>, // Private-coordinate parse, moved out on first admission so `ParsedUnit::into_coordinates` relocates in place.
 }
 
 pub(crate) trait LogicalSourceDiscovery {
@@ -269,6 +258,7 @@ impl LogicalSourceInventory {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
                 })
         };
+        // Only fan out across workers when there are enough units to amortize Rayon scheduling.
         let loaded = if paths.len() >= 16 && worker_budget::current_workers() > 1 {
             paths
                 .par_iter()

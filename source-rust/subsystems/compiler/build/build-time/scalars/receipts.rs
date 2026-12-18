@@ -1,4 +1,4 @@
-//! Preserve the artifact, exact scope and measured work of each scalar evaluation.
+// Serializable evaluation scopes and work-charge receipts for canonical scalar evaluations.
 use build_model::values::BuildTimeValue;
 use terminal_interpreter::TerminalExecutionResult;
 
@@ -109,8 +109,8 @@ mod canonical_scalar {
     pub struct CanonicalScalarEvaluationReceipt {
         scope: Arc<CanonicalScalarScope>,
         application: ScalarApplicationId,
-        values: Vec<(ScalarApplicationId, TerminalScalarValue)>,
-        captures: Vec<(ValueId, ScalarType)>,
+        values: Vec<(ScalarApplicationId, TerminalScalarValue)>, // Dependency values observed by this evaluation.
+        captures: Vec<(ValueId, ScalarType)>, // Entry-local captures requested for this run.
         outcome: PureTerminalEvaluationOutcome,
         usage: terminal_work::WorkUsage,
     }
@@ -154,6 +154,9 @@ mod canonical_scalar {
             matches!(self.outcome, PureTerminalEvaluationOutcome::Returned { .. })
         }
 
+        // Verify that the receipt was charged under the current work schedule,
+        // stayed within `PURE_PSI_WORK_BUDGET`, has an attribution sum matching
+        // its total, and names an actual `Evaluate` scalar application.
         pub fn validate_charge(&self) -> Result<(), String> {
             if self.usage.schedule() != terminal_work::WorkSchedule::CURRENT.identity()
                 || self.usage.total_units() > PURE_PSI_WORK_BUDGET

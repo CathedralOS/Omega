@@ -1,10 +1,15 @@
-//! Required output files must match the exact completed receipt and remain sealed.
+// Settles declared `BuildOutput::require` obligations against completed
+// receipts and sealed regular files in staged-output custody.
 
 use super::filesystem_scope::BUILD_OUTPUT_ROOT_IDENTITY;
 use super::observations::BuildRequiredOutputSettlement;
 use build_consent::build_output::{BuildStagedOutputEntryKind, BuildStagedOutputTree};
 use diagnostics::Diagnostic;
 
+// Every declared obligation must pass five checks in order — Output-root
+// ownership, `Completed` state, exact receipt-to-obligation match, zero
+// post-completion mutations, and a sealed regular file in `staged_output_tree`
+// — failing closed with `OutputCustodyInvalid` on any mismatch.
 pub(super) fn settle_build_output_obligations(
     obligations: &[build_consent::filesystem_authority::BuildOutputObligation],
     receipts: &[build_consent::filesystem_authority::BuildOutputReceipt],

@@ -1,26 +1,20 @@
-/*
-We provide deterministic resource accounting for compile-time build evaluations,
-combining aggregate session sponsors (`BuildEvaluationSponsor`,
-`BuildEvaluationSponsorLimits`), per-invocation accounts and movable RAII
-storage leases (`EvaluationInvocationAccount`, `EvaluationStorageLease` in
-`invocation`), and versioned usage telemetry records (`BuildEvaluationUsage`,
-`BuildEvaluationUsageError`).
-*/
+// Deterministic resource accounting for compile-time Build evaluations.
+//
+// We combine an aggregate session sponsor (`BuildEvaluationSponsor`, bounded by
+// `BuildEvaluationSponsorLimits`) with per-invocation accounts and movable RAII
+// storage leases (`EvaluationInvocationAccount`, `EvaluationStorageLease` in
+// `invocation`). Every charge validates overflow and both session and invocation
+// ceilings before mutating either counter, so a refused reservation leaves both
+// accounts untouched. Every sponsor binds an explicit
+// `EvaluationMeasurementIdentity` so a different schedule cannot spend or
+// substitute for this account's budget.
 
-/*
-Compile-time evaluation on the Terminal Psi measurement requires
-strict, deterministic resource bounds over logical work units, BuildLog bytes,
-filesystem operation attempts, live filesystem handles, live storage cells, live
-payload bytes, and retained result custody. Separating pure counter transactions
-and RAII leases from interpreter state lets us enforce fail-closed pre-site
-reservations where any refused charge leaves both aggregate and invocation
-accounts unchanged.
-*/
+// We intentionally keep counter transactions and RAII leases separate from
+// interpreter state: this module tracks logical work units, BuildLog bytes,
+// filesystem operation attempts, live storage cells/payload bytes, and retained
+// result custody without knowing anything about Psi execution or host I/O.
 
-/*
-Every sponsor and usage record binds an explicit `EvaluationMeasurementIdentity`
-so a different schedule cannot spend or substitute for this account's budget.
-*/
+// Source-free accounting falsifiers live in `tests/accounts.rs`.
 
 mod invocation;
 
@@ -34,22 +28,22 @@ use std::sync::{Arc, Mutex, MutexGuard};
 #[derive(Debug)]
 pub(crate) struct BuildEvaluationSponsorAccount {
     pub(crate) limits: BuildEvaluationSponsorLimits,
-    pub(crate) measurement: EvaluationMeasurementIdentity,
-    pub(crate) consumed: Mutex<BuildEvaluationSponsorConsumption>,
+    pub(crate) measurement: EvaluationMeasurementIdentity, // Checked on every `begin_invocation`.
+    pub(crate) consumed: Mutex<BuildEvaluationSponsorConsumption>, // Always locked before any invocation mutex (:LockOrder).
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct BuildEvaluationSponsorConsumption {
-    pub(crate) work_units: u64,
-    pub(crate) build_log_bytes: u64,
-    pub(crate) filesystem_operation_attempts: u64,
-    pub(crate) peak_live_filesystem_handles: u64,
-    pub(crate) live_storage_cells: u64,
-    pub(crate) peak_live_storage_cells: u64,
-    pub(crate) live_payload_bytes: u64,
-    pub(crate) peak_live_payload_bytes: u64,
-    pub(crate) result_storage_cells: u64,
-    pub(crate) result_payload_bytes: u64,
+    pub(crate) work_units: u64, // Monotonic across all invocations in this session.
+    pub(crate) build_log_bytes: u64, // Monotonic BuildLog bytes emitted across the session.
+    pub(crate) filesystem_operation_attempts: u64, // Monotonic canonical filesystem attempts.
+    pub(crate) peak_live_filesystem_handles: u64, // High-water mark of concurrent filesystem handles.
+    pub(crate) live_storage_cells: u64,           // Current live cells; drops when leases release.
+    pub(crate) peak_live_storage_cells: u64,      // High-water mark of `live_storage_cells`.
+    pub(crate) live_payload_bytes: u64, // Current live payload bytes; drops when leases release.
+    pub(crate) peak_live_payload_bytes: u64, // High-water mark of `live_payload_bytes`.
+    pub(crate) result_storage_cells: u64, // Monotonic admitted result cells; never refunded on retry.
+    pub(crate) result_payload_bytes: u64, // Monotonic admitted result payload bytes; never refunded.
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +81,8 @@ impl BuildEvaluationSponsor {
         self.account.limits
     }
 
+    // Recover from mutex poisoning on read-only telemetry queries so callers
+    // still observe the last recorded counters after an unrelated panic.
     fn consumption(&self) -> MutexGuard<'_, BuildEvaluationSponsorConsumption> {
         self.account
             .consumed

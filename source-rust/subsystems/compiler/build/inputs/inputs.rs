@@ -1,9 +1,21 @@
-//! Package-aware compilation uses one set of acquired sources for Build evaluation,
-//! Product compilation and package review. `package/package.rs` validates the graph and
-//! the products supplied by dependencies. `source/assembly` loads the selected
-//! files and `source/source_consumption/source_consumption.rs` records the bytes the compiler read.
-//! `build_execution` settles the Build's filesystem work, generated source and
-//! outputs. `reuse` identifies equivalent inputs within the running compiler.
+// `build/inputs` is the single acquisition and custody boundary for
+// package-aware compilation. We prepare one canonical set of sources and
+// commitments here so Build evaluation, Product compilation, and package
+// review all see the same inputs:
+// - `package/` validates the package graph, source-root disjointness, and
+//   dependency Build handoffs.
+// - `source/` captures local trees, assembles selected source units, and
+//   commits the exact bytes the compiler consumed.
+// - `build_execution/` settles Build filesystem observations, generated
+//   sources, and required-output custody.
+// - `declarations/` owns the Build return vocabulary and installed prelude.
+// - `core_artifact_store` registers the custody-verified local parse/core
+//   cache with `source-compiler`.
+
+// Scope boundary: this crate validates, commits, and stores inputs and
+// observations, but it does not run the Build interpreter, plan native
+// targets, or publish artifacts — those live in the downstream evaluation,
+// planning, and publication crates.
 
 #![forbid(unsafe_code)]
 
@@ -89,6 +101,9 @@ pub fn capture_selected_anonymous_compilation_source(
                 .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
             ]
         })?;
+    // When the caller passes a single file instead of a directory, capture its
+    // parent directory and then verify the entry file actually survived the
+    // caller's `selected` inventory filter so nothing is silently omitted.
     if root != root_path
         && !root_path
             .file_name()

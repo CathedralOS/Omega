@@ -1,5 +1,9 @@
 //! Source-free provider schema identity contract used by the public runtime facade.
 //! Separate owning tables must compare canonical identities, not mint positions.
+
+// Support integration test for `build_providers`: verifies `ServiceSchema`
+// equality and digest invariance under `ProviderIdentityTable` intern order.
+
 use build_providers::plans::{
     ServiceEntryAuthorityFlow, ServiceEntryClaim, ServiceMethod, ServiceSchema, ServiceSurface,
 };

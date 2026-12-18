@@ -1,3 +1,5 @@
+// Constructs initial `CpuFeaturePolicies` arrays and decodes per-profile CPU feature policies for `build_value`.
+
 use build_model::values::BuildTimeValue;
 use language_core::cpu_features::CpuFeatureArchitecture;
 use target::{
@@ -55,6 +57,9 @@ pub(super) fn extract(
             .collect::<Result<Vec<_>, _>>()?;
         if !features.is_empty() {
             let row = CpuFeatureRow { profile, features };
+            // Validate immediately against the Build-wide x86 preset so
+            // contradictions (e.g. preset guarantees AVX while row disables it)
+            // fail closed during extraction rather than downstream in codegen.
             row.policies(preset)?;
             rows.push(row);
         }

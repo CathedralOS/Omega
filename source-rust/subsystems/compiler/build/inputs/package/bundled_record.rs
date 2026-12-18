@@ -1,5 +1,5 @@
-//! Bounded `record_storage` serialization helpers for bundled Build handoffs,
-//! compilation inputs, and Build configuration settings.
+// Bounded `record_storage` serialization helpers for bundled Build handoffs,
+// compilation inputs, and evaluated Build settings.
 
 use super::{
     PackageBuildHandoff, PackageCompilationInputs, PackageCompilationSourceInputs,
@@ -94,6 +94,8 @@ pub fn read_vec_with<T, Context>(
 ) -> Result<Vec<T>, RecordError> {
     input.record(|input| {
         let len = usize::read(input)?;
+        // Cap initial capacity so a corrupted length prefix cannot trigger an
+        // oversized allocation before the reader hits EOF.
         let mut items = Vec::with_capacity(len.min(4096));
         for _ in 0..len {
             items.push(read_item(input)?);
@@ -375,6 +377,7 @@ pub fn write_evaluated_build_settings(
     output: &mut RecordWriter,
 ) -> Result<(), RecordError> {
     output.record(|output| {
+        // @Volatile: Tag bytes 0/1/2 must stay in sync with `read_evaluated_build_settings`.
         let intent_tag: u8 = match settings.application_intent {
             None => 0,
             Some(HostedApplicationIntent::Console) => 1,

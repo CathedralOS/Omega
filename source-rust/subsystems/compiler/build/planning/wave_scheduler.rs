@@ -8,6 +8,9 @@
 //!   word boundaries and uses flat intrusive `u32` reverse-dependent lists + remaining in-degree
 //!   counters with zero per-package heap allocations, zero hard caps, and zero `HashMap`/`BTreeMap`.
 
+// Support module for `planning`: flat-matrix topological wave scheduler kept in
+// lockstep with `package_job_queue.omg`.
+
 const INLINE_CAPACITY: usize = 64;
 
 /// Dense 0-based package identifier within a [`PackageJobQueue`].
@@ -29,7 +32,7 @@ pub enum WaveScheduleError {
     DependencyCycle { remaining_packages: Vec<PackageId> },
 }
 
-const EMPTY_DEPENDENT: u32 = u32::MAX;
+const EMPTY_DEPENDENT: u32 = u32::MAX; // Sentinel head/next index terminating intrusive reverse-dependent chains.
 
 /// Deterministic topological wave scheduler for package compilation jobs.
 ///
@@ -41,19 +44,22 @@ const EMPTY_DEPENDENT: u32 = u32::MAX;
 ///   remains O(V + E) with zero per-package heap allocations or hard caps.
 #[derive(Debug, Clone)]
 pub struct PackageJobQueue {
+    // Graph topology (persisted across `reset_progress`).
     package_count: usize,
-    dep_row_words: usize,
-    dep_words: Vec<u64>,
-    dependent_head: Vec<u32>,
-    dependent_nodes: Vec<(u32, u32)>,
-    initial_indegree: Vec<u32>,
-    remaining_indegree: Vec<u32>,
-    completed_inline: u64,
-    scheduled_inline: u64,
-    completed_spilled: Vec<u64>,
-    scheduled_spilled: Vec<u64>,
+    dep_row_words: usize,     // Always `max(1, ceil(package_count / 64))`.
+    dep_words: Vec<u64>,      // Row-major bitset: `dep_words[pkg * dep_row_words + (dep >> 6)]`.
+    dependent_head: Vec<u32>, // Spilled only (> 64 pkgs): head index into `dependent_nodes` per dependency.
+    dependent_nodes: Vec<(u32, u32)>, // Spilled only: `(dependent_pkg_id, next_node_index)` singly linked pool.
+    initial_indegree: Vec<u32>, // Immutable edge count per package; copied into `remaining_indegree` on reset.
+
+    // Per-run progress state (cleared by `reset_progress`).
+    remaining_indegree: Vec<u32>, // Decremented on `mark_completed`; drives readiness on the spilled path.
+    completed_inline: u64,        // Active when `package_count <= 64`.
+    scheduled_inline: u64, // Active when `package_count <= 64`; superset of `completed_inline`.
+    completed_spilled: Vec<u64>, // Active when `package_count > 64`.
+    scheduled_spilled: Vec<u64>, // Active when `package_count > 64`; superset of `completed_spilled`.
     completed_count: usize,
-    scheduled_count: usize,
+    scheduled_count: usize, // Invariant: `completed_count <= scheduled_count <= package_count`.
 }
 
 impl Default for PackageJobQueue {

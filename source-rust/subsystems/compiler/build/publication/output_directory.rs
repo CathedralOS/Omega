@@ -1,44 +1,33 @@
-/*
-
-Build-directory ownership and live occupancy locking.
-
-A product compilation writes artifacts into a caller-visible build directory.
-Two different source roots defaulting to the same output path, one directory
-reached through different path spellings (symlinks, `..` segments, or shared
-mounts), or two concurrent `omega` processes targeting the same directory would
-otherwise overwrite or interleave each other's outputs.
-
-We guard each non-private target directory with two marker files written inside
- the canonical directory:
-- `.omega-owner` (`OWNER_FILE`): records the canonical `root <path>` of the
-  source project that owns this build directory. This file persists across
-  invocations (even if a compile is interrupted), so a later compile from a
-  different source root is refused with `BuildDirConflict::AliasedRoot` before
-  touching any existing artifacts. The process holding the occupancy marker
-  reads or establishes ownership, so concurrent callers cannot read a partial record.
-- `.omega-occupant` (`OCCUPANT_FILE`): created atomically with `File::create_new`
-  for the duration of the compile and removed when `BuildDirOccupancy` drops. A
-  second concurrent compile sees `AlreadyExists` and fails immediately with
-  `BuildDirConflict::Occupied` (reporting the live PID, host, and timestamp from
-  the marker).
-
-*/
-
-/*
-
-Why we recheck `DirectoryIdentity` after creating `.omega-occupant` (`confirm_admitted`):
-
-Between resolving `build_dir` and creating `.omega-occupant`, an external
-process could rename the directory away and create a new one at the same path,
-or retarget a symlink ancestor. We capture `DirectoryIdentity` (both the
-canonical path spelling and the OS filesystem object `(dev, ino)` / file index
-from `platform_custody::filesystem_object_identity`) before `create_new`, and
-re-query `directory_identity(build_dir)` immediately after writing `.omega-occupant`.
-If the identity changed (`BuildDirConflict::MovedDuringAdmission`), we unlink
-our `.omega-occupant` marker from the old directory and abort before publishing
-any artifacts into an unverified location.
-
-*/
+// Guards caller-visible build directories with persistent source-root ownership
+// (`.omega-owner`) and live single-process occupancy locks (`.omega-occupant`).
+//
+// Two different source roots defaulting to the same output path, one directory
+// reached through different path spellings (symlinks, `..` segments, or shared
+// mounts), or two concurrent `omega` processes targeting the same directory
+// would otherwise overwrite or interleave each other's outputs. We write two
+// marker files inside the canonical directory:
+// - `.omega-owner` (`OWNER_FILE`): records the canonical `root <path>` of the
+//   source project that owns this build directory. It persists across
+//   invocations (even if a compile is interrupted), so a later compile from a
+//   different source root is refused with `BuildDirConflict::AliasedRoot`
+//   before touching existing artifacts. Because only the process holding the
+//   occupancy marker reads or creates ownership, concurrent callers cannot
+//   observe a partial owner record.
+// - `.omega-occupant` (`OCCUPANT_FILE`): created atomically with
+//   `File::create_new` for the duration of the compile and unlinked when
+//   `BuildDirOccupancy` drops. A second concurrent compile sees `AlreadyExists`
+//   and fails immediately with `BuildDirConflict::Occupied`, surfacing the live
+//   PID, host, and timestamp from the marker.
+//
+// Between resolving `build_dir` and creating `.omega-occupant`, an external
+// process could rename the directory away or retarget a symlink ancestor. We
+// capture `DirectoryIdentity` (both the canonical path spelling and the OS
+// filesystem object `(dev, ino)` / file index from
+// `platform_custody::filesystem_object_identity`) before `create_new`, and
+// re-query `directory_identity(build_dir)` in `confirm_admitted` immediately
+// after writing `.omega-occupant`. If the identity changed
+// (`BuildDirConflict::MovedDuringAdmission`), we unlink our marker from the old
+// directory and abort before publishing into an unverified location.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -131,7 +120,7 @@ impl std::error::Error for BuildDirConflict {}
 
 #[derive(Debug)]
 pub struct BuildDirOccupancy {
-    occupant: PathBuf,
+    occupant: PathBuf,  // Path to `.omega-occupant`, unlinked on `Drop`.
     directory: PathBuf, // Canonical directory path that records and downstream artifact writes bind to.
 }
 
@@ -201,8 +190,8 @@ pub fn acquire(build_dir: &Path, root_path: &Path) -> Result<BuildDirOccupancy, 
 
 #[derive(Debug, PartialEq, Eq)]
 struct DirectoryIdentity {
-    canonical: PathBuf,
-    object: (u64, u64),
+    canonical: PathBuf, // Canonicalized path spelling at admission time.
+    object: (u64, u64), // OS filesystem identity `(dev, ino)` / file index to detect directory replacement.
 }
 
 fn directory_identity(spelled: &Path) -> Result<DirectoryIdentity, BuildDirConflict> {

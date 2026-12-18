@@ -1,4 +1,4 @@
-//! Installed Filesystem handles retain one admitted reader until close.
+// High-level reader handle routing (`open_file`, `read_handle`, `close_handle`) across delegated, mapped, source, and sealed output roots for `filesystem_scope::runtime`.
 use super::*;
 use std::io::ErrorKind;
 
@@ -58,8 +58,10 @@ impl BuildFilesystemRuntime {
         if !build_consent::filesystem_authority::source_snapshot_path_is_canonical(path, false) {
             return Ok(Err(ErrorKind::InvalidInput));
         }
-        // The package remains read-only even if an explicitly granted Output
-        // operation used the same spelling in the independent staging tree.
+        // The package source remains read-only even if an explicitly granted
+        // Output write used the same spelling in staging; if a path is absent
+        // from source, open the sealed output, or refuse with PermissionDenied
+        // while a writer is still open so unsealed bytes are never read.
         let absent = matches!(
             self.snapshot(BUILD_SOURCE_ROOT_IDENTITY)?.lookup(path),
             Err(build_consent::build_output::SourceSnapshotError::NotFound)
@@ -99,6 +101,7 @@ impl BuildFilesystemRuntime {
     }
 
     fn reader_slot(&self, handle: u64) -> Option<(usize, i32)> {
+        // :DescriptorOffset
         let fd = i32::try_from(handle).ok()?;
         let slot = usize::try_from(fd.checked_sub(3)?).ok()?;
         let row = self.descriptors.get(slot)?.as_ref()?;

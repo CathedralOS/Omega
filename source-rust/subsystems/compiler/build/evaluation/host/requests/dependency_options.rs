@@ -1,12 +1,18 @@
-//! Issue and resolve this activation’s options for each dependency registration.
+// Support module for `host::requests` that mints and resolves activation-scoped
+// reflected service markers and chained dependency registration options.
+
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use semantic_vocabulary::{StructuralTypeId, dependency_reach::DependencyReach};
 use std::sync::{Arc, Mutex};
 use terminal_interpreter::{TerminalEffectRejection, TerminalStructuralValue};
 use terminal_psi::{TerminalIdentityIndex, TerminalModule};
 
+// Opaque-identity bands owned by this module (disjoint from other host adapters;
+// see `evaluation/host.rs`):
+// - `[SERVICE_BASE, DEFERRED_SERVICE_BASE)`: reflected services resolved in this Build
+// - `[DEFERRED_SERVICE_BASE, SET_BASE)`: deferred Product service paths
+// - `[SET_BASE, 1 << 62)`: chained `IssuedSet` dependency option markers
 const SERVICE_BASE: u64 = 1 << 60;
-// Above every issued application index, below the first option set.
 const DEFERRED_SERVICE_BASE: u64 = SERVICE_BASE + (1 << 40);
 const SET_BASE: u64 = 1 << 61;
 
@@ -139,7 +145,7 @@ enum EdgeOption {
 }
 struct IssuedSet {
     marker: TerminalStructuralValue,
-    prior: Option<usize>,
+    prior: Option<usize>, // Strictly smaller slot index in `sets`, forming an acyclic persistent chain.
     option: EdgeOption,
     _storage: Option<EvaluationStorageLease>,
 }
@@ -155,7 +161,7 @@ pub(super) struct RegistrationOptions {
 #[derive(Default)]
 pub(super) struct IssuedDependencyOptions {
     pub(super) reflections: Arc<ReflectedServices>,
-    services: Vec<Service>,
+    services: Vec<Service>, // Sorted ascending by `identity_index`; `parents` holds dense indices into this vec.
     sets: Mutex<Vec<IssuedSet>>,
 }
 
@@ -425,12 +431,14 @@ impl IssuedDependencyOptions {
             }
             node = row.prior;
         }
+        // Walking `prior` visits options newest-first; reverse to preserve authored order.
         if options.programs.len() > 1 {
             options.programs.reverse();
         }
         if options.directory_remaps.len() > 1 {
             options.directory_remaps.reverse();
         }
+        // Close over transitive parent services so granting a child service includes its ancestors.
         while let Some(slot) = work.pop() {
             let row = &self.services[slot];
             reach_services.push(row.identity.clone());

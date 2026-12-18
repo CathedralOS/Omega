@@ -1,10 +1,5 @@
-// Splices the shared `Optimization` catalog into the toolchain Build prelude.
-//
-// Optimization counters increment with `+|` so synthesized increments are
-// obligation-free, clamp at `u8::MAX` instead of wrapping a report count back
-// to zero, and emit no `crashes Trap` bucket. Storing `selected` as a single
-// array indexed in `Optimization::ALL` order avoids checking one field and one
-// nested writer machine per optimization on every compile.
+// Splices the shared `Optimization` catalog and `Optimizations::enable`
+// machine into the toolchain Build prelude.
 
 use optimization_selections::Optimization;
 
@@ -14,6 +9,12 @@ pub(super) fn module_source() -> String {
     text
 }
 
+// @Volatile: Case names and `Optimization::ALL` slot order must stay in sync
+// with `bootstrap/omega/compiler/packages/build/optimizations.epsilon`
+// (verified by `tests::seed_build_selection_tags_and_issuer_match_the_installed_prelude`).
+// Storing `selected` as one array indexed by `Optimization::ALL` avoids
+// checking one struct field and one nested writer machine per optimization on
+// every compile.
 pub(super) fn declarations() -> String {
     let mut text = String::from("public data Optimization {\n");
     for optimization in Optimization::ALL {
@@ -26,6 +27,9 @@ pub(super) fn declarations() -> String {
     text
 }
 
+// Synthesized counters increment with `+|` so updates stay obligation-free,
+// clamp at `u8::MAX` instead of wrapping a report count back to zero, and
+// publish no `crashes Trap` bucket.
 fn enable_machine() -> String {
     let count = Optimization::ALL.len();
     let mut text = format!(

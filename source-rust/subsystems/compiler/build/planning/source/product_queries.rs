@@ -1,5 +1,11 @@
 //! Describe the Product declarations mounted for a paused Build call and bind
 //! each acquired graph to the Product registration that made it visible.
+
+// Support module for `planning::source`: answers paused `TerminalBuildStep::Query`
+// requests by assembling the queried Product syntax on demand, verifying that
+// dependency registrations match the activation's issued requests 1:1, and
+// resolving entry/schema/provider/member queries back to the Build activation.
+
 use super::{PlanningServices, PlanningSource, refusal};
 use crate::build_execution::host::bindings::{BuildProductDescription, BuildProductQuery};
 use crate::build_execution::{BuildDependencySelection, CompileFailure, TerminalBuildActivation};

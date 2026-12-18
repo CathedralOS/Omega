@@ -1,6 +1,12 @@
-//! Project the accepted boundary declarations and checked provider selections.
-//! A package may disclose its public requirement without installing a
-//! realization.
+// Projects accepted boundary service declarations and selected provider plans into
+// canonical policy records. `reviewed_services` joins each published `TerminalModule`
+// service to its unique boundary trait via `PackageDeclarations::service_owners`, and
+// `selected_provider_plans` matches each selected provider plan against active
+// target selections and resolves every method signature and authority reach.
+
+// Only pure-Omega `CheckedAdapter` bindings without method claims are admitted here.
+// Service inheritance and native/foreign bindings (`Import`, `Syscall`, `FunctionField`,
+// `CompilerIntrinsic`) fail closed until their dedicated policy projections are wired.
 
 mod structural_data;
 
@@ -58,6 +64,7 @@ pub(in crate::planning::package_review) fn reviewed_services(
         if !service.parents.is_empty() {
             return Err(unavailable("service inheritance in package review"));
         }
+        // `ServiceId` is 1-based while `service_owners` is a dense 0-based table.
         let owner_raw = declarations
             .service_owners
             .get((service.id.get() - 1) as usize)
@@ -359,6 +366,8 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             let mut parameters = Vec::with_capacity(source_params.len());
             for (index, &param_handle) in source_params.iter().enumerate() {
                 let param = ast.items.state_parameter(param_handle);
+                // Prefer the conformance member's parameter type when present so
+                // concrete specializations on the provider override the trait's abstract type.
                 let preferred_ref = conf_params
                     .and_then(|list| list.get(index))
                     .map(|&handle| ast.items.state_parameter(handle).type_reference)

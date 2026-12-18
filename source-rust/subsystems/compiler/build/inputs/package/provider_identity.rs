@@ -1,4 +1,4 @@
-//! Package provider identity binds the declarations, their package-relative source and the selected arguments.
+// Computes source-ID-normalized domain digests over retained declarations, product applications, and provider selections for `PackageBuildHandoff` identity.
 
 use build_consent::filesystem_authority::observation_codec::push_framed;
 use retained_product_selections::{
@@ -12,6 +12,7 @@ use source_text::SourceId;
 use std::sync::Arc;
 use symbols::SymbolKind;
 
+// Sentinel outside `ProductTarget::code()` used when a provider selection is target-unqualified.
 const UNQUALIFIED_TARGET: u64 = u64::MAX;
 
 fn same_source_ignoring_id(existing: &SourceFile, candidate: &SourceFile) -> bool {
@@ -42,9 +43,9 @@ fn hash_source_identity(source: &SourceFile) -> u64 {
 }
 
 struct SelectionSources {
-    sources: Vec<SourceFile>,
-    // Open-addressed hash index over `sources` (0 = empty, non-zero = 1-based slot).
-    // Populated lazily once `sources.len() > 8`.
+    sources: Vec<SourceFile>, // Interned sources normalized to `SourceId(0)` so local IDs never perturb digests.
+    // Open-addressed hash index over `sources` (0 = empty, non-zero = 1-based slot),
+    // populated lazily once `sources.len() > 8` to avoid hashing small pools.
     buckets: Vec<u32>,
 }
 
@@ -369,6 +370,8 @@ pub(super) fn retained_declarations_digest(anchors: &[&RetainedDeclaration]) -> 
     digest.finish()
 }
 
+// Selects the narrowest domain tag (`v3`/`v4`/`v5`) that covers the row shapes present
+// so older selection sets keep identical digests when newer features are unused.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChoiceEncoding {
     Declarations,

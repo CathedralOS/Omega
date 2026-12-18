@@ -1,4 +1,6 @@
-//! Open the Product dependency named by a declaration query at its issuing occurrence.
+// Resolves declaration-path and file-qualifier queries recorded on
+// `ProductQueryInputs` back to their authoring source's Product imports or
+// successor entry.
 
 use super::{ProductQueryInputs, SourceStorage};
 use diagnostics::Diagnostic;
@@ -10,7 +12,7 @@ use std::path::PathBuf;
 pub(super) struct DeclarationLookup {
     author: SourceFile,
     span: Span,
-    alias: Option<String>,
+    alias: Option<String>, // `Some` for a file-qualified operand; `None` resolves against the successor entry.
 }
 
 impl PartialEq for DeclarationLookup {

@@ -1,11 +1,11 @@
-//! Keep Build consent requests and the work already charged to their source occurrence.
+// Failure outcomes for `evaluation::result`, preserving source-completion accounting and pending Build consent requests.
 use diagnostics::Diagnostic;
 
 #[derive(Debug, Clone)]
 pub enum CompileFailure {
     Diagnostics(Vec<Diagnostic>),
-    /// Actual source invocations ran before preparation, judgment or target
-    /// admission failed. Keep their records alongside the diagnostic cause.
+    // Source invocations ran before preparation, judgment, or target admission
+    // failed, so we keep their accounting receipts beside the diagnostics.
     SourceCompletion {
         diagnostics: Vec<Diagnostic>,
         accounting: source_completion_accounting::SourceCompletionAccounting,
@@ -42,9 +42,9 @@ impl CompileFailure {
         }
     }
 
-    /// Retain work already spent without changing a pending consent request
-    /// into a diagnostic refusal or an execution grant. Shared invocation
-    /// occurrences are joined by the account's existing identity rule.
+    // Attach work already spent without turning a pending consent pause into a
+    // diagnostic refusal or an execution grant; shared invocation occurrences
+    // merge under the account's existing identity rule.
     pub fn with_source_completion_accounting(
         self,
         mut accounting: source_completion_accounting::SourceCompletionAccounting,

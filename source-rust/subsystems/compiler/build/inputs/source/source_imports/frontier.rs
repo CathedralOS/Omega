@@ -1,12 +1,8 @@
-// Source frontier storage (`SourceStorage`, `InstalledSourceRoots`, `SourceRoots`)
-// and `SourceCatalogue` cohort selection.
-//
-// `SourceStorage` assigns exact package and toolchain ownership to every captured
-// source file before the parser stamps `SourceSpan` coordinates (`admit_source`).
-// It supports both reconciled package-graph compilation (`for_package_compilation`)
-// and unbound standalone capture (`for_compilation`), transitioning an unbound
-// `Build` capture to a sealed `Product` owner via `seal_product_owner` or
-// `join_package_inputs` and recreating fresh consumer cohorts via `reselect_current_sources`.
+// Frontier storage (`SourceStorage`, `InstalledSourceRoots`, `SourceRoots`) and
+// `SourceCatalogue` cohort selection for `source_imports`: assigns exact package
+// and toolchain ownership to every captured file before the parser stamps
+// `SourceSpan` coordinates, and transitions unbound Build captures to sealed
+// Product owners or fresh consumer cohorts.
 
 use super::LogicalSourceDiscovery as _;
 use arena::Arena;
@@ -18,6 +14,8 @@ use source_compiler::SourceSyntax;
 use source_compiler::representations::source_inputs::SourceMap;
 use std::path::{Path, PathBuf};
 
+// Byte-level prefix checks below avoid `Path::components()` iteration when both
+// paths are already clean absolute POSIX paths (no `.`, `..`, trailing `/`, or `\`).
 #[cfg(unix)]
 #[inline]
 fn is_clean_posix_path(bytes: &[u8]) -> bool {
@@ -94,13 +92,11 @@ pub(crate) struct SourceStorage {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct RegisteredPackageRoot {
-    pub(crate) root: PathBuf,
-    local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>,
-    pub(crate) identity: Option<PackageKeyIdentity>,
-    /// Files actually selected for Build execution (flat sorted unique list).
-    /// Exclude these from implicit Product discovery.
-    pub(crate) build_files: Vec<PathBuf>,
-    pub(crate) logical_inventory: Option<super::logical::LogicalSourceInventory>,
+    pub(crate) root: PathBuf, // Canonical captured root directory for this package owner.
+    local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>, // Host lineage used to detect nested local packages across mount spellings.
+    pub(crate) identity: Option<PackageKeyIdentity>, // `None` until an anonymous capture is sealed or joined with a named owner.
+    pub(crate) build_files: Vec<PathBuf>, // Flat sorted unique list of files selected for Build execution; excluded from implicit Product discovery.
+    pub(crate) logical_inventory: Option<super::logical::LogicalSourceInventory>, // Cached per-capture operator-family inventory and retained parses.
 }
 
 impl RegisteredPackageRoot {
@@ -1075,6 +1071,8 @@ impl SourceStorage {
         let roots = &mut self.installed_roots.dirs;
         if !roots.iter().any(|(registered, _)| registered == &root) {
             roots.push((root, kind));
+            // Keep deepest paths first so `source_for` matches the most-specific
+            // nested installed root on the first `starts_with` hit.
             roots.sort_by_key(|(dir, _)| std::cmp::Reverse(dir.components().count()));
         }
     }
@@ -1281,7 +1279,7 @@ impl InstalledSourceKind {
 
 #[derive(Clone, Default, record_storage::Record)]
 pub(crate) struct InstalledSourceRoots {
-    dirs: Vec<(PathBuf, InstalledSourceKind)>,
+    dirs: Vec<(PathBuf, InstalledSourceKind)>, // Sorted by descending component depth so deepest root wins.
 }
 
 impl InstalledSourceRoots {
@@ -1301,7 +1299,7 @@ impl InstalledSourceRoots {
 pub(crate) struct SourceRoots {
     pub source_id: source_text::SourceId,
     pub root_items: source_compiler::SourceItems,
-    pub build_imports: Vec<source_compiler::SourceImport>,
+    pub build_imports: Vec<source_compiler::SourceImport>, // Populated only for `DependencyScope::Build` sources; Product sources stay empty.
 }
 
 pub(crate) fn validate_package_source_frontier(

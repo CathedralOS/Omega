@@ -1,4 +1,4 @@
-//! The validated source metadata against which Build filesystem grants can be narrowed.
+// Validated, lexicographically sorted `CanonicalFilesystemMetadataIndex` used to narrow Build filesystem grants against captured source trees.
 
 use crate::source_acquisition::selection::{
     FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT, canonical_filesystem_metadata_path_is_canonical,
@@ -133,7 +133,7 @@ impl std::error::Error for CanonicalFilesystemMetadataIndexError {}
 pub struct CanonicalFilesystemMetadataIndex {
     policy_version: u32,
     source_content_commitment: [u8; 32],
-    rows: Vec<(Vec<u8>, CanonicalFilesystemMetadataRowKind)>,
+    rows: Vec<(Vec<u8>, CanonicalFilesystemMetadataRowKind)>, // Strictly sorted by relative path; index 0 is always root `""` (`Directory`).
 }
 
 impl record_storage::Record for CanonicalFilesystemMetadataIndex {
@@ -281,6 +281,10 @@ impl CanonicalFilesystemMetadataIndex {
             }
             _ => return Err(CanonicalFilesystemMetadataIndexError::MissingRootDirectory),
         }
+        // Because `canonical_rows` is strictly sorted by byte path, every parent
+        // directory is a strict prefix of its children and always appears before
+        // `row_index`. Caching `last_verified_parent` skips repeated binary
+        // searches across sibling entries in the same directory.
         let mut last_verified_parent: Option<&[u8]> = None;
         for (row_index, (path, _)) in canonical_rows.iter().enumerate().skip(1) {
             let Some(separator) = path.iter().rposition(|byte| *byte == b'/') else {

@@ -1,4 +1,4 @@
-//! Required build output obligations, completion receipts, and final custody settlement.
+// Required build output obligations, completion receipts, failure latching, and final custody charging for `filesystem_scope::runtime`.
 
 use super::*;
 
@@ -10,6 +10,8 @@ impl BuildFilesystemRuntime {
         {
             return Err("Build required-output limit exhausted".into());
         }
+        // Reject exact duplicates and ancestor/descendant overlaps so two
+        // required outputs can never collide in the materialized output tree.
         if self.effects.obligations.iter().any(|obligation| {
             obligation.relative_path == path
                 || is_descendant(&obligation.relative_path, path)

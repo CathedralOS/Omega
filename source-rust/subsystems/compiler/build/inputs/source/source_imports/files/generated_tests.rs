@@ -1,3 +1,6 @@
+// Unit tests verifying that Build-generated `.omg` files can import checked base
+// sources (including symlinks) and one another while refusing logical-name collisions.
+
 use super::*;
 use crate::{BuildDeclarationKind, PackageSourceBinding};
 use build_consent::build_output::PackageGeneratedSource;

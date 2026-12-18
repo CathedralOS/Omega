@@ -1,11 +1,21 @@
-/*
-We define the `ProviderPlan` carrier — one value per `(provider type, service
-schema, target)` — unifying checked `satisfies` closures and irreducible
-external leaves (`ProviderBinding`) with structural schema coverage checks and
-canonical SHA-256 commitments (`ProviderPlanDigest`). Construction is free, and
-no author-selected trust field exists on these types; admission and trust
-classification belong to downstream review receipts.
-*/
+// We define the `ProviderPlan` carrier — one value per `(provider type, service
+// schema, target)` — unifying checked `satisfies` closures and irreducible
+// external leaves (`ProviderBinding`) with structural schema coverage checks
+// (`validation.rs`) and canonical domain-separated BLAKE3 commitments
+// (`ProviderPlanDigest` via `digest_encoder.rs`).
+//
+// Each plan carries its own interned `ProviderIdentityTable` so identity
+// equality (`PartialEq`), digest encoding (`encode_identity`), and report
+// fingerprinting (`compute_report_fingerprint`) compare canonical strings
+// rather than table slot indices. Selection custody fields
+// (`provider_declaration`, `row_numeric_realizations`) are deliberately
+// excluded from `identity_digest()` so two owners selecting the same ABI
+// implementation share one plan digest, while `SelectedProviderPlanFacts` binds
+// those custody fields into its closure digest.
+//
+// Scope boundary: construction is free and no author-selected trust field
+// exists on these types; admission and trust classification belong to
+// downstream review receipts.
 
 mod digest_encoder;
 mod evaluated_bindings;
@@ -75,16 +85,16 @@ pub struct ProviderPlanRow {
 pub struct ProviderPlan {
     pub name: String,
     pub provider_type: String,
-    pub provider_application: ProviderIdentityId,
+    pub provider_application: ProviderIdentityId, // Interned in `self.identities`.
     pub provider_type_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
     /// Exact selecting declaration and row-aligned external declarations.
     /// These retain selection custody, not a different ABI meaning: the
     /// semantic plan digest excludes them; the selected-closure digest binds them.
     pub provider_declaration: Option<String>,
-    pub row_numeric_realizations: Vec<Option<String>>,
+    pub row_numeric_realizations: Vec<Option<String>>, // Empty, or 1:1 row-aligned with `self.rows`.
     pub target: String,
     pub schema: ServiceSchema,
-    pub identities: ProviderIdentityTable,
+    pub identities: ProviderIdentityTable, // Owns all `ProviderIdentityId`s in `self.provider_application` and `self.rows`.
     pub rows: Vec<ProviderPlanRow>,
     pub origin_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub origin_package: String,
@@ -310,9 +320,10 @@ impl ProviderPlan {
     fn compute_report_fingerprint(&self) -> u64 {
         use std::fmt::Write as _;
 
-        // Stream directly into FNV-1a instead of materializing an intermediate
-        // report string. The emitted byte sequence matches the legacy rendered
-        // layout byte-for-byte so every retained report identity is unchanged.
+        // @Volatile: stream directly into FNV-1a instead of materializing an
+        // intermediate report string. The emitted byte sequence matches the
+        // legacy rendered layout byte-for-byte so every retained report
+        // identity stays unchanged.
         let mut hash = wire::fnv1a::Fnv1a::new();
         hash.bytes(self.name.as_bytes());
         hash.byte(b'\n');

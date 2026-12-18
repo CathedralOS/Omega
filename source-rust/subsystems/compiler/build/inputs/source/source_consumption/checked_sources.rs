@@ -1,13 +1,4 @@
-// Pre-build (`BuildSourceCustody`) and final checked (`CheckedSourceCustody`) source-consumption custody.
-//
-// `BuildSourceCustody` tracks the frontend's source file count, admitted build
-// execution profile, dependency-generated source custody, and base source-consumption
-// commitment while checking the frozen source view. Once the
-// immutable typed source is retained, `BuildSourceCustody::seal`
-// derives the final `PackageCompilationSubject` and `exact_toolchain_sources`
-// without reopening the host filesystem. `package_build_handoff` exports only the
-// activation's own generated sources (`own_generated_sources`) bound to the
-// compilation's `PackageSourceConsumptionCommitment`.
+// Tracks pre-build (`BuildSourceCustody`) and sealed (`CheckedSourceCustody`) source-consumption custody and mints `PackageBuildHandoff` bundles without reopening the host filesystem.
 
 use super::{
     PackageCompilationSubject, PackageSourceConsumptionCommitment,
@@ -19,12 +10,12 @@ use diagnostics::Diagnostic;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildSourceCustody {
     pub source_file_count: usize,
-    pub build_execution_profile: Option<target::TargetProfile>,
+    pub build_execution_profile: Option<target::TargetProfile>, // Host profile under which Build ran, if any.
     pub generated_source_custody: Vec<(
         source_text::SourceId,
         build_consent::build_output::PackageGeneratedSource,
-    )>,
-    pub base_source_consumption_commitment: Option<PackageSourceConsumptionCommitment>,
+    )>, // Dependency- and root-generated files admitted into the checked view.
+    pub base_source_consumption_commitment: Option<PackageSourceConsumptionCommitment>, // Pre-extension commitment captured before generated files.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,10 +25,10 @@ enum CheckedSourceOwner {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSourceCustody {
-    owner: CheckedSourceOwner,
+    owner: CheckedSourceOwner, // Binds this sealed custody record to one exact source-free owner token.
     build: BuildSourceCustody,
     package_purpose: Option<crate::build_declarations::DependencyPurpose>,
-    package_subject: Option<PackageCompilationSubject>,
+    package_subject: Option<PackageCompilationSubject>, // `Some` for package-aware compilations; `None` for standalone runs.
     exact_toolchain_sources: Vec<(source_text::SourceId, [u8; 32])>,
     // These are the consumer-scoped decisions supplied to this compilation,
     // not nominations reconstructed from names after checking. Retaining them

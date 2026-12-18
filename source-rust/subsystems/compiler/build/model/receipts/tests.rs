@@ -1,4 +1,5 @@
-//! Construction, identity and storage of a completed Build evaluation.
+// We test `NativeBuildEvaluation` construction, record-storage round-trips,
+// usage validation on decode, and `identity_digest` sensitivity to preparations.
 use super::{DependencyPreparations, NativeBuildEvaluation};
 use semantic_vocabulary::PackageKeyIdentity;
 use std::sync::Arc;

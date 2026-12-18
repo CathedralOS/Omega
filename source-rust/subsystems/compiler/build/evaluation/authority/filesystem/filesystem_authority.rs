@@ -1,4 +1,14 @@
-//! Build filesystem grants, operation evidence and staging sponsorship.
+// We define the Build filesystem authority vocabulary: the 50-op
+// `FilesystemHostOperation` tag table, grant roots and host stat layouts
+// (`grants`), canonical metadata narrowing (`metadata`), append-and-seal
+// staging accounting (`staging`), length-framed identity encoding
+// (`observation_codec`), and `BuildOutputObligation` / `BuildOutputReceipt`
+// lifecycle records.
+//
+// Scope boundary: this module owns the authority types, operation tags, and
+// staging invariants only; it does not bind interpreter imports or dispatch
+// guest filesystem calls.
+
 #![forbid(unsafe_code)]
 
 pub(crate) use ::wire::codec_bytes;
@@ -16,6 +26,8 @@ pub use grants::*;
 pub use metadata::*;
 pub use staging::*;
 
+// @Volatile: bump this version whenever `FilesystemHostOperation` tags or
+// operand/result shapes change so persisted attempt evidence stays consistent.
 pub const FILESYSTEM_OPERATION_ATTEMPT_SCHEMA_VERSION: u32 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

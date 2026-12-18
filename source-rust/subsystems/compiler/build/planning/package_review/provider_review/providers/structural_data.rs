@@ -1,5 +1,4 @@
-//! Reconcile a structural boundary value with its reviewed data declaration.
-//! That declaration carries ownership and the domains written on its fields.
+// Verifies that a published structural boundary type or borrow retains its declared visibility, supply mode, and multiplicity.
 #[cfg(test)]
 use semantic_vocabulary::{PackageKeyIdentity, StructuralTypeId};
 #[cfg(test)]
@@ -11,7 +10,7 @@ use terminal_psi::{StructuralMultiplicity, StructuralTypeShape};
 #[cfg(test)]
 pub(super) struct SourceFreeStructuralDataSummary {
     pub is_public: bool,
-    pub owner_package: Option<PackageKeyIdentity>,
+    pub owner_package: Option<PackageKeyIdentity>, // Required to match `private_owner` when `!is_public`.
     pub supply_mode: language_core::DataSupplyMode,
     pub multiplicity: language_core::Multiplicity,
 }
@@ -86,6 +85,7 @@ fn reference_result_multiplicity_matches(
     };
     actual_access == expected_access
         && declaration_multiplicity == result_multiplicity
+        // Mutable and write-only borrows cannot be duplicated (affine); shared borrows are freely copyable.
         && match actual_access {
             terminal_psi::StructuralAccess::MutableBorrow
             | terminal_psi::StructuralAccess::WriteOnlyBorrow => {

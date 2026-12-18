@@ -1,8 +1,5 @@
-// Normalized restricted build-host requests (`RestrictedBuildRequest`,
-// `RestrictedBuildOperation`, `RestrictedBuildGrant`, `RestrictedBuildBounds`,
-// `RestrictedBuildGrants`) projected from `BuildMachineFilesystemScope` before
-// execution. Reports logical grant roots, captured inventories, and sponsor
-// limits in package vocabulary without exposing physical host paths or live
+// Projects `BuildMachineFilesystemScope` into normalized `RestrictedBuildRequest`
+// records in package vocabulary without exposing physical host paths or live
 // capabilities.
 
 use super::{BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY, BuildMachineFilesystemScope};
@@ -55,6 +52,8 @@ impl BuildMachineFilesystemScope {
         artifact_only: bool,
         filesystem: &BuildMachineFilesystemAccess,
     ) -> Vec<RestrictedBuildRequest> {
+        // Private snapshot executions stay entirely inside compiler-owned
+        // custody, so they need no external restricted-build grant.
         if self.is_private_snapshot_execution(filesystem) {
             return Vec::new();
         }
@@ -104,6 +103,8 @@ impl BuildMachineFilesystemScope {
             )
         };
         let mut read_grants: Vec<_> = read_roots.iter().map(&grant).collect();
+        // `CapturedScoped` holds its captured source tree separately from
+        // `grants.read_roots`, so project it as an explicit `SourceInventory` read grant.
         if let BuildMachineFilesystemAccess::CapturedScoped { source, .. } = filesystem {
             read_grants.push(RestrictedBuildGrant::from_retained(
                 RestrictedBuildGrantRoot::SourceInventory,

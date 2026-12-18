@@ -1,4 +1,4 @@
-//! Check an opened Product once and retain each requested target's own result.
+// Checks an opened Product across requested deployments (plus bound unrequested targets with physical contracts) and retains per-target results and native programs.
 use super::ProductStage;
 use super::outgoing_operations::{
     CheckedEntry, CheckedEntryOutgoingOperations, query_checked_entry,
@@ -11,16 +11,16 @@ use worker_budget::prelude::*;
 /// A single source judgment, the Build rows checked for every output, and each
 /// requested deployment's own provider and entry result.
 pub struct CheckedProduct {
-    source_advisories: Vec<Diagnostic>,
-    unrequested_rows: Result<Vec<Diagnostic>, Vec<Diagnostic>>,
+    source_advisories: Vec<Diagnostic>, // Captured from partition 0 so shared advisories are reported once.
+    unrequested_rows: Result<Vec<Diagnostic>, Vec<Diagnostic>>, // Advisories or refusal from bound targets outside `requested`.
     deployments: Vec<CheckedDeployment>,
-    published_psi: Option<source_compiler::PublishedPsi>,
+    published_psi: Option<source_compiler::PublishedPsi>, // Retained only when all checked targets share one source partition.
 }
 
 struct CheckedDeployment {
     target: TargetProfile,
     result: Result<Vec<Diagnostic>, Vec<Diagnostic>>,
-    program: Option<compiler::NativeProgram>,
+    program: Option<compiler::NativeProgram>, // Present for requested deployments that required target checking.
 }
 
 impl CheckedProduct {
@@ -366,6 +366,9 @@ impl ProductStage<'_> {
                             }))
                         },
                     )?;
+                    // Only accept the side-table result when every target in the partition
+                    // succeeded; any target error falls through to the legacy path so
+                    // diagnostics stay consistent with the reference pipeline.
                     if prepared.iter().all(|(_, _, _, result)| result.is_ok()) {
                         if let (Some(target_usage), Some(observed)) =
                             (declaration_usage.as_deref_mut(), observed_usage)

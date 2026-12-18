@@ -1,5 +1,8 @@
 //! Host service roles and their persisted tags.
 
+// Support module for `providers::acceptance`: enumerates the host-accepted
+// semantic binding roles and maps them to stable persisted byte tags.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum AcceptedSemanticBindingRole {
     /// Accepted terminal input and output operations.
@@ -13,6 +16,8 @@ pub enum AcceptedSemanticBindingRole {
 }
 
 impl AcceptedSemanticBindingRole {
+    // @Volatile: persisted in package locks and prepared dependency identities;
+    // never renumber existing tags (pinned by `reviewed_binding_roles_keep_their_persisted_tags`).
     /// Package locks and prepared dependency identities bind this role tag.
     pub const fn canonical_tag(self) -> u8 {
         match self {

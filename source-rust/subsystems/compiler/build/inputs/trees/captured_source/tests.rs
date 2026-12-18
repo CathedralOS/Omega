@@ -1,5 +1,5 @@
-// Unit tests for `CapturedBuildSourceInput` subset verification and canonical
-// entry ordering.
+// Unit tests for `CapturedBuildSourceInput` subset verification, canonical entry
+// ordering, non-following snapshot reads, and sibling-prefix directory listing.
 
 use super::{
     CanonicalFilesystemMetadataIndex, CanonicalFilesystemMetadataRowKind, CapturedBuildSourceInput,

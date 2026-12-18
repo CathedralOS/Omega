@@ -1,4 +1,4 @@
-//! A preparing Build has its own checked program, source address and host observations.
+// Extracts per-stage preparation records (source address, host observations, and service reach) from executed preparing Builds.
 use super::declarations::unavailable;
 use crate::build_evaluation_result::{ComputedBuildConfig, ExecutedBuildEntry};
 use diagnostics::Diagnostic;
@@ -9,12 +9,12 @@ use terminal_psi::TerminalModule;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedPreparation {
-    pub file: String,
+    pub file: String, // Logical filename of the preparing Build declaration.
     pub callable: String,
-    pub successor: BuildEntryPath,
+    pub successor: BuildEntryPath, // Next Build entry selected by this preparation stage.
     pub observation: BuildObservationSummary,
     pub concrete_reach: Vec<String>,
-    pub installation_reach: Vec<(String, Vec<String>)>,
+    pub installation_reach: Vec<(String, Vec<String>)>, // (requirement identity, upper-bound service identities).
 }
 
 impl crate::PlannedProduct {
@@ -90,6 +90,8 @@ pub(super) fn checked_program<'a>(
     stage: &'a ComputedBuildConfig,
     selected: &ExecutedBuildEntry,
 ) -> Result<(&'a TerminalModule, MachineId), Vec<Diagnostic>> {
+    // `accepted_builds` appends each evaluated stage in order, so the last entry is
+    // the published program actually executed for `stage`.
     let code = stage
         .accepted_builds
         .last()

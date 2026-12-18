@@ -1,9 +1,4 @@
-// Capability-relative verification of an existing `<build_dir>/completed/<hex>`
-// directory before reusing its published completed-output set. Uses
-// `open_dir_nofollow` and `FollowSymlinks::No` to prevent symlink substitution,
-// rejects hard-link aliases (`nlink != 1`), and compares `manifest.bin` plus
-// every file's mode, length, bytes, and before/after device/inode/timestamp
-// identity against the authoritative `BuildStagedOutputTree`.
+// Capability-relative byte-for-byte and metadata verification of an existing `<build_dir>/completed/<hex>` directory before reuse in `completed_outputs`.
 
 use crate::build_execution::message;
 use build_consent::build_output::{BuildStagedOutputEntryKind, BuildStagedOutputTree};
@@ -26,10 +21,12 @@ enum ExpectedEntry<'tree> {
 }
 
 struct ExpectedEntryTable<'tree> {
-    entries: Vec<(Vec<u8>, Option<ExpectedEntry<'tree>>)>,
+    entries: Vec<(Vec<u8>, Option<ExpectedEntry<'tree>>)>, // Sorted unique relative paths; `None` once matched on disk.
 }
 
 impl<'tree> ExpectedEntryTable<'tree> {
+    // Fast-path skips sorting when the caller already passed strictly ascending
+    // keys; otherwise sorts and deduplicates in place with last-write-wins.
     fn from_entries(mut entries: Vec<(Vec<u8>, Option<ExpectedEntry<'tree>>)>) -> Self {
         if !entries
             .windows(2)
@@ -252,6 +249,9 @@ fn verify_file(
     require_same(&initial, &message(directory.symlink_metadata(name))?)
 }
 
+// Re-check device/inode (or Windows volume serial + file index), ctime, size,
+// permissions, and mtime before and after reading so concurrent swaps or
+// in-place edits during verification fail closed.
 fn require_same(initial: &CapabilityMetadata, observed: &CapabilityMetadata) -> Result<(), String> {
     #[cfg(not(windows))]
     let identity_matches = initial.dev() == observed.dev() && initial.ino() == observed.ino();

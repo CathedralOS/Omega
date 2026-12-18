@@ -1,5 +1,27 @@
-//! Bind the reviewed program image before a Build runs. A launch receives
-//! only copied inputs and returns observations for its requested output paths.
+// Confined execution of reviewed external programs during a Build.
+//
+// Before a Build runs, we read the approved executable image into memory
+// (`ReviewedProgram::capture`) and hold it in an `Arc<[u8]>`. Binding the bytes
+// upfront closes the TOCTOU window: replacing or unlinking the original path
+// after review cannot change the binary a later activation executes. Each
+// `run` call stages only the declared read-only input files into a private
+// scratch directory, executes the pinned image under a wall-clock timeout and
+// resource ceiling, and reads back only the requested output paths.
+//
+// On Linux, `run` spawns a helper invocation of the host binary with the
+// `--omega-private-program-worker` flag so `linux::supervise` can set up a
+// private PID/mount namespace and seccomp filter before exec; the CLI must
+// call `run_worker_if_requested` before spawning compiler worker threads. On
+// Windows, `windows::run` stages the image into a temporary directory and runs
+// it inside a Job Object via `bounded_process`.
+//
+// Scope boundary: only Linux (static ELF executables) and Windows (native PE
+// executables) are supported. Other hosts fail closed at both `capture` and
+// `require_host` rather than running unconfined processes.
+//
+// Provenance: end-to-end confinement tests (image rebinding, signal/abort
+// handling, timeout, and descendant reaping) live in `tests/confined.rs`.
+
 use bounded_process::PrivateFilesystemFiles;
 use std::{
     fs::File,
@@ -15,11 +37,11 @@ mod linux;
 #[cfg(windows)]
 mod windows;
 
-const PRIVATE_BYTES: usize = 64 << 20;
+const PRIVATE_BYTES: usize = 64 << 20; // 64 MiB cap shared across image capture, staged inputs, and collected outputs.
 const WORKER: &str = "--omega-private-program-worker";
 
 #[derive(Clone, Debug)]
-pub struct ReviewedProgram(Arc<[u8]>);
+pub struct ReviewedProgram(Arc<[u8]>); // Immutable executable image captured at review time.
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RunStatus {
@@ -31,7 +53,7 @@ pub enum RunStatus {
 
 pub struct RunOutput {
     pub status: RunStatus,
-    pub outputs: Vec<Option<Vec<u8>>>,
+    pub outputs: Vec<Option<Vec<u8>>>, // Positional match with `files.outputs`; `None` when the file was not created.
 }
 
 impl ReviewedProgram {
@@ -84,6 +106,7 @@ impl ReviewedProgram {
         }
     }
 
+    // @Cleanup: name says `image_sha256` for historical callers, but the digest is BLAKE3.
     pub fn image_sha256(&self) -> [u8; 32] {
         wire::crypto::blake3::hash(&self.0).into()
     }

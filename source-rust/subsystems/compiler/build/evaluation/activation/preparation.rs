@@ -1,19 +1,4 @@
-/*
-Prepare an `AdmittedBuildProgram` for Terminal execution and settle its
-normal-return `ComputedBuildConfig` (`PreparedBuildExecution`).
-
-`PreparedBuildExecution::prepare` takes the one invocation-scoped program whose
-source and provider selections were admitted by `admit_build_program` and opens a
-`100,000`-work `EvaluationInvocationAccount` under the caller's
-`BuildEvaluationSponsor` (or a standalone per-invocation sponsor with Terminal
-measurement identity if none was supplied).
-
-`host` issues a single `TerminalBuildHost` (`host_issued` guard) so a dropped or
-failed activation cannot be restarted, and `complete` verifies that `ReturnedBuild`
-carries this exact invocation's `custody_identity`, confirms that any issued
-dependency requests were joined by the coordinator (`source_join`), settles
-filesystem observations and build logs, and assembles `ComputedBuildConfig`.
-*/
+// Opens a single-use `PreparedBuildExecution` with its invocation work account and freezes `ReturnedBuild` into `ComputedBuildConfig`.
 
 use crate::build_execution::{BuildConfig, ComputedBuildConfig, ReturnedBuild};
 use build_model::accounting::BuildEvaluationSponsor;
@@ -32,10 +17,10 @@ pub struct PreparedBuildExecution {
     accepted: super::AcceptedBuildOwner,
     providers:
         Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
-    account: build_model::accounting::EvaluationInvocationAccount,
+    account: build_model::accounting::EvaluationInvocationAccount, // 100,000-work invocation account; must match `ReturnedBuild.account` on completion.
     machine: super::HostBuildMachine,
     filesystem_scope: package_compilation::BuildMachineFilesystemScope,
-    host_issued: bool,
+    host_issued: bool, // One-shot guard so a dropped or failed activation cannot restart.
     default_source: bool,
     default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
     execution_profile: Option<target::TargetProfile>,
@@ -483,6 +468,9 @@ fn validate_native_exports(
         );
     }
 
+    // Up to 8 exports, a linear scan over a stack array avoids heap allocations;
+    // larger export tables switch to sorted tail-first vectors (sorted input
+    // hits the tail check in O(1) without shifting).
     const SMALL_EXPORT_LIMIT: usize = 8;
     let use_sorted_tables = exports.len() > SMALL_EXPORT_LIMIT;
     let mut seen_small: [(ProductTarget, Option<&[u8]>, Option<u16>); SMALL_EXPORT_LIMIT] =

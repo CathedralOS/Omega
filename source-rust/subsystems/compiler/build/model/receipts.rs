@@ -1,7 +1,21 @@
-//! Completed evaluation records that source settlement and native planning read.
-//!
-//! A record identifies the accepted code, observations and actual invocation
-//! charges. It carries no package resolver, source tree or execution capability.
+// Completed Build evaluation receipts read by source settlement and native
+// planning.
+//
+// We capture the accepted Terminal Psi program identity, observed dependency
+// preparations, path-independent observation digest, and actual invocation usage
+// counters in `NativeBuildEvaluation`, and pair it with resolved binding metadata
+// in `NativeBindingMaterialization`. `identity_digest` hashes the code identity,
+// dependency preparations, invocation-local counters, and observation digest under
+// `omega.native-build-evaluation.v3\0`.
+
+// Receipts carry no package resolver, source tree, symbol table handle, or
+// execution capability. `identity_digest` deliberately excludes aggregate sponsor
+// ceilings and session peaks so concurrent package billing cannot perturb a
+// provider's semantic identity.
+
+// Unit tests for encoding, usage validation, and identity sensitivity live in
+// `receipts/tests.rs`.
+
 mod dependencies;
 #[cfg(test)]
 mod tests;
@@ -9,18 +23,12 @@ pub use dependencies::DependencyPreparations;
 use record_storage::Record;
 use std::sync::Arc;
 
-// Completed Terminal Psi evaluation custody (`NativeBuildEvaluation`) for
-// native Build bindings. The measurement is the Terminal Psi identity, and
-// the path-independent `BuildObservationSummary` digest is committed alongside
-// the invocation's own usage counters (excluding aggregate sponsorship so
-// concurrent package billing cannot perturb the provider's semantic identity).
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeBuildEvaluation {
-    pub terminal_code: psi_program_identity::TerminalPsiIdentity,
-    pub usage: crate::contracts::BuildEvaluationUsage,
-    pub observation_digest: [u8; 32],
-    pub dependency_preparations: Arc<DependencyPreparations>,
+    pub terminal_code: psi_program_identity::TerminalPsiIdentity, // Exact checked Terminal Psi program executed.
+    pub usage: crate::contracts::BuildEvaluationUsage, // Validated on construction and deserialization.
+    pub observation_digest: [u8; 32], // Path-independent digest of `BuildObservationSummary`.
+    pub dependency_preparations: Arc<DependencyPreparations>, // Ordered dependency preparations observed during the run.
 }
 
 impl NativeBuildEvaluation {
@@ -47,6 +55,8 @@ impl NativeBuildEvaluation {
     }
 
     pub fn identity_digest(&self) -> [u8; 32] {
+        // @Volatile: changing the domain tag or field order below invalidates
+        // cached native Build evaluation identities.
         let mut digest =
             wire::digest_encoder::DomainDigestEncoder::new(b"omega.native-build-evaluation.v3\0");
         self.dependency_preparations.write_identity(&mut digest);
@@ -78,7 +88,8 @@ impl NativeBuildEvaluation {
     }
 }
 
-// The fixed tag distinguishes this layout before any variable-length fields.
+// @Volatile: fixed wire tag distinguishing this receipt layout before variable
+// fields; bump alongside `Record` encode/decode layout changes.
 const EVALUATION_RECORD_TAG: u32 = u32::from_le_bytes(*b"BER3");
 
 impl Record for NativeBuildEvaluation {

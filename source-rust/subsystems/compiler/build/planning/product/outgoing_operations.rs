@@ -1,12 +1,4 @@
-//! Read-only, in-memory query for outgoing boundary operations and authority
-//! reachable from one entry of a checked Product.
-//!
-//! The query runs directly on the checked Terminal Psi module and settled
-//! native realization proposal without re-running Build or emitting on-disk
-//! reports. It starts from the single requested entry, follows checked calls
-//! through helpers, callbacks, cleanup and fixed local providers, accounts for
-//! replacement contracts on replaceable providers, and records assumptions and
-//! coverage gaps for opaque or unresolved calls.
+// Computes a read-only, in-memory upper bound of outgoing boundary operations, service authorities, hardware accesses, assumptions, and coverage gaps reachable from one entry of a checked Product.
 
 use build_providers::plans::{
     EvaluatedNativeBinding, ProviderBinding, ProviderPlan, ProviderPlanDigest, ProviderPlanRow,
@@ -130,7 +122,7 @@ impl CheckedEntryOutgoingOperations {
 
 /// Flat table indexed by dense `BoundaryMachineId` values.
 struct BoundaryTable<T> {
-    slots: Vec<Option<T>>,
+    slots: Vec<Option<T>>, // Indexed directly by `BoundaryMachineId::get()`; grows on demand.
 }
 
 impl<T> BoundaryTable<T> {
@@ -194,6 +186,8 @@ pub(super) fn query_checked_entry(
         .max()
         .unwrap_or(0);
 
+    // Iterate in reverse before sorting and deduping so the last declaration wins
+    // if two boundary declarations share an identity string.
     let mut boundary_by_identity: Vec<(&str, BoundaryMachineId)> = module
         .interfaces
         .boundary_machines
@@ -281,6 +275,9 @@ pub(super) fn query_checked_entry(
             by_boundary
         };
     for adapter in checked_adapters {
+        // Independent component imports are replaceable at deployment time, so skip
+        // registering their currently installed body as a fixed local adapter; they
+        // must be bounded by their replacement contract ceiling instead.
         if lookup_sorted_by(&imported_by_digest, |&(digest, _)| {
             digest.cmp(&adapter.provider_plan_digest)
         })
@@ -1043,6 +1040,7 @@ fn collect_service_with_parents(module: &TerminalModule, id: ServiceId, out: &mu
     if root_decl.parents.is_empty() {
         return;
     }
+    // Fast path for the common 1-hop parent chain so we avoid allocating `stack` and `visited`.
     if let [parent] = root_decl.parents.as_slice() {
         if *parent == id {
             return;

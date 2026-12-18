@@ -1,5 +1,4 @@
-//! Preserve authored predicates with the same binders as the reviewed signature.
-//! A field is always looked up on the subject declaration, never by global name.
+// Projects authored domain facts, data invariants, and callable contract clauses into review predicates using the signature's own binders.
 use super::declarations::unavailable;
 use diagnostics::Diagnostic;
 use numeric_literals::LandedIntegerType;
@@ -27,13 +26,13 @@ enum Scope<'a> {
         &'a DataDefinition,
         syntax_trees::item::ItemHandle,
         &'a SourceMap,
-    ),
-    Domain(&'a DomainDefinition, &'a SourceMap),
+    ), // `self` and unqualified fields resolve against this data item's own members.
+    Domain(&'a DomainDefinition, &'a SourceMap), // `self` resolves to the domain's target type.
     Callable(
         &'a State,
         PackageReviewContractKind,
         &'a SourceMap,
-        Option<&'a str>,
+        Option<&'a str>, // Some(owner) for public callables; rejects private domains/callees in public contracts.
     ),
 }
 
@@ -431,6 +430,8 @@ impl Scope<'_> {
             };
             Ok((Expression::Float(value), OperandType::Float(format)))
         };
+        // Evaluate the non-literal side first when the left operand is an unsuffixed
+        // float literal so we can infer its f32/f64 width from the peer operand.
         let (left, right) = if matches!(
             syntax.ast.expressions.expression(binary.left),
             ExpressionNode::Float(_)
@@ -1220,7 +1221,7 @@ enum OperandType {
     Float(numeric_literals::FloatFormat),
     Address,
     Integer(LandedIntegerType),
-    Literal(i128),
+    Literal(i128), // Unsuffixed integer literal; joins a peer carrier if representable.
     Boolean,
 }
 

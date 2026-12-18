@@ -1,12 +1,4 @@
-// Initial `BuildPlan` value construction under its admitted vocabulary.
-//
-// Populates the interpreter's starting `BuildPlan` struct with baseline defaults
-// (`x86_deployment_features = Baseline`, `subsystem = Console`),
-// optional `identifier` bytes, zeroed `optimizations` counters, compiler-issued
-// private facet markers (`$OmegaBuildLogFacet`, `$OmegaBuildDeclarationsFacet`),
-// an enabled `tests` facet, empty `elf_interpreter` rows for each ELF target
-// profile, and filesystem grant roots (`$OmegaBuildSourceRoot`,
-// `$OmegaBuildOutputRoot`).
+// Constructs the interpreter's starting `BuildPlan` value under its admitted optional facets for `build_value`.
 
 use super::BuildValueAdmission;
 use build_model::values::BuildTimeValue;

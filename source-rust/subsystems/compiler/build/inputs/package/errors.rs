@@ -1,6 +1,6 @@
-// Structured errors (`PackageCompilationInputError`) raised when constructing
-// `PackageCompilationInputs` or attaching build handoffs, semantic bindings,
-// dependency acquisitions, and independent component descriptions.
+// Structured validation errors (`PackageCompilationInputError`) raised when
+// constructing `PackageCompilationInputs` or attaching dependency handoffs,
+// semantic bindings, and independent component descriptions.
 
 use super::display_identity;
 use crate::build_declarations::DependencyPurpose;

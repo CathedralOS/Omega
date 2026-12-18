@@ -1,7 +1,5 @@
-//! Program launch permissions, launch tables, and forwarded files for Builds.
-//!
-//! Each grant maps a Build logical path (such as `"/tools/packer"`) to a
-//! captured executable, its readable/writable paths, and a timeout.
+// Program launch permissions, sorted launch tables, logical path remapping,
+// and forwarded file views for Builds.
 use std::{
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -93,8 +91,8 @@ fn valid_logical_segments(tail: &str) -> bool {
 /// Program-launch settings for a root or child Build.
 #[derive(Clone, Debug, Default)]
 pub struct BuildProgramInvocation {
-    pub allow: bool,
-    pub worker: Option<PathBuf>,
+    pub allow: bool, // Must be true before `pin_bindings` will admit CLI bindings.
+    pub worker: Option<PathBuf>, // Optional helper worker binary path for isolated launches.
     /// Unpinned CLI bindings, resolved into `table` before the Build runs.
     pub bindings: Vec<BuildProgramBinding>,
     /// Pinned launch table from an embedding host or parent Build.
@@ -123,9 +121,9 @@ impl BuildProgramInvocation {
 /// Pinned executable permission mapped to a logical path.
 #[derive(Clone, Debug)]
 pub struct ProgramGrant {
-    pub image: build_program_launch::ReviewedProgram,
-    pub meaning: build_consent::RestrictedProgramLaunch,
-    pub files: Option<Arc<ForwardedProgramFiles>>,
+    pub image: build_program_launch::ReviewedProgram, // Captured executable bytes and verified digest.
+    pub meaning: build_consent::RestrictedProgramLaunch, // Logical path, SHA-256, canonical read/write lists, and timeout.
+    pub files: Option<Arc<ForwardedProgramFiles>>, // Present when a parent Build forwards staged inputs/outputs to a child.
 }
 
 impl ProgramGrant {
@@ -200,7 +198,7 @@ impl ProgramGrant {
 /// Map of logical paths to pinned program grants for one Build.
 #[derive(Clone, Debug, Default)]
 pub struct ProgramLaunchTable {
-    grants: Vec<ProgramGrant>,
+    grants: Vec<ProgramGrant>, // Kept strictly sorted by `logical_path` with no duplicates.
 }
 
 impl ProgramLaunchTable {
@@ -294,6 +292,8 @@ impl ProgramLaunchTable {
     }
 }
 
+// Check endpoints before binary-searching the interior so small tables and
+// monotonic appends avoid extra mid-point probes.
 fn lookup_sorted_by<T>(
     slice: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,
@@ -356,7 +356,7 @@ fn search_sorted_by<T>(
 /// Contiguous range-indexed storage for a list of byte-encoded logical paths.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProgramPathPool {
-    bytes: Vec<u8>,
+    bytes: Vec<u8>, // Packed path bytes without delimiters; sliced via `ends`.
     /// Cumulative end offset in `bytes` for each stored path.
     ends: Vec<usize>,
 }
@@ -449,9 +449,9 @@ impl ProgramOutputBacking {
 }
 
 pub struct ForwardedProgramFiles {
-    pub initial: Vec<(Vec<u8>, Arc<[u8]>)>,
-    pub output: Option<ProgramOutputBacking>,
-    pub storage: build_model::accounting::EvaluationStorageLease,
+    pub initial: Vec<(Vec<u8>, Arc<[u8]>)>, // `(relative_path, bytes)` pre-populated for the launched program.
+    pub output: Option<ProgramOutputBacking>, // Optional sink collecting declared output files back into parent staging.
+    pub storage: build_model::accounting::EvaluationStorageLease, // Storage budget lease shared with the parent activation.
 }
 
 impl std::fmt::Debug for ForwardedProgramFiles {

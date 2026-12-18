@@ -1,11 +1,6 @@
-// Canonical relative path and symlink-target validation shared by physical
-// capture and host materialization.
-//
-// Every component must be UTF-8, free of control characters, Windows separator /
-// wildcard characters (`\`, `:`, `*`, `?`, `"`, `<`, `>`, `|`), trailing dots or
-// spaces, and reserved DOS device stems (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`,
-// `LPT1..9`, `CONIN$`, `CONOUT$`). Symlink targets must stay relative and never
-// traverse above the Output root.
+// We validate canonical relative paths, portable filename components, and
+// root-confined relative symlink targets for physical capture and host
+// materialization.
 
 use crate::build_output::staged_output_tree::{MAX_STAGED_OUTPUT_PATH_BYTES, diagnostics};
 use diagnostics::Diagnostic;
@@ -58,6 +53,8 @@ pub(crate) fn validate_canonical_symlink_target(
             diagnostic_path.display()
         )));
     }
+    // Start at the link's parent directory depth (slash count) so any `..` at
+    // depth 0 proves the target traverses above the Output root.
     let mut resolved_depth = link_relative_path
         .iter()
         .filter(|&&byte| byte == b'/')
@@ -106,6 +103,8 @@ pub(crate) fn validate_portable_component(
             diagnostic_path.display()
         )));
     }
+    // Windows reserves DOS device names regardless of extension (e.g. `NUL.txt`),
+    // so we check the stem before the first dot.
     let stem = component
         .split(|byte| *byte == b'.')
         .next()

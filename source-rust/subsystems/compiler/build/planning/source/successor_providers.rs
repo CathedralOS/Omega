@@ -1,4 +1,9 @@
 //! Resolve the executed provider choices where the preparing Build can name its product.
+
+// Support module for `planning::source`: assembles the returned successor's
+// source graph and remaps interpreter-targeted provider selection events from
+// the preparing Build's `query_authors` into the successor's rejoined `SourceMap`.
+
 use super::{PlanningSource, refusal};
 use crate::build_execution::{CompileFailure, EvaluatedBuild};
 use package_compilation::build_declarations::BuildEntryPath;
@@ -118,6 +123,9 @@ impl PlanningSource {
                 }
             }
         }
+        // @Incomplete: provider selection resolution on the side-table path is
+        // not yet wired here; we currently validate/remap spans and return empty
+        // `InterpretedProviderSelections` alongside `completed`.
         {
             let _ = (
                 assembled,

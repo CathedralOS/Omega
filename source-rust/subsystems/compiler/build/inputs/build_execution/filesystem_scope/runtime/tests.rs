@@ -1,3 +1,5 @@
+// Unit tests verifying captured source reads, handle offsets, delegated staging budgets, private writes, and output custody receipts for `filesystem_scope::runtime`.
+
 use super::*;
 use build_consent::build_output::{CapturedBuildSourceInput, CapturedSourceEntry};
 use build_consent::filesystem_authority::{

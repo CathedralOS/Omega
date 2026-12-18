@@ -1,12 +1,12 @@
-//! Resolve absolute guest paths against this activation’s directory grants.
+// Resolves absolute guest paths against caller-issued `BuildDirectoryMappings` with access checking and errno translation for `filesystem_scope::runtime`.
 use super::super::runtime_directory::BuildDirectory;
 use super::*;
 
 pub(super) struct MappedFile<'path> {
-    pub ordinal: usize,
+    pub ordinal: usize, // Attempt index opened in `effects.attempts`.
     pub directory: BuildDirectory,
-    pub suffix: &'path [u8],
-    pub guest_relative: &'path [u8],
+    pub suffix: &'path [u8], // Path relative to the matched mount root.
+    pub guest_relative: &'path [u8], // Leading-slash-stripped guest path recorded in observations.
 }
 
 impl BuildFilesystemRuntime {

@@ -1,5 +1,4 @@
-//! Authenticate a public, memberless representation witness against the
-//! resolved bundled trait. Selection and physical demand remain separate.
+// Authenticates public, memberless representation witnesses against the bundled representation trait without coupling them to provider selection.
 use super::{
     callables,
     declarations::{nominal_identity_from_parts, unavailable},
@@ -120,6 +119,8 @@ pub(super) fn candidate(
                 lifetime_arguments,
                 ..
             } => {
+                // Only the underlying `CheckedShape` carrier may be a generic instantiation;
+                // the exposed `BoundaryOpaque` subject must be a closed nominal type.
                 expected == language_core::DataSupplyMode::CheckedShape
                     && lifetime_arguments.is_empty()
                     && ast.type_references.type_reference_handles(*arguments).len()

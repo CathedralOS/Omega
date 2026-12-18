@@ -1,13 +1,7 @@
-// Drift-checked canonical `Source` file reading (`read_canonical_source_file`) and hashing (`hash_canonical_source_file`).
-//
-// Both retained-byte capture and metadata-only hashing read files in 64 KiB chunks
-// (`read_canonical_file_chunks`) while comparing `initial_metadata` (before open),
-// `opened_metadata` (on the open handle before reading), `completed_metadata` (on
-// the handle after EOF), and `final_metadata` (`symlink_metadata` on the path after
-// reading). Comparing file length, permissions, modification time, and platform
-// inode/device or creation-time/attribute metadata across all four points detects
-// concurrent file substitution or in-place mutation before any bytes or digests are
-// published.
+// Drift-checked canonical file reader (`read_canonical_source_file`) and BLAKE3
+// hasher (`hash_canonical_source_file`) for `source_snapshot`: streams files in
+// 64 KiB chunks while checking metadata across four points to catch concurrent
+// substitution or in-place mutation before bytes or digests are published.
 
 use std::fs::{File, Metadata};
 use std::io::Read;
@@ -51,6 +45,10 @@ pub(super) fn read_canonical_file_chunks(
             path.display()
         )
     })?;
+    // Four-point drift check: compare pre-open `initial_metadata` against the
+    // opened handle (catches pre-open path swap), recheck the handle at EOF
+    // (catches in-place writes during read), and recheck `symlink_metadata` on
+    // the path afterward (catches post-open path replacement).
     let opened_metadata = file.metadata().map_err(|error| {
         format!(
             "could not inspect opened Source file {}: {error}",

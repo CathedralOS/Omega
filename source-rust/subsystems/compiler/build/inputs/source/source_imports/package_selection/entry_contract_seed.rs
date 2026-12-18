@@ -1,7 +1,7 @@
-//! Select each target's physical entry contract from either a resolved package
-//! whose captured closure matches the target descriptor or the compiler's own
-//! embedded target-contract closure (without requiring an installed `system`
-//! directory on disk).
+// Seeds each target's physical entry contract from either the unique resolved
+// package whose captured closure matches byte-for-byte or the compiler's own
+// embedded target-contract tree (without requiring an installed `system` directory).
+
 use super::{ImportQueue, SourceStorage};
 use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 use diagnostics::Diagnostic;
@@ -13,6 +13,8 @@ use target::ProgramEntryPhysicalContractPackage as ContractPackage;
 static EMBEDDED_TARGET_CONTRACT_TREE: OnceLock<Result<Arc<CapturedSourceTree>, String>> =
     OnceLock::new();
 
+// @Volatile: keep `ALL_CONTRACT_PACKAGES` and `contract_bit` in sync with
+// `target::ProgramEntryPhysicalContractPackage` (bitmask fits in `u16` up to 16 targets).
 const ALL_CONTRACT_PACKAGES: [ContractPackage; 13] = [
     ContractPackage::UefiX64,
     ContractPackage::MacosArm64,

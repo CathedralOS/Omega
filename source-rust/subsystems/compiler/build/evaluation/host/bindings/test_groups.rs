@@ -1,5 +1,7 @@
-//! A registration lends the Build its own mutable configuration. The guest writes
-//! the ordinary settings, and normal Build return reads the same cells.
+// Support module for `host::bindings` that registers test groups, lends mutable
+// `disabled`/`private_filesystem` configuration cells to the guest, and records
+// tags and per-target engine policies.
+
 use super::*;
 use build_model::accounting::EvaluationStorageLease;
 use semantic_vocabulary::{
@@ -19,14 +21,16 @@ pub(super) struct RegisteredTestGroup {
     engines: Vec<(
         TestTargetEngines,
         Option<build_model::accounting::EvaluationStorageLease>,
-    )>,
+    )>, // Sorted ascending by `target.code()`.
     pub(super) fixture: super::test_fixtures::TestFixture,
-    disabled: TerminalInvocationScalar,
-    private_filesystem: TerminalInvocationScalar,
+    disabled: TerminalInvocationScalar, // Lent to guest; its backing identity also authenticates group calls.
+    private_filesystem: TerminalInvocationScalar, // Lent to guest under `inputs.private_filesystem`.
     _storage: Option<build_model::accounting::EvaluationStorageLease>,
 }
 
 impl RegisteredTestGroup {
+    // Authenticate a mutable `TestGroup` borrow by checking that its `disabled`
+    // field points to the exact scalar cell we lent when registering this group.
     pub(super) fn owns_settings(&self, backing: &dyn TerminalScalarBacking) -> bool {
         self.disabled.shares_storage(backing)
     }
@@ -225,6 +229,8 @@ impl TerminalBuildBindingHost {
     }
 }
 
+// @Volatile: engine (0=psi, 1=native) and policy (0=IfAvailable, 1=Required, 2=Disabled)
+// codes must match the Build stdlib test-engine enum discriminants.
 fn decode_test_engine_config(
     target_code: u64,
     engine_code: u64,

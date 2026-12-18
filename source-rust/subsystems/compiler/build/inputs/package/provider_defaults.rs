@@ -1,7 +1,4 @@
-// Dependency-owned defaults retain their completed Build handoff and rejoin
-// only after its immutable source custody and activation observation match the
-// receiving package graph. Core's float realization table supplies no default
-// handoff: its source capture is admitted independently by source preparation.
+// Rejoins dependency-owned default provider selections from a completed `PackageBuildHandoff` after verifying source custody and deployment target match.
 
 use super::provider_selections::VerifiedSourceTable;
 use super::{PackageBuildHandoff, PackageCompilationInputs};
@@ -15,7 +12,7 @@ use source_admission::SourceResolutionStratum;
 use std::path::Path;
 
 pub(super) struct CompletedProviderDefaults<'a> {
-    supplier: &'a PackageBuildHandoff,
+    supplier: &'a PackageBuildHandoff, // Guaranteed to have non-empty `provider_selections` and a present `selection_observation`.
 }
 
 impl<'a> CompletedProviderDefaults<'a> {
@@ -112,6 +109,8 @@ impl<'a> CompletedProviderDefaults<'a> {
                     admit(file, is_subject)?;
                 }
             }
+            // Drop the seeds we pushed for this selection if its subject wasn't reached or
+            // targets another deployment, after all custody checks above have already run.
             if !subject_reached || !self.applies_to_deployment(selection) {
                 seed_indices.truncate(start);
             }

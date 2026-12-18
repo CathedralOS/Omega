@@ -1,4 +1,5 @@
-//! Completed artifacts and the receipts issued when their primary outputs are installed.
+// Defines the `CompletedProduct` state machine, Psi spill/reload handles, and
+// publication receipt transitions for `product_publication`.
 
 use crate::{
     DynamicElfPublicationReceipt, ExecutablePublicationReceipt, NativePackagePublicationReceipt,
@@ -34,8 +35,8 @@ impl std::fmt::Display for RetainedNativeProgramIdentity {
 }
 
 pub struct RetainedNativeProgram<'artifact> {
-    artifact: &'artifact CanonicalTerminalArtifact,
-    identity: RetainedNativeProgramIdentity,
+    artifact: &'artifact CanonicalTerminalArtifact, // Canonical Psi artifact the native image was compiled from.
+    identity: RetainedNativeProgramIdentity, // Container-specific identity of the retained native output.
 }
 
 impl<'artifact> RetainedNativeProgram<'artifact> {
@@ -52,8 +53,8 @@ impl<'artifact> RetainedNativeProgram<'artifact> {
 /// so callers can drop native object, executable image, and physical-original payloads.
 #[derive(Debug)]
 pub struct RetainedPsiProgram {
-    artifact: std::sync::Arc<CanonicalTerminalArtifact>,
-    execution_provisions: Option<published_runtime_input::RuntimeExecutionProvisions>,
+    artifact: std::sync::Arc<CanonicalTerminalArtifact>, // Shared canonical Psi artifact retained after dropping native payloads.
+    execution_provisions: Option<published_runtime_input::RuntimeExecutionProvisions>, // Optional runtime plan and component roster bound to `artifact`.
 }
 
 impl RetainedPsiProgram {
@@ -172,18 +173,18 @@ struct SpilledRuntimeProvisions {
 /// Disk-spilled Psi program retaining only lightweight host execution metadata
 /// and temporary `.psi` paths until the test executes.
 pub struct SpilledPsiProgram {
-    _directory: platform_custody::temporary_directory::TemporaryDirectory,
-    psi_path: std::path::PathBuf,
-    expected_identity: terminal_codec::TerminalArtifactIdentity,
-    expected_semantic: terminal_codec::TerminalPsiIdentity,
-    provisions: Option<SpilledRuntimeProvisions>,
+    _directory: platform_custody::temporary_directory::TemporaryDirectory, // Held for RAII cleanup of the spilled `.psi` files on drop.
+    psi_path: std::path::PathBuf, // Path to the spilled root `program.psi` inside `_directory`.
+    expected_identity: terminal_codec::TerminalArtifactIdentity, // Manifest identity checked on reload to catch on-disk substitution.
+    expected_semantic: terminal_codec::TerminalPsiIdentity, // Semantic module identity checked on reload alongside the manifest.
+    provisions: Option<SpilledRuntimeProvisions>, // Spilled component `.psi` paths and runtime plan, if any.
 }
 
 /// Host-authorized Psi program reloaded for a single test execution.
 #[derive(Debug)]
 pub struct LoadedPsiProgram {
-    artifact: psi_authorization::AuthorizedTerminalArtifact,
-    execution_provisions: Option<published_runtime_input::RuntimeExecutionProvisions>,
+    artifact: psi_authorization::AuthorizedTerminalArtifact, // Host-authorized Psi artifact ready for interpretation.
+    execution_provisions: Option<published_runtime_input::RuntimeExecutionProvisions>, // Reloaded runtime plan and authorized component roster, if any.
 }
 
 impl LoadedPsiProgram {
@@ -362,8 +363,8 @@ impl CompileProduct {
 
 #[derive(Debug)]
 pub struct CompletedProduct {
-    product: CompileProduct,
-    wrote_output: bool,
+    product: CompileProduct, // Current lifecycle state (retained artifact before publish, receipt after).
+    wrote_output: bool,      // Guards against publishing or saving the same product more than once.
 }
 
 impl CompletedProduct {

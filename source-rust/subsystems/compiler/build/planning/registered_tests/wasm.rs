@@ -1,4 +1,10 @@
 //! Execute a registered WebAssembly test under `wasmtime` and collect bounded observations.
+
+// Support module for `registered_tests`: discovers `wasmtime`, stages an
+// isolated WASI working directory, enables required Wasm proposals (including
+// scanning core/component binaries for shared memory), and strips Wasmtime's
+// trap trailer from stderr so guest output matches Psi observations.
+
 use super::native::{NativeCapture, capture};
 use super::observation::{
     EngineError, EngineRun, FileObservation, NativeTermination, TestObservation, TestTermination,
@@ -318,6 +324,9 @@ fn collect_wasi_private_filesystem<'a>(
     Ok(observed)
 }
 
+// @Volatile: depends on Wasmtime's CLI error format ("Error: failed to run ...",
+// "\nCaused by:", "wasm trap:"). If Wasmtime changes its trap banner, guest traps
+// will be misclassified as runner failures or leave host text in guest stderr.
 fn strip_wasmtime_trap_stderr(
     stderr: &mut Vec<u8>,
     exited_ok: bool,
@@ -359,6 +368,8 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
             .any(|window| window == needle)
 }
 
+// Bounded recursion depth for nested Wasm components so malformed inputs cannot
+// blow the stack while scanning for shared memories.
 const MAX_WASM_COMPONENT_SCAN_DEPTH: usize = 32;
 
 /// Inspect a core Wasm binary (or component containing core modules) for a shared memory (`flags & 0x02`).

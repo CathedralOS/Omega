@@ -1,4 +1,15 @@
-//! Select an exact package file under the requesting stage’s dependency grants.
+// We validate a package-scoped file import against `PackageCompilationInputs`
+// under the requesting stage's dependency grants, and map each source instance's
+// `DependencyScope` to its owning package's `DependencyPurpose`.
+//
+// `ReconciledPackageImportRequest::exact_file` checks package ownership and
+// dependency-Build prohibition both before and after `files::captured_file`
+// canonicalizes symlinks. Checking both paths guarantees that a captured symlink
+// inside package A cannot smuggle a file owned by package B or a dependency's
+// Build-only entry.
+
+// Provenance: target entry-contract seeding lives in `entry_contract_seed.rs`,
+// and pre-closure target projection lives in `source_targets.rs`.
 
 use crate::PackageCompilationInputs;
 use crate::build_declarations::DependencyPurpose;
@@ -8,11 +19,11 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct ReconciledPackageImportRequest {
-    pub(super) package: semantic_vocabulary::PackageKeyIdentity,
-    pub(super) expected_root: PathBuf,
-    pub(super) relative_path: PathBuf,
-    dependency_build_forbidden: bool,
-    requesting_source: PathBuf,
+    pub(super) package: semantic_vocabulary::PackageKeyIdentity, // Owning package expected to hold the resolved file.
+    pub(super) expected_root: PathBuf, // Admitted source root for `package`.
+    pub(super) relative_path: PathBuf, // Package-relative `.omg` path from the authored import.
+    dependency_build_forbidden: bool, // True for foreign-package imports so dependency Build files cannot be loaded.
+    requesting_source: PathBuf,       // Importing file path, kept only for refusal diagnostics.
 }
 
 impl ReconciledPackageImportRequest {

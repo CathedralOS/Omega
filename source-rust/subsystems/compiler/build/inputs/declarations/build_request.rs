@@ -1,7 +1,5 @@
-// Evaluated project requests produced by `Build` execution before package
-// resolution or final Build settlement. These values request work without
-// granting acquisition, execution, or publication authority, and keep Product
-// and Build dependency alias scopes separate.
+// Evaluated work requests (`ArtifactOnly`, `Dependency`) and validated
+// successor entry paths emitted by a Build before resolution or settlement.
 
 use crate::build_declarations::{DependencyPurpose, ProjectName};
 
@@ -9,9 +7,9 @@ use crate::build_declarations::{DependencyPurpose, ProjectName};
 pub enum BuildRequest {
     ArtifactOnly,
     Dependency {
-        purpose: DependencyPurpose,
-        max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
-        alias: Option<ProjectName>,
+        purpose: DependencyPurpose, // Keeps `Product` and `Build` dependency alias scopes separate.
+        max_reach: semantic_vocabulary::dependency_reach::DependencyReach, // Upper bound on services the dependency may reach.
+        alias: Option<ProjectName>, // `None` defaults to the target package's canonical name.
         source: BuildDependencySource,
     },
 }

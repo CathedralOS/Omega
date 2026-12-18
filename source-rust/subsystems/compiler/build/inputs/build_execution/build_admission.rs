@@ -1,6 +1,4 @@
-// Admit the selected source-owned Build entry and its original Build value
-// against the actual accepted invocation module. Host effects remain bounded
-// by structurally emitted compiler-owned Build protocol companions.
+// Selected Build entry machine custody and source-free entry selection for `build_execution`.
 
 use super::BuildMachineExecutionMode;
 use super::build_value::BuildValueAdmission;
@@ -9,7 +7,7 @@ use diagnostics::Diagnostic;
 use symbols::SymbolHandle;
 
 pub struct SelectedBuildMachine {
-    receiver: source_compiler::publication::CheckedBuildReceiver,
+    receiver: source_compiler::publication::CheckedBuildReceiver, // Resolves the Build receiver parameter on the published TerminalModule.
     pub symbol: SymbolHandle,
     pub name: String,
     pub normalized_callable_identity: String,

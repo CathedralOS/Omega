@@ -1,10 +1,6 @@
-// Validated project roles (`Package`, `Application`, `Workspace`) declared by
-// `build.omg`, along with canonical `ProjectName` (lowercase snake_case) and
-// portable relative `WorkspaceMemberPath` newtypes.
-//
-// `ApplicationDeclaration::artifact_only` is a boolean modifier on an
-// application role (`Build::artifact_only(builder)`), never a fourth project
-// role: executable output remains the default until the modifier appears once.
+// Validated `build.omg` project roles (`Package`, `Application`,
+// `SharedLibrary`, `Workspace`) plus canonical `ProjectName` and
+// `WorkspaceMemberPath` newtypes.
 
 use std::fmt;
 
@@ -117,6 +113,8 @@ pub enum BuildDeclarationKind {
 }
 
 impl BuildDeclarationKind {
+    // @Volatile: Hashed into `PackageCompilationInputs` and
+    // `PackageDependencyClosure` identity digests; do not renumber.
     pub const fn canonical_tag(self) -> u8 {
         match self {
             Self::Package => 0,
@@ -144,7 +142,7 @@ pub struct PackageDeclaration {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ApplicationDeclaration {
     pub name: ProjectName,
-    pub artifact_only: bool, // Set when `Build::artifact_only(builder)` appears once in the root build entry.
+    pub artifact_only: bool, // Modifier set when `Build::artifact_only(builder)` appears once; never a separate project role.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

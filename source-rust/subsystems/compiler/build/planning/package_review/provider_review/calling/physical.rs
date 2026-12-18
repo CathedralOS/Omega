@@ -1,7 +1,4 @@
-// Physical calling-contract projection from a validated boundary entry plan. The
-// containing policy separately retains exact requirement/target, native-parameter
-// origins, and semantic callback materializations so no validator or native
-// implementation receipt enters this value.
+// Projects a validated boundary entry plan into its canonical physical calling-contract policy record without retaining validator receipts.
 
 use calling_conventions::{
     EntryControl, MachineRegime, MachineState, MachineStateSet, SystemVEightbyteClass,
@@ -19,6 +16,7 @@ pub(super) fn project(
     validated: &ValidatedBoundaryEntryPlan,
 ) -> PackagePolicyPhysicalCallingContract {
     let plan = validated.plan();
+    // Canonicalize clobber ordering so policy baselines compare identically regardless of plan emission order.
     let mut ordinary_clobbers: Vec<_> = plan.call.ordinary_clobbers.as_slice().to_vec();
     ordinary_clobbers.sort_unstable();
     ordinary_clobbers.dedup();
@@ -115,6 +113,8 @@ fn value_placement(
                 ValueClass::Integer => PackageReviewBoundaryValueClass::Integer,
                 ValueClass::IntegerAggregate => PackageReviewBoundaryValueClass::IntegerAggregate,
                 ValueClass::Float => PackageReviewBoundaryValueClass::Float,
+                // @Note: `PackageReviewBoundaryValueClass` has no distinct Vector128 variant;
+                // 128-bit vector values currently project as Integer with 16-byte size/alignment.
                 ValueClass::Vector128 => PackageReviewBoundaryValueClass::Integer,
                 ValueClass::BorrowedReference => PackageReviewBoundaryValueClass::BorrowedReference,
                 ValueClass::BorrowedScalarReference => {

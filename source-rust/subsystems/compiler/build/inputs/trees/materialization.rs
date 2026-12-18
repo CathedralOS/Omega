@@ -1,11 +1,7 @@
-// Materializes a retained `BuildStagedOutputTree` into an existing empty
-// concrete host directory and validates retained tree invariants.
-//
-// Fresh materialization writes directories, `create_new` files, and relative
-// symlinks in canonical entry order without re-reading what it just wrote;
-// reusing an existing host export is verified separately by the completed-output
-// product owner. Non-Unix hosts reject executable file modes and symlink
-// entries cleanly rather than silently dropping mode bits or link semantics.
+// Materializes a retained `BuildStagedOutputTree` into an existing empty concrete
+// host directory (`materialize_retained_tree`) and verifies retained tree
+// invariants (`checked_retained_commitment`), rejecting executable modes and
+// symlinks cleanly on non-Unix hosts instead of dropping their semantics.
 
 #[cfg(windows)]
 use crate::build_output::portable_paths::canonical_relative_path;
@@ -96,6 +92,8 @@ pub(crate) fn checked_retained_commitment(
 
         if let Some(separator) = entry.relative_path.iter().rposition(|byte| *byte == b'/') {
             let parent = &entry.relative_path[..separator];
+            // Consecutive siblings share a parent in canonical order, so caching
+            // the last confirmed directory skips the binary search on runs of siblings.
             if last_verified_parent != Some(parent) {
                 let has_directory_parent = lookup_sorted_by(&entries[..entry_index], |candidate| {
                     candidate.relative_path.as_slice().cmp(parent)

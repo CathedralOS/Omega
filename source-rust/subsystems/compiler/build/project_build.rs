@@ -1,56 +1,55 @@
 //! Run accepted Build entries, retain their activations until sources settle, and
 //! produce `PlannedProduct` / `SettledDependency` handoffs for compilation.
 
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// In Omega, `build.omg` is a normal checked Omega program that we evaluate on
+// the Psi interpreter against a bounded host service trait (`PlanningServices`).
+// `interpret()` advances a `TerminalBuildActivation` in 1024-step slices,
+// answering four kinds of host pauses:
+//   - `Query`: assembles the queried Product declarations and verifies that
+//     every mounted dependency matches an issued `DependencyPurpose::Product`
+//     registration.
+//   - `Provide`: installs a provider resolved from invoker-supplied libraries.
+//   - `Prepare`: prepares a dependency and binds its inputs/handoff digests to
+//     the activation's registered ordinal and alias.
+//   - `Returned`: resolves post-return validation requests and returns a
+//     `ReturnedPlanningStage`.
+//
+// A returned Build can either chain into a `PreparedSuccessor` (carrying earlier
+// stages' files, advisories, and `used_programs` in `BuildPreparations` while
+// refusing repeated `(path, content_identity, libraries, providers, unsafe_atoms)`
+// cycles), settle as a `SettledDependency` for downstream consumers, or open
+// directly into a `PlannedProduct` / `PendingProduct`. `open_pending` schedules
+// any owed full-package Build recheck on a background budget worker while the
+// caller constructs handoffs, settling the Product only after the recheck passes.
+
+// Scope Boundary
+//
+// This crate owns Build-script evaluation, multi-stage Build chaining,
+// dependency handoff custody, and `PlannedProduct` / `RegisteredTestPlan`
+// construction. We intentionally do not acquire remote packages or write
+// lockfiles (that belongs to `package-manager`), and we delegate source/native
+// compilation to `compiler`.
+
+// Why `PreparedSuccessor::capture_for` and `SettledDependency::require_own_graph`
+// bind handoffs to their issuing acquisition:
+//
+// A Build entry may only supply source trees and directory mappings that belong
+// to the same captured source acquisition that invoked it. Checking `self.issuer`
+// and `inputs.source_inputs()` stops a stale or cross-graph dependency handoff
+// from smuggling unreviewed files into a Product compilation.
+
+// Lifecycle (evaluate a dependency Build and open its Product):
+//   1. Prepare a `PreparedPlanningStage` via `prepare` / `prepare_in_project`
+//      and run `interpret(stage, &mut services)`.
+//   2. Call `returned.settle_dependency(inputs)` to retain `SettledDependency`.
+//   3. Call `settled.open_product(inputs)` — or `open_pending` + `.settle()` to
+//      overlap the owed Build recheck with handoff construction. Passing
+//      `inputs` from a different acquired source graph is refused by
+//      `require_own_graph`.
+
 pub use source_compiler::SourcePreparation;
-/*
-Mechanism (Notes Last Updated: 2026-12-11)
-
-In Omega, `build.omg` is a normal checked Omega program evaluated on the Psi
-interpreter against a bounded host service trait (`PlanningServices`). While a
-Build activation runs, it can:
-  - declare source roots, provider bindings, and explicit `Unsafe` admissions,
-  - query or prepare dependency Products (`PlanningServices::query_dependencies`,
-    `prepare_dependency`, `provider_product`),
-  - return a `PreparedSuccessor` chaining into a subsequent Build entry (preserving
-    earlier stages' files, observations, and advisories in `BuildPreparations`).
-
-When a dependency Build finishes, `SettledDependency` retains both its
-`EvaluatedBuild` and its live `PlanningSource` so `open_product` / `open_pending`
-can open the Product against the same acquired source graph (`require_own_graph`).
-`open_pending` schedules any owed full-package Build recheck on a background
-worker while the caller prepares its handoff, settling the Product only after
-the recheck passes.
-*/
-
-/*
-Scope Boundary
-
-This crate owns Build-script evaluation, multi-stage Build chaining, dependency
-handoff custody, and `PlannedProduct` / `RegisteredTestPlan` construction. It
-does not acquire remote packages or write lockfiles (`package-manager`), and it
-delegates actual source/native compilation to `compiler`.
-*/
-
-/*
-Why `PreparedSuccessor::capture_for` and `SettledDependency::require_own_graph`
-bind handoffs to their issuing acquisition:
-
-A Build entry may only supply source trees and directory mappings that belong to
-the same captured source acquisition that invoked it. Checking `self.issuer` and
-`inputs.source_inputs()` prevents a stale or cross-graph dependency handoff from
-smuggling unreviewed files into a Product compilation.
-*/
-
-/*
-Lifecycle (evaluate a dependency Build and open its Product):
-
-  // 1. Prepare and run the Build stage with a `PlanningServices` implementation.
-  // 2. Retain the resulting `SettledDependency`.
-  // 3. Call `settled.open_product(inputs)` (or `open_pending` + `.settle()` to
-  //    overlap the owed Build recheck with handoff construction).
-  //    Passing `inputs` from a different acquired source graph is refused by
-  //    `require_own_graph`.
-*/
 
 #[path = "evaluation/result/result.rs"]
 pub mod build_evaluation_result;
@@ -173,8 +172,8 @@ pub enum DependencyCheck {
 /// A named dependency whose Build has finished against this source graph.
 pub struct SettledDependency {
     evaluated: EvaluatedBuild,
-    source: Option<source::PlanningSource>,
-    inputs: PackageCompilationInputs,
+    source: Option<source::PlanningSource>, // `None` for restored bundled Builds; opening requires a live source.
+    inputs: PackageCompilationInputs, // Locks `open_*` calls to this exact acquired source graph.
 }
 
 impl SettledDependency {
@@ -300,20 +299,20 @@ struct BuildPreparations {
     file_imports: source_compiler::FileImportAdvisories,
     declaration_usage: source_compiler::DeclarationUsageAdvisories,
     package_capture: Option<package_compilation::BuildSnapshotCapture>,
-    first_stage_in_package: usize,
+    first_stage_in_package: usize, // Advances when a successor freezes into a new directory so `preceding_entries` stays within one package.
     used_programs: package_compilation::ProgramLaunchTable,
     stages: Vec<(
         package_compilation::build_declarations::BuildEntryPath,
         EvaluatedBuild,
     )>,
-    files: Vec<std::path::PathBuf>,
+    files: Vec<std::path::PathBuf>, // Build files retained from earlier stages in the same package directory.
     entries: Vec<(
         std::path::PathBuf,
         String,
         Vec<package_compilation::source_imports::SuppliedBuildLibrary>,
         source_compiler::InterpretedProviderSelections,
         language_core::core_vocabulary::UnsafeAtomSet,
-    )>,
+    )>, // Cycle-detection history of `(path, content_identity, libraries, providers, unsafe_atoms)`.
 }
 
 /// Next Build entry returned by a stage; only that Build may supply its source and bindings.

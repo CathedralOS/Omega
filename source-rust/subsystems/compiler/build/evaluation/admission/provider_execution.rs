@@ -1,6 +1,4 @@
-//! Admit Build's published provider choices and reachable imports before entry.
-//! Package authority comes from the supplied Build graph. Selecting a provider
-//! cannot grant that graph a host operation.
+// Admits Build's interpreted providers, host boundary bindings, network/diagnostic/filesystem grants, and runtime supplies before entry.
 
 use diagnostics::Diagnostic;
 use package_compilation::build_execution::{
@@ -94,12 +92,12 @@ pub(crate) enum BuildHostBinding {
 
 pub(crate) struct BuildProviderInstallation {
     pub(crate) program: terminal_interpreter::TerminalProgram<'static>,
-    pub(crate) imports: Vec<semantic_vocabulary::BoundaryMachineId>,
-    pub(crate) host_bindings: Vec<(semantic_vocabulary::BoundaryMachineId, BuildHostBinding)>,
+    pub(crate) imports: Vec<semantic_vocabulary::BoundaryMachineId>, // Reachable boundary imports from `execution_requirements`.
+    pub(crate) host_bindings: Vec<(semantic_vocabulary::BoundaryMachineId, BuildHostBinding)>, // Admitted host adapters for non-awaited imports.
     pub(crate) diagnostic_output_bytes: Option<u64>,
     pub(crate) network: Vec<AdmittedDatagram>,
     pub(crate) supplies: terminal_interpreter::TerminalRuntimeSupplies,
-    pub(crate) awaited: Vec<semantic_vocabulary::BoundaryMachineId>,
+    pub(crate) awaited: Vec<semantic_vocabulary::BoundaryMachineId>, // Strictly sorted deferred provider-readiness boundaries.
 }
 
 impl BuildProviderInstallation {
@@ -416,6 +414,8 @@ impl BuildProviderScope {
             .filter(|call| !uses_selected_provider(call.site.boundary))
             .filter_map(|call| Some((call, datagram_access(call.action)?)))
             .peekable();
+        // Only compute per-import call paths when the Build actually contains
+        // live datagram requests that need a call-path diagnostic on refusal.
         let (demand, import_paths) = if network_calls.peek().is_some() {
             terminal_program.execution_requirements_with_import_paths(Some(&supplies))
         } else {

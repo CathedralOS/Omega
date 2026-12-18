@@ -1,6 +1,10 @@
 //! The provider-plan and provider-selection retained-input tests both pin
 //! digests of this exact plan, so one copy keeps them in step.
 
+// Support test fixture for `providers::plans` and `providers::selections`:
+// constructs the single canonical `ProviderPlan` whose digest and preimage
+// are pinned across retained-input tests.
+
 use super::*;
 
 pub(crate) fn selected_plan() -> ProviderPlan {

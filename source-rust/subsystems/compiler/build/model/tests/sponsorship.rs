@@ -1,3 +1,6 @@
+// We test that `sponsored_meter` bills work atomically to its invocation and
+// sponsor accounts without allowing local replenishment to bypass the ceiling.
+
 use build_model::work::sponsored_meter;
 use semantic_vocabulary::{
     EdgeId, IntegerSign, IntegerType, IntegerValue, OperationId, ScalarType, ValueId,

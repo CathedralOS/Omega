@@ -1,3 +1,8 @@
+// Support test module for `providers::plans`: pins the canonical v8
+// `ProviderPlan` preimage bytes against `component_description::retained_plan::ProviderPlanInput`
+// and verifies fail-closed rejection of malformed calling applications, schemas,
+// and commitments.
+
 use crate::plans::digest_encoder::PROVIDER_PLAN_DOMAIN;
 use crate::plans::{
     BoundaryCallingPlanCommitment, BoundaryCallingPlanPromise, ProviderPlan,

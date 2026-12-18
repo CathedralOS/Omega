@@ -1,3 +1,4 @@
+// Unit tests for scalar application preparation, single-execution extension, and unknown-application refusal.
 use super::*;
 use psi_provider_selections::admit_provider_installation;
 use semantic_vocabulary::compiler_evaluation::{

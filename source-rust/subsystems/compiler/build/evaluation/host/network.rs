@@ -1,5 +1,6 @@
-//! One fixed-peer UDP socket per Build activation. A reply can use only the
-//! socket that this activation has already used to send to its admitted peer.
+// Support module for `evaluation::host` implementing a single fixed-peer UDP
+// datagram channel per Build activation.
+
 use package_compilation::build_execution::{BuildNetworkPeer, DatagramAccess};
 use semantic_vocabulary::{
     BoundaryMachineId, CanonicalStructuralPathSegment as Path, IntegerSign, IntegerType,
@@ -18,8 +19,8 @@ use terminal_interpreter::{
 pub(crate) struct Datagrams {
     peer: BuildNetworkPeer,
     send_admitted: bool,
-    reply: Option<ReplyShape>,
-    socket: Mutex<Option<UdpSocket>>,
+    reply: Option<ReplyShape>, // `Some` only when `ReceiveReply` was admitted for this activation.
+    socket: Mutex<Option<UdpSocket>>, // Opened lazily on first successful `send`; `receive` before `send` returns `Unavailable`.
 }
 
 impl Datagrams {
@@ -119,7 +120,7 @@ enum Reply {
     TooLarge,
 }
 
-const STACK_DATAGRAM_LIMIT: usize = 1500;
+const STACK_DATAGRAM_LIMIT: usize = 1500; // Standard Ethernet MTU; keeps typical replies off the heap.
 
 fn receive_reply(socket: &UdpSocket, destination: &mut [u8], maximum: u16) -> Reply {
     let limit = destination.len().min(usize::from(maximum));

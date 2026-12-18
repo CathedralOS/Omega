@@ -1,4 +1,6 @@
-//! Forward only a program's original input bytes and its live output staging area.
+// Support module for `host::programs` that reads logical input files and
+// implements `ProgramOutputSink` over `TerminalBuildFilesystemHost`.
+
 use super::super::filesystem::TerminalBuildFilesystemHost;
 use package_compilation::{
     ForwardedProgramFiles, ProgramOutputBacking, ProgramOutputSink, ProgramPathPool,
@@ -15,7 +17,7 @@ impl TerminalBuildFilesystemHost {
             return Ok(Vec::new());
         }
         self.with_program_files(|runtime| {
-            let mut remaining = 64 << 20;
+            let mut remaining = 64 << 20; // 64 MiB combined budget across all staged input files for one launch.
             let mut files: Vec<(Vec<u8>, Arc<[u8]>)> = Vec::with_capacity(paths.len());
             for path in paths {
                 let bytes = read_input(runtime, path, remaining)?;
@@ -102,6 +104,8 @@ fn read_input(
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
+            // Request one byte past `limit - bytes.len()` so we detect overflow
+            // cleanly instead of silently truncating at the budget boundary.
             let request_bytes = (limit - bytes.len()).saturating_add(1).min(chunk.len());
             let count =
                 runtime.read(ROOT, fd, &mut chunk[..request_bytes], request_bytes as u64)?;

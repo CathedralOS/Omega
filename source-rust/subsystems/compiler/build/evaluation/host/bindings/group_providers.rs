@@ -1,5 +1,7 @@
-//! Authenticate the original group settings loan before recording a provider
-//! selection in the registration that issued it.
+// Support helpers for `host::bindings` that authenticate a lent mutable
+// `TestGroup` storage root before recording a provider selection or group
+// configuration against the registration that issued it.
+
 use super::*;
 use terminal_interpreter::{
     TerminalOriginalScalarBackings, TerminalOriginalStorageRequest, TerminalOriginalStorageRoot,
@@ -45,6 +47,7 @@ impl TerminalBuildBindingHost {
             return Err(refuse());
         }
         let fields = request.values();
+        // Require strictly sorted field paths so `lookup_sorted_by` can binary-search safely.
         if !fields
             .windows(2)
             .all(|pair| pair[0].path() < pair[1].path())
@@ -56,6 +59,8 @@ impl TerminalBuildBindingHost {
             .ok_or_else(refuse)?;
         let disabled_backing = fields[disabled].backing().ok_or_else(refuse)?;
         let state = lock_state(&self.state).map_err(TerminalEffectRejection::new)?;
+        // Match the live scalar backing cell by storage identity so a guest-copied
+        // `TestGroup` record can never impersonate an issued registration.
         let group = state
             .executed
             .iter()
@@ -109,6 +114,8 @@ impl BindingState {
     }
 }
 
+// Check the first and last elements before binary-searching the interior so
+// small or endpoint-heavy field lists avoid extra comparisons.
 fn lookup_sorted_by<T>(
     slice: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,

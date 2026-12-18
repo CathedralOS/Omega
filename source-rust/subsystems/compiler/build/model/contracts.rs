@@ -1,5 +1,6 @@
-//! Immutable measurement, limit and usage contracts for accepted-code execution.
-//! No live sponsor, account, lock or storage lease crosses through these records.
+// We define immutable measurement identities, sponsor limit ceilings, and
+// validated usage telemetry records for compile-time Build execution without
+// carrying any live locks, sponsors, or leases.
 use semantic_vocabulary::WorkScheduleIdentity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +96,8 @@ impl EvaluationMeasurementIdentity {
         }
     }
 
+    // @Volatile: schema `8` and schedule markers `1` must stay in sync with
+    // `EvaluationInvocationAccount::snapshot` in `accounting/invocation.rs`.
     pub const fn is_supported(self, schema: u32, schedule: u32) -> bool {
         match self {
             Self::TerminalPsi {
@@ -110,6 +113,7 @@ impl EvaluationMeasurementIdentity {
     }
 }
 
+// @Volatile: bump when changing the ceiling fields on `BuildEvaluationSponsorLimits`.
 pub const BUILD_EVALUATION_SPONSOR_LIMITS_SCHEMA_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
@@ -213,9 +217,9 @@ impl BuildEvaluationSponsorLimits {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct BuildEvaluationUsage {
-    pub measurement: EvaluationMeasurementIdentity,
-    pub usage_schema_version: u32,
-    pub step_schedule_marker: u32,
+    pub measurement: EvaluationMeasurementIdentity, // Engine work/storage schedules that produced these counters.
+    pub usage_schema_version: u32, // Must equal `8` for the current `TerminalPsi` measurement.
+    pub step_schedule_marker: u32, // Must match `measurement`'s `work_schedule.marker()`.
     pub invocation_work_budget: u64, // Deterministic ceiling applied to the single evaluation, not a CPU limit.
     pub sponsor_schema_version: Option<u32>, // Shared sponsor-limit schema for package review; `None` for standalone compilation.
     pub session_work_budget: Option<u64>, // Aggregate deterministic work available to the complete sponsored review session.
@@ -234,8 +238,8 @@ pub struct BuildEvaluationUsage {
     pub filesystem_operation_attempts: u64, // Filesystem operation attempts retained by this evaluation.
     pub peak_live_storage_cells: u64, // Maximum concurrent logical storage cells during this evaluation.
     pub peak_live_payload_bytes: u64, // Maximum concurrent logical bytes in owned payload backings during this evaluation.
-    pub result_storage_cells: u64,
-    pub result_payload_bytes: u64,
+    pub result_storage_cells: u64,    // Recursive result cells admitted by this evaluation.
+    pub result_payload_bytes: u64,    // Owned result payload bytes admitted by this evaluation.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,6 +291,9 @@ impl BuildEvaluationUsage {
         {
             return Err(BuildEvaluationUsageError::UnsupportedSponsorSchema);
         }
+        // Sponsor fields are all-or-nothing: standalone records leave every
+        // ceiling `None` and must report zero session peaks, while sponsored
+        // records must supply every ceiling as nonzero.
         match (
             self.sponsor_schema_version,
             self.session_work_budget,

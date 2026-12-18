@@ -1,12 +1,13 @@
-/*
-Native locator commitment for prepared Build native-binding requests.
-
-When a Build machine commits a native binding, we authenticate the owned
-structural locator snapshot against its checked carrier schema, verify that
-observed snapshot paths are strictly ordered, and validate the activation ticket
-against the original prepared source request before charging result-custody
-storage and decoding the `NativeLocatorValue` tree.
-*/
+// Native locator commitment for prepared Build native-binding and native-export
+// requests.
+//
+// When a Build machine commits `bind_native` or `export_native`, we authenticate
+// the owned structural locator snapshot against its checked carrier schema,
+// verify that observed snapshot paths are strictly ordered (so `ValueRef` can
+// binary-search them), and validate the activation ticket against the original
+// prepared source request. Before decoding into `NativeBindingLocator` or
+// `ForeignExportCandidate`, we reserve retained storage and charge result
+// custody against the invocation's evaluation account.
 
 mod function_field;
 mod locator;
@@ -200,7 +201,7 @@ impl TerminalBuildBindingAdapter {
 #[derive(Clone)]
 struct ValueRef<'value> {
     shape: &'value TerminalBuildValueShape,
-    values: &'value [TerminalBoundaryStorageValue],
+    values: &'value [TerminalBoundaryStorageValue], // Strictly sorted by `path`, verified in `commit_native`.
     path: Vec<Path>,
 }
 impl<'value> ValueRef<'value> {
@@ -309,6 +310,8 @@ impl NativeLocatorValue for ValueRef<'_> {
         .ok_or_else(|| "native locator snapshot omitted an actual semantic cell".to_owned())?;
         for index in 0..width {
             let offset = index as usize;
+            // Fixed-byte arrays are usually contiguous in the sorted snapshot; probe
+            // `first_pos + offset` directly before falling back to binary search.
             let contents = match self.values.get(first_pos + offset) {
                 Some(cell)
                     if cell.path.len() == prefix_len + 1

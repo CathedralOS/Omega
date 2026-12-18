@@ -1,21 +1,34 @@
-/*
-We bind neutral source acquisition (`build_consent::source_acquisition::capture::CapturedSourceTree`) and physical package roots to `Build`'s canonical input metadata (`CanonicalFilesystemMetadataIndex`, `CapturedBuildSourceInput`).
+// We bind neutral source acquisition (`build_consent::source_acquisition::capture::CapturedSourceTree`)
+// and physical package roots to `Build`'s canonical input metadata
+// (`CanonicalFilesystemMetadataIndex`, `CapturedBuildSourceInput`).
+//
+// We provide three capture and projection routes:
+// 1. `retained_source_input` and `retained_scoped_source_input` derive
+//    `CapturedBuildSourceInput` directly from an already-captured in-memory
+//    `CapturedSourceTree` or `CapturedBuildSourceInput` without touching the host
+//    filesystem, sharing `Arc<[u8]>` file buffers while computing `Build`'s
+//    canonical metadata commitment under `OMEGA-CANONICAL-BUILD-SOURCE-CONTENT-V1`.
+// 2. `capture_package_source_input` and `capture` traverse a physical sealed
+//    package root in a single pass, enforcing canonical POSIX modes (`0o555`
+//    directories, `0o444`/`0o555` files), row/byte ceilings, and drift-checked
+//    file reads (`file_read`) so retained bytes and `CanonicalFilesystemMetadataIndex`
+//    cannot disagree.
+// 3. `capture_scoped_source_input` restricts physical capture to an explicit
+//    caller-authorized `BuildSourceCaptureRequest` inventory (admitting ancestor
+//    directory rows without enumerating unselected siblings) and verifies that
+//    every `required_members` source file consumed by compilation under that root
+//    is included.
 
-We provide three capture and projection routes:
-1. `retained_source_input` and `retained_scoped_source_input` derive `CapturedBuildSourceInput` directly from an already-captured in-memory `CapturedSourceTree` or `CapturedBuildSourceInput` without touching the host filesystem, sharing `Arc<[u8]>` file buffers while computing `Build`'s canonical metadata commitment under `OMEGA-CANONICAL-BUILD-SOURCE-CONTENT-V1`.
-2. `capture_package_source_input` and `capture` traverse a physical sealed package root in a single pass, enforcing canonical POSIX modes (`0o555` directories, `0o444`/`0o555` files), row/byte ceilings, and drift-checked file reads (`file_read`) so the retained bytes and `CanonicalFilesystemMetadataIndex` cannot disagree.
-3. `capture_scoped_source_input` restricts physical capture to an explicit caller-authorized `BuildSourceCaptureRequest` inventory (admitting ancestor directory rows without enumerating unselected siblings) and verifies that every `required_members` source file consumed by compilation under that root is included.
-*/
+// Why `BuildSourceCaptureRequest` rejects nested entry declarations:
+// A declared file or symlink admits one member, whereas a declared directory
+// admits its entire subtree. If one declared entry nested inside another, the
+// outer directory declaration would silently swallow the inner declaration's
+// boundary and obligation (`Required` vs `Optional`). Rejecting nested
+// declarations upfront forces the caller to state non-overlapping inventory
+// boundaries.
 
-/*
-Why `BuildSourceCaptureRequest` rejects nested entry declarations:
-A declared file or symlink admits one member, whereas a declared directory admits its entire subtree. If one declared entry nested inside another, the outer directory declaration would silently swallow the inner declaration's boundary and obligation (`Required` vs `Optional`). Rejecting nested declarations upfront forces the caller to state non-overlapping inventory boundaries.
-*/
-
-/*
-Provenance:
-- Drift-checked canonical file reading and hashing: `source/source_snapshot/file_read.rs`.
-*/
+// Provenance:
+// - Drift-checked canonical file reading and hashing: `source/source_snapshot/file_read.rs`.
 
 mod file_read;
 
@@ -43,7 +56,7 @@ pub use build_consent::source_acquisition::selection::{
 #[derive(Debug)]
 struct CapturedSourceMetadataRow {
     kind: CanonicalFilesystemMetadataRowKind,
-    content_digest: Option<[u8; 32]>,
+    content_digest: Option<[u8; 32]>, // `None` for directories; `Some(blake3)` for files and symlink target spellings.
 }
 
 pub(crate) fn retained_source_input(

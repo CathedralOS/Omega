@@ -1,3 +1,6 @@
+// Unit tests locking `BuildEntryPath` validation and Build prelude invariants
+// (no crash routes, free machines, embedded `BuildPlan`).
+
 /// The boundary requirements of `source` that do not write `crashes none`,
 /// as `Trait::requirement`. The parser refuses a boundary requirement that
 /// writes no `crashes` clause at all (effects.md: it "must likewise write

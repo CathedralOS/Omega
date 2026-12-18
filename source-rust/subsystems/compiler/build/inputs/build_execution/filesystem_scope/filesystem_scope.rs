@@ -1,25 +1,38 @@
-/*
-We own the host and captured filesystem authority granted to an admitted `build.omg` machine (`BuildMachineFilesystemScope`).
+// We own the host and captured filesystem authority granted to an admitted
+// `build.omg` machine (`BuildMachineFilesystemScope`).
+//
+// Every build activation operates under two explicit grant roots:
+// 1. `BUILD_SOURCE_ROOT_IDENTITY` (`1`) is the read-only `Source` root, backed
+//    either by an immutable compiler-captured `CapturedBuildSourceInput` or by
+//    an explicitly admitted `BoundDirectory` directory capability.
+// 2. `BUILD_OUTPUT_ROOT_IDENTITY` (`2`) is the append-and-seal `Output`
+//    staging directory (`build_dir`), governed by a `FilesystemSponsor`.
 
-Every build activation operates under explicit grant roots:
-1. `BUILD_SOURCE_ROOT_IDENTITY` (`1`) is the read-only `Source` root, backed either by an immutable compiler-captured `CapturedBuildSourceInput` or by an explicitly admitted `BoundDirectory` directory capability.
-2. `BUILD_OUTPUT_ROOT_IDENTITY` (`2`) is the append-and-seal `Output` staging directory (`build_dir`), governed by a `FilesystemSponsor`.
-*/
+// Why we record `admitted_build_dir_key` at admission and re-verify at
+// establishment:
+// The write root (`build_dir`) is spelled at admission but written through by
+// path across the build occurrence. If an ancestor directory were swapped for
+// a symlink after admission, `create_dir_all` or subsequent file opens would
+// silently redirect writes outside the staging fence or onto the read-only
+// `Source` root. We compute a spelling-independent `overlap_key` (resolving
+// the longest existing prefix through `canonicalize` while keeping dangling
+// symlinks visible via `symlink_metadata`) at admission, verify that
+// `source_root` does not sit inside `admitted_build_dir_key`, and re-verify
+// both before and after materializing `build_dir` that its resolved key has
+// not drifted.
+//
+// Why `staged_output_tree` canonicalizes unreachable-filesystem runs to
+// `empty()`:
+// When the selected build machine cannot reach the filesystem at all, the
+// `Output` namespace is provably empty without needing a physical staging
+// directory. Returning `Some(empty())` ensures sponsored review and ordinary
+// production record the exact same staged-output observation.
 
-/*
-Why we record `admitted_build_dir_key` at admission and re-verify at establishment:
-The write root (`build_dir`) is spelled at admission but written through by path across the build occurrence. If an ancestor directory were swapped for a symlink after admission, `create_dir_all` or subsequent file opens would silently redirect writes outside the staging fence or onto the read-only `Source` root. We compute a spelling-independent `overlap_key` (resolving the longest existing prefix through `canonicalize` while keeping dangling symlinks visible via `symlink_metadata`) at admission, verify that `source_root` does not sit inside `admitted_build_dir_key`, and re-verify both before and after materializing `build_dir` that its resolved key has not drifted.
-
-Why `staged_output_tree` canonicalizes unreachable-filesystem runs to `empty()`:
-When the selected build machine cannot reach the filesystem at all, the `Output` namespace is provably empty without needing a physical staging directory. Returning `Some(empty())` ensures sponsored review and ordinary production record the exact same staged-output observation.
-*/
-
-/*
-Provenance:
-- Capability-bound reads from admitted directories: `build_execution/filesystem_scope/bound_directory.rs`.
-- Request-to-scope preparation and private sponsor provisioning: `build_execution/filesystem_scope/preparation.rs`.
-- Terminal Psi runtime filesystem host (`BuildFilesystemRuntime`): `build_execution/filesystem_scope/runtime/runtime.rs`.
-*/
+// Provenance:
+// - Capability-bound reads from admitted directories: `platform_custody::bound_directory`.
+// - Delegated parent-to-child filesystem views: `delegated.rs`.
+// - Request-to-scope preparation and private sponsor provisioning: `preparation.rs`.
+// - Terminal Psi runtime filesystem host (`BuildFilesystemRuntime`): `runtime/runtime.rs`.
 
 use platform_custody::bound_directory;
 pub mod delegated;
@@ -96,10 +109,10 @@ pub struct BuildMachineFilesystemScope {
     root_role: Option<crate::BuildDeclarationKind>, // Bound root declaration role (`Library` or `Product`).
     build_execution_profile: Option<target::TargetProfile>, // Admitted execution profile for build-scope evaluation.
     captured_source_input: Option<CapturedBuildSourceInput>, // Immutable captured Source inventory.
-    pub(super) product_source_directory: Option<Vec<u8>>,
+    pub(super) product_source_directory: Option<Vec<u8>>, // Optional staged subdirectory exported as generated Product sources.
     required_outputs: Vec<Vec<u8>>, // Declared required sealed output paths in canonical order.
-    directories: runtime_directory::BuildDirectoryMappings,
-    delegated_filesystem: Option<delegated::DelegatedFilesystem>,
+    directories: runtime_directory::BuildDirectoryMappings, // Caller-issued absolute guest directory mounts.
+    delegated_filesystem: Option<delegated::DelegatedFilesystem>, // Parent-delegated view replacing default source/staging roots.
 }
 
 const REQUIRED_BUILD_OUTPUT_LIMIT: usize = 4_096;
@@ -325,6 +338,10 @@ impl BuildMachineFilesystemScope {
         if !roster.windows(2).all(|pair| pair[0] <= pair[1]) {
             roster.sort();
         }
+        // Maintain an ancestor stack rather than checking only adjacent sorted
+        // pairs: `'-'` (45) and `'.'` (46) sort between `"dir"` and
+        // `"dir/child"` (`'/'` = 47), so siblings can separate an ancestor from
+        // its colliding descendant.
         let mut ancestors: Vec<&[u8]> = Vec::new();
         for name in &roster {
             let path = name.as_slice();

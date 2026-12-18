@@ -1,5 +1,4 @@
-//! Check the caller-supplied provider against each authored readiness operation before
-//! Build entry, then install its checked component into the waiting interpreter.
+// Validates authored `ProviderReadiness` backings before Build entry and prepares `TerminalComponentBinding`s on readiness pause.
 
 use crate::build_execution::host::bindings::BuildProviderRequest;
 use build_time_evaluation::scalars::{ScalarScopeEvaluation, prepare_scalar_applications};
@@ -186,6 +185,10 @@ pub(super) fn prepare<'host, 'code>(
             candidate: candidate.candidate,
         };
         let admitted = admit_component_provider(receiver, *boundary, artifact.view(), &selected)?;
+        // We admit runtime supplies once with the initial target/layouts to
+        // discover which scalar applications the helper demands, evaluate those
+        // scalars under the caller's invocation account, and then re-admit
+        // supplies against the completed scalar scope's primary targets/layouts.
         let supplies = runtime_supplies(&program, &admitted, &targets, &layouts)?;
         let requirements = program
             .execution_requirements(Some(&supplies))

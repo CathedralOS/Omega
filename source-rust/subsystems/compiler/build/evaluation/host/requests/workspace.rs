@@ -1,15 +1,17 @@
-//! Immutable workspace member lists held by the original Build invocation.
+// Support module for `host::requests` that maintains immutable chained
+// workspace member lists in opaque marker band `[1 << 59, 1 << 60)`.
+
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use package_compilation::build_declarations::WorkspaceMemberPath;
 use semantic_vocabulary::StructuralTypeId;
 use std::sync::Mutex;
 use terminal_interpreter::{TerminalEffectRejection, TerminalStructuralValue};
 
-const FIRST_SNAPSHOT: u64 = 1 << 59;
+const FIRST_SNAPSHOT: u64 = 1 << 59; // Dedicated workspace snapshot band `[1 << 59, 1 << 60)`.
 
 struct Member {
     marker: TerminalStructuralValue,
-    prior: Option<usize>,
+    prior: Option<usize>, // Strictly earlier slot in `WorkspaceCatalogs`, forming an acyclic persistent list.
     path: Vec<u8>,
     _storage: Option<EvaluationStorageLease>,
 }
@@ -31,6 +33,9 @@ impl WorkspaceCatalogs {
             .lock()
             .map_err(|_| refuse("workspace catalog lock poisoned"))?;
         let prefix = Self::index(&members, prior);
+        // Guest-constructed empty records sit below `FIRST_SNAPSHOT` and start a
+        // fresh list (`prefix == None`); a marker inside our band that did not
+        // match `members` came from another activation and must be rejected.
         if prefix.is_none() && (FIRST_SNAPSHOT..2 * FIRST_SNAPSHOT).contains(&prior.opaque_identity)
         {
             return Err(refuse("workspace prefix was not issued by this Build"));

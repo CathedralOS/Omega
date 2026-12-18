@@ -1,4 +1,4 @@
-//! Admit every file in the frozen view before resolving imports between them.
+// Admits every dependency- and root-generated file from a frozen Build handoff into `SourceStorage` before resolving imports between them.
 
 use super::imports::SourceRouting;
 use crate::source::source_imports::{GeneratedFiles, ImportQueue, SourceStorage};

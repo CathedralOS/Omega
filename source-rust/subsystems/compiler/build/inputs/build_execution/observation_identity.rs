@@ -1,8 +1,5 @@
-// Canonical 32-byte identity (`BuildObservationIdentity`, domain
-// `OMEGA-PACKAGE-BUILD-OBSERVATION-COMPARISON\\0`) of every fact retained in a
-// `BuildObservationSummary`. Note that the trailing `\\0` in
-// `BUILD_OBSERVATION_IDENTITY_DOMAIN` is intentionally the two literal bytes
-// `\\` and `0` as part of the established serialized wire contract.
+// Computes the canonical 32-byte `BuildObservationIdentity` digest over every
+// fact retained in a `BuildObservationSummary`.
 
 use crate::{
     BuildFilesystemGrantAccess, BuildFilesystemGrantRefusalReason,
@@ -184,6 +181,9 @@ impl BuildObservationSummary {
     }
 }
 
+// @Volatile: These discriminant tags are part of the persisted
+// `BuildObservationIdentity` digest; renumbering any variant invalidates
+// stored observation comparisons.
 const fn filesystem_provider_tag(provider: BuildFilesystemProvider) -> u8 {
     match provider {
         BuildFilesystemProvider::Virtual => 0,

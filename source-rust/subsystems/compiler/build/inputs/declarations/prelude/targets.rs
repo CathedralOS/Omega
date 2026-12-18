@@ -1,6 +1,6 @@
-// Splices `BuildTarget` cases, canonical target constants, and the checked
-// `build_selection_target` protocol conversion into the toolchain Build prelude
-// from `ProductTarget::ALL`.
+// Splices `BuildTarget` cases, canonical target constants,
+// `build_selection_target`, and `CpuFeaturePolicies` into the toolchain Build
+// prelude from `ProductTarget::ALL`.
 
 use semantic_vocabulary::source_selections::ProductTarget;
 use std::fmt::Write;
@@ -43,6 +43,8 @@ pub(super) fn declarations() -> String {
                 Some(target::TargetBaselineFeatures::Aarch64(_)) => {
                     ("aarch64_features", target::Aarch64TargetFeature::ALL.len())
                 }
+                // Targets without a baseline CPU feature vocabulary (e.g. Wasm)
+                // do not get a `CpuFeaturePolicies` field.
                 None => continue,
             };
         writeln!(

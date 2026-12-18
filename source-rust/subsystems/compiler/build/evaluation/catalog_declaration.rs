@@ -1,4 +1,7 @@
-//! A Build declaration issued for the same captured source and returned activation.
+// Support helpers on `PreparedBuildEvaluation` that observe or settle a
+// source/workspace `BuildDeclaration` bound to the activation's original
+// captured source.
+
 use super::{CompileFailure, PreparedBuildEvaluation};
 use diagnostics::Diagnostic;
 use package_compilation::CapturedLocalSource;
@@ -6,9 +9,9 @@ use package_compilation::build_declarations::BuildDeclaration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceBuildDeclaration {
-    capture: CapturedLocalSource,
+    capture: CapturedLocalSource, // Original unbound source snapshot captured before Build ran.
     declaration: BuildDeclaration,
-    settled: bool,
+    settled: bool, // True only after `settle_workspace_declaration` completes output obligations.
 }
 
 impl SourceBuildDeclaration {

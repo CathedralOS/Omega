@@ -1,4 +1,4 @@
-// Unit tests for exact-name rollback parsing, duplicate/alias rejection, and
+// Unit tests covering rollback scope validation, exact-name parsing, and
 // subtractive receipt settlement.
 
 use super::{OptimizationRollback, OptimizationRollbackInputError, RollbackScope};

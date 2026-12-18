@@ -1,6 +1,28 @@
+// File publication installs finished Psi, native executable, dynamic ELF, Alpha
+// tape, Wasm, and linked component files into a build directory and returns
+// receipts bound to the exact installed bytes.
+//
+// For flat native outputs (`publish_flat_native_files`), we verify each linked
+// component's bytes against its product record, deduplicate shared component
+// locators so two receivers referencing the same export write one file while
+// keeping separate receipts, generate `omega-components.tsv`, and check all
+// root and component companion images for filename collisions or byte
+// disagreements. Every file is staged first (`stage_exact_bytes`) and installed
+// together (`install_staged_files`) so a conflict or I/O error leaves prior
+// installed files intact. Receipts are issued only after installation succeeds.
+// macOS GUI executables take the `.app` package route (`publish_macos_application_package`)
+// instead of flat file layout.
+
+// Scope boundary: this module does not acquire build-directory locks (see
+// `output_directory.rs`) or re-run build-stage admission; callers own the
+// retained product and directory occupancy. macOS `.app` v1 bundles refuse
+// linked companion components rather than inventing an ad-hoc bundle layout.
+
+// Provenance: unit tests for flat companion deduplication, conflict
+// preservation, and spilled Psi reload live at the bottom of this file;
+// `.app` package consistency tests live in `output/package_path_tests.rs`.
+
 #![forbid(unsafe_code)]
-//! File publication installs finished Psi, native and component files and returns the
-//! receipts for the exact installed products. Receipts are issued after staging.
 
 mod alpha;
 use alpha::publish_alpha_tape;
@@ -52,17 +74,17 @@ fn publish_psi(
 }
 
 struct ExecutableProduct<'a> {
-    artifact: &'a RetainedNativeArtifact,
-    components: &'a [Arc<NativeComponentProduct>],
-    intent: Option<target::HostedApplicationIntent>,
-    name: Option<&'a str>,
-    identifier: Option<&'a target::ApplicationIdentifier>,
+    artifact: &'a RetainedNativeArtifact, // Retained executable image and its target metadata.
+    components: &'a [Arc<NativeComponentProduct>], // Linked native components to publish beside a flat executable.
+    intent: Option<target::HostedApplicationIntent>, // Selects `.app` bundle layout on macOS when `Gui`.
+    name: Option<&'a str>, // Authored application name; required for macOS GUI `.app` packages.
+    identifier: Option<&'a target::ApplicationIdentifier>, // Authored bundle identifier; required for macOS GUI `.app` packages.
 }
 
 struct PublishedExecutable {
-    receipt: ExecutablePublicationReceipt,
-    package: Option<NativePackagePublicationReceipt>,
-    components: Vec<NativeComponentPublicationReceipt>,
+    receipt: ExecutablePublicationReceipt, // Receipt bound to the installed primary executable bytes.
+    package: Option<NativePackagePublicationReceipt>, // Present only for macOS `.app` package publications.
+    components: Vec<NativeComponentPublicationReceipt>, // Per-receiver receipts for linked components installed alongside flat outputs.
 }
 
 fn publish_executable(

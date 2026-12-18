@@ -1,4 +1,7 @@
-//! Frozen generated files from the current activation and admitted dependency handoffs.
+// Mounts frozen Build-generated `.omg` files from the current activation and
+// admitted dependency handoffs into `GeneratedFiles` while rejecting collisions
+// with authored or previously mounted generated paths.
+
 use diagnostics::Diagnostic;
 use std::path::Path;
 
@@ -25,8 +28,8 @@ impl<'source> GeneratedFile<'source> {
 
 #[derive(Default)]
 pub(crate) struct GeneratedFiles<'source> {
-    pub entries: Vec<GeneratedFile<'source>>,
-    occupied: Vec<usize>,
+    pub entries: Vec<GeneratedFile<'source>>, // Preserves mount order for deterministic admission.
+    occupied: Vec<usize>, // Indices into `entries`, sorted by `(logical_path, scope)` for O(log n) collision checks.
 }
 
 impl<'source> GeneratedFiles<'source> {

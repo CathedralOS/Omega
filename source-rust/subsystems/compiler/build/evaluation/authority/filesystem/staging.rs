@@ -1,10 +1,4 @@
-/*
-We enforce resource accounting and private directory custody for append-and-seal
-staging sessions. Our `FilesystemSponsor` reserves entry and byte growth before
-each host mutation, tracks live writer descriptors until sealing on close, and
-manages isolated private staging directories without retaining an in-memory
-namespace snapshot.
-*/
+// Two-phase prepare/commit resource accounting (`FilesystemSponsor`) and private directory custody for append-and-seal staging sessions.
 
 use std::error::Error;
 use std::fmt;
@@ -71,8 +65,8 @@ pub(crate) struct FilesystemAccount {
     pub(crate) limits: FilesystemSponsorLimits,
     pub(crate) entries: u64,
     pub(crate) logical_bytes: u64,
-    pub(crate) writers: Vec<Option<StagingWriter>>, // Live writers; closing releases path and extent.
-    pub(crate) prepared_transaction: Option<u64>,
+    pub(crate) writers: Vec<Option<StagingWriter>>, // 1-based slot table (slot 0 is reserved `None`); closing takes the slot.
+    pub(crate) prepared_transaction: Option<u64>, // At most one prepared transaction may be in flight at a time; `Drop` rolls it back if uncommitted.
     pub(crate) next_transaction_id: u64,
 }
 
@@ -584,6 +578,9 @@ impl FilesystemSponsor {
         })
     }
 
+    // Release the account lock before hitting the OS, then walk every parent
+    // component with `symlink_metadata` so an intermediate symlink cannot
+    // escape `session_root`.
     fn host_path(&self, path: &FilesystemSponsorPath) -> Result<PathBuf, FilesystemSponsorError> {
         let account = self.lock_account()?;
         check_account_path(account.id, path)?;

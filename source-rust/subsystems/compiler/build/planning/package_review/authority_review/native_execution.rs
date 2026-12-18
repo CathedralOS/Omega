@@ -1,5 +1,5 @@
-//! Report operations that load native images or enter foreign code distinctly,
-//! retaining package ownership and call paths for each operation.
+// We classify published services that load native images or enter foreign code
+// and represent their reviewed operations and call paths without `TypedTrees`.
 use review_evidence::record::PackageReviewNominalIdentity;
 use semantic_vocabulary::ServiceId;
 #[cfg(test)]
@@ -15,7 +15,7 @@ pub struct ReviewedNativeExecutionOperation {
     pub callable: PackageReviewNominalIdentity,
     pub loads_native_image: bool,
     pub executes_foreign_code: bool,
-    pub call_paths: Vec<Vec<PackageReviewNominalIdentity>>,
+    pub call_paths: Vec<Vec<PackageReviewNominalIdentity>>, // Shortest root-to-boundary paths establishing reachability.
 }
 
 /// Classify published `TerminalModule` services into native-image-load and
@@ -184,12 +184,11 @@ impl CallableSlots {
 #[cfg(test)]
 #[derive(Clone, Copy, Default)]
 struct CallVertex {
-    edge_start: usize,
-    edge_end: usize,
-    generation: usize,
-    // One-based handles leave zero for roots and non-targets.
-    parent_handle: usize,
-    target_handle: usize,
+    edge_start: usize,    // Start offset into the CSR `neighbors` slice.
+    edge_end: usize,      // End offset (also used as write cursor during CSR fill).
+    generation: usize,    // BFS root generation; avoids clearing visited state between roots.
+    parent_handle: usize, // One-based parent slot index; 0 marks the current BFS root.
+    target_handle: usize, // One-based target slot index; 0 marks non-target vertices.
 }
 
 /// Keep CSR neighbors, the queue and parent links in slot space. Resolve

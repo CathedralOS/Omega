@@ -1,5 +1,10 @@
 //! Structured schema-validation errors for `ProviderPlan`, formatted lazily on display.
 
+// Support module for `providers::plans`: validates `ProviderPlan` schemas,
+// rows, bindings, and (when `check_coverage` is true) full requirement coverage
+// into typed `PlanValidationError` variants so valid plans allocate zero error
+// strings.
+
 use std::fmt;
 
 use super::{
@@ -915,6 +920,8 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
             }
         }
     }
+    // Track covered methods in a single `u64` bitmask for schemas with <= 64
+    // methods so common provider plans avoid allocating a `Vec<bool>`.
     let mut bound_mask: u64 = 0;
     let mut bound_overflow = if check_coverage && methods.len() > 64 {
         vec![false; methods.len()]

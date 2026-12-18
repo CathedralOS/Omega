@@ -1,3 +1,4 @@
+// Discovers demanded scalar applications, validates their provider/import requirements, and computes topological execution order.
 use psi_scalar_applications::{ScalarApplicationObservations, ScalarConditionSelection};
 use semantic_vocabulary::{MachineId, ScalarApplicationId, ScalarType, ValueId};
 use terminal_interpreter::{
@@ -8,9 +9,9 @@ use terminal_psi::{ScalarApplication, ScalarRangeObservation};
 pub(super) struct Job<'artifact> {
     pub application: ScalarApplicationId,
     pub execution: Execution<'artifact>,
-    dependencies: Vec<ScalarApplicationId>,
-    pub results: Vec<(ValueId, ScalarType)>,
-    pub additional_results: bool,
+    dependencies: Vec<ScalarApplicationId>, // Direct layout, scalar, and prerequisite applications that must finish first.
+    pub results: Vec<(ValueId, ScalarType)>, // Entry-local results requested by scalar range conditions.
+    pub additional_results: bool, // True when a later phase asks for new local results on an already-evaluated application.
 }
 
 pub(super) enum Execution<'artifact> {
@@ -37,9 +38,10 @@ impl DiscoveredJobs<'_> {
 }
 
 // Discovery emits one job per demanded application, in first-demand order.
-// Its one-based position doubles as the seen mark. Zero means absent.
+// We store 1-based job indices in `by_application` so 0 doubles as the unseen
+// sentinel without a separate bitmap.
 struct JobHandles {
-    by_application: Box<[u32]>,
+    by_application: Box<[u32]>, // Indexed by `application.get() - 1`; 0 means not yet queued.
 }
 
 impl JobHandles {
@@ -246,6 +248,9 @@ fn boundary_names(
     out
 }
 
+// Iterative three-color DFS over the discovered dependency graph. We distinguish
+// prerequisite cycles from ordinary value cycles so precondition self-dependencies
+// report their specific prerequisite reason.
 pub(super) fn execution_order(discovered: &DiscoveredJobs) -> Result<Vec<usize>, String> {
     let jobs = &discovered.jobs;
     if jobs.is_empty() {

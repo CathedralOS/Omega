@@ -1,7 +1,4 @@
-//! Reads declaration facts for review from the source the package judgment
-//! accepted. It infers no behavior from syntax: callable behavior is read
-//! separately from the retained module, and an unhandled declaration form makes
-//! the review incomplete instead of vanishing from its inventory.
+// Provides fail-closed package-review refusal helpers, scope ownership checks, and source-free nominal identity construction.
 
 use diagnostics::Diagnostic;
 use review_evidence::record::PackageReviewNominalIdentity;
@@ -65,6 +62,8 @@ pub(in crate::planning::package_review) fn nominal_identity_from_parts(
     })
 }
 
+// Requires `toolchain_sources` to be sorted ascending by `SourceId`. Checks endpoints
+// first to avoid binary search on small (1-2 element) or boundary-hit tables.
 fn lookup_sorted_toolchain_source(
     toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     target: usize,

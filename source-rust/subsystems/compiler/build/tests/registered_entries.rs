@@ -1,5 +1,6 @@
-//! Registered packages must execute the selected adapter and use only
-//! compiler-supplied operations whose source identity was admitted.
+// Integration tests verifying registered test-entry adapters, mutable-view and
+// array-window reborrowing, core float/word/streaming-store admission, and
+// refusal of untrusted user overloads claiming core names.
 use platform_custody::temporary_directory::TemporaryDirectory;
 use project_build::{PlannedProduct, TestExecution};
 use target::TargetProfile;

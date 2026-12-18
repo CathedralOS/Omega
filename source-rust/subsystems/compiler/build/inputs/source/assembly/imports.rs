@@ -1,4 +1,4 @@
-//! Load the selected import frontier and retain the parser-issued units.
+// Drives frontier-by-frontier source loading, import discovery under compilation or query routing, and cached parse reuse for assembly.
 
 use crate::PackageCompilationInputs;
 use crate::source::source_imports::{
@@ -53,6 +53,8 @@ pub(super) fn load_provider_sources(
     if providers.is_empty() {
         return Ok(());
     }
+    // Iterate to a fixed point because loading a provider file can expose new
+    // `SourceMap` entries that require additional provider files.
     let mut queued: Vec<PathBuf> = Vec::new();
     loop {
         let mut added = false;

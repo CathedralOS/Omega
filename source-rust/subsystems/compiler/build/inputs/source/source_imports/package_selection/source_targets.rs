@@ -1,4 +1,6 @@
-//! Project package selection and target facts before source closure begins.
+// Projects deduplicated `TargetProfile` values and optional package entry-contract
+// suppliers into `SourceTarget` descriptors before source closure begins.
+
 use source_compiler::compile_product::source_targets::{
     SourceEntryContract, SourceEntrySlot, SourceTarget,
 };

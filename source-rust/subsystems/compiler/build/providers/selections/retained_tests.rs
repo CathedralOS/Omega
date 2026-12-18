@@ -1,3 +1,7 @@
+// Support test module for `providers::selections`: pins the published v6
+// `SelectedProviderPlanFacts` closure digest, custody ordering for numeric
+// declarations, and multi-row local bindings sharing one declared requirement.
+
 use crate::plans::ProviderBinding;
 use component_description::retained_plan::ProviderPlanInput;
 

@@ -1,36 +1,16 @@
-/*
-
-Portable host wait-status observation and comparison (`ProcessExitObservation`).
-
-We keep numeric exit codes (`Exited`), Unix signal deaths (`Signaled`), and
-unclassified terminations (`Terminated`) distinct rather than collapsing
-non-exit deaths into a synthetic numeric code like `-1`:
-- `matches_host_presentation` compares a numeric exit code against the host OS's
-  wait-status width: Unix `waitpid` retains only the low 8 bits (`status & 255`),
-  whereas Windows retains the full 32-bit `i32` pattern. A `Signaled` or
-  `Terminated` process never matches a numeric completion. When Unix keeps only
-  the low byte of a semantic status outside 0..=255, a matching low byte proves
-  nothing about the rest of the argument, so the answer is `None` (unverified)
-  rather than agreement: the process-exit spec compares the exact `i32` and
-  forbids letting fewer host status bits weaken that comparison.
-- `matches_crash_presentation` checks whether a native child died with the exact
-  architectural trap emitted by our backend (`BRK` -> `SIGTRAP` on ARM64
-  Unix, `UD2` -> `SIGILL` on x86-64 Unix, and `STATUS_ILLEGAL_INSTRUCTION`
-  `-1073741795` on x86-64 Windows). Unrelated signals such as `SIGSEGV` (`11`)
-  are rejected so a wild pointer crash is never mistaken for an intentional
-  `CrashCause::Trap`. `CrashCause::Abort` has no admitted trap mapping here.
-
-*/
+// We observe and compare host process exit statuses and architectural trap
+// terminations (`ProcessExitObservation`) without collapsing non-exit deaths
+// into synthetic numeric codes.
 
 use target::TargetProfile;
 use terminal_psi::CrashCause;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessExitObservation {
-    Exited(i32),
+    Exited(i32), // Normal numeric exit status (low 8 bits on Unix `waitpid`, full 32 bits on Windows).
     Signaled(i32), // Unix signal death without a numeric process exit status.
-    Terminated,    // Neither a numeric exit status nor a Unix signal was reported.
-    WasmTrap,      // Wasmtime trapped while executing a WebAssembly module or component.
+    Terminated,  // Neither a numeric exit status nor a Unix signal was reported.
+    WasmTrap,    // Wasmtime trapped while executing a WebAssembly module or component.
 }
 
 impl From<bounded_process::BoundedProcessExitStatus> for ProcessExitObservation {
@@ -59,6 +39,9 @@ impl ProcessExitObservation {
     /// matches, `Some(false)` when what the host shows differs, and `None`
     /// when the host truncated the status and the visible bits match.
     pub fn matches_host_presentation(self, semantic_status: i32) -> Option<bool> {
+        // Unix `waitpid` retains only the low 8 bits, so when `semantic_status`
+        // falls outside 0..=255 a matching low byte proves nothing about the
+        // upper bits and must return `None` (unverified) rather than agreement.
         let presented_status = if cfg!(unix) {
             semantic_status & 255
         } else {
@@ -70,6 +53,8 @@ impl ProcessExitObservation {
         (presented_status == semantic_status).then_some(true)
     }
 
+    // Only `CrashCause::Trap` maps to an architectural trap; unrelated signals
+    // like `SIGSEGV` are rejected so wild-pointer crashes never pose as traps.
     pub fn matches_crash_presentation(self, cause: CrashCause) -> Option<bool> {
         if cause != CrashCause::Trap {
             return None;
@@ -109,6 +94,7 @@ impl ProcessExitObservation {
 
 /// The host status produced by this target's intentional trap instruction.
 pub fn trap_presentation(profile: TargetProfile) -> Option<ProcessExitObservation> {
+    // @Volatile: must stay in sync with the trap instruction emitted by each target backend.
     match profile {
         TargetProfile::MacosArm64 | TargetProfile::LinuxArm64 => {
             Some(ProcessExitObservation::Signaled(5)) // BRK -> SIGTRAP
@@ -119,8 +105,7 @@ pub fn trap_presentation(profile: TargetProfile) -> Option<ProcessExitObservatio
         TargetProfile::WindowsX64 => {
             Some(ProcessExitObservation::Exited(-1073741795)) // STATUS_ILLEGAL_INSTRUCTION
         }
-        // BRK raises a breakpoint exception that ends the process with
-        // STATUS_BREAKPOINT. Not yet observed on a Windows ARM64 host.
+        // @Incomplete: BRK raises STATUS_BREAKPOINT, not yet observed on a Windows ARM64 host.
         TargetProfile::WindowsArm64 => Some(ProcessExitObservation::Exited(-2147483645)),
         TargetProfile::Wasm32Wasi
         | TargetProfile::Wasm32Freestanding

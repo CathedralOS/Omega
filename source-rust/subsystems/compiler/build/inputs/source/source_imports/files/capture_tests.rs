@@ -1,3 +1,6 @@
+// Unit tests verifying that captured local, dependency, and symlinked file imports
+// select only their exact admitted package source and enforce package/build-file permissions.
+
 use super::*;
 use crate::{BuildDeclarationKind, PackageDependencyBinding, PackageSourceBinding};
 use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};

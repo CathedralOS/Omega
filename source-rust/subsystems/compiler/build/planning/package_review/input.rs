@@ -1,13 +1,13 @@
-//! Owners retained only while deriving the policy of a checked occurrence.
+// Holds the borrowed Terminal Psi module, custody record, and Build evaluation while deriving one checked package's policy.
 use diagnostics::Diagnostic;
 
 /// Source-free package review input backed by `TerminalModule` + source-free
 /// `CheckedSourceCustody` without retaining `AcceptedTerminalSource` / `TypedTrees`.
 pub(super) struct SourceFreePolicySource<'a> {
     pub(super) module: &'a terminal_psi::TerminalModule,
-    pub(super) sources: &'a package_compilation::CheckedSourceCustody,
+    pub(super) sources: &'a package_compilation::CheckedSourceCustody, // Already verified against `owner_token`.
     pub(super) source_map: Option<&'a source_compiler::representations::source_inputs::SourceMap>,
-    pub(super) restricted_build_requests: Vec<package_compilation::RestrictedBuildRequest>,
+    pub(super) restricted_build_requests: Vec<package_compilation::RestrictedBuildRequest>, // Scoped to the reviewed deployment target.
     pub(super) evaluation: &'a crate::build_execution::EvaluatedBuild,
 }
 
@@ -54,6 +54,8 @@ impl<'a> SourceFreePolicySource<'a> {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
             ]);
         }
+        // Construct `CarriedTypes` solely for its fail-closed validation that every
+        // Product dependency handoff has a unique checked supplier on `target`.
         super::carried_types::CarriedTypes::new(inputs, target)?;
         Ok(Self {
             module,

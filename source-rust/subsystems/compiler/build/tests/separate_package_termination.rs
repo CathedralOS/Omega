@@ -1,14 +1,6 @@
-//! Termination promises must survive separately compiled package boundaries.
-//!
-//! Covers both independent component composition (`CompositionMode::Independent`)
-//! and ordinary package dependencies:
-//! - A terminating caller may invoke a terminating boundary requirement (including
-//!   from inside a ranked loop) backed by a ranked provider in a separate package.
-//! - A terminating caller is refused when invoking a `terminates?` boundary
-//!   requirement, even when the selected provider body itself terminates.
-//! - A `terminates?` provider cannot satisfy a terminating boundary requirement.
-//! - A `terminates?` caller may invoke a `terminates?` boundary requirement.
-//! - Direct dependency calls preserve ranked termination and refuse `terminates?`.
+// Integration tests verifying that termination promises and `terminates?`
+// refusals hold across both independent component boundaries and direct
+// package dependencies.
 
 use std::path::{Path, PathBuf};
 use target::TargetProfile;

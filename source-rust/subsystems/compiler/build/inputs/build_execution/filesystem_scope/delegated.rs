@@ -1,11 +1,4 @@
-//! Delegated filesystem views supplied by a parent Build to a child Build
-//! (`wiki/spec/build/scoped_execution.md#supplying-a-filesystem-to-a-child-build`).
-//!
-//! A parent may populate an in-memory tree and move or borrow a read-only or
-//! read-write view into a child's `DependencyDescription`, or grant a scoped
-//! view of a directory the parent holds. When installed on a child Build's
-//! scope, a `DelegatedFilesystem` replaces the child's default package snapshot
-//! and private staging for all runtime filesystem operations.
+// Parent-delegated in-memory and directory-backed filesystem views for child Builds in `filesystem_scope`.
 
 use super::runtime_directory::{BuildDirectory, FileReader};
 use build_consent::filesystem_authority::{
@@ -25,8 +18,8 @@ fn next_id() -> u64 {
 
 #[derive(Debug, Default, Clone)]
 pub struct MemoryFilesystemTree {
-    files: Vec<(Vec<u8>, Arc<[u8]>)>,
-    directories: Vec<Vec<u8>>,
+    files: Vec<(Vec<u8>, Arc<[u8]>)>, // Sorted by canonical relative path bytes.
+    directories: Vec<Vec<u8>>, // Sorted by canonical relative path bytes; includes implicit ancestors of `files`.
 }
 
 impl MemoryFilesystemTree {
@@ -204,10 +197,11 @@ fn search_sorted_by<T>(
     }
 }
 
-/// An explicit filesystem view delegated from a parent Build to one child Build.
+// An explicit filesystem view delegated from a parent Build to one child Build,
+// replacing the child's default package snapshot and private staging.
 #[derive(Clone, Debug)]
 pub struct DelegatedFilesystem {
-    id: u64,
+    id: u64, // Monotonic instance identity; memory backings are mutable behind a `Mutex` so equality uses `id`.
     backing: DelegatedBacking,
 }
 

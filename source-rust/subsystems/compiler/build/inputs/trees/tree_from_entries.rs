@@ -1,9 +1,6 @@
-// Test-only constructor that builds a validated `BuildStagedOutputTree` from
-// explicit in-memory entries without touching the host filesystem.
-//
-// Entries must use canonical root-relative paths and list every parent
-// directory before its children; sibling order is normalized by sorting into
-// canonical byte order before computing the tree commitment.
+// We provide a test-only constructor that builds a validated
+// `BuildStagedOutputTree` from in-memory entries without touching the host
+// filesystem.
 
 use super::BuildStagedOutputTree;
 use crate::build_output::materialization::{retained_native_path, validate_retained_tree};
@@ -80,6 +77,8 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     hash
 }
 
+// Open-addressed power-of-two table using `u32::MAX` as the empty slot sentinel
+// and resizing above 50% load.
 struct NamespaceTable<'a> {
     rows: Vec<(&'a [u8], NamespaceEntryKind)>,
     slots: Vec<u32>,
@@ -134,6 +133,8 @@ impl<'a> NamespaceTable<'a> {
     }
 }
 
+// Open-addressed deduplication set keyed by `(content_digest, byte_len)`,
+// bucketing directly on the first 8 bytes of the cryptographic digest.
 struct DistinctContentTable {
     rows: Vec<([u8; 32], u64)>,
     slots: Vec<u32>,

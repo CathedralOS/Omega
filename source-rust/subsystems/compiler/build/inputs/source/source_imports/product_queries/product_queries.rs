@@ -1,12 +1,21 @@
-// Source routing (`ProductQueryInputs`, `ProductQueryDependency`) for a paused `Build`'s product queries.
+// We route source discovery and frontier validation (`ProductQueryInputs`,
+// `ProductQueryDependency`) for a paused `Build`'s product queries and staged
+// Build invocations.
 //
 // While a `Build` machine is paused at a product query, it may inspect its frozen
 // authored `Product` namespace alongside any already-settled `ProductQueryDependency`
-// graphs. Mounting those dependency graphs into `SourceStorage` verifies that all
-// shared packages agree on exact source custody (`require_same_shared_product_sources`)
-// and that no query dependency overrides an already-admitted product alias, without
-// settling the root `Build`. Anonymous roots remain unbound; an already-issued
-// named declaration supplies the acquired owner for its exact captured source.
+// graphs. Mounting those dependency graphs into `SourceStorage` checks that every
+// shared package agrees on exact source custody (`require_same_shared_product_sources`),
+// keeps `Build` and `Product` alias namespaces separate (`mounted_for`), and verifies
+// that no query dependency replaces an originally admitted alias.
+
+// Scope boundary: mounting query dependencies into `SourceStorage` never settles
+// an anonymous root `Build` or grants unrequested edges; `named_source` supplies
+// only the acquired root owner, and `validate_frontier` refuses any dependency
+// Build entry or path escaping the admitted frontier.
+
+// Provenance: declaration-path and file-qualifier lookup helpers live in
+// `declaration.rs`.
 
 mod declaration;
 use declaration::DeclarationLookup;
@@ -214,17 +223,12 @@ mod tests {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProductQueryInputs {
-    original: Option<PackageCompilationInputs>,
-    /// Only the named root's acquired source. Dependency visibility still
-    /// comes from the original graph or the requests joined for this query.
-    named_source: Option<PackageCompilationInputs>,
-    dependencies: Vec<ProductQueryDependency>,
-    declarations: Vec<DeclarationLookup>,
+    original: Option<PackageCompilationInputs>, // Originally admitted graph, if any; constrains query aliases to match.
+    named_source: Option<PackageCompilationInputs>, // Acquired root owner only; adds no dependency visibility beyond `original` and `dependencies`.
+    dependencies: Vec<ProductQueryDependency>, // Settled Product-scope query dependencies, unique by alias.
+    declarations: Vec<DeclarationLookup>, // Declaration paths and file qualifiers requested by the paused Build.
     successor: Option<crate::build_declarations::BuildEntryPath>,
-    /// The build dependencies a staged Build has prepared, by the alias its
-    /// Build sources import them under (`for_build_stage`). A Product query
-    /// mounts none.
-    build_dependencies: Vec<ProductQueryDependency>,
+    build_dependencies: Vec<ProductQueryDependency>, // Staged Build-scope dependencies prepared by an earlier interval; empty for pure Product queries.
 }
 
 impl ProductQueryInputs {

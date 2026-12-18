@@ -1,4 +1,9 @@
 //! Locate the first differing byte in registered test observations.
+
+// Support module for `registered_tests::result`: raw byte-offset diffing over
+// captured stdout/stderr slices so mismatch reports pinpoint the first divergent
+// byte or premature end of stream.
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ProgramStreams<'a> {
     pub(super) stdout: &'a [u8],

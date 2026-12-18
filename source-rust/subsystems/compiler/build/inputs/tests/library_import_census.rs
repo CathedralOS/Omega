@@ -1,11 +1,8 @@
-// Repository-wide census over bundled-library imports in `.omg` sources. The
-// standalone `{omega}/language/system/` and `{omega}/language/allocation/` mount paths are
-// retired outside the libraries themselves: package-aware consumers must reach
-// bundled libraries through declared `build.omg` dependency edges and their
-// requester-local aliases (`system`, `allocation`). Fail-tier fixtures
-// (under a feature’s `fail/` directory) and standalone roots without `build.omg` are excluded
-// from missing-edge assertions because their rejection is tested by the
-// compiler itself.
+// Repository-wide integration test auditing bundled-library imports in `.omg`
+// sources: standalone `{omega}/language/system/` and `{omega}/language/allocation/`
+// mount paths are retired outside those libraries themselves, so package-aware
+// consumers must reach them through declared `build.omg` dependency edges
+// (excluding fail-tier fixtures and standalone roots without `build.omg`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -31,6 +28,8 @@ fn collect_omega_files(root: &Path, out: &mut Vec<PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
+            // Skip `build/` output directories next to `build.omg` or under `samples/`
+            // so generated artifacts are not scanned as authored `.omg` sources.
             if (path.ends_with("build")
                 && (root.join("build.omg").is_file() || root.ends_with("samples")))
                 || SKIPPED_DIRS

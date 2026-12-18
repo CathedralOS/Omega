@@ -1,9 +1,4 @@
-// Source-seed discovery and declaration admission for dependency-owned Product
-// provider selections (`product_selection_source_seeds`,
-// `admitted_package_provider_selections`, `admit_retained_product_declaration`).
-// Authenticates each retained base or generated source file against the
-// receiving compilation's immutable `SourceFileSystem` or supplying
-// `PackageBuildHandoff` before providing its declarations to Product preparation.
+// Discovers source seeds and admits retained Product declarations and provider selections against immutable `SourceFileSystem` and Build handoff custody.
 
 use super::provider_defaults::CompletedProviderDefaults;
 use super::{PackageBuildHandoff, PackageCompilationInputs};
@@ -36,8 +31,8 @@ const fn resolution_stratum_tag(stratum: SourceResolutionStratum) -> u8 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AdmittedSourceKeyHeader {
-    source_ptr: usize,
-    source_len: usize,
+    source_ptr: usize, // Pointer to the `Arc<str>` buffer; identifies exact in-memory text without re-hashing bytes.
+    source_len: usize, // Byte length paired with `source_ptr` so sub-slices or empty buffers never alias.
     bundle_package: PackageKeyIdentity,
     origin: u8,
     resolution_stratum: u8,
@@ -100,7 +95,7 @@ impl<'a> AdmittedSourceKeyRef<'a> {
 struct VerifiedSourceEntry {
     header: AdmittedSourceKeyHeader,
     header_hash: u64,
-    // Retain a separate lookup path only when admission re-rooted it.
+    // Retain separate lookup paths only when admission re-rooted them onto the receiving package root.
     original_path: Option<PathBuf>,
     original_package_root: Option<PathBuf>,
     admitted_path: PathBuf,

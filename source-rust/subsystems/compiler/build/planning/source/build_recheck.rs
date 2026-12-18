@@ -1,6 +1,11 @@
 //! Recheck a Build on its Product's sources, either immediately or in
 //! parallel while downstream Products continue.
 
+// Support module for `planning::source`: packages a Build's post-opening
+// constant/subject recheck into a token-paired `BuildRecheck`, optionally runs
+// it on the invocation's worker budget via `PendingRecheck`, and settles the
+// result only against the exact `PlannedProduct` that owes it.
+
 use super::{PlannedProduct, locate_failure, refusal};
 use crate::build_execution::{BuildConstants, BuildSubjectValidation, CompileFailure};
 use artifacts::compile_timings::CompileTimings;
@@ -16,13 +21,13 @@ pub(super) struct BuildRecheck {
     files: Arc<source_compiler::representations::source_inputs::SourceMap>,
     inputs: Option<PackageCompilationInputs>,
     declaration: Option<source_admission::RetainedDeclaration>,
-    constants: BuildConstants,
+    constants: BuildConstants, // Constant values observed during Build execution; rejoined values must match.
     libraries: Arc<[package_compilation::source_imports::SuppliedBuildLibrary]>,
     interpreter_providers: source_compiler::InterpretedProviderSelections,
     subject_validation: BuildSubjectValidation,
     timings: bool,
     /// Token pairing this result with the single Product it validates.
-    product: Arc<()>,
+    product: Arc<()>, // Pointer-identity token checked by `CheckedBuildRecheck::owed_to`.
 }
 
 /// Outcome of one [`BuildRecheck`], valid only for the Product it checked.
@@ -133,6 +138,8 @@ impl BuildRecheck {
             .map(Arc::new);
         // Recheck only Build-scope sources and attach file/line/column locations.
         let checked = (|| -> Result<SourceCompletionAccounting, CompileFailure> {
+            // @Cleanup: `authority` was computed above for legacy declaration-scope
+            // checking and is currently unused on the side-table recheck path.
             let _ = authority;
             let stage = self.stage?.prepare(timings)?;
             if !self.interpreter_providers.is_empty() {

@@ -1,4 +1,7 @@
-//! Admit ProgramLaunch reach ceilings and validate the pinned launch table before Build entry.
+// Support module for `host::programs` that admits `ProgramLaunch` reach
+// ceilings, validates launcher result shapes, pins bindings, and probes host
+// confinement before Build entry.
+
 use super::{ProgramInstallation, ResultShape};
 use diagnostics::Diagnostic;
 use package_compilation::build_execution::{BuildProgramInvocation, ProgramLaunchTable};
@@ -97,6 +100,8 @@ impl ProgramInstallation {
         };
 
         for grant in table.values() {
+            // Delegated grants already carry forwarded input snapshots and a live
+            // output sink from the parent activation; only check liveness here.
             if let Some(files) = &grant.files {
                 if let Some(output) = &files.output {
                     output.require_live().map_err(refused)?;

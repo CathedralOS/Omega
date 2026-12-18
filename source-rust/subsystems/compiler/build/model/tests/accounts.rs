@@ -1,5 +1,5 @@
-//! Source-free accounting falsifiers. These exercise counters/ownership only;
-//! no test here claims that an interpreter charges its actual storage sites.
+// We exercise source-free accounting and lease-ownership invariants directly;
+// no test here claims that an interpreter charges its actual storage sites.
 
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::{

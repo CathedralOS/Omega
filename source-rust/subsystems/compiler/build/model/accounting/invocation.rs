@@ -1,11 +1,6 @@
-/*
-We manage per-invocation resource accounts (`EvaluationInvocationAccount`),
-engine measurement identities (`EvaluationMeasurementIdentity`,
-`TerminalStorageScheduleIdentity`), and movable RAII storage leases
-(`EvaluationStorageLease`). Every two-account transaction locks the aggregate
-sponsor before the invocation account so concurrent invocations never deadlock,
-and any failed charge leaves both counters untouched.
-*/
+// We implement per-invocation resource accounts (`EvaluationInvocationAccount`),
+// usage snapshots (`EvaluationInvocationUsage`), and movable RAII storage leases
+// (`EvaluationStorageLease`) backed by a shared `BuildEvaluationSponsor`.
 
 use crate::accounting::{BuildEvaluationSponsor, BuildEvaluationSponsorConsumption};
 use crate::contracts::{
@@ -31,8 +26,8 @@ struct InvocationConsumption {
 struct InvocationAccount {
     sponsor: BuildEvaluationSponsor,
     measurement: EvaluationMeasurementIdentity,
-    work_budget: u64,
-    consumed: Mutex<InvocationConsumption>,
+    work_budget: u64, // Nonzero per-invocation work cap; enforced alongside the sponsor's session cap.
+    consumed: Mutex<InvocationConsumption>, // Always locked after `sponsor.account.consumed` (:LockOrder).
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +66,8 @@ impl BuildEvaluationSponsor {
 }
 
 impl InvocationAccount {
+    // :LockOrder — Always lock the aggregate sponsor mutex before the invocation
+    // mutex so concurrent invocations contending on one sponsor cannot deadlock.
     fn consumption(
         &self,
     ) -> Result<
@@ -187,6 +184,8 @@ impl EvaluationInvocationAccount {
         })
     }
 
+    // Validate every overflow and ceiling check across both accounts before
+    // mutating either counter, so a refused reservation is a complete no-op.
     fn increase_site(
         &self,
         work_units: u64,
@@ -240,6 +239,8 @@ impl EvaluationInvocationAccount {
         Ok(())
     }
 
+    // :LockOrder — Called from `Drop`, so recover poisoned mutexes rather than
+    // double-panicking while unwinding.
     fn release_storage(&self, cells: u64, payload_bytes: u64) {
         if cells == 0 && payload_bytes == 0 {
             return;
@@ -312,6 +313,8 @@ impl EvaluationInvocationAccount {
         let limits = self.account.sponsor.limits();
         let EvaluationMeasurementIdentity::TerminalPsi { work_schedule, .. } =
             self.account.measurement;
+        // @Volatile: schema version `8` must stay in sync with
+        // `EvaluationMeasurementIdentity::is_supported` in `contracts.rs`.
         let (usage_schema_version, step_schedule_marker) = (8, work_schedule.marker());
         Ok(EvaluationInvocationUsage {
             account: Arc::clone(&self.account),
@@ -367,8 +370,8 @@ impl EvaluationInvocationUsage {
 #[derive(Debug)]
 pub struct EvaluationStorageLease {
     account: EvaluationInvocationAccount,
-    cells: u64,
-    payload_bytes: u64,
+    cells: u64,         // Live cells released back to both accounts on drop.
+    payload_bytes: u64, // Live payload bytes released back to both accounts on drop.
 }
 
 impl EvaluationStorageLease {

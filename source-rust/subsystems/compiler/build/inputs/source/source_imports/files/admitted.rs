@@ -1,4 +1,4 @@
-//! Bind file aliases in a checked Product source set without acquiring any new inputs.
+// Binds Build-authored Product file aliases against already-admitted Product `SourceFile`s without loading any new files.
 
 use super::core_relative_path;
 use build_consent::source_acquisition::capture::SourceFileSystem;
@@ -45,7 +45,7 @@ impl AdmittedFileAlias<'_> {
 
 struct SelectedFiles<'a> {
     root: &'a Path,
-    by_filename: Vec<(PathBuf, &'a SourceFile)>,
+    by_filename: Vec<(PathBuf, &'a SourceFile)>, // Sorted by logical relative path; unique per owner.
 }
 
 impl<'a> SelectedFiles<'a> {

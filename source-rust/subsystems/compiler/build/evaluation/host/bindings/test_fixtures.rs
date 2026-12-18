@@ -1,5 +1,6 @@
-//! The registering Build lends a group its fixture settings. Capture bytes
-//! while the supplied view is live, then publish the owned selections on return.
+// Support module for `host::bindings` that validates and retains test-group
+// stream and file fixtures while the registering Build's byte views are live.
+
 use super::*;
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use source_compiler::registered_tests::{
@@ -11,10 +12,12 @@ pub(super) struct TestFixture {
     stdin: Option<Retained<Arc<[u8]>>>,
     stdout: Option<Retained<Arc<[u8]>>>,
     stderr: Option<Retained<Arc<[u8]>>>,
-    initial_files: Vec<(Vec<u8>, Retained<Arc<[u8]>>)>,
-    expected_files: Vec<(Vec<u8>, Retained<TestFileExpectation>)>,
+    initial_files: Vec<(Vec<u8>, Retained<Arc<[u8]>>)>, // Sorted ascending by relative path; last write wins.
+    expected_files: Vec<(Vec<u8>, Retained<TestFileExpectation>)>, // Sorted ascending by relative path; last write wins.
 }
 
+// Check the tail first before binary-searching: Build scripts usually register
+// fixture paths in ascending order, so appending avoids shifting and search.
 fn lookup_sorted_tail_first_by<T>(
     slice: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,
@@ -101,6 +104,8 @@ impl TestFixture {
     }
 }
 
+// Setting codes: 0=stdin, 1=stdout, 2=stderr (no path allowed), 3=initial file,
+// 4=observe file (no bytes), 5=missing file (no bytes), 6=expected file bytes.
 fn validate_fixture_request(setting: u128, path: &[u8], bytes: &[u8]) -> Result<u8, &'static str> {
     let setting = u8::try_from(setting).map_err(|_| "unknown test fixture setting")?;
     if setting > 6 {

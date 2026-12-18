@@ -1,3 +1,4 @@
+// Linux `unshare` namespace supervisor and static-ELF image gate for confined Build program execution.
 use super::ipc_codec::{decode_request, decode_status, encode_request_parts, encode_status};
 use super::{PRIVATE_BYTES, RunOutput, RunStatus, WORKER};
 use bounded_process::{
@@ -32,6 +33,11 @@ pub(super) fn require_static_image(image: &[u8]) -> io::Result<()> {
     if image.len() < 64 || !image.starts_with(b"\x7fELF\x02\x01\x01") {
         return Err(bad());
     }
+    // ELF64 little-endian header offsets: e_type (16) must be ET_EXEC (2) or
+    // ET_DYN (3), e_machine (18) must match host arch, e_phentsize (54) is 56,
+    // e_phoff is at 32..40, and e_phnum is at 56. We reject PT_INTERP (3) so
+    // no external dynamic loader is required, and require at least one
+    // executable PT_LOAD (1) with PF_X (1).
     let word = |at: usize| u16::from_le_bytes([image[at], image[at + 1]]);
     if !matches!(word(16), 2 | 3) || word(18) != arch || word(54) != 56 {
         return Err(bad());

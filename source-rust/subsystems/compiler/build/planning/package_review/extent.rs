@@ -1,5 +1,4 @@
-//! Public constants and open fixed-array aliases. Keep the expression and
-//! its declaration coordinates until the caller supplies the const arguments.
+// Reviews public constants and open fixed-array type aliases, preserving extent expressions and declaration coordinates until const arguments are supplied.
 use super::{callables::declared_type, declarations::unavailable};
 use application_identity::type_identity::{
     compiler_type_identity,
@@ -131,7 +130,7 @@ pub(super) fn alias(
 struct Extent<'a> {
     declarations: &'a PackageDeclarations,
     files: &'a SourceMap,
-    alias: &'a TypeAliasDefinition,
+    alias: &'a TypeAliasDefinition, // Supplies the in-scope const type parameters for `ConstName` bindings.
 }
 impl Extent<'_> {
     fn expression(
@@ -228,6 +227,8 @@ impl Extent<'_> {
                     | BinaryOperator::Greater
                     | BinaryOperator::GreaterOrEqual
                     | BinaryOperator::NotEqual => {
+                        // Reject boolean comparisons directly rather than as `unavailable`
+                        // because an array extent must always evaluate to an integer.
                         return Err(vec![
                             Diagnostic::error(
                                 "a fixed-array extent requires an integer, found `bool`",

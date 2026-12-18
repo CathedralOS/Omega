@@ -1,4 +1,5 @@
-//! Integration tests for Build-scope recheck settlement against package-manager inputs.
+// Integration tests verifying Build-scope recheck settlement, Product-source
+// exclusion, and rejoined constant validation against package-manager inputs.
 
 use package_compilation::{BuildExecutionInputs, PackageCompilationInputs};
 use package_manager::operations::begin_local_project_preparation;

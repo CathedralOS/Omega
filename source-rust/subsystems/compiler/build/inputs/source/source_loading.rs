@@ -1,4 +1,7 @@
-//! Acquire one requested source frontier before source settlement parses it.
+// Reads a validated `(PathBuf, DependencyScope)` source frontier from
+// `SourceFileSystem` into `SourceContents` (parallelizing across workers when the
+// frontier has more than one file) and records `LOAD_FILES` boundary timings.
+
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use build_consent::source_acquisition::capture::SourceFileSystem;
 use diagnostics::Diagnostic;

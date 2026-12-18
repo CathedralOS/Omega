@@ -1,13 +1,9 @@
-// Toolchain library root discovery and release content-digest verification (`configure`, `root`, `identity`).
-//
-// Locates the compiler's own bundled `source/library` (`core`, `system`, etc.), never a
-// requester-local substitute. Release builds enforce `OMEGA_RELEASE_LIBRARY_SHA256`
-// with no checkout fallback. Development builds prefer `OMEGA_DEVELOPMENT_LIBRARY_ROOT`
-// while it still holds `core/`, and otherwise recover `source/library` by walking
-// the running executable's ancestors so moved or secondary worktrees do not fail on
-// a stale compile-time checkout path. `identity()` re-hashes the library on demand
-// (the complete frozen source-tree digest) so edits to a development library are never masked
-// by the cached path in `LIBRARY`.
+// Discovers and authenticates the compiler's own bundled `source/library` root
+// (`configure`, `root`, `identity`, `snapshot`): release builds enforce
+// `OMEGA_RELEASE_LIBRARY_SHA256` with no checkout fallback, dev builds fall back
+// from `OMEGA_DEVELOPMENT_LIBRARY_ROOT` to walking executable ancestors for moved
+// worktrees, symlinks inside the library are refused, and `identity()`/`snapshot()`
+// re-capture on demand so dev edits are never masked by the cached path in `LIBRARY`.
 
 use build_consent::source_acquisition::LocalSourceLimits;
 use build_consent::source_acquisition::local::resolution_observations::CapturedLocalSource;
@@ -16,6 +12,8 @@ use std::sync::OnceLock;
 
 pub const PACKAGE_CATALOG: &str = "packages.tsv";
 
+// Locks the process to one canonical library root; parallel callers requesting
+// the same root succeed while a conflicting root or post-failure call refuses.
 static LIBRARY: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 
 /// Selects the process's toolchain library. Several callers in one process

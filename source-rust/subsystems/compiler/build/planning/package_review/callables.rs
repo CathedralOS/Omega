@@ -1,4 +1,4 @@
-//! Join reviewed signatures to the effects of their checked bodies.
+// Joins reviewed callable source signatures to the checked effects, write frames, and crash routes of their Terminal Psi bodies.
 use super::{declarations::unavailable, services::ReviewedService};
 use diagnostics::Diagnostic;
 use review_evidence::record::*;
@@ -30,7 +30,7 @@ pub(super) struct Inventory<'a> {
     pub declarations: &'a PackageDeclarations,
     pub files: &'a SourceMap,
     pub module: &'a TerminalModule,
-    pub services: &'a [ReviewedService],
+    pub services: &'a [ReviewedService], // Empty when reviewing a Build program's own machine.
 }
 
 impl Inventory<'_> {
@@ -513,7 +513,9 @@ fn contribution(
     }
 }
 
-/// Write frames use module-local field numbers. Review retains the formal's
+/// Write frames use module-local field numbers; we translate them via
+/// `portable_write_frame` into framed parameter and nominal field identities
+/// so policy baselines do not depend on module-local numbering.
 fn mutation(
     module: &TerminalModule,
     header: &MachineContract,
@@ -662,9 +664,9 @@ pub(in crate::planning::package_review) fn published_source_crash_routes(
 }
 
 struct SignatureRegions<'a> {
-    names: &'a [syntax_trees::identifier::Identifier],
-    count: usize,
-    public_owner: Option<&'a str>,
+    names: &'a [syntax_trees::identifier::Identifier], // Explicitly declared lifetime parameters in declaration order.
+    count: usize, // Total regions assigned so far (explicit plus elided input borrows).
+    public_owner: Option<&'a str>, // Some(path) when reviewing a public callable; triggers private-type leakage rejection.
 }
 
 impl Inventory<'_> {
@@ -682,6 +684,7 @@ impl Inventory<'_> {
         };
         use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
         let syntax = &self.declarations.syntax;
+        // Cap recursion at 64 so malformed or deeply nested type trees fail closed instead of overflowing the stack.
         if depth > 64 || syntax.type_reference_type(reference).is_none() {
             return Err(unavailable("a checked signature type"));
         }

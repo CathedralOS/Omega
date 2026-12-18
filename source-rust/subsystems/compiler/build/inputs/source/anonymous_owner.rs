@@ -1,6 +1,4 @@
-//! Seal an anonymous Build product under the identity of its captured source,
-//! resolved dependencies, and applicable toolchain inputs. Before the Build
-//! returns, a distinct provisional identity may be used only for checking.
+// Derives provisional check-only and final content-addressed `PackageKeyIdentity` owners for anonymous Build captures and enforces live-capture consent.
 
 use crate::build_declarations::DependencyPurpose;
 use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
@@ -23,8 +21,8 @@ pub struct AnonymousSourceCapture {
 /// acquisition that issued it. Only that product's receiving Build may adopt it.
 #[derive(Clone)]
 pub struct CompletedAnonymousSource {
-    pub(crate) owner: PackageKeyIdentity,
-    acquisition: crate::CapturedLocalSource,
+    pub(crate) owner: PackageKeyIdentity, // Content-addressed owner sealed over capture, resolved edges, and core digests.
+    acquisition: crate::CapturedLocalSource, // Pointer-identity handle (`Arc::ptr_eq`) so relocated or re-acquired copies cannot borrow this activation.
 }
 impl CompletedAnonymousSource {
     pub fn owner(&self) -> PackageKeyIdentity {
@@ -81,16 +79,12 @@ impl AnonymousSourceCapture {
         &self.sources
     }
 
-    /*
-        The compiler checks the whole Build file before running it
-        (`wiki/spec/build/command_line.md`), but naming a boundary the root
-        declares needs an exact owner, and the root receives its real owner
-        only after Build returns (`wiki/spec/build/declarations.md`). This
-        owner lets that check name the root's declarations. A domain tag of its
-        own keeps it distinct from every real owner. The check that uses it
-        keeps only its verdict and the constants it read, and the root is
-        checked again under its real owner once Build returns.
-    */
+    // We check the whole Build file before running it (`wiki/spec/build/command_line.md`),
+    // but naming a boundary the root declares needs an exact owner, and the root receives
+    // its real owner only after Build returns (`wiki/spec/build/declarations.md`). Using a
+    // distinct domain tag keeps this provisional owner disjoint from every real owner; the
+    // check keeps only its verdict and read constants, and we re-check the root under its
+    // real owner once Build returns.
     pub fn provisional_check_owner(&self) -> Result<PackageKeyIdentity, String> {
         let mut digest = wire::crypto::blake3::Hasher::new();
         field(&mut digest, b"OMEGA-CHECK-ONLY-PROVISIONAL-OWNER-V1\0");

@@ -1,27 +1,6 @@
-/*
-We represent immutable structured values (`BuildTimeValue`) exchanged across the
-compile-time argument and result boundaries, together with exact recursive cell
-and text-payload retained-size calculations (`retained_cell_count`,
-`retained_text_byte_count`). Every value contributes one root cell, while struct
-fields, case payloads, and array elements contribute their recursively retained
-cells and text bytes.
-*/
-
-/*
-Compile-time evaluation admission and result elaboration need a representation
-that preserves deterministic field order and descriptor labels without coupling
-to source program IRs, execution engines, host services, or backend layouts.
-Keeping retained-size accounting on `BuildTimeValue` lets us measure result
-custody in value cells and payload bytes directly, while keeping terminal work
-metering inside the shared interpreter.
-*/
-
-/*
-We depend only on the scalar vocabulary, `layout_plans`, and `record_storage`. Field and
-variant labels remain pure result descriptors that issue no nominal identity or
-host authority; source-bound callers join actual declaration handles before
-admitting or executing these values.
-*/
+// We represent immutable structured `BuildTimeValue` payloads exchanged across
+// compile-time argument and result boundaries, along with recursive cell and
+// text-byte retention counts used for result-custody billing.
 
 use semantic_vocabulary::{IeeeFloatFormat, IeeeFloatValue};
 
@@ -98,6 +77,9 @@ impl BuildTimeValue {
         }
     }
 
+    // Recurse up to `INLINE_VALUE_DEPTH` to avoid heap-allocating a work stack
+    // for ordinary shallow values, falling back to an explicit stack so deeply
+    // nested inputs cannot overflow the call stack.
     #[inline]
     pub fn retained_cell_count(&self) -> Option<u64> {
         const INLINE_VALUE_DEPTH: u8 = 32;

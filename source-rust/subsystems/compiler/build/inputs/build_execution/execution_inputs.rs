@@ -1,8 +1,4 @@
-// Pre-execution inputs (`BuildExecutionInputs`) and contract projection
-// (`BuildExecutionContract`) supplied before a `Build` activation starts.
-// Carries the execution target profile, writable staging directory, filesystem
-// and evaluation sponsors, `BuildSnapshotRequest`, and optional restricted
-// build-grant consent guard.
+// Pre-execution inputs, contract projection, and network authority supplied before a Build activation starts in `build_execution`.
 
 use super::{BuildSnapshotRequest, RestrictedBuildGrants};
 use crate::PackageCompilationInputs;
@@ -36,23 +32,18 @@ impl BuildNetworkInvocation {
 
 #[derive(Default)]
 pub struct BuildExecutionInputs {
-    /// The caller may designate this activation's retained diagnostics as a bounded StandardOutput.
-    pub diagnostic_output_bytes: Option<u64>,
+    pub diagnostic_output_bytes: Option<u64>, // Optional cap when caller designates retained diagnostics as bounded StandardOutput.
     pub programs: super::BuildProgramInvocation,
     pub network: BuildNetworkInvocation,
-    /// Product policy issued by the Build that returned this interpreted entry.
-    pub prepared_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
+    pub prepared_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet, // Product policy issued by the Build that returned this interpreted entry.
     pub interpreter_providers: crate::InterpretedProviderSelections,
     pub profile: Option<TargetProfile>, // Compilation requests default to the host, independently of Product target.
     pub directory: Option<PathBuf>, // Writable staging, separate from immutable source snapshots.
     pub filesystem_sponsor: Option<build_consent::filesystem_authority::FilesystemSponsor>,
     pub evaluation_sponsor: Option<build_model::accounting::BuildEvaluationSponsor>,
     pub snapshot: Option<BuildSnapshotRequest>,
-    pub restricted_grants: Option<Box<dyn RestrictedBuildGrants>>, // Absence reports restricted requests without executing them.
-    // A dependency's Build executed while resolving its consumer's sources.
-    // The request's subject is the consumer, so this Build checks only what
-    // its entry reaches (wiki/spec/build/validation_subjects.md#orchestration).
-    pub dependency_activation: bool,
+    pub restricted_grants: Option<Box<dyn RestrictedBuildGrants>>, // `None` reports restricted requests without executing them.
+    pub dependency_activation: bool, // True when running a dependency's Build for a consumer; checks only what its entry reaches.
 }
 
 impl BuildExecutionInputs {

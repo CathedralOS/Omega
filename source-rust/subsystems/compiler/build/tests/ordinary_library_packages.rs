@@ -1,12 +1,6 @@
-//! End-to-end acceptance tests for ordinary library packages:
-//! - A package needing no `system` checks and publishes against a core-only
-//!   toolchain library (no `system/` directory on disk) with full entry-contract
-//!   checking.
-//! - Selecting an alternate compatible `system` revision (at any path and under
-//!   any declared name) uses that exact dependency for its target entry contract
-//!   with zero bundled-source mixing (`SourceOrigin::ToolchainContract` absent).
-//! - An impostor package named `system` with a tampered contract closure
-//!   receives no package-owned entry-contract custody.
+// Integration tests verifying ordinary library package admission without a
+// bundled `system` directory, alternate compatible `system` custody without
+// `ToolchainContract` mixing, and rejection of tampered impostor packages.
 
 #[path = "../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;

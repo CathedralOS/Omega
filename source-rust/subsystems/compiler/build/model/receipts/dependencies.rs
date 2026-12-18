@@ -1,16 +1,17 @@
-//! Dependency preparations observed during one checked Build activation.
+// We record the ordered dependency preparations observed during a checked Build
+// activation and fold them into `NativeBuildEvaluation::identity_digest`.
 use semantic_vocabulary::PackageKeyIdentity;
 use source_provenance::DependencyScope;
 use wire::digest_encoder::DomainDigestEncoder;
 
 #[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 struct DependencyPreparation {
-    purpose: DependencyScope,
-    request_ordinal: usize,
-    package: PackageKeyIdentity,
-    inputs: [u8; 32],
-    child_build_source: Option<[u8; 32]>,
-    handoff: Option<[u8; 32]>,
+    purpose: DependencyScope,    // `Product` or `Build` dependency edge.
+    request_ordinal: usize,      // Call-order index within the Build activation.
+    package: PackageKeyIdentity, // Resolved dependency package identity.
+    inputs: [u8; 32],            // Commitment to the dependency's source inputs.
+    child_build_source: Option<[u8; 32]>, // Commitment to the child Build source, if any.
+    handoff: Option<[u8; 32]>,   // Commitment to the generated handoff tree, if selected.
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, record_storage::Record)]
@@ -38,6 +39,8 @@ impl DependencyPreparations {
         });
     }
 
+    // Encode in observed order with explicit presence bytes so reordering or
+    // omitting a child build / handoff commitment always changes the digest.
     pub(super) fn write_identity(&self, digest: &mut DomainDigestEncoder) {
         digest.len(self.preparations.len());
         for event in &self.preparations {

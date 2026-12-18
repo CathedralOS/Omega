@@ -1,11 +1,4 @@
-// Conditional toolchain `<build-prelude>` selection (`prepare_build_prelude`).
-//
-// Injects `crate::build_declarations::build_prelude()` only when the selected `build`
-// entry source declares a `build` machine without declaring its own `BuildPlan` data type.
-// When another file in the program declares a product-local `BuildPlan` data type, we
-// also emit a `SourceScopedTopLevelBinding` alias (`alias_for`) so `build.omg` binds
-// to the toolchain `BuildPlan` declaration while the product's own `BuildPlan` retains its
-// separate identity.
+// Selects whether to inject the toolchain `<build-prelude>` and scoped `BuildPlan` alias for the active Build entry file.
 
 use super::SourceStorage;
 
@@ -32,6 +25,9 @@ pub(crate) fn prepare_build_prelude(
             }
         }
     }
+    // Inject the toolchain prelude only when the Build entry declares a `build`
+    // machine without shadowing `BuildPlan` itself; if another file declares a
+    // product-local `BuildPlan`, `alias_for` pins `build.omg` to the prelude copy.
     let inject_build_vocabulary = has_build_machine && !build_source_declares_build_data;
     if !inject_build_vocabulary {
         return None;

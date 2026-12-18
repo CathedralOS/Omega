@@ -1,18 +1,21 @@
-/*
-Retained staged-output tree, its content commitment, and selection of completed outputs.
+// Retained staged-output tree, its content commitment, and selection of completed
+// outputs.
+//
+// We represent a captured build-output tree as canonical slash-separated relative
+// paths sorted in unsigned byte order, paired with directory, regular-file
+// (`Arc<[u8]>` + executable flag), or relative-symlink payloads. Hashing entries
+// in strict canonical path order under `OMEGA-BUILD-STAGED-OUTPUT-TREE\0`
+// (schema v2) yields a `BuildStagedOutputTreeCommitment` whose `file_bytes`
+// deduplicates identical `(content_digest, content_length)` payloads and enforces
+// the entry, path-byte, and unique-file-byte ceilings.
 
-We represent a captured build-output tree as canonical slash-separated relative
-paths sorted in unsigned byte order, paired with directory, regular-file
-(`Arc<[u8]>` + executable flag), or relative-symlink payloads. No physical host
-root, inode, timestamp, or hard-link topology enters the retained tree.
+// We intentionally exclude physical host roots, inodes, timestamps, and hard-link
+// topology from retained trees. `select_files` publishes only non-executable
+// regular files (synthesizing their ancestor directories), and `source_files`
+// exposes only regular `.omg` entries as compiler inputs.
 
-Commitment rules (`OMEGA-BUILD-STAGED-OUTPUT-TREE\0`, schema v2):
-- Entries are hashed in strict canonical path order.
-- Unique file bytes (`file_bytes`) are deduplicated by `(content_digest,
-  content_length)` and bounded by `MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES` (256 MiB),
-  while total entries are bounded by `MAX_STAGED_OUTPUT_ENTRIES` (4,096) and path
-  bytes by `MAX_STAGED_OUTPUT_PATH_BYTES` (16 MiB).
-*/
+// Unit tests for commitment binding, directory rebasing, and file selection live
+// in `tests.rs` and `tests/file_selection.rs`.
 
 use crate::build_output::capture::{StagedOutputEntry, StagedOutputEntryKind};
 use crate::build_output::materialization::{
@@ -24,6 +27,8 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+// @Volatile: changing the domain tag, schema version, root tag, or POSIX mode
+// constants below invalidates persisted `BuildStagedOutputTreeCommitment` digests.
 const STAGED_OUTPUT_TREE_COMMITMENT_DOMAIN: &[u8] = b"OMEGA-BUILD-STAGED-OUTPUT-TREE\0";
 
 const STAGED_OUTPUT_TREE_SCHEMA_VERSION: u32 = 2;
@@ -46,9 +51,9 @@ pub(crate) const MAX_STAGED_OUTPUT_PATH_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct BuildStagedOutputTreeCommitment {
-    digest: [u8; 32],
-    entry_count: u64,
-    file_bytes: u64,
+    digest: [u8; 32], // Domain-separated commitment over sorted canonical entries.
+    entry_count: u64, // Total retained entries, capped at `MAX_STAGED_OUTPUT_ENTRIES`.
+    file_bytes: u64,  // Sum of deduplicated `(digest, len)` file payloads, capped at 256 MiB.
 }
 
 impl BuildStagedOutputTreeCommitment {
@@ -76,15 +81,15 @@ impl BuildStagedOutputTreeCommitment {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct BuildStagedOutputTree {
-    pub(crate) commitment: BuildStagedOutputTreeCommitment,
-    pub(crate) entries: Vec<RetainedStagedOutputEntry>,
+    pub(crate) commitment: BuildStagedOutputTreeCommitment, // Always matches `commitment_for_retained_entries(&entries)`.
+    pub(crate) entries: Vec<RetainedStagedOutputEntry>, // Strictly sorted by unsigned byte order of `relative_path`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageGeneratedSource {
-    relative_path: Vec<u8>,
-    bytes: Arc<[u8]>,
-    digest: [u8; 32],
+    relative_path: Vec<u8>, // Validated package-relative `.omg` path.
+    bytes: Arc<[u8]>,       // Shared UTF-8 source bytes from the retained tree.
+    digest: [u8; 32],       // `content_identity(bytes)`.
 }
 
 impl PackageGeneratedSource {
@@ -234,6 +239,8 @@ impl BuildStagedOutputTree {
                 directory.escape_ascii()
             )));
         }
+        // Find the first entry with prefix `directory/` without matching siblings
+        // like `directory-extra` that share the prefix bytes but not the slash.
         let start = first_sorted_index_by(&self.entries, |entry| {
             let path = entry.relative_path.as_slice();
             match path.get(..directory.len()) {
@@ -377,6 +384,8 @@ impl BuildStagedOutputTree {
                 ));
             }
             staged.push((name, Some(kind.clone())));
+            // Emit implicit ancestor directory markers (`None`) so sorting
+            // collapses duplicate ancestors and catches file/directory collisions.
             for (separator, _) in name.iter().enumerate().filter(|(_, byte)| **byte == b'/') {
                 staged.push((&name[..separator], None));
             }
@@ -591,6 +600,7 @@ pub(crate) fn diagnostics(message: impl Into<String>) -> Vec<Diagnostic> {
     ]
 }
 
+// Endpoint checks handle small or boundary-hit slices before binary search.
 fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
     let Some(first) = slice.first() else {
         return 0;

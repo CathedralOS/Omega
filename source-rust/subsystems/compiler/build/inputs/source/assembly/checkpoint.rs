@@ -1,4 +1,4 @@
-//! Capture the package sources and rejoin the deferred Product to the completed Build.
+// Prepares `ImmutableSourceParseCheckpoint` from frozen captures and rejoins `DeferredProductSources` to completed Build outputs and Product entry roots.
 
 use super::imports::{load_imports, parse_admitted};
 use super::toolchain::append_default_build;
@@ -64,17 +64,17 @@ impl DeferredProductSources {
 /// Roots whose target entry contracts must be available when checking a Product.
 #[derive(Default)]
 pub struct ProductEntrySources<'a> {
-    pub bindings: &'a [ProductEntryBinding],
-    pub has_registered_tests: bool,
-    pub exclude_product_subject: bool,
-    pub is_shared_library: bool,
+    pub bindings: &'a [ProductEntryBinding], // Target entry bindings whose contract and implementation files must be seeded.
+    pub has_registered_tests: bool, // Forces test-runner entry contracts even without an explicit `main` binding.
+    pub exclude_product_subject: bool, // Omits unimported validation-subject modules when assembling a narrow Build handoff.
+    pub is_shared_library: bool, // Selects shared-library entry contracts instead of executable contracts.
 }
 
 pub(super) struct ProductSourceSelection<'a> {
-    roots: Arc<[std::path::PathBuf]>,
-    pub(super) generated: &'a [build_consent::build_output::PackageGeneratedSource],
+    roots: Arc<[std::path::PathBuf]>, // Product root paths captured at `prepare_in_project` and consumed once here.
+    pub(super) generated: &'a [build_consent::build_output::PackageGeneratedSource], // Root package's own Build-generated sources.
     entries: ProductEntrySources<'a>,
-    declarations: &'a [Arc<ProductDeclarationRequest>],
+    declarations: &'a [Arc<ProductDeclarationRequest>], // Build-evaluated declaration requests whose operand files must enter Product scope.
 }
 
 impl ProductSourceSelection<'_> {

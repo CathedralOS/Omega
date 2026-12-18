@@ -1,4 +1,4 @@
-//! Fail-closed review shapes for public traits and non-opaque public conformances.
+// Projects public traits and non-opaque, non-boundary public conformances into fail-closed review shapes.
 use super::{
     callables,
     declarations::{nominal_identity_from_parts, unavailable},
@@ -104,6 +104,7 @@ fn trait_requirement(
             identity.path
         ))
     };
+    // Same-stack byte budgets are only meaningful on boundary traits; reject them on ordinary traits.
     if signature.spelling.is_some()
         || !signature.lifetime_parameters.is_empty()
         || !signature.type_parameters.is_empty()
@@ -348,6 +349,8 @@ pub(super) fn public_conformance_shape(
         return Err(incomplete());
     }
     let members = ast.items.conformance_members(witness.members);
+    // Marker conformances (such as `FixedLayout`) have no members and therefore no
+    // `indexed_helpers` entry; populated conformances must verify every specialized body.
     if !members.is_empty() {
         if !members
             .iter()
