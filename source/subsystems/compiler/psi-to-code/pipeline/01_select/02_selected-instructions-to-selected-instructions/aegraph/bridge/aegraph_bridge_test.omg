@@ -9652,3 +9652,215 @@ public machine test_known_bits_unbounded_slices(
         }
     }
 }
+
+public machine test_copy_transfer_replay_unbounded_slices(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 72 original rows (> XFER_MAX_ITEMS=64) with 75 distinct state registers,
+    // 71 retained outputs (> 64), merged literal premises (r1=0, r2=0), and
+    // a trailing dead copy (r200 = Copy(r999), uses=0) that prunes r999.
+    let premises: [|ctr|::TransferPremiseLiteral; 2] = [
+        |ctr|::TransferPremiseLiteral { register_id: 1u32, bits: 0u64 },
+        |ctr|::TransferPremiseLiteral { register_id: 2u32, bits: 0u64 }
+    ];
+    mutable orig: [|ctr|::TransferInstRow; 72];
+    mutable ret: [|ctr|::TransferInstRow; 71];
+    orig[0u64] = mk_xfer_inst(1u32, |ctr|::XINST_MATERIALIZE_U64, 0u8, 0u32, 0u32, 10u32, 1u32, 0u64, 0u8, 5u32, false);
+    orig[1u64] = mk_xfer_inst(2u32, |ctr|::XINST_COPY_I64, 1u8, 1u32, 0u32, 11u32, 1u32, 0u64, 0u8, 3u32, false);
+    fill_orig_copies(@mutable orig[..], 2u64);
+    orig[71u64] = mk_xfer_inst(72u32, |ctr|::XINST_COPY_I64, 1u8, 999u32, 0u32, 200u32, 0u32, 0u64, 0u8, 3u32, false);
+
+    ret[0u64] = mk_xfer_inst(1u32, |ctr|::XINST_COPY_I64, 1u8, 2u32, 0u32, 10u32, 0u32, 0u64, 0u8, 3u32, false);
+    fill_ret_copies(@mutable ret[..], 1u64);
+
+    mutable state_regs: [u32; 80];
+    mutable state_exprs: [|ctr|::TransferExpr; 80];
+    mutable source_regs: [u32; 16];
+    mutable source_exprs: [|ctr|::TransferExpr; 16];
+    mutable output_regs: [u32; 80];
+    mutable output_positions: [u64; 80];
+    mutable output_roots: [u64; 80];
+    mutable classes: [|ctr|::TransferExpr; 16];
+    mutable expected_actions: [|ctr|::TransferExpectedAction; 16];
+    mutable written_mask: [bool; 80];
+
+    let ok_res: |ctr|::TransferVerifyResult = |abe|::ab_verify_copy_propagation_transfer_slice(
+        @orig[..],
+        @ret[..],
+        @premises[..],
+        true,
+        218u32,
+        213u32,
+        @mutable state_regs[..],
+        @mutable state_exprs[..],
+        @mutable source_regs[..],
+        @mutable source_exprs[..],
+        @mutable output_regs[..],
+        @mutable output_positions[..],
+        @mutable output_roots[..],
+        @mutable classes[..],
+        @mutable expected_actions[..],
+        @mutable written_mask[..]
+    );
+    require_true(ok_res.status == |ctr|::XFER_STATUS_OK);
+    require_true(ok_res.initial_bytes == 218u32 && ok_res.retained_bytes == 213u32 && ok_res.output_count == 71u64);
+
+    // Negative twin 1: undersized state buffer (< 75 needed) fails closed.
+    let small_state: |ctr|::TransferVerifyResult = |ctr|::verify_copy_propagation_transfer_slice(
+        @orig[..],
+        @ret[..],
+        @premises[..],
+        true,
+        218u32,
+        213u32,
+        @mutable state_regs[0u64..70u64],
+        @mutable state_exprs[..],
+        @mutable source_regs[..],
+        @mutable source_exprs[..],
+        @mutable output_regs[..],
+        @mutable output_positions[..],
+        @mutable output_roots[..],
+        @mutable classes[..],
+        @mutable expected_actions[..],
+        @mutable written_mask[..]
+    );
+    require_true(small_state.status == |ctr|::XFER_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 2: undersized output buffer (< 71 needed) fails closed.
+    let small_out: |ctr|::TransferVerifyResult = |ctr|::verify_copy_propagation_transfer_slice(
+        @orig[..],
+        @ret[..],
+        @premises[..],
+        true,
+        218u32,
+        213u32,
+        @mutable state_regs[..],
+        @mutable state_exprs[..],
+        @mutable source_regs[..],
+        @mutable source_exprs[..],
+        @mutable output_regs[0u64..70u64],
+        @mutable output_positions[..],
+        @mutable output_roots[..],
+        @mutable classes[..],
+        @mutable expected_actions[..],
+        @mutable written_mask[..]
+    );
+    require_true(small_out.status == |ctr|::XFER_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 3: undersized written_mask (< 71 needed) fails closed.
+    let small_mask: |ctr|::TransferVerifyResult = |ctr|::verify_copy_propagation_transfer_slice(
+        @orig[..],
+        @ret[..],
+        @premises[..],
+        true,
+        218u32,
+        213u32,
+        @mutable state_regs[..],
+        @mutable state_exprs[..],
+        @mutable source_regs[..],
+        @mutable source_exprs[..],
+        @mutable output_regs[..],
+        @mutable output_positions[..],
+        @mutable output_roots[..],
+        @mutable classes[..],
+        @mutable expected_actions[..],
+        @mutable written_mask[0u64..70u64]
+    );
+    require_true(small_mask.status == |ctr|::XFER_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin 4: undersized expected_actions (< 1 class needed) fails closed.
+    let small_act: |ctr|::TransferVerifyResult = |ctr|::verify_copy_propagation_transfer_slice(
+        @orig[..],
+        @ret[..],
+        @premises[..],
+        true,
+        218u32,
+        213u32,
+        @mutable state_regs[..],
+        @mutable state_exprs[..],
+        @mutable source_regs[..],
+        @mutable source_exprs[..],
+        @mutable output_regs[..],
+        @mutable output_positions[..],
+        @mutable output_roots[..],
+        @mutable classes[..],
+        @mutable expected_actions[0u64..0u64],
+        @mutable written_mask[..]
+    );
+    require_true(small_act.status == |ctr|::XFER_STATUS_CAPACITY_EXCEEDED);
+
+    // Unbounded identity verifier (> 64 retained rows) + fail-closed twin.
+    mutable seen_ids: [u32; 72];
+    require_true(|abe|::ab_verify_transfer_identities_slice(@orig[..], @ret[..], @mutable seen_ids[..]) == |ctr|::XFER_STATUS_OK);
+    require_true(|abe|::ab_verify_transfer_identities_slice(@orig[..], @ret[..], @mutable seen_ids[0u64..70u64]) == |ctr|::XFER_STATUS_CAPACITY_EXCEEDED);
+
+    // Unbounded copy-program verifier (> 64-step chain reduced to 1 copy).
+    mutable chain70: [|ctr|::TransferInstRow; 70];
+    fill_copy_chain70(@mutable chain70[..], 0u64);
+    let reduced70: [|ctr|::TransferInstRow; 1] = [mk_xfer_inst(70u32, |ctr|::XINST_COPY_I64, 1u8, 0u32, 0u32, 70u32, 0u32, 0u64, 0u8, 3u32, false)];
+    require_true(|abe|::ab_verify_copy_program_unbounded(@chain70[..], @reduced70[..], true));
+    require_true(!|ctr|::verify_copy_program(@chain70[..], @reduced70[..], true));
+
+    machine fill_orig_copies(
+        out_orig: @mutable [|ctr|::TransferInstRow],
+        idx: u64
+    )
+        requires out_orig.length == 72u64 && idx >= 2u64 && idx <= 71u64
+        terminates by 71u64 - idx
+    {
+        transition idx < 71u64 {
+            false -> {},
+            true -> {
+                out_orig[idx] = mk_xfer_inst((idx + 1u64) as u32, |ctr|::XINST_COPY_I64, 1u8, 2u32, 0u32, (10u64 + idx) as u32, 1u32, 0u64, 0u8, 3u32, false);
+                fill_orig_copies(out_orig, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_ret_copies(
+        out_ret: @mutable [|ctr|::TransferInstRow],
+        idx: u64
+    )
+        requires out_ret.length == 71u64 && idx >= 1u64 && idx <= 71u64
+        terminates by 71u64 - idx
+    {
+        transition idx < 71u64 {
+            false -> {},
+            true -> {
+                out_ret[idx] = mk_xfer_inst((idx + 1u64) as u32, |ctr|::XINST_COPY_I64, 1u8, 10u32, 0u32, (10u64 + idx) as u32, 0u32, 0u64, 0u8, 3u32, false);
+                fill_ret_copies(out_ret, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_copy_chain70(
+        out_chain: @mutable [|ctr|::TransferInstRow],
+        idx: u64
+    )
+        requires out_chain.length == 70u64 && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        transition idx < 70u64 {
+            false -> {},
+            true -> {
+                out_chain[idx] = mk_xfer_inst(
+                    (idx + 1u64) as u32,
+                    |ctr|::XINST_COPY_I64,
+                    1u8,
+                    idx as u32,
+                    0u32,
+                    (idx + 1u64) as u32,
+                    1u32,
+                    0u64,
+                    0u8,
+                    3u32,
+                    false
+                );
+                fill_copy_chain70(out_chain, idx + 1u64)
+            }
+        }
+    }
+}

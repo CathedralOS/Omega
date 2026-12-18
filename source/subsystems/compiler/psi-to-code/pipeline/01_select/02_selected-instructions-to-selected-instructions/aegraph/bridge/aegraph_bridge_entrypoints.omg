@@ -345,6 +345,60 @@ public machine ab_transfer_price_row(
     |ctr|::transfer_price_row(row, target_is_x86)
 }
 
+public machine ab_verify_transfer_identities_slice(
+    original: @[|ctr|::TransferInstRow],
+    retained: @[|ctr|::TransferInstRow],
+    seen_ids: @mutable [u32]
+) -> u8 {
+    |ctr|::verify_transfer_identities_slice(original, retained, seen_ids)
+}
+
+public machine ab_verify_copy_propagation_transfer_slice(
+    original: @[|ctr|::TransferInstRow],
+    retained: @[|ctr|::TransferInstRow],
+    premises: @[|ctr|::TransferPremiseLiteral],
+    target_is_x86: bool,
+    before_bytes: u32,
+    after_bytes: u32,
+    state_regs: @mutable [u32],
+    state_exprs: @mutable [|ctr|::TransferExpr],
+    source_regs: @mutable [u32],
+    source_exprs: @mutable [|ctr|::TransferExpr],
+    output_regs: @mutable [u32],
+    output_positions: @mutable [u64],
+    output_roots: @mutable [u64],
+    classes: @mutable [|ctr|::TransferExpr],
+    expected_actions: @mutable [|ctr|::TransferExpectedAction],
+    written_mask: @mutable [bool]
+) -> |ctr|::TransferVerifyResult {
+    |ctr|::verify_copy_propagation_transfer_slice(
+        original,
+        retained,
+        premises,
+        target_is_x86,
+        before_bytes,
+        after_bytes,
+        state_regs,
+        state_exprs,
+        source_regs,
+        source_exprs,
+        output_regs,
+        output_positions,
+        output_roots,
+        classes,
+        expected_actions,
+        written_mask
+    )
+}
+
+public machine ab_verify_copy_program_unbounded(
+    original: @[|ctr|::TransferInstRow],
+    retained: @[|ctr|::TransferInstRow],
+    minimum: bool
+) -> bool {
+    |ctr|::verify_copy_program_unbounded(original, retained, minimum)
+}
+
 public machine ab_check_binary_effects(
     op_kind: u8,
     flag_unit: u32,
