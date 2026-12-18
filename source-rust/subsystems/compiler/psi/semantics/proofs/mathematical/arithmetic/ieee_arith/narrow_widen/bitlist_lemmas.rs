@@ -1,6 +1,5 @@
 use super::*;
 
-#[allow(dead_code)]
 pub(super) struct BitlistLemmas {
     pub(super) bitlist_len: u32,
     pub(super) bitlist_append: u32,
@@ -14,8 +13,6 @@ pub(super) struct BitlistLemmas {
     pub(super) count_lt: u32,
     pub(super) strip_len: u32,
     pub(super) split_bits_spec: u32,
-    pub(super) bitlist_to_bin_zeros: u32,
-    pub(super) zeros_len: u32,
     pub(super) pad_to_bits_len: u32,
     pub(super) bitlist_to_bin_pad: u32,
     pub(super) rem_info_zeros: u32,
@@ -2006,8 +2003,6 @@ pub(super) fn emit_bitlist_lemmas(
         count_lt,
         strip_len,
         split_bits_spec,
-        bitlist_to_bin_zeros,
-        zeros_len,
         pad_to_bits_len,
         bitlist_to_bin_pad,
         rem_info_zeros,

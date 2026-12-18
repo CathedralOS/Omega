@@ -4,7 +4,6 @@ mod bounds;
 mod core_rem;
 mod strict_mul;
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::arithmetic) fn emit_div_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
@@ -16,5 +15,5 @@ pub(in crate::arithmetic) fn emit_div_laws(
 ) -> Option<IntegerDivLaws> {
     let cr = core_rem::emit_core_rem_laws(arena, declarations, c, o, m, cmp, d)?;
     let bd = bounds::emit_bound_laws(arena, declarations, c, o, m, cmp, d, &cr)?;
-    strict_mul::emit_strict_mul_laws(arena, declarations, c, o, m, cmp, d, &cr, &bd)
+    strict_mul::emit_strict_mul_laws(arena, declarations, c, o, m, d, &cr, &bd)
 }

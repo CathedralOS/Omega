@@ -374,7 +374,6 @@ pub fn weak_head_normalize_retaining(
                 };
                 current = super::inductive::reduce_recursor(
                     arena,
-                    index,
                     rec_levels.as_slice(),
                     recursor,
                     rec_prefix,

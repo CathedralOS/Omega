@@ -2,86 +2,42 @@ use super::comm_zero::CommZeroLaws;
 use super::nat_bits::NatBitLemmas;
 use super::*;
 
-#[allow(dead_code)]
 pub(super) struct OrderPow2Laws {
     pub(super) nat_le_double: u32,
     pub(super) nat_and_fuel_le_right: u32,
-    pub(super) nat_or_fuel_ge_right: u32,
     pub(super) int_and_nonneg: u32,
     pub(super) int_and_le_right: u32,
     pub(super) int_or_ge_right: u32,
     pub(super) int_or_ge_left: u32,
-    pub(super) nat_le_zero_empty: u32,
-    pub(super) nat_lt_of_double_lt: u32,
     pub(super) nat_half_lt_of_lt_double: u32,
     pub(super) nat_pow2_nat: u32,
     pub(super) nonneg_nat_pow2_nat: u32,
-    pub(super) nat_or_lt_pow2: u32,
     pub(super) int_or_lt_pow2: u32,
 }
 
-#[allow(clippy::too_many_arguments, unused_variables)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_order_pow2_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
     c: IntegerCore,
     o: IntegerOrderLaws,
-    m: IntegerMulLaws,
     p: IntegerPow2Laws,
     bw: IntegerBitwiseOps,
     nb: &NatBitLemmas,
     cz: &CommZeroLaws,
 ) -> Option<OrderPow2Laws> {
     let NatBitLemmas {
-        int_nonneg_inj,
-        nat_lsb_double,
-        nat_lsb_succ_double,
-        nat_half_double,
-        nat_half_succ_double,
-        nat_lsb_bit_cons,
-        nat_half_bit_cons,
         nat_reconstruct,
         nat_le_succ_mono,
         nat_le_succ_self,
         nat_le_pred_of_succ,
-        nat_half_succ_le,
-        nat_half_le_self,
         nat_half_le_pred,
         nat_eq_zero_of_le_zero,
-        nat_bit_op_zero_zero,
-        nat_bit_op_fuel_indep,
-        nat_le_add_left,
         nat_le_add_right,
         nat_bit_op_unfold,
-        nat_bit_op_step_cons,
+        ..
     } = *nb;
-    let CommZeroLaws {
-        nat_bit_op_comm,
-        nat_add_comm,
-        nat_and_comm,
-        nat_or_comm,
-        int_and_comm,
-        int_or_comm,
-        nat_or_fuel_zero_left,
-        nat_and_not_fuel_zero_right,
-        int_and_zero_left,
-        int_and_zero_right,
-        int_or_zero_left,
-        int_or_zero_right,
-        int_double_nonneg,
-        int_odd_nonneg,
-        int_pow2_step,
-        int_mul_pow2_zero,
-        int_mul_pow2_step,
-        int_and_double_double,
-        int_and_double_odd,
-        int_and_odd_double,
-        int_and_odd_odd,
-        int_or_double_double,
-        int_or_double_odd,
-        int_or_odd_double,
-        int_or_odd_odd,
-    } = *cz;
+    let CommZeroLaws { int_or_comm, .. } = *cz;
     // 25. Order helpers for nat_bit_cons:
     //     nat_le_double : Π(a y : Nat). NonNeg a <= NonNeg y -> NonNeg (nat_double a) <= NonNeg (nat_double y)
     //     nat_le_bit_cons : Π(b1 b2 : Two) (a y : Nat).
@@ -1818,17 +1774,13 @@ pub(super) fn emit_order_pow2_laws(
     Some(OrderPow2Laws {
         nat_le_double,
         nat_and_fuel_le_right,
-        nat_or_fuel_ge_right,
         int_and_nonneg,
         int_and_le_right,
         int_or_ge_right,
         int_or_ge_left,
-        nat_le_zero_empty,
-        nat_lt_of_double_lt,
         nat_half_lt_of_lt_double,
         nat_pow2_nat,
         nonneg_nat_pow2_nat,
-        nat_or_lt_pow2,
         int_or_lt_pow2,
     })
 }
