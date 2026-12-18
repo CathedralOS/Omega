@@ -2144,3 +2144,230 @@ public machine test_live_cli_facade_stage_target_and_driver_wiring()
     require_true(|facade|::admit_checked_publication_target(|backend_target_profile|::PROFILE_LINUX_X64));
     require_true(!|facade|::admit_checked_publication_target(0u8));
 }
+
+machine fill_unbounded_facade_review_graph(
+    idx: u64,
+    descriptions: @mutable [|facade|::ExportedComponentDescriptionSlice],
+    supplier_pool: @mutable [|consent|::Digest32],
+    assumption_pool: @mutable [|consent|::ComponentAssumptionInput],
+    selections: @mutable [|facade|::SideTableProviderSelectionRow]
+)
+    requires idx <= 40u64 && descriptions.length >= 40u64 && supplier_pool.length >= 20u64 && assumption_pool.length >= 40u64 && selections.length >= 20u64
+    terminates by 40u64 - idx
+{
+    match idx < 40u64 {
+        false -> {},
+        true -> {
+            let pkg: |consent|::Digest32 = |consent|::digest32_filled((idx + 1u64) as u8);
+            let subj: |consent|::Digest32 = |consent|::digest32_filled((idx + 101u64) as u8);
+            assumption_pool[idx] = |consent|::ComponentAssumptionInput {
+                component: pkg,
+                assumption_id: 1000u64 + idx,
+                bound_rows_hash: 2000u64 + idx,
+                valid: true
+            };
+            match idx < 20u64 {
+                true -> {
+                    descriptions[idx] = |facade|::ExportedComponentDescriptionSlice {
+                        package_identity: pkg,
+                        expected_subject: subj,
+                        actual_subject: subj,
+                        schema_version: |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3,
+                        verification_valid: true,
+                        independent_supplier_start: 0u64,
+                        independent_supplier_count: 0u64,
+                        assumption_offset: idx,
+                        assumption_count: 1u64
+                    };
+                },
+                false -> {
+                    let edge_slot: u64 = idx - 20u64;
+                    let child_pkg: |consent|::Digest32 = |consent|::digest32_filled((edge_slot + 1u64) as u8);
+                    supplier_pool[edge_slot] = child_pkg;
+                    descriptions[idx] = |facade|::ExportedComponentDescriptionSlice {
+                        package_identity: pkg,
+                        expected_subject: subj,
+                        actual_subject: subj,
+                        schema_version: |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3,
+                        verification_valid: true,
+                        independent_supplier_start: edge_slot,
+                        independent_supplier_count: 1u64,
+                        assumption_offset: idx,
+                        assumption_count: 1u64
+                    };
+                    // Store direct selections in reverse order to exercise heapsort + dedup.
+                    let rev_slot: u64 = 19u64 - edge_slot;
+                    selections[rev_slot] = |facade|::SideTableProviderSelectionRow {
+                        target_profile_id: 2u64,
+                        is_independent_composition: true,
+                        has_provider_package: true,
+                        provider_package: pkg
+                    };
+                }
+            };
+            fill_unbounded_facade_review_graph(idx + 1u64, descriptions, supplier_pool, assumption_pool, selections)
+        }
+    }
+}
+
+public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
+    satisfies CompilerFacadeTests::run
+    crashes? Trap
+{
+    mutable descriptions: [|facade|::ExportedComponentDescriptionSlice; 40];
+    mutable supplier_pool: [|consent|::Digest32; 20];
+    mutable assumption_pool: [|consent|::ComponentAssumptionInput; 40];
+    mutable selections: [|facade|::SideTableProviderSelectionRow; 20];
+    fill_unbounded_facade_review_graph(0u64, @mutable descriptions[..], @mutable supplier_pool[..], @mutable assumption_pool[..], @mutable selections[..]);
+
+    let root_pkg: |consent|::Digest32 = |consent|::digest32_filled(250u8);
+    let checked_hdr: |facade|::CheckedPackageSourceHeader = |facade|::CheckedPackageSourceHeader {
+        has_subject: true,
+        subject: root_pkg,
+        declarations_id: 77u64,
+        published_artifact_id: 88u64,
+        artifact_producer_trusted: true,
+        independent_packages_valid: true,
+        emits_component_description: true
+    };
+
+    mutable direct_scratch: [|consent|::Digest32; 20];
+    mutable pending_scratch: [|consent|::Digest32; 40];
+    mutable imported_scratch: [|facade|::ImportedPackageEntry; 40];
+    mutable gathered_scratch: [|consent|::ComponentAssumptionInput; 40];
+    mutable direct_out: [|facade|::ImportedPackageEntry; 20];
+    mutable assumptions_out: [|consent|::PackagePolicyComponentAssumption; 40];
+
+    // 1. Positive twin: 20 direct suppliers (> 16 cap), 40 transitive packages & 40 assumptions (> 32 cap).
+    let ok_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_via_side_tables_csr(
+        checked_hdr,
+        @selections[..],
+        2u64,
+        root_pkg,
+        @descriptions[..],
+        @supplier_pool[..],
+        @assumption_pool[..],
+        909u64,
+        @mutable direct_scratch[..],
+        @mutable pending_scratch[..],
+        @mutable imported_scratch[..],
+        @mutable gathered_scratch[..],
+        @mutable direct_out[..],
+        @mutable assumptions_out[..]
+    );
+    require_true(ok_res.ok && ok_res.provider_selection_id == 909u64 && ok_res.direct_imported_count == 20u64 && ok_res.component_assumption_count == 40u64
+        && |consent|::digest32_equals(direct_out[0u64].package_identity, |consent|::digest32_filled(21u8)) && |consent|::digest32_equals(
+        direct_out[19u64].package_identity,
+        |consent|::digest32_filled(40u8)
+    ));
+
+    // 2. Negative twin: undersized imported_scratch fails closed with WORKLIST_CAPACITY_EXCEEDED.
+    let small_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_via_side_tables_csr(
+        checked_hdr,
+        @selections[..],
+        2u64,
+        root_pkg,
+        @descriptions[..],
+        @supplier_pool[..],
+        @assumption_pool[..],
+        909u64,
+        @mutable direct_scratch[..],
+        @mutable pending_scratch[..],
+        @mutable imported_scratch[0u64..16u64],
+        @mutable gathered_scratch[..],
+        @mutable direct_out[..],
+        @mutable assumptions_out[..]
+    );
+    require_true(!small_res.ok && small_res.diagnostic.message_code == |facade|::COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED);
+
+    // 3. Negative twin: independent selection missing package owner fails closed.
+    selections[5u64].has_provider_package = false;
+    let no_owner_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_via_side_tables_csr(
+        checked_hdr,
+        @selections[..],
+        2u64,
+        root_pkg,
+        @descriptions[..],
+        @supplier_pool[..],
+        @assumption_pool[..],
+        909u64,
+        @mutable direct_scratch[..],
+        @mutable pending_scratch[..],
+        @mutable imported_scratch[..],
+        @mutable gathered_scratch[..],
+        @mutable direct_out[..],
+        @mutable assumptions_out[..]
+    );
+    require_true(!no_owner_res.ok && no_owner_res.diagnostic.message_code == |facade|::COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER);
+
+    // 4. Positive + negative twin for verify_runtime_consent_slices over 40 component assumptions (> 32 cap).
+    let empty_perms: [|consent|::RuntimeServicePermission; 0] = [];
+    let empty_pool: [u8; 0] = [];
+    let empty_grants: [|consent|::RootProviderGrantRow; 0] = [];
+    let empty_prop_perms: [|consent|::ServiceTerminalAuthorityPermission; 0] = [];
+    let empty_spans: [|consent|::TextSpan; 0] = [];
+    let empty_binds: [|consent|::AcceptedSemanticBindingSlice; 0] = [];
+    let empty_decls: [|consent|::RuntimeServiceDeclarationSlice; 0] = [];
+    let empty_reqs: [|consent|::RuntimeServiceRequirementRow; 0] = [];
+    mutable collected_assump_scratch: [|consent|::PackagePolicyComponentAssumption; 40];
+    mutable realized_scratch: [|consent|::RealizedPermissionRow; 4];
+    mutable collected_perms_scratch: [|consent|::RuntimeServicePermission; 4];
+
+    let consent_ok: |consent|::ConsentComparisonResult = |entrypoints|::verify_runtime_consent_slices(
+        root_pkg,
+        2u64,
+        @empty_perms[..],
+        @assumptions_out[0u64..40u64],
+        @empty_pool[..],
+        true,
+        root_pkg,
+        2u64,
+        @assumption_pool[..],
+        @empty_grants[..],
+        @empty_grants[..],
+        @empty_prop_perms[..],
+        @empty_spans[..],
+        @empty_pool[..],
+        @empty_binds[..],
+        @empty_prop_perms[..],
+        @empty_spans[..],
+        @empty_pool[..],
+        @empty_decls[..],
+        @empty_reqs[..],
+        @empty_pool[..],
+        @mutable collected_assump_scratch[..],
+        @mutable realized_scratch[..],
+        @mutable collected_perms_scratch[..]
+    );
+    require_true(consent_ok.ok && consent_ok.matched_assumption_count == 40u64);
+
+    // Negative twin: mismatching one of the 40 locked assumptions fails closed.
+    assumptions_out[39u64].bound_rows_hash = 999999u64;
+    let consent_mismatch: |consent|::ConsentComparisonResult = |entrypoints|::verify_runtime_consent_slices(
+        root_pkg,
+        2u64,
+        @empty_perms[..],
+        @assumptions_out[0u64..40u64],
+        @empty_pool[..],
+        true,
+        root_pkg,
+        2u64,
+        @assumption_pool[..],
+        @empty_grants[..],
+        @empty_grants[..],
+        @empty_prop_perms[..],
+        @empty_spans[..],
+        @empty_pool[..],
+        @empty_binds[..],
+        @empty_prop_perms[..],
+        @empty_spans[..],
+        @empty_pool[..],
+        @empty_decls[..],
+        @empty_reqs[..],
+        @empty_pool[..],
+        @mutable collected_assump_scratch[..],
+        @mutable realized_scratch[..],
+        @mutable collected_perms_scratch[..]
+    );
+    require_true(!consent_mismatch.ok && consent_mismatch.diagnostic.message_code == |consent|::CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH);
+}
