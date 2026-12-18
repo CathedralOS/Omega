@@ -3,7 +3,7 @@
 // subjects & text recovery, Git recorded pins & workspace commitments,
 // publication directory custody, and source-acquisition facade modules.
 
-use facade_entrypoints.omg as entry;
+use facade.omg as entry;
 use package_manager_facade.omg as pmf;
 use graph_subject_facade.omg as gsf;
 use git_recorded_and_workspace.omg as grw;

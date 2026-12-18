@@ -1,6 +1,12 @@
-// Parent facade wiring all 3 `package-manager/transaction` child subpackages
-// (`planning-and-proposal`, `restricted-build-grants`, `review-and-state`) into
-// `package_manager_transaction_primitives`.
+// Package entry point for `package_manager_transaction_primitives` (`package-manager/transaction`).
+//
+// Directory map:
+// - `planning_selection.omg`   — transaction planning selection primitives
+// - `proposal_encode.omg`      — transaction proposal encoding
+// - `proposal_validation.omg`  — transaction proposal validation
+// - `planning-and-proposal/`   — command lifecycle and proposal planning subpackage
+// - `restricted-build-grants/` — restricted build-grant validation subpackage
+// - `review-and-state/`        — review rendering and publication journal subpackage
 
 use {wire}/record_views.omg as views;
 use planning_selection.omg as ps;

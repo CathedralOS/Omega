@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/transaction/planning-and-proposal`.
+//
+// Directory map:
+// - `command_lifecycle.omg`                 — transaction command admission and lifecycle status
+// - `transaction_planning_and_proposal.omg` — transaction planning and proposal helpers
+
 use command_lifecycle.omg as cl;
 use transaction_planning_and_proposal.omg as tp;
 

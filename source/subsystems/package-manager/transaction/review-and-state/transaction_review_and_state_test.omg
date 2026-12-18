@@ -1,6 +1,6 @@
 use change_decisions_render.omg as cdr;
 use publication_journal.omg as pjournal;
-use review_and_state_entrypoints.omg as entry;
+use review_and_state.omg as entry;
 use source_review_render.omg as srr;
 use transaction_review_and_state.omg as trs;
 

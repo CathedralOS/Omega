@@ -1,7 +1,7 @@
 // Functional tests for `pm_bundled_build_store`.
 
 use {wire}/hashes/sha256.omg as sha;
-use bundled_build_store_entrypoints.omg as entry;
+use bundled_build_store.omg as entry;
 use bundled_store_and_prep.omg as bs;
 use catalog.omg;
 use member.omg;

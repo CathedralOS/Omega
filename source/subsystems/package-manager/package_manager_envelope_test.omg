@@ -1,5 +1,5 @@
 use package_manager_envelope.omg as env;
-use package_manager_entrypoints.omg as pm_ep;
+use package_manager.omg as pm_ep;
 use driver/driver.omg as pm_drv;
 use driver/review/build_edit.omg as pm_bedit;
 use driver/review/review_admission.omg as pm_radm;

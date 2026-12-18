@@ -1,6 +1,9 @@
-// Unified package entrypoint for `package-manager/project/bundled-build-store`:
-// wires bundled store eligibility/preparation policy, catalog indexing, and
-// frozen member file/entry lookup behind one surface.
+// Package entry point for `package-manager/project/bundled-build-store`.
+//
+// Directory map:
+// - `bundled_store_and_prep.omg` — bundled store eligibility and preparation policy
+// - `catalog.omg`                — catalog indexing
+// - `member.omg`                 — frozen member file and entry lookup
 
 use {wire}/hashes/sha256.omg as sha;
 use bundled_store_and_prep.omg as bs;
