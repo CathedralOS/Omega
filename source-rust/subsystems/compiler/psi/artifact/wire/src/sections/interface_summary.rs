@@ -366,13 +366,7 @@ pub fn compute_interface_abi_hash(
     }
     digest.raw(&(public_decls.len() as u64).to_le_bytes());
     for decl in public_decls {
-        digest.raw(&decl.decl_id.to_le_bytes());
-        digest.raw(&[decl.kind as u8]);
-        digest.raw(&decl.name_index.to_le_bytes());
-        digest.raw(&decl.flags.to_le_bytes());
-        digest.raw(&decl.first_member.to_le_bytes());
-        digest.raw(&decl.member_count.to_le_bytes());
-        digest.raw(&decl.abi_hash.to_le_bytes());
+        digest.raw(&declaration_bytes(decl));
     }
     digest.raw(&(public_types.len() as u64).to_le_bytes());
     for ty in public_types {
@@ -394,16 +388,7 @@ pub fn compute_interface_abi_hash(
     }
     digest.raw(&(machine_summaries.len() as u64).to_le_bytes());
     for summary in machine_summaries {
-        digest.raw(&summary.decl_id.to_le_bytes());
-        digest.raw(&summary.reaches_mask.to_le_bytes());
-        digest.raw(&summary.write_frame.to_le_bytes());
-        digest.raw(&summary.ret_lo.to_le_bytes());
-        digest.raw(&summary.ret_hi.to_le_bytes());
-        digest.raw(&summary.abi_hash.to_le_bytes());
-        digest.raw(&summary.crashes_mask.to_le_bytes());
-        digest.raw(&summary.flags.to_le_bytes());
-        digest.raw(&summary.frame_bytes.to_le_bytes());
-        digest.raw(&summary.code_offset.to_le_bytes());
+        digest.raw(&machine_bytes(summary));
     }
     InterfaceAbiDigest::from_bytes(digest.finish())
 }
@@ -949,31 +934,14 @@ pub fn decode_interface_summary_within(
     let machine_count = bounded_count(&mut reader, MACHINE_SUMMARY_WIRE_BYTES)?;
     let mut machine_summaries = Vec::with_capacity(machine_count);
     let mut machine_content_digests = Vec::with_capacity(machine_count);
-    for _ in 0..machine_count {
-        let decl_id = reader.u64()?;
-        let reaches_mask = reader.u64()?;
-        let write_frame = reader.u64()?;
-        let ret_lo = i64::from_le_bytes(reader.array()?);
-        let ret_hi = i64::from_le_bytes(reader.array()?);
-        let machine_abi_hash = reader.u64()?;
-        let crashes_mask = reader.u32()?;
-        let flags = reader.u32()?;
-        let frame_bytes = reader.u32()?;
-        let code_offset = reader.u32()?;
-        let content_digest = InterfaceContentDigest::from_bytes(reader.array()?);
-        machine_summaries.push(MachineSummary {
-            decl_id,
-            reaches_mask,
-            write_frame,
-            ret_lo,
-            ret_hi,
-            abi_hash: machine_abi_hash,
-            crashes_mask,
-            flags,
-            frame_bytes,
-            code_offset,
-        });
-        machine_content_digests.push(content_digest);
+    // bounded_count proved that the entire table fits, including each digest.
+    let table = reader.take(machine_count * MACHINE_SUMMARY_WIRE_BYTES)?;
+    for row in table.as_chunks::<MACHINE_SUMMARY_WIRE_BYTES>().0 {
+        let (slot, digest) = row.split_first_chunk::<64>().unwrap();
+        machine_summaries.push(read_machine_summary(slot));
+        machine_content_digests.push(InterfaceContentDigest::from_bytes(
+            digest.try_into().unwrap(),
+        ));
     }
 
     if reader.remaining() != 0 {
@@ -1314,18 +1282,13 @@ pub fn encode_aligned_machine_summaries(
 
     // Write each 64-byte MachineSummary record directly into its naturally aligned cache line.
     let table_slice = &mut slice[ALIGNED_MACHINE_SUMMARY_HEADER_BYTES..];
-    for (index, machine) in summary.machine_summaries.iter().enumerate() {
-        let slot = &mut table_slice[index * 64..(index + 1) * 64];
-        slot[0..8].copy_from_slice(&machine.decl_id.to_le_bytes());
-        slot[8..16].copy_from_slice(&machine.reaches_mask.to_le_bytes());
-        slot[16..24].copy_from_slice(&machine.write_frame.to_le_bytes());
-        slot[24..32].copy_from_slice(&machine.ret_lo.to_le_bytes());
-        slot[32..40].copy_from_slice(&machine.ret_hi.to_le_bytes());
-        slot[40..48].copy_from_slice(&machine.abi_hash.to_le_bytes());
-        slot[48..52].copy_from_slice(&machine.crashes_mask.to_le_bytes());
-        slot[52..56].copy_from_slice(&machine.flags.to_le_bytes());
-        slot[56..60].copy_from_slice(&machine.frame_bytes.to_le_bytes());
-        slot[60..64].copy_from_slice(&machine.code_offset.to_le_bytes());
+    for (slot, machine) in table_slice
+        .as_chunks_mut::<64>()
+        .0
+        .iter_mut()
+        .zip(&summary.machine_summaries)
+    {
+        *slot = machine_bytes(machine);
     }
 
     let abi_hash = compute_aligned_table_abi_hash(table_slice);
@@ -1497,8 +1460,7 @@ impl<'a> AlignedMachineSummaryView<'a> {
 
         // Verify strictly increasing nonzero decl_ids and reserved flag/crash bits in one linear pass.
         let mut previous_decl_id = 0u64;
-        for index in 0..machine_count {
-            let slot = &table_bytes[index * 64..(index + 1) * 64];
+        for (index, slot) in table_bytes.as_chunks::<64>().0.iter().enumerate() {
             let decl_id = u64::from_le_bytes(slot[0..8].try_into().expect("8-byte decl_id"));
             if decl_id == 0 {
                 return Err(InterfaceSummaryError::ZeroIdentity(
@@ -1562,12 +1524,11 @@ impl<'a> AlignedMachineSummaryView<'a> {
     /// Reads one naturally 64-byte-aligned `MachineSummary` directly from the backing slice in O(1)
     /// with zero heap allocations.
     pub fn get(&self, index: usize) -> Option<MachineSummary> {
-        if index >= self.machine_count {
-            return None;
-        }
-        Some(read_aligned_machine_summary(
-            &self.table_bytes[index * 64..(index + 1) * 64],
-        ))
+        self.table_bytes
+            .as_chunks::<64>()
+            .0
+            .get(index)
+            .map(read_machine_summary)
     }
 
     /// O(log N) binary search directly over the 64-byte-aligned backing slice with zero heap
@@ -1577,14 +1538,12 @@ impl<'a> AlignedMachineSummaryView<'a> {
         let mut high = self.machine_count;
         while low < high {
             let mid = low + (high - low) / 2;
-            let slot = &self.table_bytes[mid * 64..(mid + 1) * 64];
-            let mid_id = u64::from_le_bytes([
-                slot[0], slot[1], slot[2], slot[3], slot[4], slot[5], slot[6], slot[7],
-            ]);
+            let slot = &self.table_bytes.as_chunks::<64>().0[mid];
+            let mid_id = u64::from_le_bytes(*slot.first_chunk().unwrap());
             match mid_id.cmp(&decl_id) {
                 std::cmp::Ordering::Less => low = mid + 1,
                 std::cmp::Ordering::Greater => high = mid,
-                std::cmp::Ordering::Equal => return Some(read_aligned_machine_summary(slot)),
+                std::cmp::Ordering::Equal => return Some(read_machine_summary(slot)),
             }
         }
         None
@@ -1621,31 +1580,49 @@ impl Iterator for AlignedMachineSummaryIter<'_> {
 
 impl ExactSizeIterator for AlignedMachineSummaryIter<'_> {}
 
+fn declaration_bytes(decl: &PublicDeclSummary) -> [u8; PUBLIC_DECL_WIRE_BYTES] {
+    let mut row = [0; PUBLIC_DECL_WIRE_BYTES];
+    row[..8].copy_from_slice(&decl.decl_id.to_le_bytes());
+    row[8] = decl.kind as u8;
+    row[9..13].copy_from_slice(&decl.name_index.to_le_bytes());
+    row[13..17].copy_from_slice(&decl.flags.to_le_bytes());
+    row[17..21].copy_from_slice(&decl.first_member.to_le_bytes());
+    row[21..25].copy_from_slice(&decl.member_count.to_le_bytes());
+    row[25..].copy_from_slice(&decl.abi_hash.to_le_bytes());
+    row
+}
+
 #[inline]
-fn read_aligned_machine_summary(slot: &[u8]) -> MachineSummary {
+fn machine_bytes(machine: &MachineSummary) -> [u8; 64] {
+    let mut slot = [0; 64];
+    slot[0..8].copy_from_slice(&machine.decl_id.to_le_bytes());
+    slot[8..16].copy_from_slice(&machine.reaches_mask.to_le_bytes());
+    slot[16..24].copy_from_slice(&machine.write_frame.to_le_bytes());
+    slot[24..32].copy_from_slice(&machine.ret_lo.to_le_bytes());
+    slot[32..40].copy_from_slice(&machine.ret_hi.to_le_bytes());
+    slot[40..48].copy_from_slice(&machine.abi_hash.to_le_bytes());
+    slot[48..52].copy_from_slice(&machine.crashes_mask.to_le_bytes());
+    slot[52..56].copy_from_slice(&machine.flags.to_le_bytes());
+    slot[56..60].copy_from_slice(&machine.frame_bytes.to_le_bytes());
+    slot[60..64].copy_from_slice(&machine.code_offset.to_le_bytes());
+    slot
+}
+
+fn read_machine_summary(slot: &[u8; 64]) -> MachineSummary {
+    let (wide, narrow) = slot.split_at(48);
+    let wide = wide.as_chunks::<8>().0;
+    let narrow = narrow.as_chunks::<4>().0;
     MachineSummary {
-        decl_id: u64::from_le_bytes([
-            slot[0], slot[1], slot[2], slot[3], slot[4], slot[5], slot[6], slot[7],
-        ]),
-        reaches_mask: u64::from_le_bytes([
-            slot[8], slot[9], slot[10], slot[11], slot[12], slot[13], slot[14], slot[15],
-        ]),
-        write_frame: u64::from_le_bytes([
-            slot[16], slot[17], slot[18], slot[19], slot[20], slot[21], slot[22], slot[23],
-        ]),
-        ret_lo: i64::from_le_bytes([
-            slot[24], slot[25], slot[26], slot[27], slot[28], slot[29], slot[30], slot[31],
-        ]),
-        ret_hi: i64::from_le_bytes([
-            slot[32], slot[33], slot[34], slot[35], slot[36], slot[37], slot[38], slot[39],
-        ]),
-        abi_hash: u64::from_le_bytes([
-            slot[40], slot[41], slot[42], slot[43], slot[44], slot[45], slot[46], slot[47],
-        ]),
-        crashes_mask: u32::from_le_bytes([slot[48], slot[49], slot[50], slot[51]]),
-        flags: u32::from_le_bytes([slot[52], slot[53], slot[54], slot[55]]),
-        frame_bytes: u32::from_le_bytes([slot[56], slot[57], slot[58], slot[59]]),
-        code_offset: u32::from_le_bytes([slot[60], slot[61], slot[62], slot[63]]),
+        decl_id: u64::from_le_bytes(wide[0]),
+        reaches_mask: u64::from_le_bytes(wide[1]),
+        write_frame: u64::from_le_bytes(wide[2]),
+        ret_lo: i64::from_le_bytes(wide[3]),
+        ret_hi: i64::from_le_bytes(wide[4]),
+        abi_hash: u64::from_le_bytes(wide[5]),
+        crashes_mask: u32::from_le_bytes(narrow[0]),
+        flags: u32::from_le_bytes(narrow[1]),
+        frame_bytes: u32::from_le_bytes(narrow[2]),
+        code_offset: u32::from_le_bytes(narrow[3]),
     }
 }
 
@@ -1696,7 +1673,24 @@ pub(crate) fn decode_public_type_kind(
 }
 
 fn encode_raw_summary(summary: &InterfaceSummarySection) -> Result<Vec<u8>, InterfaceSummaryError> {
-    let mut writer = Writer::default();
+    // Fixed header, five count prefixes and all payloads except the implicit empty identity.
+    let identity_bytes: usize = summary
+        .identities
+        .iter()
+        .skip(1)
+        .map(|entry| 4 + entry.len())
+        .sum();
+    let capacity = INTERFACE_SUMMARY_MAGIC.len()
+        + 2
+        + 2
+        + 3 * 32
+        + 5 * 4
+        + identity_bytes
+        + summary.public_decls.len() * PUBLIC_DECL_WIRE_BYTES
+        + summary.public_types.len() * PUBLIC_TYPE_WIRE_BYTES
+        + summary.public_fields.len() * PUBLIC_FIELD_WIRE_BYTES
+        + summary.machine_summaries.len() * MACHINE_SUMMARY_WIRE_BYTES;
+    let mut writer = Writer::with_bytes(Vec::with_capacity(capacity));
     writer.bytes(INTERFACE_SUMMARY_MAGIC);
     writer.u16(INTERFACE_SUMMARY_FORMAT_MARKER);
     writer.u16(summary.semantic.vocabulary_marker.get());
@@ -1711,13 +1705,7 @@ fn encode_raw_summary(summary: &InterfaceSummarySection) -> Result<Vec<u8>, Inte
 
     writer.len("public declarations", summary.public_decls.len())?;
     for decl in &summary.public_decls {
-        writer.u64(decl.decl_id);
-        writer.u8(decl.kind as u8);
-        writer.u32(decl.name_index);
-        writer.u32(decl.flags);
-        writer.u32(decl.first_member);
-        writer.u32(decl.member_count);
-        writer.u64(decl.abi_hash);
+        writer.bytes(&declaration_bytes(decl));
     }
 
     writer.len("public types", summary.public_types.len())?;
@@ -1747,16 +1735,7 @@ fn encode_raw_summary(summary: &InterfaceSummarySection) -> Result<Vec<u8>, Inte
         .iter()
         .zip(&summary.machine_content_digests)
     {
-        writer.u64(machine.decl_id);
-        writer.u64(machine.reaches_mask);
-        writer.u64(machine.write_frame);
-        writer.bytes(&machine.ret_lo.to_le_bytes());
-        writer.bytes(&machine.ret_hi.to_le_bytes());
-        writer.u64(machine.abi_hash);
-        writer.u32(machine.crashes_mask);
-        writer.u32(machine.flags);
-        writer.u32(machine.frame_bytes);
-        writer.u32(machine.code_offset);
+        writer.bytes(&machine_bytes(machine));
         writer.bytes(digest.as_bytes());
     }
 
@@ -1895,6 +1874,45 @@ mod tests {
             module.machines.push(machine);
         }
         module
+    }
+
+    #[test]
+    fn summary_rows_match_canonical_field_order() {
+        let summary = derive_interface_summary(&build_module_with_machines(3, 1)).unwrap();
+        let mut expected = Writer::default();
+        let decl = &summary.public_decls[0];
+        expected.u64(decl.decl_id);
+        expected.u8(decl.kind as u8);
+        expected.u32(decl.name_index);
+        expected.u32(decl.flags);
+        expected.u32(decl.first_member);
+        expected.u32(decl.member_count);
+        expected.u64(decl.abi_hash);
+        assert_eq!(declaration_bytes(decl).as_slice(), expected.as_bytes());
+
+        let mut machine = summary.machine_summaries[0];
+        machine.ret_lo = -123456789;
+        machine.ret_hi = 987654321;
+        machine.frame_bytes = 0x12345678;
+        machine.code_offset = 0xabcdef01;
+        expected.clear();
+        expected.u64(machine.decl_id);
+        expected.u64(machine.reaches_mask);
+        expected.u64(machine.write_frame);
+        expected.bytes(&machine.ret_lo.to_le_bytes());
+        expected.bytes(&machine.ret_hi.to_le_bytes());
+        expected.u64(machine.abi_hash);
+        expected.u32(machine.crashes_mask);
+        expected.u32(machine.flags);
+        expected.u32(machine.frame_bytes);
+        expected.u32(machine.code_offset);
+        let slot = machine_bytes(&machine);
+        assert_eq!(slot.as_slice(), expected.as_bytes());
+        assert_eq!(read_machine_summary(&slot), machine);
+        let bytes = encode_interface_summary(&summary).unwrap();
+        for missing in 1..=MACHINE_SUMMARY_WIRE_BYTES {
+            assert!(decode_interface_summary(&bytes[..bytes.len() - missing]).is_err());
+        }
     }
 
     #[test]
@@ -2074,6 +2092,37 @@ mod tests {
             decode_module(slice_semantic_module_bytes(&body_only).expect("slice module"))
                 .expect("decode module");
         assert_eq!(extracted_module, small_bodies);
+    }
+
+    #[test]
+    fn benchmark_summary_bulk() {
+        let summary = derive_interface_summary(&build_module_with_machines(1024, 1)).unwrap();
+        let bytes = encode_interface_summary(&summary).unwrap();
+        assert_eq!(decode_interface_summary(&bytes).unwrap(), summary);
+        for _ in 0..5 {
+            let iterations = 1000;
+            let start = Instant::now();
+            for _ in 0..iterations {
+                std::hint::black_box(
+                    encode_interface_summary(std::hint::black_box(&summary)).unwrap(),
+                );
+            }
+            let encode = start.elapsed();
+            let start = Instant::now();
+            for _ in 0..iterations {
+                std::hint::black_box(
+                    decode_interface_summary(std::hint::black_box(&bytes)).unwrap(),
+                );
+            }
+            let decode = start.elapsed();
+            let megabytes = (bytes.len() * iterations) as f64 / 1e6;
+            eprintln!(
+                "{} bytes, encode {:.1} MB/s, decode {:.1} MB/s",
+                bytes.len(),
+                megabytes / encode.as_secs_f64(),
+                megabytes / decode.as_secs_f64()
+            );
+        }
     }
 
     #[test]
