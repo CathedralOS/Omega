@@ -336,3 +336,92 @@ public machine test_wired_service_surface_entrypoints(
     require_true(|sse|::ss_cmp_bytes(@pool[..], 0u64, 3u64, 3u64, 3u64) < 0i8);
     |sse|::ss_service_schema_v9_init(@mutable bufs.dde);
 }
+
+machine intern_distinct_loop(
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    pool: @mutable [u8],
+    cursors: @mutable |id|::ProviderIdentityCursors,
+    idx: u64,
+    count: u64
+)
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && idx <= count && count <= 200u64
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+    terminates by count - idx
+    crashes? Trap
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let hi: u8 = ((idx / 100u64) + 48u64) as u8;
+            let mid: u8 = (((idx / 10u64) % 10u64) + 48u64) as u8;
+            let lo: u8 = ((idx % 10u64) + 48u64) as u8;
+            let name: [u8; 5] = [80u8, 58u8, hi, mid, lo];
+            let assigned: |id|::ProviderIdentityId = |sse|::ss_provider_slices_intern(starts, lens, pool, cursors, @name[..]);
+            require_true(|sse|::ss_provider_id_is_valid(assigned) && assigned.raw == ((idx + 1u64) as u32));
+            intern_distinct_loop(starts, lens, pool, cursors, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_provider_identity_slices_unbounded(
+    bufs: @mutable ServiceSurfaceTestBufs
+)
+    satisfies ServiceSurfaceTests::run
+    crashes? Trap
+{
+    // Intern 140 distinct 5-byte provider names (exceeding legacy MAX_PROVIDER_IDENTITIES = 128).
+    mutable starts: [u64; 140];
+    mutable lens: [u64; 140];
+    mutable pool: [u8; 700];
+    mutable cursors: |id|::ProviderIdentityCursors = |sse|::ss_provider_cursors_init();
+    intern_distinct_loop(@mutable starts[..], @mutable lens[..], @mutable pool[..], @mutable cursors, 0u64, 140u64);
+    require_true(cursors.count == 140u64 && cursors.pool_len == 700u64);
+
+    // Lookup and deduplication past the old 128-entry cap (index 128 -> "P:128", raw id 129; index 139 -> "P:139", raw id 140).
+    let name_128: [u8; 5] = "P:128";
+    let name_139: [u8; 5] = "P:139";
+    let found_128: |id|::ProviderIdentityId = |sse|::ss_provider_slices_find(@starts[..], @lens[..], cursors.count, @pool[..], cursors.pool_len, @name_128[..]);
+    require_true(found_128.raw == 129u32);
+    let dup_139: |id|::ProviderIdentityId = |sse|::ss_provider_slices_intern(
+        @mutable starts[..],
+        @mutable lens[..],
+        @mutable pool[..],
+        @mutable cursors,
+        @name_139[..]
+    );
+    require_true(dup_139.raw == 140u32 && cursors.count == 140u64 && cursors.pool_len == 700u64);
+
+    let span_128: |id|::ProviderIdentitySpan = |sse|::ss_provider_slices_span(@starts[..], @lens[..], cursors.count, cursors.pool_len, found_128);
+    require_true(span_128.start == 640u64 && span_128.len == 5u64);
+    let span_139: |id|::ProviderIdentitySpan = |sse|::ss_provider_slices_span(@starts[..], @lens[..], cursors.count, cursors.pool_len, dup_139);
+    require_true(span_139.start == 695u64 && span_139.len == 5u64);
+
+    // Negative twin 1: 141st distinct name into a full 140-slot table fails closed without mutating cursors.
+    let overflow_name: [u8; 5] = "P:140";
+    let ovf_id: |id|::ProviderIdentityId = |sse|::ss_provider_slices_intern(
+        @mutable starts[..],
+        @mutable lens[..],
+        @mutable pool[..],
+        @mutable cursors,
+        @overflow_name[..]
+    );
+    require_true(!|sse|::ss_provider_id_is_valid(ovf_id) && cursors.count == 140u64 && cursors.pool_len == 700u64);
+
+    // Negative twin 2: pool exhaustion with free index slots still fails closed.
+    mutable tiny_starts: [u64; 4];
+    mutable tiny_lens: [u64; 4];
+    mutable tiny_pool: [u8; 4];
+    mutable tiny_cursors: |id|::ProviderIdentityCursors = |sse|::ss_provider_cursors_init();
+    let too_long: [u8; 5] = "P:999";
+    let pool_ovf: |id|::ProviderIdentityId = |sse|::ss_provider_slices_intern(
+        @mutable tiny_starts[..],
+        @mutable tiny_lens[..],
+        @mutable tiny_pool[..],
+        @mutable tiny_cursors,
+        @too_long[..]
+    );
+    require_true(!|sse|::ss_provider_id_is_valid(pool_ovf) && tiny_cursors.count == 0u64 && tiny_cursors.pool_len == 0u64);
+
+    |id|::provider_table_init(@mutable bufs.table);
+}

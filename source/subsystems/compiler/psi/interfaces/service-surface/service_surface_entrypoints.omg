@@ -18,6 +18,51 @@ public machine ss_provider_id_is_valid(
     |id|::provider_id_is_valid(pid)
 }
 
+public machine ss_provider_cursors_init(
+) -> |id|::ProviderIdentityCursors
+    ensures result.count == 0u64 && result.pool_len == 0u64
+{
+    |id|::provider_cursors_init()
+}
+
+public machine ss_provider_slices_find(
+    starts: @[u64],
+    lens: @[u64],
+    count: u64,
+    pool: @[u8],
+    pool_len: u64,
+    text: @[u8]
+) -> |id|::ProviderIdentityId
+    requires count <= starts.length && count <= lens.length && pool_len <= pool.length
+{
+    |id|::provider_slices_find(starts, lens, count, pool, pool_len, text)
+}
+
+public machine ss_provider_slices_intern(
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    pool: @mutable [u8],
+    cursors: @mutable |id|::ProviderIdentityCursors,
+    text: @[u8]
+) -> |id|::ProviderIdentityId
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+{
+    |id|::provider_slices_intern(starts, lens, pool, cursors, text)
+}
+
+public machine ss_provider_slices_span(
+    starts: @[u64],
+    lens: @[u64],
+    count: u64,
+    pool_len: u64,
+    pid: |id|::ProviderIdentityId
+) -> |id|::ProviderIdentitySpan
+    requires count <= starts.length && count <= lens.length
+{
+    |id|::provider_slices_span(starts, lens, count, pool_len, pid)
+}
+
 // 2. service_surface.omg
 public machine ss_cmp_bytes(
     pool: @[u8],
