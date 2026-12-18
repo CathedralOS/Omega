@@ -247,3 +247,54 @@ public machine test_unsafe_edges_and_target_selection(
     require_true(|prs|::check_inspection_finish(2, 3, true) == |prs|::FINISH_MISSING_TARGETS);
     require_true(|prs|::check_inspection_finish(3, 3, false) == |prs|::FINISH_FILES_CHANGED);
 }
+
+machine init_256_targets_loop(
+    requested: @mutable [u64],
+    accepted: @mutable [u64],
+    idx: u64
+)
+    requires requested.length == 256u64 && accepted.length == 256u64 && idx <= 256u64
+    terminates by 256u64 - idx
+{
+    transition idx < 256u64 {
+        false -> {},
+        true -> {
+            accepted[idx] = idx * 4u64 + 10u64;
+            requested[idx] = (255u64 - idx) * 4u64 + 10u64;
+            init_256_targets_loop(requested, accepted, idx + 1u64)
+        }
+    }
+}
+
+public machine test_heapsort_256_targets_and_sorted_closure_lookup(
+    bufs: @mutable Bufs
+)
+    satisfies PolicyReportSummaryTests::run
+    crashes? Trap
+{
+    mutable req256: [u64; 256];
+    mutable acc256: [u64; 256];
+    mutable out256: [u64; 256];
+    init_256_targets_loop(@mutable req256[..], @mutable acc256[..], 0u64);
+
+    // 1. 256 reverse-ordered requested targets sorted via heapsort & binary-searched against sorted accepted lock.
+    let ok256: |prs|::TargetSelectionResult = |prs|::select_inspection_targets(@req256[..], true, @acc256[..], false, 0u64, @mutable out256[..]);
+    require_true(ok256.status == |prs|::TARGET_SEL_OK && ok256.selected_len == 256u64);
+    require_true(out256[0u64] == 10u64 && out256[255u64] == 1030u64);
+
+    // 2. Sorted & unsorted closure membership checks on 256 entries.
+    require_true(|prs|::validate_unsafe_dependency_edges(@req256[..], @acc256[..]));
+    require_true(|prs|::validate_unsafe_dependency_edges(@acc256[..], @req256[..]));
+    req256[128u64] = 999999u64;
+    require_true(!|prs|::validate_unsafe_dependency_edges(@req256[..], @acc256[..]));
+
+    // 3. Missing target from lock rejected.
+    let miss256: |prs|::TargetSelectionResult = |prs|::select_inspection_targets(@req256[..], true, @acc256[..], false, 0u64, @mutable out256[..]);
+    require_true(miss256.status == |prs|::TARGET_SEL_MISSING_FROM_LOCK);
+
+    // 4. Non-adjacent duplicate among 256 reverse-ordered targets rejected after heapsort.
+    req256[128u64] = req256[0u64];
+    let dup256: |prs|::TargetSelectionResult = |prs|::select_inspection_targets(@req256[..], true, @acc256[..], false, 0u64, @mutable out256[..]);
+    require_true(dup256.status == |prs|::TARGET_SEL_DUPLICATE_TARGET);
+    require_true(bufs.out_targets.length == 4u64);
+}

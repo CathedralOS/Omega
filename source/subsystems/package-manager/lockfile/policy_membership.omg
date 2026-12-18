@@ -288,83 +288,91 @@ machine sort_u64_if_needed(
     match bound <= 1u64 || is_u64_sorted(@values[..], bound) {
         true -> false,
         false -> {
-            outer(values, bound, 1u64);
+            build_heap(values, bound, bound / 2u64);
+            drain_heap(values, bound);
             true
         }
     }
 
-    machine outer(
+    machine sift_down(
         values: @mutable [u64],
-        bound: u64,
-        i: u64
+        root: u64,
+        end: u64,
+        steps_left: u64
     )
-        requires bound <= values.length && i <= bound
-        terminates by bound - i
+        requires end <= values.length && root < end
+        terminates by steps_left
     {
-        transition i < bound {
+        transition steps_left > 0u64 && root < 9223372036854775807u64 {
+            false -> {},
             true -> {
-                let key: u64 = values[i];
-                shift(values, key, i);
-                outer(values, bound, i + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine shift(
-        values: @mutable [u64],
-        key: u64,
-        j: u64
-    )
-        requires j < values.length
-        terminates by j
-    {
-        transition j > 0u64 {
-            true -> {
-                let prev: u64 = values[j - 1u64];
-                match key < prev {
+                let left: u64 = root * 2u64 + 1u64;
+                match left < end {
+                    false -> {},
                     true -> {
-                        values[j] = prev;
-                        shift(values, key, j - 1u64)
-                    },
-                    false -> {
-                        values[j] = key;
+                        let right: u64 = left + 1u64;
+                        let best_l: u64 = match values[left] > values[root] {
+                            true -> left,
+                            false -> root
+                        };
+                        let best: u64 = match right < end && best_l < end {
+                            true ->
+                                match values[right] > values[best_l] {
+                                    true -> right,
+                                    false -> best_l
+                                },
+                            false -> best_l
+                        };
+                        match best != root && best < end {
+                            false -> {},
+                            true -> {
+                                let tmp: u64 = values[root];
+                                values[root] = values[best];
+                                values[best] = tmp;
+                                sift_down(values, best, end, steps_left - 1u64)
+                            }
+                        }
                     }
                 }
-            },
-            _ -> {
-                values[0u64] = key;
             }
         }
     }
-}
 
-machine is_baselines_sorted(
-    rows: @[PolicyBaselineRow],
-    bound: u64
-) -> bool
-    requires bound <= rows.length
-{
-    match bound <= 1u64 {
-        true -> true,
-        false -> scan(rows, bound, 1u64)
+    machine build_heap(
+        values: @mutable [u64],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= values.length && remaining <= len
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> {},
+            true -> {
+                let root: u64 = remaining - 1u64;
+                sift_down(values, root, len, len);
+                build_heap(values, len, root)
+            }
+        }
     }
 
-    machine scan(
-        rows: @[PolicyBaselineRow],
-        bound: u64,
-        index: u64
-    ) -> bool
-        requires bound <= rows.length && index >= 1u64 && index <= bound
-        terminates by bound - index
+    machine drain_heap(
+        values: @mutable [u64],
+        end: u64
+    )
+        requires end <= values.length
+        terminates by end
     {
-        transition index < bound {
-            true ->
-                match rows[index - 1u64].package_id <= rows[index].package_id {
-                    true -> scan(rows, bound, index + 1u64),
-                    false -> false
-                },
-            _ -> true
+        transition end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: u64 = values[0u64];
+                values[0u64] = values[last];
+                values[last] = tmp;
+                sift_down(values, 0u64, last, last);
+                drain_heap(values, last)
+            }
         }
     }
 }
@@ -375,55 +383,100 @@ machine sort_baselines_if_needed(
 ) -> bool
     requires bound <= rows.length
 {
-    match bound <= 1u64 || is_baselines_sorted(@rows[..], bound) {
+    match bound <= 1u64 || is_baselines_sorted_by_pkg(@rows[..], bound) {
         true -> false,
         false -> {
-            outer(rows, bound, 1u64);
+            build_heap(rows, bound, bound / 2u64);
+            drain_heap(rows, bound);
             true
         }
     }
 
-    machine outer(
+    machine baseline_gt(
+        a: PolicyBaselineRow,
+        b: PolicyBaselineRow
+    ) -> bool {
+        a.package_id > b.package_id || (a.package_id == b.package_id && a.context_id > b.context_id)
+    }
+
+    machine sift_down(
         rows: @mutable [PolicyBaselineRow],
-        bound: u64,
-        i: u64
+        root: u64,
+        end: u64,
+        steps_left: u64
     )
-        requires bound <= rows.length && i <= bound
-        terminates by bound - i
+        requires end <= rows.length && root < end
+        terminates by steps_left
     {
-        transition i < bound {
+        transition steps_left > 0u64 && root < 9223372036854775807u64 {
+            false -> {},
             true -> {
-                let key: PolicyBaselineRow = rows[i];
-                shift(rows, key, i);
-                outer(rows, bound, i + 1u64)
-            },
-            _ -> {}
+                let left: u64 = root * 2u64 + 1u64;
+                match left < end {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best_l: u64 = match baseline_gt(rows[left], rows[root]) {
+                            true -> left,
+                            false -> root
+                        };
+                        let best: u64 = match right < end && best_l < end {
+                            true ->
+                                match baseline_gt(rows[right], rows[best_l]) {
+                                    true -> right,
+                                    false -> best_l
+                                },
+                            false -> best_l
+                        };
+                        match best != root && best < end {
+                            false -> {},
+                            true -> {
+                                let tmp: PolicyBaselineRow = rows[root];
+                                rows[root] = rows[best];
+                                rows[best] = tmp;
+                                sift_down(rows, best, end, steps_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    machine shift(
+    machine build_heap(
         rows: @mutable [PolicyBaselineRow],
-        key: PolicyBaselineRow,
-        j: u64
+        len: u64,
+        remaining: u64
     )
-        requires j < rows.length
-        terminates by j
+        requires len <= rows.length && remaining <= len
+        terminates by remaining
     {
-        transition j > 0u64 {
+        transition remaining > 0u64 {
+            false -> {},
             true -> {
-                let prev: PolicyBaselineRow = rows[j - 1u64];
-                match key.package_id < prev.package_id {
-                    true -> {
-                        rows[j] = prev;
-                        shift(rows, key, j - 1u64)
-                    },
-                    false -> {
-                        rows[j] = key;
-                    }
-                }
-            },
-            _ -> {
-                rows[0u64] = key;
+                let root: u64 = remaining - 1u64;
+                sift_down(rows, root, len, len);
+                build_heap(rows, len, root)
+            }
+        }
+    }
+
+    machine drain_heap(
+        rows: @mutable [PolicyBaselineRow],
+        end: u64
+    )
+        requires end <= rows.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: PolicyBaselineRow = rows[0u64];
+                rows[0u64] = rows[last];
+                rows[last] = tmp;
+                sift_down(rows, 0u64, last, last);
+                drain_heap(rows, last)
             }
         }
     }
