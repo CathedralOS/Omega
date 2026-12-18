@@ -74,7 +74,8 @@ data CollectBindingsResult [copy] {
     stored_count: u64;
 }
 
-// Mirrors `descriptors::plan_direct_stores` in `descriptors.rs`.
+// Mirrors `descriptors::plan_direct_stores` in `descriptors.rs` with no fixed
+// binding cap and O((M + B) log B) memory-access lookup and pairwise disjointness.
 // Populates `self_noop_flags_out[binding_index]` when `direct_allowed` is true.
 public machine plan_direct_descriptor_stores(
     bindings: @[DescriptorBindingInput],
@@ -82,11 +83,10 @@ public machine plan_direct_descriptor_stores(
     scratch_entries: @mutable [ResolvedBindingEntry],
     self_noop_flags_out: @mutable [bool]
 ) -> DirectDescriptorPlanResult
-    requires bindings.length <= 256u64
     requires scratch_entries.length >= bindings.length
     requires self_noop_flags_out.length >= bindings.length
 {
-    clear_flags(self_noop_flags_out, 0u64);
+    clear_flags(self_noop_flags_out, bindings.length, 0u64);
     let collected: CollectBindingsResult = collect_stored_bindings(bindings, scratch_entries, 0u64, 0u64, false);
     match !collected.all_supported || collected.stored_count == 0u64 {
         true -> DirectDescriptorPlanResult {
@@ -100,8 +100,9 @@ public machine plan_direct_descriptor_stores(
                         direct_allowed: false,
                         stored_binding_count: collected.stored_count
                     },
-                true ->
-                    match check_pairwise_disjoint(@scratch_entries[..], collected.stored_count, 0u64) {
+                true -> {
+                    heapsort_by_resolved_slot(scratch_entries, collected.stored_count);
+                    match check_pairwise_disjoint_sorted(@scratch_entries[..], collected.stored_count, 0u64) {
                         false -> DirectDescriptorPlanResult {
                                 direct_allowed: false,
                                 stored_binding_count: collected.stored_count
@@ -114,6 +115,228 @@ public machine plan_direct_descriptor_stores(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    machine lookup_key_less(
+        left: ResolvedBindingEntry,
+        right: ResolvedBindingEntry
+    ) -> bool {
+        match left.needs_memory_lookup == right.needs_memory_lookup {
+            false -> !left.needs_memory_lookup && right.needs_memory_lookup,
+            true -> left.lookup_instruction_id < right.lookup_instruction_id
+        }
+    }
+
+    machine heapsort_by_lookup_instruction(
+        entries: @mutable [ResolvedBindingEntry],
+        count: u64
+    )
+        requires count <= entries.length
+    {
+        transition count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_max_heap(entries, count, last_parent);
+                drain_max_heap(entries, count);
+            }
+        }
+
+        machine sift_down(
+            heap: @mutable [ResolvedBindingEntry],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by remaining_depth
+        {
+            transition remaining_depth > 0u64 {
+                false -> {},
+                true -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    match root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match lookup_key_less(heap[left_child], heap[right_child]) {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            match lookup_key_less(heap[root_index], heap[largest_child]) {
+                                true -> {
+                                    let saved: ResolvedBindingEntry = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = saved;
+                                    sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine build_max_heap(
+            heap: @mutable [ResolvedBindingEntry],
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
+        {
+            sift_down(heap, heap_size, parent_index, 64u64);
+            transition parent_index > 0u64 {
+                false -> {},
+                true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_max_heap(
+            heap: @mutable [ResolvedBindingEntry],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length && heap_size >= 1u64
+            terminates by heap_size
+        {
+            transition heap_size > 1u64 {
+                false -> {},
+                true -> {
+                    let next_size: u64 = heap_size - 1u64;
+                    let saved: ResolvedBindingEntry = heap[0u64];
+                    heap[0u64] = heap[next_size];
+                    heap[next_size] = saved;
+                    sift_down(heap, next_size, 0u64, 64u64);
+                    drain_max_heap(heap, next_size)
+                }
+            }
+        }
+    }
+
+    machine is_unique_slot_state(
+        state: ResolvedSlotState
+    ) -> bool {
+        match state {
+            ResolvedSlotState::UniqueSlot -> true,
+            ResolvedSlotState::Parameter -> false,
+            ResolvedSlotState::Unseen -> false,
+            ResolvedSlotState::Ambiguous -> false
+        }
+    }
+
+    machine resolved_slot_key_less(
+        left: ResolvedBindingEntry,
+        right: ResolvedBindingEntry
+    ) -> bool {
+        let left_unique: bool = is_unique_slot_state(left.state);
+        let right_unique: bool = is_unique_slot_state(right.state);
+        match left_unique == right_unique {
+            false -> !left_unique && right_unique,
+            true -> left.resolved_slot_id < right.resolved_slot_id
+        }
+    }
+
+    machine heapsort_by_resolved_slot(
+        entries: @mutable [ResolvedBindingEntry],
+        count: u64
+    )
+        requires count <= entries.length
+    {
+        transition count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_max_heap(entries, count, last_parent);
+                drain_max_heap(entries, count);
+            }
+        }
+
+        machine sift_down(
+            heap: @mutable [ResolvedBindingEntry],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by remaining_depth
+        {
+            transition remaining_depth > 0u64 {
+                false -> {},
+                true -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    match root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match resolved_slot_key_less(heap[left_child], heap[right_child]) {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            match resolved_slot_key_less(heap[root_index], heap[largest_child]) {
+                                true -> {
+                                    let saved: ResolvedBindingEntry = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = saved;
+                                    sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine build_max_heap(
+            heap: @mutable [ResolvedBindingEntry],
+            heap_size: u64,
+            parent_index: u64
+        )
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
+        {
+            sift_down(heap, heap_size, parent_index, 64u64);
+            transition parent_index > 0u64 {
+                false -> {},
+                true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_max_heap(
+            heap: @mutable [ResolvedBindingEntry],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length && heap_size >= 1u64
+            terminates by heap_size
+        {
+            transition heap_size > 1u64 {
+                false -> {},
+                true -> {
+                    let next_size: u64 = heap_size - 1u64;
+                    let saved: ResolvedBindingEntry = heap[0u64];
+                    heap[0u64] = heap[next_size];
+                    heap[next_size] = saved;
+                    sift_down(heap, next_size, 0u64, 64u64);
+                    drain_max_heap(heap, next_size)
+                }
             }
         }
     }
@@ -128,22 +351,27 @@ public machine plan_direct_descriptor_stores(
     {
         match needs_memory_scan {
             false -> {},
-            true -> resolve_memory_accesses(memory_accesses, scratch_entries, stored_count, 0u64)
+            true -> {
+                heapsort_by_lookup_instruction(scratch_entries, stored_count);
+                resolve_memory_accesses(memory_accesses, scratch_entries, stored_count, 0u64);
+            }
         }
     }
 
     machine clear_flags(
         flags: @mutable [bool],
+        count: u64,
         flag_index: u64
     )
-        requires flag_index <= flags.length
-        terminates by flags.length - flag_index
+        requires count <= flags.length
+        requires flag_index <= count
+        terminates by count - flag_index
     {
-        transition flag_index < flags.length {
+        transition flag_index < count {
             false -> {},
             true -> {
                 flags[flag_index] = false;
-                clear_flags(flags, flag_index + 1u64)
+                clear_flags(flags, count, flag_index + 1u64)
             }
         }
     }
@@ -155,7 +383,6 @@ public machine plan_direct_descriptor_stores(
         stored_count: u64,
         needs_memory_scan: bool
     ) -> CollectBindingsResult
-        requires bindings.length <= 256u64
         requires scratch_entries.length >= bindings.length
         requires binding_index <= bindings.length
         requires stored_count <= binding_index
@@ -247,7 +474,41 @@ public machine plan_direct_descriptor_stores(
         }
     }
 
-    machine apply_access_to_entries(
+    machine bsearch_first_lookup_instruction(
+        entries: @[ResolvedBindingEntry],
+        stored_count: u64,
+        instruction_id: u32,
+        low: u64,
+        high: u64,
+        remaining_depth: u64
+    ) -> u64
+        requires stored_count <= entries.length
+        requires low <= high
+        requires high <= stored_count
+        ensures result <= stored_count
+        terminates by remaining_depth
+    {
+        transition low == high || remaining_depth == 0u64 {
+            true -> low,
+            false -> {
+                let half: u64 = (high - low) / 2u64;
+                transition half < high - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let entry: ResolvedBindingEntry = entries[mid];
+                        let before_target: bool = !entry.needs_memory_lookup || entry.lookup_instruction_id < instruction_id;
+                        match before_target {
+                            true -> bsearch_first_lookup_instruction(entries, stored_count, instruction_id, mid + 1u64, high, remaining_depth - 1u64),
+                            false -> bsearch_first_lookup_instruction(entries, stored_count, instruction_id, low, mid, remaining_depth - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_access_to_matching_run(
         access: MemoryAccessRecord,
         scratch_entries: @mutable [ResolvedBindingEntry],
         stored_count: u64,
@@ -260,8 +521,14 @@ public machine plan_direct_descriptor_stores(
         transition entry_index < stored_count {
             false -> {},
             true -> {
-                scratch_entries[entry_index] = update_entry_for_access(access, scratch_entries[entry_index]);
-                apply_access_to_entries(access, scratch_entries, stored_count, entry_index + 1u64)
+                let entry: ResolvedBindingEntry = scratch_entries[entry_index];
+                match entry.needs_memory_lookup && entry.lookup_instruction_id == access.instruction_id {
+                    false -> {},
+                    true -> {
+                        scratch_entries[entry_index] = update_entry_for_access(access, entry);
+                        apply_access_to_matching_run(access, scratch_entries, stored_count, entry_index + 1u64)
+                    }
+                }
             }
         }
     }
@@ -283,7 +550,15 @@ public machine plan_direct_descriptor_stores(
                 match access.is_address_local {
                     false -> resolve_memory_accesses(memory_accesses, scratch_entries, stored_count, access_index + 1u64),
                     true -> {
-                        apply_access_to_entries(access, scratch_entries, stored_count, 0u64);
+                        let first_index: u64 = bsearch_first_lookup_instruction(
+                            @scratch_entries[..],
+                            stored_count,
+                            access.instruction_id,
+                            0u64,
+                            stored_count,
+                            64u64
+                        );
+                        apply_access_to_matching_run(access, scratch_entries, stored_count, first_index);
                         resolve_memory_accesses(memory_accesses, scratch_entries, stored_count, access_index + 1u64)
                     }
                 }
@@ -323,45 +598,48 @@ public machine plan_direct_descriptor_stores(
         }
     }
 
-    machine entry_reads_slot(
+    machine bsearch_first_resolved_slot(
+        entries: @[ResolvedBindingEntry],
+        stored_count: u64,
+        target_slot_id: u32,
+        low: u64,
+        high: u64,
+        remaining_depth: u64
+    ) -> u64
+        requires stored_count <= entries.length
+        requires low <= high
+        requires high <= stored_count
+        ensures result <= stored_count
+        terminates by remaining_depth
+    {
+        transition low == high || remaining_depth == 0u64 {
+            true -> low,
+            false -> {
+                let half: u64 = (high - low) / 2u64;
+                transition half < high - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let entry: ResolvedBindingEntry = entries[mid];
+                        let before_target: bool = !is_unique_slot_state(entry.state) || entry.resolved_slot_id < target_slot_id;
+                        match before_target {
+                            true -> bsearch_first_resolved_slot(entries, stored_count, target_slot_id, mid + 1u64, high, remaining_depth - 1u64),
+                            false -> bsearch_first_resolved_slot(entries, stored_count, target_slot_id, low, mid, remaining_depth - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine entry_reads_exact_unique_slot(
         entry: ResolvedBindingEntry,
         target_slot_id: u32
     ) -> bool {
-        let state: ResolvedSlotState = entry.state;
-        match state {
-            ResolvedSlotState::UniqueSlot -> entry.resolved_slot_id == target_slot_id,
-            ResolvedSlotState::Parameter -> false,
-            ResolvedSlotState::Unseen -> true,
-            ResolvedSlotState::Ambiguous -> true
-        }
+        is_unique_slot_state(entry.state) && entry.resolved_slot_id == target_slot_id
     }
 
-    machine entry_conflicts_with_destination(
-        entries: @[ResolvedBindingEntry],
-        stored_count: u64,
-        owner_index: u64,
-        destination_slot_id: u32,
-        other_index: u64
-    ) -> bool
-        requires stored_count <= entries.length
-        requires other_index <= stored_count
-        terminates by stored_count - other_index
-    {
-        transition other_index < stored_count {
-            false -> false,
-            true ->
-                match other_index == owner_index {
-                    true -> entry_conflicts_with_destination(entries, stored_count, owner_index, destination_slot_id, other_index + 1u64),
-                    false ->
-                        match entry_reads_slot(entries[other_index], destination_slot_id) {
-                            true -> true,
-                            false -> entry_conflicts_with_destination(entries, stored_count, owner_index, destination_slot_id, other_index + 1u64)
-                        }
-                }
-        }
-    }
-
-    machine check_pairwise_disjoint(
+    machine check_pairwise_disjoint_sorted(
         entries: @[ResolvedBindingEntry],
         stored_count: u64,
         owner_index: u64
@@ -374,9 +652,24 @@ public machine plan_direct_descriptor_stores(
             false -> true,
             true -> {
                 let destination_slot_id: u32 = entries[owner_index].destination_slot_id;
-                match entry_conflicts_with_destination(entries, stored_count, owner_index, destination_slot_id, 0u64) {
+                let first_reader: u64 = bsearch_first_resolved_slot(entries, stored_count, destination_slot_id, 0u64, stored_count, 64u64);
+                let has_conflict: bool = match first_reader < stored_count && entry_reads_exact_unique_slot(entries[first_reader], destination_slot_id) {
+                    false -> false,
+                    true ->
+                        match first_reader != owner_index {
+                            true -> true,
+                            false -> {
+                                let next_reader: u64 = first_reader + 1u64;
+                                match next_reader < stored_count {
+                                    false -> false,
+                                    true -> entry_reads_exact_unique_slot(entries[next_reader], destination_slot_id)
+                                }
+                            }
+                        }
+                };
+                match has_conflict {
                     true -> false,
-                    false -> check_pairwise_disjoint(entries, stored_count, owner_index + 1u64)
+                    false -> check_pairwise_disjoint_sorted(entries, stored_count, owner_index + 1u64)
                 }
             }
         }
