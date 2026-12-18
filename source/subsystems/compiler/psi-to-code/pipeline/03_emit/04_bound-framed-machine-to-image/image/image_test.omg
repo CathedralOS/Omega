@@ -1621,3 +1621,166 @@ public machine test_unbounded_region_extent_place_and_replay_slices(
         @payload[..]
     ) == |re|::EXTENT_ERR_INVENTORY_DIGEST_MISMATCH);
 }
+
+public machine test_placed_region_heapsort_large_unsorted(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+{
+    mutable sym_pool: [u8; 4] = [115u8, 121u8, 109u8, 0u8];
+    mutable payload: [u8; 192];
+    mutable zero32: [u8; 32];
+    mutable exec_specs: [|pri|::FinalExecutableRegionSpec; 48];
+    mutable data_specs: [|pri|::FinalDataRegionSpec; 48];
+    mutable order_scratch: [u64; 48];
+    mutable exec_out: [|pri|::PlacedExecutableRegionRow; 48];
+    mutable data_out: [|pri|::PlacedDataRegionRow; 48];
+    mutable gaps_out: [|pri|::PlacedRegionGapRow; 49];
+
+    fill_payload(@mutable payload[..], 0u64);
+    fill_rev_exec_specs(@mutable exec_specs[..], @zero32, 0u64);
+    fill_rev_data_specs(@mutable data_specs[..], 0u64);
+
+    // 48 reverse-ordered 4-byte regions across 192 bytes -> sorted ascending with 0 gaps.
+    let exec_sum: |pri|::PlacedInventorySummary = |pri|::place_executable_regions(
+        @mutable bufs.enc,
+        0x401000u64,
+        @payload[..],
+        @exec_specs[..],
+        @sym_pool[..],
+        @mutable order_scratch[..],
+        @mutable exec_out[..],
+        @mutable gaps_out[..]
+    );
+    require_ok(exec_sum.status == |pri|::INV_OK && exec_sum.region_count == 48u64 && exec_sum.gap_count == 0u64);
+    verify_exec_out(@exec_out[..], 0u64);
+
+    let data_sum: |pri|::PlacedInventorySummary = |pri|::place_data_regions(
+        @mutable bufs.enc,
+        0x402000u64,
+        @payload[..],
+        @data_specs[..],
+        @sym_pool[..],
+        @mutable order_scratch[..],
+        @mutable data_out[..],
+        @mutable gaps_out[..]
+    );
+    require_ok(data_sum.status == |pri|::INV_OK && data_sum.region_count == 48u64 && data_sum.gap_count == 0u64);
+    verify_data_out(@data_out[..], 0u64);
+
+    // Undersized order scratch on unsorted input fails closed.
+    let small_sum: |pri|::PlacedInventorySummary = |pri|::place_data_regions(
+        @mutable bufs.enc,
+        0x402000u64,
+        @payload[..],
+        @data_specs[..],
+        @sym_pool[..],
+        @mutable order_scratch[0u64..16u64],
+        @mutable data_out[..],
+        @mutable gaps_out[..]
+    );
+    require_ok(small_sum.status == |pri|::INV_ERR_CAPACITY);
+
+    machine fill_payload(
+        dst: @mutable [u8],
+        idx: u64
+    )
+        requires dst.length == 192u64 && idx <= 192u64
+        terminates by 192u64 - idx
+    {
+        match idx < 192u64 {
+            true -> {
+                dst[idx] = (idx as u8) ^ 0x5au8;
+                fill_payload(dst, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_rev_exec_specs(
+        dst: @mutable [|pri|::FinalExecutableRegionSpec],
+        z: @[u8; 32],
+        idx: u64
+    )
+        requires dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                let rev: u64 = 47u64 - idx;
+                dst[idx] = |pri|::FinalExecutableRegionSpec {
+                    origin: |pri|::EXEC_ORIGIN_COMPILER_FUNCTION,
+                    section_offset: rev * 4u64,
+                    byte_count: 4u64,
+                    symbol_start: 0u64,
+                    symbol_len: 3u64,
+                    has_footprint: false,
+                    footprint_digest: $z,
+                    footprint_report_fingerprint: 0u64,
+                    has_entry_effects: false,
+                    entry_effects_digest: $z
+                };
+                fill_rev_exec_specs(dst, z, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_rev_data_specs(
+        dst: @mutable [|pri|::FinalDataRegionSpec],
+        idx: u64
+    )
+        requires dst.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        match idx < 48u64 {
+            true -> {
+                let rev: u64 = 47u64 - idx;
+                dst[idx] = |pri|::FinalDataRegionSpec {
+                    origin: |pri|::DATA_ORIGIN_COMPILER_DATA,
+                    section_offset: rev * 4u64,
+                    byte_count: 4u64,
+                    symbol_start: 0u64,
+                    symbol_len: 3u64
+                };
+                fill_rev_data_specs(dst, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine verify_exec_out(
+        src: @[|pri|::PlacedExecutableRegionRow],
+        idx: u64
+    )
+        requires src.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            true -> {
+                require_ok(src[idx].section_offset == idx * 4u64 && src[idx].address == 0x401000u64 + idx * 4u64);
+                verify_exec_out(src, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine verify_data_out(
+        src: @[|pri|::PlacedDataRegionRow],
+        idx: u64
+    )
+        requires src.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            true -> {
+                require_ok(src[idx].section_offset == idx * 4u64 && src[idx].address == 0x402000u64 + idx * 4u64);
+                verify_data_out(src, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}

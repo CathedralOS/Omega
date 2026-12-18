@@ -144,7 +144,9 @@ pub fn place_data_regions(
         )
     } else {
         let mut order: Vec<usize> = (0..regions.len()).collect();
-        order.sort_by_key(|&region_index| regions[region_index].section_offset);
+        order.sort_unstable_by_key(|&region_index| {
+            (regions[region_index].section_offset, region_index)
+        });
         place_data_extent_iter(
             &image.memory.data,
             order.into_iter().map(|region_index| &regions[region_index]),

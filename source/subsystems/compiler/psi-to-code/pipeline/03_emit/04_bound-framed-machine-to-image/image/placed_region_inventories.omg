@@ -366,55 +366,113 @@ machine exec_specs_sorted_loop(
     }
 }
 
-machine exec_sort_insert_loop(
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
+machine exec_order_gt(
+    specs: @[FinalExecutableRegionSpec],
+    a_idx: u64,
+    b_idx: u64
+) -> bool {
+    match a_idx < specs.length && b_idx < specs.length {
+        true -> {
+            let a_off: u64 = specs[a_idx].section_offset;
+            let b_off: u64 = specs[b_idx].section_offset;
+            a_off > b_off || (a_off == b_off && a_idx > b_idx)
+        },
+        false -> a_idx > b_idx
+    }
+}
+
+machine exec_sift_down_order(
+    specs: @[FinalExecutableRegionSpec],
+    order: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= order.length && root < heap_len
+    terminates by fuel
+{
+    match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        true -> {
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            match left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len && exec_order_gt(specs, order[right], order[left]) {
+                        true -> right,
+                        false -> left
+                    };
+                    match exec_order_gt(specs, order[largest], order[root]) {
+                        true -> {
+                            let tmp: u64 = order[root];
+                            order[root] = order[largest];
+                            order[largest] = tmp;
+                            exec_sift_down_order(specs, order, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine exec_heapify_order(
     specs: @[FinalExecutableRegionSpec],
     order: @mutable [u64],
     count: u64,
-    pos: u64,
-    key_idx: u64,
-    key_off: u64
+    remaining: u64
 )
-    requires count <= specs.length && count <= order.length && pos < count
-    terminates by pos
+    requires count <= order.length && remaining <= count
+    terminates by remaining
 {
-    transition pos > 0u64 {
+    match remaining == 0u64 {
+        true -> {},
         false -> {
-            order[0u64] = key_idx;
-        },
-        true -> {
-            let prev: u64 = pos - 1u64;
-            let prev_idx: u64 = order[prev];
-            match prev_idx < specs.length && specs[prev_idx].section_offset > key_off {
-                false -> {
-                    order[pos] = key_idx;
-                },
-                true -> {
-                    order[pos] = prev_idx;
-                    exec_sort_insert_loop(specs, order, count, prev, key_idx, key_off)
-                }
-            }
+            let root: u64 = remaining - 1u64;
+            exec_sift_down_order(specs, order, root, count, 64u64);
+            exec_heapify_order(specs, order, count, root)
         }
     }
 }
 
-machine exec_sort_order_loop(
+machine exec_drain_heap_order(
     specs: @[FinalExecutableRegionSpec],
     order: @mutable [u64],
-    count: u64,
-    idx: u64
+    heap_len: u64
 )
-    requires count <= specs.length && count <= order.length && idx <= count
-    terminates by count - idx
+    requires heap_len <= order.length
+    terminates by heap_len
 {
-    transition idx < count {
-        false -> {},
-        true -> {
-            let key_idx: u64 = order[idx];
-            match key_idx < specs.length {
-                true -> exec_sort_insert_loop(specs, order, count, idx, key_idx, specs[key_idx].section_offset),
-                false -> {}
-            };
-            exec_sort_order_loop(specs, order, count, idx + 1u64)
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let max_elem: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = max_elem;
+            exec_sift_down_order(specs, order, 0u64, last, 64u64);
+            exec_drain_heap_order(specs, order, last)
+        }
+    }
+}
+
+machine exec_heapsort_order(
+    specs: @[FinalExecutableRegionSpec],
+    order: @mutable [u64],
+    count: u64
+)
+    requires count <= specs.length && count <= order.length
+{
+    match count <= 1u64 {
+        true -> {},
+        false -> {
+            exec_heapify_order(specs, order, count, count / 2u64);
+            exec_drain_heap_order(specs, order, count)
         }
     }
 }
@@ -746,7 +804,7 @@ public machine place_executable_regions(
                         false -> {
                             init_order_loop(order_scratch, specs.length, 0u64);
                             match specs.length > 1u64 {
-                                true -> exec_sort_order_loop(specs, order_scratch, specs.length, 1u64),
+                                true -> exec_heapsort_order(specs, order_scratch, specs.length),
                                 false -> {}
                             };
                         }
@@ -1077,55 +1135,111 @@ machine data_specs_sorted_loop(
     }
 }
 
-machine data_sort_insert_loop(
+machine data_order_gt(
+    specs: @[FinalDataRegionSpec],
+    a_idx: u64,
+    b_idx: u64
+) -> bool {
+    match a_idx < specs.length && b_idx < specs.length {
+        true -> {
+            let a_off: u64 = specs[a_idx].section_offset;
+            let b_off: u64 = specs[b_idx].section_offset;
+            a_off > b_off || (a_off == b_off && a_idx > b_idx)
+        },
+        false -> a_idx > b_idx
+    }
+}
+
+machine data_sift_down_order(
+    specs: @[FinalDataRegionSpec],
+    order: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= order.length && root < heap_len
+    terminates by fuel
+{
+    match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        true -> {
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            match left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len && data_order_gt(specs, order[right], order[left]) {
+                        true -> right,
+                        false -> left
+                    };
+                    match data_order_gt(specs, order[largest], order[root]) {
+                        true -> {
+                            let tmp: u64 = order[root];
+                            order[root] = order[largest];
+                            order[largest] = tmp;
+                            data_sift_down_order(specs, order, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine data_heapify_order(
     specs: @[FinalDataRegionSpec],
     order: @mutable [u64],
     count: u64,
-    pos: u64,
-    key_idx: u64,
-    key_off: u64
+    remaining: u64
 )
-    requires count <= specs.length && count <= order.length && pos < count
-    terminates by pos
+    requires count <= order.length && remaining <= count
+    terminates by remaining
 {
-    transition pos > 0u64 {
+    match remaining == 0u64 {
+        true -> {},
         false -> {
-            order[0u64] = key_idx;
-        },
-        true -> {
-            let prev: u64 = pos - 1u64;
-            let prev_idx: u64 = order[prev];
-            match prev_idx < specs.length && specs[prev_idx].section_offset > key_off {
-                false -> {
-                    order[pos] = key_idx;
-                },
-                true -> {
-                    order[pos] = prev_idx;
-                    data_sort_insert_loop(specs, order, count, prev, key_idx, key_off)
-                }
-            }
+            let root: u64 = remaining - 1u64;
+            data_sift_down_order(specs, order, root, count, 64u64);
+            data_heapify_order(specs, order, count, root)
         }
     }
 }
 
-machine data_sort_order_loop(
+machine data_drain_heap_order(
     specs: @[FinalDataRegionSpec],
     order: @mutable [u64],
-    count: u64,
-    idx: u64
+    heap_len: u64
 )
-    requires count <= specs.length && count <= order.length && idx <= count
-    terminates by count - idx
+    requires heap_len <= order.length
+    terminates by heap_len
 {
-    transition idx < count {
-        false -> {},
-        true -> {
-            let key_idx: u64 = order[idx];
-            match key_idx < specs.length {
-                true -> data_sort_insert_loop(specs, order, count, idx, key_idx, specs[key_idx].section_offset),
-                false -> {}
-            };
-            data_sort_order_loop(specs, order, count, idx + 1u64)
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let max_elem: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = max_elem;
+            data_sift_down_order(specs, order, 0u64, last, 64u64);
+            data_drain_heap_order(specs, order, last)
+        }
+    }
+}
+
+machine data_heapsort_order(
+    specs: @[FinalDataRegionSpec],
+    order: @mutable [u64],
+    count: u64
+)
+    requires count <= specs.length && count <= order.length
+{
+    match count <= 1u64 {
+        true -> {},
+        false -> {
+            data_heapify_order(specs, order, count, count / 2u64);
+            data_drain_heap_order(specs, order, count)
         }
     }
 }
@@ -1458,7 +1572,7 @@ public machine place_data_regions(
                         false -> {
                             init_order_loop(order_scratch, specs.length, 0u64);
                             match specs.length > 1u64 {
-                                true -> data_sort_order_loop(specs, order_scratch, specs.length, 1u64),
+                                true -> data_heapsort_order(specs, order_scratch, specs.length),
                                 false -> {}
                             };
                         }
