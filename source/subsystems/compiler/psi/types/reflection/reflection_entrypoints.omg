@@ -1,5 +1,5 @@
 // Unified entrypoints for all 3 `psi_schema_reflection` modules:
-// `nodes`, `revision`, and `runtime_image`.
+// `nodes`, `revision`, and `runtime_image`, including all 9 unbounded caller-slice APIs.
 
 use nodes.omg as n;
 use revision.omg as rev;
@@ -16,6 +16,80 @@ public machine sr_range_empty(
     |n|::range_empty()
 }
 
+public machine sr_schema_push_node_slice(
+    hdr: @mutable |n|::SchemaGraphHeader,
+    nodes: @mutable [|n|::SchemaNode],
+    node: |n|::SchemaNode
+) -> u32
+    reaches none
+{
+    |n|::schema_push_node_slice(hdr, nodes, node)
+}
+
+public machine sr_schema_init_slice(
+    hdr: @mutable |n|::SchemaGraphHeader,
+    nodes: @mutable [|n|::SchemaNode],
+    authority_kind: u8
+) -> bool
+    reaches none
+{
+    |n|::schema_init_slice(hdr, nodes, authority_kind)
+}
+
+public machine sr_schema_push_bytes_slice(
+    hdr: @mutable |n|::SchemaGraphHeader,
+    bytes: @mutable [u8],
+    src: @[u8]
+) -> |n|::TextSpan
+    reaches none
+{
+    |n|::schema_push_bytes_slice(hdr, bytes, src)
+}
+
+public machine sr_schema_push_handles_slice(
+    hdr: @mutable |n|::SchemaGraphHeader,
+    handles: @mutable [u32],
+    src: @[u32]
+) -> |n|::RangeSpan
+    reaches none
+{
+    |n|::schema_push_handles_slice(hdr, handles, src)
+}
+
+public machine sr_schema_push_u64s_slice(
+    hdr: @mutable |n|::SchemaGraphHeader,
+    u64s: @mutable [u64],
+    src: @[u64]
+) -> |n|::RangeSpan
+    reaches none
+{
+    |n|::schema_push_u64s_slice(hdr, u64s, src)
+}
+
+public machine sr_schema_validate_slice(
+    hdr: |n|::SchemaGraphHeader,
+    nodes: @[|n|::SchemaNode],
+    bytes: @[u8],
+    handles: @[u32],
+    u64s_cap: u64
+) -> u8
+    reaches none
+{
+    |n|::schema_validate_slice(hdr, nodes, bytes, handles, u64s_cap)
+}
+
+public machine sr_schema_governed_fields_slice(
+    hdr: |n|::SchemaGraphHeader,
+    nodes: @[|n|::SchemaNode],
+    handles: @[u32],
+    seen: @mutable [bool],
+    fields_out: @mutable [u32]
+) -> |n|::GovernedFieldsSliceResult
+    reaches none
+{
+    |n|::schema_governed_fields_slice(hdr, nodes, handles, seen, fields_out)
+}
+
 // 2. revision.omg
 public machine sr_schema_graph_revision(
     g: @|n|::SchemaGraph
@@ -23,9 +97,35 @@ public machine sr_schema_graph_revision(
     |rev|::schema_graph_revision(g)
 }
 
+public machine sr_schema_graph_revision_slice(
+    hdr: |n|::SchemaGraphHeader,
+    nodes: @[|n|::SchemaNode],
+    bytes: @[u8],
+    handles: @[u32],
+    u64s: @[u64],
+    tparams: @[|n|::TypeParamRow],
+    lifetimes: @[|n|::TextSpan]
+) -> u64
+    reaches none
+{
+    |rev|::schema_graph_revision_slice(hdr, nodes, bytes, handles, u64s, tparams, lifetimes)
+}
+
 // 3. runtime_image.omg
 public machine sr_schema_validate_image(
     bytes: @[u8]
 ) -> |img|::ImageHeaderInfo {
     |img|::schema_validate_image(bytes)
+}
+
+public machine sr_schema_encode_image_slice(
+    hdr: |n|::SchemaGraphHeader,
+    nodes: @[|n|::SchemaNode],
+    bytes: @[u8],
+    handles: @[u32],
+    u64s: @[u64],
+    output: @mutable [u8],
+    scratch: @mutable [u8]
+) -> |img|::ImageEncodeResult {
+    |img|::schema_encode_image_slice(hdr, nodes, bytes, handles, u64s, output, scratch)
 }

@@ -442,13 +442,13 @@ machine push_fields_loop(
     transition idx < count {
         true -> {
             fill_name_20(tmp_text, tag, idx);
-            let name_sp: |n|::TextSpan = |n|::schema_push_bytes_slice(hdr, bytes, @tmp_text[..]);
+            let name_sp: |n|::TextSpan = |sre|::sr_schema_push_bytes_slice(hdr, bytes, @tmp_text[..]);
             mutable fld: |n|::SchemaNode = |n|::node_invalid();
             fld.kind = |n|::NODE_FIELD;
             fld.declaration_position = idx as u32;
             fld.owner_case = owner_case;
             fld.text_b = name_sp;
-            let h: u32 = |n|::schema_push_node_slice(hdr, nodes, fld);
+            let h: u32 = |sre|::sr_schema_push_node_slice(hdr, nodes, fld);
             match name_sp.some && h != 0u32 {
                 true -> {
                     tmp_handles[idx] = h;
@@ -469,8 +469,8 @@ public machine test_reflection_unbounded_slices(
 {
     mutable st: ReflectionSliceTestBufs;
     // Empty node slice fails closed on init.
-    require_true(!|n|::schema_init_slice(@mutable st.hdr, @mutable st.nodes[0u64..0u64], |n|::AUTH_OWNING_SCOPE));
-    require_true(|n|::schema_init_slice(@mutable st.hdr, @mutable st.nodes[..], |n|::AUTH_OWNING_SCOPE));
+    require_true(!|sre|::sr_schema_init_slice(@mutable st.hdr, @mutable st.nodes[0u64..0u64], |n|::AUTH_OWNING_SCOPE));
+    require_true(|sre|::sr_schema_init_slice(@mutable st.hdr, @mutable st.nodes[..], |n|::AUTH_OWNING_SCOPE));
 
     let req: [u8; 6] = "helper";
     let srev: [u8; 15] = "ledger revision";
@@ -481,14 +481,14 @@ public machine test_reflection_unbounded_slices(
     let p_rev: [u8; 8] = "revision";
     let c_name: [u8; 4] = "Case";
 
-    st.hdr.requester = |n|::schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @req[..]);
-    st.hdr.source_revision = |n|::schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @srev[..]);
-    let owner_sp: |n|::TextSpan = |n|::schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @owner_s[..]);
-    let name_sp: |n|::TextSpan = |n|::schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @name_s[..]);
-    let app_sp: |n|::TextSpan = |n|::schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @app_s[..]);
-    let p_app_sp: |n|::TextSpan = |n|::schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @p_app[..]);
-    let p_rev_sp: |n|::TextSpan = |n|::schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @p_rev[..]);
-    let c_name_sp: |n|::TextSpan = |n|::schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @c_name[..]);
+    st.hdr.requester = |sre|::sr_schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @req[..]);
+    st.hdr.source_revision = |sre|::sr_schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @srev[..]);
+    let owner_sp: |n|::TextSpan = |sre|::sr_schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @owner_s[..]);
+    let name_sp: |n|::TextSpan = |sre|::sr_schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @name_s[..]);
+    let app_sp: |n|::TextSpan = |sre|::sr_schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @app_s[..]);
+    let p_app_sp: |n|::TextSpan = |sre|::sr_schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @p_app[..]);
+    let p_rev_sp: |n|::TextSpan = |sre|::sr_schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @p_rev[..]);
+    let c_name_sp: |n|::TextSpan = |sre|::sr_schema_push_bytes_slice(@mutable st.hdr, @mutable st.bytes[..], @c_name[..]);
 
     // Node 1: root Declaration (will patch handles_a & handles_b after pushing children).
     mutable decl: |n|::SchemaNode = |n|::node_invalid();
@@ -498,7 +498,7 @@ public machine test_reflection_unbounded_slices(
     decl.text_a = owner_sp;
     decl.text_b = name_sp;
     decl.text_f = app_sp;
-    st.hdr.root = |n|::schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], decl);
+    st.hdr.root = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], decl);
     require_true(st.hdr.root == 1u32);
 
     // Nodes 2..4: 3 sorted parameter binders.
@@ -510,13 +510,13 @@ public machine test_reflection_unbounded_slices(
     p0.text_c = p_app_sp;
     p0.text_d = st.hdr.requester;
     p0.text_e = p_rev_sp;
-    let ph0: u32 = |n|::schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], p0);
+    let ph0: u32 = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], p0);
     p0.declaration_position = 1u32;
-    let ph1: u32 = |n|::schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], p0);
+    let ph1: u32 = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], p0);
     p0.declaration_position = 2u32;
-    let ph2: u32 = |n|::schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], p0);
+    let ph2: u32 = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], p0);
     let pref_arr: [u32; 3] = [ph0, ph1, ph2];
-    st.nodes[1].handles_b = |n|::schema_push_handles_slice(@mutable st.hdr, @mutable st.handles[..], @pref_arr[..]);
+    st.nodes[1].handles_b = |sre|::sr_schema_push_handles_slice(@mutable st.hdr, @mutable st.handles[..], @pref_arr[..]);
 
     // Nodes 5..44: 40 direct fields (800 bytes of names).
     require_true(push_fields_loop(
@@ -535,10 +535,10 @@ public machine test_reflection_unbounded_slices(
     mutable c0: |n|::SchemaNode = |n|::node_invalid();
     c0.kind = |n|::NODE_CASE;
     c0.text_b = c_name_sp;
-    let case_h: u32 = |n|::schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], c0);
+    let case_h: u32 = |sre|::sr_schema_push_node_slice(@mutable st.hdr, @mutable st.nodes[..], c0);
     require_true(case_h == 45u32);
     st.tmp_handles[40u64] = case_h;
-    st.nodes[1].handles_a = |n|::schema_push_handles_slice(@mutable st.hdr, @mutable st.handles[..], @st.tmp_handles[0u64..41u64]);
+    st.nodes[1].handles_a = |sre|::sr_schema_push_handles_slice(@mutable st.hdr, @mutable st.handles[..], @st.tmp_handles[0u64..41u64]);
 
     // Nodes 46..69: 24 payload fields (480 more bytes -> > 1280 bytes > 1024 legacy cap!).
     require_true(push_fields_loop(
@@ -552,18 +552,21 @@ public machine test_reflection_unbounded_slices(
         0u64,
         24u64
     ));
-    st.nodes[45].handles_a = |n|::schema_push_handles_slice(@mutable st.hdr, @mutable st.handles[..], @st.tmp_handles[0u64..24u64]);
+    st.nodes[45].handles_a = |sre|::sr_schema_push_handles_slice(@mutable st.hdr, @mutable st.handles[..], @st.tmp_handles[0u64..24u64]);
 
     require_true(st.hdr.node_count == 70u64 && st.hdr.bytes_len > 1024u64 && st.hdr.handles_len == 68u64);
+    let sample_u64s: [u64; 2] = [11u64, 22u64];
+    let u64_span: |n|::RangeSpan = |sre|::sr_schema_push_u64s_slice(@mutable st.hdr, @mutable st.u64s[..], @sample_u64s[..]);
+    require_true(u64_span.len == 2u64 && st.hdr.u64s_len == 2u64);
 
     // 1. Validate 70-node graph (> 16 nodes, > 1024 bytes, > 32 handles).
-    require_true(|n|::schema_validate_slice(st.hdr, @st.nodes[..], @st.bytes[..], @st.handles[..], st.u64s.length) == |n|::SCHEMA_OK);
+    require_true(|sre|::sr_schema_validate_slice(st.hdr, @st.nodes[..], @st.bytes[..], @st.handles[..], st.u64s.length) == |n|::SCHEMA_OK);
     // Undersized nodes slice fails closed.
-    require_true(|n|::schema_validate_slice(st.hdr, @st.nodes[0u64..69u64], @st.bytes[..], @st.handles[..], st.u64s.length) == |n|::SCHEMA_ERR_BAD_ROOT);
+    require_true(|sre|::sr_schema_validate_slice(st.hdr, @st.nodes[0u64..69u64], @st.bytes[..], @st.handles[..], st.u64s.length) == |n|::SCHEMA_ERR_BAD_ROOT);
 
     // 2. Collect 64 governed fields across slots 5..44 and 46..69 (slot 69 > 64 bitmask!) with dirty `seen`.
     dirty_seen_buf(@mutable st.seen[..], 0u64);
-    let gf: |n|::GovernedFieldsSliceResult = |n|::schema_governed_fields_slice(
+    let gf: |n|::GovernedFieldsSliceResult = |sre|::sr_schema_governed_fields_slice(
         st.hdr,
         @st.nodes[..],
         @st.handles[..],
@@ -575,24 +578,40 @@ public machine test_reflection_unbounded_slices(
     // Duplicate detection at node slot 69 (> 64!) rejects with SCHEMA_ERR_DUP_FIELD.
     let saved_last_h: u32 = st.handles[67u64];
     st.handles[67u64] = 68u32;
-    require_true(|n|::schema_governed_fields_slice(st.hdr, @st.nodes[..], @st.handles[..], @mutable st.seen[..], @mutable st.fields_out[..]).status == |n|::SCHEMA_ERR_DUP_FIELD);
+    require_true(|sre|::sr_schema_governed_fields_slice(st.hdr, @st.nodes[..], @st.handles[..], @mutable st.seen[..], @mutable st.fields_out[..]).status == |n|::SCHEMA_ERR_DUP_FIELD);
     st.handles[67u64] = saved_last_h;
 
     // Undersized seen or fields_out buffers fail closed.
-    require_true(|n|::schema_governed_fields_slice(st.hdr, @st.nodes[..], @st.handles[..], @mutable st.seen[0u64..69u64], @mutable st.fields_out[..]).status == |n|::SCHEMA_ERR_BAD_ROOT);
-    require_true(|n|::schema_governed_fields_slice(st.hdr, @st.nodes[..], @st.handles[..], @mutable st.seen[..], @mutable st.fields_out[0u64..63u64]).status == |n|::SCHEMA_ERR_BAD_MEMBER);
+    require_true(|sre|::sr_schema_governed_fields_slice(st.hdr, @st.nodes[..], @st.handles[..], @mutable st.seen[0u64..69u64], @mutable st.fields_out[..]).status == |n|::SCHEMA_ERR_BAD_ROOT);
+    require_true(|sre|::sr_schema_governed_fields_slice(st.hdr, @st.nodes[..], @st.handles[..], @mutable st.seen[..], @mutable st.fields_out[0u64..63u64]).status == |n|::SCHEMA_ERR_BAD_MEMBER);
 
     // 3. Revision hashing over all 70 nodes (> 16) is sensitive to node 69.
-    let rev1: u64 = |rev|::schema_graph_revision_slice(st.hdr, @st.nodes[..], @st.bytes[..], @st.handles[..], @st.u64s[..], @st.tparams[..], @st.lifetimes[..]);
+    let rev1: u64 = |sre|::sr_schema_graph_revision_slice(
+        st.hdr,
+        @st.nodes[..],
+        @st.bytes[..],
+        @st.handles[..],
+        @st.u64s[..],
+        @st.tparams[..],
+        @st.lifetimes[..]
+    );
     require_true(rev1 != 0u64);
     st.nodes[69].erased = true;
-    let rev2: u64 = |rev|::schema_graph_revision_slice(st.hdr, @st.nodes[..], @st.bytes[..], @st.handles[..], @st.u64s[..], @st.tparams[..], @st.lifetimes[..]);
+    let rev2: u64 = |sre|::sr_schema_graph_revision_slice(
+        st.hdr,
+        @st.nodes[..],
+        @st.bytes[..],
+        @st.handles[..],
+        @st.u64s[..],
+        @st.tparams[..],
+        @st.lifetimes[..]
+    );
     require_true(rev2 != rev1);
     st.nodes[69].erased = false;
     st.hdr.revision = rev1;
 
     // 4. Encode 70-node graph to v2 runtime image & verify with schema_validate_image!
-    let enc: |img|::ImageEncodeResult = |img|::schema_encode_image_slice(
+    let enc: |img|::ImageEncodeResult = |sre|::sr_schema_encode_image_slice(
         st.hdr,
         @st.nodes[..],
         @st.bytes[..],
@@ -610,7 +629,7 @@ public machine test_reflection_unbounded_slices(
     require_true(info.status == |img|::IMG_OK && info.node_count == 70u64 && info.root == 1u64 && info.revision == rev1 && info.source_rev_len == 15u64);
 
     // Undersized output image fails closed.
-    let enc_short: |img|::ImageEncodeResult = |img|::schema_encode_image_slice(
+    let enc_short: |img|::ImageEncodeResult = |sre|::sr_schema_encode_image_slice(
         st.hdr,
         @st.nodes[..],
         @st.bytes[..],
