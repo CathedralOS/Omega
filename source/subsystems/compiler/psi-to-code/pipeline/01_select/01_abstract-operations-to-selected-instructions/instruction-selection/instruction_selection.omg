@@ -1,3 +1,9 @@
+// Entry point for `instruction-selection` (Stage 01 target-operations to selected-instructions).
+//
+// Directory map:
+// - `instruction_selection.omg` — package entry point, subpackage composition, and unified pass entrypoints
+// - `passes/` — top-level selection passes (`block_order_and_shared_params`, `call_abi_and_storage_origin`, `float_hoist_and_tail_call`)
+// - `bytes/`, `call_abi/`, `construction/`, `edge_transfers/`, `inputs/`, `scalar_graph/`, `structural/`, `transport/` — domain subpackages
 // Canonical Stage 01 `instruction-selection` orchestration module composing
 // all 47 modular instruction-selection sub-packages.
 
@@ -52,9 +58,9 @@ use {transport_forwarding_and_contraction}/transport_forwarding_and_contraction.
 use {view_descriptor_loads}/float_constant_hoist.omg as is_vdl;
 use {wide_integer_arithmetic_and_shifts}/wide_integer_arithmetic_and_shifts.omg as is_wia;
 use {wide_integer_storage_and_abi}/wide_integer_storage_and_abi.omg as is_wis;
-use block_order_and_shared_params.omg as is_bosp;
-use call_abi_and_storage_origin.omg as is_cas;
-use float_hoist_and_tail_call.omg as is_fht;
+use passes/block_order_and_shared_params.omg as is_bosp;
+use passes/call_abi_and_storage_origin.omg as is_cas;
+use passes/float_hoist_and_tail_call.omg as is_fht;
 
 public const IS_OK: u64 = 0u64;
 public const IS_ERR_ROSTER_LEN: u64 = 1u64;
@@ -604,4 +610,115 @@ public machine record_field_placement(
         offset < 8 -> RecordFieldPlacement::LowWord,
         _ -> RecordFieldPlacement::HighWord
     }
+}
+
+// Unified pass entrypoints.
+
+public machine lattice_top(
+) -> |is_bosp|::RootLattice {
+    |is_bosp|::lattice_top()
+}
+
+public machine lattice_anchor(
+    slot_idx: u64
+) -> |is_bosp|::RootLattice {
+    |is_bosp|::lattice_anchor(slot_idx)
+}
+
+public machine validate_scalar_stack_placement(
+    value_class: u8,
+    location_count: u64,
+    is_stack_location: bool,
+    stack_byte_offset: u32,
+    value_byte_offset: u16,
+    byte_size: u16,
+    alignment: u16,
+    shape_byte_size: u16,
+    shape_alignment: u16
+) -> |is_cas|::ScalarStackPlacement {
+    |is_cas|::validate_scalar_stack_placement(
+        value_class,
+        location_count,
+        is_stack_location,
+        stack_byte_offset,
+        value_byte_offset,
+        byte_size,
+        alignment,
+        shape_byte_size,
+        shape_alignment
+    )
+}
+
+public machine can_promote_function_tail_calls(
+    is_hardware_entry: bool,
+    local_storage_slot_count: u64,
+    has_structural_result: bool,
+    machine_call_count: u64,
+    uses_native_calling_policy: bool,
+    all_parameters_in_registers: bool
+) -> bool {
+    |is_fht|::can_promote_function_tail_calls(
+        is_hardware_entry,
+        local_storage_slot_count,
+        has_structural_result,
+        machine_call_count,
+        uses_native_calling_policy,
+        all_parameters_in_registers
+    )
+}
+
+public machine derive_block_order_with_scratch(
+    block_count: u64,
+    entry: u64,
+    edge_start: @[u64],
+    edge_count: @[u64],
+    edge_targets: @[u64],
+    postorder: @[u64],
+    in_deg: @mutable [u64],
+    selected: @mutable [u8],
+    ready_heap: @mutable [u64],
+    out_order: @mutable [u64]
+) -> |is_bosp|::BlockOrderResult
+    requires block_count <= edge_start.length && block_count <= edge_count.length
+    requires block_count <= in_deg.length && block_count <= selected.length
+    requires block_count <= ready_heap.length && block_count <= out_order.length
+{
+    |is_bosp|::derive_block_order_with_scratch(block_count, entry, edge_start, edge_count, edge_targets, postorder, in_deg, selected, ready_heap, out_order)
+}
+
+public machine validate_origin_inventory_with_scratch(
+    node_count: u64,
+    origins: @[u64],
+    edges: @[|is_cas|::OriginDepEdge],
+    reached: @mutable [bool]
+) -> bool {
+    |is_cas|::validate_origin_inventory_with_scratch(node_count, origins, edges, reached)
+}
+
+public machine collect_scalar_storage_origins_with_scratch(
+    node_count: u64,
+    edges: @[|is_cas|::OriginDepEdge],
+    has_width: @[bool],
+    widths: @[u32],
+    is_unknown: @[bool],
+    is_storage_origin: @[bool],
+    seen: @mutable [bool],
+    stack: @mutable [u64],
+    out_widths: @mutable [u32],
+    out_sources: @mutable [u64]
+) -> |is_cas|::ScalarOriginsResult
+    requires has_width.length == node_count && widths.length == node_count && is_unknown.length == node_count && is_storage_origin.length == node_count
+{
+    |is_cas|::collect_scalar_storage_origins_with_scratch(
+        node_count,
+        edges,
+        has_width,
+        widths,
+        is_unknown,
+        is_storage_origin,
+        seen,
+        stack,
+        out_widths,
+        out_sources
+    )
 }

@@ -270,8 +270,7 @@ public machine validate_origin_inventory_with_scratch(
                         true -> {
                             _ = fixpoint_origin_loop(edges, node_count, reached, node_count);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     all_reached_loop(reached, node_count, 0u64)
                 }
